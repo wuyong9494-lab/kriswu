@@ -2,10 +2,10 @@
   "channel": "testflight-external",
   "bundle_id": "com.kriswu.shiftreminder",
   "version": "1.2",
-  "min_build_floor": 715,
+  "min_build_floor": 721,
   "source_branch": "codex/wumind-flagship-next",
   "source_sha": "f994fbd55ec08c509eca33c04ac9b31ad9ea5b32",
   "source_run_id": 46224805309,
   "notify_external_testers": false,
-  "notes": "WuMind：在对话首页可直接开启联网搜索；输入框默认紧凑，点按展开，收起保留草稿；改进网页生成结果识别及预览、编辑和导出。"
+  "notes": "WuMind 内测：App 预置正式网关地址，内置联网搜索无需个人配置 API Key。新增 Qwen Flash 短对话试用；真实充值仍关闭。"
 }
