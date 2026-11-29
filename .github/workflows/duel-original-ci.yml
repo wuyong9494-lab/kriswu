@@ -21,7 +21,9 @@ jobs:
     if: ${{ github.ref_name != 'codex/wumind-flagship-next' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[wumind release check]') }}
     name: ${{ matrix.family }} Duel Minimal Regression
     runs-on: macos-26
-    timeout-minutes: 45
+    # 27 tests (DeepSeekChatNavigationTests has 22, incl. the ~4 min long-history case);
+    # the iPhone job needed >45 min on 1c81779 while iPad finished in 37 min.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
