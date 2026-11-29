@@ -3,9 +3,9 @@
   "bundle_id": "com.kriswu.shiftreminder",
   "version": "1.2",
   "min_build_floor": 715,
-  "source_branch": "codex/integrated-duty-ai-duel-20261124",
-  "source_sha": "f100c74c285ca63b09bb8de28e993ff3960de255",
-  "source_run_id": 45961758402,
+  "source_branch": "codex/wumind-flagship-next",
+  "source_sha": "f994fbd55ec08c509eca33c04ac9b31ad9ea5b32",
+  "source_run_id": 46224805309,
   "notify_external_testers": false,
-  "notes": "WuMind / 值班提醒：视频生成使用全屏黑色点阵界面，底部显示进度与提示词，支持返回聊天继续生成；停止前二次确认。生成完成后支持全屏预览、播放、静音和分享。WuMind 标题缩为单行。"
+  "notes": "WuMind：在对话首页可直接开启联网搜索；输入框默认紧凑，点按展开，收起保留草稿；改进网页生成结果识别及预览、编辑和导出。"
 }
