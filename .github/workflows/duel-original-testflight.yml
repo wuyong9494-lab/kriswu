@@ -21,6 +21,7 @@ concurrency:
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
+  WUMIND_PRODUCTION_GATEWAY_URL: https://wumind-billing-gateway.wuyong9494.workers.dev
   ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
   ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
 
@@ -123,6 +124,7 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             DEFAULT_SITE_URL="$SITE_URL" \
+            WUMIND_PRODUCTION_GATEWAY_URL="$WUMIND_PRODUCTION_GATEWAY_URL" \
             MARKETING_VERSION="$TARGET_VERSION" \
             CURRENT_PROJECT_VERSION="$TARGET_BUILD" 2>&1 | tee archive.log | tail -n 100
           grep -E "warning:.*(Sendable|concurrency|actor-isolated|nonisolated|data race|global actor|isolated|isolation)" archive.log \
@@ -137,6 +139,18 @@ jobs:
             --manifest .github/releases/duel-original-testflight.json \
             --state delivery-state.json \
             --archive source/build/ShiftReminder.xcarchive
+          python3 - <<'PY'
+          import os
+          import plistlib
+
+          path = "source/build/ShiftReminder.xcarchive/Products/Applications/ShiftReminder.app/Info.plist"
+          with open(path, "rb") as f:
+              actual = plistlib.load(f).get("WuMindGatewayURL")
+          expected = os.environ["WUMIND_PRODUCTION_GATEWAY_URL"]
+          if actual != expected:
+              raise SystemExit("::error::Signed app is missing the expected WuMind production gateway URL")
+          print("Signed app WuMind production gateway URL verified")
+          PY
           python3 .github/scripts/duel_testflight_delivery.py guard --state delivery-state.json
 
       - name: Export and upload build to TestFlight
