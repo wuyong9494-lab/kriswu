@@ -179,6 +179,28 @@ final class WuMindGatewayAndAttachmentTests: XCTestCase {
         XCTAssertEqual(WuMindAccountStatus.formatTokens(2_350_000), "2.35M")
     }
 
+    func testStreamingSearchReportsMissingGatewayRoute() async throws {
+        let client = WuMindGatewayClient(
+            dataTransport: { _ in throw URLError(.unsupportedURL) },
+            streamTransport: { request, status, _ in
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(request.url?.path, "/v1/tools/web-search")
+                try status(404)
+            }
+        )
+        do {
+            for try await _ in client.streamWebSearch(
+                gatewayURL: "https://api.wumind.test", userToken: "fixture-session",
+                query: "查询最近一个交易日收盘价"
+            ) {
+                XCTFail("An old gateway must not produce search evidence")
+            }
+            XCTFail("An old gateway must not look like a successful search")
+        } catch let error as WuMindGatewayClient.GatewayError {
+            XCTAssertEqual(error, .serverMessage("当前网关没有联网搜索接口。请联系管理员核对网关地址和部署版本。"))
+        }
+    }
+
     func testGatewayWebSearchDecodesStructuredNotConfiguredAndFullTextStatus() async throws {
         // 1) HTTP 503 search_not_configured preserves structured response instead of swallowing code
         let unconfiguredClient = WuMindGatewayClient(

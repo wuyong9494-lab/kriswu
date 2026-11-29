@@ -301,10 +301,12 @@ struct WuMindComposerTextInput: View {
     var composerFocused: FocusState<Bool>.Binding
 
     var body: some View {
+        let expanded = composerFocused.wrappedValue && !generating
+        // Keep one TextField identity so changing height never replaces the first responder.
         TextField(placeholder, text: $draft, axis: .vertical)
-            .lineLimit(2...7)
+            .lineLimit(expanded ? 3...7 : 1...1)
             .font(.system(size: 16))
-            .frame(minHeight: 54, alignment: .topLeading)
+            .frame(minHeight: expanded ? 66 : 30, alignment: expanded ? .topLeading : .leading)
             .focused(composerFocused)
             .disabled(generating)
             .contentShape(Rectangle())
@@ -389,32 +391,6 @@ struct WuMindComposerActionButtons: View {
                 .accessibilityLabel(selectedBuild?.title ?? "选择构建任务")
                 .accessibilityIdentifier("wumind.chat.buildPicker")
             }
-            Button {
-                Haptics.select()
-                store.webSearchEnabled.toggle()
-            } label: {
-                HStack(spacing: 3.5) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text("联网")
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                .foregroundStyle(store.webSearchEnabled ? Color.primary : Color.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 6)
-                .background(
-                    store.webSearchEnabled ? Color.primary.opacity(0.16) : Color.secondary.opacity(0.08),
-                    in: Capsule()
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(generating)
-            .accessibilityLabel(store.webSearchEnabled ? "联网搜索已开启" : "开启实时联网搜索")
-            .accessibilityIdentifier("wumind.webSearch.toggle")
-
             if store.activeSupportsDeepThinking {
                 Button {
                     Haptics.select()
@@ -572,6 +548,28 @@ struct WuMindComposerActionButtons: View {
         .accessibilityIdentifier("wumind.context.menu")
     }
 
+    // Search is a first-class composer action, independent of the selected model or skill.
+    private var webSearchButton: some View {
+        let enabled = store.webSearchEnabled
+        return Button {
+            Haptics.select()
+            store.webSearchEnabled.toggle()
+        } label: {
+            Image(systemName: "globe")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(enabled ? activeAccentColor : Color.secondary)
+                .frame(width: 34, height: 34)
+                .background(enabled ? activeAccentColor.opacity(0.17) : Color.secondary.opacity(0.10), in: Circle())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(enabled ? "联网搜索已开启" : "开启实时联网搜索")
+        .accessibilityHint("开启后先搜索来源，再生成回答")
+        .accessibilityAddTraits(enabled ? .isSelected : [])
+        .accessibilityIdentifier("wumind.webSearch.toggle")
+    }
+
     private var primaryActionRow: some View {
         HStack(spacing: 7) {
             Button(action: onOpenConnectors) {
@@ -608,6 +606,7 @@ struct WuMindComposerActionButtons: View {
                 .accessibilityLabel("对话选项")
                 .accessibilityValue(expandedOptions ? "已展开" : "已收起")
                 .accessibilityIdentifier("wumind.composer.options")
+                webSearchButton
             }
 
             Spacer(minLength: 4)

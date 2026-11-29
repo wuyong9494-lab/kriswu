@@ -1010,6 +1010,8 @@ public struct WuMindGatewayClient: Sendable {
                         case 200: return
                         case 401, 403: throw GatewayError.unauthorized
                         case 402: throw GatewayError.insufficientBalance
+                        case 404, 405:
+                            throw GatewayError.serverMessage("当前网关没有联网搜索接口。请联系管理员核对网关地址和部署版本。")
                         case 503: throw GatewayError.serverMessage("内置联网搜索暂不可用，请联系管理员检查搜索服务。")
                         default: throw GatewayError.serverMessage("联网搜索暂不可用（HTTP \(code)）。")
                         }

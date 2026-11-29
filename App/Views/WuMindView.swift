@@ -2718,8 +2718,9 @@ private struct WuMindIsolatedComposerBar: View {
             set: { draftState.setText($0) }
         )
 
+        let expanded = composerFocused.wrappedValue && !generating
         VStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: expanded ? 10 : 4) {
                 WuMindComposerAttachmentsStrip(
                     store: store,
                     dictation: dictation,
@@ -2768,8 +2769,8 @@ private struct WuMindIsolatedComposerBar: View {
                 )
             }
             .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
+            .padding(.top, expanded ? 14 : 6)
+            .padding(.bottom, expanded ? 12 : 7)
             .background {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(.regularMaterial)

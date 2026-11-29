@@ -13,6 +13,7 @@ final class WuMindChatBuildTests: XCTestCase {
         XCTAssertEqual(WuMindChatBuild.detectRequest("帮我生成一个年终总结ppt"), .ppt)
         XCTAssertEqual(WuMindChatBuild.detectRequest("请创建一张新年海报"), .image)
         XCTAssertEqual(WuMindChatBuild.detectRequest("给我构建一个可以筛选的网页"), .code)
+        XCTAssertEqual(WuMindChatBuild.detectRequest("生成一个商城首页网页页"), .code)
         XCTAssertEqual(WuMindChatBuild.detectRequest("做一个三维场景"), .spatial3d)
         XCTAssertEqual(WuMindChatBuild.detectRequest("帮我起草技术标书"), .tender)
         XCTAssertEqual(WuMindChatBuild.detectRequest("Build a web page with a video embed"), .code)
@@ -65,9 +66,26 @@ final class WuMindChatBuildTests: XCTestCase {
         XCTAssertEqual(WuMindChatBuild.standaloneHTML("```html\n\(html)\n```"), html)
     }
 
+    func testSingleFencedDocumentSurvivesProviderPreambleAndLineEndings() {
+        let html = "<HTML lang='zh'><HEAD><title>商城</title></HEAD><BODY><button>加入购物车</button></BODY></HTML>"
+        let wrapped = "\u{FEFF}这是完整文件：\r\n\r\n``` HTML\r\n\(html)\r\n```\r\n\r\n保存后即可打开。"
+        XCTAssertEqual(WuMindChatBuild.standaloneHTML(wrapped), "<!doctype html>\n" + html)
+        XCTAssertEqual(WuMindChatBuild.standaloneHTML("~~~htm\n\(html)\n~~~"), "<!doctype html>\n" + html)
+    }
+
     func testPartialReplyIsNotAWebArtifact() {
         XCTAssertNil(WuMindChatBuild.standaloneHTML("网页已做好"))
         XCTAssertNil(WuMindChatBuild.standaloneHTML("<html><body>不完整"))
+        XCTAssertNil(WuMindChatBuild.standaloneHTML("<!doctype html><html><body><button>不完整</button></html>"))
         XCTAssertNil(WuMindChatBuild.standaloneHTML("<!doctype html><html><body></body></html>额外说明"))
+        XCTAssertNil(WuMindChatBuild.standaloneHTML("<html><body><!-- 这里是待填内容 --></body></html>"))
+        XCTAssertNil(WuMindChatBuild.standaloneHTML("```html\n<html><body><button>缺少结尾</button>\n```"))
+    }
+
+    func testSeveralDocumentsOrExcessiveProviderOutputNeverBecomeOneFile() {
+        let html = "<html><body><button>打开</button></body></html>"
+        XCTAssertNil(WuMindChatBuild.standaloneHTML("\(html)\n\(html)"))
+        XCTAssertNil(WuMindChatBuild.standaloneHTML("```html\n\(html)\n```\n\n```html\n\(html)\n```"))
+        XCTAssertNil(WuMindChatBuild.standaloneHTML("<html><body>\(String(repeating: "x", count: 1_000_000))</body></html>"))
     }
 }

@@ -107,18 +107,51 @@ public enum WuMindChatBuild: String, CaseIterable, Identifiable, Sendable {
         """
     }
 
-    /// Reject model commentary or code fragments masquerading as a downloadable page.
+    /// Extract only one complete HTML document. A model may use Markdown fences or omit
+    /// the doctype, but never treat an isolated fragment or truncated page as an export.
     public static func standaloneHTML(_ value: String) -> String? {
-        var clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.lowercased().hasPrefix("```html"), clean.hasSuffix("```"),
-           let newline = clean.firstIndex(of: "\n") {
-            clean = String(clean[clean.index(after: newline)...].dropLast(3))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        let byteLimit = 1_000_000
+        guard value.utf8.count <= byteLimit else { return nil }
+        let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}"))
+        let reply = value.trimmingCharacters(in: trim)
+        func validated(_ candidate: String) -> String? {
+            // Require one root and an explicit, non-empty body. Anchoring the structure
+            // avoids accepting model prose outside the document or filling in missing tags.
+            let page = candidate.trimmingCharacters(in: trim)
+            let shape = #"(?is)\A(?:<!doctype\s+html\s*>\s*)?<html(?=[\s>])[^>]*>\s*(?:<head(?=[\s>])[^>]*>.*?</head\s*>\s*)?<body(?=[\s>])[^>]*>(.+)</body\s*>\s*</html\s*>\z"#
+            guard let expression = try? NSRegularExpression(pattern: shape),
+                  let match = expression.firstMatch(in: page, range: NSRange(page.startIndex..., in: page)),
+                  let bodyRange = Range(match.range(at: 1), in: page)
+            else { return nil }
+            let body = String(page[bodyRange])
+            let visibleBody = body.replacingOccurrences(
+                of: #"(?is)<!--.*?-->|<(script|style|template)\b[^>]*>.*?</\1\s*>"#,
+                with: "", options: .regularExpression
+            ).trimmingCharacters(in: trim)
+            guard !visibleBody.isEmpty,
+                  body.range(of: #"(?i)</?(?:html|body)\b"#, options: .regularExpression) == nil
+            else { return nil }
+            let document = page.lowercased().hasPrefix("<!doctype") ? page : "<!doctype html>\n" + page
+            return document.utf8.count <= byteLimit ? document : nil
         }
-        let lower = clean.lowercased()
-        guard lower.hasPrefix("<!doctype html>"), lower.contains("<html"),
-              lower.contains("<body"), lower.hasSuffix("</html>"),
-              clean.utf8.count <= 1_000_000 else { return nil }
-        return clean
+
+        if let page = validated(reply) { return page }
+
+        // Providers often wrap the file in a single Markdown block after a short note.
+        // Reject ambiguity: multiple fenced blocks may describe different files or alternatives.
+        let fence = #"(?ims)^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([^\r\n]*)\r?\n(.*?)^[ \t]{0,3}\1[ \t]*\r?$"#
+        guard let expression = try? NSRegularExpression(pattern: fence),
+              let match = expression.firstMatch(in: reply, range: NSRange(reply.startIndex..., in: reply)),
+              expression.numberOfMatches(in: reply, range: NSRange(reply.startIndex..., in: reply)) == 1,
+              let label = Range(match.range(at: 2), in: reply),
+              let content = Range(match.range(at: 3), in: reply),
+              let whole = Range(match.range, in: reply),
+              ["", "html", "htm"].contains(reply[label].trimmingCharacters(in: trim).lowercased())
+        else { return nil }
+        let outside = String(reply[..<whole.lowerBound]) + String(reply[whole.upperBound...])
+        guard outside.count <= 600,
+              outside.range(of: #"(?i)```|~~~|</?(?:html|body)\b|<!doctype"#, options: .regularExpression) == nil
+        else { return nil }
+        return validated(String(reply[content]))
     }
 }

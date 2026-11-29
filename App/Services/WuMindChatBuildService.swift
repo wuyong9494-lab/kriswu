@@ -193,9 +193,11 @@ enum WuMindChatBuildService {
             throw BuildError.unavailable("未选中可用的媒体连接。")
         case .code:
             systemPrompt = """
-            创建可独立下载的单文件网页。只返回从 <!doctype html> 到 </html> 的完整 HTML。
-            CSS 与交互脚本写在页面里，离线可用，不引入外部依赖，不请求密钥、不上传任何数据。
-            示例数据明确标为示例，不编造实时来源。不要声称已经运行、验证或发布。
+            你是网页构建器，不是调研助手。本轮交付一个可直接打开的 index.html，不输出调研报告、建议、分析、Markdown 或多个文件。
+            输出从 <!doctype html> 开始，依次写完整的 <html>、<head>、<body>，并以 </body></html> 结束。包含 UTF-8、viewport 和适配手机的布局。
+            CSS 与交互脚本全部内联，离线可用。不使用外链图片、CDN、框架、密钥、网络请求或数据上传。
+            优先完整实现用户最重要的可操作功能，精简示例内容和样式，控制在约 3000 个输出 token 内；不要因内容过长遗漏页尾。
+            示例数据明确标为示例，不编造实时来源、支付或后端功能。不要声称已经运行、验证或发布。
             """
         case .ppt:
             systemPrompt = WuMindPPTEngine.systemPrompt(
@@ -237,7 +239,13 @@ enum WuMindChatBuildService {
         case .image, .video:
             throw BuildError.invalidArtifact
         case .code:
-            guard let html = WuMindChatBuild.standaloneHTML(answer) else { throw BuildError.invalidArtifact }
+            guard let html = WuMindChatBuild.standaloneHTML(answer) else {
+                let looksLikePage = answer.range(of: #"(?i)<!doctype\s+html|<html\b|<body\b"#, options: .regularExpression) != nil
+                let help = looksLikePage
+                    ? "模型返回的 HTML 不完整或包含多个页面。请放回输入框，缩小到一页并说明最重要的交互，再重新构建。"
+                    : "模型没有返回可用的 HTML 文件。请放回输入框，补充页面与交互要求后重新构建，或切换模型。"
+                throw BuildError.providerFailed(help + " 本次没有生成文件，也没有自动重试。")
+            }
             return Artifact(title: label, bytes: Data(html.utf8), mime: "text/html", fileExtension: "html",
                             detail: "已生成 HTML 文件。可在对话中运行预览、编辑源码或导出。")
         case .ppt:

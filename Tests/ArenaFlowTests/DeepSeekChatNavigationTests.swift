@@ -268,7 +268,13 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         XCTAssertGreaterThan(chat.frame.midY, greeting.frame.midY)
         XCTAssertTrue(app.buttons["wumind.composer.dictate"].isHittable, "语音通话保留在对话首屏")
         XCTAssertTrue(app.buttons["wumind.attach.open"].isHittable)
-        XCTAssertFalse(app.buttons["wumind.webSearch.toggle"].exists, "默认不应把整排工具铺在输入框下")
+        let webSearch = app.buttons["wumind.webSearch.toggle"]
+        XCTAssertTrue(webSearch.isHittable, "联网必须在对话首屏可点，不必打开工作台或更多选项")
+        XCTAssertEqual(webSearch.label, "开启实时联网搜索")
+        webSearch.tap()
+        XCTAssertEqual(webSearch.label, "联网搜索已开启")
+        webSearch.tap()
+        XCTAssertEqual(webSearch.label, "开启实时联网搜索")
         XCTAssertTrue(app.buttons["wumind.composer.options"].isHittable)
         let chatShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         chatShot.name = "WuMind-clean-chat"
@@ -666,7 +672,7 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         let options = app.buttons["wumind.composer.options"]
         XCTAssertTrue(options.waitForExistence(timeout: 8) && options.isHittable)
         options.tap()
-        XCTAssertTrue(app.buttons["wumind.webSearch.toggle"].waitForExistence(timeout: 8), "对话选项中缺少联网搜索开关")
+        XCTAssertTrue(app.buttons["wumind.webSearch.toggle"].waitForExistence(timeout: 8), "展开对话选项时仍须保留同一联网开关")
         let thinking = app.buttons["deepSeek.chat.thinking"]
         XCTAssertTrue(thinking.waitForExistence(timeout: 8) && thinking.isHittable, "支持深度思考的模型必须可以切换思考模式")
         let initialThinking = thinking.label
@@ -1641,7 +1647,12 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 15), "拆分后的 WUMIND 输入栏未显示")
         let coldStartToWuMindMs = max(1, Int(Date().timeIntervalSince(launchStarted) * 1000))
 
+        let compactHeight = composer.frame.height
+        XCTAssertGreaterThan(compactHeight, 0)
         composer.tap()
+        let dismissKB = app.buttons["wumind.composer.dismissKeyboard"]
+        XCTAssertTrue(dismissKB.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(composer.frame.height, compactHeight + 22, "点进输入框才展开")
         let typingStarted = Date()
         composer.typeText("Hello WUMIND perf test 12345")
         let typingMs = max(1, Int(Date().timeIntervalSince(typingStarted) * 1000))
@@ -1652,11 +1663,16 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         perfReport.lifetime = .keepAlways
         add(perfReport)
 
-        let dismissKB = app.buttons["wumind.composer.dismissKeyboard"]
-        if dismissKB.waitForExistence(timeout: 4) && dismissKB.isHittable {
-            dismissKB.tap()
-            usleep(250_000)
-        }
+        XCTAssertTrue(dismissKB.isHittable)
+        dismissKB.tap()
+        let compactAgain = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                !dismissKB.exists && abs(composer.frame.height - compactHeight) <= 2
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [compactAgain], timeout: 5), .completed, "收键盘后恢复紧凑高度")
+        XCTAssertTrue((composer.value as? String ?? "").contains("Hello WUMIND perf test 12345"), "收起不丢草稿")
 
         let attachBtn = app.descendants(matching: .any).matching(identifier: "wumind.attach.open").firstMatch
         XCTAssertTrue(attachBtn.waitForExistence(timeout: 6), "拆分后的输入栏缺少上传/工具入口")
