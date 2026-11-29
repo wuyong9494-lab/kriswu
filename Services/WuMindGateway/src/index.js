@@ -968,6 +968,29 @@ async function handleChatRecovery(request, env) {
   });
 }
 
+// AIHubMix qwen-flash is sold at the <=128K upstream input tier in WuMind.
+// A conservative UTF-8 byte limit plus bounded chat-template overhead keeps
+// text-only requests away from the next tier without guessing token counts.
+export function qwenFlashShortTierError(modelID, provider, systemPrompt, messages) {
+  if (provider !== "aihubmix" || modelID !== "qwen-flash") return null;
+  if (messages.length > 128) return { code: "input_too_large_for_price_tier", error: "对话历史过长，请开启新对话后再试。本次未扣费。" };
+  const encoder = new TextEncoder();
+  const limit = 96_000;
+  let bytes = encoder.encode(systemPrompt || "").byteLength;
+  for (const message of messages) {
+    if (!message || typeof message !== "object" || (message.content != null && typeof message.content !== "string")) {
+      return { code: "invalid_short_tier_input", error: "该模型试用档仅接受文本消息。本次未扣费。" };
+    }
+    if (Array.isArray(message.images) && message.images.length > 0) {
+      return { code: "vision_not_supported", error: "该模型试用档仅接受文本，不支持图片。本次未扣费。" };
+    }
+    bytes += encoder.encode(message.content || "").byteLength;
+    if (bytes > limit) break;
+  }
+  if (bytes > limit) return { code: "input_too_large_for_price_tier", error: "对话或文件文本过长，请开启新对话或缩短输入。本次未扣费。" };
+  return null;
+}
+
 async function handleChatCompletions(request, env, ctx) {
   const reqStartMs = Date.now();
   const user = await authenticateUser(request, env);
@@ -1004,6 +1027,8 @@ async function handleChatCompletions(request, env, ctx) {
 
   const caps = resolveGatewayChatCapabilities(pricingItem, upstream);
   const systemPrompt = typeof body.systemPrompt === "string" && body.systemPrompt.trim() ? body.systemPrompt.trim() : null;
+  const tierError = qwenFlashShortTierError(pricingItem.id, supply.provider, systemPrompt, rawMessages);
+  if (tierError) return json(tierError, 400);
   const deepThinkingRequested = Boolean(body.deepThinking);
   const sessionTag = typeof body.sessionTag === "string" ? body.sessionTag.trim().slice(0, 80) : "";
   const idempotencyKey = extractIdempotencyKey(request, body);
@@ -2355,8 +2380,9 @@ async function executeDueCloudSchedules(env, options = {}) {
 
     // 3. AI-execution mode (`ai_run`)
     const resolved = await resolveCatalogModelForExecution(env, config, row.model_id, "chat", parseAIHubMixAllowlist);
-    if (resolved.error || !resolved.model || !resolved.supply || resolved.supply.style !== "openai") {
-      const reason = resolved.error || `模型 ${row.model_id} 当前未开通云端定时调用。`;
+    const tierError = qwenFlashShortTierError(resolved.model?.id, resolved.supply?.provider, null, [{ content: row.prompt }]);
+    if (tierError || resolved.error || !resolved.model || !resolved.supply || resolved.supply.style !== "openai") {
+      const reason = tierError?.error || resolved.error || `模型 ${row.model_id} 当前未开通云端定时调用。`;
       await recordScheduleRun(env, {
         scheduleID: row.id,
         userID: row.user_id,
@@ -4504,7 +4530,7 @@ async function handlePublicModels(request, env) {
   });
 }
 
-const GATEWAY_VERSION = "2026.11.26-image-dual-route";
+const GATEWAY_VERSION = "2026.11.29-qwen-short-tier";
 
 export default {
   async fetch(request, env, ctx) {
