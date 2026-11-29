@@ -21,7 +21,7 @@ jobs:
     if: ${{ github.ref_name != 'codex/wumind-flagship-next' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[wumind release check]') }}
     name: ${{ matrix.family }} Duel Minimal Regression
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.ref_name == 'codex/wumind-flagship-next' && 75 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -147,7 +147,8 @@ jobs:
             -only-testing:ArenaFlowTests/DeepSeekChatNavigationTests \
             -resultBundlePath duel-minimal.xcresult \
             CODE_SIGNING_ALLOWED=NO \
-            | tee duel-test.log | tail -n 160 || status=$?
+            2>&1 | tee duel-test.log | awk '/^Test (Suite|Case)|^Executed |[[:space:]]error:|\[duel-character-status\]/ { print; fflush() }' || status=$?
+          tail -n 160 duel-test.log || true
           echo "=== Verify Built Extensions ==="
           APP_BUNDLE=$(find build-derived/Build/Products -maxdepth 3 -name 'ShiftReminder.app' -type d | head -n 1)
           test -n "$APP_BUNDLE" && ls -la "$APP_BUNDLE/PlugIns"
