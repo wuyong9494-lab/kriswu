@@ -52,7 +52,7 @@ final class DuelOnDemandAssetPackStore: ObservableObject {
         }
     }
 
-    private static let verifiedBox = VerifiedDirectoryBox()
+    private nonisolated static let verifiedBox = VerifiedDirectoryBox()
 
     private static var packRootDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

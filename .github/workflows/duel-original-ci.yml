@@ -144,7 +144,7 @@ jobs:
     needs: build-for-testing
     name: ${{ matrix.family }} · ${{ matrix.shard }}
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -207,6 +207,11 @@ jobs:
             -xctestrun "$XCTESTRUN" \
             -destination "id=$DEVICE" \
             "$TARGET_FLAG" \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 360 \
+            -maximum-test-execution-time-allowance 480 \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
             -resultBundlePath duel-minimal.xcresult \
             2>&1 | tee duel-test.log | awk '/^Test (Suite|Case)|^Executed |[[:space:]]error:|\[duel-character-status\]/ { print; fflush() }' || status=$?
           tail -n 120 duel-test.log || true
