@@ -277,7 +277,7 @@ struct PassPlanView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("数传计划识别")
                         .font(DS.Font.headline)
-                    Text(usingCloud ? "DeepSeek 识别" : "本机离线识别")
+                    Text(usingCloud ? "当前：DeepSeek AI 识别（复杂表格更准）" : "当前：本机离线识别（无需 API Key）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -317,10 +317,19 @@ struct PassPlanView: View {
                             Image(systemName: "camera.fill")
                                 .font(.title3.weight(.semibold))
                             Spacer()
+                            Text("推荐")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.22), in: Capsule())
                         }
                         Text("原相机拍照")
                             .font(.headline.weight(.bold))
-
+                        Text("直接调用系统相机拍摄")
+                            .font(.caption)
+                            .opacity(0.88)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .foregroundStyle(.white)
                     .padding(DS.Space.s)
@@ -346,7 +355,11 @@ struct PassPlanView: View {
                         Text("从相册选图")
                             .font(.headline.weight(.bold))
                             .foregroundStyle(.primary)
-
+                        Text("选取已拍照片或截图")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .padding(DS.Space.s)
                     .frame(maxWidth: .infinity, alignment: .leading)

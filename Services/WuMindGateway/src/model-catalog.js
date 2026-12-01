@@ -478,6 +478,20 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
     lower.includes("gemini-2.5") ||
     lower.includes("gemini-3");
 
+  const isTextOnlyQwen =
+    (lower.includes("qwen") || lower.includes("qwq")) &&
+    !lower.includes("-vl") &&
+    !lower.includes("vl-") &&
+    !lower.includes("omni") &&
+    !lower.includes("vision") &&
+    !lower.includes("qvq");
+  const isTextOnlyOther =
+    lower === "o1-mini" ||
+    lower.startsWith("o1-mini-") ||
+    lower.startsWith("o3-mini") ||
+    lower.includes("gpt-3.5");
+  const supportsVision = vendor !== "DeepSeek" && !isTextOnlyQwen && !isTextOnlyOther;
+
   return {
     modelID: id,
     upstreamProvider,
@@ -490,7 +504,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
     unitPriceYuan: 0,
     supportsThinking,
     supportedParams: {
-      supportsVision: vendor !== "DeepSeek",
+      supportsVision,
       protocol: upstreamProvider === "claude" ? "claude" : upstreamProvider === "gemini" ? "gemini" : "openai_chat",
     },
   };

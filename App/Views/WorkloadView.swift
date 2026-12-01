@@ -67,9 +67,11 @@ struct WorkloadView: View {
             Section {
                 PeriodPager(caption: "\(year)年", title: "\(month)月", back: { move(-1) }, forward: { move(1) })
                 if let first = report.days.first, let last = report.days.last {
-                    Text("\(first.month)/\(first.day) – \(last.month)/\(last.day) · \(report.days.count) 天 · \(report.people.count) 人")
-                        .font(DS.Font.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: DS.Space.xs) {
+                        Chip(text: "\(report.days.count) 天", color: .secondary, icon: "calendar")
+                        Chip(text: "\(first.month)/\(first.day) – \(last.month)/\(last.day)", color: .secondary)
+                        Chip(text: "\(report.people.count) 人", color: .secondary, icon: "person.2")
+                    }
                 }
                 if !report.people.isEmpty {
                     WorkloadBarChart(items: report.people.prefix(12).map {

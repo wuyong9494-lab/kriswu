@@ -16,6 +16,13 @@ struct PeopleProfilesView: View {
         let unconfirmed = Set(store.roster.keys).subtracting(store.settings.profiles.keys).count
         List {
             Section {
+                DutySecondaryBanner(
+                    title: "人员档案与角色规则",
+                    subtitle: "区分轮组别、不轮组别、调度与领导角色，避免统计误算。",
+                    icon: "person.text.rectangle.fill",
+                    color: DS.Palette.accent,
+                    badge: "\(store.settings.profiles.count) 人已建档"
+                )
                 LabeledContent("已建档案", value: "\(store.settings.profiles.count) 人")
                 LabeledContent("还没确认（按排班认的）", value: "\(unconfirmed) 人")
                 if store.canEdit && unconfirmed > 0 {
@@ -50,7 +57,7 @@ struct PeopleProfilesView: View {
                             Spacer()
                             let today = DayKey.today
                             if let role = store.settings.profiles[name]?.role(on: today) {
-                                Text(role.rawValue).font(DS.Font.caption).foregroundStyle(.secondary)
+                                Chip(text: role.rawValue, color: DS.Palette.vivid(for: role.rawValue))
                             } else {
                                 Text("自动：\(store.suggestedRole(name).rawValue)").font(.caption).foregroundStyle(.secondary)
                             }

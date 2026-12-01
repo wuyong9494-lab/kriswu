@@ -70,17 +70,6 @@ struct TodayView: View {
                                 DutyWorkbenchCard(now: context.date)
                             }
                             .staggered(1)
-                            let notes = store.notes(for: store.shift(on: today))
-                            if !notes.isEmpty {
-                                VStack(alignment: .leading, spacing: DS.Space.s) {
-                                    Text("今日排班说明").font(DS.Font.headline).accessibilityAddTraits(.isHeader)
-                                    ForEach(notes, id: \.group) { item in
-                                        GroupNoteView(group: notes.count > 1 ? item.group : nil, note: item.note)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .card()
-                            }
                             NoticeChangeCard().staggered(2)
                             // 下面的卡片按自己排的顺序（设置 › 显示 › 今天页的卡片），游戏已独立放到底部导航栏
                             let hidden = Set(store.settings.hiddenTodayCards)
@@ -185,34 +174,40 @@ struct TodayView: View {
     }
 }
 
+/// 顶部日期：问候小字 → 超大日号 → 月份和星期
 private struct DateHeader: View {
     let date: Date
 
     var body: some View {
         let day = DayKey(date: date, calendar: .app)
-        ViewThatFits(in: .horizontal) {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(Theme.greeting(date))
+                .font(DS.Font.overline)
+                .kerning(1.2)
+                .foregroundStyle(.secondary)
             HStack(alignment: .lastTextBaseline, spacing: DS.Space.s) {
-                dateLabel(day)
-                Text(day.weekdayText).foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                dateLabel(day)
-                Text(day.weekdayText).foregroundStyle(.secondary)
+                Text("\(day.day)")
+                    .font(DS.Font.giant)
+                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: "\(day.month)月")
+                        .font(DS.Font.title)
+                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(day.weekdayText)
+                        .font(DS.Font.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.bottom, DS.Space.xs)
             }
         }
-        .font(DS.Font.callout)
         .accessibilityElement(children: .combine)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, DS.Space.xs)
     }
-
-    private func dateLabel(_ day: DayKey) -> some View {
-        Text(verbatim: "\(day.month)月\(day.day)日")
-            .font(DS.Font.title)
-            .accessibilityAddTraits(.isHeader)
-    }
 }
 
+/// 今天的大卡片：按班次颜色的渐变玻璃卡，超大圆体字显示分工、组别工作内容，下面带明天。
 private struct TodayHero: View {
     @EnvironmentObject private var store: AppStore
     let day: DayKey
@@ -222,81 +217,125 @@ private struct TodayHero: View {
     var body: some View {
         let raw = store.shift(on: day)
         let display = ShiftDisplay(raw: raw, matcher: store.matcher)
-        let isDuty = raw.map { WorkloadCounter.isDuty(store.matcher.displayName($0)) } ?? false
+        // 没排班也用主题色，不再是一块灰
+        let color = display?.color ?? DS.Palette.accent
         let tomorrow = day.adding(days: 1)
         let tomorrowRaw = store.shift(on: tomorrow)
         let nextDisplay = ShiftDisplay(raw: tomorrowRaw, matcher: store.matcher)
+        let isDuty = raw.map { WorkloadCounter.isDuty(store.matcher.displayName($0)) } ?? false
+        let notes = store.notes(for: raw)
         let tomorrowNotes = store.notes(for: tomorrowRaw)
 
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
+        VStack(alignment: .leading, spacing: DS.Space.m) {
             Button(action: onToday) {
-                HStack(alignment: .center, spacing: DS.Space.s) {
-                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                        Label {
-                            Text("今日排班").foregroundStyle(.secondary)
-                        } icon: {
-                            Image(systemName: display?.symbol ?? "calendar")
-                                .foregroundStyle(display?.color ?? DS.Palette.iconSecondary)
-                        }
-                        .font(DS.Font.caption)
-                        Text(display?.name ?? (store.isCovered(day) ? "未排班" : "暂无数据"))
-                            .font(.title2.bold())
-                            .fixedSize(horizontal: false, vertical: true)
-                        if isDuty {
-                            Text("值班到明天 \(store.settings.dutyStart.text)").font(DS.Font.callout)
-                        }
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    HStack {
+                        Label("今天", systemImage: display?.symbol ?? "calendar")
+                            .font(DS.Font.caption)
+                            .padding(.horizontal, DS.Space.xs)
+                            .padding(.vertical, DS.Space.xxs)
+                            .background(Color.white.opacity(0.16), in: Capsule())
+                        Spacer()
                         if store.settings.morningEnabled {
-                            Label("每天 \(store.settings.morning.text) 提醒", systemImage: "bell")
+                            Label("每天 \(store.settings.morning.text)", systemImage: "bell")
                                 .font(DS.Font.caption)
-                                .foregroundStyle(.secondary)
+                                .opacity(0.85)
                         }
                     }
-                    Spacer(minLength: DS.Space.xs)
-                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                        Text(display?.name ?? (store.isCovered(day) ? "未排班" : "暂无数据"))
+                            .font(DS.Font.hero)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                        if isDuty {
+                            Text("值班到明天 \(store.settings.dutyStart.text)")
+                                .font(DS.Font.callout)
+                                .opacity(0.9)
+                        }
+                    }
+                    // 这个组要干什么（电脑版网页上的说明，或自己在设置里填写的）
+                    if !notes.isEmpty {
+                        VStack(alignment: .leading, spacing: DS.Space.s) {
+                            ForEach(notes, id: \.group) { item in
+                                GroupNoteView(group: notes.count > 1 ? item.group : nil, note: item.note,
+                                              cautionBackground: Color.white.opacity(0.14))
+                            }
+                        }
+                        .padding(DS.Space.s)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.current")
-            Divider()
+
             Button(action: onTomorrow) {
                 VStack(alignment: .leading, spacing: DS.Space.xxs) {
                     HStack(spacing: DS.Space.xs) {
-                        Text("明天").font(DS.Font.caption).foregroundStyle(.secondary)
-                        Text(nextDisplay?.name ?? (store.isCovered(tomorrow) ? "未排班" : "—"))
-                            .font(DS.Font.headline)
-                        Spacer(minLength: DS.Space.xs)
-                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                    }
-                    if store.settings.eveningEnabled {
-                        Text("前一天 \(store.settings.evening.text) 提醒")
-                            .font(DS.Font.caption)
-                            .foregroundStyle(.secondary)
+                        Text("明天").font(DS.Font.caption).opacity(0.8)
+                        if let nextDisplay {
+                            Image(systemName: nextDisplay.symbol).font(.system(size: 12, weight: .semibold))
+                            Text(nextDisplay.name).font(DS.Font.callout)
+                        } else {
+                            Text(store.isCovered(tomorrow) ? "未排班" : "—").font(DS.Font.callout)
+                        }
+                        Spacer()
+                        if store.settings.eveningEnabled {
+                            Text("前一天 \(store.settings.evening.text) 提醒").font(DS.Font.caption).opacity(0.7)
+                        }
+                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.6)
                     }
                     if let first = tomorrowNotes.first {
+                        // 明天只看一眼要做的事（注意事项点进去看）
                         let work = GroupNotes.displayLines(GroupNotes.split(first.note).work).joined(separator: " ")
                         if !work.isEmpty {
                             Text(tomorrowNotes.count > 1 ? "\(first.group)：\(work)" : work)
                                 .font(DS.Font.caption)
-                                .foregroundStyle(.secondary)
+                                .opacity(0.75)
                                 .lineLimit(2)
+                                .multilineTextAlignment(.leading)
                         }
                     }
                 }
+                .padding(.top, DS.Space.s)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.22)).frame(height: 0.5) }
                 .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.tomorrow")
         }
-        .buttonStyle(.plain)
-        .card()
+        .foregroundStyle(.white)
+        .padding(DS.Space.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: DS.Radius.xxl, style: .continuous)
+            shape.fill(Theme.gradient(color))
+                // 顶边高光 + 底部一点暗，像一块有厚度的玻璃
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.05)],
+                                                            startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                // 右下角一个很淡的大图标水印，不抢文字
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: display?.symbol ?? "calendar")
+                        .font(.system(size: 108, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(0.07))
+                        .offset(x: 18, y: 26)
+                }
+                .clipShape(shape)
+        }
+        .shadow(color: color.opacity(0.24), radius: 10, x: 0, y: 4)
+        .contentShape(Rectangle())
     }
 }
 
-/// 接下来七天的排班，支持横向浏览。
+/// 接下来 7 天，一格一天，横着滑。采用轻量化预混实心色卡，彻底消除 7 路实时毛玻璃掉帧。
 private struct WeekStrip: View {
     @EnvironmentObject private var store: AppStore
-    @ScaledMetric(relativeTo: .body) private var dayWidth: CGFloat = 74
+    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .body) private var dayWidth: CGFloat = 68
     let from: DayKey
     let onTap: (DayKey) -> Void
 
@@ -307,6 +346,9 @@ private struct WeekStrip: View {
                     let day = from.adding(days: i)
                     let display = ShiftDisplay(raw: store.shift(on: day), matcher: store.matcher)
                     let holiday = ChinaHolidays.isHoliday(day)
+                    let tint = display?.color
+                    let tileFill = tint.map { DS.Palette.cardSurface.blended(with: $0, scheme == .dark ? 0.22 : 0.12) }
+                        ?? DS.Palette.cardSurface
                     Button { onTap(day) } label: {
                         VStack(spacing: DS.Space.xs) {
                             Text(i == 1 ? "明天" : day.weekdayText)
@@ -320,13 +362,16 @@ private struct WeekStrip: View {
                             Text(display?.name ?? (store.isCovered(day) ? "未排" : "—"))
                                 .font(DS.Font.caption)
                                 .foregroundStyle(display == nil ? .secondary : .primary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
                         .padding(.vertical, DS.Space.s)
-                        .frame(width: dayWidth)
-                        .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m))
-                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.m).strokeBorder(DS.Palette.hairline))
+                        .frame(width: dayWidth, minHeight: 112)
+                        .background(tileFill, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                                .strokeBorder((tint ?? DS.Palette.hairline).opacity(tint == nil ? 1 : 0.35), lineWidth: 1)
+                        )
                         .accessibilityElement(children: .combine)
                     }
                     .buttonStyle(PressableStyle())

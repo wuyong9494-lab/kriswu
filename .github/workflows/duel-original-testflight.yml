@@ -157,18 +157,16 @@ jobs:
         working-directory: source
         shell: bash -eo pipefail {0}
         env:
+          WUMIND_PRODUCTION_GATEWAY_URL: https://wumind-billing-gateway.wuyong9494.workers.dev
           WUMIND_TEST_ENDPOINT: ${{ vars.WUMIND_TEST_GATEWAY_URL }}
           TARGET_BUILD: ${{ steps.preflight.outputs.build_number }}
           TARGET_VERSION: ${{ steps.preflight.outputs.version }}
         run: |
-          # Older pinned revisions predate the separate WuMind testing configuration.
           archive_config=Release
-          endpoint_settings=()
-          if [[ -f scripts/validate_wumind_gateway_build.py ]]; then
+          endpoint_settings=("WUMIND_PRODUCTION_GATEWAY_URL=$WUMIND_PRODUCTION_GATEWAY_URL")
+          if [[ -n "$WUMIND_TEST_ENDPOINT" && -f scripts/validate_wumind_gateway_build.py ]]; then
             archive_config=Testing
-            if [[ -n "$WUMIND_TEST_ENDPOINT" ]]; then
-              endpoint_settings+=("WUMIND_TEST_GATEWAY_URL=$WUMIND_TEST_ENDPOINT")
-            fi
+            endpoint_settings=("WUMIND_TEST_GATEWAY_URL=$WUMIND_TEST_ENDPOINT")
           fi
           xcodebuild archive \
             -project ShiftReminder.xcodeproj \
@@ -190,7 +188,10 @@ jobs:
             | sort -u | tee concurrency.log | head -40 || true
           test ! -s concurrency.log || { echo "::error::Concurrency warnings found in Release archive"; exit 1; }
 
-      - name: Verify signature, versions, bundled 3D heroes and guard against duplicate build
+      - name: Verify signature, versions, bundled 3D heroes, gateway URL and guard against duplicate build
+        env:
+          WUMIND_PRODUCTION_GATEWAY_URL: https://wumind-billing-gateway.wuyong9494.workers.dev
+          WUMIND_TEST_ENDPOINT: ${{ vars.WUMIND_TEST_GATEWAY_URL }}
         run: |
           set -euo pipefail
           codesign --verify --deep --strict source/build/ShiftReminder.xcarchive/Products/Applications/ShiftReminder.app
@@ -198,6 +199,16 @@ jobs:
             --manifest .github/releases/duel-original-testflight.json \
             --state delivery-state.json \
             --archive source/build/ShiftReminder.xcarchive
+          python3 - <<'PY'
+          import os, plistlib
+          path = "source/build/ShiftReminder.xcarchive/Products/Applications/ShiftReminder.app/Info.plist"
+          with open(path, "rb") as f:
+              actual = plistlib.load(f).get("WuMindGatewayURL")
+          expected = (os.environ.get("WUMIND_TEST_ENDPOINT") or os.environ["WUMIND_PRODUCTION_GATEWAY_URL"]).strip()
+          if actual != expected:
+              raise SystemExit(f"::error::Signed app WuMindGatewayURL mismatch: actual={actual!r}, expected={expected!r}")
+          print(f"Signed app WuMind gateway URL verified: {actual}")
+          PY
           python3 .github/scripts/duel_testflight_delivery.py guard --state delivery-state.json
 
       - name: Export and upload build to TestFlight

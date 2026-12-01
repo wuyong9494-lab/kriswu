@@ -117,6 +117,13 @@ struct SettingsView: View {
                 Section("通知与外观") {
                     NavigationLink {
                         Form {
+                            Section {
+                                DutySecondaryBanner(title: "提醒与系统日历",
+                                                    subtitle: "管理早晚班次推送、语音播报、排班变动通知及日历写入。",
+                                                    icon: "bell.badge.fill",
+                                                    color: .orange,
+                                                    badge: reminderSummary)
+                            }
                             reminderSection
                             changesSection
                             calendarSection
@@ -131,6 +138,13 @@ struct SettingsView: View {
 
                     NavigationLink {
                         Form {
+                            Section {
+                                DutySecondaryBanner(title: "外观与主题",
+                                                    subtitle: "调整深浅外观、主题色、首页卡片与班次颜色。",
+                                                    icon: "paintpalette.fill",
+                                                    color: .purple,
+                                                    badge: store.settings.appearance.title)
+                            }
                             displaySection
                         }
                         .appList()
@@ -145,6 +159,13 @@ struct SettingsView: View {
 
                     NavigationLink {
                         Form {
+                            Section {
+                                DutySecondaryBanner(title: "微信定时推送（PushPlus）",
+                                                    subtitle: "将每日班次、排班变动与周报同步推送到微信。",
+                                                    icon: "message.fill",
+                                                    color: DS.Palette.success,
+                                                    badge: store.settings.weChatEnabled ? "已开启" : "未开启")
+                            }
                             weChatSection
                         }
                         .appList()
@@ -271,6 +292,13 @@ struct SettingsView: View {
             Section("排班账号与同步") {
                 NavigationLink {
                     Form {
+                        Section {
+                            DutySecondaryBanner(title: "账号与排班同步",
+                                                subtitle: "配置值班网站登录状态、我的名字别名及自动同步策略。",
+                                                icon: "arrow.triangle.2.circlepath",
+                                                color: DS.Palette.accent,
+                                                badge: syncSummary)
+                        }
                         sourceSection
                         nameSection
                     }

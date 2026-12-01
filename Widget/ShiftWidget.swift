@@ -460,7 +460,7 @@ struct NextDutyView: View {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .widgetPadding()
-            .widgetBackground(Color(hex: "#126776").gradient)
+            .widgetBackground(Color(hex: "#17A2B8").gradient)
         }
     }
 }

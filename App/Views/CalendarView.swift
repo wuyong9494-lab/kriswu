@@ -63,10 +63,13 @@ struct CalendarView: View {
                                     .buttonStyle(.plain)
                                 }
                             }
-                            Text("圆点表示已发布且未排班。")
-                                .font(DS.Font.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: 4) {
+                                Image(systemName: "hand.tap")
+                                Text("格子里是你自己的班，小点是那天没给你排。点一天看全员分工、谁值遥测")
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     .card(padding: DS.Space.s)

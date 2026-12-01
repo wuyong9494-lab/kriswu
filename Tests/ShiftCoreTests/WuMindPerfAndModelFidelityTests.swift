@@ -77,7 +77,24 @@ final class WuMindPerfAndModelFidelityTests: XCTestCase {
         XCTAssertEqual(grok3.thinkingProtocol, .unsupported)
         XCTAssertTrue(grok3.visionAttachments)
 
-        // 6. Dedicated media/voice models blocked in text chat
+        // 6. Text-only Qwen (e.g. live trial qwen-flash) vs Qwen-VL multimodal
+        let qwenFlash = WuMindModelCapabilityMatrix.capabilities(providerRaw: "aihubmix", modelID: "qwen-flash", isRelayBaseURL: true)
+        XCTAssertTrue(qwenFlash.textStreaming)
+        XCTAssertFalse(qwenFlash.visionAttachments)
+        XCTAssertEqual(qwenFlash.thinkingProtocol, .unsupported)
+        let qwenFlashImgViolation = WuMindModelCapabilityMatrix.validateChatRequest(
+            providerRaw: "aihubmix",
+            modelID: "qwen-flash",
+            connectionLabel: "WuMind 内置",
+            isRelayBaseURL: true,
+            deepThinking: false,
+            attachedImageCount: 1
+        )
+        XCTAssertEqual(qwenFlashImgViolation, .visionNotSupported(modelID: "qwen-flash", connectionLabel: "WuMind 内置"))
+        let qwenVL = WuMindModelCapabilityMatrix.capabilities(providerRaw: "aihubmix", modelID: "qwen2.5-vl-72b-instruct", isRelayBaseURL: true)
+        XCTAssertTrue(qwenVL.visionAttachments)
+
+        // 7. Dedicated media/voice models blocked in text chat
         for specialModel in ["gemini-3.1-flash-image", "sora-2", "gpt-4o-realtime-preview"] {
             let v = WuMindModelCapabilityMatrix.validateChatRequest(
                 providerRaw: "openAI",

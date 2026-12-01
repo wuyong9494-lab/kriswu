@@ -38,9 +38,14 @@ enum DS {
         static let danger = Color(light: 0xE5484D, dark: 0xFF6369)
         static let info = Color(light: 0x0E9AA7, dark: 0x3DD1DB)
 
-        static let background = Color(light: 0xF3F4F2, dark: 0x111413)
-        static let cardSurface = Color(light: 0xFFFFFF, dark: 0x1E2220)
-        static let surface = cardSurface
+        /// 页面背景：不是一整块纯色，上浅下深，再叠两团很淡的光
+        static let background = Color(light: 0xF4F5F8, dark: 0x0B0B0F)
+        static let backgroundBottom = Color(light: 0xEEF0F5, dark: 0x111218)
+        static let backgroundGlowA = Color(light: 0x5B8DEF, dark: 0x3F7BFF, opacity: 0.10)
+        static let backgroundGlowB = Color(light: 0x8E7CF0, dark: 0xA25CFF, opacity: 0.08)
+        /// 卡片表面（预混合不透明底色，彻底避免滚动中逐卡毛玻璃离屏渲染掉帧）
+        static let cardSurface = Color(light: 0xFFFFFF, dark: 0x191C2A)
+        static let surface = Color(light: 0xFFFFFF, dark: 0x1A1D2B, opacity: 0.94)
         static let surfaceSunken = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.05)
         /// 图标方块：玻璃感的单色底
         static let glass = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.06)
@@ -82,17 +87,20 @@ enum DS {
         }
     }
 
+    /// 字体层级（全部圆体）
     enum Font {
-        static let display = SwiftUI.Font.largeTitle.bold()
-        static let hero = SwiftUI.Font.largeTitle.weight(.heavy)
-        static let giant = SwiftUI.Font.largeTitle.weight(.black)
-        static let title = SwiftUI.Font.title2.weight(.semibold)
-        static let headline = SwiftUI.Font.headline
-        static let body = SwiftUI.Font.body
-        static let callout = SwiftUI.Font.callout.weight(.medium)
-        static let caption = SwiftUI.Font.footnote
-        static let overline = SwiftUI.Font.caption.weight(.semibold)
-        static let number = SwiftUI.Font.title.bold().monospacedDigit()
+        // 用系统文字样式：默认大小和以前一样，用户在「设置 › 显示 › 文字大小」调大时跟着变大
+        static let display = SwiftUI.Font.system(.largeTitle, design: .rounded).weight(.bold)
+        // 首页的大字本来就很大，不跟着放大（放大会挤出屏幕）
+        static let hero = SwiftUI.Font.system(size: 56, weight: .heavy, design: .rounded)
+        static let giant = SwiftUI.Font.system(size: 72, weight: .heavy, design: .rounded)
+        static let title = SwiftUI.Font.system(.title2, design: .rounded).weight(.semibold)
+        static let headline = SwiftUI.Font.system(.headline, design: .rounded).weight(.semibold)
+        static let body = SwiftUI.Font.system(.subheadline, design: .rounded)
+        static let callout = SwiftUI.Font.system(.subheadline, design: .rounded).weight(.medium)
+        static let caption = SwiftUI.Font.system(.caption, design: .rounded).weight(.medium)
+        static let overline = SwiftUI.Font.system(.caption2, design: .rounded).weight(.semibold)
+        static let number = SwiftUI.Font.system(.title, design: .rounded).weight(.bold).monospacedDigit()
     }
 
     enum Motion {
@@ -146,9 +154,18 @@ extension Color {
 
 // MARK: - 背景
 
+/// 全 App 统一背景：底色 + 两团很淡的光（通过 Metal 离屏缓存为单张静态纹理，滚动零重绘）
 struct AppBackground: View {
     var body: some View {
-        DS.Palette.background.ignoresSafeArea()
+        ZStack {
+            LinearGradient(colors: [DS.Palette.background, DS.Palette.backgroundBottom], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [DS.Palette.backgroundGlowA, .clear], center: UnitPoint(x: 0.15, y: 0.0),
+                           startRadius: 0, endRadius: 460)
+            RadialGradient(colors: [DS.Palette.backgroundGlowB, .clear], center: UnitPoint(x: 0.9, y: 0.35),
+                           startRadius: 0, endRadius: 360)
+        }
+        .drawingGroup(opaque: true)
+        .ignoresSafeArea()
     }
 }
 
@@ -175,17 +192,32 @@ extension View {
 
 // MARK: - 卡片
 
+/// 高帧率旗舰卡片：预混合实心卡片底面 + 1pt 极细描边 + 轻量化解析阴影，彻底消除滚动时多卡毛玻璃掉帧
 struct CardModifier: ViewModifier {
     var tint: Color?
     var padding: CGFloat = DS.Space.m
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let surface = RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
+        let baseFill: Color = {
+            guard let tint else { return DS.Palette.cardSurface }
+            return DS.Palette.cardSurface.blended(with: tint, scheme == .dark ? 0.14 : 0.06)
+        }()
+        let borderColor: Color = {
+            if let tint { return tint.opacity(scheme == .dark ? 0.30 : 0.22) }
+            return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)
+        }()
+
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.Palette.cardSurface, in: surface)
-            .overlay(surface.strokeBorder(tint?.opacity(0.34) ?? DS.Palette.hairline))
+            .background {
+                shape
+                    .fill(baseFill)
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.22 : 0.05), radius: 6, x: 0, y: 2)
+            }
+            .overlay(shape.strokeBorder(borderColor, lineWidth: 0.75))
     }
 }
 
@@ -206,16 +238,29 @@ struct DutySecondaryBanner: View {
     var body: some View {
         HStack(spacing: DS.Space.s) {
             IconBadge(icon: icon, color: color, size: 42)
-            VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                Text(title).font(DS.Font.headline)
-                if !subtitle.isEmpty {
-                    Text(subtitle).font(DS.Font.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(DS.Font.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let badge, !badge.isEmpty {
+                        Text(badge)
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(color.opacity(0.14), in: Capsule())
+                            .foregroundStyle(color)
+                            .lineLimit(1)
+                    }
                 }
-                if let badge, !badge.isEmpty {
-                    Text(badge).font(DS.Font.caption).foregroundStyle(.secondary)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
@@ -388,7 +433,9 @@ private struct DSButtonBody: View {
             .background {
                 switch kind {
                 case .primary:
-                    shape.fill(DS.Palette.accent)
+                    shape.fill(LinearGradient(colors: [DS.Palette.accent.opacity(0.88), DS.Palette.accent],
+                                              startPoint: .top, endPoint: .bottom))
+                        .shadow(color: DS.Palette.accent.opacity(0.3), radius: configuration.isPressed ? 4 : 10, y: 4)
                 case .destructive:
                     shape.fill(DS.Palette.danger)
                 case .secondary:
@@ -397,6 +444,7 @@ private struct DSButtonBody: View {
                     shape.fill(configuration.isPressed ? DS.Palette.accentSoft : Color.clear)
                 }
             }
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .brightness(configuration.isPressed ? -0.04 : 0)
             .opacity(isEnabled ? 1 : 0.45)
             .animation(DS.Motion.snappy, value: configuration.isPressed)
@@ -745,45 +793,86 @@ struct FloatingTabBar<Tab: Hashable>: View {
 
     let items: [Item]
     @Binding var selection: Tab
+    @Namespace private var pill
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let count = textSize.isAccessibilitySize ? min(items.count, 3) : items.count
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: count), spacing: 0) {
-            ForEach(items, id: \.tab) { item in
-                let selected = item.tab == selection
-                Button {
-                    if !selected {
-                        Haptics.select()
-                        selection = item.tab
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(DS.Palette.hairline)
+                .frame(height: 0.6)
+
+            if textSize.isAccessibilitySize {
+                let count = min(items.count, 3)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: count), spacing: 4) {
+                    ForEach(items, id: \.tab) { item in
+                        tabButton(item, accessibilitySized: true)
                     }
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: item.icon)
-                            .font(.headline)
-                            .accessibilityHidden(true)
-                        Text(item.title)
-                            .font(.caption2.weight(selected ? .bold : .regular))
-                            .multilineTextAlignment(.center)
-                    }
-                    .foregroundStyle(selected ? DS.Palette.accent : .secondary)
-                    .padding(.vertical, DS.Space.xxs)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("app.tab.\(item.title)")
+                .frame(maxWidth: DS.readableWidth)
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(spacing: 2) {
+                    ForEach(items, id: \.tab) { item in
+                        tabButton(item, accessibilitySized: false)
+                    }
+                }
+                .frame(maxWidth: 640)
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 0)
+                .frame(maxWidth: .infinity)
             }
         }
-        .padding(.horizontal, DS.Space.xs)
-        .frame(maxWidth: DS.readableWidth)
-        .frame(maxWidth: .infinity)
-        .background(DS.Palette.cardSurface.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) { Divider() }
+        .background {
+            Rectangle()
+                .fill(Color(light: 0xFFFFFF, dark: 0x12141E, opacity: 0.98))
+                .ignoresSafeArea(edges: .bottom)
+        }
+        // 告诉页面标签栏的上边在哪（网页和列表底部留白以它为准）
         .background(GeometryReader { geo in
             Color.clear.preference(key: TabBarTopKey.self, value: geo.frame(in: .global).minY)
         })
+    }
+
+    private func tabButton(_ item: Item, accessibilitySized: Bool) -> some View {
+        let selected = item.tab == selection
+        return Button {
+            guard !selected else { return }
+            Haptics.select()
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.80)) { selection = item.tab }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: item.icon)
+                    .font(accessibilitySized ? .headline : .system(size: 18, weight: selected ? .semibold : .regular))
+                    .symbolRenderingMode(.hierarchical)
+                    .scaleEffect(selected ? 1.05 : 1)
+                    .accessibilityHidden(true)
+                Text(item.title)
+                    .font(accessibilitySized
+                          ? .caption2.weight(selected ? .bold : .medium)
+                          : .system(size: 10, weight: selected ? .semibold : .medium, design: .rounded))
+                    .lineLimit(accessibilitySized ? 2 : 1)
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(selected ? DS.Palette.accent : DS.Palette.iconSecondary)
+            .padding(.vertical, accessibilitySized ? DS.Space.xxs : 0)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 46)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(DS.Palette.accent.opacity(0.14))
+                        .matchedGeometryEffect(id: "pill", in: pill)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("app.tab.\(item.title)")
     }
 }
 

@@ -109,7 +109,13 @@ struct AllFeaturesView: View {
                         }
                         ToastCenter.shared.show("已隐藏值班界面，进入全屏 WUMIND（左上角菜单可恢复）", style: .info)
                     } label: {
-                        Label("切换到 WuMind", systemImage: "rectangle.on.rectangle")
+                        DutySecondaryBanner(
+                            title: "隐藏值班界面 · 纯享 WUMIND",
+                            subtitle: "一键切换为纯全屏 WUMIND AI 界面，不展示任何值班与排班信息。",
+                            icon: "eye.slash.circle.fill",
+                            color: .indigo,
+                            badge: "全屏"
+                        )
                     }
                     .buttonStyle(.plain)
                 }

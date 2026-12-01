@@ -341,7 +341,11 @@ struct RootView: View {
         // 换主题色时整个界面重画一遍
         .id(store.settings.accentTheme)
         .tint(DS.Palette.accent)
-        .preferredColorScheme(store.settings.appearance.colorScheme)
+        .preferredColorScheme(
+            (customCatalogScreen == nil && activeWorkspace == .home)
+                ? .dark
+                : store.settings.appearance.colorScheme
+        )
         .overlay { ToastOverlay() }
         // 点了「先看演示」：仅在进入工作区后提示（绝不叠加在纯净双卡工作区首页上）
         .overlay(alignment: .top) {
@@ -527,6 +531,7 @@ struct RootView: View {
             }
         }
         .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: tab.rawValue) ? .infinity : tabBarTop)
+        .fontDesign(.rounded)
         .onAppear {
             ScreenCatalog.scrollIfAsked()
         }
