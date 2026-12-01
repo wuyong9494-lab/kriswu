@@ -82,6 +82,7 @@ struct WorkspaceLauncherHomeView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace.home.root")
     }
 }
@@ -158,6 +159,7 @@ private struct WorkspaceLauncherCard: View {
                         .scaledToFit()
                         .frame(width: iconSize, height: iconSize)
                         .shadow(color: Color.black.opacity(0.62), radius: 12, x: 0, y: 6)
+                        .accessibilityHidden(true)
 
                     Text(title)
                         .font(.system(size: titleFontSize, weight: .regular, design: .default))
@@ -172,6 +174,7 @@ private struct WorkspaceLauncherCard: View {
                     Image(systemName: "arrow.right")
                         .font(.system(size: max(20, min(cardWidth * 0.064, 26)), weight: .light))
                         .foregroundStyle(Color.white.opacity(0.90))
+                        .accessibilityHidden(true)
                 }
                 .padding(.leading, leadingInset)
                 .padding(.trailing, trailingInset)
