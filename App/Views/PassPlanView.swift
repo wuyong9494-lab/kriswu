@@ -1094,7 +1094,10 @@ struct PassPlanView: View {
                 if imageFormat == .originalImage {
                     if let region = row.region, let data = store.passPlan.strips[region] {
                         WuMindAsyncThumbnailView(
-                            source: .data(cacheKey: "passplan-\(row.id)-\(region)-\(data.count)", data: data),
+                            source: .data(
+                                cacheKey: "passplan-\(store.passPlan.sourceID.uuidString)-\(row.orbit)-\(row.satelliteID)-\(row.start)-\(data.count)",
+                                data: data
+                            ),
                             maxPixelSize: 1200,
                             contentMode: .fit
                         ) {
