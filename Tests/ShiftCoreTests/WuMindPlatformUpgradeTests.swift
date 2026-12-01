@@ -238,9 +238,9 @@ final class WuMindPlatformUpgradeTests: XCTestCase {
 
         XCTAssertNotEqual(dirA, dirB)
         XCTAssertNotEqual(dirA, dirLocal)
-        XCTAssertTrue(dirA.path.contains("/ShortDrama/WM-ALPHA1"))
-        XCTAssertTrue(dirB.path.contains("/ShortDrama/WM-BETA2"))
-        XCTAssertTrue(dirLocal.path.contains("/ShortDrama/local"))
+        XCTAssertTrue(dirA.path.contains("/Accounts/WM-ALPHA1/ShortDrama"))
+        XCTAssertTrue(dirB.path.contains("/Accounts/WM-BETA2/ShortDrama"))
+        XCTAssertTrue(dirLocal.path.contains("/Accounts/local/ShortDrama"))
         XCTAssertFalse(dirUnsafe.path.contains(".."))
 
         let keyA = WuMindAccountStorageScope.scopedDefaultsKey(prefix: "wumind.chat.draft", ownerID: "WM-ALPHA1")
