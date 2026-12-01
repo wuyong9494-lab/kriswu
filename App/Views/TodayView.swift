@@ -366,7 +366,7 @@ private struct WeekStrip: View {
                                 .minimumScaleFactor(0.7)
                         }
                         .padding(.vertical, DS.Space.s)
-                        .frame(width: dayWidth, minHeight: 112)
+                        .frame(minWidth: dayWidth, maxWidth: dayWidth, minHeight: 112)
                         .background(tileFill, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
