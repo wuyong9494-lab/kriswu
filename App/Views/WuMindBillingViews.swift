@@ -1499,10 +1499,26 @@ private struct WuMindAdminPaymentsPage: View {
 
             Section("站外收款") {
                 if configDraft.resolvedBillingMode == .appStoreIAP {
-                    DisclosureGroup("查看或编辑未启用的收款码与指引", isExpanded: $showingInactiveQR) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showingInactiveQR.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text("查看或编辑未启用的收款码与指引")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: showingInactiveQR ? "chevron.down" : "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("wumind.admin.inactiveQR")
+                    if showingInactiveQR {
                         qrFields
                     }
-                    .accessibilityIdentifier("wumind.admin.inactiveQR")
                 } else {
                     qrFields
                 }
