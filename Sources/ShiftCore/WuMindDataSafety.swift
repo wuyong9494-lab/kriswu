@@ -39,6 +39,19 @@ public enum WuMindAccountStorageScope: Sendable {
             .appendingPathComponent(sanitize(ownerID), isDirectory: true)
             .appendingPathComponent("conversations.json")
     }
+
+    /// Account-scoped subdirectory for any non-chat studio/module (`WuMindLocal/Accounts/<owner>/<module>`).
+    public static func moduleDirectoryURL(baseFolder: URL, ownerID: String, moduleName: String) -> URL {
+        baseFolder
+            .appendingPathComponent("Accounts", isDirectory: true)
+            .appendingPathComponent(sanitize(ownerID), isDirectory: true)
+            .appendingPathComponent(sanitize(moduleName), isDirectory: true)
+    }
+
+    /// Account-scoped UserDefaults key (`<prefix>.<sanitizedOwnerID>`).
+    public static func scopedDefaultsKey(prefix: String, ownerID: String) -> String {
+        "\(prefix).\(sanitize(ownerID))"
+    }
 }
 
 /// Persistent per-account tombstone queue for cloud work deletions ("待同步删除").

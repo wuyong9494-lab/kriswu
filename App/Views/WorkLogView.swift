@@ -420,12 +420,17 @@ struct WorkLogDetailView: View {
         List {
             if entry.kind == .photo {
                 Section {
-                    if let url, let image = UIImage(contentsOfFile: url.path) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .accessibilityLabel("记录照片")
-                            .listRowInsets(EdgeInsets())
+                    if let url, FileManager.default.isReadableFile(atPath: url.path) {
+                        WuMindAsyncThumbnailView(
+                            source: .file(url: url),
+                            maxPixelSize: 1600,
+                            contentMode: .fit
+                        ) {
+                            ProgressView()
+                                .frame(maxWidth: .infinity, minHeight: 140)
+                        }
+                        .accessibilityLabel("记录照片")
+                        .listRowInsets(EdgeInsets())
                     } else {
                         AppErrorBannerCard(message: "照片文件暂时无法读取。")
                     }

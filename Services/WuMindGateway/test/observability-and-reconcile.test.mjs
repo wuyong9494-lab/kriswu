@@ -42,6 +42,11 @@ function createMockD1() {
         },
       };
     },
+    async batch(stmts) {
+      const out = [];
+      for (const s of stmts) out.push(await s.run());
+      return out;
+    },
   };
 }
 
@@ -77,10 +82,38 @@ test("POST /v1/telemetry/client ingests non-PII MetricKit summary and exposes 7d
   const db = createMockD1();
   const env = makeEnv(db);
 
-  const ingestRes = await gateway.fetch(
+  // Unauthenticated telemetry submissions must be rejected (401) to prevent public D1 spam
+  const unauthRes = await gateway.fetch(
     new Request("https://gw.test/v1/telemetry/client", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ appVersion: "1.2", buildNumber: "723" }),
+    }),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(unauthRes.status, 401);
+
+  // Register a valid user session first
+  const regRes = await gateway.fetch(
+    new Request("https://gw.test/v1/account/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ displayName: "MetricKit Tester" }),
+    }),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(regRes.status, 200);
+  const reg = await regRes.json();
+
+  const ingestRes = await gateway.fetch(
+    new Request("https://gw.test/v1/telemetry/client", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${reg.userToken}`,
+      },
       body: JSON.stringify({
         appVersion: "1.2",
         buildNumber: "723",

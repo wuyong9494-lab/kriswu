@@ -52,6 +52,40 @@ final class WuMindPPTWorkflowStore: ObservableObject {
 
     private init() {
         restoreLastDeckIfAvailable()
+        WuMindAccountScopeRegistry.shared.registerAccountSwitchHandler { [weak self] _ in
+            self?.reloadForAccountSwitch()
+        }
+    }
+
+    func reloadForAccountSwitch() {
+        generateTask?.cancel()
+        generateTask = nil
+        endBackgroundProtection()
+        topicPrompt = ""
+        theme = .midnightTech
+        slideCount = 8
+        audience = .general
+        webSearchEnabled = false
+        sourceAttachments = []
+        importingAttachment = false
+        companyLogoBase64 = nil
+        rawExcelData = nil
+        rawExcelFilename = nil
+        generating = false
+        regeneratingSlideID = nil
+        stageLabel = ""
+        liveStreamingChars = 0
+        deck = nil
+        selectedSlideIndex = 0
+        exportedPPTXURL = nil
+        exportedPDFURL = nil
+        errorMessage = nil
+        savedAt = nil
+        restoredFromDisk = false
+        lastWebSourcesSummary = nil
+        lastSurgicalEditSummary = nil
+        currentWorkID = nil
+        restoreLastDeckIfAvailable()
     }
 
     func addAttachment(_ doc: WuMindAttachmentParser.ExtractedDocument, rawData: Data? = nil) {
@@ -488,8 +522,17 @@ final class WuMindPPTWorkflowStore: ObservableObject {
     }
 
     private func restoreLastDeckIfAvailable() {
-        guard let url = Self.snapshotURL(create: false),
-              let data = try? Data(contentsOf: url),
+        let rawData: Data?
+        if let url = Self.snapshotURL(create: false), let data = try? Data(contentsOf: url) {
+            rawData = data
+        } else if WuMindAccountScopeRegistry.shared.activeOwnerID == "local",
+                  let legacyURL = Self.legacySnapshotURL(),
+                  let data = try? Data(contentsOf: legacyURL) {
+            rawData = data
+        } else {
+            rawData = nil
+        }
+        guard let data = rawData,
               let snapshot = try? JSONDecoder().decode(PersistedSnapshot.self, from: data) else { return }
         topicPrompt = snapshot.topicPrompt
         theme = snapshot.theme
@@ -517,13 +560,15 @@ final class WuMindPPTWorkflowStore: ObservableObject {
         }
     }
 
-    private static func snapshotURL(create: Bool) -> URL? {
+    private static func legacySnapshotURL() -> URL? {
         guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        let folder = dir.appendingPathComponent("WuMindPPT", isDirectory: true)
-        if create {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        }
-        return folder.appendingPathComponent("last_deck.json")
+        return dir.appendingPathComponent("WuMindPPT", isDirectory: true).appendingPathComponent("last_deck.json")
+    }
+
+    private static func snapshotURL(create: Bool) -> URL? {
+        WuMindAccountScopeRegistry.shared
+            .moduleDirectoryURL(moduleName: "WuMindPPT", create: create)
+            .appendingPathComponent("last_deck.json")
     }
 
     private static func writePPTXFile(deck: WuMindPPTDeck) -> URL? {
@@ -1255,14 +1300,17 @@ struct WuMindPPTStudioView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            if let b64 = slide.imageDataBase64,
-                               let raw = Data(base64Encoded: b64),
-                               let uiImg = UIImage(data: raw) {
-                                Image(uiImage: uiImg)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 96, height: 82)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            if let b64 = slide.imageDataBase64, !b64.isEmpty {
+                                WuMindAsyncThumbnailView(
+                                    source: .base64(cacheKey: "ppt-slide-\(slide.id)-\(b64.count)", base64: b64),
+                                    maxPixelSize: 320,
+                                    contentMode: .fill
+                                ) {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(palette.accent.opacity(0.12))
+                                }
+                                .frame(width: 96, height: 82)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                         }
                     }

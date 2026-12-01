@@ -226,4 +226,104 @@ final class WuMindPlatformUpgradeTests: XCTestCase {
         )
         XCTAssertEqual(resolvedStage, bundledStage)
     }
+
+    // MARK: - Batch A: Per-Account Module Storage & Defaults Isolation
+
+    func testAccountStorageScopeSeparatesModuleDirectoriesAndDefaultsKeys() {
+        let base = URL(fileURLWithPath: "/tmp/wumind-test-base", isDirectory: true)
+        let dirA = WuMindAccountStorageScope.moduleDirectoryURL(baseFolder: base, ownerID: "WM-ALPHA1", moduleName: "ShortDrama")
+        let dirB = WuMindAccountStorageScope.moduleDirectoryURL(baseFolder: base, ownerID: "WM-BETA2", moduleName: "ShortDrama")
+        let dirLocal = WuMindAccountStorageScope.moduleDirectoryURL(baseFolder: base, ownerID: "", moduleName: "ShortDrama")
+        let dirUnsafe = WuMindAccountStorageScope.moduleDirectoryURL(baseFolder: base, ownerID: "../../escape", moduleName: "ShortDrama")
+
+        XCTAssertNotEqual(dirA, dirB)
+        XCTAssertNotEqual(dirA, dirLocal)
+        XCTAssertTrue(dirA.path.contains("/ShortDrama/WM-ALPHA1"))
+        XCTAssertTrue(dirB.path.contains("/ShortDrama/WM-BETA2"))
+        XCTAssertTrue(dirLocal.path.contains("/ShortDrama/local"))
+        XCTAssertFalse(dirUnsafe.path.contains(".."))
+
+        let keyA = WuMindAccountStorageScope.scopedDefaultsKey(prefix: "wumind.chat.draft", ownerID: "WM-ALPHA1")
+        let keyB = WuMindAccountStorageScope.scopedDefaultsKey(prefix: "wumind.chat.draft", ownerID: "WM-BETA2")
+        let keyLocal = WuMindAccountStorageScope.scopedDefaultsKey(prefix: "wumind.chat.draft", ownerID: "")
+        XCTAssertNotEqual(keyA, keyB)
+        XCTAssertEqual(keyA, "wumind.chat.draft.WM-ALPHA1")
+        XCTAssertEqual(keyLocal, "wumind.chat.draft.local")
+    }
+
+    // MARK: - Batch D: Cross-Module Unified Global Search & External Boundary
+
+    func testGlobalSearchEngineRanksAcrossDomainsAndStrictlyBlocksDutyForExternalUsers() {
+        let t1 = Date(timeIntervalSince1970: 1_700_000_100)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_200)
+        let t3 = Date(timeIntervalSince1970: 1_700_000_300)
+
+        let items: [WuMindGlobalSearchItem] = [
+            WuMindGlobalSearchItem(
+                domain: .conversation,
+                targetID: "conv-1",
+                title: "赤河镇 3D 地图方案",
+                body: "讨论主街、木桥、火车站和酒馆的可玩碰撞路线与 GLB 导出验证。",
+                badge: "DeepSeek V4",
+                timestamp: t2
+            ),
+            WuMindGlobalSearchItem(
+                domain: .work,
+                targetID: "work-1",
+                title: "赤河镇",
+                body: "Western town bridge and saloon GLB scene generated via spatial studio.",
+                badge: "3D 场景 · 已完成",
+                timestamp: t1
+            ),
+            WuMindGlobalSearchItem(
+                domain: .workLog,
+                targetID: "log-1",
+                title: "文字 · 遥测 · 2026-12-01",
+                body: "今天交班时顺手测了赤河镇 3D 场景导出与数传计划核对。",
+                badge: "遥测",
+                timestamp: t3
+            ),
+        ]
+
+        // Internal account: receives all 3 domains, exact title match ("赤河镇") ranks #1
+        let internalHits = WuMindGlobalSearchEngine.search(
+            query: "赤河镇",
+            items: items,
+            allowedDomains: Set(WuMindGlobalSearchDomain.allCases),
+            allowDutyData: true
+        )
+        XCTAssertEqual(internalHits.count, 3)
+        XCTAssertEqual(internalHits.first?.domain, .work)
+        XCTAssertEqual(internalHits.first?.targetID, "work-1")
+        XCTAssertTrue(internalHits.contains(where: { $0.domain == .workLog }))
+
+        // External account: even if .workLog is passed in allowedDomains, WorkLog MUST be stripped
+        let externalHits = WuMindGlobalSearchEngine.search(
+            query: "赤河镇",
+            items: items,
+            allowedDomains: Set(WuMindGlobalSearchDomain.allCases),
+            allowDutyData: false
+        )
+        XCTAssertEqual(externalHits.count, 2)
+        XCTAssertFalse(externalHits.contains(where: { $0.domain == .workLog }))
+
+        // External account explicitly querying ONLY .workLog gets empty results
+        let externalWorkLogOnly = WuMindGlobalSearchEngine.search(
+            query: "遥测",
+            items: items,
+            allowedDomains: [.workLog],
+            allowDutyData: false
+        )
+        XCTAssertTrue(externalWorkLogOnly.isEmpty)
+
+        // Multi-token AND query matches only the conversation containing both tokens
+        let multiToken = WuMindGlobalSearchEngine.search(
+            query: "赤河镇 碰撞路线",
+            items: items,
+            allowedDomains: Set(WuMindGlobalSearchDomain.allCases),
+            allowDutyData: true
+        )
+        XCTAssertEqual(multiToken.map(\.targetID), ["conv-1"])
+        XCTAssertTrue(multiToken.first?.snippet.contains("碰撞路线") == true)
+    }
 }

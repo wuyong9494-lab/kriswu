@@ -4926,6 +4926,7 @@ final class WuMindStore: ObservableObject {
         saveTask = nil
         clearInMemoryPrivateState()
         activeStorageOwnerID = targetOwner
+        WuMindAccountScopeRegistry.shared.setActiveOwner(targetOwner, broadcast: true)
         loadAccountPrivateState(for: targetOwner)
         WuMindWorksStore.shared.reloadForCurrentAccount()
     }
@@ -4944,6 +4945,7 @@ final class WuMindStore: ObservableObject {
         registeredDisplayName = ""
         registeredRole = ""
         activeStorageOwnerID = currentStorageOwnerID
+        WuMindAccountScopeRegistry.shared.setActiveOwner(activeStorageOwnerID, broadcast: true)
         saveSettingsOnly()
         loadAccountPrivateState(for: activeStorageOwnerID)
         WuMindWorksStore.shared.reloadForCurrentAccount()
@@ -4971,6 +4973,7 @@ final class WuMindStore: ObservableObject {
         activeSkillID = nil
         pendingAttachments = []
         attachedGitHubContext = nil
+        pendingDutyHandoffDraft = nil
         activeTurnID = nil
         activeGenerationConversationID = nil
         thinkingStartedAt = nil
@@ -5084,6 +5087,7 @@ final class WuMindStore: ObservableObject {
             applySettings(from: sSnap)
             let owner = currentStorageOwnerID
             activeStorageOwnerID = owner
+            WuMindAccountScopeRegistry.shared.setActiveOwner(owner, broadcast: false)
             loadAccountPrivateState(for: owner)
             return
         }
@@ -5093,17 +5097,20 @@ final class WuMindStore: ObservableObject {
               let data = try? Data(contentsOf: legacyURL),
               let legacy = try? JSONDecoder().decode(WuMindDiskSnapshot.self, from: data) else {
             activeStorageOwnerID = currentStorageOwnerID
+            WuMindAccountScopeRegistry.shared.setActiveOwner(activeStorageOwnerID, broadcast: false)
             return
         }
         applySettings(from: legacy)
         // A legacy single-file history belongs to the original account even across build editions.
         if let original = legacy.managedAccountID, !original.isEmpty, original != managedAccountID {
             activeStorageOwnerID = currentStorageOwnerID
+            WuMindAccountScopeRegistry.shared.setActiveOwner(activeStorageOwnerID, broadcast: false)
             loadAccountPrivateState(for: activeStorageOwnerID)
             return
         }
         let owner = currentStorageOwnerID
         activeStorageOwnerID = owner
+        WuMindAccountScopeRegistry.shared.setActiveOwner(owner, broadcast: false)
         conversations = legacy.conversations
         projects = legacy.projects ?? []
         activeProjectID = legacy.activeProjectID

@@ -244,6 +244,7 @@ jobs:
           set -euo pipefail
           python3 -m unittest scripts/test_lint_swiftui_accessibility.py
           python3 scripts/lint_swiftui_accessibility.py App/Views
+          python3 -m unittest scripts/test_build_duel_odr_pack.py
           python3 -m unittest discover -s scripts -p test_validate_wumind_gateway_build.py
           for t in Services/WuMindGateway/test/*.test.mjs; do
             echo "=== Running $t ==="

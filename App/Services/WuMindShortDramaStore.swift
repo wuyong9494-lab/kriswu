@@ -41,22 +41,22 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var lastNotice: String?
 
     @Published var arkModelID: String {
-        didSet { UserDefaults.standard.set(arkModelID, forKey: DefaultsKey.arkModelID) }
+        didSet { persistSetting(arkModelID, prefix: DefaultsKey.arkModelID) }
     }
     @Published var arkBaseURL: String {
-        didSet { UserDefaults.standard.set(arkBaseURL, forKey: DefaultsKey.arkBaseURL) }
+        didSet { persistSetting(arkBaseURL, prefix: DefaultsKey.arkBaseURL) }
     }
     @Published var klingModelName: String {
-        didSet { UserDefaults.standard.set(klingModelName, forKey: DefaultsKey.klingModelName) }
+        didSet { persistSetting(klingModelName, prefix: DefaultsKey.klingModelName) }
     }
     @Published var klingMode: String {
-        didSet { UserDefaults.standard.set(klingMode, forKey: DefaultsKey.klingMode) }
+        didSet { persistSetting(klingMode, prefix: DefaultsKey.klingMode) }
     }
     @Published var klingBaseURL: String {
-        didSet { UserDefaults.standard.set(klingBaseURL, forKey: DefaultsKey.klingBaseURL) }
+        didSet { persistSetting(klingBaseURL, prefix: DefaultsKey.klingBaseURL) }
     }
     @Published var douyinAccountName: String {
-        didSet { UserDefaults.standard.set(douyinAccountName, forKey: DefaultsKey.douyinAccountName) }
+        didSet { persistSetting(douyinAccountName, prefix: DefaultsKey.douyinAccountName) }
     }
 
     var isDouyinAuthorized: Bool {
@@ -65,24 +65,44 @@ final class WuMindShortDramaStore: ObservableObject {
 
     private var activeTask: Task<Void, Never>?
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var activeOwnerID: String = WuMindAccountScopeRegistry.shared.activeOwnerID
+    private var suppressDefaultsPersistence = false
+
+    private func persistSetting(_ value: String, prefix: String) {
+        guard !suppressDefaultsPersistence else { return }
+        let key = WuMindAccountStorageScope.scopedDefaultsKey(prefix: prefix, ownerID: activeOwnerID)
+        UserDefaults.standard.set(value, forKey: key)
+    }
+
+    private static func readSetting(prefix: String, ownerID: String) -> String? {
+        let scopedKey = WuMindAccountStorageScope.scopedDefaultsKey(prefix: prefix, ownerID: ownerID)
+        if let val = UserDefaults.standard.string(forKey: scopedKey) {
+            return val
+        }
+        return ownerID == "local" ? UserDefaults.standard.string(forKey: prefix) : nil
+    }
 
     private init() {
-        let savedArkModel = UserDefaults.standard.string(forKey: DefaultsKey.arkModelID)?
+        let owner = WuMindAccountScopeRegistry.shared.activeOwnerID
+        self.activeOwnerID = owner
+        self.suppressDefaultsPersistence = true
+
+        let savedArkModel = Self.readSetting(prefix: DefaultsKey.arkModelID, ownerID: owner)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         self.arkModelID = (savedArkModel?.isEmpty == false) ? savedArkModel! : VolcengineArkSeedanceClient.defaultModelID
-        self.arkBaseURL = UserDefaults.standard.string(forKey: DefaultsKey.arkBaseURL) ?? ""
+        self.arkBaseURL = Self.readSetting(prefix: DefaultsKey.arkBaseURL, ownerID: owner) ?? ""
 
-        let savedKlingModel = UserDefaults.standard.string(forKey: DefaultsKey.klingModelName)?
+        let savedKlingModel = Self.readSetting(prefix: DefaultsKey.klingModelName, ownerID: owner)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         self.klingModelName = (savedKlingModel?.isEmpty == false) ? savedKlingModel! : KlingOfficialVideoClient.defaultModelName
-        let savedMode = UserDefaults.standard.string(forKey: DefaultsKey.klingMode)
+        let savedMode = Self.readSetting(prefix: DefaultsKey.klingMode, ownerID: owner)
         self.klingMode = (savedMode == "pro") ? "pro" : "std"
-        self.klingBaseURL = UserDefaults.standard.string(forKey: DefaultsKey.klingBaseURL) ?? ""
-        let savedDouyinName = UserDefaults.standard.string(forKey: DefaultsKey.douyinAccountName) ?? ""
+        self.klingBaseURL = Self.readSetting(prefix: DefaultsKey.klingBaseURL, ownerID: owner) ?? ""
+        let savedDouyinName = Self.readSetting(prefix: DefaultsKey.douyinAccountName, ownerID: owner) ?? ""
         self.douyinAccountName = savedDouyinName
 
         let initialProject: WuMindShortDramaProject
-        if let restored = Self.loadSavedProject() {
+        if let restored = Self.loadSavedProject(ownerID: owner) {
             initialProject = restored
         } else {
             initialProject = WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: Self.initialPreferredEngine())
@@ -96,6 +116,58 @@ final class WuMindShortDramaStore: ObservableObject {
         } else {
             self.publishVariants = WuMindMultiPlatformPublishEngine.buildVariants(
                 from: initialProject,
+                douyinAccountName: savedDouyinName,
+                douyinAuthorized: authorized
+            )
+        }
+        self.suppressDefaultsPersistence = false
+
+        WuMindAccountScopeRegistry.shared.registerAccountSwitchHandler { [weak self] newOwner in
+            self?.reloadForAccountSwitch(ownerID: newOwner)
+        }
+    }
+
+    func reloadForAccountSwitch(ownerID: String) {
+        let normalized = WuMindAccountStorageScope.sanitize(ownerID)
+        cancelActiveTask()
+        suppressDefaultsPersistence = true
+        defer { suppressDefaultsPersistence = false }
+
+        activeOwnerID = normalized
+        exportedMP4URL = nil
+        storyboardStatus = ""
+        exportStatus = ""
+        isPolishingPlatformCopy = false
+        isRunningPublishBatch = false
+        publishBatchStatus = ""
+        publishError = nil
+        publishNotice = nil
+        lastError = nil
+        lastNotice = nil
+
+        let savedArkModel = Self.readSetting(prefix: DefaultsKey.arkModelID, ownerID: normalized)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        arkModelID = (savedArkModel?.isEmpty == false) ? savedArkModel! : VolcengineArkSeedanceClient.defaultModelID
+        arkBaseURL = Self.readSetting(prefix: DefaultsKey.arkBaseURL, ownerID: normalized) ?? ""
+        let savedKlingModel = Self.readSetting(prefix: DefaultsKey.klingModelName, ownerID: normalized)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        klingModelName = (savedKlingModel?.isEmpty == false) ? savedKlingModel! : KlingOfficialVideoClient.defaultModelName
+        let savedMode = Self.readSetting(prefix: DefaultsKey.klingMode, ownerID: normalized)
+        klingMode = (savedMode == "pro") ? "pro" : "std"
+        klingBaseURL = Self.readSetting(prefix: DefaultsKey.klingBaseURL, ownerID: normalized) ?? ""
+        let savedDouyinName = Self.readSetting(prefix: DefaultsKey.douyinAccountName, ownerID: normalized) ?? ""
+        douyinAccountName = savedDouyinName
+
+        let nextProject = Self.loadSavedProject(ownerID: normalized)
+            ?? WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: Self.initialPreferredEngine())
+        project = nextProject
+        let authorized = Keychain.douyinOpenID != nil && Keychain.douyinAccessToken != nil
+        if let savedVariants = Self.loadSavedPublishVariants(projectID: nextProject.id),
+           savedVariants.count == WuMindPublishPlatform.allCases.count {
+            publishVariants = savedVariants
+        } else {
+            publishVariants = WuMindMultiPlatformPublishEngine.buildVariants(
+                from: nextProject,
                 douyinAccountName: savedDouyinName,
                 douyinAuthorized: authorized
             )
@@ -766,33 +838,45 @@ final class WuMindShortDramaStore: ObservableObject {
     // MARK: - Persistence & Background Protection
 
     private func persistProject() {
-        guard let url = Self.projectJSONURL(create: true),
+        guard let url = Self.projectJSONURL(ownerID: activeOwnerID, create: true),
               let data = try? JSONEncoder().encode(project) else { return }
         try? data.write(to: url, options: [.atomic, .completeFileProtection])
     }
 
-    private static func loadSavedProject() -> WuMindShortDramaProject? {
-        guard let url = projectJSONURL(create: false),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: data),
-              !decoded.shots.isEmpty else {
-            return nil
+    private static func loadSavedProject(ownerID: String? = nil) -> WuMindShortDramaProject? {
+        let owner = ownerID ?? WuMindAccountScopeRegistry.shared.activeOwnerID
+        if let url = projectJSONURL(ownerID: owner, create: false),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: data),
+           !decoded.shots.isEmpty {
+            return decoded
         }
-        return decoded
+        // One-time legacy fallback strictly for original local owner
+        if owner == "local",
+           let legacyData = try? Data(contentsOf: legacyRootDir().appendingPathComponent("current_project.json")),
+           let decoded = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: legacyData),
+           !decoded.shots.isEmpty {
+            return decoded
+        }
+        return nil
     }
 
-    private static func rootDir(create: Bool) -> URL {
+    private static func legacyRootDir() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("WuMindShortDrama", isDirectory: true)
-        if create {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        return dir
+        return base.appendingPathComponent("WuMindShortDrama", isDirectory: true)
     }
 
-    private static func projectJSONURL(create: Bool) -> URL? {
-        rootDir(create: create).appendingPathComponent("current_project.json")
+    private static func rootDir(ownerID: String? = nil, create: Bool) -> URL {
+        WuMindAccountScopeRegistry.shared.moduleDirectoryURL(
+            moduleName: "WuMindShortDrama",
+            ownerID: ownerID,
+            create: create
+        )
+    }
+
+    private static func projectJSONURL(ownerID: String? = nil, create: Bool) -> URL? {
+        rootDir(ownerID: ownerID, create: create).appendingPathComponent("current_project.json")
     }
 
     private static func projectMediaDir(projectID: UUID, create: Bool) -> URL {

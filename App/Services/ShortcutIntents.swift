@@ -15,6 +15,11 @@ enum ReminderDay: String, AppEnum {
     ]
 }
 
+/// 统一外部账号边界：外部注册/访客账号禁止通过 Siri 或快捷指令读取、同步或写入内部值班数据。
+private enum DutyShortcutAccessGuard {
+    static let deniedMessage = "当前为外部账号，内部值班与排班快捷指令仅对内部人员开放。"
+}
+
 /// 在「快捷指令 › 自动化」里设成每天 7:00 运行，保证 7:30 的提醒用的是最新排班。
 struct SyncScheduleIntent: AppIntent {
     static let title: LocalizedStringResource = "同步排班"
@@ -22,6 +27,9 @@ struct SyncScheduleIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard !AppAccountManager.shared.isExternalRestricted else {
+            return .result(dialog: "\(DutyShortcutAccessGuard.deniedMessage)")
+        }
         let store = AppStore.shared
         guard store.canSync else { return .result(dialog: "还没有设置排班网址") }
         await store.sync(full: false, source: "快捷指令")
@@ -46,6 +54,9 @@ struct SendWeChatReminderIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard !AppAccountManager.shared.isExternalRestricted else {
+            return .result(dialog: "\(DutyShortcutAccessGuard.deniedMessage)")
+        }
         let text: String
         if day == .week {
             text = await AppStore.shared.sendWeChatWeek()
@@ -86,6 +97,9 @@ struct AskShiftIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        guard !AppAccountManager.shared.isExternalRestricted else {
+            return .result(value: DutyShortcutAccessGuard.deniedMessage, dialog: "\(DutyShortcutAccessGuard.deniedMessage)")
+        }
         let store = AppStore.shared
         let date = DayKey.today.adding(days: day.offset)
         let text: String
@@ -112,6 +126,9 @@ struct WhoOnDutyIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        guard !AppAccountManager.shared.isExternalRestricted else {
+            return .result(value: DutyShortcutAccessGuard.deniedMessage, dialog: "\(DutyShortcutAccessGuard.deniedMessage)")
+        }
         let store = AppStore.shared
         let date = DayKey.today.adding(days: day.offset)
         let names = store.dayRoster(date).filter { WorkloadCounter.isDuty($0.post) }.flatMap(\.names)
@@ -128,6 +145,9 @@ struct NextDutyIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        guard !AppAccountManager.shared.isExternalRestricted else {
+            return .result(value: DutyShortcutAccessGuard.deniedMessage, dialog: "\(DutyShortcutAccessGuard.deniedMessage)")
+        }
         let store = AppStore.shared
         let today = DayKey.today
         let text: String
@@ -151,6 +171,9 @@ struct RestAfterDutyIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
+        guard !AppAccountManager.shared.isExternalRestricted else {
+            return .result(value: false, dialog: "\(DutyShortcutAccessGuard.deniedMessage)")
+        }
         let store = AppStore.shared
         let resting = store.isRestingAfterDuty()
         let until = store.settings.restFocusUntil.text
@@ -172,8 +195,66 @@ struct AddWorkNoteIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard !AppAccountManager.shared.isExternalRestricted else {
+            return .result(dialog: "\(DutyShortcutAccessGuard.deniedMessage)")
+        }
         let reply = WorkLogStore.shared.addNote(text) ? "记好了。" : "现在存不进去，解锁手机后再试一次。"
         return .result(dialog: "\(reply)")
+    }
+}
+
+// MARK: - WUMIND AI 快捷指令（账号隔离）
+
+/// 跨对话、作品与（已解锁内部）工作留痕的全局本机 FTS5 检索
+struct SearchWuMindContentIntent: AppIntent {
+    static let title: LocalizedStringResource = "全局检索 WUMIND"
+    static let description = IntentDescription("在当前账号的历史对话、已生成作品（以及已解锁的内部工作留痕）中快速搜索关键词。")
+
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    @Parameter(title: "关键词", requestValueDialog: "想在 WUMIND 里搜索什么关键词？")
+    var query: String
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            let msg = "请输入要搜索的关键词。"
+            return .result(value: msg, dialog: "\(msg)")
+        }
+        let hits = WuMindGlobalSearchBridge.search(query: trimmed, limit: 5)
+        guard !hits.isEmpty else {
+            let msg = "未找到与「\(trimmed)」匹配的记录。"
+            return .result(value: msg, dialog: "\(msg)")
+        }
+        let lines = hits.enumerated().map { idx, hit in
+            "\(idx + 1). [\(hit.domain.title)] \(hit.title)"
+        }.joined(separator: "；")
+        let reply = "找到 \(hits.count) 条匹配：\(lines)。"
+        return .result(value: reply, dialog: "\(reply)")
+    }
+}
+
+/// 播报当前账号在 WUMIND 各工坊（生图、视频、PPT、3D）中的作品任务进度
+struct CheckWuMindWorksIntent: AppIntent {
+    static let title: LocalizedStringResource = "查看 WUMIND 作品进度"
+    static let description = IntentDescription("播报当前账号在 WUMIND 工坊里正在生成、已完成和失败的作品数量及最新一条进度。")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let store = WuMindWorksStore.shared
+        store.reloadForCurrentAccount()
+        let works = store.works
+        guard !works.isEmpty else {
+            let msg = "当前账号还没有保存任何 WUMIND 作品记录。"
+            return .result(value: msg, dialog: "\(msg)")
+        }
+        let active = works.filter(\.isInProgress)
+        let completed = works.filter(\.isCompleted).count
+        let failed = works.filter(\.isFailed).count
+        let latest = works.first.map { "最新一条是「\($0.title)」（\($0.workType.title)·\($0.statusLabel)）" } ?? ""
+        let reply = "当前共有 \(works.count) 个作品：\(active.count) 个进行中、\(completed) 个已完成、\(failed) 个失败。\(latest)"
+        return .result(value: reply, dialog: "\(reply)")
     }
 }
 
@@ -210,6 +291,14 @@ struct ShiftShortcuts: AppShortcutsProvider {
         AppShortcut(intent: CapturePlanIntent(), phrases: [
             "\(.applicationName)拍数传计划",
             "\(.applicationName)发计划",
+        ])
+        AppShortcut(intent: SearchWuMindContentIntent(), phrases: [
+            "\(.applicationName)全局搜索",
+            "用\(.applicationName)搜索",
+        ])
+        AppShortcut(intent: CheckWuMindWorksIntent(), phrases: [
+            "\(.applicationName)作品进度",
+            "查看\(.applicationName)作品进度",
         ])
     }
 }

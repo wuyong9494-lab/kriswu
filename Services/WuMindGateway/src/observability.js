@@ -70,15 +70,116 @@ export function summarizeCatalogTierCoverage(models = []) {
   };
 }
 
+const TELEMETRY_MAX_BODY_BYTES = 8_192;
+
+/**
+ * Fixed-window D1 rate limiter shared across Cloudflare Worker isolates.
+ * Safe for auth/OTP, voucher brute-force protection, and telemetry ingestion.
+ */
+export async function consumeRateLimit(env, { bucketKey, limit, windowSeconds, nowEpoch = Math.floor(Date.now() / 1000) }) {
+  const key = String(bucketKey || "").slice(0, 160);
+  const maxAllowed = Math.max(1, Number(limit || 1));
+  const winSec = Math.max(1, Number(windowSeconds || 60));
+
+  const row = await env.DB.prepare(
+    "SELECT count, window_start_epoch FROM gateway_rate_limits WHERE bucket_key = ?"
+  ).bind(key).first();
+
+  if (!row || nowEpoch - Number(row.window_start_epoch || 0) >= winSec) {
+    await env.DB.prepare(
+      `INSERT INTO gateway_rate_limits (bucket_key, count, window_start_epoch, updated_at)
+       VALUES (?, 1, ?, datetime('now'))
+       ON CONFLICT(bucket_key) DO UPDATE SET
+         count = 1,
+         window_start_epoch = excluded.window_start_epoch,
+         updated_at = datetime('now')`
+    ).bind(key, nowEpoch).run();
+    return { allowed: true, count: 1, remaining: Math.max(0, maxAllowed - 1), retryAfterSeconds: 0 };
+  }
+
+  const currentCount = Number(row.count || 0);
+  const retryAfterSeconds = Math.max(1, winSec - (nowEpoch - Number(row.window_start_epoch || 0)));
+  if (currentCount >= maxAllowed) {
+    return { allowed: false, count: currentCount, remaining: 0, retryAfterSeconds };
+  }
+
+  const nextCount = currentCount + 1;
+  await env.DB.prepare(
+    "UPDATE gateway_rate_limits SET count = count + 1, updated_at = datetime('now') WHERE bucket_key = ?"
+  ).bind(key).run();
+  return { allowed: true, count: nextCount, remaining: Math.max(0, maxAllowed - nextCount), retryAfterSeconds: 0 };
+}
+
+/**
+ * Reads current rate-limit bucket without incrementing (used to block already-locked voucher brute force before DB query).
+ */
+export async function peekRateLimit(env, { bucketKey, limit, windowSeconds, nowEpoch = Math.floor(Date.now() / 1000) }) {
+  const key = String(bucketKey || "").slice(0, 160);
+  const maxAllowed = Math.max(1, Number(limit || 1));
+  const winSec = Math.max(1, Number(windowSeconds || 60));
+  const row = await env.DB.prepare(
+    "SELECT count, window_start_epoch FROM gateway_rate_limits WHERE bucket_key = ?"
+  ).bind(key).first();
+  if (!row || nowEpoch - Number(row.window_start_epoch || 0) >= winSec) {
+    return { allowed: true, count: 0, retryAfterSeconds: 0 };
+  }
+  const currentCount = Number(row.count || 0);
+  const retryAfterSeconds = Math.max(1, winSec - (nowEpoch - Number(row.window_start_epoch || 0)));
+  return { allowed: currentCount < maxAllowed, count: currentCount, retryAfterSeconds };
+}
+
+/**
+ * Periodic TTL pruning called by scheduled Cron so operational D1 tables never grow unboundedly.
+ */
+export async function pruneExpiredOperationalRows(env, { nowEpoch = Math.floor(Date.now() / 1000) } = {}) {
+  if (!env?.DB) return { pruned: {} };
+  const results = {};
+  const runDelete = async (label, sql, ...binds) => {
+    try {
+      const res = await env.DB.prepare(sql).bind(...binds).run();
+      results[label] = Number(res?.meta?.changes || 0);
+    } catch {
+      results[label] = 0;
+    }
+  };
+  await runDelete("smsCodes", "DELETE FROM sms_verification_codes WHERE expires_epoch < ?", nowEpoch - 3600);
+  await runDelete("rateLimits", "DELETE FROM gateway_rate_limits WHERE window_start_epoch < ?", nowEpoch - 86400);
+  await runDelete("telemetry", "DELETE FROM client_telemetry_events WHERE created_at < datetime('now', '-90 days')");
+  await runDelete("alerts", "DELETE FROM gateway_alerts_log WHERE last_emitted_epoch < ?", nowEpoch - 90 * 86400);
+  await runDelete("scheduleRuns", "DELETE FROM schedule_runs WHERE executed_at < datetime('now', '-60 days')");
+  await runDelete(
+    "settledReservations",
+    "DELETE FROM credit_reservations WHERE status != 'reserved' AND expires_epoch < ?",
+    nowEpoch - 30 * 86400
+  );
+  return { pruned: results };
+}
+
 /**
  * Ingests anonymized Apple MetricKit / client runtime health summaries
  * (hang counts, max hang ms, crash count, peak memory MB, launch latency).
- * Strictly rejects oversized or PII-bearing payloads.
+ * Requires authenticated user session, enforces 8 KB payload limit and per-user rate limit,
+ * and strictly rejects PII-bearing or oversized payloads.
  */
 export async function handleClientTelemetryIngest(request, env, { json, authenticateUser }) {
+  const user = await authenticateUser(request, env).catch(() => null);
+  if (!user) {
+    return json({ error: "未授权，遥测上报需要有效登录会话。", code: "telemetry_unauthorized" }, 401);
+  }
+
+  const contentLength = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > TELEMETRY_MAX_BODY_BYTES) {
+    return json({ error: "遥测请求体过大。", code: "telemetry_payload_too_large" }, 413);
+  }
+
+  const rawText = await request.text();
+  if (new TextEncoder().encode(rawText).byteLength > TELEMETRY_MAX_BODY_BYTES) {
+    return json({ error: "遥测请求体过大。", code: "telemetry_payload_too_large" }, 413);
+  }
+
   let body;
   try {
-    body = await request.json();
+    body = JSON.parse(rawText);
   } catch {
     return json({ error: "遥测请求体必须是合法 JSON。" }, 400);
   }
@@ -86,7 +187,18 @@ export async function handleClientTelemetryIngest(request, env, { json, authenti
     return json({ error: "遥测请求体无效。" }, 400);
   }
 
-  const user = await authenticateUser(request, env).catch(() => null);
+  const rate = await consumeRateLimit(env, {
+    bucketKey: `telemetry:${user.id}`,
+    limit: 20,
+    windowSeconds: 3600,
+  });
+  if (!rate.allowed) {
+    return json(
+      { error: "遥测上报过于频繁，请稍后再试。", code: "telemetry_rate_limited", retryAfterSeconds: rate.retryAfterSeconds },
+      429
+    );
+  }
+
   const appVersion = String(body.appVersion || "").trim().slice(0, 32);
   const buildNumber = String(body.buildNumber || "").trim().slice(0, 32);
   const osVersion = String(body.osVersion || "").trim().slice(0, 32);
@@ -117,7 +229,7 @@ export async function handleClientTelemetryIngest(request, env, { json, authenti
   )
     .bind(
       eventID,
-      user?.id || null,
+      user.id,
       appVersion,
       buildNumber,
       osVersion,

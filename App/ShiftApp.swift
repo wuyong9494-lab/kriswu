@@ -82,12 +82,24 @@ struct ShiftApp: App {
 
 // 通知的回调系统在主线程调（@preconcurrency：按主线程的代码对待）
 final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate {
+    private var memoryWarningObserver: NSObjectProtocol?
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         NotificationService.registerCategories()
         CrashLog.shared.start()
         WuMindMetricKitMonitor.shared.start()
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                DuelCascadeurCharacterAsset.evictMemoryCaches()
+                DuelEnvironmentAssetCache.evictMemoryCaches()
+            }
+        }
         return true
     }
 

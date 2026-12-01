@@ -274,5 +274,15 @@ export async function ensureSchemaUpgraded(env) {
     )`
   ).run();
 
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS gateway_rate_limits (
+      bucket_key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL DEFAULT 0,
+      window_start_epoch INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  ).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON gateway_rate_limits(window_start_epoch)").run();
+
   upgradedDBs.add(env.DB);
 }

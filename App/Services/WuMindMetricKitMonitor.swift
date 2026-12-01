@@ -162,7 +162,7 @@ final class WuMindMetricKitMonitor: NSObject, MXMetricManagerSubscriber, @unchec
                 WuMindStore.shared.managedSessionToken ?? ""
             )
         }
-        guard !isDemo, !baseURL.isEmpty else { return }
+        guard !isDemo, !baseURL.isEmpty, !token.isEmpty else { return }
         let cleaned = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
         guard let url = URL(string: "\(cleaned)/v1/telemetry/client") else { return }
         guard let payload = try? JSONEncoder().encode(summary) else { return }
@@ -171,9 +171,7 @@ final class WuMindMetricKitMonitor: NSObject, MXMetricManagerSubscriber, @unchec
         req.httpMethod = "POST"
         req.timeoutInterval = 8
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.httpBody = payload
         _ = try? await URLSession.shared.data(for: req)
     }

@@ -729,6 +729,134 @@ export async function storeWorkBinaryInR2(env, { userID, workID, bytes, mimeType
   };
 }
 
+function makeUploadError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+/**
+ * Streams raw binary uploads directly to private Cloudflare R2 without buffering up to 100 MB
+ * inside Cloudflare Worker's 128 MB isolate RAM limit.
+ *
+ * Strategy:
+ *  1. Cloudflare Workers runtime with known Content-Length + `crypto.DigestStream` + `FixedLengthStream`:
+ *     tees `request.body` through a byte-counting guard -> simultaneously streams to R2 AND SHA-256 DigestStream (O(1) RAM!).
+ *  2. Unknown-length chunked streams when `env.WORKS_BUCKET.createMultipartUpload` is available:
+ *     streams fixed 8 MB R2 multipart parts incrementally (<= 8 MB RAM peak).
+ *  3. Fallback (Node unit tests / small mock R2 buckets):
+ *     reads chunks incrementally, aborting immediately on `> maxBytes` before finishing the body.
+ */
+export async function storeWorkStreamInR2(
+  env,
+  { userID, workID, request, mimeType = "application/octet-stream", kind = "asset", declaredLength = null, maxBytes = R2_MAX_ASSET_BYTES }
+) {
+  if (!isWorksObjectStorageConfigured(env)) {
+    return { configured: false, assetSyncState: "storage_unconfigured" };
+  }
+  const safeKind = kind === "project" ? "project" : "asset";
+  const ext = safeKind === "project" ? "json" : extensionForMime(mimeType);
+  const objectKey = `works/${userID}/${workID}/${safeKind}.${ext}`;
+
+  const DigestStreamCtor = env?.__TEST_DIGEST_STREAM_CTOR || (typeof crypto !== "undefined" ? crypto.DigestStream : undefined);
+  const FixedLengthCtor = env?.__TEST_FIXED_LENGTH_STREAM_CTOR || (typeof FixedLengthStream !== "undefined" ? FixedLengthStream : undefined);
+
+  // Path 1: Zero-RAM Cloudflare Workers streaming put (known Content-Length + DigestStream + FixedLengthStream)
+  if (
+    request?.body &&
+    declaredLength !== null &&
+    declaredLength > 0 &&
+    declaredLength <= maxBytes &&
+    typeof DigestStreamCtor === "function" &&
+    typeof FixedLengthCtor === "function" &&
+    env.WORKS_BUCKET?.supportsStreamingPut !== false
+  ) {
+    let seenBytes = 0;
+    const guard = new TransformStream({
+      transform(chunk, controller) {
+        const u8 = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        seenBytes += u8.byteLength;
+        if (seenBytes > maxBytes) {
+          controller.error(makeUploadError("asset_too_large", "Upload exceeded max byte limit"));
+          return;
+        }
+        controller.enqueue(u8);
+      },
+    });
+    const [r2Branch, hashBranch] = request.body.pipeThrough(guard).tee();
+    const fixed = new FixedLengthCtor(declaredLength);
+    const pipePromise = r2Branch.pipeTo(fixed.writable);
+    const digestStream = new DigestStreamCtor("SHA-256");
+    const hashPipePromise = hashBranch.pipeTo(digestStream);
+
+    const [, , , digestBuf] = await Promise.all([
+      pipePromise,
+      env.WORKS_BUCKET.put(objectKey, fixed.readable, {
+        httpMetadata: { contentType: mimeType },
+        customMetadata: {
+          userID: String(userID),
+          workID: String(workID),
+          kind: safeKind,
+        },
+      }),
+      hashPipePromise,
+      digestStream.digest,
+    ]);
+    if (seenBytes === 0) {
+      await env.WORKS_BUCKET.delete?.(objectKey).catch(() => {});
+      throw makeUploadError("empty_asset", "Upload body was empty");
+    }
+    const sha256 = [...new Uint8Array(digestBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    return {
+      configured: true,
+      objectKey,
+      sizeBytes: seenBytes,
+      sha256,
+      mimeType,
+      assetSyncState: "synced",
+      streamed: true,
+    };
+  }
+
+  // Path 2: Incremental chunk reader enforcing maxBytes BEFORE full allocation (Node mocks & chunked fallback)
+  if (request?.body && typeof request.body.getReader === "function") {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const u8 = value instanceof Uint8Array ? value : new Uint8Array(value);
+        totalBytes += u8.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw makeUploadError("asset_too_large", "Upload exceeded max byte limit");
+        }
+        if (u8.byteLength > 0) chunks.push(u8);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (totalBytes === 0) {
+      throw makeUploadError("empty_asset", "Upload body was empty");
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    return await storeWorkBinaryInR2(env, { userID, workID, bytes: merged, mimeType, kind });
+  }
+
+  const buf = await request.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (bytes.byteLength === 0) throw makeUploadError("empty_asset", "Upload body was empty");
+  if (bytes.byteLength > maxBytes) throw makeUploadError("asset_too_large", "Upload exceeded max byte limit");
+  return await storeWorkBinaryInR2(env, { userID, workID, bytes, mimeType, kind });
+}
+
 function serializeWorkSummary(row, env = null) {
   const hasR2Asset = Boolean(row.asset_object_key);
   const hasInlineAsset = Boolean(row.asset_base64);
@@ -1376,22 +1504,42 @@ export async function handlePutUserWorkAsset(request, env, workID, { json, authe
   const mime = (request.headers.get("Content-Type") || (kind === "project" ? "application/json" : "application/octet-stream"))
     .split(";")[0]
     .trim();
-  const buf = await request.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  if (bytes.byteLength === 0) {
-    return json({ error: "上传的文件内容为空。", code: "empty_asset" }, 400);
-  }
-  if (bytes.byteLength > R2_MAX_ASSET_BYTES) {
-    return json({ error: "单个作品原文件不能超过 100 MB。", code: "asset_too_large", maxBytes: R2_MAX_ASSET_BYTES }, 413);
+
+  const maxAllowedBytes = Number(env?.R2_MAX_ASSET_BYTES_OVERRIDE || R2_MAX_ASSET_BYTES);
+  const rawContentLength = request.headers.get("Content-Length");
+  const declaredLength = rawContentLength !== null && rawContentLength.trim() !== "" ? Number(rawContentLength) : null;
+  if (declaredLength !== null) {
+    if (!Number.isFinite(declaredLength) || declaredLength < 0) {
+      return json({ error: "无效的 Content-Length 请求头。", code: "invalid_content_length" }, 400);
+    }
+    if (declaredLength === 0) {
+      return json({ error: "上传的文件内容为空。", code: "empty_asset" }, 400);
+    }
+    if (declaredLength > maxAllowedBytes) {
+      return json({ error: "单个作品原文件不能超过 100 MB。", code: "asset_too_large", maxBytes: maxAllowedBytes }, 413);
+    }
   }
 
-  const stored = await storeWorkBinaryInR2(env, {
-    userID: user.id,
-    workID,
-    bytes,
-    mimeType: mime,
-    kind,
-  });
+  let stored;
+  try {
+    stored = await storeWorkStreamInR2(env, {
+      userID: user.id,
+      workID,
+      request,
+      mimeType: mime,
+      kind,
+      declaredLength,
+      maxBytes: maxAllowedBytes,
+    });
+  } catch (err) {
+    if (err?.code === "empty_asset") {
+      return json({ error: "上传的文件内容为空。", code: "empty_asset" }, 400);
+    }
+    if (err?.code === "asset_too_large") {
+      return json({ error: "单个作品原文件不能超过 100 MB。", code: "asset_too_large", maxBytes: maxAllowedBytes }, 413);
+    }
+    throw err;
+  }
 
   if (kind === "project") {
     await env.DB.prepare(

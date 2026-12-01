@@ -1092,12 +1092,18 @@ struct PassPlanView: View {
                 }
 
                 if imageFormat == .originalImage {
-                    if let region = row.region, let data = store.passPlan.strips[region], let source = UIImage(data: data) {
-                        Image(uiImage: source)
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .accessibilityLabel("这条计划的原图，点开可放大核对与修改")
+                    if let region = row.region, let data = store.passPlan.strips[region] {
+                        WuMindAsyncThumbnailView(
+                            source: .data(cacheKey: "passplan-\(row.id)-\(region)-\(data.count)", data: data),
+                            maxPixelSize: 1200,
+                            contentMode: .fit
+                        ) {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.secondary.opacity(0.08))
+                                .frame(height: 52)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .accessibilityLabel("这条计划的原图，点开可放大核对与修改")
                     } else {
                         Label("缺少这一行的原图切片，点开核对或切换重绘表格", systemImage: "photo.badge.exclamationmark")
                             .font(.caption)

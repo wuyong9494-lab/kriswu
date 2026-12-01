@@ -29,7 +29,20 @@ final class WuMindAgentCoordinator: ObservableObject {
     @Published var lastActionBanner: String? = nil
 
     private let speechSynthesizer = AVSpeechSynthesizer()
-    private let stateFileURL: URL
+
+    private var stateFileURL: URL {
+        WuMindAccountScopeRegistry.shared
+            .moduleDirectoryURL(moduleName: "WuMindAgentOS", create: true)
+            .appendingPathComponent("agent_os_state_v1.json")
+    }
+
+    private static var legacyStateFileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base
+            .appendingPathComponent("WuMindAgentOS", isDirectory: true)
+            .appendingPathComponent("agent_os_state_v1.json")
+    }
 
     private struct PersistedPayload: Codable {
         var taskRuns: [WuMindTaskRun]
@@ -46,11 +59,29 @@ final class WuMindAgentCoordinator: ObservableObject {
     }
 
     private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("WuMindAgentOS", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        self.stateFileURL = dir.appendingPathComponent("agent_os_state_v1.json")
+        loadFromDisk()
+        seedStarterExamplesIfEmpty()
+        WuMindAccountScopeRegistry.shared.registerAccountSwitchHandler { [weak self] _ in
+            self?.reloadForAccountSwitch()
+        }
+    }
+
+    func reloadForAccountSwitch() {
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        isSpeakingLesson = false
+        taskRuns = []
+        projects = []
+        monitorSubscriptions = []
+        monitorNotifications = []
+        quoteComparisons = []
+        liveScreenSession = nil
+        studyCourses = []
+        devVerifications = []
+        miniApps = []
+        shareableWebApps = []
+        taughtWorkflows = []
+        taskGraphs = []
+        lastActionBanner = nil
         loadFromDisk()
         seedStarterExamplesIfEmpty()
     }
@@ -585,7 +616,16 @@ final class WuMindAgentCoordinator: ObservableObject {
     // MARK: - Persistence & Starter Workspace Seeding
 
     private func loadFromDisk() {
-        guard let data = try? Data(contentsOf: stateFileURL),
+        let rawData: Data?
+        if let scoped = try? Data(contentsOf: stateFileURL) {
+            rawData = scoped
+        } else if WuMindAccountScopeRegistry.shared.activeOwnerID == "local",
+                  let legacy = try? Data(contentsOf: Self.legacyStateFileURL) {
+            rawData = legacy
+        } else {
+            rawData = nil
+        }
+        guard let data = rawData,
               let decoded = try? JSONDecoder().decode(PersistedPayload.self, from: data) else {
             return
         }
@@ -617,11 +657,13 @@ final class WuMindAgentCoordinator: ObservableObject {
             taskGraphs: taskGraphs
         )
         if let data = try? JSONEncoder().encode(payload) {
-            try? data.write(to: stateFileURL, options: [.atomic])
+            try? data.write(to: stateFileURL, options: [.atomic, .completeFileProtection])
         }
     }
 
     private func seedStarterExamplesIfEmpty() {
+        // External accounts must never be seeded with internal satellite-duty tender/textbook examples.
+        guard !AppAccountManager.shared.isExternalRestricted else { return }
         if projects.isEmpty {
             let project = WuMindProjectArtifactGraph(
                 title: "某卫星地面测控站运维服务投标项目",

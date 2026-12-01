@@ -469,6 +469,18 @@ final class DuelCascadeurCharacterAsset {
             }
         }
     }
+
+    /// Reclaims decoded 3D character meshes, textures, and background prewarm work on memory warnings
+    /// so heavy WuMind creative studios (3D/Video/PPT) avoid Jetsam termination after leaving Duel.
+    static func evictMemoryCaches() {
+        prewarmChainTask?.cancel()
+        prewarmChainTask = nil
+        for task in inflightTasks.values {
+            task.cancel()
+        }
+        inflightTasks.removeAll()
+        assetCache.removeAll()
+    }
 }
 
 /// Shared off-main-thread cache for the sculpted PBR 3D Sanctuary stage, Dark-Lacquer Samurai
@@ -707,16 +719,45 @@ enum DuelEnvironmentAssetCache {
         return loaded
     }
 
+    private static var prewarmAllTask: Task<Void, Never>?
+
     static func prewarmStageAsync() async {
         _ = await loadStageAsync()
     }
 
     static func prewarmAll() {
-        Task(priority: .utility) {
+        prewarmAllTask?.cancel()
+        prewarmAllTask = Task(priority: .utility) {
             _ = await loadStageAsync()
+            if Task.isCancelled { return }
             _ = await loadLegionChainAsync()
+            if Task.isCancelled { return }
             _ = await loadMonkeyPillarAsync()
         }
+    }
+
+    /// Reclaims cached 3D sanctuary stage and prop meshes/textures when iOS issues a memory warning.
+    static func evictMemoryCaches() {
+        prewarmAllTask?.cancel()
+        prewarmAllTask = nil
+        stageTask?.cancel()
+        stageTask = nil
+        retainerTask?.cancel()
+        retainerTask = nil
+        spiritWolfTask?.cancel()
+        spiritWolfTask = nil
+        spiritOwlTask?.cancel()
+        spiritOwlTask = nil
+        legionChainTask?.cancel()
+        legionChainTask = nil
+        monkeyPillarTask?.cancel()
+        monkeyPillarTask = nil
+        stageModel = nil
+        retainerModel = nil
+        spiritWolfModel = nil
+        spiritOwlModel = nil
+        legionChainModel = nil
+        monkeyPillarModel = nil
     }
 }
 

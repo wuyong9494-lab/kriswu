@@ -22,6 +22,7 @@ struct WuMindWorkbenchView: View {
     let onOpenSettings: () -> Void
     let onSwitchToWorks: () -> Void
     let onStartDeepResearch: () -> Void
+    var onOpenConversation: ((UUID) -> Void)? = nil
 
     private enum TaskStatusFilter: String, CaseIterable, Identifiable {
         case all = "全部"
@@ -38,6 +39,7 @@ struct WuMindWorkbenchView: View {
     @State private var showPipelines = false
     @State private var showQueue = false
     @State private var showManagement = false
+    @State private var showingGlobalSearch = false
     @State private var statusFilter: TaskStatusFilter = .all
     @State private var selectedDetailWork: WuMindLocalWork? = nil
     @State private var refreshingWorkID: String? = nil
@@ -88,6 +90,21 @@ struct WuMindWorkbenchView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await worksStore.syncFromCloud() }
             .accessibilityIdentifier("wumind.workbench.scroll")
+        }
+        .sheet(isPresented: $showingGlobalSearch) {
+            WuMindGlobalSearchSheet(
+                store: store,
+                onOpenConversation: { id in
+                    onOpenConversation?(id)
+                },
+                onOpenWork: { work in
+                    selectedDetailWork = work
+                },
+                onOpenWorkLog: {
+                    AppDelegate.pendingRoute = "workLog"
+                    NotificationCenter.default.post(name: .openRoute, object: nil)
+                }
+            )
         }
         .sheet(item: $selectedDetailWork) { work in
             WuMindWorkDetailSheet(
@@ -152,11 +169,21 @@ struct WuMindWorkbenchView: View {
     }
 
     private var headerRow: some View {
-        HStack {
+        HStack(spacing: 4) {
             Text("工作台")
                 .font(DS.Font.display)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            Button {
+                showingGlobalSearch = true
+            } label: {
+                Image(systemName: "text.magnifyingglass")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("全局检索")
+            .accessibilityIdentifier("wumind.workbench.globalSearch")
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 17, weight: .medium))

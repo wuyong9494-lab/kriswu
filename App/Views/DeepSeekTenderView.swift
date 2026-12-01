@@ -70,6 +70,29 @@ final class TenderWorkflowStore: ObservableObject {
 
     private init() {
         restoreLastDraftIfAvailable()
+        WuMindAccountScopeRegistry.shared.registerAccountSwitchHandler { [weak self] _ in
+            self?.reloadForAccountSwitch()
+        }
+    }
+
+    func reloadForAccountSwitch() {
+        task?.cancel()
+        task = nil
+        endBackgroundProtection()
+        selectedDocument = nil
+        facts = ""
+        operation = nil
+        stage = ""
+        problem = nil
+        result = nil
+        generatedFacts = nil
+        generatedFilename = nil
+        savedAt = nil
+        restoredFromDisk = false
+        original = nil
+        export = nil
+        exportProblem = nil
+        restoreLastDraftIfAvailable()
     }
 
     func selectDocument(_ document: Document?) {
@@ -232,8 +255,17 @@ final class TenderWorkflowStore: ObservableObject {
     }
 
     private func restoreLastDraftIfAvailable() {
-        guard let url = Self.draftSnapshotURL(create: false),
-              let data = try? Data(contentsOf: url),
+        let rawData: Data?
+        if let url = Self.draftSnapshotURL(create: false), let data = try? Data(contentsOf: url) {
+            rawData = data
+        } else if WuMindAccountScopeRegistry.shared.activeOwnerID == "local",
+                  let legacyURL = Self.legacyDraftSnapshotURL(),
+                  let data = try? Data(contentsOf: legacyURL) {
+            rawData = data
+        } else {
+            rawData = nil
+        }
+        guard let data = rawData,
               let snapshot = try? JSONDecoder().decode(PersistedDraftSnapshot.self, from: data) else { return }
         facts = snapshot.facts
         generatedFacts = snapshot.facts
@@ -244,15 +276,17 @@ final class TenderWorkflowStore: ObservableObject {
         makeExport()
     }
 
-    private static func draftSnapshotURL(create: Bool) -> URL? {
+    private static func legacyDraftSnapshotURL() -> URL? {
         guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }
-        let folder = dir.appendingPathComponent("WuMindTender", isDirectory: true)
-        if create {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        }
-        return folder.appendingPathComponent("last_draft.json")
+        return dir.appendingPathComponent("WuMindTender", isDirectory: true).appendingPathComponent("last_draft.json")
+    }
+
+    private static func draftSnapshotURL(create: Bool) -> URL? {
+        WuMindAccountScopeRegistry.shared
+            .moduleDirectoryURL(moduleName: "WuMindTender", create: create)
+            .appendingPathComponent("last_draft.json")
     }
 
     private static func sanitizedExportBasename(_ raw: String) -> String {

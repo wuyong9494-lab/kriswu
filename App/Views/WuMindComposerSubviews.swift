@@ -179,12 +179,18 @@ struct WuMindComposerAttachmentsStrip: View {
 
     private func attachmentChip(_ item: WuMindAttachment) -> some View {
         HStack(spacing: 6) {
-            if let jpeg = item.document.imageJPEGData, let thumb = UIImage(data: jpeg) {
-                Image(uiImage: thumb)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            if let jpeg = item.document.imageJPEGData {
+                WuMindAsyncThumbnailView(
+                    source: .data(cacheKey: "att-\(item.id.uuidString)", data: jpeg),
+                    maxPixelSize: 96,
+                    contentMode: .fill
+                ) {
+                    Image(systemName: item.iconName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(item.tintColor)
+                }
+                .frame(width: 28, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
                 Image(systemName: item.iconName)
                     .font(.system(size: 11, weight: .semibold))

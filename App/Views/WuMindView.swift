@@ -11,8 +11,14 @@ import UniformTypeIdentifiers
 private final class WuMindComposerDraftState: ObservableObject {
     @Published var text: String = ""
 
-    private let storageKey = "wumind.unsentDraft.v1"
+    private let legacyStorageKey = "wumind.unsentDraft.v1"
+    private let keyPrefix = "wumind.unsentDraft.v2"
+    private var activeOwnerID: String = WuMindAccountScopeRegistry.shared.activeOwnerID
     private var persistTask: Task<Void, Never>?
+
+    private var storageKey: String {
+        WuMindAccountStorageScope.scopedDefaultsKey(prefix: keyPrefix, ownerID: activeOwnerID)
+    }
 
     var cleaned: String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,11 +39,32 @@ private final class WuMindComposerDraftState: ObservableObject {
         UserDefaults.standard.removeObject(forKey: storageKey)
     }
 
-    func restoreIfEmpty() {
-        guard text.isEmpty,
-              let saved = UserDefaults.standard.string(forKey: storageKey),
-              !saved.isEmpty else { return }
+    func switchAccount(to ownerID: String) {
+        let normalized = WuMindAccountStorageScope.sanitize(ownerID)
+        guard normalized != activeOwnerID else { return }
+        flushPersist()
+        persistTask?.cancel()
+        persistTask = nil
+        activeOwnerID = normalized
+        let saved = UserDefaults.standard.string(forKey: storageKey) ?? ""
         text = saved
+    }
+
+    func restoreIfEmpty() {
+        activeOwnerID = WuMindAccountScopeRegistry.shared.activeOwnerID
+        guard text.isEmpty else { return }
+        if let saved = UserDefaults.standard.string(forKey: storageKey), !saved.isEmpty {
+            text = saved
+            return
+        }
+        // One-time legacy fallback strictly for original local owner; NEVER expose to other accounts.
+        if activeOwnerID == "local",
+           let legacy = UserDefaults.standard.string(forKey: legacyStorageKey),
+           !legacy.isEmpty {
+            text = legacy
+            UserDefaults.standard.set(legacy, forKey: storageKey)
+            UserDefaults.standard.removeObject(forKey: legacyStorageKey)
+        }
     }
 
     func schedulePersist() {
@@ -394,6 +421,16 @@ struct WuMindWorkspaceView: View {
                                 selectedMainTab = .chat
                                 composerFocused = true
                                 ToastCenter.shared.show("已开启「联网深度调研」模式", style: .success)
+                            },
+                            onOpenConversation: { convoID in
+                                if isTemporaryChat {
+                                    exitTemporaryChat()
+                                }
+                                store.activeConversationID = convoID
+                                selectedChatBuild = nil
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                    selectedMainTab = .chat
+                                }
                             }
                         )
                     } else {
@@ -478,7 +515,11 @@ struct WuMindWorkspaceView: View {
             Color.clear
                 .photosPicker(isPresented: $showingPhotoPicker, selection: $pickedPhotoItem, matching: .images)
         )
-        .onChange(of: store.currentStorageOwnerID) { _ in footageSource = nil; chatBuildMediaRoute = nil }
+        .onChange(of: store.currentStorageOwnerID) { newOwner in
+            footageSource = nil
+            chatBuildMediaRoute = nil
+            draftState.switchAccount(to: newOwner)
+        }
         .onChange(of: store.activeConversationID) { id in
             if id != footageConversationID { footageSource = nil }
         }

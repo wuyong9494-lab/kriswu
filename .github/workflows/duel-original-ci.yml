@@ -149,7 +149,7 @@ jobs:
       fail-fast: false
       matrix:
         family: [iPhone, iPad]
-        shard: [duel-3d, wumind-duty]
+        shard: [duel-3d, wumind-a, wumind-b]
     steps:
       - name: Select Xcode
         run: |
@@ -196,17 +196,42 @@ jobs:
           set -o pipefail
           XCTESTRUN=$(find build-derived/Build/Products -maxdepth 2 -name '*.xctestrun' | head -n 1)
           test -n "$XCTESTRUN"
+          WUMIND_B_TESTS=(
+            testProviderChooserOpensWithoutContactingAI
+            testDutyWorkbenchPassPlanAndTenderNavigation
+            testPassPlanSequentialSendAndManualEdit
+            testHideDutyToFullScreenWuMindAndRestore
+            testWuMindDutyIntranetQueryAndUnifiedAgentOS
+            testWuMindAdminBillingNonOcclusion
+            testDutyLargeTextCalendarFromLauncher
+            testGroundStationAddSaveWithKeyboardOpenAndReEdit
+            testDeepSubpageHidesBottomTabBarAndRestoresOnPop
+            testWuMindColdStartComposerAttachmentsAndVoiceStability
+            testExternalLoginFormAllowsKeyboardDismissAndMethodSwitch
+            testExternalRoleOpensProfileAndPhoneLogin
+            testDutySettingsOpensEncryptedSync
+          )
+          TARGET_FLAGS=()
           if [ "$SHARD" = "duel-3d" ]; then
-            TARGET_FLAG="-only-testing:ArenaFlowTests/DuelOriginalMinimalFlowTests"
+            TARGET_FLAGS+=("-only-testing:ArenaFlowTests/DuelOriginalMinimalFlowTests")
+          elif [ "$SHARD" = "wumind-a" ]; then
+            # Runs all DeepSeekChatNavigationTests except the wumind-b subset,
+            # so any newly added tests are automatically covered without drift.
+            TARGET_FLAGS+=("-only-testing:ArenaFlowTests/DeepSeekChatNavigationTests")
+            for t in "${WUMIND_B_TESTS[@]}"; do
+              TARGET_FLAGS+=("-skip-testing:ArenaFlowTests/DeepSeekChatNavigationTests/$t")
+            done
           else
-            TARGET_FLAG="-only-testing:ArenaFlowTests/DeepSeekChatNavigationTests"
+            for t in "${WUMIND_B_TESTS[@]}"; do
+              TARGET_FLAGS+=("-only-testing:ArenaFlowTests/DeepSeekChatNavigationTests/$t")
+            done
           fi
           rm -rf duel-minimal.xcresult duel-test.log
           status=0
           xcodebuild test-without-building \
             -xctestrun "$XCTESTRUN" \
             -destination "id=$DEVICE" \
-            "$TARGET_FLAG" \
+            "${TARGET_FLAGS[@]}" \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 360 \
             -maximum-test-execution-time-allowance 480 \

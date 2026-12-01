@@ -68,6 +68,43 @@ final class WuMindSpatial3DStore: ObservableObject {
         }
         self.persistCurrentScene()
         self.refreshProjectIndex()
+
+        WuMindAccountScopeRegistry.shared.registerAccountSwitchHandler { [weak self] _ in
+            self?.reloadForAccountSwitch()
+        }
+    }
+
+    func reloadForAccountSwitch() {
+        generationTask?.cancel()
+        generationTask = nil
+        isGenerating = false
+        generationStatus = ""
+        lastError = nil
+        lastNotice = nil
+        selectedNodeID = nil
+        activeFloorFilter = nil
+        hideRoofs = false
+        hideExteriorWalls = false
+        activeWorkID = nil
+        activeBlueprintDraft = nil
+        activeBlueprintImage = nil
+        selectedBlueprintOpeningID = nil
+        redoStack = []
+        clearTransientExports()
+
+        if let restored = Self.loadLastActiveProject() {
+            scene = restored
+        } else {
+            scene = WuMindSpatial3DEngine.buildRedRiverTown()
+        }
+        activeCameraPresetID = scene.cameraPresets.first?.id
+        perfMetrics.nodeCount = scene.nodes.count
+        lastWalkabilityReport = scene.sceneType == .gameScene
+            ? WuMindSpatial3DEngine.verifyWalkableRoute(scene: scene)
+            : nil
+        sceneRevision &+= 1
+        cameraCommandRevision &+= 1
+        refreshProjectIndex()
     }
 
     var selectedNode: WuMindSpatialNode? {
@@ -707,10 +744,12 @@ final class WuMindSpatial3DStore: ObservableObject {
     }
 
     private static func exportsDir(create: Bool) -> URL {
+        let owner = WuMindAccountStorageScope.sanitize(WuMindAccountScopeRegistry.shared.activeOwnerID)
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? rootDir(create: create)
         let dir = docs
             .appendingPathComponent("WuMindSpatial3D", isDirectory: true)
+            .appendingPathComponent(owner, isDirectory: true)
             .appendingPathComponent("Exports", isDirectory: true)
         if create { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
         return dir
@@ -744,21 +783,28 @@ final class WuMindSpatial3DStore: ObservableObject {
 
     private static func loadLastActiveProject() -> WuMindSpatialSceneDocument? {
         let lastURL = rootDir(create: false).appendingPathComponent("last_active_id.txt")
-        guard let rawID = try? String(contentsOf: lastURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-              let uuid = UUID(uuidString: rawID) else {
-            return nil
+        if let rawID = try? String(contentsOf: lastURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+           let uuid = UUID(uuidString: rawID),
+           let data = try? Data(contentsOf: projectsDir(create: false).appendingPathComponent("\(uuid.uuidString).wumind3d.json")),
+           let doc = try? WuMindSpatial3DEngine.decodeProjectJSON(data) {
+            return doc
         }
-        let projURL = projectsDir(create: false).appendingPathComponent("\(uuid.uuidString).wumind3d.json")
-        guard let data = try? Data(contentsOf: projURL) else { return nil }
-        return try? WuMindSpatial3DEngine.decodeProjectJSON(data)
+        // One-time legacy fallback strictly for original local owner
+        if WuMindAccountScopeRegistry.shared.activeOwnerID == "local" {
+            let legacyBase = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory).appendingPathComponent("WuMindSpatial3D", isDirectory: true)
+            if let rawID = try? String(contentsOf: legacyBase.appendingPathComponent("last_active_id.txt"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+               let uuid = UUID(uuidString: rawID),
+               let data = try? Data(contentsOf: legacyBase.appendingPathComponent("Projects", isDirectory: true).appendingPathComponent("\(uuid.uuidString).wumind3d.json")),
+               let doc = try? WuMindSpatial3DEngine.decodeProjectJSON(data) {
+                return doc
+            }
+        }
+        return nil
     }
 
     private static func rootDir(create: Bool) -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("WuMindSpatial3D", isDirectory: true)
-        if create { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
-        return dir
+        WuMindAccountScopeRegistry.shared.moduleDirectoryURL(moduleName: "WuMindSpatial3D", create: create)
     }
 
     private static func projectsDir(create: Bool) -> URL {
