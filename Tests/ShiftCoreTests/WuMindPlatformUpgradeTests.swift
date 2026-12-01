@@ -1,0 +1,229 @@
+import XCTest
+@testable import ShiftCore
+
+final class WuMindPlatformUpgradeTests: XCTestCase {
+    // MARK: - P1.1 Adaptive Stream Pacer
+
+    func testStreamPacerWidensSmoothIntervalMonotonically() {
+        let tiny = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: 0, smoothMode: true)
+        let small = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: 2_048, smoothMode: true)
+        let medium = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: 10_000, smoothMode: true)
+        let large = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: 32_000, smoothMode: true)
+        let mega = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: 80_000, smoothMode: true)
+
+        XCTAssertEqual(tiny, 45_000_000)
+        XCTAssertEqual(small, 45_000_000)
+        XCTAssertGreaterThan(medium, small)
+        XCTAssertGreaterThan(large, medium)
+        XCTAssertGreaterThan(mega, large)
+        XCTAssertEqual(mega, 160_000_000)
+    }
+
+    func testStreamPacerEcoModeUsesSlowerCadenceAndClampsNegative() {
+        let neg = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: -100, smoothMode: false)
+        let ecoSmall = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: 500, smoothMode: false)
+        let smoothSmall = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: 500, smoothMode: true)
+        let ecoLarge = WuMindStreamPacer.flushIntervalNanoseconds(answerByteCount: 64_000, smoothMode: false)
+
+        XCTAssertEqual(neg, ecoSmall)
+        XCTAssertGreaterThan(ecoSmall, smoothSmall)
+        XCTAssertEqual(ecoLarge, 200_000_000)
+    }
+
+    // MARK: - P1.2 SQLite WAL + FTS5 Search & Per-Account Isolation
+
+    func testSearchTokenizerProducesCJKBigramAndLatinTokens() {
+        let indexed = WuMindSearchTokenizer.indexTokens(for: "二号星遥测异常 gemini-3.1-flash-image")
+        XCTAssertTrue(indexed.contains("遥测"))
+        XCTAssertTrue(indexed.contains("测异"))
+        XCTAssertTrue(indexed.contains("异常"))
+        XCTAssertTrue(indexed.contains("gemini-3"))
+
+        let queryTerms = WuMindSearchTokenizer.queryTerms(for: "遥测异常")
+        XCTAssertEqual(queryTerms, ["遥测", "测异", "异常"])
+    }
+
+    func testSearchDatabaseConversationsArchiveFilterDeleteAndIsolation() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WuMindSearchTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let accountAURL = tempDir.appendingPathComponent("account_a.sqlite")
+        let accountBURL = tempDir.appendingPathComponent("account_b.sqlite")
+        let dbA = WuMindSearchDatabase(databaseURL: accountAURL)
+        let dbB = WuMindSearchDatabase(databaseURL: accountBURL)
+
+        #if canImport(SQLite3)
+        XCTAssertTrue(dbA.isUsingNativeSQLiteFTS5, "Apple platforms should run native SQLite3 WAL + FTS5")
+        #endif
+
+        let id1 = UUID()
+        let id2 = UUID()
+        let idArchived = UUID()
+
+        dbA.replaceAllConversations([
+            .init(
+                id: id1,
+                title: "一号星数传交班总结",
+                modelName: "DeepSeek Reasoner",
+                bodyText: "二号星遥测帧计数偶有跳变，已通知值班长排查 AIHubMix 网关日志。",
+                updatedAt: 200,
+                isArchived: false
+            ),
+            .init(
+                id: id2,
+                title: "Shader Metal 优化",
+                modelName: "GPT-5",
+                bodyText: "使用 StoreKit2 与 MetricKit 监控帧率掉帧。",
+                updatedAt: 300,
+                isArchived: false
+            ),
+            .init(
+                id: idArchived,
+                title: "历史遥测故障复盘",
+                modelName: "Claude",
+                bodyText: "去年遥测接收链路中断的复盘记录。",
+                updatedAt: 100,
+                isArchived: true
+            ),
+        ])
+
+        // Chinese substring search excludes archived by default, includes when requested
+        let activeHits = dbA.searchConversationIDs(query: "遥测", includeArchived: false)
+        XCTAssertEqual(activeHits, [id1])
+
+        let allHits = dbA.searchConversationIDs(query: "遥测", includeArchived: true)
+        XCTAssertEqual(Set(allHits), Set([id1, idArchived]))
+
+        // Case-insensitive English technical query
+        XCTAssertEqual(dbA.searchConversationIDs(query: "aihubmix", includeArchived: false), [id1])
+        XCTAssertEqual(dbA.searchConversationIDs(query: "metrickit", includeArchived: false), [id2])
+
+        // Delete removes from search immediately
+        dbA.deleteConversation(id: id1)
+        XCTAssertTrue(dbA.searchConversationIDs(query: "AIHubMix", includeArchived: true).isEmpty)
+
+        // Separate per-account DB has zero leakage from Account A
+        XCTAssertTrue(dbB.searchConversationIDs(query: "MetricKit", includeArchived: true).isEmpty)
+        let idB = UUID()
+        dbB.replaceAllConversations([
+            .init(id: idB, title: "账号B专属笔记", modelName: "WuMind", bodyText: "仅账号B可见的私密测试内容", updatedAt: 400, isArchived: false)
+        ])
+        XCTAssertEqual(dbB.searchConversationIDs(query: "账号B", includeArchived: false), [idB])
+        XCTAssertTrue(dbA.searchConversationIDs(query: "账号B", includeArchived: true).isEmpty)
+    }
+
+    func testSearchDatabaseWorkLogSearch() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WorkLogSearchTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let db = WuMindSearchDatabase(databaseURL: tempDir.appendingPathComponent("worklog.sqlite"))
+        let noteID = UUID()
+        let audioID = UUID()
+        db.replaceAllWorkLogs([
+            .init(id: noteID, dayKey: "2026-11-30", title: "文字 遥测", bodyText: "08:30 交班：过境数传任务正常完成", updatedAt: 500),
+            .init(id: audioID, dayKey: "2026-11-29", title: "通话录音 组A", bodyText: "调度电话确认明早天线校准窗口", updatedAt: 400),
+        ])
+
+        XCTAssertEqual(db.searchWorkLogIDs(query: "天线校准"), [audioID])
+        XCTAssertEqual(db.searchWorkLogIDs(query: "过境数传"), [noteID])
+        XCTAssertTrue(db.searchWorkLogIDs(query: "不存在的关键词").isEmpty)
+    }
+
+    // MARK: - P2.1 3D Asset On-Demand Pack Manifest & SHA-256 Integrity
+
+    func testSHA256MatchesNISTStandardVectors() {
+        XCTAssertEqual(
+            DuelOnDemandPackManifest.sha256Hex(of: Data()),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        )
+        XCTAssertEqual(
+            DuelOnDemandPackManifest.sha256Hex(of: Data("abc".utf8)),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        )
+        XCTAssertEqual(
+            DuelOnDemandPackManifest.sha256Hex(of: Data("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".utf8)),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        )
+    }
+
+    func testManifestRejectsUnsafeFilenamesAndTampering() throws {
+        XCTAssertFalse(DuelOnDemandPackManifest.isSafeFilename(""))
+        XCTAssertFalse(DuelOnDemandPackManifest.isSafeFilename("../escape.glb"))
+        XCTAssertFalse(DuelOnDemandPackManifest.isSafeFilename("sub/file.glb"))
+        XCTAssertFalse(DuelOnDemandPackManifest.isSafeFilename(".hidden.glb"))
+        XCTAssertTrue(DuelOnDemandPackManifest.isSafeFilename("DuelChar_wuYong.glb"))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DuelODRPackTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let payload = Data("glTF-valid-hero-payload".utf8)
+        let heroURL = tempDir.appendingPathComponent("DuelChar_wuYong.glb")
+        try payload.write(to: heroURL)
+
+        let digest = DuelOnDemandPackManifest.sha256Hex(of: payload)
+        let validManifest = DuelOnDemandPackManifest(
+            version: "1.2.0",
+            entries: [.init(filename: "DuelChar_wuYong.glb", sha256: digest, byteSize: payload.count)]
+        )
+        XCTAssertEqual(validManifest.verifyDirectory(at: tempDir), .success(payload.count))
+
+        // Tamper 1 byte keeping identical file size -> must fail SHA-256 verification
+        let tampered = Data("glTF-valid-hero-payloaX".utf8)
+        XCTAssertEqual(tampered.count, payload.count)
+        try tampered.write(to: heroURL)
+        if case .failure(.sha256Mismatch(let filename, let expected, _)) = validManifest.verifyDirectory(at: tempDir) {
+            XCTAssertEqual(filename, "DuelChar_wuYong.glb")
+            XCTAssertEqual(expected, digest)
+        } else {
+            XCTFail("Expected sha256Mismatch on tampered file")
+        }
+
+        // Unsafe traversal entry -> must reject before filesystem touch
+        let unsafeManifest = DuelOnDemandPackManifest(
+            version: "1.2.0",
+            entries: [.init(filename: "../secret.glb", sha256: digest, byteSize: payload.count)]
+        )
+        XCTAssertEqual(unsafeManifest.verifyDirectory(at: tempDir), .failure(.unsafeFilename("../secret.glb")))
+    }
+
+    func testAssetResolverPrefersCachedPackAndFallsBackToBundle() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DuelAssetResolve-\(UUID().uuidString)", isDirectory: true)
+        let cachedDir = tempDir.appendingPathComponent("cached", isDirectory: true)
+        let bundledDir = tempDir.appendingPathComponent("bundled", isDirectory: true)
+        try FileManager.default.createDirectory(at: cachedDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: bundledDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let cachedHero = cachedDir.appendingPathComponent("DuelChar_wuYong.glb")
+        let bundledHero = bundledDir.appendingPathComponent("DuelChar_wuYong.glb")
+        let bundledStage = bundledDir.appendingPathComponent("DuelStage_Sanctuary.glb")
+        try Data("cached".utf8).write(to: cachedHero)
+        try Data("bundled".utf8).write(to: bundledHero)
+        try Data("stage".utf8).write(to: bundledStage)
+
+        // Hero present in cached pack -> returns cached URL
+        let resolvedHero = DuelOnDemandPackManifest.resolveAssetFile(
+            name: "DuelChar_wuYong",
+            ext: "glb",
+            cachedDirectory: cachedDir,
+            fallbackURL: { bundledHero }
+        )
+        XCTAssertEqual(resolvedHero, cachedHero)
+
+        // Stage missing from cached pack -> gracefully falls back to bundled URL
+        let resolvedStage = DuelOnDemandPackManifest.resolveAssetFile(
+            name: "DuelStage_Sanctuary",
+            ext: "glb",
+            cachedDirectory: cachedDir,
+            fallbackURL: { bundledStage }
+        )
+        XCTAssertEqual(resolvedStage, bundledStage)
+    }
+}

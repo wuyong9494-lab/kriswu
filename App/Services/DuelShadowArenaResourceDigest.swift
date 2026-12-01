@@ -38,8 +38,7 @@ enum DuelShadowArenaResourceDigest {
             ("DuelStage_Sanctuary", "glb")
         ]
         return names.map { name, ext in
-            let url = bundle.url(forResource: name, withExtension: ext, subdirectory: "DuelCharacters")
-                ?? bundle.url(forResource: name, withExtension: ext)
+            let url = DuelOnDemandAssetPackStore.resolveAssetURL(name: name, ext: ext, bundle: bundle)
             return ("\(name).\(ext)", url)
         }
     }

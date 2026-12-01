@@ -117,8 +117,7 @@ final class DuelCascadeurCharacterAsset {
     private static func findBundled(prefix: String, hero: DuelGame.Hero, ext: String, bundle: Bundle) -> URL? {
         for key in resourceKeys(for: hero) {
             let name = prefix + key
-            if let url = bundle.url(forResource: name, withExtension: ext, subdirectory: "DuelCharacters") ??
-                bundle.url(forResource: name, withExtension: ext) {
+            if let url = DuelOnDemandAssetPackStore.resolveAssetURL(name: name, ext: ext, bundle: bundle) {
                 return url
             }
         }
@@ -138,8 +137,7 @@ final class DuelCascadeurCharacterAsset {
     }
 
     static func bundledAlternateURL(named name: String, bundle: Bundle = .main) -> URL? {
-        bundle.url(forResource: name, withExtension: "glb", subdirectory: "DuelCharacters")
-            ?? bundle.url(forResource: name, withExtension: "glb")
+        DuelOnDemandAssetPackStore.resolveAssetURL(name: name, ext: "glb", bundle: bundle)
     }
 
     let hero: DuelGame.Hero
@@ -496,8 +494,7 @@ enum DuelEnvironmentAssetCache {
     }
 
     static func bundledResourceURL(name: String, ext: String, bundle: Bundle = .main) -> URL? {
-        bundle.url(forResource: name, withExtension: ext, subdirectory: "DuelCharacters")
-            ?? bundle.url(forResource: name, withExtension: ext)
+        DuelOnDemandAssetPackStore.resolveAssetURL(name: name, ext: ext, bundle: bundle)
     }
 
     static func bundledHDRURL(named name: String, bundle: Bundle = .main) -> URL? {

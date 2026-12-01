@@ -903,6 +903,7 @@ final class WuMindStore: ObservableObject {
     private var pendingToolFailures: [WuMindToolFailureNotice] = []
     private var streamDirty = false
     private(set) var activeStorageOwnerID: String = "local"
+    var pendingDutyHandoffDraft: String? = nil
 
     private func setInlineStatus(_ kind: WuMindStreamBuffer.InlineStatusKind?, text: String?) {
         pendingInlineStatusKind = kind
@@ -4170,7 +4171,14 @@ final class WuMindStore: ObservableObject {
         flushTimerTask?.cancel()
         flushTimerTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 80_000_000) // ~12.5 Hz smooth batched UI updates
+                let intervalNs: UInt64 = {
+                    guard let self else { return 80_000_000 }
+                    return WuMindStreamPacer.flushIntervalNanoseconds(
+                        answerByteCount: self.pendingAnswer.utf8.count,
+                        smoothMode: self.preferences.streamSmoothMode
+                    )
+                }()
+                try? await Task.sleep(nanoseconds: intervalNs)
                 guard !Task.isCancelled, let self, self.activeTurnID == turnID else { break }
 
                 // Monotonic 1Hz thinking/connecting clock independent of streamDirty so timer NEVER stalls
@@ -4192,17 +4200,37 @@ final class WuMindStore: ObservableObject {
                         self.pendingFirstRenderMs = max(1, Int(Date().timeIntervalSince(started) * 1000))
                     }
                     let answerChanged = self.streamBuffer.answer.revision != self.pendingBody.revision
-                    self.streamBuffer.reasoning = self.pendingReasoning
+                    if self.streamBuffer.reasoning.utf8.count != self.pendingReasoning.utf8.count || self.streamBuffer.reasoning != self.pendingReasoning {
+                        self.streamBuffer.reasoning = self.pendingReasoning
+                    }
                     if answerChanged { self.streamBuffer.answer = self.pendingBody }
-                    self.streamBuffer.reasoningSeconds = self.pendingReasoningSeconds
-                    self.streamBuffer.agentSteps = self.pendingAgentSteps
-                    self.streamBuffer.activeAgentPhase = self.pendingActiveAgentPhase
-                    self.streamBuffer.inlineStatusKind = self.pendingInlineStatusKind
-                    self.streamBuffer.inlineStatusText = self.pendingInlineStatusText
-                    self.streamBuffer.inlineIntroLead = self.pendingIntroLead
-                    self.streamBuffer.liveWebCitations = self.pendingWebCitations
-                    self.streamBuffer.liveAgentCitations = self.pendingAgentCitations
-                    self.streamBuffer.liveToolFailures = self.pendingToolFailures
+                    if self.streamBuffer.reasoningSeconds != self.pendingReasoningSeconds {
+                        self.streamBuffer.reasoningSeconds = self.pendingReasoningSeconds
+                    }
+                    if self.streamBuffer.agentSteps != self.pendingAgentSteps {
+                        self.streamBuffer.agentSteps = self.pendingAgentSteps
+                    }
+                    if self.streamBuffer.activeAgentPhase != self.pendingActiveAgentPhase {
+                        self.streamBuffer.activeAgentPhase = self.pendingActiveAgentPhase
+                    }
+                    if self.streamBuffer.inlineStatusKind != self.pendingInlineStatusKind {
+                        self.streamBuffer.inlineStatusKind = self.pendingInlineStatusKind
+                    }
+                    if self.streamBuffer.inlineStatusText != self.pendingInlineStatusText {
+                        self.streamBuffer.inlineStatusText = self.pendingInlineStatusText
+                    }
+                    if self.streamBuffer.inlineIntroLead != self.pendingIntroLead {
+                        self.streamBuffer.inlineIntroLead = self.pendingIntroLead
+                    }
+                    if self.streamBuffer.liveWebCitations != self.pendingWebCitations {
+                        self.streamBuffer.liveWebCitations = self.pendingWebCitations
+                    }
+                    if self.streamBuffer.liveAgentCitations != self.pendingAgentCitations {
+                        self.streamBuffer.liveAgentCitations = self.pendingAgentCitations
+                    }
+                    if self.streamBuffer.liveToolFailures != self.pendingToolFailures {
+                        self.streamBuffer.liveToolFailures = self.pendingToolFailures
+                    }
                     self.streamBuffer.tick &+= 1
                     if answerChanged { self.streamBuffer.answerLayoutChanges.send() }
                 } else if clockChanged {
@@ -4881,7 +4909,7 @@ final class WuMindStore: ObservableObject {
         try baseFolderURL(create: create).appendingPathComponent("settings.json")
     }
 
-    private static func accountStorageURL(ownerID: String, create: Bool) throws -> URL {
+    static func accountStorageURL(ownerID: String, create: Bool) throws -> URL {
         let base = try baseFolderURL(create: create)
         let url = WuMindAccountStorageScope.conversationsFileURL(baseFolder: base, ownerID: ownerID)
         if create {
@@ -4969,6 +4997,7 @@ final class WuMindStore: ObservableObject {
         lastCloudSyncAt = nil
         cloudSyncVersion = 0
         lastCloudSyncDevice = nil
+        WuMindSearchIndexCoordinator.shared.resetConversationIndex()
     }
 
     private func applySettings(from snapshot: WuMindDiskSnapshot) {
@@ -5044,6 +5073,7 @@ final class WuMindStore: ObservableObject {
         scheduledTasks = priv.scheduledTasks
         customSkills = priv.customSkills
         activeSkillID = priv.activeSkillID
+        syncPerAccountSearchIndex(ownerID: ownerID, conversations: conversations)
     }
 
     private func load() {
@@ -5202,6 +5232,7 @@ final class WuMindStore: ObservableObject {
             return
         }
         // Encode and write off MainActor on a dedicated serial queue so long chat histories NEVER hitch UI/scrolling.
+        syncPerAccountSearchIndex(ownerID: owner, conversations: conversationsToSave)
         saveIOQueue.async {
             if let data = try? JSONEncoder().encode(privSnap) {
                 try? data.write(to: url, options: [.atomic, .completeFileProtection])

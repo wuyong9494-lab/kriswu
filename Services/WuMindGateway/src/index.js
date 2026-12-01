@@ -66,6 +66,14 @@ import {
   isWorksObjectStorageConfigured,
   handleRealtimeWebSocketProxy,
 } from "./admin-ops-works.js";
+import {
+  summarizeCatalogTierCoverage,
+  handleClientTelemetryIngest,
+  computeLedgerReconciliationReport,
+  evaluateAndEmitGatewayAlerts,
+  handleAdminObservability,
+  handleAdminBillingReconcileReport,
+} from "./observability.js";
 
 const MICROS_PER_YUAN = 1_000_000;
 
@@ -4518,19 +4526,22 @@ async function handlePublicModels(request, env) {
   const url = new URL(request.url);
   const cap = String(url.searchParams.get("capability") || "").trim().toLowerCase();
   const config = await loadCommercialConfig(env);
-  let models = await getPublicCallableModels(env, config.pricing, parseAIHubMixAllowlist);
+  const allCallable = await getPublicCallableModels(env, config.pricing, parseAIHubMixAllowlist);
+  let models = allCallable;
   if (cap) {
     models = models.filter((m) => Array.isArray(m.capabilities) && m.capabilities.includes(cap));
   }
   return json({
     ok: true,
     capability: cap || "all",
+    capabilitySource: "gateway_verified",
+    tierSummary: summarizeCatalogTierCoverage(allCallable),
     count: models.length,
     models,
   });
 }
 
-const GATEWAY_VERSION = "2026.11.29-qwen-short-tier";
+const GATEWAY_VERSION = "2026.11.30-image-dual-route-qwen-short-tier-obs";
 
 export default {
   async fetch(request, env, ctx) {
@@ -4746,6 +4757,21 @@ export default {
       if (request.method === "POST" && path === "/v1/admin/topup") {
         return await handleAdminTopUp(request, env);
       }
+      if (request.method === "POST" && path === "/v1/telemetry/client") {
+        return await handleClientTelemetryIngest(request, env, { json, authenticateUser });
+      }
+      if (request.method === "GET" && path === "/v1/admin/observability") {
+        return await handleAdminObservability(request, env, {
+          json,
+          verifyAdminSecret,
+          getPublicCallableModels,
+          loadCommercialConfig,
+          parseAIHubMixAllowlist,
+        });
+      }
+      if (request.method === "GET" && path === "/v1/admin/billing/reconcile-report") {
+        return await handleAdminBillingReconcileReport(request, env, { json, verifyAdminSecret });
+      }
       if (request.method === "GET" && path === "/v1/admin/summary") {
         return await handleAdminSummary(request, env);
       }
@@ -4778,7 +4804,19 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(executeDueCloudSchedules(env));
+    ctx.waitUntil(
+      (async () => {
+        await executeDueCloudSchedules(env);
+        try {
+          await ensureSchemaUpgraded(env);
+          const config = await loadCommercialConfig(env);
+          const models = await getPublicCallableModels(env, config.pricing, parseAIHubMixAllowlist);
+          await evaluateAndEmitGatewayAlerts(env, { models });
+        } catch {
+          // Non-blocking operational alert evaluation
+        }
+      })()
+    );
   },
 };
 

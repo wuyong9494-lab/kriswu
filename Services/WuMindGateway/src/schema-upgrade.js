@@ -244,5 +244,35 @@ export async function ensureSchemaUpgraded(env) {
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_schedule_runs_schedule ON schedule_runs(schedule_id, executed_at DESC)").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_schedule_runs_user ON schedule_runs(user_id, executed_at DESC)").run();
 
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS client_telemetry_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      app_version TEXT NOT NULL,
+      build_number TEXT NOT NULL,
+      os_version TEXT NOT NULL DEFAULT '',
+      device_class TEXT NOT NULL DEFAULT 'iOS',
+      kind TEXT NOT NULL DEFAULT 'metrickit_summary',
+      hang_count INTEGER NOT NULL DEFAULT 0,
+      max_hang_ms INTEGER NOT NULL DEFAULT 0,
+      crash_count INTEGER NOT NULL DEFAULT 0,
+      peak_memory_mb INTEGER NOT NULL DEFAULT 0,
+      launch_p50_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  ).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_client_telemetry_created ON client_telemetry_events(created_at DESC)").run();
+
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS gateway_alerts_log (
+      alert_key TEXT PRIMARY KEY,
+      severity TEXT NOT NULL,
+      title TEXT NOT NULL,
+      detail TEXT NOT NULL,
+      last_emitted_epoch INTEGER NOT NULL DEFAULT 0,
+      webhook_sent INTEGER NOT NULL DEFAULT 0
+    )`
+  ).run();
+
   upgradedDBs.add(env.DB);
 }

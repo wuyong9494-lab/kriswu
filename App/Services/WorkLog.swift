@@ -146,6 +146,22 @@ final class WorkLogStore: ObservableObject {
 
     private static var indexURL: URL { folder.appendingPathComponent("记录.json") }
 
+    /// Stored outside the user-visible Documents/工作留痕 directory so Files.app never displays SQLite WAL sidecar files.
+    private static var searchIndexURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WorkLogSearch", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: base,
+            withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete]
+        )
+        return base.appendingPathComponent("worklog_search.sqlite")
+    }
+
+    private func syncSearchIndex() {
+        WuMindSearchIndexCoordinator.shared.syncWorkLogs(databaseURL: Self.searchIndexURL, entries: entries)
+    }
+
     private init() {
         if AppStore.launchDemo {   // 截图用的演示数据；「先看演示」时照常读自己的记录
             let now = Date()
@@ -154,6 +170,7 @@ final class WorkLogStore: ObservableObject {
                 WorkLogEntry(date: now.addingTimeInterval(-90_000), kind: .audio, note: "现场情况口述", shift: "组A", duration: 74),
                 WorkLogEntry(date: now.addingTimeInterval(-180_000), kind: .call, note: "和调度确认明早过境时间", shift: "组A", duration: 212),
             ]
+            syncSearchIndex()
             return
         }
         // 上次开关锁时没搬完（比如中途退出）：以设置为准再搬一次
@@ -175,6 +192,7 @@ final class WorkLogStore: ObservableObject {
         guard FileManager.default.fileExists(atPath: url.path) else {
             entries = []
             loadFailed = false
+            syncSearchIndex()
             return
         }
         guard let data = try? Data(contentsOf: url) else {
@@ -195,6 +213,7 @@ final class WorkLogStore: ObservableObject {
             entries = []
         }
         loadFailed = false
+        syncSearchIndex()
     }
 
     /// 打开 App 时调用：之前没读出来的再读一次
@@ -220,6 +239,7 @@ final class WorkLogStore: ObservableObject {
 
     private func save() {
         guard !AppStore.launchDemo, !loadFailed, let data = try? JSONEncoder().encode(entries) else { return }
+        syncSearchIndex()
         do {
             try data.write(to: Self.indexURL, options: [.atomic, .completeFileProtection])
             pendingSave = false

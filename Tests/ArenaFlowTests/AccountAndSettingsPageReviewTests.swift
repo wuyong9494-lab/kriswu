@@ -157,6 +157,10 @@ final class AccountAndSettingsPageReviewTests: XCTestCase {
         let publish = app.navigationBars["充值与支付"].buttons["wumind.admin.publish"]
 
         func selectMode(_ title: String) {
+            let navBottom = app.navigationBars["充值与支付"].frame.maxY
+            for _ in 0..<4 where !mode.isHittable || mode.frame.minY < navBottom + 8 {
+                app.swipeDown()
+            }
             tap(mode, in: app)
             let choice = app.buttons[title]
             XCTAssertTrue(choice.waitForExistence(timeout: 5), title)

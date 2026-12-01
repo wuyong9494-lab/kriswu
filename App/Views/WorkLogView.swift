@@ -126,9 +126,25 @@ struct WorkLogView: View {
                 pendingDelete = offsets.map { entries[$0] }
             }
         } header: {
-            HStack {
+            HStack(spacing: DS.Space.m) {
                 Text(title)
                 Spacer()
+                if !AppAccountManager.shared.isExternalRestricted {
+                    Button {
+                        Haptics.tap()
+                        let summary = log.handoverSummary(for: day, store: store)
+                        let prompt = """
+                        请根据以下本机值班留痕草稿，帮我整理成结构清晰的交接班摘要（保留时间节点、待跟进事项与风险提示，不要编造未提及的数据）：
+
+                        \(summary)
+                        """
+                        WuMindStore.shared.handoffDutyDraftToWuMind(prompt)
+                    } label: {
+                        Image(systemName: "sparkles")
+                    }
+                    .accessibilityLabel("交给 WuMind 整理这天的留痕")
+                    .accessibilityIdentifier("worklog.handoff.wumind")
+                }
                 // 点了才写文字汇总；照片、录音按原来的文件类型分享（微信、文件 App 都认得）
                 Button {
                     sharing = ShareBundle(urls: exportItems(day: day, entries: entries, tasks: tasks))
@@ -165,7 +181,8 @@ struct WorkLogView: View {
     }
 
     private var content: some View {
-        let shown = log.entries.filter { (filter == nil || $0.kind == filter) && $0.matches(query) }
+        let matched = WuMindSearchIndexCoordinator.shared.searchWorkLogs(query: query, entries: log.entries)
+        let shown = matched.filter { filter == nil || $0.kind == filter }
         let groups = Dictionary(grouping: shown) { DayKey(date: $0.date, calendar: .app) }
         // 勾过清单的日子：没有留痕也列出来（按类型筛选时不列；搜索时清单事项也能搜到）
         let history = store.records.taskHistory

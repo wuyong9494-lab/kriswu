@@ -1956,6 +1956,7 @@ struct WuMindSettingsSheet: View {
                     }
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("wumind.settings.perfTraces")
         }
         Section {

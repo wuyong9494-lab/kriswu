@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         UNUserNotificationCenter.current().delegate = self
         NotificationService.registerCategories()
         CrashLog.shared.start()
+        WuMindMetricKitMonitor.shared.start()
         return true
     }
 
@@ -424,6 +425,12 @@ struct RootView: View {
             if !account.isExternalRestricted, let action = PendingCapture.take() { startCapture(action) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openRoute)) { _ in openPendingRoute() }
+        .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithDutyDraft)) { _ in
+            guard !account.isExternalRestricted else { return }
+            rootSheet = nil
+            openDay = nil
+            switchWorkspace(to: .wumind, considerWhatsNew: false)
+        }
         // 过了零点（或换了时区）：所有页面按新的一天重画，图标、小组件、提醒跟着换
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             if !account.isExternalRestricted {

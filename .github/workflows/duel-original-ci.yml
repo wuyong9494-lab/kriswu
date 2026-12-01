@@ -17,15 +17,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ios-simulator:
+  build-for-testing:
     if: ${{ github.ref_name != 'codex/wumind-flagship-next' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[wumind release check]') }}
-    name: ${{ matrix.family }} Duel Minimal Regression
+    name: Build ArenaFlow Test Bundle (Once)
     runs-on: macos-26
-    timeout-minutes: ${{ github.ref_name == 'codex/wumind-flagship-next' && 75 || 45 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        family: [iPhone, iPad]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -93,11 +89,12 @@ jobs:
           test -s "App/Resources/DuelCharacters/DuelProp_SpiritOwl.glb" || { echo "Missing DuelProp_SpiritOwl.glb!"; exit 1; }
           test -s "App/Resources/DuelCharacters/DuelEnv_Sunlit.hdr" || { echo "Missing DuelEnv_Sunlit.hdr!"; exit 1; }
           test -s "App/Resources/DuelCharacters/DuelEnv_Shadow.hdr" || { echo "Missing DuelEnv_Shadow.hdr!"; exit 1; }
-          echo "TEST_RUNNER_DUEL_REQUIRE_RIGGED_CHARACTERS=1" >> "$GITHUB_ENV"
-      - name: Install XcodeGen & generate project
+      - name: Static lint, XcodeGen & build-for-testing
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
+          set -euo pipefail
+          python3 scripts/lint_swiftui_accessibility.py App/Views
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodegen generate
           python3 - <<'PY'
@@ -113,6 +110,64 @@ jobs:
               assert "group.com.kriswu.shiftreminder" in groups, f"{path} missing App Group: {groups}"
               print(f"Verified App Group on {path}: {groups}")
           PY
+          xcodebuild build-for-testing \
+            -project ShiftReminder.xcodeproj \
+            -scheme ArenaFlow \
+            -derivedDataPath build-derived \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build-testing.log | awk '/error:|BUILD (SUCCEEDED|FAILED)|CompileSwift/ { print; fflush() }'
+          APP_BUNDLE=$(find build-derived/Build/Products -maxdepth 3 -name 'ShiftReminder.app' -type d | head -n 1)
+          test -n "$APP_BUNDLE" && ls -la "$APP_BUNDLE/PlugIns"
+          python3 - "$APP_BUNDLE" <<'PY'
+          import plistlib, sys
+          from pathlib import Path
+          app = Path(sys.argv[1])
+          exts = {}
+          for p in app.glob("PlugIns/*.appex/Info.plist"):
+              info = plistlib.loads(p.read_bytes())
+              exts[info.get("CFBundleIdentifier")] = p.parent.name
+          print("Embedded extensions:", exts)
+          assert "com.kriswu.shiftreminder.tendershare" in exts, f"Missing tendershare extension: {exts}"
+          assert "com.kriswu.shiftreminder.widget" in exts, f"Missing widget extension: {exts}"
+          PY
+          tar -cf arenaflow-test-products.tar -C build-derived Build/Products
+          ls -lh arenaflow-test-products.tar
+      - name: Upload compiled ArenaFlow test products
+        uses: actions/upload-artifact@v4
+        with:
+          name: arenaflow-test-products
+          path: arenaflow-test-products.tar
+          retention-days: 1
+
+  ios-simulator:
+    needs: build-for-testing
+    name: ${{ matrix.family }} · ${{ matrix.shard }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+        shard: [duel-3d, wumind-duty]
+    steps:
+      - name: Select Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          [ -n "$XCODE" ] || XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Download & extract prebuilt ArenaFlow test products
+        uses: actions/download-artifact@v4
+        with:
+          name: arenaflow-test-products
+          path: .
+      - name: Unpack ArenaFlow test products
+        run: |
+          mkdir -p build-derived
+          tar -xf arenaflow-test-products.tar -C build-derived
+          rm -f arenaflow-test-products.tar
       - name: Boot ${{ matrix.family }} simulator
         env:
           FAMILY: ${{ matrix.family }}
@@ -133,37 +188,28 @@ jobs:
           echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
           xcrun simctl boot "$DEVICE" || true
           xcrun simctl bootstatus "$DEVICE" -b
-      - name: Run Duel & Duty/AI UI Regression on ${{ matrix.family }}
+      - name: Run ${{ matrix.shard }} shard on ${{ matrix.family }} (test-without-building)
+        env:
+          SHARD: ${{ matrix.shard }}
+          TEST_RUNNER_DUEL_REQUIRE_RIGGED_CHARACTERS: "1"
         run: |
           set -o pipefail
-          rm -rf duel-minimal.xcresult duel-test.log build-derived
+          XCTESTRUN=$(find build-derived/Build/Products -maxdepth 2 -name '*.xctestrun' | head -n 1)
+          test -n "$XCTESTRUN"
+          if [ "$SHARD" = "duel-3d" ]; then
+            TARGET_FLAG="-only-testing:ArenaFlowTests/DuelOriginalMinimalFlowTests"
+          else
+            TARGET_FLAG="-only-testing:ArenaFlowTests/DeepSeekChatNavigationTests"
+          fi
+          rm -rf duel-minimal.xcresult duel-test.log
           status=0
-          xcodebuild test \
-            -project ShiftReminder.xcodeproj \
-            -scheme ArenaFlow \
-            -derivedDataPath build-derived \
+          xcodebuild test-without-building \
+            -xctestrun "$XCTESTRUN" \
             -destination "id=$DEVICE" \
-            -only-testing:ArenaFlowTests/DuelOriginalMinimalFlowTests \
-            -only-testing:ArenaFlowTests/DeepSeekChatNavigationTests \
+            "$TARGET_FLAG" \
             -resultBundlePath duel-minimal.xcresult \
-            CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee duel-test.log | awk '/^Test (Suite|Case)|^Executed |[[:space:]]error:|\[duel-character-status\]/ { print; fflush() }' || status=$?
-          tail -n 160 duel-test.log || true
-          echo "=== Verify Built Extensions ==="
-          APP_BUNDLE=$(find build-derived/Build/Products -maxdepth 3 -name 'ShiftReminder.app' -type d | head -n 1)
-          test -n "$APP_BUNDLE" && ls -la "$APP_BUNDLE/PlugIns"
-          python3 - "$APP_BUNDLE" <<'PY'
-          import plistlib, sys
-          from pathlib import Path
-          app = Path(sys.argv[1])
-          exts = {}
-          for p in app.glob("PlugIns/*.appex/Info.plist"):
-              info = plistlib.loads(p.read_bytes())
-              exts[info.get("CFBundleIdentifier")] = p.parent.name
-          print("Embedded extensions:", exts)
-          assert "com.kriswu.shiftreminder.tendershare" in exts, f"Missing tendershare extension: {exts}"
-          assert "com.kriswu.shiftreminder.widget" in exts, f"Missing widget extension: {exts}"
-          PY
+          tail -n 120 duel-test.log || true
           echo "=== Test Summary & Character Status ==="
           grep -E "\[duel-character-status\]|Test Case .* (passed|failed)|Executed|error:" duel-test.log | tail -n 60 || true
           exit $status
@@ -179,6 +225,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: duel-minimal-${{ matrix.family }}-screenshots
+          name: duel-minimal-${{ matrix.family }}-${{ matrix.shard }}-screenshots
           path: duel-screenshots
           if-no-files-found: ignore

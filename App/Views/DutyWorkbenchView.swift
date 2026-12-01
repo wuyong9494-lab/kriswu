@@ -227,6 +227,9 @@ struct DutyHandoffView: View {
             nextSection
             planSection
             confirmationSection
+            if !AppAccountManager.shared.isExternalRestricted {
+                wumindHandoffSection
+            }
         }
         .appList()
         .scrollDismissesKeyboard(.interactively)
@@ -335,8 +338,53 @@ struct DutyHandoffView: View {
         } header: {
             Text("接班确认异常")
         } footer: {
-            Text("手录仅供本机查看，不会替他人确认，不会发送给下一班或上传 DeepSeek。")
+            Text("手录仅供本机查看，不会替他人确认，不会发送给下一班或自动上传。")
         }
+    }
+
+    private var wumindHandoffSection: some View {
+        Section {
+            Button {
+                Haptics.tap()
+                WuMindStore.shared.handoffDutyDraftToWuMind(handoffDraftText())
+            } label: {
+                Label("交给 WuMind 生成交班摘要", systemImage: "sparkles")
+            }
+            .accessibilityIdentifier("duty.handoff.wumind")
+        } header: {
+            Text("AI 辅助整理")
+        } footer: {
+            Text("仅把当前交班卡内容填入 WuMind 输入框作为草稿，由你确认后再发送，绝不自动发出。")
+        }
+    }
+
+    private func handoffDraftText() -> String {
+        let activeMemo = memo.normalized
+        var lines: [String] = [
+            "请帮我将以下值班交班卡内容整理成简洁、可直接发给接班同事的交班摘要（严格按提供的事实整理，不编造额外数据）：",
+            "",
+            "- 班次：\(window.label)",
+            "- 时间：\(dutyStamp(window.start)) ～ \(dutyStamp(window.end))",
+        ]
+        if let tasks = store.taskRecord(on: window.day), !tasks.todo.isEmpty {
+            lines.append("- 未完成清单：" + tasks.todo.joined(separator: "；"))
+        }
+        if !activeMemo.outstanding.isEmpty {
+            lines.append("- 补记未完成事项：\(activeMemo.outstanding)")
+        }
+        if !activeMemo.planChanges.isEmpty {
+            lines.append("- 本班计划变更：\(activeMemo.planChanges)")
+        }
+        if !activeMemo.anomalies.isEmpty {
+            lines.append("- 接班核对异常：\(activeMemo.anomalies)")
+        }
+        let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store)
+        if !workLogSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append("")
+            lines.append("当日工作留痕参考：")
+            lines.append(workLogSummary)
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func loadMemo() {

@@ -68,6 +68,8 @@ jobs:
 
       - name: 生成 Xcode 工程
         run: |
+          python3 -m unittest scripts/test_lint_swiftui_accessibility.py
+          python3 scripts/lint_swiftui_accessibility.py App/Views
           python3 -m unittest discover -s scripts/assets -p test_gltf_contract.py
           python3 scripts/assets/validate_ranger.py
           python3 scripts/assets/validate_ranger.py --face-sample
@@ -225,6 +227,28 @@ jobs:
             | sort -u | tee concurrency.log | head -40 | sed 's/^/::warning::/' || true
           echo "并发警告 $(wc -l < concurrency.log) 条"
           test ! -s concurrency.log || { echo "::error::并发警告必须清零，不能仅记录后放行"; exit 1; }
+
+  # 20 秒快速门禁：网关全量 Node 单元测试 + SwiftUI 无障碍静态检查 + 网关打包校验
+  gateway-and-lint:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gateway-lint-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 静态检查与网关全量测试
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts/test_lint_swiftui_accessibility.py
+          python3 scripts/lint_swiftui_accessibility.py App/Views
+          python3 -m unittest discover -s scripts -p test_validate_wumind_gateway_build.py
+          for t in Services/WuMindGateway/test/*.test.mjs; do
+            echo "=== Running $t ==="
+            node --test "$t"
+          done
 
   # 在 iPhone 模拟器里，用真正的网页浏览器对着仿值班网站跑同步流程（自动登录、电脑版页面、翻页、读各组说明）
   site-tests:

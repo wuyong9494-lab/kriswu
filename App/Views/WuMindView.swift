@@ -821,6 +821,9 @@ struct WuMindWorkspaceView: View {
             }
         }
         .onAppear(perform: handleWorkspaceAppear)
+        .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithDutyDraft)) { _ in
+            applyPendingDutyHandoffIfNeeded()
+        }
         .task(id: scenePhase) {
             guard scenePhase == .active, !AppStore.isDemo else { return }
             await store.reconcileBackgroundTasks()
@@ -833,6 +836,18 @@ struct WuMindWorkspaceView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("deepseek.chat")
+    }
+
+    private func applyPendingDutyHandoffIfNeeded() {
+        guard let draft = store.consumePendingDutyHandoffDraft() else { return }
+        if isTemporaryChat {
+            exitTemporaryChat()
+        }
+        store.startNewConversation()
+        selectedMainTab = .chat
+        drawerOpen = false
+        draftState.setText(draft)
+        ToastCenter.shared.show("已带入值班草稿，核对后再发送", style: .success)
     }
 
     @ViewBuilder
@@ -916,6 +931,7 @@ struct WuMindWorkspaceView: View {
             }
         }
         draftState.restoreIfEmpty()
+        applyPendingDutyHandoffIfNeeded()
         if store.channel == .managed && store.hasGatewayURL {
             Task { @MainActor in
                 try? await store.syncManagedGatewayConfig()
@@ -2035,15 +2051,7 @@ struct WuMindWorkspaceView: View {
         guard !q.isEmpty else {
             return store.activeConversations
         }
-        let pool = includeArchivedInSearch ? store.sortedConversations : store.activeConversations
-        return pool.filter { convo in
-            convo.title.localizedCaseInsensitiveContains(q)
-                || convo.modelDisplayName.localizedCaseInsensitiveContains(q)
-                || convo.turns.contains {
-                    $0.question.localizedCaseInsensitiveContains(q)
-                        || $0.answer.localizedCaseInsensitiveContains(q)
-                }
-        }
+        return store.searchConversations(query: q, includeArchived: includeArchivedInSearch)
     }
 
     private func drawerConversationRow(_ convo: WuMindConversation) -> some View {
