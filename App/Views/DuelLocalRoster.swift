@@ -30,10 +30,16 @@ struct DuelLocalRoster {
     }
 
     func setup(hero: DuelGame.Hero, preferredOpponent: DuelGame.Hero,
-               difficulty: DuelGame.Difficulty, mode: DuelGame.Mode) -> DuelSetup? {
+               difficulty: DuelGame.Difficulty, mode: DuelGame.Mode,
+               matchFormat: DuelMatchFormat = .solo1v1,
+               talents: [DuelHeroTalentLoadout] = [.standard, .standard],
+               squadRosters: [[DuelGame.Hero]] = [[], []],
+               stageTheme: DuelStageTheme = .sanctuary) -> DuelSetup? {
         guard let opponent = opponent(for: hero, preferred: preferredOpponent),
               canStart(hero: hero, opponent: opponent) else { return nil }
         return DuelSetup(hero: hero, difficulty: difficulty, mode: mode,
-                         originalWeapons: originalWeapons, opponentHero: opponent)
+                         originalWeapons: originalWeapons, opponentHero: opponent,
+                         matchFormat: matchFormat, talents: talents,
+                         squadRosters: squadRosters, stageTheme: stageTheme)
     }
 }

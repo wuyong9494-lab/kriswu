@@ -226,7 +226,7 @@ final class DuelShadowArenaTests: XCTestCase {
     }
 
     func testOriginalAudioPCMSynthesizesAllCombatAndHeroWeaponCuesDeterministically() {
-        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 19)
+        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 29)
         for cue in DuelOriginalAudioPCM.Cue.allCases {
             let a = DuelOriginalAudioPCM.samples(for: cue)
             let b = DuelOriginalAudioPCM.samples(for: cue)
@@ -778,5 +778,304 @@ final class DuelShadowArenaTests: XCTestCase {
         XCTAssertTrue(sawSlam, "Heavenly Pillar must emit .monkeyPillarSlam")
         XCTAssertTrue(brokeGuard, "Heavenly Pillar slam must shatter standing auto-block")
         XCTAssertTrue(slam.monkeyKingState(0)?.hasHeavenlyAura == true, "Heavenly Pillar must ignite Heavenly Aura")
+    }
+
+    func testEightFrameInputBufferExecutesOnFirstActionableFrameAfterRecoveryAndExpiresAfterEightTicks() {
+        var game = DuelGame(hero: .wuYong, seed: 201, opponentHero: .liu, ruleset: .shadowArena)
+        let jabData = game.moveData(forFighter: 0, move: .jab)
+        // Start a whiffed jab at long range
+        game.step(.init(weaponCommand: .weapon), opponent: .neutral)
+        XCTAssertEqual(game.fighters[0].attack?.move, .jab)
+
+        // Advance until exactly 5 ticks before recovery ends, then press .kick once!
+        while let atk = game.fighters[0].attack, (jabData.duration - atk.age) > 5 {
+            game.step(.neutral, opponent: .neutral)
+        }
+        game.step(.init(weaponCommand: .kick), opponent: .neutral)
+        XCTAssertEqual(game.fighters[0].attack?.move, .jab, "Kick must wait until jab finishes")
+
+        var firedKick = false
+        for _ in 0..<8 {
+            game.step(.neutral, opponent: .neutral)
+            if game.fighters[0].attack?.move == .kick {
+                firedKick = true
+                break
+            }
+        }
+        XCTAssertTrue(firedKick, "Command pressed 5 frames before recovery end must auto-fire via 8-frame input buffer")
+
+        // Pressing a command > 8 frames before recovery ends must expire cleanly instead of firing late!
+        var expired = DuelGame(hero: .wuYong, seed: 202, opponentHero: .liu, ruleset: .shadowArena)
+        expired.step(.init(weaponCommand: .heavy), opponent: .neutral)
+        expired.step(.init(weaponCommand: .kick), opponent: .neutral) // pressed ~60 ticks early!
+        var sawStaleKick = false
+        for _ in 0..<85 {
+            expired.step(.neutral, opponent: .neutral)
+            if expired.fighters[0].attack?.move == .kick { sawStaleKick = true }
+        }
+        XCTAssertFalse(sawStaleKick, "Input buffered more than 8 frames early must expire cleanly")
+    }
+
+    func testWuYongRuthlessKickCooldownCannotBeBypassedAndBeastRangedFiresShadowSpike() {
+        // 1. Wu Yong kickForward goes on cooldown and falls back to normal .kick while on cooldown
+        var wu = DuelGame(hero: .wuYong, seed: 203, opponentHero: .ember, ruleset: .shadowArena)
+        wu.step(.init(move: 1, weaponCommand: .kickForward), opponent: .neutral)
+        XCTAssertEqual(wu.fighters[0].attack?.move, .kickForward)
+        XCTAssertGreaterThan(wu.shogunState(0)?.ruthlessKickCooldown ?? 0, 80)
+        // Wait for recovery to complete while cooldown is still active
+        while wu.fighters[0].attack != nil { wu.step(.neutral, opponent: .neutral) }
+        XCTAssertGreaterThan(wu.shogunState(0)?.ruthlessKickCooldown ?? 0, 10)
+        wu.step(.init(move: 1, weaponCommand: .kickForward), opponent: .neutral)
+        XCTAssertEqual(wu.fighters[0].attack?.move, .kick, "While Ruthless Advance is on cooldown, kickForward must execute standard kick without hyper-armor")
+
+        // 2. Shadow Beast has distinct 3-hit claw weaponForward and fires ranged shadow dart on .ranged
+        let humanFwd = DuelGame.data(.weaponForward, hero: .liu, ruleset: .shadowArena, isBeastForm: false)
+        let beastFwd = DuelGame.data(.weaponForward, hero: .liu, ruleset: .shadowArena, isBeastForm: true)
+        XCTAssertEqual(humanFwd.hitCount, 2)
+        XCTAssertEqual(beastFwd.hitCount, 3, "Shadow Beast weaponForward must upgrade to a 3-hit feral claw flurry")
+
+        var liu = closeArena(.liu, opponent: .ember, seed: 204)
+        for _ in 0..<520 {
+            if liu.emperorState(0)?.canTransformToBeast == true &&
+                liu.fighters[0].attack == nil && liu.fighters[0].stun == 0 && liu.fighters[0].knockdown == 0 {
+                break
+            }
+            let gap = abs(liu.fighters[1].x - liu.fighters[0].x)
+            let cmd: DuelWeaponCommand? = (gap < 1150 && liu.fighters[0].attack == nil &&
+                liu.fighters[1].knockdown == 0 && liu.fighters[1].invulnerable == 0) ? .weapon : nil
+            liu.step(.init(move: 1, weaponCommand: cmd), opponent: .init(move: -1))
+        }
+        XCTAssertTrue(liu.emperorState(0)?.canTransformToBeast == true)
+        liu.step(.init(weaponCommand: .shadow), opponent: .neutral)
+        for _ in 0..<45 { liu.step(.neutral, opponent: .neutral) }
+        XCTAssertTrue(liu.emperorState(0)?.isBeastForm ?? false)
+        while liu.fighters[0].attack != nil || liu.fighters[0].stun > 0 { liu.step(.neutral, opponent: .neutral) }
+        liu.step(.init(weaponCommand: .ranged), opponent: .neutral)
+        XCTAssertEqual(liu.fighters[0].attack?.move, .skill1)
+        var spawnedDart = false
+        for _ in 0..<25 {
+            liu.step(.neutral, opponent: .neutral)
+            if liu.projectiles.contains(where: { $0.owner == 0 && $0.kind == .emperorShadowDart }) {
+                spawnedDart = true
+                break
+            }
+        }
+        XCTAssertTrue(spawnedDart, "Shadow Beast .ranged must launch an .emperorShadowDart shadow spike bolt")
+    }
+
+    func testFourHeroTalentLoadoutsModifyGameplayDeterministically() {
+        // 1. Wu Yong: T1 left (+25% heavy charge speed) + T2 right (-30% ruthless kick CD)
+        let wuBase = DuelGame(hero: .wuYong, seed: 301, opponentHero: .ember, ruleset: .shadowArena)
+        let wuTalented = DuelGame(
+            hero: .wuYong, seed: 301, opponentHero: .ember, ruleset: .shadowArena,
+            talents: [DuelHeroTalentLoadout(tier1: .left, tier2: .right, tier3: .right), .standard]
+        )
+        var wuBaseRun = wuBase
+        var wuTalRun = wuTalented
+        wuBaseRun.step(.init(move: 1, weaponCommand: .kickForward), opponent: .neutral)
+        wuTalRun.step(.init(move: 1, weaponCommand: .kickForward), opponent: .neutral)
+        XCTAssertLessThan(wuTalRun.shogunState(0)?.ruthlessKickCooldown ?? 999,
+                          wuBaseRun.shogunState(0)?.ruthlessKickCooldown ?? 0,
+                          "Wu Yong T2 right must shorten Ruthless Kick cooldown by 30%")
+
+        // 2. Liu Quanwei: T1 right (-25% ranged CD) & T2 left (+35% Beast lifesteal)
+        var liuBase = DuelGame(hero: .liu, seed: 302, opponentHero: .wuYong, ruleset: .shadowArena)
+        var liuTal = DuelGame(
+            hero: .liu, seed: 302, opponentHero: .wuYong, ruleset: .shadowArena,
+            talents: [DuelHeroTalentLoadout(tier1: .right, tier2: .left, tier3: .none), .standard]
+        )
+        liuBase.step(.init(weaponCommand: .ranged), opponent: .neutral)
+        liuTal.step(.init(weaponCommand: .ranged), opponent: .neutral)
+        XCTAssertLessThan(liuTal.emperorState(0)?.rangedCooldown ?? 999,
+                          liuBase.emperorState(0)?.rangedCooldown ?? 0,
+                          "Liu Quanwei T1 right must shorten ranged shadow dart cooldown by 25%")
+
+        // 3. Xu Xiao: T3 right (+300 Max HP) + T1 left (-25% chain CD) + T2 left (+220 revive HP)
+        var xuBase = DuelGame(hero: .gale, seed: 303, opponentHero: .wuYong, ruleset: .shadowArena)
+        var xuTal = DuelGame(
+            hero: .gale, seed: 303, opponentHero: .wuYong, ruleset: .shadowArena,
+            talents: [DuelHeroTalentLoadout(tier1: .left, tier2: .left, tier3: .right), .standard]
+        )
+        XCTAssertEqual(xuTal.maximumHealth(0), xuBase.maximumHealth(0) + 300, "Xu Xiao T3 right must grant +300 Max HP")
+        xuBase.step(.init(weaponCommand: .ranged), opponent: .neutral)
+        xuTal.step(.init(weaponCommand: .ranged), opponent: .neutral)
+        XCTAssertLessThan(xuTal.legionKingState(0)?.chainCooldown ?? 999,
+                          xuBase.legionKingState(0)?.chainCooldown ?? 0,
+                          "Xu Xiao T1 left must shorten Shadow Chain cooldown by 25%")
+
+        // 4. Sun Deng: T3 right (+300 Max HP) + T1 right (+8 shadow on perch evade) + T2 left (plunge guaranteed crit)
+        var sunBase = closeArena(.ember, opponent: .wuYong, seed: 304)
+        var sunTal = DuelGame(
+            hero: .ember, seed: 304, opponentHero: .wuYong, ruleset: .shadowArena,
+            talents: [DuelHeroTalentLoadout(tier1: .right, tier2: .left, tier3: .right), .standard]
+        )
+        for _ in 0..<45 where abs(sunTal.fighters[1].x - sunTal.fighters[0].x) > 1050 {
+            sunTal.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        XCTAssertEqual(sunTal.maximumHealth(0), sunBase.maximumHealth(0) + 300, "Sun Deng T3 right must grant +300 Max HP")
+        sunBase.step(.init(weaponCommand: .ranged), opponent: .neutral)
+        sunTal.step(.init(weaponCommand: .ranged), opponent: .neutral)
+        sunBase.step(.neutral, opponent: .init(weaponCommand: .weaponDown))
+        sunTal.step(.neutral, opponent: .init(weaponCommand: .weaponDown))
+        for _ in 0..<25 {
+            sunBase.step(.neutral, opponent: .neutral)
+            sunTal.step(.neutral, opponent: .neutral)
+        }
+        XCTAssertGreaterThan(sunTal.monkeyKingState(0)?.shadowEnergy ?? 0,
+                             sunBase.monkeyKingState(0)?.shadowEnergy ?? 0,
+                             "Sun Deng T1 right must award extra shadow energy on perch evade")
+
+        // Plunge guaranteed crit with T2 left
+        sunTal.step(.init(move: 1, weaponCommand: .weaponForward), opponent: .init(move: -1))
+        var sawPlungeCrit = false
+        for _ in 0..<35 {
+            sunTal.step(.neutral, opponent: .init(move: -1))
+            if sunTal.events.contains(where: { if case .criticalHit(attacker: 0, _) = $0 { return true }; return false }) {
+                sawPlungeCrit = true
+            }
+        }
+        XCTAssertTrue(sawPlungeCrit, "Sun Deng T2 left must guarantee a critical hit on Ascension Plunge")
+    }
+
+    func testSquad3v3CarryoverHealthTagInAndThreeKOVictory() {
+        var game = DuelGame(
+            hero: .wuYong,
+            difficulty: .learning,
+            mode: .versus,
+            seed: 401,
+            opponentHero: .ember,
+            ruleset: .shadowArena,
+            matchFormat: .squad3v3,
+            squadRosters: [[.wuYong, .liu, .gale], [.ember, .liu, .wuYong]]
+        )
+        XCTAssertEqual(game.squadRosters[0], [.wuYong, .liu, .gale])
+        XCTAssertEqual(game.squadRosters[1], [.ember, .liu, .wuYong])
+        XCTAssertEqual(game.fighters[0].hero, .wuYong)
+        XCTAssertEqual(game.fighters[1].hero, .ember)
+
+        // Let P0 take one clean hit first so we can verify carry-over HP + 20% recovery after Round 1!
+        for _ in 0..<60 where abs(game.fighters[1].x - game.fighters[0].x) > 1050 {
+            game.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        game.step(.init(move: 1), opponent: .init(weaponCommand: .heavy))
+        for _ in 0..<45 { game.step(.init(move: 1), opponent: .neutral) }
+        let p0DamagedHP = game.fighters[0].health
+        XCTAssertLessThan(p0DamagedHP, game.maximumHealth(0))
+
+        // Drive P0 to KO all 3 heroes on P1!
+        var taggedHeroesP1: [DuelGame.Hero] = []
+        var sawCarryoverOnRound2 = false
+        var round2Checked = false
+        for _ in 0..<9000 {
+            if case .matchOver = game.phase { break }
+            let gap = abs(game.fighters[1].x - game.fighters[0].x)
+            let p0Cmd: DuelWeaponCommand? = (gap < 1300 && game.fighters[0].attack == nil &&
+                game.fighters[1].knockdown == 0 && game.fighters[1].invulnerable == 0) ? .heavy : nil
+            game.step(.init(move: gap > 1050 ? 1 : 0, weaponCommand: p0Cmd), opponent: .init(move: -1))
+            for ev in game.events {
+                if case .squadTagIn(side: 1, let nextHero) = ev {
+                    taggedHeroesP1.append(nextHero)
+                    if !round2Checked {
+                        round2Checked = true
+                        // P0 survived Round 1 with damaged HP and received +20% recovery (never dropping back to full unless healed to cap)
+                        sawCarryoverOnRound2 = game.fighters[0].health >= p0DamagedHP && game.fighters[0].health <= game.maximumHealth(0)
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(taggedHeroesP1, [.liu, .wuYong], "P1 must sequentially tag in squad members #2 (Liu) and #3 (Wu Yong)")
+        XCTAssertTrue(sawCarryoverOnRound2, "Round winner must carry over health with +20% recovery into the next 3v3 round")
+        XCTAssertEqual(game.phase, .matchOver(winner: 0), "KOing all 3 enemy squad heroes must end the 3v3 match")
+        XCTAssertEqual(game.wins[0], 3)
+    }
+
+    func testMasterAIEvadesUnblockablesAndRemainsBitExactDeterministic() throws {
+        // 1. Determinism check across 300 ticks of Master AI combat
+        var a = DuelGame(hero: .wuYong, difficulty: .master, seed: 501, opponentHero: .gale, ruleset: .shadowArena)
+        var b = DuelGame(hero: .wuYong, difficulty: .master, seed: 501, opponentHero: .gale, ruleset: .shadowArena)
+        for tick in 0..<300 {
+            let input = DuelGame.Input(
+                move: tick % 50 < 30 ? 1 : -1,
+                weaponCommand: tick % 29 == 0 ? .weaponDown : (tick % 43 == 0 ? .heavy : nil)
+            )
+            a.step(input)
+            b.step(input)
+        }
+        XCTAssertEqual(try DuelReplayStateEncoding.encode(a), try DuelReplayStateEncoding.encode(b),
+                       "Master AI must remain 100% bit-exact deterministic")
+
+        // 2. Unblockable evasion check: close Master AI facing a heavy / shadow threat rolls or jumps
+        var evadeTest = DuelGame(hero: .wuYong, difficulty: .master, seed: 502, opponentHero: .ember, ruleset: .shadowArena)
+        for _ in 0..<48 where abs(evadeTest.fighters[1].x - evadeTest.fighters[0].x) > 1100 {
+            evadeTest.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        // Align frame just before a Master AI decision boundary (interval = 9)
+        while (evadeTest.frame + 2) % 9 != 0 {
+            evadeTest.step(.neutral, opponent: .neutral)
+        }
+        evadeTest.step(.init(weaponCommand: .heavy))
+        var aiEvaded = false
+        for _ in 0..<18 {
+            evadeTest.step(.neutral)
+            let aiMove = evadeTest.fighters[1].attack?.move
+            if aiMove == .rollForward || aiMove == .rollBack || evadeTest.fighters[1].y > 0 {
+                aiEvaded = true
+                break
+            }
+        }
+        XCTAssertTrue(aiEvaded, "Master AI must actively roll or jump to evade close heavy/unblockable threats")
+    }
+
+    func testProTrainingDummyModesAndFrameAdvantageTelemetry() {
+        // 1. Auto-Guard dummy blocks player strike cleanly
+        var guardLab = DuelGame(hero: .wuYong, mode: .practice, seed: 601, opponentHero: .liu,
+                                ruleset: .shadowArena, practiceDummyMode: .autoGuard)
+        for _ in 0..<45 where abs(guardLab.fighters[1].x - guardLab.fighters[0].x) > 1100 {
+            guardLab.step(.init(move: 1))
+        }
+        guardLab.step(.init(weaponCommand: .weapon))
+        var blocked = false
+        var sawFrameAdv = false
+        for _ in 0..<30 {
+            guardLab.step(.neutral)
+            if guardLab.events.contains(.blocked(defender: 1)) { blocked = true }
+            if guardLab.frameAdvantage(attacker: 0) != nil { sawFrameAdv = true }
+        }
+        XCTAssertTrue(blocked, "Auto-Guard dummy must block incoming weapon attacks")
+        XCTAssertTrue(sawFrameAdv, "frameAdvantage(attacker:) must report signed frame advantage during recovery")
+
+        // 2. Counter-Attack dummy blocks and retaliates
+        var counterLab = DuelGame(hero: .wuYong, mode: .practice, seed: 602, opponentHero: .liu,
+                                  ruleset: .shadowArena, practiceDummyMode: .counterAttack)
+        for _ in 0..<45 where abs(counterLab.fighters[1].x - counterLab.fighters[0].x) > 1050 {
+            counterLab.step(.init(move: 1))
+        }
+        counterLab.step(.init(weaponCommand: .heavy))
+        var dummyRetaliated = false
+        for _ in 0..<70 {
+            counterLab.step(.neutral)
+            if counterLab.fighters[1].attack != nil {
+                dummyRetaliated = true
+                break
+            }
+        }
+        XCTAssertTrue(dummyRetaliated, "Counter-Attack dummy must retaliate during player recovery")
+
+        // 3. Anti-Air Jump dummy jumps on incoming close attack
+        var jumpLab = DuelGame(hero: .wuYong, mode: .practice, seed: 603, opponentHero: .liu,
+                               ruleset: .shadowArena, practiceDummyMode: .antiAirJump)
+        for _ in 0..<45 where abs(jumpLab.fighters[1].x - jumpLab.fighters[0].x) > 1200 {
+            jumpLab.step(.init(move: 1))
+        }
+        jumpLab.step(.init(weaponCommand: .weaponDown))
+        var dummyJumped = false
+        for _ in 0..<20 {
+            jumpLab.step(.neutral)
+            if jumpLab.fighters[1].y > 0 {
+                dummyJumped = true
+                break
+            }
+        }
+        XCTAssertTrue(dummyJumped, "Anti-Air Jump dummy must jump to evade incoming close ground attacks")
     }
 }

@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
             Task { @MainActor in
                 DuelCascadeurCharacterAsset.evictMemoryCaches()
                 DuelEnvironmentAssetCache.evictMemoryCaches()
+                DuelHeroPortraitRenderer.shared.evictMemoryCaches()
             }
         }
         return true

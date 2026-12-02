@@ -148,6 +148,7 @@ final class DuelOnDemandAssetPackStore: ObservableObject {
             let handle = try await Self.acquireODRHandle(tag: tag)
             odrHandle = handle
             state = .bundledReady
+            await DuelShadowArenaResourceDigest.invalidateCache()
             return true
         } catch {
             state = .failed("3D 格斗资源包下载失败：\(error.localizedDescription)")
@@ -190,6 +191,7 @@ final class DuelOnDemandAssetPackStore: ObservableObject {
             Self.verifiedBox.set(activeDir)
             activeManifest = manifest
             state = .cachedPackReady(version: manifest.version)
+            Task { await DuelShadowArenaResourceDigest.invalidateCache() }
         } catch {
             if movedBackup {
                 try? fm.removeItem(at: activeDir)
@@ -210,5 +212,6 @@ final class DuelOnDemandAssetPackStore: ObservableObject {
         odrHandle?.endAccess()
         odrHandle = nil
         state = .bundledReady
+        Task { await DuelShadowArenaResourceDigest.invalidateCache() }
     }
 }

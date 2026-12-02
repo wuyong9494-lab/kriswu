@@ -74,6 +74,7 @@ struct DuelLobbyIdentitySnapshot: Equatable, Sendable {
 /// Interactive 3D character showroom; its lightweight idle clock stops offscreen.
 struct DuelLobbyPreview: UIViewRepresentable {
     let hero: DuelGame.Hero
+    var stageTheme: DuelStageTheme = .sanctuary
     var requiresIntendedCharacter = true
     var verifiedIndex: DuelWeaponAssetIndex? = nil
     var preparedAutumnLobby: DuelStageAsset.PreparedAutumnLobby? = nil
@@ -83,7 +84,7 @@ struct DuelLobbyPreview: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> DuelLobbySceneView {
-        let view = DuelLobbySceneView(hero: hero, requiresIntendedCharacter: requiresIntendedCharacter,
+        let view = DuelLobbySceneView(hero: hero, stageTheme: stageTheme, requiresIntendedCharacter: requiresIntendedCharacter,
                                      verifiedIndex: verifiedIndex, preparedAutumnLobby: preparedAutumnLobby)
         view.isHidden = requiresIntendedCharacter && view.selectedHero != hero
         context.coordinator.update(view.catalogIdentity, onChange: onCatalogIdentity)
@@ -92,6 +93,7 @@ struct DuelLobbyPreview: UIViewRepresentable {
     }
     func updateUIView(_ view: DuelLobbySceneView, context: Context) {
         view.setVisibleRegion(visibleRegion)
+        view.setStageTheme(stageTheme)
         view.select(hero)
         view.isHidden = requiresIntendedCharacter && view.selectedHero != hero
         context.coordinator.update(view.catalogIdentity, onChange: onCatalogIdentity)
@@ -189,6 +191,8 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
     private var cascadeurCharacter: DuelCascadeurCharacterInstance?
     private var cascadeurLoadTask: Task<Void, Never>?
     private var sanctuaryStageTask: Task<Void, Never>?
+    private var activeStageTheme: DuelStageTheme
+    private var stageBackdropNode: SCNNode?
     private var characterRoot: SCNNode?
     private var weaponAssets: DuelWeaponAssets?
     private var equippedActor: DuelWeaponCharacterInstance?
@@ -223,14 +227,24 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         }
     }
 
+    private static func lobbySkyColor(for theme: DuelStageTheme) -> UIColor {
+        switch theme {
+        case .sanctuary: return UIColor(red: 0.58, green: 0.64, blue: 0.70, alpha: 1)
+        case .bambooShrine: return UIColor(red: 0.12, green: 0.20, blue: 0.28, alpha: 1)
+        case .crimsonCliff: return UIColor(red: 0.44, green: 0.20, blue: 0.14, alpha: 1)
+        case .frostBridge: return UIColor(red: 0.54, green: 0.68, blue: 0.78, alpha: 1)
+        }
+    }
+
     // Direct renderer fixtures may exercise historical exports. The production
     // representable always supplies its explicit source-character requirement.
-    init(hero: DuelGame.Hero, requiresIntendedCharacter: Bool = false,
+    init(hero: DuelGame.Hero, stageTheme: DuelStageTheme = .sanctuary, requiresIntendedCharacter: Bool = false,
          verifiedIndex: DuelWeaponAssetIndex? = nil, preparedAutumnLobby: DuelStageAsset.PreparedAutumnLobby? = nil) {
+        self.activeStageTheme = stageTheme
         self.verifiedIndex = verifiedIndex
         self.requiresIntendedCharacter = requiresIntendedCharacter
         super.init(frame: .zero, options: nil)
-        let sunlitSky = UIColor(red: 0.52, green: 0.58, blue: 0.64, alpha: 1)
+        let sky = Self.lobbySkyColor(for: stageTheme)
         backgroundColor = UIColor(red: 0.045, green: 0.04, blue: 0.075, alpha: 1)
         antialiasingMode = .multisampling2X
         rendersContinuously = false; isPlaying = false; isUserInteractionEnabled = true
@@ -244,22 +258,13 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         if let stage {
             world.rootNode.addChildNode(stage.makeRoot())
         } else {
-            backgroundColor = sunlitSky
-            world.background.contents = sunlitSky
-            world.fogColor = sunlitSky
-            world.fogStartDistance = 11.0
-            world.fogEndDistance = 44.0
-            world.fogDensityExponent = 1.15
-            if let preloaded = DuelEnvironmentAssetCache.preloadedStage {
-                attachSanctuaryBackdrop(preloaded, to: world)
-            } else {
-                sanctuaryStageTask = Task { @MainActor [weak self] in
-                    guard let model = await DuelEnvironmentAssetCache.loadStageAsync(),
-                          let self, !Task.isCancelled, let liveScene = self.scene else { return }
-                    self.attachSanctuaryBackdrop(model, to: liveScene)
-                    self.setNeedsDisplay()
-                }
-            }
+            backgroundColor = sky
+            world.background.contents = sky
+            world.fogColor = sky
+            world.fogStartDistance = 14.0
+            world.fogEndDistance = 58.0
+            world.fogDensityExponent = 1.0
+            loadStageBackdrop(theme: stageTheme, into: world)
         }
         let camera = SCNNode(); camera.camera = SCNCamera()
         camera.camera?.projectionDirection = .vertical; camera.camera?.fieldOfView = CGFloat(DuelLobbyFraming.verticalFieldOfView)
@@ -274,7 +279,8 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(zoomCharacter(_:)))
         pinch.delegate = self
         addGestureRecognizer(pinch)
-        if let envURL = DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
+        if let envURL = DuelEnvironmentAssetCache.bundledHDRURL(named: stageTheme.hdrResourceName)
+            ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
             world.lightingEnvironment.contents = envURL
             world.lightingEnvironment.intensity = 1.15
         }
@@ -334,20 +340,53 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         select(hero)
     }
 
+    func setStageTheme(_ theme: DuelStageTheme) {
+        guard stage == nil, theme != activeStageTheme, let liveScene = scene else { return }
+        activeStageTheme = theme
+        let sky = Self.lobbySkyColor(for: theme)
+        backgroundColor = sky
+        liveScene.background.contents = sky
+        liveScene.fogColor = sky
+        if let envURL = DuelEnvironmentAssetCache.bundledHDRURL(named: theme.hdrResourceName)
+            ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
+            liveScene.lightingEnvironment.contents = envURL
+        }
+        loadStageBackdrop(theme: theme, into: liveScene)
+        setNeedsDisplay()
+    }
+
+    private func loadStageBackdrop(theme: DuelStageTheme, into world: SCNScene) {
+        sanctuaryStageTask?.cancel()
+        sanctuaryStageTask = nil
+        if let preloaded = DuelEnvironmentAssetCache.preloadedStage(theme: theme) {
+            attachSanctuaryBackdrop(preloaded, to: world)
+        } else {
+            sanctuaryStageTask = Task { @MainActor [weak self] in
+                guard let model = await DuelEnvironmentAssetCache.loadStageAsync(theme: theme),
+                      let self, !Task.isCancelled, self.activeStageTheme == theme,
+                      let liveScene = self.scene else { return }
+                self.attachSanctuaryBackdrop(model, to: liveScene)
+                self.setNeedsDisplay()
+            }
+        }
+    }
+
     private func attachSanctuaryBackdrop(_ model: GLTFModel, to world: SCNScene) {
-        guard world.rootNode.childNode(withName: "duel.lobby.sanctuary", recursively: false) == nil else { return }
+        stageBackdropNode?.removeFromParentNode()
+        stageBackdropNode = nil
         let inst = model.instantiate()
         inst.root.name = "duel.lobby.sanctuary"
         inst.root.enumerateHierarchy { node, _ in
             let nm = (node.name ?? "").lowercased()
-            node.castsShadow = nm.contains("ruinsstone") || nm.contains("brazieriron")
-            if nm.contains("brazierembers") {
+            node.castsShadow = nm.contains("ruinsstone") || nm.contains("brazieriron") || nm.contains("toriigate")
+            if nm.contains("brazierembers") || nm.contains("lanternglow") {
                 for mat in node.geometry?.materials ?? [] {
                     mat.emission.intensity = 2.6
                 }
             }
         }
         world.rootNode.addChildNode(inst.root)
+        stageBackdropNode = inst.root
     }
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -457,6 +496,8 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             let period = max(60, cascadeur.idlePeriodTicks)
             idleTick = tick % period
             cascadeur.applyShowroomIdle(progress: Float(idleTick) / Float(period))
+            cascadeur.root.position = SCNVector3(4.7, 0.015, -0.35)
+            cascadeur.clampShowroomGround(targetY: 0)
             showroomFrameCount += 1
             setNeedsDisplay()
             return
@@ -573,6 +614,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                 actor.applyShowroomIdle(progress: 0)
                 actor.root.position = SCNVector3(4.7, 0.015, -0.35)
                 actor.root.eulerAngles.y = 0
+                actor.clampShowroomGround(targetY: 0)
                 nextRoot = actor.root
                 nextCascadeur = actor
             } else {
@@ -600,6 +642,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                     self.zoom = Self.defaultZoom
                     self.updateCameraFraming()
                     liveScene.rootNode.addChildNode(actor.root)
+                    actor.clampShowroomGround(targetY: 0)
                     self.startIdle()
                     self.setNeedsDisplay()
                 }

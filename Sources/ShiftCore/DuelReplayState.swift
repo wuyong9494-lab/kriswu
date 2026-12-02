@@ -5,9 +5,9 @@ import Foundation
 /// Full equipped profiles are included: asset SHA strings alone do not verify
 /// the roles, combo links and collision tracks used by the simulation.
 public enum DuelReplayStateEncoding {
-    public static let schemaVersion: UInt16 = 24
+    public static let schemaVersion: UInt16 = 26
     /// Bump when simulation semantics/constants change, even without new fields.
-    public static let rulesVersion: UInt16 = 30
+    public static let rulesVersion: UInt16 = 32
     public static let maximumBytes = 64 * 1024 * 1024
     public static let maximumStringBytes = 4096
     public static let maximumCollectionCount = 16_384
@@ -100,7 +100,7 @@ struct DuelReplayStateWriter {
         switch value { case .ember: try u8(0); case .gale: try u8(1); case .liu: try u8(2); case .wuYong: try u8(3) }
     }
     mutating func difficulty(_ value: DuelGame.Difficulty) throws {
-        switch value { case .learning: try u8(0); case .challenging: try u8(1) }
+        switch value { case .learning: try u8(0); case .challenging: try u8(1); case .master: try u8(2) }
     }
     mutating func mode(_ value: DuelGame.Mode) throws {
         switch value { case .versus: try u8(0); case .practice: try u8(1); case .tutorial: try u8(2) }
@@ -186,6 +186,7 @@ struct DuelReplayStateWriter {
         case .monkeyAscensionPerch(let fighter): try u8(43); try int(fighter)
         case .monkeyPerchEvade(let fighter): try u8(44); try int(fighter)
         case .monkeyPillarSlam(let attacker, let damage): try u8(45); try int(attacker); try int(damage)
+        case .squadTagIn(let side, let taggedHero): try u8(46); try int(side); try hero(taggedHero)
         }
     }
     mutating func input(_ value: DuelGame.Input) throws {

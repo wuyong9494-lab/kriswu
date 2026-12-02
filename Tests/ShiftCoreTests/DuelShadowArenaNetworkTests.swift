@@ -148,4 +148,77 @@ final class DuelShadowArenaNetworkTests: XCTestCase {
         XCTAssertFalse(host.hostSeat.ready)
         XCTAssertFalse(guest.guestSeat.ready)
     }
+
+    func testGuestRollbackPredictionMismatchResimulatesAndConvergesBitExactWithHost() throws {
+        var (host, guest) = makeConnectedPair(hostHero: .wuYong, guestHero: .liu)
+        if let p = host.setLocalReady(true) { _ = guest.receive(p, from: "host-1") }
+        if let p = guest.setLocalReady(true) { _ = host.receive(p, from: "guest-2") }
+        let start = try host.startMatch(matchID: "m-rb", seed: 20261202)
+        _ = guest.receive(start, from: "host-1")
+
+        // Guest predicts 4 frames ahead locally while Host input is still in flight (Host actually attacks/moves!).
+        let guestMove = DuelGame.Input(move: -1)
+        for _ in 0..<4 {
+            let pred = guest.predictGuestTick(guestMove)
+            XCTAssertNotNil(pred)
+        }
+        XCTAssertEqual(guest.predictedTick, 4)
+        // Clamped cleanly at maxPredictionFrames (4)
+        _ = guest.predictGuestTick(guestMove)
+        XCTAssertEqual(guest.predictedTick, 4, "Guest prediction must clamp cleanly at 4 frames ahead")
+
+        // Host actually moved forward + pressed weapon on ticks 0..1 (mismatching Guest's assumed neutral host!)
+        if let gp = guest.makeGuestInputPacket(guestMove) {
+            _ = host.receive(gp, from: "guest-2")
+        }
+        let batch1 = try host.advanceHostTicks(count: 2, hostInput: .init(move: 1, weaponCommand: .weapon))
+        let res1 = guest.receive(try XCTUnwrap(batch1.packet), from: "host-1")
+        XCTAssertTrue(res1.applied)
+        XCTAssertTrue(res1.rolledBack, "Mismatch between predicted neutral Host and actual Host attack must trigger rollback")
+        XCTAssertEqual(guest.rollbackCount, 1)
+        XCTAssertEqual(guest.game, host.game, "Authoritative Guest game must stay bit-exact with Host at confirmed tick")
+        XCTAssertEqual(guest.predictedTick, 4, "Remaining 2 unconfirmed Guest ticks must be resimulated forward cleanly")
+
+        // Host catches up remaining 2 ticks -> predictedGame and authoritative game converge bit-for-bit!
+        let batch2 = try host.advanceHostTicks(count: 2, hostInput: .init(move: 1))
+        let res2 = guest.receive(try XCTUnwrap(batch2.packet), from: "host-1")
+        XCTAssertTrue(res2.applied)
+        XCTAssertEqual(guest.game, host.game)
+        XCTAssertEqual(guest.predictedGame, host.game)
+        XCTAssertEqual(guest.nextTick, host.nextTick)
+        XCTAssertFalse(guest.desyncDetected)
+    }
+
+    func testPingPongRTTMeasurementAndTenSecondReconnectGraceWindow() throws {
+        var (host, guest) = makeConnectedPair(hostHero: .gale, guestHero: .ember)
+        if let p = host.setLocalReady(true) { _ = guest.receive(p, from: "host-1") }
+        if let p = guest.setLocalReady(true) { _ = host.receive(p, from: "guest-2") }
+        let start = try host.startMatch(matchID: "m-rtt", seed: 99)
+        _ = guest.receive(start, from: "host-1")
+
+        // 1. Ping/Pong RTT round-trip with wire encoding
+        let ping1 = host.makePingPacket(nowMs: 1000)
+        let guestRecv = guest.receive(try DuelShadowArenaNetworkPacket.decode(try ping1.encoded()), from: "host-1")
+        XCTAssertEqual(guestRecv.outgoing.count, 1)
+        let pong1 = try DuelShadowArenaNetworkPacket.decode(try guestRecv.outgoing[0].encoded())
+        _ = host.receive(pong1, from: "guest-2", nowMs: 1044)
+        XCTAssertEqual(host.estimatedPingMs, 44)
+
+        // Second sample smooths cleanly via integer EWMA (44*3 + 20) / 4 = 38
+        let ping2 = host.makePingPacket(nowMs: 2000)
+        let guestRecv2 = guest.receive(ping2, from: "host-1")
+        _ = host.receive(guestRecv2.outgoing[0], from: "guest-2", nowMs: 2020)
+        XCTAssertEqual(host.estimatedPingMs, 38)
+
+        // 2. 10-second reconnect grace timer
+        XCTAssertNil(host.updatePeerSilence(elapsedSeconds: 1.5))
+        XCTAssertEqual(host.updatePeerSilence(elapsedSeconds: 4.2), 6)
+        XCTAssertEqual(host.phase, .playing(matchID: "m-rtt"))
+        XCTAssertEqual(host.updatePeerSilence(elapsedSeconds: 10.1), 0)
+        if case .closed(let reason) = host.phase {
+            XCTAssertTrue(reason.contains("10"))
+        } else {
+            XCTFail("Exceeding 10s silence must close match cleanly")
+        }
+    }
 }

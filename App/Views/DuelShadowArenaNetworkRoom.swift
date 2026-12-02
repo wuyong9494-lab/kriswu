@@ -29,6 +29,8 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
     private var stepAccumulator: Double = 0
     private var lastSentGuestInput: DuelGame.Input = .neutral
     private var guestHeartbeatTicks: Int = 0
+    private var lastPeerActivityTime: CFTimeInterval = 0
+    private var lastPingSentTime: CFTimeInterval = 0
     private let initialHero: DuelGame.Hero
 
     @MainActor
@@ -185,11 +187,26 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
         }
     }
 
+    private func currentMonotonicMs() -> UInt64 {
+        UInt64(max(0, CACurrentMediaTime() * 1000.0))
+    }
+
     private func handleIncoming(data: Data, senderID: String) {
         guard !closed, var current = engine else { return }
         guard let packet = try? DuelShadowArenaNetworkPacket.decode(data) else { return }
-        let result = current.receive(packet, from: senderID, rematchSeed: UInt64.random(in: 1...UInt64.max))
+        let now = CACurrentMediaTime()
+        lastPeerActivityTime = now
+        liveSession?.networkReconnectCountdown = nil
+        let result = current.receive(
+            packet,
+            from: senderID,
+            rematchSeed: UInt64.random(in: 1...UInt64.max),
+            nowMs: currentMonotonicMs()
+        )
         engine = current
+        if let ping = current.estimatedPingMs {
+            liveSession?.networkPingMilliseconds = ping
+        }
         for out in result.outgoing { send(out) }
 
         if result.returnedToLobby {
@@ -210,6 +227,11 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
             for (stepGame, tick) in result.steps {
                 try? liveSession.publishAuthoritativeStep(trustedGame: stepGame, tick: tick)
                 syncedTicks = tick + 1
+            }
+            // If Guest still has unconfirmed local inputs ahead of the host tick, present the rolled-back & resimulated frame!
+            if current.role == .guest, current.predictedTick > current.nextTick,
+               let resimulated = current.predictedGame {
+                liveSession.publishPredictedState(resimulated)
             }
         }
     }
@@ -249,7 +271,10 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
 
     private func startSyncLoop() {
         stopSyncLoop()
+        let now = CACurrentMediaTime()
         lastLinkTimestamp = nil
+        lastPeerActivityTime = now
+        lastPingSentTime = now - 0.8
         stepAccumulator = 0
         lastSentGuestInput = .neutral
         guestHeartbeatTicks = 0
@@ -279,6 +304,30 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
     private func handleDisplayTick(_ timestamp: CFTimeInterval) {
         guard !closed, let session = liveSession, var current = engine else { return }
         guard case .playing = current.phase else { return }
+
+        // Periodic 1 Hz RTT ping probe + 10-second reconnect grace timer.
+        if timestamp - lastPingSentTime >= 1.0 {
+            lastPingSentTime = timestamp
+            let pingPkt = current.makePingPacket(nowMs: currentMonotonicMs())
+            engine = current
+            send(pingPkt)
+        }
+        let silence = max(0, timestamp - lastPeerActivityTime)
+        if let graceRemaining = current.updatePeerSilence(elapsedSeconds: silence) {
+            engine = current
+            if graceRemaining == 0 {
+                if case .closed(let reason) = current.phase {
+                    tearDownLiveMatch()
+                    errorMessage = reason
+                }
+                return
+            } else {
+                session.networkReconnectCountdown = graceRemaining
+            }
+        } else if session.networkReconnectCountdown != nil {
+            session.networkReconnectCountdown = nil
+        }
+
         guard let prev = lastLinkTimestamp else {
             lastLinkTimestamp = timestamp
             return
@@ -324,10 +373,14 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
                     dashDirection: 0
                 )
                 if let packet = current.makeGuestInputPacket(localInput) {
-                    engine = current
                     send(packet)
                 }
             }
+            // Local 1–4 frame rollback prediction for zero-latency Guest feel!
+            if let predicted = current.predictGuestTick(localInput) {
+                session.publishPredictedState(predicted)
+            }
+            engine = current
         }
     }
 

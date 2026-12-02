@@ -10,8 +10,13 @@ enum DuelShadowArenaResourceDigest {
         private var value: String?
         func get() -> String? { value }
         func set(_ newValue: String) { value = newValue }
+        func clear() { value = nil }
     }
     private static let cache = Cache()
+
+    static func invalidateCache() async {
+        await cache.clear()
+    }
 
     static func computeAsync(bundle: Bundle = .main) async -> String {
         if bundle == .main, let cached = await cache.get() {
@@ -35,7 +40,10 @@ enum DuelShadowArenaResourceDigest {
             ("DuelChar_sunDeng", "glb"), ("DuelChar_sunDeng", "json"),
             ("DuelWeapon_sunDeng", "glb"), ("DuelWeaponL_sunDeng", "glb"),
             ("DuelProp_LegionChain", "glb"), ("DuelProp_MonkeyPillar", "glb"),
-            ("DuelStage_Sanctuary", "glb")
+            ("DuelStage_Sanctuary", "glb"),
+            ("DuelStage_BambooShrine", "glb"),
+            ("DuelStage_CrimsonCliff", "glb"),
+            ("DuelStage_FrostBridge", "glb")
         ]
         return names.map { name, ext in
             let url = DuelOnDemandAssetPackStore.resolveAssetURL(name: name, ext: ext, bundle: bundle)

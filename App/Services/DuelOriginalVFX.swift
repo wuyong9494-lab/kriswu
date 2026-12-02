@@ -1413,21 +1413,21 @@ final class DuelOriginalVFX {
         telegraphGlints.removeAll()
     }
 
-    /// SF4-authentic blade ribbon palette: subtle cool tempered steel normally, muted slate/brass/ember when enhanced.
+    /// SF4-authentic blade ribbon palette per hero (tempered steel normally; hero signature energy when enhanced).
     private func heroEnergyColor(_ hero: DuelGame.Hero, enhanced: Bool = false) -> UIColor {
         if enhanced {
             switch hero {
-            case .wuYong: return UIColor(red: 0.44, green: 0.72, blue: 0.84, alpha: 0.66)
-            case .gale: return UIColor(red: 0.90, green: 0.78, blue: 0.46, alpha: 0.64)
-            case .liu: return UIColor(red: 0.88, green: 0.44, blue: 0.18, alpha: 0.68)
-            case .ember: return UIColor(red: 0.46, green: 0.74, blue: 0.84, alpha: 0.66)
+            case .wuYong: return UIColor(red: 0.28, green: 0.84, blue: 1.0, alpha: 0.72)  // Shogun ice-cyan / crimson-shadow
+            case .liu:    return UIColor(red: 0.68, green: 0.30, blue: 1.0, alpha: 0.74)  // Emperor / Shadow Beast void-violet
+            case .gale:   return UIColor(red: 0.20, green: 0.88, blue: 1.0, alpha: 0.72)  // Legion King spectral cyan
+            case .ember:  return UIColor(red: 1.0, green: 0.80, blue: 0.24, alpha: 0.74)  // Monkey King imperial gold
             }
         }
         switch hero {
-        case .wuYong: return UIColor(red: 0.78, green: 0.82, blue: 0.86, alpha: 0.44)
-        case .gale: return UIColor(red: 0.86, green: 0.83, blue: 0.76, alpha: 0.44)
-        case .liu: return UIColor(red: 0.84, green: 0.78, blue: 0.70, alpha: 0.44)
-        case .ember: return UIColor(red: 0.76, green: 0.82, blue: 0.88, alpha: 0.46)
+        case .wuYong: return UIColor(red: 0.80, green: 0.84, blue: 0.88, alpha: 0.45)
+        case .liu:    return UIColor(red: 0.76, green: 0.68, blue: 0.88, alpha: 0.46)
+        case .gale:   return UIColor(red: 0.78, green: 0.84, blue: 0.88, alpha: 0.45)
+        case .ember:  return UIColor(red: 0.92, green: 0.82, blue: 0.56, alpha: 0.48)
         }
     }
 
@@ -1783,9 +1783,11 @@ final class DuelOriginalVFX {
             let fy = Float(f.y) / 1000
             let airborne = f.y > 0
 
-            // Knockdown landing dust cloud
+            // Knockdown landing dust cloud + secondary stone ground-bounce puff
             if f.knockdown > 0 && previousKnockdown[i] == 0 {
                 emitGroundDust(atX: fx, isShadow: shadowWorld, count: 16, size: 0.42, speed: 1.85)
+            } else if f.knockdown == 42 && previousKnockdown[i] > 42 && !airborne {
+                emitGroundDust(atX: fx, isShadow: shadowWorld, count: 12, size: 0.36, speed: 1.55)
             }
             // Jump landing dust puff
             if !airborne && previousAirborne[i] {
@@ -2024,10 +2026,15 @@ final class DuelOriginalVFX {
                 let def = game.fighters[defender]
                 let pos = impactPosition(defender: def, z: 0.34)
                 let steelBlue = UIColor(red: 0.68, green: 0.92, blue: 1.0, alpha: 1)
-                spawnImpactCross(at: pos, color: steelBlue, peakScale: 0.64, duration: 6, roll: 0.42, hdrBoost: 1.40)
+                let facing = Float(def.facing)
+                spawnImpactCross(at: pos, color: steelBlue, peakScale: 0.68, duration: 6, roll: 0.42, hdrBoost: 1.45)
+                // Directional metallic guard-slide spark streak peeling up and away along the parrying edge.
+                spawnSlashStreak(at: SCNVector3(pos.x + facing * 0.12, pos.y + 0.08, pos.z + 0.02),
+                                 color: UIColor(red: 0.88, green: 0.96, blue: 1.0, alpha: 0.94),
+                                 length: 0.92, thickness: 0.11, roll: 0.62 * facing, duration: 6, hdrBoost: 1.50)
                 emitSparks(at: pos, color: UIColor(red: 0.86, green: 0.96, blue: 1.0, alpha: 1),
-                           count: 16, speed: 5.2, size: 0.068, spread: 85,
-                           direction: SCNVector3(Float(def.facing), 0.35, 0))
+                           count: 20, speed: 5.8, size: 0.068, spread: 70,
+                           direction: SCNVector3(facing * 0.65, 0.72, 0))
 
             case .guardBreak(let defender):
                 let def = game.fighters[defender]
@@ -2058,6 +2065,26 @@ final class DuelOriginalVFX {
                           count: 16, size: 0.36, speed: 1.9, life: 0.40, spread: 105)
                 emitSparks(at: SCNVector3(fx, 0.90, 0.22), color: color, count: 16, speed: 4.8, size: 0.052, spread: 120)
                 triggerAccentLight(at: SCNVector3(fx, 1.15, 0.24), color: color, intensity: 220, ticks: 5)
+
+            case .shogunArmorAbsorbed(let defender):
+                let def = game.fighters[defender]
+                let pos = impactPosition(defender: def, z: 0.34)
+                let bronzeGold = UIColor(red: 1.0, green: 0.74, blue: 0.32, alpha: 0.96)
+                spawnRipple(at: pos, color: bronzeGold, startScale: 0.24, maxScale: 1.28, duration: 9, vertical: true, hdrBoost: 1.55)
+                emitSparks(at: pos, color: bronzeGold, count: 18, speed: 5.4, size: 0.07, spread: 130)
+                triggerAccentLight(at: pos, color: bronzeGold, intensity: 320, ticks: 4)
+
+            case .shogunRevived(let fighter):
+                let f = game.fighters[fighter]
+                let fx = Float(f.x) / 1000
+                let pos = SCNVector3(fx, 1.08, 0.26)
+                let crimsonCyan = UIColor(red: 0.96, green: 0.28, blue: 0.26, alpha: 1)
+                spawnSkyBeam(atX: fx, color: crimsonCyan, width: 0.72, duration: 14)
+                spawnRipple(at: SCNVector3(fx, 0.08, 0.12), color: crimsonCyan, startScale: 0.32, maxScale: 2.35, duration: 15, vertical: false, hdrBoost: 1.75)
+                emitGroundDust(atX: fx, isShadow: true, count: 24, size: 0.48, speed: 2.4)
+                emitWisps(at: pos, color: UIColor(red: 0.12, green: 0.04, blue: 0.08, alpha: 0.72), count: 22, size: 0.42, speed: 2.4, life: 0.46, spread: 135)
+                emitSparks(at: pos, color: crimsonCyan, count: 30, speed: 6.6, size: 0.08, spread: 165)
+                triggerAccentLight(at: pos, color: crimsonCyan, intensity: 460, ticks: 8)
 
             case .shogunCataclysmStrike(let attacker, _):
                 let def = game.fighters[1 - attacker]
@@ -2580,6 +2607,53 @@ final class DuelOriginalVFX {
         trail.particleVelocity = 1.8
         trail.stretchFactor = 0.04
         trail.spreadingAngle = 10
+        trail.emittingDirection = SCNVector3(-1, 0, 0)
+        trail.blendMode = .additive
+        trail.isLightingEnabled = false
+        container.addParticleSystem(trail)
+        return container
+    }
+
+    /// Build a crystalline void-violet Shadow Spike Bolt for Liu Quanwei (Emperor & Shadow Beast).
+    static func makeEmperorShadowDartNode() -> SCNNode {
+        DuelProceduralVFXAssets.prepare()
+        let container = SCNNode()
+
+        let coreGeom = SCNCone(topRadius: 0.005, bottomRadius: 0.052, height: 0.40)
+        let coreMat = SCNMaterial()
+        coreMat.diffuse.contents = UIColor(red: 0.14, green: 0.06, blue: 0.26, alpha: 1)
+        coreMat.emission.contents = UIColor(red: 0.72, green: 0.32, blue: 1.0, alpha: 1)
+        coreMat.emission.intensity = 1.65
+        coreMat.metalness.contents = 0.70
+        coreMat.roughness.contents = 0.18
+        coreMat.lightingModel = .physicallyBased
+        coreGeom.materials = [coreMat]
+        let core = SCNNode(geometry: coreGeom)
+        core.eulerAngles = SCNVector3(0, 0, -Float.pi / 2)
+        core.position = SCNVector3(0.16, 0, 0)
+        core.castsShadow = false
+        container.addChildNode(core)
+
+        let wakePlane = SCNPlane(width: 0.62, height: 0.15)
+        wakePlane.materials = [makeHDRGlowMaterial(
+            texture: DuelProceduralVFXAssets.slashStreak,
+            color: UIColor(red: 0.66, green: 0.28, blue: 1.0, alpha: 0.85),
+            hdrBoost: 1.65
+        )]
+        let wake = SCNNode(geometry: wakePlane)
+        wake.position = SCNVector3(-0.18, 0, 0)
+        wake.castsShadow = false
+        container.addChildNode(wake)
+
+        let trail = SCNParticleSystem()
+        trail.particleImage = DuelProceduralVFXAssets.sparkNeedle
+        trail.particleColor = UIColor(red: 0.68, green: 0.34, blue: 1.0, alpha: 0.90)
+        trail.birthRate = 24
+        trail.particleLifeSpan = 0.18
+        trail.particleSize = 0.056
+        trail.particleVelocity = 2.2
+        trail.stretchFactor = 0.05
+        trail.spreadingAngle = 18
         trail.emittingDirection = SCNVector3(-1, 0, 0)
         trail.blendMode = .additive
         trail.isLightingEnabled = false

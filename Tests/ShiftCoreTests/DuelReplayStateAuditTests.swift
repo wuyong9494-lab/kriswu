@@ -14,10 +14,15 @@ final class DuelReplayStateAuditTests: XCTestCase {
         var game = DuelGame(weaponCatalog: catalog)
         game.step(.init(weaponCommand: .weapon), opponent: .neutral)
         let fight = try XCTUnwrap(game.weaponFight)
-        fields(game, ["selectedHero", "difficulty", "mode", "ruleset", "fighters", "projectiles", "grapple", "phase",
+        fields(game, ["selectedHero", "difficulty", "mode", "ruleset", "matchFormat", "talents",
+                      "squadRosters", "squadIndices", "practiceDummyMode",
+                      "fighters", "projectiles", "grapple", "phase",
                       "frame", "remainingTicks", "wins", "hitStop", "events", "landedHits", "damageDealt",
                       "weaponFight", "shogunStates", "arenaKitStates", "guardRecoveryTicks", "comboCount",
-                      "random", "nextProjectile", "botHeld", "buffered", "bufferedCommands", "opponentHero", "weaponModeRequested"])
+                      "random", "nextProjectile", "botHeld", "buffered", "bufferedCommands",
+                      "bufferedTicks", "bufferedCommandTicks", "bufferedCommandVerticals",
+                      "playerMoveHistory", "squadCarryoverHealth",
+                      "opponentHero", "weaponModeRequested"])
         fields(DuelShogunState(), ["shadowPhase", "shadowEnergy", "shadowAbilityCooldown", "ruthlessKickCooldown",
                                    "heavyChargeTicks", "cataclysmTicks", "cataclysmPulseTicks", "defenseBonusTicks",
                                    "opponentDefenseDebuffTicks", "companionX", "companionFacing", "companionPhase",

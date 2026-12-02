@@ -1,0 +1,271 @@
+import CoreHaptics
+import UIKit
+
+/// Tiered martial-arts combat haptics powered by CoreHaptics (`CHHapticEngine`) with
+/// crisp transient/continuous patterns and automatic UIKit fallback on devices or
+/// simulators where CoreHaptics is unavailable.
+@MainActor
+final class DuelHapticsEngine {
+    enum Pattern: Sendable {
+        case lightTap
+        case blockParry
+        case heavyImpact
+        case critClashDoublePulse
+        case guardBreakShatter
+        case shadowSurge
+        case groundBounce
+    }
+
+    static let shared = DuelHapticsEngine()
+
+    private var engine: CHHapticEngine?
+    private let supportsHaptics: Bool
+    private var engineStarted = false
+    private let fallbackLight = UIImpactFeedbackGenerator(style: .light)
+    private let fallbackMedium = UIImpactFeedbackGenerator(style: .medium)
+    private let fallbackHeavy = UIImpactFeedbackGenerator(style: .heavy)
+    private let fallbackRigid = UIImpactFeedbackGenerator(style: .rigid)
+    private let fallbackSoft = UIImpactFeedbackGenerator(style: .soft)
+    private let fallbackNotify = UINotificationFeedbackGenerator()
+
+    private init() {
+        supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
+        prepareEngineIfNeeded()
+    }
+
+    func prepare() {
+        guard supportsHaptics else {
+            fallbackLight.prepare()
+            fallbackMedium.prepare()
+            fallbackHeavy.prepare()
+            fallbackRigid.prepare()
+            return
+        }
+        prepareEngineIfNeeded()
+        startEngineIfNeeded()
+    }
+
+    func play(_ pattern: Pattern, intensity: Float = 1.0) {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let scale = max(0.2, min(1.0, intensity))
+        if supportsHaptics, playCoreHaptic(pattern, scale: scale) {
+            return
+        }
+        playFallback(pattern, scale: scale)
+    }
+
+    private func prepareEngineIfNeeded() {
+        guard supportsHaptics, engine == nil else { return }
+        do {
+            let hapticEngine = try CHHapticEngine()
+            hapticEngine.playsHapticsOnly = true
+            hapticEngine.isAutoShutdownEnabled = true
+            hapticEngine.stoppedHandler = { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    self?.engineStarted = false
+                }
+            }
+            hapticEngine.resetHandler = { [weak self] in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    self?.engineStarted = false
+                    self?.startEngineIfNeeded()
+                }
+            }
+            engine = hapticEngine
+        } catch {
+            engine = nil
+        }
+    }
+
+    private func startEngineIfNeeded() {
+        guard supportsHaptics, let engine, !engineStarted else { return }
+        do {
+            try engine.start()
+            engineStarted = true
+        } catch {
+            engineStarted = false
+        }
+    }
+
+    private func playCoreHaptic(_ pattern: Pattern, scale: Float) -> Bool {
+        prepareEngineIfNeeded()
+        startEngineIfNeeded()
+        guard let engine, engineStarted else { return false }
+        func level(_ base: Float) -> Float { max(0.08, min(1.0, base * scale)) }
+        let events: [CHHapticEvent]
+        switch pattern {
+        case .lightTap:
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.54)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.48),
+                    ],
+                    relativeTime: 0
+                )
+            ]
+        case .blockParry:
+            // Metallic sharp steel parry ring: crisp high-sharpness ping + quick resonance decay
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.78)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.94),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.34)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.85),
+                    ],
+                    relativeTime: 0.015,
+                    duration: 0.055
+                ),
+            ]
+        case .heavyImpact:
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.94)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.62),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.56)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.25),
+                    ],
+                    relativeTime: 0.02,
+                    duration: 0.09
+                ),
+            ]
+        case .critClashDoublePulse:
+            // Signature fighting-game double-pulse for crits, blade clashes, counter-hits & shadow finishes
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.95),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.96)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.42),
+                    ],
+                    relativeTime: 0.058
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.62)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.22),
+                    ],
+                    relativeTime: 0.065,
+                    duration: 0.12
+                ),
+            ]
+        case .guardBreakShatter:
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.88),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.84)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.72),
+                    ],
+                    relativeTime: 0.045
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.52)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.18),
+                    ],
+                    relativeTime: 0.08,
+                    duration: 0.13
+                ),
+            ]
+        case .shadowSurge:
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.74)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.28),
+                    ],
+                    relativeTime: 0,
+                    duration: 0.18
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.96)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.82),
+                    ],
+                    relativeTime: 0.14
+                ),
+            ]
+        case .groundBounce:
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.64)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.20),
+                    ],
+                    relativeTime: 0
+                )
+            ]
+        }
+        do {
+            let hapticPattern = try CHHapticPattern(events: events, parameters: [])
+            let player = try engine.makePlayer(with: hapticPattern)
+            try player.start(atTime: CHHapticTimeImmediate)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func playFallback(_ pattern: Pattern, scale: Float) {
+        let s = CGFloat(scale)
+        switch pattern {
+        case .lightTap:
+            fallbackLight.impactOccurred(intensity: 0.56 * s)
+        case .blockParry:
+            fallbackRigid.impactOccurred(intensity: 0.72 * s)
+        case .heavyImpact:
+            fallbackHeavy.impactOccurred(intensity: 0.92 * s)
+        case .critClashDoublePulse:
+            fallbackRigid.impactOccurred(intensity: 1.0 * s)
+            fallbackHeavy.impactOccurred(intensity: 0.95 * s)
+        case .guardBreakShatter:
+            fallbackNotify.notificationOccurred(.warning)
+            fallbackHeavy.impactOccurred(intensity: 0.95 * s)
+        case .shadowSurge:
+            fallbackMedium.impactOccurred(intensity: 0.82 * s)
+        case .groundBounce:
+            fallbackSoft.impactOccurred(intensity: 0.62 * s)
+        }
+    }
+}

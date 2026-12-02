@@ -711,37 +711,44 @@ final class GLTFModel: @unchecked Sendable {
             guard roughness.isFinite, metalness.isFinite,
                   (0...1).contains(roughness), (0...1).contains(metalness) else { throw LoadError.badFormat }
             material.roughness.contents = roughness; material.metalness.contents = metalness
-            func setTexture(_ value: Any, on property: SCNMaterialProperty) throws {
+            func linearImage(_ source: UIImage) -> UIImage {
+                guard let cg = source.cgImage,
+                      let linearSpace = CGColorSpace(name: CGColorSpace.linearSRGB),
+                      let retagged = cg.copy(colorSpace: linearSpace) else { return source }
+                return UIImage(cgImage: retagged, scale: source.scale, orientation: source.imageOrientation)
+            }
+            func setTexture(_ value: Any, on property: SCNMaterialProperty, linear: Bool = false) throws {
                 guard let reference = value as? [String: Any], (reference["texCoord"] as? Int ?? 0) == 0,
                       (reference["extensions"] as? [String: Any] ?? [:]).isEmpty,
                       let index = reference["index"] as? Int, textures.indices.contains(index),
                       let source = textures[index]["source"] as? Int else { throw LoadError.badFormat }
-                property.contents = try image(source, true)
+                let loaded = try image(source, true)
+                property.contents = linear ? linearImage(loaded) : loaded
                 let samplerIndex = textures[index]["sampler"] as? Int
                 if let samplerIndex, !samplers.indices.contains(samplerIndex) { throw LoadError.badFormat }
                 try configureSampler(samplerIndex.map { samplers[$0] } ?? [:], property: property)
             }
             if let packed = pbr["metallicRoughnessTexture"] {
-                try setTexture(packed, on: material.roughness)
-                try setTexture(packed, on: material.metalness)
+                try setTexture(packed, on: material.roughness, linear: true)
+                try setTexture(packed, on: material.metalness, linear: true)
                 material.roughness.textureComponents = .green; material.roughness.intensity = CGFloat(roughness)
                 material.metalness.textureComponents = .blue; material.metalness.intensity = CGFloat(metalness)
             }
             if let normal = info["normalTexture"] as? [String: Any] {
-                try setTexture(normal, on: material.normal)
+                try setTexture(normal, on: material.normal, linear: true)
                 let strength = normal["scale"] as? Double ?? 1
                 guard strength.isFinite else { throw LoadError.badFormat }
                 material.normal.intensity = CGFloat(strength)
             }
             if let occlusion = info["occlusionTexture"] as? [String: Any] {
-                try setTexture(occlusion, on: material.ambientOcclusion)
+                try setTexture(occlusion, on: material.ambientOcclusion, linear: true)
                 let strength = occlusion["strength"] as? Double ?? 1
                 guard strength.isFinite else { throw LoadError.badFormat }
                 material.ambientOcclusion.textureComponents = .red
                 material.ambientOcclusion.intensity = CGFloat(strength)
             }
             if let emissiveTex = info["emissiveTexture"] as? [String: Any] {
-                try setTexture(emissiveTex, on: material.emission)
+                try setTexture(emissiveTex, on: material.emission, linear: false)
             }
         }
         let extensions = info["extensions"] as? [String: Any] ?? [:]

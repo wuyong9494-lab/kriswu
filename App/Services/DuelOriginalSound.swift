@@ -13,9 +13,15 @@ final class DuelOriginalSound: NSObject {
         standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
         channels: 1
     )!
-    private var players: [AVAudioPlayerNode] = []
+    private struct Voice {
+        let player: AVAudioPlayerNode
+        let varispeed: AVAudioUnitVarispeed
+        let mixer: AVAudioMixerNode
+    }
+    private var voices: [Voice] = []
     private var buffers: [DuelOriginalAudioPCM.Cue: AVAudioPCMBuffer] = [:]
     private var nextVoice = 0
+    private var pitchSeed: UInt64 = 0x5A17_BEEF
     private var active = false
     private var interrupted = false
     private(set) var running = false
@@ -34,10 +40,10 @@ final class DuelOriginalSound: NSObject {
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
-    /// Synthesizes all 19 procedural combat PCM buffers on a background thread so entering
+    /// Synthesizes all procedural combat PCM buffers on a background thread so entering
     /// a match never stalls the main thread. Safe to call repeatedly from the lobby or match.
     func prewarmAsync() {
-        guard players.isEmpty, prewarmTask == nil else { return }
+        guard voices.isEmpty, prewarmTask == nil else { return }
         let cues = DuelOriginalAudioPCM.Cue.allCases
         prewarmTask = Task { [weak self] in
             let synthesized: [(DuelOriginalAudioPCM.Cue, [Float])] = await Task.detached(priority: .utility) {
@@ -63,7 +69,7 @@ final class DuelOriginalSound: NSObject {
     }
 
     private func installBuffersIfNeeded(_ synthesized: [(DuelOriginalAudioPCM.Cue, [Float])]) {
-        guard players.isEmpty else { return }
+        guard voices.isEmpty else { return }
         for (cue, samples) in synthesized {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
                                                 frameCapacity: AVAudioFrameCount(samples.count)),
@@ -76,23 +82,29 @@ final class DuelOriginalSound: NSObject {
         }
         for _ in 0..<8 {
             let player = AVAudioPlayerNode()
+            let varispeed = AVAudioUnitVarispeed()
+            let mixer = AVAudioMixerNode()
             engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
-            player.volume = 0.72
-            players.append(player)
+            engine.attach(varispeed)
+            engine.attach(mixer)
+            engine.connect(player, to: varispeed, format: format)
+            engine.connect(varispeed, to: mixer, format: format)
+            engine.connect(mixer, to: engine.mainMixerNode, format: format)
+            mixer.outputVolume = 0.72
+            voices.append(Voice(player: player, varispeed: varispeed, mixer: mixer))
         }
         engine.prepare()
     }
 
     private func loadIfNeeded() {
-        guard players.isEmpty else { return }
+        guard voices.isEmpty else { return }
         let synthesized = DuelOriginalAudioPCM.Cue.allCases.map { ($0, DuelOriginalAudioPCM.samples(for: $0)) }
         installBuffersIfNeeded(synthesized)
     }
 
     private func resume() {
         guard active, !interrupted, !running else { return }
-        if players.isEmpty {
+        if voices.isEmpty {
             // If prewarm is already in progress, let it finish and call startEngine() without blocking UI.
             if prewarmTask != nil { return }
             prewarmAsync()
@@ -102,14 +114,14 @@ final class DuelOriginalSound: NSObject {
     }
 
     private func startEngine() {
-        guard active, !interrupted, !running, !players.isEmpty else { return }
+        guard active, !interrupted, !running, !voices.isEmpty else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.ambient, mode: .default)
             try session.setActive(true)
             engine.prepare()
             try engine.start()
-            players.forEach { $0.play() }
+            voices.forEach { $0.player.play() }
             running = true
         } catch {
             running = false
@@ -117,19 +129,34 @@ final class DuelOriginalSound: NSObject {
     }
 
     private func pause() {
-        players.forEach { $0.stop() }
+        voices.forEach { $0.player.stop() }
         engine.pause()
         running = false
         nextVoice = 0
     }
 
-    func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72) {
+    /// Maps fighter arena millimeter X (0...10_000, center 5_000) into subtle stereo pan (-0.75...0.75).
+    static func stereoPan(forArenaX mm: Int) -> Float {
+        let normalized = (Float(mm) - 5000.0) / 3800.0
+        return max(-0.75, min(0.75, normalized))
+    }
+
+    private func nextPitchRate(jitter: Float) -> Float {
+        guard jitter > 0.001 else { return 1.0 }
+        pitchSeed = pitchSeed &* 6364136223846793005 &+ 1442695040888963407
+        let unit = Float((pitchSeed >> 33) & 0xFFFF) / 65535.0
+        return 1.0 + (unit * 2.0 - 1.0) * jitter
+    }
+
+    func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05) {
         guard active, !interrupted, running, engine.isRunning,
-              let buffer = buffers[cue], !players.isEmpty else { return }
-        let player = players[nextVoice]
-        nextVoice = (nextVoice + 1) % players.count
-        player.volume = min(1.0, max(0.0, volume))
-        player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+              let buffer = buffers[cue], !voices.isEmpty else { return }
+        let voice = voices[nextVoice]
+        nextVoice = (nextVoice + 1) % voices.count
+        voice.mixer.outputVolume = min(1.0, max(0.0, volume))
+        voice.mixer.pan = max(-1.0, min(1.0, pan))
+        voice.varispeed.rate = nextPitchRate(jitter: pitchJitter)
+        voice.player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
     }
 
     @objc nonisolated private func interruption(_ note: Notification) {

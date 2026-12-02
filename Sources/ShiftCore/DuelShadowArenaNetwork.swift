@@ -10,6 +10,9 @@ public enum DuelShadowArenaNetworkProtocol {
     public static let maximumPacketBytes: Int = 16_384
     public static let maximumFramesPerBatch: Int = 8
     public static let checksumIntervalTicks: UInt64 = 30
+    public static let maxPredictionFrames: Int = 4
+    public static let snapshotRingCapacity: Int = 8
+    public static let reconnectGraceSeconds: Double = 10.0
 }
 
 public enum DuelShadowArenaNetworkPacket: Codable, Equatable, Sendable {
@@ -49,6 +52,8 @@ public enum DuelShadowArenaNetworkPacket: Codable, Equatable, Sendable {
     case rematchRequest(matchID: String)
     case returnToLobby(matchID: String)
     case cancel(reason: String)
+    case ping(nonce: UInt64, sentAtMs: UInt64)
+    case pong(nonce: UInt64, echoedAtMs: UInt64)
 
     public func encoded() throws -> Data {
         let data = try JSONEncoder().encode(self)
@@ -69,7 +74,8 @@ public enum DuelShadowArenaNetworkPacket: Codable, Equatable, Sendable {
 /// Pure, transport-agnostic Shadow Arena 1v1 multiplayer session state machine.
 /// Host runs authoritative 60 Hz simulation (`DuelGame.step(host, opponent: guest)`)
 /// and streams confirmed input frames + periodic state checksums to Guest, which
-/// replays the exact same ticks deterministically with zero bot takeover.
+/// runs optional 1–4 frame local prediction with deterministic rollback resimulation
+/// against an 8-frame snapshot ring buffer and zero bot takeover.
 public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
     public enum Role: Equatable, Sendable { case host, guest }
 
@@ -120,12 +126,24 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
         public let outgoing: [DuelShadowArenaNetworkPacket]
         public let matchStarted: Bool
         public let returnedToLobby: Bool
+        public let rolledBack: Bool
+
+        public init(applied: Bool, steps: [(DuelGame, UInt64)], outgoing: [DuelShadowArenaNetworkPacket],
+                    matchStarted: Bool, returnedToLobby: Bool, rolledBack: Bool = false) {
+            self.applied = applied
+            self.steps = steps
+            self.outgoing = outgoing
+            self.matchStarted = matchStarted
+            self.returnedToLobby = returnedToLobby
+            self.rolledBack = rolledBack
+        }
 
         public static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.applied == rhs.applied
                 && lhs.outgoing == rhs.outgoing
                 && lhs.matchStarted == rhs.matchStarted
                 && lhs.returnedToLobby == rhs.returnedToLobby
+                && lhs.rolledBack == rhs.rolledBack
                 && lhs.steps.count == rhs.steps.count
                 && zip(lhs.steps, rhs.steps).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
         }
@@ -133,6 +151,17 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
         public static let ignored = ReceiveResult(
             applied: false, steps: [], outgoing: [], matchStarted: false, returnedToLobby: false
         )
+    }
+
+    private struct SnapshotEntry: Equatable, Sendable {
+        let tick: UInt64
+        let game: DuelGame
+    }
+
+    private struct PredictedFrameEntry: Equatable, Sendable {
+        let tick: UInt64
+        let assumedHost: DuelGame.Input
+        let localGuest: DuelGame.Input
     }
 
     public let role: Role
@@ -149,6 +178,10 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
     public private(set) var activeSeed: UInt64 = 0
     public private(set) var game: DuelGame?
     public private(set) var nextTick: UInt64 = 0
+    public private(set) var predictedGame: DuelGame?
+    public private(set) var predictedTick: UInt64 = 0
+    public private(set) var rollbackCount: Int = 0
+    public private(set) var estimatedPingMs: Int?
     public private(set) var rematchVotes: Set<String> = []
     public private(set) var desyncDetected: Bool = false
 
@@ -159,6 +192,10 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
     private var queuedGuestDashDirection: Int = 0
     private var localGuestSequence: UInt64 = 0
     private var rematchCounter: UInt64 = 0
+    private var pingNonce: UInt64 = 0
+    private var lastConfirmedHostHeld: DuelGame.Input = .neutral
+    private var snapshotRing: [SnapshotEntry] = []
+    private var predictedQueue: [PredictedFrameEntry] = []
 
     public var localSeatIndex: Int { role == .host ? 0 : 1 }
     public var localSeat: Seat { role == .host ? hostSeat : guestSeat }
@@ -293,6 +330,41 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
         return .returnToLobby(matchID: matchID)
     }
 
+    public mutating func makePingPacket(nowMs: UInt64) -> DuelShadowArenaNetworkPacket {
+        pingNonce &+= 1
+        return .ping(nonce: pingNonce, sentAtMs: nowMs)
+    }
+
+    /// Evaluates peer silence duration during an active match.
+    /// Returns `nil` when healthy (< 2s), remaining grace seconds (`1...8`) during reconnect grace,
+    /// or `0` after closing cleanly once `reconnectGraceSeconds` (10s) elapses.
+    public mutating func updatePeerSilence(elapsedSeconds: Double) -> Int? {
+        guard case .playing = phase else { return nil }
+        guard elapsedSeconds >= 2.0 else { return nil }
+        let remaining = DuelShadowArenaNetworkProtocol.reconnectGraceSeconds - elapsedSeconds
+        if remaining <= 0 {
+            phase = .closed(reason: "对方连接中断超过 10 秒，已安全结束对局。")
+            return 0
+        }
+        return max(1, Int(ceil(remaining)))
+    }
+
+    /// Guest local 1–4 frame rollback prediction: advances `predictedGame` up to 4 frames ahead
+    /// of the last host-confirmed tick using local input + last confirmed remote held state.
+    public mutating func predictGuestTick(_ localInput: DuelGame.Input) -> DuelGame? {
+        guard role == .guest, case .playing = phase else { return game }
+        guard var pred = predictedGame ?? game else { return nil }
+        if case .matchOver = pred.phase { return pred }
+        let maxAhead = nextTick &+ UInt64(DuelShadowArenaNetworkProtocol.maxPredictionFrames)
+        guard predictedTick < maxAhead else { return pred }
+        let assumedHost = lastConfirmedHostHeld
+        pred.step(assumedHost, opponent: localInput)
+        predictedQueue.append(PredictedFrameEntry(tick: predictedTick, assumedHost: assumedHost, localGuest: localInput))
+        predictedTick &+= 1
+        predictedGame = pred
+        return pred
+    }
+
     public mutating func close(reason: String) -> DuelShadowArenaNetworkPacket? {
         if case .closed = phase { return nil }
         phase = .closed(reason: reason)
@@ -300,7 +372,7 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
     }
 
     public mutating func receive(_ packet: DuelShadowArenaNetworkPacket, from senderID: String,
-                                 rematchSeed: UInt64? = nil) -> ReceiveResult {
+                                 rematchSeed: UInt64? = nil, nowMs: UInt64? = nil) -> ReceiveResult {
         if case .closed = phase { return .ignored }
         let expectedPeer = role == .host ? guestID : hostID
         guard senderID == expectedPeer else { return .ignored }
@@ -352,16 +424,7 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
             guard role == .host, case .playing(let liveID) = phase, liveID == matchID else { return .ignored }
             guard sequence > lastGuestInputSequence else { return .ignored }
             lastGuestInputSequence = sequence
-            latestGuestHeldInput = DuelGame.Input(
-                move: input.move,
-                guardHeld: input.guardHeld,
-                taps: [],
-                vertical: input.vertical,
-                weaponCommand: nil,
-                rangedHeld: input.rangedHeld,
-                heavyHeld: input.heavyHeld,
-                dashDirection: 0
-            )
+            latestGuestHeldInput = Self.heldOnly(input)
             queuedGuestOneShotTaps.formUnion(input.taps)
             if let cmd = input.weaponCommand { queuedGuestCommand = cmd }
             if input.dashDirection != 0 { queuedGuestDashDirection = input.dashDirection }
@@ -382,11 +445,19 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
             }
             var steps: [(DuelGame, UInt64)] = []
             steps.reserveCapacity(frames.count)
+            var mismatchDetected = false
             for frame in frames {
                 if case .matchOver = liveGame.phase { break }
+                if let predicted = predictedQueue.first(where: { $0.tick == nextTick }) {
+                    if predicted.assumedHost != frame.host || predicted.localGuest != frame.guest {
+                        mismatchDetected = true
+                    }
+                }
+                lastConfirmedHostHeld = Self.heldOnly(frame.host)
                 liveGame.step(frame.host, opponent: frame.guest)
                 steps.append((liveGame, nextTick))
                 nextTick &+= 1
+                recordSnapshot(tick: nextTick, game: liveGame)
                 if case .matchOver(let winner) = liveGame.phase {
                     phase = .finished(matchID: matchID, winner: winner)
                     break
@@ -401,7 +472,33 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
                     return ReceiveResult(applied: false, steps: steps, outgoing: [], matchStarted: false, returnedToLobby: false)
                 }
             }
-            return ReceiveResult(applied: true, steps: steps, outgoing: [], matchStarted: false, returnedToLobby: false)
+            // Discard confirmed predictions and deterministically resimulate unconfirmed local inputs from authoritative state!
+            let hadAheadPredictions = !predictedQueue.isEmpty
+            predictedQueue.removeAll { $0.tick < nextTick }
+            if case .playing = phase, !predictedQueue.isEmpty {
+                var resim = liveGame
+                var rebuilt: [PredictedFrameEntry] = []
+                rebuilt.reserveCapacity(predictedQueue.count)
+                var cursorTick = nextTick
+                for entry in predictedQueue.prefix(DuelShadowArenaNetworkProtocol.maxPredictionFrames) {
+                    if case .matchOver = resim.phase { break }
+                    let hostGuess = lastConfirmedHostHeld
+                    resim.step(hostGuess, opponent: entry.localGuest)
+                    rebuilt.append(PredictedFrameEntry(tick: cursorTick, assumedHost: hostGuess, localGuest: entry.localGuest))
+                    cursorTick &+= 1
+                }
+                predictedQueue = rebuilt
+                predictedGame = resim
+                predictedTick = cursorTick
+                if mismatchDetected { rollbackCount += 1 }
+            } else {
+                predictedQueue.removeAll()
+                predictedGame = liveGame
+                predictedTick = nextTick
+                if hadAheadPredictions && mismatchDetected { rollbackCount += 1 }
+            }
+            return ReceiveResult(applied: true, steps: steps, outgoing: [], matchStarted: false,
+                                 returnedToLobby: false, rolledBack: mismatchDetected)
 
         case .rematchRequest(let matchID):
             guard case .finished(let liveID, _) = phase, liveID == matchID else { return .ignored }
@@ -430,7 +527,42 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
         case .cancel(let reason):
             phase = .closed(reason: reason.isEmpty ? "对方已退出房间。" : reason)
             return ReceiveResult(applied: true, steps: [], outgoing: [], matchStarted: false, returnedToLobby: false)
+
+        case .ping(let nonce, let sentAtMs):
+            return ReceiveResult(applied: true, steps: [], outgoing: [.pong(nonce: nonce, echoedAtMs: sentAtMs)],
+                                 matchStarted: false, returnedToLobby: false)
+
+        case .pong(_, let echoedAtMs):
+            if let nowMs, nowMs >= echoedAtMs {
+                let sample = Int(min(9999, nowMs - echoedAtMs))
+                if let prev = estimatedPingMs {
+                    estimatedPingMs = (prev * 3 + sample) / 4
+                } else {
+                    estimatedPingMs = sample
+                }
+            }
+            return ReceiveResult(applied: true, steps: [], outgoing: [], matchStarted: false, returnedToLobby: false)
         }
+    }
+
+    private mutating func recordSnapshot(tick: UInt64, game: DuelGame) {
+        snapshotRing.append(SnapshotEntry(tick: tick, game: game))
+        if snapshotRing.count > DuelShadowArenaNetworkProtocol.snapshotRingCapacity {
+            snapshotRing.removeFirst(snapshotRing.count - DuelShadowArenaNetworkProtocol.snapshotRingCapacity)
+        }
+    }
+
+    private static func heldOnly(_ input: DuelGame.Input) -> DuelGame.Input {
+        DuelGame.Input(
+            move: input.move,
+            guardHeld: input.guardHeld,
+            taps: [],
+            vertical: input.vertical,
+            weaponCommand: nil,
+            rangedHeld: input.rangedHeld,
+            heavyHeld: input.heavyHeld,
+            dashDirection: 0
+        )
     }
 
     private mutating func beginMatch(matchID: String, seed: UInt64,
@@ -438,15 +570,20 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
         activeMatchID = matchID
         activeSeed = seed
         nextTick = 0
+        predictedTick = 0
+        rollbackCount = 0
         rematchVotes.removeAll()
         desyncDetected = false
         lastGuestInputSequence = 0
         latestGuestHeldInput = .neutral
+        lastConfirmedHostHeld = .neutral
         queuedGuestOneShotTaps = []
         queuedGuestCommand = nil
         queuedGuestDashDirection = 0
         localGuestSequence = 0
-        game = DuelGame(
+        snapshotRing.removeAll(keepingCapacity: true)
+        predictedQueue.removeAll(keepingCapacity: true)
+        let fresh = DuelGame(
             hero: hostHero,
             difficulty: .learning,
             mode: .versus,
@@ -454,21 +591,30 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
             opponentHero: guestHero,
             ruleset: .shadowArena
         )
+        game = fresh
+        predictedGame = fresh
+        recordSnapshot(tick: 0, game: fresh)
         phase = .playing(matchID: matchID)
     }
 
     private mutating func resetToLobby() {
         activeMatchID = nil
         game = nil
+        predictedGame = nil
         nextTick = 0
+        predictedTick = 0
+        rollbackCount = 0
         rematchVotes.removeAll()
         desyncDetected = false
         hostSeat.ready = false
         guestSeat.ready = false
         latestGuestHeldInput = .neutral
+        lastConfirmedHostHeld = .neutral
         queuedGuestOneShotTaps = []
         queuedGuestCommand = nil
         queuedGuestDashDirection = 0
+        snapshotRing.removeAll()
+        predictedQueue.removeAll()
         phase = .lobby
     }
 

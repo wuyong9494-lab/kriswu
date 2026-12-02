@@ -155,9 +155,17 @@ final class DuelCascadeurCharacterAsset {
     let bladeNodeIndex: Int?
     let leftFootNodeIndex: Int?
     let rightFootNodeIndex: Int?
+    let spineNodeIndex: Int?
+    let chestNodeIndex: Int?
+    let neckNodeIndex: Int?
+    let headNodeIndex: Int?
     let alternateLeftFootNodeIndex: Int?
     let alternateRightFootNodeIndex: Int?
     let alternateRightHandNodeIndex: Int?
+    let alternateLeftHandNodeIndex: Int?
+    let alternateSpineNodeIndex: Int?
+    let alternateNeckNodeIndex: Int?
+    let alternateHeadNodeIndex: Int?
 
     static let rightHandCandidates = [
         "weapon_socket_r", "weapon_r", "Weapon_R", "RightHand", "mixamorig:RightHand",
@@ -172,6 +180,18 @@ final class DuelCascadeurCharacterAsset {
     ]
     static let rightFootCandidates = [
         "RightFoot", "mixamorig:RightFoot", "foot_r", "foot.R", "Foot_R", "R_Foot", "Bip001 R Foot", "J_Bip_R_Foot"
+    ]
+    static let spineCandidates = [
+        "spine_01", "spine1", "Spine1", "spine", "Spine", "mixamorig:Spine", "Bip001 Spine", "waist"
+    ]
+    static let chestCandidates = [
+        "spine_02", "spine2", "Spine2", "chest", "Chest", "mixamorig:Spine2", "Bip001 Spine2", "upper_chest"
+    ]
+    static let neckCandidates = [
+        "neck_01", "neck", "Neck", "mixamorig:Neck", "Bip001 Neck"
+    ]
+    static let headCandidates = [
+        "head", "Head", "mixamorig:Head", "Bip001 Head"
     ]
 
     private struct PreparedBundle: @unchecked Sendable {
@@ -260,16 +280,25 @@ final class DuelCascadeurCharacterAsset {
         assetCache[hero]
     }
 
-    private static func buildClipLookup(for loadedModel: GLTFModel) -> (map: [ClipRole: String], starts: [String: Float]) {
-        let starts = loadedModel.clips.mapValues { clip in
+    private static func buildClipLookup(for loadedModel: GLTFModel, isAlternate: Bool = false) -> (map: [ClipRole: String], starts: [String: Float]) {
+        // Filter out empty placeholder clips (e.g. 0-channel / 0.0s Beast `ultimate` & `skill2`)
+        // so lookup never binds a combat role to a frozen T-pose clip!
+        let validClips = loadedModel.clips.filter { !$0.value.channels.isEmpty && $0.value.duration > 0.001 }
+        let sourceClips = validClips.isEmpty ? loadedModel.clips : validClips
+        let starts = sourceClips.mapValues { clip in
             clip.channels.compactMap { $0.times.first }.min() ?? 0
         }
-        let lowerToActual = Dictionary(loadedModel.clips.keys.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        let sortedKeys = loadedModel.clips.keys.sorted()
+        let lowerToActual = Dictionary(sourceClips.keys.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        let sortedKeys = sourceClips.keys.sorted()
         var resolved: [ClipRole: String] = [:]
         for role in ClipRole.allCases {
+            var aliases = role.aliases
+            if isAlternate && role == .emperorBeastShadowJump {
+                // Shadow Beast's real 6.9s leaping shadow slam clip is stored at `skill1`.
+                aliases = ["skill1"] + aliases
+            }
             var matched: String?
-            for alias in role.aliases {
+            for alias in aliases {
                 if let exact = lowerToActual[alias] { matched = exact; break }
                 if let partial = sortedKeys.first(where: {
                     let low = $0.lowercased()
@@ -339,23 +368,31 @@ final class DuelCascadeurCharacterAsset {
             }
         }
 
-        let mainClips = Self.buildClipLookup(for: loadedModel)
+        let mainClips = Self.buildClipLookup(for: loadedModel, isAlternate: false)
         self.clipMap = mainClips.map
         self.clipStarts = mainClips.starts
 
         if let loadedAlt {
-            let altClips = Self.buildClipLookup(for: loadedAlt)
+            let altClips = Self.buildClipLookup(for: loadedAlt, isAlternate: true)
             self.alternateClipMap = altClips.map
             self.alternateClipStarts = altClips.starts
             self.alternateLeftFootNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.leftFootCandidates)
             self.alternateRightFootNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.rightFootCandidates)
             self.alternateRightHandNodeIndex = Self.findBone(in: loadedAlt, customName: "hand_r", defaults: Self.rightHandCandidates)
+            self.alternateLeftHandNodeIndex = Self.findBone(in: loadedAlt, customName: "hand_l", defaults: Self.leftHandCandidates)
+            self.alternateSpineNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.spineCandidates)
+            self.alternateNeckNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.neckCandidates)
+            self.alternateHeadNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.headCandidates)
         } else {
             self.alternateClipMap = [:]
             self.alternateClipStarts = [:]
             self.alternateLeftFootNodeIndex = nil
             self.alternateRightFootNodeIndex = nil
             self.alternateRightHandNodeIndex = nil
+            self.alternateLeftHandNodeIndex = nil
+            self.alternateSpineNodeIndex = nil
+            self.alternateNeckNodeIndex = nil
+            self.alternateHeadNodeIndex = nil
         }
 
         self.rightHandNodeIndex = Self.findBone(in: loadedModel, customName: resolvedConfig.rightWeapon?.boneName, defaults: Self.rightHandCandidates)
@@ -363,6 +400,10 @@ final class DuelCascadeurCharacterAsset {
         self.bladeNodeIndex = Self.findBone(in: loadedModel, customName: resolvedConfig.bladeBone, defaults: Self.rightHandCandidates)
         self.leftFootNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.leftFootCandidates)
         self.rightFootNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.rightFootCandidates)
+        self.spineNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.spineCandidates)
+        self.chestNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.chestCandidates)
+        self.neckNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.neckCandidates)
+        self.headNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.headCandidates)
     }
 
     static func loadBundled(for hero: DuelGame.Hero, bundle: Bundle = .main) -> DuelCascadeurCharacterAsset? {
@@ -487,13 +528,13 @@ final class DuelCascadeurCharacterAsset {
 /// Retainer prop, and Radiance HDR equirectangular IBL environment light maps.
 @MainActor
 enum DuelEnvironmentAssetCache {
-    private static var stageModel: GLTFModel?
+    private static var stageModels: [DuelStageTheme: GLTFModel] = [:]
     private static var retainerModel: GLTFModel?
     private static var spiritWolfModel: GLTFModel?
     private static var spiritOwlModel: GLTFModel?
     private static var legionChainModel: GLTFModel?
     private static var monkeyPillarModel: GLTFModel?
-    private static var stageTask: Task<GLTFModel?, Never>?
+    private static var stageTasks: [DuelStageTheme: Task<GLTFModel?, Never>] = [:]
     private static var retainerTask: Task<GLTFModel?, Never>?
     private static var spiritWolfTask: Task<GLTFModel?, Never>?
     private static var spiritOwlTask: Task<GLTFModel?, Never>?
@@ -549,33 +590,43 @@ enum DuelEnvironmentAssetCache {
         return nil
     }
 
-    static func loadStageAsync() async -> GLTFModel? {
-        if let stageModel { return stageModel }
-        if let stageTask { return await stageTask.value }
-        guard let url = bundledResourceURL(name: "DuelStage_Sanctuary", ext: "glb") else { return nil }
+    static func loadStageAsync(theme: DuelStageTheme = .sanctuary) async -> GLTFModel? {
+        if let existing = stageModels[theme] { return existing }
+        if let task = stageTasks[theme] { return await task.value }
+        let resName = theme.glbResourceName
+        guard let url = bundledResourceURL(name: resName, ext: "glb")
+            ?? (theme != .sanctuary ? bundledResourceURL(name: DuelStageTheme.sanctuary.glbResourceName, ext: "glb") : nil) else {
+            return nil
+        }
         let task = Task<GLTFModel?, Never> {
             let prepared = await Task.detached(priority: .userInitiated) {
                 Self.unpackGLB(from: url)
             }.value
-            guard let prepared else { stageTask = nil; return nil }
-            if let existing = stageModel { stageTask = nil; return existing }
+            guard let prepared else { stageTasks[theme] = nil; return nil }
+            if let existing = stageModels[theme] { stageTasks[theme] = nil; return existing }
             let loaded = try? GLTFModel(url: prepared.url, validatedContainer: prepared.container,
                                         maxTexture: 1024, physicallyBased: true)
-            stageModel = loaded
-            stageTask = nil
+            if let loaded { stageModels[theme] = loaded }
+            stageTasks[theme] = nil
             return loaded
         }
-        stageTask = task
+        stageTasks[theme] = task
         return await task.value
     }
 
-    static var preloadedStage: GLTFModel? { stageModel }
+    static var preloadedStage: GLTFModel? { stageModels[.sanctuary] }
 
-    static func cachedStage() -> GLTFModel? {
-        if let stageModel { return stageModel }
-        guard let url = bundledResourceURL(name: "DuelStage_Sanctuary", ext: "glb"),
+    static func preloadedStage(theme: DuelStageTheme) -> GLTFModel? {
+        stageModels[theme]
+    }
+
+    static func cachedStage(theme: DuelStageTheme = .sanctuary) -> GLTFModel? {
+        if let existing = stageModels[theme] { return existing }
+        let resName = theme.glbResourceName
+        guard let url = bundledResourceURL(name: resName, ext: "glb")
+            ?? (theme != .sanctuary ? bundledResourceURL(name: DuelStageTheme.sanctuary.glbResourceName, ext: "glb") : nil),
               let loaded = try? GLTFModel(url: url, maxTexture: 1024, physicallyBased: true) else { return nil }
-        stageModel = loaded
+        stageModels[theme] = loaded
         return loaded
     }
 
@@ -721,14 +772,16 @@ enum DuelEnvironmentAssetCache {
 
     private static var prewarmAllTask: Task<Void, Never>?
 
-    static func prewarmStageAsync() async {
-        _ = await loadStageAsync()
+    static func prewarmStageAsync(theme: DuelStageTheme = .sanctuary) async {
+        _ = await loadStageAsync(theme: theme)
     }
 
     static func prewarmAll() {
         prewarmAllTask?.cancel()
         prewarmAllTask = Task(priority: .utility) {
-            _ = await loadStageAsync()
+            _ = await loadStageAsync(theme: .sanctuary)
+            if Task.isCancelled { return }
+            _ = await loadRetainerAsync()
             if Task.isCancelled { return }
             _ = await loadLegionChainAsync()
             if Task.isCancelled { return }
@@ -740,8 +793,8 @@ enum DuelEnvironmentAssetCache {
     static func evictMemoryCaches() {
         prewarmAllTask?.cancel()
         prewarmAllTask = nil
-        stageTask?.cancel()
-        stageTask = nil
+        stageTasks.values.forEach { $0.cancel() }
+        stageTasks.removeAll()
         retainerTask?.cancel()
         retainerTask = nil
         spiritWolfTask?.cancel()
@@ -752,7 +805,7 @@ enum DuelEnvironmentAssetCache {
         legionChainTask = nil
         monkeyPillarTask?.cancel()
         monkeyPillarTask = nil
-        stageModel = nil
+        stageModels.removeAll()
         retainerModel = nil
         spiritWolfModel = nil
         spiritOwlModel = nil
@@ -781,10 +834,21 @@ final class DuelCascadeurCharacterInstance {
     private var lastKey: String?
     private var changedAt = 0
     private var lastTick = -1
+    private var prevSimX: Float = 0
+    private var prevSimY: Float = 0
+    private var currSimX: Float = 0
+    private var currSimY: Float = 0
+    private var hasSimPos = false
+    private var lastStunValue = 0
+    private var stunStartTick = 0
+    private var stunTotalTicks = 22
+    private var lastKnockdownValue = 0
+    private var knockdownStartTick = 0
     private var soles: [SCNNode] = []
     private var alternateSoles: [SCNNode] = []
     private let originalEmission: [Any?]
     private let alternateOriginalEmission: [Any?]
+    private let defaultBodyMultiply: UIColor
     private let baseScale: Float
     private let alternateBaseScale: Float
     private let facingYawOffsetRad: Float
@@ -798,6 +862,19 @@ final class DuelCascadeurCharacterInstance {
         self.transition = asset.model.restPose
         self.originalEmission = instance.materials.map { $0.emission.contents }
         self.facingYawOffsetRad = (asset.config.facingYawOffsetDeg ?? 0) * .pi / 180
+        // Public Wu Yong GLB uses a high-albedo white coat that clips under sunlight + IBL;
+        // subtly tame body multiply and cloth roughness floor while preserving metallic speculars.
+        if asset.hero == .wuYong && asset.config.embeddedWeapons != true {
+            self.defaultBodyMultiply = UIColor(red: 0.88, green: 0.89, blue: 0.92, alpha: 1)
+            for material in instance.materials {
+                let metalScalar = (material.metalness.contents as? NSNumber)?.floatValue ?? 0
+                if metalScalar < 0.35, let roughScalar = (material.roughness.contents as? NSNumber)?.floatValue, roughScalar < 0.52 {
+                    material.roughness.contents = NSNumber(value: Float(0.58))
+                }
+            }
+        } else {
+            self.defaultBodyMultiply = .white
+        }
 
         modelContainer.name = "duel.\(asset.hero.rawValue).cascadeur"
         modelContainer.addChildNode(instance.root)
@@ -933,15 +1010,35 @@ final class DuelCascadeurCharacterInstance {
         clip.sample(at: start + span * clamped, into: &target)
     }
 
-    func applyShowroomIdle(progress: Float = 0) {
-        showingAlternateForm = false
-        instance.root.isHidden = false
-        alternateInstance?.root.isHidden = true
-        sample(.idle, progress: progress, into: &pose)
-        for nodeIndex in asset.model.animated {
-            instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
+    func applyShowroomIdle(progress: Float = 0, alternateForm: Bool = false) {
+        let useAlt = alternateForm && alternateInstance != nil
+        showingAlternateForm = useAlt
+        instance.root.isHidden = useAlt
+        alternateInstance?.root.isHidden = !useAlt
+        if useAlt, let altModel = asset.alternateModel, let altInst = alternateInstance, var curAlt = alternatePose {
+            sample(.idle, progress: progress, into: &curAlt, alternate: true)
+            for nodeIndex in altModel.animated {
+                altInst.nodes[nodeIndex].simdTransform = curAlt.transform(nodeIndex)
+            }
+            alternatePose = curAlt
+        } else {
+            sample(.idle, progress: progress, into: &pose, alternate: false)
+            for nodeIndex in asset.model.animated {
+                instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
+            }
+            for material in instance.materials {
+                material.multiply.contents = defaultBodyMultiply
+            }
         }
         modelContainer.opacity = 1
+    }
+
+    /// Ground-clamps the showroom rig's lowest foot sole cleanly onto the pedestal surface.
+    func clampShowroomGround(targetY: Float = 0) {
+        let activeSoles = showingAlternateForm ? alternateSoles : soles
+        guard let low = activeSoles.map({ $0.worldPosition.y }).min(), low.isFinite else { return }
+        let delta = max(-0.35, min(0.45, (targetY - 0.02) - low))
+        modelContainer.position.y += delta
     }
 
     /// World position of the fighter's left hand (used by Legion King's 3D 28-Link Shadow Chain emitter!).
@@ -953,10 +1050,60 @@ final class DuelCascadeurCharacterInstance {
         return fallback
     }
 
+    /// Applies an additive world-space rotation delta onto a skeleton bone regardless of rig bind axes.
+    private static func applyAdditiveWorldRotation(node: SCNNode, angle: Float, worldAxis: SIMD3<Float>) {
+        guard abs(angle) > 0.0005, simd_length_squared(worldAxis) > 0.0001 else { return }
+        let axis = simd_normalize(worldAxis)
+        let qDeltaWorld = simd_quatf(angle: angle, axis: axis)
+        let qParent = node.parent?.simdWorldOrientation ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+        let qLocal = node.simdOrientation
+        node.simdOrientation = simd_normalize(qParent.inverse * qDeltaWorld * qParent * qLocal)
+    }
+
     func pose(_ fighter: DuelGame.Fighter, tick: Int, grapple: DuelGame.Grapple?, index: Int,
               phase: DuelGame.Phase, shogun: DuelShogunState?, arenaKit: DuelArenaKitState? = nil,
-              hitStopShiverX: Float = 0, root: SCNNode) {
-        if tick < lastTick { lastKey = nil }
+              hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0, root: SCNNode) {
+        if tick < lastTick {
+            lastKey = nil
+            hasSimPos = false
+            lastStunValue = 0
+            lastKnockdownValue = 0
+        }
+
+        let targetX = Float(fighter.x) / 1000
+        let targetY = Float(fighter.y) / 1000
+        if tick != lastTick || !hasSimPos {
+            if !hasSimPos || abs(targetX - currSimX) > 1.4 || abs(targetY - currSimY) > 1.2 {
+                prevSimX = targetX
+                prevSimY = targetY
+            } else {
+                prevSimX = currSimX
+                prevSimY = currSimY
+            }
+            currSimX = targetX
+            currSimY = targetY
+            hasSimPos = true
+
+            // Track stun onset accurately so long hitstuns (25–54 ticks) animate immediately on frame 0.
+            if fighter.stun > 0 {
+                if lastStunValue == 0 || fighter.stun > lastStunValue {
+                    stunStartTick = tick
+                    stunTotalTicks = max(10, fighter.stun)
+                }
+            }
+            lastStunValue = fighter.stun
+
+            // Track knockdown slam onset for secondary ground bounce physics.
+            if fighter.knockdown > 24 {
+                if lastKnockdownValue <= 24 || fighter.knockdown > lastKnockdownValue {
+                    knockdownStartTick = tick
+                }
+            }
+            lastKnockdownValue = fighter.knockdown
+        }
+
+        let alpha = min(1.0, max(0.0, subframeAlpha))
+        let subframeOffset: Float = hitStop > 0 ? 0.0 : (alpha - 1.0)
 
         // Emperor -> Shadow Beast live 3D mesh swap!
         let useAlternateForm: Bool
@@ -972,7 +1119,15 @@ final class DuelCascadeurCharacterInstance {
             lastKey = nil
         }
 
-        let (key, role, progress, blendTicks) = selectClip(fighter: fighter, tick: tick, index: index, phase: phase, shogun: shogun, arenaKit: arenaKit)
+        let (key, role, progress, blendTicks) = selectClip(
+            fighter: fighter,
+            tick: tick,
+            subframeOffset: subframeOffset,
+            index: index,
+            phase: phase,
+            shogun: shogun,
+            arenaKit: arenaKit
+        )
 
         let hadPose = lastKey != nil
         if useAlternateForm, let altModel = asset.alternateModel, let altInst = alternateInstance,
@@ -983,8 +1138,8 @@ final class DuelCascadeurCharacterInstance {
             }
             sample(role, progress: progress, into: &curAltPose, alternate: true)
             if hadPose && blendTicks > 0 {
-                let elapsed = max(0, tick - changedAt)
-                let weight = max(0, 1 - Float(elapsed) / Float(blendTicks))
+                let elapsed = max(0, Float(tick - changedAt) + subframeOffset)
+                let weight = max(0, 1 - elapsed / Float(blendTicks))
                 curAltPose.blend(toward: curAltTrans, weight: weight, nodes: altModel.animated)
             }
             for nodeIndex in altModel.animated {
@@ -999,8 +1154,8 @@ final class DuelCascadeurCharacterInstance {
             }
             sample(role, progress: progress, into: &pose, alternate: false)
             if hadPose && blendTicks > 0 {
-                let elapsed = max(0, tick - changedAt)
-                let weight = max(0, 1 - Float(elapsed) / Float(blendTicks))
+                let elapsed = max(0, Float(tick - changedAt) + subframeOffset)
+                let weight = max(0, 1 - elapsed / Float(blendTicks))
                 pose.blend(toward: transition, weight: weight, nodes: asset.model.animated)
             }
             for nodeIndex in asset.model.animated {
@@ -1017,7 +1172,8 @@ final class DuelCascadeurCharacterInstance {
         } else {
             inquisitorSoaring = false
         }
-        let soarOffsetY: Float = inquisitorSoaring ? (0.58 + sin(Float(tick) * 0.14) * 0.05) : 0
+        let continuousTick = Float(tick) + subframeOffset
+        let soarOffsetY: Float = inquisitorSoaring ? (0.58 + sin(continuousTick * 0.14) * 0.05) : 0
 
         // Monkey King Ascension Perch/Plunge/Pillar: SF4 baked clips already carry true vertical pelvis elevation!
         let isMonkeyBakedElevation = asset.config.embeddedWeapons == true &&
@@ -1042,25 +1198,112 @@ final class DuelCascadeurCharacterInstance {
             altInst.root.scale = SCNVector3(alternateBaseScale, alternateBaseScale, alternateBaseScale)
         }
 
-        let posY: Float = isMonkeyBakedElevation ? 0 : (Float(fighter.y) / 1000 + soarOffsetY)
-        root.position = SCNVector3(Float(fighter.x) / 1000 + hitStopShiverX, posY, 0)
+        // Smooth sub-frame X/Y interpolation for silky 60fps rendering during slow-motion.
+        let interpX = hitStop > 0 ? currSimX : (prevSimX + (currSimX - prevSimX) * alpha)
+        let interpY = hitStop > 0 ? currSimY : (prevSimY + (currSimY - prevSimY) * alpha)
+
+        // Secondary damped ground bounce when slamming onto courtyard stone during knockdown.
+        var kdBounceY: Float = 0
+        if fighter.knockdown > 24 && fighter.y == 0 {
+            let kdElapsed = max(0, Float(tick - knockdownStartTick) + subframeOffset)
+            if kdElapsed >= 11 && kdElapsed < 19 {
+                let u = (kdElapsed - 11) / 8.0
+                kdBounceY = sin(u * .pi) * 0.11
+            } else if kdElapsed >= 19 && kdElapsed < 25 {
+                let u = (kdElapsed - 19) / 6.0
+                kdBounceY = sin(u * .pi) * 0.035
+            }
+        }
+
+        // Compute directional hit-react impulse (sharp snap on hitStop + first 9 ticks of stun).
+        var hitReactStrength: Float = 0
+        let isGuardingRecoil = fighter.stun > 0 && fighter.guarding
+        if fighter.stun > 0 {
+            let stunAge = max(0, Float(tick - stunStartTick) + subframeOffset)
+            if hitStop > 0 && fighter.flash > 0 {
+                hitReactStrength = 1.0
+            } else if stunAge < 9.5 {
+                let t = max(0, stunAge) / 9.5
+                hitReactStrength = (1.0 - t) * (1.0 - t)
+            }
+        } else if hitStop > 0 && fighter.flash > 0 && fighter.knockdown > 0 {
+            hitReactStrength = 0.85
+        }
+        let lowHipDipY: Float = (!isGuardingRecoil && fighter.lastHitZone == .low && fighter.y == 0)
+            ? (-0.075 * hitReactStrength)
+            : 0
+
+        let posY: Float = isMonkeyBakedElevation ? 0 : (interpY + soarOffsetY + kdBounceY + lowHipDipY)
+        root.position = SCNVector3(interpX + hitStopShiverX, posY, 0)
         let baseYaw: Float = (fighter.facing > 0 ? .pi / 2 : -.pi / 2) + facingYawOffsetRad
         var roll: Float = 0
         let activeClipMap = useAlternateForm ? asset.alternateClipMap : asset.clipMap
         if fighter.knockdown > 0 && activeClipMap[.knockdown] == activeClipMap[.idle] {
             // Fallback visual tip when knockdown clip has not been authored yet.
             roll = -Float(fighter.facing) * .pi / 2
-            root.position.y = 0.25
+            root.position.y = 0.25 + kdBounceY
             root.position.x -= Float(fighter.facing) * 0.85
         }
         root.simdOrientation = simd_quatf(angle: roll, axis: SIMD3<Float>(0, 0, 1)) *
             simd_quatf(angle: baseYaw, axis: SIMD3<Float>(0, 1, 0))
 
+        // Additive procedural directional bone recoil (head snap-back / torso crunch / block brace).
+        if hitReactStrength > 0.01 && fighter.frozenTicks == 0 {
+            let nodes = useAlternateForm ? (alternateInstance?.nodes ?? instance.nodes) : instance.nodes
+            let spineIdx = useAlternateForm ? asset.alternateSpineNodeIndex : asset.spineNodeIndex
+            let chestIdx = useAlternateForm ? nil : asset.chestNodeIndex
+            let neckIdx = useAlternateForm ? asset.alternateNeckNodeIndex : asset.neckNodeIndex
+            let headIdx = useAlternateForm ? asset.alternateHeadNodeIndex : asset.headNodeIndex
+            let backDir = Float(fighter.facing) // +Z rotation pitches upright torso/head backward away from attacker.
+            let pitchAxis = SIMD3<Float>(0, 0, 1)
+            let yawAxis = SIMD3<Float>(0, 1, 0)
+
+            if isGuardingRecoil {
+                if let idx = spineIdx, nodes.indices.contains(idx) {
+                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.08 * hitReactStrength, worldAxis: pitchAxis)
+                }
+                if let idx = chestIdx, nodes.indices.contains(idx) {
+                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.07 * hitReactStrength, worldAxis: pitchAxis)
+                }
+            } else {
+                switch fighter.lastHitZone {
+                case .high:
+                    if let idx = chestIdx ?? spineIdx, nodes.indices.contains(idx) {
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.13 * hitReactStrength, worldAxis: pitchAxis)
+                    }
+                    if let idx = neckIdx, nodes.indices.contains(idx) {
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.20 * hitReactStrength, worldAxis: pitchAxis)
+                    }
+                    if let idx = headIdx, nodes.indices.contains(idx) {
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.36 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.14 * hitReactStrength, worldAxis: yawAxis)
+                    }
+                case .mid:
+                    if let idx = spineIdx, nodes.indices.contains(idx) {
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.20 * hitReactStrength, worldAxis: pitchAxis)
+                    }
+                    if let idx = chestIdx, nodes.indices.contains(idx) {
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.14 * hitReactStrength, worldAxis: pitchAxis)
+                    }
+                    if let idx = headIdx, nodes.indices.contains(idx) {
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.12 * hitReactStrength, worldAxis: pitchAxis)
+                    }
+                case .low:
+                    if let idx = spineIdx, nodes.indices.contains(idx) {
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.16 * hitReactStrength, worldAxis: pitchAxis)
+                    }
+                    if let idx = headIdx, nodes.indices.contains(idx) {
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.10 * hitReactStrength, worldAxis: pitchAxis)
+                    }
+                }
+            }
+        }
+
         let isRolling = fighter.attack?.move.isRoll == true
         let activeSoles = useAlternateForm ? alternateSoles : soles
         if fighter.y == 0 && fighter.knockdown == 0 && !isRolling && !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation,
            let low = activeSoles.map({ $0.worldPosition.y }).min() {
-            root.position.y += max(-0.25, min(0.5, -0.03 - low))
+            root.position.y += max(-0.25, min(0.5, -0.03 - low)) + lowHipDipY
         }
 
         // Midnight Shadow Shift: phase transparently out of this dimension!
@@ -1075,7 +1318,7 @@ final class DuelCascadeurCharacterInstance {
         // Dynamic combat feedback emission & SF4 dark-ink shadow silhouette multiply.
         let overrideEmission: UIColor?
         let weaponEmission: UIColor
-        var bodyMultiply = UIColor.white
+        var bodyMultiply = useAlternateForm ? UIColor.white : defaultBodyMultiply
         if fighter.frozenTicks > 0 {
             // Midnight Blink Counter Freeze: crystalline shadow-frost stasis glow!
             bodyMultiply = UIColor(red: 0.68, green: 0.90, blue: 1.0, alpha: 1)
@@ -1174,16 +1417,20 @@ final class DuelCascadeurCharacterInstance {
     /// Live world-space blade base & tip endpoints sampled directly from the animated weapon sockets
     /// or embedded SF4 weapon/claw bones. Used by `DuelOriginalVFX` to sweep 3D slash ribbons.
     func weaponBladeWorldSegments() -> [(base: SIMD3<Float>, tip: SIMD3<Float>)] {
-        if showingAlternateForm, let altInst = alternateInstance,
-           let handIdx = asset.alternateRightHandNodeIndex, altInst.nodes.indices.contains(handIdx) {
-            let m = altInst.nodes[handIdx].simdWorldTransform
-            let base4 = m * SIMD4<Float>(0, 0, -0.05, 1)
-            let tip4 = m * SIMD4<Float>(0, 0, 0.42, 1)
-            let base = SIMD3<Float>(base4.x, base4.y, base4.z)
-            let tip = SIMD3<Float>(tip4.x, tip4.y, tip4.z)
-            if base.x.isFinite && tip.x.isFinite && simd_distance(base, tip) > 0.08 {
-                return [(base, tip)]
+        if showingAlternateForm, let altInst = alternateInstance {
+            var beastClaws: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
+            for handIdx in [asset.alternateRightHandNodeIndex, asset.alternateLeftHandNodeIndex].compactMap({ $0 })
+                where altInst.nodes.indices.contains(handIdx) {
+                let m = altInst.nodes[handIdx].simdWorldTransform
+                let base4 = m * SIMD4<Float>(0, 0, -0.05, 1)
+                let tip4 = m * SIMD4<Float>(0, 0, 0.44, 1)
+                let base = SIMD3<Float>(base4.x, base4.y, base4.z)
+                let tip = SIMD3<Float>(tip4.x, tip4.y, tip4.z)
+                if base.x.isFinite && tip.x.isFinite && simd_distance(base, tip) > 0.08 {
+                    beastClaws.append((base, tip))
+                }
             }
+            if !beastClaws.isEmpty { return beastClaws }
         }
         if asset.config.embeddedWeapons == true,
            let boneIdx = asset.bladeNodeIndex ?? asset.rightHandNodeIndex,
@@ -1232,10 +1479,10 @@ final class DuelCascadeurCharacterInstance {
         return out
     }
 
-    /// Wu Yong's GLB clips were exported at Blender's 24fps timeline (1.25x longer timestamps than 30fps SF4 native).
-    /// All other three heroes are natively 30fps. Dividing by `sourceFPSCorrection` restores exact 1.0x SF4 timing.
+    /// Private SF4 Shogun GLB clips were exported at Blender's 24fps timeline (1.25x longer timestamps
+    /// than 30fps SF4 native). Public Wu Yong and all other heroes are natively 30fps.
     private var sourceFPSCorrection: Float {
-        asset.hero == .wuYong ? 1.25 : 1.0
+        (asset.hero == .wuYong && asset.config.embeddedWeapons == true) ? 1.25 : 1.0
     }
 
     private func naturalDurationSeconds(for role: DuelCascadeurCharacterAsset.ClipRole, alternate: Bool = false) -> Float {
@@ -1254,77 +1501,89 @@ final class DuelCascadeurCharacterInstance {
         max(60, Int((naturalDurationSeconds(for: .idle, alternate: showingAlternateForm) * 60.0).rounded()))
     }
 
-    private func loopProgress(for role: DuelCascadeurCharacterAsset.ClipRole, tick: Int, alternate: Bool) -> Float {
+    private func loopProgress(for role: DuelCascadeurCharacterAsset.ClipRole, continuousTick: Float, alternate: Bool) -> Float {
         let naturalSec = naturalDurationSeconds(for: role, alternate: alternate)
-        let periodTicks = max(24, Int((naturalSec * 60.0).rounded()))
-        return Float(max(0, tick) % periodTicks) / Float(periodTicks)
+        let periodTicks = max(24.0, naturalSec * 60.0)
+        let wrapped = max(0, continuousTick).truncatingRemainder(dividingBy: periodTicks)
+        return wrapped / periodTicks
     }
 
-    /// Samples combat & reaction clips at true 1.0x human martial-arts speed instead of squashing
-    /// 1.5s–9.9s SF4 clips into 0.4s (which previously caused 2x–6x fast-forward playback).
+    /// Samples combat & reaction clips with adaptive pacing so windup, strike arc, and recovery
+    /// complete cleanly within the deterministic move duration without mid-swing truncation.
     private func realTimeProgress(
         for role: DuelCascadeurCharacterAsset.ClipRole,
-        elapsedTicks: Int,
+        elapsedTicks: Float,
         totalTicks: Int,
         alternate: Bool,
-        maxRate: Float = 1.15
+        maxRate: Float = 2.8
     ) -> Float {
         let naturalSec = naturalDurationSeconds(for: role, alternate: alternate)
         let moveSec = max(0.18, Float(max(1, totalTicks)) / 60.0)
-        // Allow gentle rate adaptation [0.88x ... maxRate] so short clips finish cleanly while
-        // long multi-phase or long-tail SF4 clips NEVER exceed ~1.15x natural speed!
         let desiredRate = naturalSec / moveSec
-        let effectiveRate = min(maxRate, max(0.88, desiredRate))
-        let elapsedSec = Float(max(0, elapsedTicks)) / 60.0
+        let effectiveRate = min(maxRate, max(0.85, desiredRate))
+        let elapsedSec = max(0, elapsedTicks) / 60.0
         return min(1.0, (elapsedSec * effectiveRate) / naturalSec)
     }
 
-    private func selectClip(fighter: DuelGame.Fighter, tick: Int, index: Int,
+    private func selectClip(fighter: DuelGame.Fighter, tick: Int, subframeOffset: Float, index: Int,
                             phase: DuelGame.Phase, shogun: DuelShogunState?,
                             arenaKit: DuelArenaKitState? = nil)
         -> (key: String, role: DuelCascadeurCharacterAsset.ClipRole, progress: Float, blend: Int) {
         let alt = showingAlternateForm
+        let continuousTick = Float(tick) + subframeOffset
         if fighter.knockdown > 0 {
             if fighter.knockdown <= 24 {
-                let elapsed = max(0, 24 - fighter.knockdown)
-                let p = realTimeProgress(for: .getUp, elapsedTicks: elapsed, totalTicks: 24, alternate: alt, maxRate: 1.25)
-                return ("getUp", .getUp, p, 5)
+                let elapsed = max(0, Float(24 - fighter.knockdown) + subframeOffset)
+                let p = realTimeProgress(for: .getUp, elapsedTicks: elapsed, totalTicks: 24, alternate: alt, maxRate: 2.6)
+                return ("getUp", .getUp, p, 4)
             }
-            let elapsed = max(0, 54 - fighter.knockdown)
-            let p = realTimeProgress(for: .knockdown, elapsedTicks: elapsed, totalTicks: 30, alternate: alt, maxRate: 1.20)
+            let elapsed = max(0, Float(tick - knockdownStartTick) + subframeOffset)
+            let p = realTimeProgress(for: .knockdown, elapsedTicks: elapsed, totalTicks: 30, alternate: alt, maxRate: 2.8)
             return ("knockdown", .knockdown, p, 2)
         }
         if case .matchOver(let winner) = phase {
             let role: DuelCascadeurCharacterAsset.ClipRole = winner == index ? .victory : .knockdown
-            let p: Float = winner == index ? loopProgress(for: .victory, tick: tick, alternate: alt) : 1.0
+            let p: Float = winner == index ? loopProgress(for: .victory, continuousTick: continuousTick, alternate: alt) : 1.0
             return ("result", role, p, 6)
         }
         if case .legionKing(let lk) = arenaKit, lk.reviveAnimTicks > 0 {
-            let elapsed = max(0, DuelLegionKingState.darkIncarnationInvulnerableTicks - lk.reviveAnimTicks)
+            let elapsed = max(0, Float(DuelLegionKingState.darkIncarnationInvulnerableTicks - lk.reviveAnimTicks) + subframeOffset)
             let p = realTimeProgress(for: .legionRevive, elapsedTicks: elapsed,
                                      totalTicks: DuelLegionKingState.darkIncarnationInvulnerableTicks,
-                                     alternate: alt, maxRate: 1.20)
+                                     alternate: alt, maxRate: 3.2)
             return ("legionRevive", .legionRevive, p, 3)
         }
         if fighter.frozenTicks > 0 {
             return ("frozen", .hit, 0.24, 0)
         }
         if fighter.stun > 0 {
-            if fighter.guarding { return ("guard", .guardPose, 0.42, 2) }
+            if fighter.guarding {
+                let guardElapsed = max(0, Float(tick - stunStartTick) + subframeOffset)
+                let guardP = min(0.68, 0.34 + 0.16 * sin(min(1.0, guardElapsed / 8.0) * .pi))
+                return ("guard", .guardPose, guardP, 1)
+            }
             let hitRole: DuelCascadeurCharacterAsset.ClipRole
             switch fighter.lastHitZone {
             case .high: hitRole = .hitHead
             case .low: hitRole = .hitLow
             case .mid: hitRole = .hit
             }
-            let elapsed = max(0, 22 - fighter.stun)
-            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: 22, alternate: alt, maxRate: 1.15)
+            let elapsed = max(0, Float(tick - stunStartTick) + subframeOffset)
+            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(10, stunTotalTicks), alternate: alt, maxRate: 2.2)
             // Instant 0-tick blend snap on impact so head/torso recoil whips back immediately on Frame 1!
-            return ("hit.\(hitRole.rawValue)", hitRole, p, 0)
+            return ("hit.\(hitRole.rawValue).\(stunStartTick)", hitRole, p, 0)
         }
         if case .monkeyKing(let mk) = arenaKit, mk.isPerchedOnPillar, fighter.attack == nil {
-            let elapsed = max(0, DuelMonkeyKingState.ascensionMaxTicks - mk.ascensionTicks)
-            return ("monkeyPerch", .monkeyAscensionPerch, loopProgress(for: .monkeyAscensionPerch, tick: elapsed, alternate: alt), 3)
+            let elapsed = max(0, Float(DuelMonkeyKingState.ascensionMaxTicks - mk.ascensionTicks) + subframeOffset)
+            // Smoothly climb onto the pillar over 16 ticks, then maintain an elevated balanced sway
+            // instead of re-looping from the ground every cycle.
+            let perchProgress: Float
+            if elapsed < 16 {
+                perchProgress = (elapsed / 16.0) * 0.40
+            } else {
+                perchProgress = 0.49 + 0.09 * sin((elapsed - 16.0) * 0.085)
+            }
+            return ("monkeyPerch", .monkeyAscensionPerch, perchProgress, 3)
         }
         if let attack = fighter.attack {
             let data = DuelGame.data(attack.move, hero: fighter.hero, chargeTicks: attack.chargeTicks, ruleset: .shadowArena)
@@ -1367,15 +1626,16 @@ final class DuelCascadeurCharacterInstance {
             case .dashForward: role = .dashForward
             case .dashBack: role = .dashBack
             }
-            let maxRate: Float = (attack.move.isRoll || attack.move.isDash) ? 1.25 : 1.15
-            let progress = realTimeProgress(for: role, elapsedTicks: attack.age,
+            let isBigSpecial = attack.move.isShadowSkill || attack.move == .ultimate || attack.move == .emperorTransform || attack.move == .monkeyHeavenlyPillar
+            let maxRate: Float = isBigSpecial ? 3.2 : ((attack.move.isRoll || attack.move.isDash) ? 2.4 : 2.8)
+            let progress = realTimeProgress(for: role, elapsedTicks: max(0, Float(attack.age) + subframeOffset),
                                             totalTicks: max(1, data.duration),
                                             alternate: alt, maxRate: maxRate)
             return ("atk.\(attack.move.rawValue).\(tick - attack.age)", role, progress, attack.age < data.startup ? 3 : 0)
         }
         if let shogun, shogun.heavyChargeTicks > 0 {
-            let p = realTimeProgress(for: .heavyCharge, elapsedTicks: shogun.heavyChargeTicks,
-                                     totalTicks: DuelShogunState.heavyFullChargeTicks, alternate: alt, maxRate: 1.05)
+            let p = realTimeProgress(for: .heavyCharge, elapsedTicks: max(0, Float(shogun.heavyChargeTicks) + subframeOffset),
+                                     totalTicks: DuelShogunState.heavyFullChargeTicks, alternate: alt, maxRate: 1.4)
             return ("heavyCharge", .heavyCharge, p, 4)
         }
         if fighter.y > 0 || fighter.velocityY > 0 {
@@ -1386,13 +1646,13 @@ final class DuelCascadeurCharacterInstance {
         if fighter.walking {
             let forward = fighter.movementDirection * fighter.facing >= 0
             let role: DuelCascadeurCharacterAsset.ClipRole = forward ? .walk : .backstep
-            return (role.rawValue, role, loopProgress(for: role, tick: tick, alternate: alt), 5)
+            return (role.rawValue, role, loopProgress(for: role, continuousTick: continuousTick, alternate: alt), 5)
         }
         // In Shadow Fight 4, standing still auto-blocks from natural combat stance and snaps into
         // the guard parry clip when actively blocking an incoming strike (stun > 0 && guarding).
         if fighter.guarding && fighter.stun > 0 {
             return ("guard", .guardPose, 0.42, 2)
         }
-        return ("idle", .idle, loopProgress(for: .idle, tick: tick, alternate: alt), 7)
+        return ("idle", .idle, loopProgress(for: .idle, continuousTick: continuousTick, alternate: alt), 7)
     }
 }

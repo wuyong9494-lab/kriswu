@@ -11,9 +11,40 @@ struct DuelSetup: Identifiable {
     let mode: DuelGame.Mode
     let originalWeapons: Bool
     let opponentHero: DuelGame.Hero
-    init(hero: DuelGame.Hero, difficulty: DuelGame.Difficulty, mode: DuelGame.Mode, originalWeapons: Bool = false, opponentHero: DuelGame.Hero? = nil) {
+    let matchFormat: DuelMatchFormat
+    let talents: [DuelHeroTalentLoadout]
+    let squadRosters: [[DuelGame.Hero]]
+    let stageTheme: DuelStageTheme
+    init(hero: DuelGame.Hero, difficulty: DuelGame.Difficulty, mode: DuelGame.Mode,
+         originalWeapons: Bool = false, opponentHero: DuelGame.Hero? = nil,
+         matchFormat: DuelMatchFormat = .solo1v1,
+         talents: [DuelHeroTalentLoadout] = [.standard, .standard],
+         squadRosters: [[DuelGame.Hero]] = [[], []],
+         stageTheme: DuelStageTheme = .sanctuary) {
         self.opponentHero = opponentHero ?? (hero == .liu ? .ember : .liu)
         self.hero = hero; self.difficulty = difficulty; self.mode = mode; self.originalWeapons = originalWeapons
+        self.matchFormat = originalWeapons ? .solo1v1 : matchFormat
+        self.talents = [
+            talents.indices.contains(0) ? talents[0] : .standard,
+            talents.indices.contains(1) ? talents[1] : .standard
+        ]
+        self.squadRosters = squadRosters
+        self.stageTheme = stageTheme
+    }
+    var allInvolvedHeroes: [DuelGame.Hero] {
+        var set: [DuelGame.Hero] = []
+        func appendUnique(_ h: DuelGame.Hero) { if !set.contains(h) { set.append(h) } }
+        appendUnique(hero)
+        appendUnique(opponentHero)
+        if matchFormat == .squad3v3 {
+            let p0 = squadRosters.indices.contains(0) && !squadRosters[0].isEmpty
+                ? squadRosters[0] : DuelGame.defaultSquad(leadingWith: hero)
+            let p1 = squadRosters.indices.contains(1) && !squadRosters[1].isEmpty
+                ? squadRosters[1] : DuelGame.defaultSquad(leadingWith: opponentHero)
+            p0.forEach(appendUnique)
+            p1.forEach(appendUnique)
+        }
+        return set
     }
 }
 
@@ -22,6 +53,16 @@ struct DuelDamagePopup: Equatable, Sendable {
     let id: Int
     let amount: Int
     let kind: Kind
+}
+
+struct DuelMatchStats: Equatable, Sendable {
+    var maxCombo: [Int] = [0, 0]
+    var criticalHits: [Int] = [0, 0]
+    var guardBreaks: [Int] = [0, 0]
+    var bladeClashes: Int = 0
+    var shadowDamage: [Int] = [0, 0]
+    var activeComboDamage: Int = 0
+    var lastComboDamage: Int = 0
 }
 
 /// Shared input mailbox and low-frequency HUD. SceneKit owns its own view lifetime.
@@ -74,6 +115,28 @@ final class DuelSession: ObservableObject {
     @Published private(set) var sideDamagePopups: [DuelDamagePopup?] = [nil, nil]
     @Published private(set) var tutorialStep = 0
     @Published private(set) var report = ""
+    @Published var cinematicBanner = ""
+    @Published var ultimateFlashColor: Color? = nil
+    @Published var koResultReady = true
+    @Published private(set) var matchStats = DuelMatchStats()
+    @Published private(set) var practiceDummyMode: DuelPracticeDummyMode = .stand
+    @Published private(set) var lastFrameAdvantage: Int? = nil
+    @Published private(set) var isReplaying = false
+    @Published var networkPingMilliseconds: Int? = nil
+    @Published var networkReconnectCountdown: Int? = nil
+    private var localMatchSeed: UInt64 = 20261107
+    private var recordedInputs: [DuelGame.Input] = []
+    private var replayCursor = 0
+    private var frameAdvantageUntil = 0
+    var hasReplayData: Bool { driver == .offline && !setup.originalWeapons && !recordedInputs.isEmpty }
+    var replayProgress: Double {
+        guard !recordedInputs.isEmpty else { return 0 }
+        return min(1.0, Double(replayCursor) / Double(recordedInputs.count))
+    }
+    var hasLocalPhysicalInput: Bool {
+        let c = physicalInput.combined
+        return c.x != 0 || c.y != 0 || !c.actions.isEmpty || c.guardHeld || !held.isEmpty || !taps.isEmpty
+    }
     var renderPause: ((Bool) -> Void)?
     var inputReset: (() -> Void)?
     var didSimulateStep: ((DuelGame, Int) -> Void)?
@@ -245,16 +308,21 @@ final class DuelSession: ObservableObject {
             catch { failure = "人物资源无法载入，请返回后重试。" }
         }
         weaponAssets = assets
-        game = Self.localGame(for: setup, assets: assets)
+        localMatchSeed = 20261107
+        game = Self.localGame(for: setup, assets: assets, seed: localMatchSeed, practiceDummyMode: practiceDummyMode)
         if setup.originalWeapons && game.weaponFight == nil { failure = "人物资源无法载入，请返回后重试。" }
         loadError = failure; paused = failure != nil
         observeInterruptions()
     }
 
-    private static func localGame(for setup: DuelSetup, assets: DuelWeaponAssets?) -> DuelGame {
+    private static func localGame(for setup: DuelSetup, assets: DuelWeaponAssets?,
+                                  seed: UInt64 = 20261107,
+                                  practiceDummyMode: DuelPracticeDummyMode = .stand) -> DuelGame {
         if let assets, let game = try? assets.localGame(for: setup) { return game }
-        return DuelGame(hero: setup.hero, difficulty: setup.difficulty, mode: setup.mode,
-                        opponentHero: setup.opponentHero, ruleset: .shadowArena)
+        return DuelGame(hero: setup.hero, difficulty: setup.difficulty, mode: setup.mode, seed: seed,
+                        opponentHero: setup.opponentHero, ruleset: .shadowArena,
+                        matchFormat: setup.matchFormat, talents: setup.talents,
+                        squadRosters: setup.squadRosters, practiceDummyMode: practiceDummyMode)
     }
 
     private init(presentation game: DuelGame, localFighterIndex: Int,
@@ -484,6 +552,15 @@ final class DuelSession: ObservableObject {
         if let shogun = game.shogunState(localFighterIndex) {
             return shogun.canUseShadowAbility
         }
+        if let emp = game.emperorState(localFighterIndex) {
+            return emp.canTransformToBeast || (emp.isBeastForm && emp.shadowEnergy >= 100)
+        }
+        if let lk = game.legionKingState(localFighterIndex) {
+            return lk.shadowEnergy >= 100
+        }
+        if let mk = game.monkeyKingState(localFighterIndex) {
+            return mk.isPerchedOnPillar || localFighter.energy == 100
+        }
         if let inq = game.inquisitorState(localFighterIndex) {
             return inq.canEnterFormOfLight
         }
@@ -644,6 +721,44 @@ final class DuelSession: ObservableObject {
         !ended && loadError == nil && offlinePauseEpoch == epoch && !audioInterrupted &&
             (!requiresUserAudioResume || performingUserAudioResume)
     }
+    func setPracticeDummyMode(_ mode: DuelPracticeDummyMode) {
+        guard driver == .offline, setup.mode == .practice, !ended else { return }
+        practiceDummyMode = mode
+        game.practiceDummyMode = mode
+        objectWillChange.send()
+    }
+    func startReplay() {
+        guard hasReplayData, !ended, !isReplaying, !pausingOffline, !resumingOffline, !restartingOffline else { return }
+        let epoch = offlinePauseEpoch
+        clearInput()
+        guard canCompleteOfflineTransition(epoch) else { return }
+        let replayGame = Self.localGame(for: setup, assets: weaponAssets, seed: localMatchSeed, practiceDummyMode: practiceDummyMode)
+        isReplaying = true
+        replayCursor = 0
+        koResultReady = false
+        feedback = "正在回放本局对决"
+        shortCallout = ""
+        sideDamagePopups = [nil, nil]
+        matchStats = DuelMatchStats()
+        lastFrameAdvantage = nil
+        game = replayGame
+        serial = 0; animationTick = 0; feedbackUntil = 75; shortCalloutUntil = 0; popupUntil = [0, 0]
+        didReset?()
+        resumeOffline()
+        objectWillChange.send()
+    }
+    func stopReplay() {
+        guard isReplaying else { return }
+        isReplaying = false
+        while replayCursor < recordedInputs.count {
+            if case .matchOver = game.phase { break }
+            game.step(recordedInputs[replayCursor])
+            replayCursor += 1
+        }
+        koResultReady = true
+        cinematicBanner = ""
+        objectWillChange.send()
+    }
     func restart() {
         guard allowsLocalRestart, !ended, !pausingOffline, !resumingOffline, !restartingOffline else { return }
         restartingOffline = true
@@ -651,7 +766,8 @@ final class DuelSession: ObservableObject {
         let epoch = offlinePauseEpoch
         clearInput()
         guard canCompleteOfflineTransition(epoch) else { return }
-        let restartedGame = Self.localGame(for: setup, assets: weaponAssets)
+        localMatchSeed = localMatchSeed &+ 0x9E37_79B9_7F4A_7C15
+        let restartedGame = Self.localGame(for: setup, assets: weaponAssets, seed: localMatchSeed, practiceDummyMode: practiceDummyMode)
         guard !setup.originalWeapons || restartedGame.weaponFight != nil else {
             // A character can be quarantined after the initial catalog was
             // accepted. Preserve the previous fight and stop; a nil catalog
@@ -659,6 +775,12 @@ final class DuelSession: ObservableObject {
             characterFailed()
             return
         }
+        isReplaying = false
+        replayCursor = 0
+        recordedInputs.removeAll(keepingCapacity: true)
+        matchStats = DuelMatchStats()
+        lastFrameAdvantage = nil
+        frameAdvantageUntil = 0
         feedback = "保持距离，观察出手"
         shortCallout = ""
         sideDamagePopups = [nil, nil]
@@ -708,8 +830,31 @@ final class DuelSession: ObservableObject {
     /// clock authority, AI fallback or input drain while waiting for host frames.
     func advance() {
         guard driver == .offline, acceptsPhysicalInput else { return }
-        if case .matchOver = game.phase { return }
-        let input = consumeLocalInput()
+        if case .matchOver = game.phase {
+            if isReplaying {
+                isReplaying = false
+                koResultReady = true
+                objectWillChange.send()
+            }
+            return
+        }
+        let input: DuelGame.Input
+        if isReplaying {
+            if replayCursor < recordedInputs.count {
+                input = recordedInputs[replayCursor]
+                replayCursor += 1
+            } else {
+                isReplaying = false
+                koResultReady = true
+                objectWillChange.send()
+                return
+            }
+        } else {
+            input = consumeLocalInput()
+            if !setup.originalWeapons && setup.mode == .versus && recordedInputs.count < 36_000 {
+                recordedInputs.append(input)
+            }
+        }
         let frozen = game.hitStop > 0 && game.grapple == nil
         // The engine drops entrance inputs and unlocks at this step's entry.
         // Inspect its resulting state only to suppress premature tutorial credit.
@@ -759,6 +904,19 @@ final class DuelSession: ObservableObject {
         let frozen = game.hitStop > 0 && game.grapple == nil
         game = trustedGame; nextPresentationTick += 1
         presentStep(input: .neutral, frozen: frozen)
+    }
+
+    /// Presents a locally predicted Shadow Arena frame (1–4 frames ahead) on Guest devices
+    /// without advancing `nextPresentationTick` or emitting authoritative match-over transitions.
+    func publishPredictedState(_ predictedGame: DuelGame) {
+        guard driver == .externalAuthoritative, !ended, externalState == .running,
+              !publishingAuthoritativeStep, !setup.originalWeapons else { return }
+        if case .matchOver = game.phase { return }
+        if case .matchOver = predictedGame.phase { return }
+        guard predictedGame.fighters.map(\.hero) == game.fighters.map(\.hero) else { return }
+        game = predictedGame
+        if predictedGame.hitStop == 0 { animationTick += 1 }
+        objectWillChange.send()
     }
 
     /// Canonical cancellation is supplied by the coordinator AFTER it cancels
@@ -821,189 +979,226 @@ final class DuelSession: ObservableObject {
         }
         func recordDamage(defender: Int, amount: Int, kind: DuelDamagePopup.Kind) {
             guard amount > 0, (0..<2).contains(defender) else { return }
+            let attacker = 1 - defender
             popupSerial &+= 1
             sideDamagePopups[defender] = DuelDamagePopup(id: popupSerial, amount: amount, kind: kind)
             popupUntil[defender] = presentedGame.frame + 54
+            if kind == .shadow {
+                matchStats.shadowDamage[attacker] += amount
+            }
+            if attacker == localFighterIndex && kind != .chip {
+                let liveCombo = presentedGame.comboCount.indices.contains(attacker) ? presentedGame.comboCount[attacker] : 0
+                if liveCombo <= 1 {
+                    matchStats.activeComboDamage = amount
+                } else {
+                    matchStats.activeComboDamage += amount
+                }
+                matchStats.lastComboDamage = matchStats.activeComboDamage
+            }
         }
         func setMajorCallout(_ text: String) {
             shortCallout = text
             shortCalloutUntil = presentedGame.frame + 48
         }
+        for side in 0..<2 where presentedGame.comboCount.indices.contains(side) {
+            if presentedGame.comboCount[side] > matchStats.maxCombo[side] {
+                matchStats.maxCombo[side] = presentedGame.comboCount[side]
+            }
+        }
+        if setup.mode == .practice && !setup.originalWeapons {
+            if let adv = presentedGame.frameAdvantage(attacker: localFighterIndex) {
+                lastFrameAdvantage = adv
+                frameAdvantageUntil = presentedGame.frame + 90
+            } else if presentedGame.frame > frameAdvantageUntil && lastFrameAdvantage != nil {
+                lastFrameAdvantage = nil
+            }
+            let localCombo = presentedGame.comboCount.indices.contains(localFighterIndex) ? presentedGame.comboCount[localFighterIndex] : 0
+            if localCombo == 0 {
+                matchStats.activeComboDamage = 0
+            }
+        }
+        let haptics = DuelHapticsEngine.shared
         for event in presentedGame.events {
             guard canPresentStep else { return }
             switch event {
             case .hit(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "命中 −\(damage)" : "受到攻击 −\(damage)"
                 let shadowHit = presentedGame.shogunState(attacker)?.isInShadow == true ||
+                    presentedGame.emperorState(attacker)?.isBeastForm == true ||
+                    presentedGame.legionKingState(attacker)?.isShadowEmpowered == true ||
+                    presentedGame.fighters[attacker].attack?.move.isShadowSkill == true ||
                     presentedGame.midnightState(attacker)?.isInShadowForm == true
                 recordDamage(defender: 1 - attacker, amount: damage, kind: shadowHit ? .shadow : .normal)
                 if canPresentStep {
-                    if damage >= 260 { impactHeavy.impactOccurred(intensity: 0.92) }
-                    else if damage >= 140 { impact.impactOccurred(intensity: 0.68) }
-                    else { impactLight.impactOccurred(intensity: 0.56) }
+                    if damage >= 280 { haptics.play(.heavyImpact, intensity: 0.94) }
+                    else if damage >= 140 { haptics.play(.heavyImpact, intensity: 0.68) }
+                    else { haptics.play(.lightTap, intensity: 0.60) }
                 }
             case .blocked(let defender):
                 feedback = defender == localFighterIndex ? "防御成功" : "对手防御成功"
-                if canPresentStep { impactRigid.impactOccurred(intensity: 0.62) }
+                if canPresentStep { haptics.play(.blockParry, intensity: 0.72) }
             case .guardBreak(let defender):
+                matchStats.guardBreaks[1 - defender] += 1
                 feedback = defender == localFighterIndex ? "防御被击破" : "击破对手防御"
                 setMajorCallout("破防!")
-                if canPresentStep {
-                    feedbackNotify.notificationOccurred(.warning)
-                    impactHeavy.impactOccurred(intensity: 0.95)
-                }
+                if canPresentStep { haptics.play(.guardBreakShatter, intensity: 1.0) }
             case .counterHit(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "破招反击 −\(damage)!" : "遭到破招反击 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("破招!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.95) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.95) }
             case .bladeClash:
+                matchStats.bladeClashes += 1
                 feedback = "双刃相交 · 拼刀弹开！"
                 setMajorCallout("拼刀!")
-                if canPresentStep { impactRigid.impactOccurred(intensity: 1.0) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 1.0) }
             case .wallSplat(let defender):
                 feedback = defender == localFighterIndex ? "撞墙硬直 · 露出破绽！" : "对手撞墙硬直！"
                 setMajorCallout("撞墙!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.92) }
+                if canPresentStep { haptics.play(.groundBounce, intensity: 0.92) }
             case .whiff(let attacker): if attacker == localFighterIndex { feedback = "未命中 · 留意距离与前摇" }
             case .jumped: break
             case .grappleStarted(let attacker):
                 feedback = attacker == localFighterIndex ? "擒拿成功 · 抓肩摔倒" : "被对手擒拿 · 抓肩摔倒"
                 setMajorCallout("擒拿!")
-            case .grappleSlam(let attacker): feedback = attacker == localFighterIndex ? "锁臂压制 · 3 秒" : "被锁臂压制 · 3 秒"; if canPresentStep { impact.impactOccurred(intensity: 0.6) }
-            case .grappleReleased(let attacker): feedback = attacker == localFighterIndex ? "震地击退" : "被震地击退"; if canPresentStep { impactHeavy.impactOccurred(intensity: 0.9) }
+            case .grappleSlam(let attacker): feedback = attacker == localFighterIndex ? "锁臂压制 · 3 秒" : "被锁臂压制 · 3 秒"; if canPresentStep { haptics.play(.heavyImpact, intensity: 0.65) }
+            case .grappleReleased(let attacker): feedback = attacker == localFighterIndex ? "震地击退" : "被震地击退"; if canPresentStep { haptics.play(.groundBounce, intensity: 0.90) }
             case .grappleClash: feedback = "双方抓取相抵 · 拉开距离"
             case .shogunShadowForm(let fighter):
                 feedback = fighter == localFighterIndex ? "暗影入体 · 暗影技就绪" : "对手进入暗影形态"
                 setMajorCallout("暗影形态")
-                if canPresentStep { impact.impactOccurred(intensity: 0.70) }
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 0.85) }
             case .shogunCataclysm(let fighter):
                 feedback = fighter == localFighterIndex ? "暗影灾变爆发 · 决杀一击！" : "对手爆发暗影灾变！"
                 setMajorCallout("暗影灾变")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 1.0) }
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
             case .shogunCataclysmStrike(let attacker, let damage):
+                matchStats.shadowDamage[attacker] += damage
                 feedback = attacker == localFighterIndex ? "暗影决杀 −\(damage)!" : "遭到暗影决杀 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("暗影决杀!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 1.0) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 1.0) }
             case .shogunCompanionHit(let owner, let damage):
                 feedback = owner == localFighterIndex ? "死士突袭眩晕 −\(damage)" : "被死士突袭眩晕 −\(damage)"
                 recordDamage(defender: 1 - owner, amount: damage, kind: .shadow)
                 setMajorCallout("死士突袭")
-                if canPresentStep { impact.impactOccurred(intensity: 0.72) }
+                if canPresentStep { haptics.play(.heavyImpact, intensity: 0.78) }
             case .shogunArmorAbsorbed(let defender):
                 feedback = defender == localFighterIndex ? "霸体吸收攻击" : "对手霸体硬抗"
-                if canPresentStep { impactRigid.impactOccurred(intensity: 0.80) }
+                if canPresentStep { haptics.play(.blockParry, intensity: 0.86) }
             case .shogunRevived(let fighter):
                 feedback = fighter == localFighterIndex ? "压迫领主 · 死士代死重生！" : "对手死士代死重生！"
                 setMajorCallout("死士代死")
-                if canPresentStep { feedbackNotify.notificationOccurred(.success); impactHeavy.impactOccurred(intensity: 0.95) }
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
             case .shogunCritical(let attacker, let damage):
+                matchStats.criticalHits[attacker] += 1
                 feedback = attacker == localFighterIndex ? "暴击重创 −\(damage)!" : "遭受暴击重创 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("暴击!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.92) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.96) }
             case .inquisitorStigmataApplied(let defender):
                 feedback = defender == localFighterIndex ? "身中圣痕 · 击中对方可驱散" : "圣痕烙印 · 圣光吸血燃能"
-                if canPresentStep { impact.impactOccurred(intensity: 0.62) }
+                if canPresentStep { haptics.play(.lightTap, intensity: 0.65) }
             case .inquisitorStigmataFlash(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "圣痕引爆浮空 −\(damage)!" : "圣痕爆发浮空 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("圣痕引爆!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.95) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.95) }
             case .inquisitorFormOfLight(let fighter):
                 feedback = fighter == localFighterIndex ? "圣光形态降临 · 腾空破防！" : "对手开启圣光形态！"
                 setMajorCallout("圣光形态")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.90) }
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 0.92) }
             case .inquisitorLightFormBroken(let defender):
                 feedback = defender == localFighterIndex ? "圣光被击落 · 损失50%圣光！" : "击落对手圣光形态！"
                 setMajorCallout("圣光击落!")
-                if canPresentStep { feedbackNotify.notificationOccurred(.warning); impactHeavy.impactOccurred(intensity: 0.90) }
+                if canPresentStep { haptics.play(.guardBreakShatter, intensity: 0.92) }
             case .inquisitorSalvationStrike(let attacker, _, let damage):
                 if damage > 0 {
                     feedback = attacker == localFighterIndex ? "救赎光柱天降 −\(damage)!" : "遭到救赎光柱 −\(damage)!"
                     recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                     setMajorCallout("救赎光柱!")
-                    if canPresentStep { impactHeavy.impactOccurred(intensity: 0.88) }
+                    if canPresentStep { haptics.play(.heavyImpact, intensity: 0.90) }
                 }
             case .nonnaFlameForm(let fighter):
                 feedback = fighter == localFighterIndex ? "烈焰形态爆发 · 真身破防！" : "对手爆发烈焰形态！"
                 setMajorCallout("烈焰形态")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.92) }
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 0.94) }
             case .nonnaWolfHit(let owner, let damage):
                 feedback = owner == localFighterIndex ? "花焰灵狼扑杀 −\(damage)" : "被花焰灵狼扑击 −\(damage)"
                 recordDamage(defender: 1 - owner, amount: damage, kind: .normal)
-                if canPresentStep { impact.impactOccurred(intensity: 0.72) }
+                if canPresentStep { haptics.play(.heavyImpact, intensity: 0.72) }
             case .nonnaOwlHit(let owner, let damage, let returned):
                 recordDamage(defender: 1 - owner, amount: damage, kind: returned ? .critical : .normal)
                 if returned {
                     feedback = owner == localFighterIndex ? "灵枭召回定身 −\(damage)!" : "被灵枭回飞定身 −\(damage)!"
                     setMajorCallout("灵枭定身!")
-                    if canPresentStep { impactHeavy.impactOccurred(intensity: 0.86) }
+                    if canPresentStep { haptics.play(.heavyImpact, intensity: 0.86) }
                 } else {
                     feedback = owner == localFighterIndex ? "灵枭扑击 −\(damage) · 再按召回" : "被灵枭锁定 −\(damage)"
-                    if canPresentStep { impact.impactOccurred(intensity: 0.58) }
+                    if canPresentStep { haptics.play(.lightTap, intensity: 0.60) }
                 }
             case .nonnaTrueShapeStrike(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "烈焰真身重击 −\(damage)!" : "遭到烈焰真身重击 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("真身爆发!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.95) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.95) }
             case .nonnaTrueShapeExecute(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "弱肉强食 · 烈焰真身斩杀 −\(damage)!" : "遭到烈焰真身斩杀 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("真身斩杀!")
-                if canPresentStep { feedbackNotify.notificationOccurred(.success); impactHeavy.impactOccurred(intensity: 1.0) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 1.0) }
             case .midnightShadowShift(let fighter):
                 feedback = fighter == localFighterIndex ? "影移虚化 · 精准瞬移！" : "对手影移虚化！"
                 setMajorCallout("影移虚化")
-                if canPresentStep { impactSoft.impactOccurred(intensity: 0.65) }
+                if canPresentStep { haptics.play(.lightTap, intensity: 0.58) }
             case .midnightNocturneBurst(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "四层夜曲破防暴击 −\(damage)!" : "遭到夜曲破防暴击 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
                 setMajorCallout("夜曲破防!")
-                if canPresentStep { feedbackNotify.notificationOccurred(.warning); impactHeavy.impactOccurred(intensity: 1.0) }
+                if canPresentStep { haptics.play(.guardBreakShatter, intensity: 1.0) }
             case .midnightBlinkCounter(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "瞬闪冻结反击 −\(damage) · 回血！" : "被瞬闪冻结反击 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
                 setMajorCallout("瞬闪冻结!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.95) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.95) }
             case .midnightRemovalStrike(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "暗影抹除 −\(damage) · 清空对手能量！" : "遭到暗影抹除 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
                 setMajorCallout("暗影抹除!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 1.0) }
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
             case .headHit(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "爆头命中 −\(damage)!" : "遭到爆头重击 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .headshot)
                 setMajorCallout("爆头!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.88) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.90) }
             case .criticalHit(let attacker, let damage):
+                matchStats.criticalHits[attacker] += 1
                 feedback = attacker == localFighterIndex ? "暴击击倒 −\(damage)!" : "遭受暴击击倒 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("暴击!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.95) }
+                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.96) }
             case .chipDamage(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "对手自动格挡 · 穿透 −\(damage)" : "自动格挡 · 穿透 −\(damage)"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .chip)
-                if canPresentStep { impactLight.impactOccurred(intensity: 0.42) }
+                if canPresentStep { haptics.play(.blockParry, intensity: 0.50) }
             case .throwHit(let attacker, let damage, let backThrow):
                 let kind = backThrow ? "过肩背投" : "近身前投"
                 feedback = attacker == localFighterIndex ? "\(kind)破防 −\(damage)!" : "遭到\(kind) −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout(backThrow ? "背投!" : "破防投!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.90) }
+                if canPresentStep { haptics.play(.groundBounce, intensity: 0.92) }
             case .inquisitorSalvationEcho(let attacker, _, let damage):
                 if damage > 0 {
                     feedback = attacker == localFighterIndex ? "圣光意志二段天罚 −\(damage)!" : "遭到圣光二段天罚 −\(damage)!"
                     recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                     setMajorCallout("圣光天罚!")
-                    if canPresentStep { impactHeavy.impactOccurred(intensity: 0.88) }
+                    if canPresentStep { haptics.play(.heavyImpact, intensity: 0.90) }
                 }
-            case .emperorTransformed(let fighter, _):
+            case .emperorTransformed(let fighter, let damage):
+                if damage > 0 { matchStats.shadowDamage[fighter] += damage }
                 feedback = fighter == localFighterIndex ? "暗影兽形态降临 · 爪击吸血！" : "对手化身为暗影兽！"
                 setMajorCallout("暗影兽!")
-                if canPresentStep { feedbackNotify.notificationOccurred(.warning); impactHeavy.impactOccurred(intensity: 1.0) }
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
             case .emperorLifesteal(let fighter, let healed):
                 if fighter == localFighterIndex && healed > 0 {
                     feedback = "暗影噬血 +\(healed)"
@@ -1012,24 +1207,29 @@ final class DuelSession: ObservableObject {
                 feedback = attacker == localFighterIndex ? "暗影锁链拉扯浮空 −\(damage)!" : "被暗影锁链拽回 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
                 setMajorCallout("锁链拽回!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.90) }
+                if canPresentStep { haptics.play(.heavyImpact, intensity: 0.92) }
             case .legionDarkIncarnation(let fighter):
-                feedback = fighter == localFighterIndex ? "暗影化身 · 死境重生 520 HP！" : "对手触发暗影化身重生！"
+                feedback = fighter == localFighterIndex ? "暗影化身 · 死境重生！" : "对手触发暗影化身重生！"
                 setMajorCallout("暗影化身!")
-                if canPresentStep { feedbackNotify.notificationOccurred(.success); impactHeavy.impactOccurred(intensity: 1.0) }
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
             case .monkeyAscensionPerch(let fighter):
                 feedback = fighter == localFighterIndex ? "腾云攀棍 · 凌空规避低中招！" : "对手腾云攀棍！"
                 setMajorCallout("腾云攀棍")
-                if canPresentStep { impact.impactOccurred(intensity: 0.72) }
+                if canPresentStep { haptics.play(.lightTap, intensity: 0.72) }
             case .monkeyPerchEvade(let fighter):
-                feedback = fighter == localFighterIndex ? "凌空闪避 · +14 暗影！" : "对手攀棍闪避！"
+                feedback = fighter == localFighterIndex ? "凌空闪避 · 暗影蓄能！" : "对手攀棍闪避！"
                 setMajorCallout("凌空闪避!")
-                if canPresentStep { impactSoft.impactOccurred(intensity: 0.65) }
+                if canPresentStep { haptics.play(.lightTap, intensity: 0.62) }
             case .monkeyPillarSlam(let attacker, let damage):
+                matchStats.shadowDamage[attacker] += damage
                 feedback = attacker == localFighterIndex ? "定海神柱破防重砸 −\(damage)!" : "遭到定海神柱重砸 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("定海神柱!")
-                if canPresentStep { impactHeavy.impactOccurred(intensity: 0.96) }
+                if canPresentStep { haptics.play(.groundBounce, intensity: 1.0) }
+            case .squadTagIn(let side, let taggedHero):
+                feedback = side == localFighterIndex ? "接力登场 · \(taggedHero.name) 出阵！" : "对手换人 · \(taggedHero.name) 出阵！"
+                setMajorCallout("\(taggedHero.name) 登场!")
+                if canPresentStep { haptics.play(.shadowSurge, intensity: 0.88) }
             case .roundEnded(let winner):
                 feedback = winner == nil ? "平局 · 重赛" : winner == localFighterIndex ? "拿下一局" : "对手拿下一局"
                 shortCallout = ""
@@ -1346,13 +1546,14 @@ private struct DuelPreparingOriginalMatch: View {
     init(setup: DuelSetup, verifiedIndex: DuelWeaponAssetIndex?) {
         self.setup = setup
         self.verifiedIndex = verifiedIndex
-        let heroes = Array(Set([setup.hero, setup.opponentHero]))
+        let heroes = setup.allInvolvedHeroes
         let allHeroesCached = heroes.allSatisfy {
             DuelCascadeurCharacterAsset.bundledURL(for: $0) == nil ||
             DuelCascadeurCharacterAsset.cached(for: $0) != nil
         }
-        let stageCached = DuelEnvironmentAssetCache.bundledResourceURL(name: "DuelStage_Sanctuary", ext: "glb") == nil ||
-            DuelEnvironmentAssetCache.preloadedStage != nil
+        let stageName = setup.stageTheme.glbResourceName
+        let stageCached = DuelEnvironmentAssetCache.bundledResourceURL(name: stageName, ext: "glb") == nil ||
+            DuelEnvironmentAssetCache.preloadedStage(theme: setup.stageTheme) != nil
         _ready = State(initialValue: allHeroesCached && stageCached && DuelProceduralVFXAssets.isPrepared)
     }
 
@@ -1370,26 +1571,36 @@ private struct DuelPreparingOriginalMatch: View {
             .accessibilityIdentifier("duel.match.preparation")
             .task {
                 DuelOriginalSound.shared.prewarmAsync()
-                let hero0 = setup.hero
-                let hero1 = setup.opponentHero
+                let heroes = setup.allInvolvedHeroes
+                let theme = setup.stageTheme
                 async let vfxReady: Void = DuelProceduralVFXAssets.prepareAsync()
-                async let stageReady: Void = DuelEnvironmentAssetCache.prewarmStageAsync()
-                async let hero0Ready: Void = DuelCascadeurCharacterAsset.prewarmBundledAsync(for: hero0)
-                async let hero1Ready: Void = DuelCascadeurCharacterAsset.prewarmBundledAsync(for: hero1)
-                _ = await (vfxReady, stageReady, hero0Ready, hero1Ready)
+                async let stageReady: Void = DuelEnvironmentAssetCache.prewarmStageAsync(theme: theme)
+                async let heroesReady: Void = {
+                    await withTaskGroup(of: Void.self) { group in
+                        for hero in heroes {
+                            group.addTask {
+                                await DuelCascadeurCharacterAsset.prewarmBundledAsync(for: hero)
+                            }
+                        }
+                    }
+                }()
+                _ = await (vfxReady, stageReady, heroesReady)
                 if !Task.isCancelled {
                     ready = true
-                    // Prewarm companion & spirit 3D props asynchronously after battle starts (never needed on frame 0).
-                    let needsRetainer = hero0 == .wuYong || hero1 == .wuYong
-                    let needsSpirits = hero0 == .liu || hero1 == .liu
-                    if needsRetainer || needsSpirits {
+                    // Prewarm hero 3D props asynchronously after battle starts (never needed on frame 0).
+                    let needsRetainer = heroes.contains(.wuYong)
+                    let needsChain = heroes.contains(.gale)
+                    let needsPillar = heroes.contains(.ember)
+                    if needsRetainer || needsChain || needsPillar {
                         Task(priority: .utility) {
                             if needsRetainer {
                                 _ = await DuelEnvironmentAssetCache.loadRetainerAsync()
                             }
-                            if needsSpirits {
-                                _ = await DuelEnvironmentAssetCache.loadSpiritWolfAsync()
-                                _ = await DuelEnvironmentAssetCache.loadSpiritOwlAsync()
+                            if needsChain {
+                                _ = await DuelEnvironmentAssetCache.loadLegionChainAsync()
+                            }
+                            if needsPillar {
+                                _ = await DuelEnvironmentAssetCache.loadMonkeyPillarAsync()
                             }
                         }
                     }
@@ -1503,6 +1714,7 @@ private struct DuelMatchContent: View {
     @StateObject private var gamepad = DuelGamepadMenuMonitor()
     @State private var musicVisible = false
     @State private var networkMenuOpen = false
+    @State private var showingMoveList = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var session: DuelSession
@@ -1515,11 +1727,22 @@ private struct DuelMatchContent: View {
     var body: some View {
         ZStack {
             DuelWorld(session: session, preparation: preparation).ignoresSafeArea()
+            if let flashColor = session.ultimateFlashColor, !session.setup.originalWeapons {
+                RadialGradient(
+                    colors: [Color.clear, flashColor.opacity(0.28), flashColor.opacity(0.56)],
+                    center: .center,
+                    startRadius: 90,
+                    endRadius: 520
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
             if let preparation {
                 DuelNetworkControls(preparation: preparation).ignoresSafeArea(edges: .bottom)
             } else if session.setup.originalWeapons {
                 DuelWeaponControls(session: session).ignoresSafeArea(edges: .bottom)
-            } else {
+            } else if !session.isReplaying {
                 DuelWeaponControls(
                     session: session,
                     requiresSourceArt: false,
@@ -1559,13 +1782,31 @@ private struct DuelMatchContent: View {
                         .accessibilityIdentifier("duel.grapple")
                 }
                 if session.setup.mode != .versus {
-                    Text("累计命中 \(session.localLandedHits) 次 · 伤害 \(session.localDamageDealt)")
-                        .font(.caption.monospacedDigit()).accessibilityIdentifier("duel.hits")
+                    HStack(spacing: 8) {
+                        Text("累计命中 \(session.localLandedHits) 次 · 伤害 \(session.localDamageDealt)")
+                            .font(.caption.monospacedDigit()).accessibilityIdentifier("duel.hits")
+                        if !session.setup.originalWeapons && session.setup.mode == .practice {
+                            let advText: String = {
+                                guard let adv = session.lastFrameAdvantage else { return "帧差 --" }
+                                return adv > 0 ? "+\(adv)f 有利" : adv < 0 ? "\(adv)f 不利" : "0f 均势"
+                            }()
+                            let advColor: Color = {
+                                guard let adv = session.lastFrameAdvantage else { return .white.opacity(0.75) }
+                                return adv > 0 ? Color(red: 0.34, green: 0.94, blue: 0.56) : adv < 0 ? Color(red: 1.0, green: 0.44, blue: 0.36) : Color(red: 0.96, green: 0.86, blue: 0.52)
+                            }()
+                            Text("连段 \(session.matchStats.lastComboDamage) · \(advText)")
+                                .font(.system(size: 11, weight: .heavy, design: .rounded).monospacedDigit())
+                                .foregroundStyle(advColor)
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.black.opacity(0.55)))
+                                .accessibilityIdentifier("duel.practice.frameData")
+                        }
+                    }
                 }
                 Spacer()
             }.padding(.horizontal, 18).padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 18 : 8).allowsHitTesting(false)
             VStack {
-                HStack {
+                HStack(spacing: 6) {
                     Button {
                         if preparation != nil { exitMatch() }
                         else if onNetworkReturnToLobby != nil { networkMenuOpen.toggle() }
@@ -1580,6 +1821,55 @@ private struct DuelMatchContent: View {
                             .padding(6)
                     }
                     .accessibilityLabel("暂停").accessibilityIdentifier("duel.pause")
+                    if session.isReplaying {
+                        HStack(spacing: 8) {
+                            Label("回放中 · \(Int(session.replayProgress * 100))%", systemImage: "play.circle.fill")
+                                .font(.system(size: 11.5, weight: .heavy, design: .rounded).monospacedDigit())
+                                .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.44))
+                            Button("退出回放") { session.stopReplay() }
+                                .font(.system(size: 11, weight: .bold))
+                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(Color(red: 0.88, green: 0.30, blue: 0.24), in: Capsule())
+                                .foregroundStyle(.white)
+                                .accessibilityIdentifier("duel.replay.exit")
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.black.opacity(0.68)))
+                        .overlay(Capsule().stroke(Color(red: 0.96, green: 0.82, blue: 0.40).opacity(0.65), lineWidth: 0.9))
+                    } else if !session.setup.originalWeapons && session.setup.mode == .practice {
+                        Button { showingMoveList = true } label: {
+                            Label("出招表", systemImage: "list.bullet.rectangle")
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color(red: 0.98, green: 0.88, blue: 0.62))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(Color.black.opacity(0.42)))
+                                .overlay(Capsule().stroke(Color(red: 0.88, green: 0.72, blue: 0.40).opacity(0.65), lineWidth: 0.9))
+                        }
+                        .accessibilityLabel("查看出招表")
+                        .accessibilityIdentifier("duel.practice.moveList")
+                        HStack(spacing: 3) {
+                            ForEach(DuelPracticeDummyMode.allCases, id: \.self) { dummy in
+                                let active = session.practiceDummyMode == dummy
+                                Button {
+                                    session.setPracticeDummyMode(dummy)
+                                } label: {
+                                    Text(dummy.title)
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
+                                        .padding(.horizontal, 7).padding(.vertical, 4)
+                                        .background(
+                                            Capsule().fill(active ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color.black.opacity(0.40))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("假人模式：\(dummy.title)")
+                                .accessibilityIdentifier("duel.practice.dummy.\(dummy.rawValue)")
+                            }
+                        }
+                        .padding(2)
+                        .background(Capsule().fill(Color.black.opacity(0.32)))
+                    }
                     Spacer()
                     Button { session.showBoxes.toggle() } label: {
                         Image(systemName: "viewfinder")
@@ -1593,6 +1883,10 @@ private struct DuelMatchContent: View {
                     .accessibilityLabel("显示判定框").accessibilityIdentifier("duel.boxes")
                 }.padding(.horizontal, 10).padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 10 : 0)
                 Spacer()
+            }
+            if !session.cinematicBanner.isEmpty && !session.setup.originalWeapons {
+                cinematicSlashBanner(session.cinematicBanner)
+                    .allowsHitTesting(false)
             }
             if preparation == nil, session.localFighter.hero == .wuYong,
                let fight = session.game.weaponFight, let state = fight.erlangState(session.localFighterIndex) {
@@ -1614,11 +1908,23 @@ private struct DuelMatchContent: View {
             if session.paused || networkMenuOpen {
                 if preparation != nil { loadingPanel } else { pausePanel }
             }
-            if case .matchOver(let winner) = session.game.phase { resultPanel(winner) }
+            if case .matchOver(let winner) = session.game.phase {
+                if session.koResultReady {
+                    resultPanel(winner)
+                } else {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture { session.koResultReady = true }
+                }
+            }
             if case .roundBreak(let winner, _) = session.game.phase {
                 Text(winner == nil ? "平局 · 准备重赛" : winner == session.localFighterIndex ? "回合胜利" : "回合失利")
                     .font(.largeTitle.bold()).padding(24).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
                     .allowsHitTesting(false)
+            }
+            if showingMoveList {
+                moveListOverlay(for: session.localFighter.hero)
             }
         }
         .foregroundStyle(.white).preferredColorScheme(.dark)
@@ -1730,9 +2036,26 @@ private struct DuelMatchContent: View {
                     }
                     .frame(width: 56, height: 34)
 
-                    HStack(spacing: 12) {
-                        roundDiamonds(wins: session.game.wins[0], mirrored: false)
-                        roundDiamonds(wins: session.game.wins[1], mirrored: true)
+                    let totalWins = session.game.matchFormat == .squad3v3 ? 3 : 2
+                    HStack(spacing: totalWins == 3 ? 6 : 12) {
+                        roundDiamonds(wins: session.game.wins[0], total: totalWins, mirrored: false)
+                        roundDiamonds(wins: session.game.wins[1], total: totalWins, mirrored: true)
+                    }
+                    if let countdown = session.networkReconnectCountdown {
+                        Text("重连 \(countdown)s")
+                            .font(.system(size: 9.5, weight: .heavy).monospacedDigit())
+                            .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.32))
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(.black.opacity(0.68), in: Capsule())
+                            .accessibilityIdentifier("duel.hud.reconnect")
+                    } else if let ping = session.networkPingMilliseconds {
+                        let pingColor: Color = ping < 60 ? Color(red: 0.36, green: 0.94, blue: 0.56) : ping < 130 ? Color(red: 1.0, green: 0.82, blue: 0.32) : Color(red: 1.0, green: 0.40, blue: 0.34)
+                        Text("\(ping)ms")
+                            .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(pingColor)
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(.black.opacity(0.55), in: Capsule())
+                            .accessibilityIdentifier("duel.hud.ping")
                     }
                     if gamepad.hasController {
                         Label("手柄", systemImage: "gamecontroller.fill")
@@ -1743,7 +2066,7 @@ private struct DuelMatchContent: View {
                             .background(.black.opacity(0.55), in: Capsule())
                             .accessibilityIdentifier("duel.hud.gamepad")
                     }
-                }.frame(width: 68)
+                }.frame(width: 74)
             } else {
                 VStack(spacing: 3) {
                     Text(session.setup.mode == .versus ? "\((session.game.remainingTicks + 59) / 60)" : "练习")
@@ -1754,16 +2077,26 @@ private struct DuelMatchContent: View {
             fighterHUD(1)
         }.padding(.horizontal, isSF4 ? 46 : 50)
     }
-    private func heroCrestBadge(for hero: DuelGame.Hero) -> some View {
-        let icon: String
+    private func heroPortraitBadge(for i: Int) -> some View {
+        let f = session.game.fighters[i]
+        let isBeast = session.game.emperorState(i)?.isBeastForm == true
+        let isShadowActive = session.game.shogunState(i)?.isInShadow == true
+            || session.game.shogunState(i)?.isCataclysm == true
+            || isBeast
+            || session.game.legionKingState(i)?.isShadowEmpowered == true
+            || session.game.monkeyKingState(i)?.isPerchedOnPillar == true
+        let isHurt = f.flash > 0 && (f.stun > 0 || f.knockdown > 0)
         let accent: Color
-        switch hero {
+        let icon: String
+        switch f.hero {
         case .wuYong:
             icon = "flame.fill"
-            accent = Color(red: 0.94, green: 0.34, blue: 0.24)
+            accent = session.game.shogunState(i)?.isCataclysm == true
+                ? Color(red: 1.0, green: 0.22, blue: 0.22)
+                : Color(red: 0.94, green: 0.34, blue: 0.24)
         case .liu:
             icon = "pawprint.fill"
-            accent = Color(red: 0.66, green: 0.38, blue: 1.0)
+            accent = isBeast ? Color(red: 0.78, green: 0.42, blue: 1.0) : Color(red: 0.66, green: 0.38, blue: 1.0)
         case .gale:
             icon = "crown.fill"
             accent = Color(red: 0.28, green: 0.86, blue: 1.0)
@@ -1771,32 +2104,49 @@ private struct DuelMatchContent: View {
             icon = "sparkles"
             accent = Color(red: 1.0, green: 0.82, blue: 0.26)
         }
+        let borderColor: Color = isHurt
+            ? Color(red: 1.0, green: 0.20, blue: 0.16)
+            : (isShadowActive ? accent : accent.opacity(0.80))
+        let recoilX: CGFloat = isHurt ? (i == 0 ? -3.0 : 3.0) : 0
         return ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [Color(red: 0.16, green: 0.18, blue: 0.24), Color(red: 0.06, green: 0.07, blue: 0.10)],
+                        colors: [Color(red: 0.16, green: 0.18, blue: 0.24), Color(red: 0.05, green: 0.06, blue: 0.09)],
                         startPoint: .topLeading, endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(accent)
+            if let portrait = DuelHeroPortraitRenderer.shared.portrait(for: f.hero, alternateForm: isBeast) {
+                Image(uiImage: portrait)
+                    .resizable()
+                    .scaledToFill()
+                    .scaleEffect(x: i == 1 ? -1.08 : 1.08, y: 1.08)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(accent)
+            }
+            if isHurt {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.red.opacity(0.32))
+            }
         }
-        .frame(width: 28, height: 28)
+        .frame(width: 34, height: 34)
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(accent.opacity(0.80), lineWidth: 1.15)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(borderColor, lineWidth: isHurt || isShadowActive ? 1.8 : 1.15)
         )
-        .shadow(color: Color.black.opacity(0.65), radius: 2, y: 1)
+        .shadow(color: (isShadowActive ? accent : Color.black).opacity(0.70), radius: isShadowActive ? 5 : 2, y: 1)
+        .offset(x: recoilX)
     }
-    private func roundDiamonds(wins: Int, mirrored: Bool) -> some View {
-        HStack(spacing: 4) {
-            ForEach(0..<2, id: \.self) { idx in
-                let filled = mirrored ? (idx < wins) : ((1 - idx) < wins)
+    private func roundDiamonds(wins: Int, total: Int = 2, mirrored: Bool) -> some View {
+        HStack(spacing: total > 2 ? 3 : 4) {
+            ForEach(0..<total, id: \.self) { idx in
+                let filled = mirrored ? (idx < wins) : ((total - 1 - idx) < wins)
                 Rectangle()
                     .fill(filled ? Color(red: 0.96, green: 0.82, blue: 0.34) : Color.black.opacity(0.45))
-                    .frame(width: 7, height: 7)
+                    .frame(width: total > 2 ? 6 : 7, height: total > 2 ? 6 : 7)
                     .overlay(
                         Rectangle()
                             .stroke(filled ? Color(red: 1.0, green: 0.94, blue: 0.66) : Color.white.opacity(0.55), lineWidth: 0.9)
@@ -1804,6 +2154,42 @@ private struct DuelMatchContent: View {
                     .rotationEffect(.degrees(45))
                     .shadow(color: Color.black.opacity(0.6), radius: 1, x: 0, y: 0.5)
             }
+        }
+    }
+    @ViewBuilder
+    private func squadPipsStrip(for i: Int) -> some View {
+        if session.game.matchFormat == .squad3v3,
+           session.game.squadRosters.indices.contains(i),
+           session.game.squadIndices.indices.contains(i) {
+            let roster = session.game.squadRosters[i]
+            let activeIdx = session.game.squadIndices[i]
+            HStack(spacing: 4) {
+                if i == 1 { Spacer(minLength: 0) }
+                ForEach(Array(roster.enumerated()), id: \.offset) { idx, member in
+                    let defeated = idx < activeIdx
+                    let current = idx == activeIdx
+                    let badge = String(member.name.prefix(1))
+                    Text(badge)
+                        .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(defeated ? Color.white.opacity(0.32) : current ? Color.black : Color.white.opacity(0.86))
+                        .padding(.horizontal, 4.5).padding(.vertical, 1)
+                        .background(
+                            Capsule().fill(
+                                current ? Color(red: 0.96, green: 0.82, blue: 0.38)
+                                : defeated ? Color.black.opacity(0.28)
+                                : Color.white.opacity(0.16)
+                            )
+                        )
+                        .overlay(
+                            Capsule().stroke(
+                                current ? Color.white.opacity(0.85) : Color.white.opacity(defeated ? 0.14 : 0.35),
+                                lineWidth: 0.7
+                            )
+                        )
+                }
+                if i == 0 { Spacer(minLength: 0) }
+            }
+            .accessibilityIdentifier("duel.squad.\(i)")
         }
     }
     private func statsSummaryString(for i: Int) -> String {
@@ -1880,8 +2266,8 @@ private struct DuelMatchContent: View {
             return AnyView(
                 HStack(alignment: .top, spacing: 6) {
                     if i == 0 {
-                        heroCrestBadge(for: f.hero)
-                            .padding(.top, 2)
+                        heroPortraitBadge(for: i)
+                            .padding(.top, 1)
                     }
                     VStack(alignment: i == 0 ? .leading : .trailing, spacing: 3) {
                         HStack(spacing: 6) {
@@ -1977,10 +2363,11 @@ private struct DuelMatchContent: View {
                             ).frame(height: 8)
                         }
                         heroMechanicMicroStrip(for: i)
+                        squadPipsStrip(for: i)
                     }
                     if i == 1 {
-                        heroCrestBadge(for: f.hero)
-                            .padding(.top, 2)
+                        heroPortraitBadge(for: i)
+                            .padding(.top, 1)
                     }
                 }
                 .overlay(alignment: .topLeading) {
@@ -2262,11 +2649,14 @@ private struct DuelMatchContent: View {
                 || trimmed.contains("天罚") || trimmed.contains("引爆")
                 || trimmed.contains("破招") || trimmed.contains("撞墙")
                 || trimmed.contains("真身") || trimmed.contains("救赎")
-                || trimmed.contains("击落")
+                || trimmed.contains("击落") || trimmed.contains("神柱")
+                || trimmed.contains("代死")
             let isShadowCallout = !isHeavyCallout && (trimmed.contains("暗影")
                 || trimmed.contains("虚化") || trimmed.contains("瞬闪")
                 || trimmed.contains("死士") || trimmed.contains("拼刀")
-                || trimmed.contains("夜曲"))
+                || trimmed.contains("夜曲") || trimmed.contains("锁链")
+                || trimmed.contains("化身") || trimmed.contains("腾云")
+                || trimmed.contains("凌空"))
             let fg: Color = isHeavyCallout
                 ? Color(red: 1.0, green: 0.88, blue: 0.38)
                 : isShadowCallout
@@ -2281,6 +2671,10 @@ private struct DuelMatchContent: View {
         }
     }
     private func updateMusic() {
+        if !session.setup.originalWeapons {
+            DuelAdaptiveBGM.shared.setMode(musicVisible ? .battle : .stopped, paused: session.paused)
+            return
+        }
         // Keep the visible battle's claim even while loading, so an underlying
         // lobby cannot take over. Do not construct/play audio before readiness.
         music.update(visible: musicVisible, paused: session.paused || !session.sourceMusicReady) { [weak session] in
@@ -2289,6 +2683,7 @@ private struct DuelMatchContent: View {
         }
     }
     private func resumeMatch(restarting: Bool = false) {
+        showingMoveList = false
         let resumed = session.performUserResume(restarting: restarting)
         updateMusic()
         // A callback may have closed/paused/failed the session during the
@@ -2297,7 +2692,11 @@ private struct DuelMatchContent: View {
         music.resumeAfterUserAction(sessionInterruptionEnded: true)
     }
     private func exitMatch() {
+        showingMoveList = false
         musicVisible = false; music.close()
+        if !session.setup.originalWeapons {
+            DuelAdaptiveBGM.shared.setMode(.stopped)
+        }
         if let preparation { preparation.requestExit { onExit?() } }
         else if let onExit { session.shutdown(); onExit() }
         else { session.shutdown(); dismiss() }
@@ -2326,6 +2725,11 @@ private struct DuelMatchContent: View {
             } else if let onNetworkReturnToLobby {
                 Button("返回房间选角") { onNetworkReturnToLobby() }.accessibilityIdentifier("duel.network.returnLobby")
             }
+            if !session.setup.originalWeapons {
+                Button("查看出招表") { showingMoveList = true }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("duel.pause.moveList")
+            }
             Button(onExit != nil ? "退出联机房间" : "返回角色选择") { exitMatch() }.accessibilityIdentifier("duel.exit")
             if gamepad.hasController {
                 Text(networkMenuOpen && !session.paused
@@ -2338,11 +2742,31 @@ private struct DuelMatchContent: View {
         }
     }
     private func resultPanel(_ winner: Int) -> some View {
-        panel {
-            Text(winner == session.localFighterIndex ? "对决胜利" : "这次惜败").font(.largeTitle.bold())
+        let local = session.localFighterIndex
+        let stats = session.matchStats
+        return panel {
+            Text(winner == local ? "对决胜利" : "这次惜败").font(.largeTitle.bold())
             Text("\(session.game.wins[0]) : \(session.game.wins[1]) · 命中 \(session.localLandedHits) 次")
+            if !session.setup.originalWeapons {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    statCard(title: "最高连击", value: "\(stats.maxCombo[local])")
+                    statCard(title: "暴击", value: "\(stats.criticalHits[local])")
+                    statCard(title: "破防", value: "\(stats.guardBreaks[local])")
+                    statCard(title: "拼刀", value: "\(stats.bladeClashes)")
+                    statCard(title: "暗影伤害", value: "\(stats.shadowDamage[local])")
+                    statCard(title: "累计伤害", value: "\(session.localDamageDealt)")
+                }
+                .accessibilityIdentifier("duel.result.stats")
+            }
             if session.allowsLocalRestart {
-                Button("重新挑战") { resumeMatch(restarting: true) }.accessibilityIdentifier("duel.rematch")
+                HStack(spacing: 10) {
+                    Button("重新挑战") { resumeMatch(restarting: true) }.accessibilityIdentifier("duel.rematch")
+                    if session.hasReplayData {
+                        Button("观看回放") { session.startReplay() }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("duel.replay.watch")
+                    }
+                }
             } else if let onNetworkRematch {
                 Button(networkRematchVoted ? "已发起再来一局，等待对方…" : "再来一局") {
                     onNetworkRematch()
@@ -2359,6 +2783,142 @@ private struct DuelMatchContent: View {
                 Text(onNetworkRematch != nil ? "手柄：A 再来一局 · Y 返回选角 · B 离开房间" : "手柄：A 重新挑战 · B 返回角色选择")
                     .font(.caption2).foregroundStyle(.secondary)
             }
+        }
+    }
+    private func statCard(title: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 16, weight: .black, design: .rounded).monospacedDigit())
+                .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.52))
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.75))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    }
+    private func cinematicSlashBanner(_ text: String) -> some View {
+        let isKO = text.contains("K.O")
+        let accent = isKO ? Color(red: 1.0, green: 0.30, blue: 0.22) : Color(red: 0.98, green: 0.84, blue: 0.42)
+        return ZStack {
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.76), Color.black.opacity(0.84), .clear],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                )
+                .frame(height: isKO ? 72 : 58)
+                .overlay(alignment: .top) { Rectangle().fill(accent.opacity(0.85)).frame(height: 1.5) }
+                .overlay(alignment: .bottom) { Rectangle().fill(accent.opacity(0.85)).frame(height: 1.5) }
+                .rotationEffect(.degrees(-2.5))
+            Text(text)
+                .font(.system(size: isKO ? 38 : 30, weight: .black, design: .rounded).italic())
+                .tracking(3)
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [.white, accent],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+                .shadow(color: .black.opacity(0.95), radius: 6, x: 0, y: 3)
+        }
+        .accessibilityIdentifier("duel.cinematicBanner")
+    }
+    private struct MoveEntry: Identifiable {
+        let id: String
+        let input: String
+        let name: String
+        let detail: String
+        let tags: [String]
+    }
+    private func moveEntries(for hero: DuelGame.Hero) -> [MoveEntry] {
+        var rows: [MoveEntry] = [
+            .init(id: "combo", input: "点按武器 ×3", name: "基础三连斩", detail: "快速起手并压制对手防御", tags: ["连段"]),
+            .init(id: "fwd", input: "前 + 武器", name: hero == .liu ? "突进撕裂连爪" : "突进连击", detail: "拉近身位的多段压制招式", tags: ["多段"]),
+            .init(id: "up", input: "上 + 武器", name: "挑空斩 / 爆头", detail: "高判定命中触发爆头浮空，可接空中追击", tags: ["爆头", "浮空"]),
+            .init(id: "down", input: "下 + 武器", name: "下段扫击", detail: "低位牵制，压制近身站防", tags: ["低段"]),
+            .init(id: "back", input: "后 + 武器", name: "撤步反斩", detail: "后撤拉开身位同时挥刃反击", tags: ["拉扯"]),
+            .init(id: "heavy", input: "长按武器", name: hero == .wuYong ? "居合蓄力重斩" : "重击破势", detail: hero == .wuYong ? "蓄满必暴击并破防" : "高伤害压制，部分霸体", tags: hero == .wuYong ? ["蓄力", "必暴", "破防"] : ["重击"]),
+            .init(id: "kick", input: "方向 + 腿", name: "近身格斗腿法", detail: "近距高速反击；贴身前/后+武器可触发投技破防", tags: ["快速", "投技"]),
+        ]
+        switch hero {
+        case .wuYong:
+            rows.append(.init(id: "ranged", input: "远程键", name: "死士突袭", detail: "随时召唤暗影死士切入眩晕对手，并可代死重生一次", tags: ["异步", "眩晕"]))
+            rows.append(.init(id: "kickf", input: "前 + 腿", name: "无情突进踢", detail: "霸体突进踢击（冷却期间转为普通腿击）", tags: ["霸体"]))
+            rows.append(.init(id: "shadow", input: "暗影键 / 方向+暗影", name: "暗影灾变 · 霸权斩", detail: "满暗影触发暗影形态与决杀斩击，破防并巨额伤害", tags: ["暗影", "破防"]))
+        case .liu:
+            rows.append(.init(id: "ranged", input: "远程键", name: "暗影飞镖 / 兽态暗影刺", detail: "中远距飞镖蓄影；化身为暗影兽后发射暗影尖刺", tags: ["远程", "蓄影"]))
+            rows.append(.init(id: "shadow", input: "暗影键", name: "暗影兽化降临", detail: "满影引爆震波永久变身暗影兽，爪击命中与格挡均吸血", tags: ["暗影", "变身", "吸血"]))
+            rows.append(.init(id: "beastjump", input: "兽态 · 暗影键", name: "兽影裂空扑杀", detail: "高速暗影飞扑破防重创对手", tags: ["暗影", "破防"]))
+        case .gale:
+            rows.append(.init(id: "ranged", input: "远程键", name: "暗影锁链拽回", detail: "甩出铁链抓取对手并拉至身前浮空", tags: ["远程", "抓取"]))
+            rows.append(.init(id: "passive", input: "被动触发", name: "暗影化身不灭", detail: "濒死自动无敌复苏 520 HP 并震退对手（每回合一次）", tags: ["复苏", "霸体"]))
+            rows.append(.init(id: "shadow", input: "前/下 + 暗影键", name: "军团斩 / 暗影震地", detail: "强霸体巨剑破防斩与天降暗影震地", tags: ["暗影", "破防", "霸体"]))
+        case .ember:
+            rows.append(.init(id: "ranged", input: "远程键", name: "腾云攀棍", detail: "跃上金箍神柱凌空规避低中段攻击并积攒暗影", tags: ["凌空", "闪避"]))
+            rows.append(.init(id: "plunge", input: "攀棍中 · 武器键", name: "凌空俯冲劈棍", detail: "从神柱俯冲突袭打断对手", tags: ["凌空", "突袭"]))
+            rows.append(.init(id: "shadow", input: "攀棍中 · 暗影键", name: "定海神柱天降", detail: "高空破防巨力砸击，无视自动防御", tags: ["破防", "霸体"]))
+        }
+        return rows
+    }
+    private func moveListOverlay(for hero: DuelGame.Hero) -> some View {
+        ZStack {
+            Color.black.opacity(0.76).ignoresSafeArea()
+                .onTapGesture { showingMoveList = false }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(hero.name) · 出招表")
+                            .font(.title3.bold())
+                            .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.56))
+                        Text("站立或后退自动格挡 · 红光招式破防需跳跃/翻滚规避")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    Spacer()
+                    Button("关闭") { showingMoveList = false }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("duel.moveList.close")
+                }
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(moveEntries(for: hero)) { entry in
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(entry.input)
+                                    .font(.caption.weight(.heavy).monospaced())
+                                    .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.52))
+                                    .frame(width: 112, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(entry.name).font(.subheadline.bold()).foregroundStyle(.white)
+                                        ForEach(entry.tags, id: \.self) { tag in
+                                            Text(tag)
+                                                .font(.system(size: 9.5, weight: .heavy))
+                                                .foregroundStyle(tag == "破防" ? Color(red: 1.0, green: 0.44, blue: 0.36) : tag == "暗影" ? Color(red: 0.50, green: 0.92, blue: 1.0) : Color(red: 0.98, green: 0.84, blue: 0.42))
+                                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                                .background(Capsule().fill(Color.white.opacity(0.10)))
+                                        }
+                                    }
+                                    Text(entry.detail)
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.78))
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(10)
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+            }
+            .padding(20)
+            .frame(maxWidth: 540)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color(red: 0.88, green: 0.72, blue: 0.40).opacity(0.45), lineWidth: 1))
+            .accessibilityIdentifier("duel.moveList.panel")
         }
     }
     private func panel<Content: View>(@ViewBuilder content: () -> Content) -> some View {

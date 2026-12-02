@@ -29,6 +29,17 @@ public enum DuelOriginalAudioPCM {
         case ninjatoTwinSlice
         // Bright rising "shing" played with the red unblockable startup glint.
         case unblockableWarn
+        // Phase B stereo soundscape & authentic 4-hero Shadow Arena audio cues.
+        case footstepStone
+        case rollClothArmor
+        case roundGong
+        case koFinishBoom
+        case shadowSubBass
+        case vocalEffortLight
+        case vocalHurt
+        case emperorBeastClaw
+        case legionChainRattle
+        case monkeyStaffCrack
     }
 
     public static func samples(for cue: Cue) -> [Float] {
@@ -74,6 +85,26 @@ public enum DuelOriginalAudioPCM {
             return synthesizeNinjatoTwinSlice()
         case .unblockableWarn:
             return synthesizeUnblockableWarn()
+        case .footstepStone:
+            return synthesizeFootstepStone()
+        case .rollClothArmor:
+            return synthesizeRollClothArmor()
+        case .roundGong:
+            return synthesizeRoundGong()
+        case .koFinishBoom:
+            return synthesizeKoFinishBoom()
+        case .shadowSubBass:
+            return synthesizeShadowSubBass()
+        case .vocalEffortLight:
+            return synthesizeVocalFormant(duration: 0.14, pitchStart: 168, pitchEnd: 118, f1: 680, f2: 1240, seed: 61_001)
+        case .vocalHurt:
+            return synthesizeVocalFormant(duration: 0.19, pitchStart: 145, pitchEnd: 82, f1: 520, f2: 960, seed: 62_002)
+        case .emperorBeastClaw:
+            return synthesizeEmperorBeastClaw()
+        case .legionChainRattle:
+            return synthesizeLegionChainRattle()
+        case .monkeyStaffCrack:
+            return synthesizeMonkeyStaffCrack()
         }
     }
 
@@ -437,6 +468,197 @@ public enum DuelOriginalAudioPCM {
             out[i] = Float(tone * env)
         }
         return clampPeak(out, limit: 0.70)
+    }
+
+    private static func synthesizeFootstepStone() -> [Float] {
+        let duration = 0.095
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 51_051)
+        let sr = Double(sampleRate)
+        var lp = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let nv = Double(rng.nextFloat())
+            lp += 0.28 * (nv - lp)
+            let grit = (nv - lp) * exp(-sec * 58.0) * 0.44
+            let heel = sin(2.0 * .pi * (112.0 - 45.0 * sec / duration) * sec) * exp(-sec * 42.0) * 0.34
+            out[i] = Float((grit + heel) * min(1.0, Double(i) / 14.0))
+        }
+        return clampPeak(out, limit: 0.55)
+    }
+
+    private static func synthesizeRollClothArmor() -> [Float] {
+        let duration = 0.22
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 52_052)
+        let sr = Double(sampleRate)
+        var lp = 0.0, bp = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let t = sec / duration
+            let nv = Double(rng.nextFloat())
+            lp += 0.18 * (nv - lp)
+            bp += 0.07 * (lp - bp)
+            let rustle = (lp - bp) * 2.1 * sin(t * .pi) * 0.48
+            let leather = sin(2.0 * .pi * 240.0 * sec) * exp(-abs(t - 0.45) * 16.0) * 0.18
+            out[i] = Float(rustle + leather)
+        }
+        return clampPeak(out, limit: 0.62)
+    }
+
+    /// Deep bronze Eastern martial gong for Round Start & Fight announcement.
+    private static func synthesizeRoundGong() -> [Float] {
+        let duration = 0.92
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 53_053)
+        let sr = Double(sampleRate)
+        let partials: [(Double, Double, Double)] = [
+            (146.83, 0.44, 2.4), (218.0, 0.28, 3.0), (293.66, 0.22, 3.8),
+            (415.0, 0.16, 5.2), (612.0, 0.11, 7.5), (924.0, 0.07, 11.0)
+        ]
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let t = sec / duration
+            let mallet = Double(rng.nextFloat()) * exp(-sec * 65.0) * 0.34
+            var bronze = 0.0
+            for (f, g, dec) in partials {
+                let shimmer = 1.0 + 0.08 * sin(2.0 * .pi * 4.5 * sec)
+                bronze += sin(2.0 * .pi * f * sec) * g * exp(-sec * dec) * shimmer
+            }
+            let env = min(1.0, Double(i) / 40.0) * (t > 0.88 ? (1.0 - t) / 0.12 : 1.0)
+            out[i] = Float((mallet + bronze) * env)
+        }
+        return clampPeak(out, limit: 0.90)
+    }
+
+    /// Dramatic KO finishing boom: deep sub-bass drop + resonant metallic gong tail.
+    private static func synthesizeKoFinishBoom() -> [Float] {
+        let duration = 0.78
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 54_054)
+        let sr = Double(sampleRate)
+        var phase = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let t = sec / duration
+            let f = 29.0 + 96.0 * exp(-sec * 10.0)
+            phase += 2.0 * .pi * f / sr
+            let sub = tanh(sin(phase) * 2.1) * exp(-sec * 4.2) * 0.76
+            let crack = Double(rng.nextFloat()) * exp(-sec * 36.0) * 0.45
+            let ring = (sin(2.0 * .pi * 196.0 * sec) * 0.20 + sin(2.0 * .pi * 311.0 * sec) * 0.14) * exp(-sec * 3.8)
+            let tail = t > 0.88 ? (1.0 - t) / 0.12 : 1.0
+            out[i] = Float((sub + crack + ring) * min(1.0, Double(i) / 28.0) * tail)
+        }
+        return clampPeak(out, limit: 0.94)
+    }
+
+    /// Deep Shadow World sub-bass pressure drop.
+    private static func synthesizeShadowSubBass() -> [Float] {
+        let duration = 0.62
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        let sr = Double(sampleRate)
+        var p1 = 0.0, p2 = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let t = sec / duration
+            let f1 = 68.0 - 30.0 * t
+            let f2 = 136.0 - 44.0 * t
+            p1 += 2.0 * .pi * f1 / sr
+            p2 += 2.0 * .pi * f2 / sr
+            let env = sin(t * .pi) * pow(1.0 - t * 0.2, 1.3)
+            out[i] = Float((tanh(sin(p1) * 1.8) * 0.65 + sin(p2) * 0.22) * env)
+        }
+        return clampPeak(out, limit: 0.88)
+    }
+
+    /// Original synthesized martial-arts vocal formant effort / hurt exhale (zero recorded speech).
+    private static func synthesizeVocalFormant(duration: Double, pitchStart: Double, pitchEnd: Double,
+                                               f1: Double, f2: Double, seed: UInt64) -> [Float] {
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: seed)
+        let sr = Double(sampleRate)
+        var glottalPhase = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let t = sec / duration
+            let pitch = pitchStart + (pitchEnd - pitchStart) * t
+            glottalPhase += pitch / sr
+            let pulse = sin(2.0 * .pi * glottalPhase) + 0.5 * sin(4.0 * .pi * glottalPhase)
+            let formant1 = sin(2.0 * .pi * f1 * sec) * 0.42
+            let formant2 = sin(2.0 * .pi * f2 * sec) * 0.24
+            let breath = Double(rng.nextFloat()) * 0.22
+            let env = min(1.0, t / 0.14) * pow(max(0.0, 1.0 - t), 1.35)
+            out[i] = Float(((pulse * 0.48 + breath) * (0.45 + formant1 + formant2)) * env)
+        }
+        return clampPeak(out, limit: 0.72)
+    }
+
+    /// Liu Quanwei (Emperor / Shadow Beast): feral shadow-claw rend with dual slash hiss & low growl.
+    private static func synthesizeEmperorBeastClaw() -> [Float] {
+        let duration = 0.24
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 55_055)
+        let sr = Double(sampleRate)
+        var phase = 0.0, hp = 0.0, prev = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let nv = Double(rng.nextFloat())
+            hp = 0.80 * (hp + nv - prev)
+            prev = nv
+            let rend1 = hp * exp(-sec * 34.0) * 0.58
+            let rend2 = sec > 0.045 ? hp * exp(-(sec - 0.045) * 40.0) * 0.46 : 0.0
+            let f = 130.0 - 65.0 * (sec / duration)
+            phase += 2.0 * .pi * f / sr
+            let growl = tanh(sin(phase) * 2.2) * exp(-sec * 11.0) * 0.48
+            out[i] = Float((rend1 + rend2 + growl) * min(1.0, Double(i) / 18.0))
+        }
+        return clampPeak(out, limit: 0.88)
+    }
+
+    /// Xu Xiao (Legion King): rattling dark-iron chain links + taut metallic yank.
+    private static func synthesizeLegionChainRattle() -> [Float] {
+        let duration = 0.30
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 56_056)
+        let sr = Double(sampleRate)
+        let clinks: [(Double, Double)] = [(0.0, 2450), (0.048, 3120), (0.095, 2780), (0.145, 3490), (0.195, 2240)]
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            var sum = 0.0
+            for (start, freq) in clinks where sec >= start {
+                let dt = sec - start
+                let env = exp(-dt * 54.0)
+                sum += (sin(2.0 * .pi * freq * dt) * 0.30 + sin(2.0 * .pi * freq * 1.41 * dt) * 0.18 +
+                        Double(rng.nextFloat()) * 0.24) * env
+            }
+            out[i] = Float(sum * min(1.0, Double(i) / 16.0))
+        }
+        return clampPeak(out, limit: 0.84)
+    }
+
+    /// Sun Deng (Monkey King): resonant hardwood Jingu Staff crack + imperial bronze ring.
+    private static func synthesizeMonkeyStaffCrack() -> [Float] {
+        let duration = 0.22
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 57_057)
+        let sr = Double(sampleRate)
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let wood = (sin(2.0 * .pi * 430.0 * sec) * 0.44 + sin(2.0 * .pi * 890.0 * sec) * 0.28) * exp(-sec * 32.0)
+            let goldCap = (sin(2.0 * .pi * 1760.0 * sec) * 0.22 + sin(2.0 * .pi * 2640.0 * sec) * 0.14) * exp(-sec * 16.0)
+            let snap = Double(rng.nextFloat()) * exp(-sec * 75.0) * 0.48
+            out[i] = Float((wood + goldCap + snap) * min(1.0, Double(i) / 16.0))
+        }
+        return clampPeak(out, limit: 0.88)
     }
 
     private static func clampPeak(_ samples: [Float], limit: Float) -> [Float] {
