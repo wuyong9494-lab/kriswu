@@ -13,10 +13,14 @@ final class DuelOriginalSound: NSObject {
         standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
         channels: 1
     )!
+    private let stereoFormat = AVAudioFormat(
+        standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
+        channels: 2
+    )!
     private struct Voice {
         let player: AVAudioPlayerNode
-        let varispeed: AVAudioUnitVarispeed
         let mixer: AVAudioMixerNode
+        let varispeed: AVAudioUnitVarispeed
     }
     private var voices: [Voice] = []
     private var buffers: [DuelOriginalAudioPCM.Cue: AVAudioPCMBuffer] = [:]
@@ -82,16 +86,17 @@ final class DuelOriginalSound: NSObject {
         }
         for _ in 0..<8 {
             let player = AVAudioPlayerNode()
-            let varispeed = AVAudioUnitVarispeed()
             let mixer = AVAudioMixerNode()
+            let varispeed = AVAudioUnitVarispeed()
             engine.attach(player)
-            engine.attach(varispeed)
             engine.attach(mixer)
-            engine.connect(player, to: varispeed, format: format)
-            engine.connect(varispeed, to: mixer, format: format)
-            engine.connect(mixer, to: engine.mainMixerNode, format: format)
-            mixer.outputVolume = 0.72
-            voices.append(Voice(player: player, varispeed: varispeed, mixer: mixer))
+            engine.attach(varispeed)
+            // Mono player -> stereo voice mixer (enables native player.pan) -> stereo varispeed -> mainMixerNode.
+            engine.connect(player, to: mixer, format: format)
+            engine.connect(mixer, to: varispeed, format: stereoFormat)
+            engine.connect(varispeed, to: engine.mainMixerNode, format: stereoFormat)
+            player.volume = 0.72
+            voices.append(Voice(player: player, mixer: mixer, varispeed: varispeed))
         }
         engine.prepare()
     }
@@ -119,9 +124,19 @@ final class DuelOriginalSound: NSObject {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.ambient, mode: .default)
             try session.setActive(true)
+            guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else {
+                running = false
+                return
+            }
             engine.prepare()
             try engine.start()
-            voices.forEach { $0.player.play() }
+            guard engine.isRunning else {
+                running = false
+                return
+            }
+            for voice in voices where !engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty {
+                voice.player.play()
+            }
             running = true
         } catch {
             running = false
@@ -153,9 +168,13 @@ final class DuelOriginalSound: NSObject {
               let buffer = buffers[cue], !voices.isEmpty else { return }
         let voice = voices[nextVoice]
         nextVoice = (nextVoice + 1) % voices.count
-        voice.mixer.outputVolume = min(1.0, max(0.0, volume))
-        voice.mixer.pan = max(-1.0, min(1.0, pan))
+        guard !engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty else { return }
+        voice.player.volume = min(1.0, max(0.0, volume))
+        voice.player.pan = max(-1.0, min(1.0, pan))
         voice.varispeed.rate = nextPitchRate(jitter: pitchJitter)
+        if !voice.player.isPlaying {
+            voice.player.play()
+        }
         voice.player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
     }
 

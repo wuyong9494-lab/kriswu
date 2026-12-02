@@ -18,6 +18,7 @@ final class DuelAdaptiveBGM: NSObject {
     private let engine = AVAudioEngine()
     private let basePlayer = AVAudioPlayerNode()
     private let intensePlayer = AVAudioPlayerNode()
+    private let mixNode = AVAudioMixerNode()
     private let eq = AVAudioUnitEQ(numberOfBands: 1)
     private let sampleRate: Double = 22_050
     private var format: AVAudioFormat {
@@ -106,6 +107,7 @@ final class DuelAdaptiveBGM: NSObject {
 
         engine.attach(basePlayer)
         engine.attach(intensePlayer)
+        engine.attach(mixNode)
         engine.attach(eq)
 
         if let band = eq.bands.first {
@@ -115,8 +117,12 @@ final class DuelAdaptiveBGM: NSObject {
             band.bypass = false
         }
 
-        engine.connect(basePlayer, to: eq, format: fmt)
-        engine.connect(intensePlayer, to: eq, format: fmt)
+        // Route both layers into a dedicated AVAudioMixerNode first because AVAudioUnitEQ
+        // only exposes a single input bus (bus 0); connecting two players directly to `eq`
+        // would disconnect the first player and throw NSInternalInconsistencyException on play().
+        engine.connect(basePlayer, to: mixNode, format: fmt)
+        engine.connect(intensePlayer, to: mixNode, format: fmt)
+        engine.connect(mixNode, to: eq, format: fmt)
         engine.connect(eq, to: engine.mainMixerNode, format: fmt)
         engine.prepare()
         applyMixParameters()
@@ -155,14 +161,24 @@ final class DuelAdaptiveBGM: NSObject {
 
     private func startPlayback() {
         guard mode != .stopped, !isPaused, !interrupted, !running,
-              graphInstalled, let baseBuffer, let intenseBuffer else { return }
+              graphInstalled, let baseBuffer, let intenseBuffer,
+              !engine.outputConnectionPoints(for: basePlayer, outputBus: 0).isEmpty,
+              !engine.outputConnectionPoints(for: intensePlayer, outputBus: 0).isEmpty else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.ambient, mode: .default)
             try session.setActive(true)
+            guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else {
+                running = false
+                return
+            }
             applyMixParameters()
             engine.prepare()
             try engine.start()
+            guard engine.isRunning else {
+                running = false
+                return
+            }
             basePlayer.stop()
             intensePlayer.stop()
             basePlayer.scheduleBuffer(baseBuffer, at: nil, options: .loops, completionHandler: nil)
