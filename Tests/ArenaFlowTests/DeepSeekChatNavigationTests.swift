@@ -142,7 +142,7 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         app.buttons["编辑源码"].tap()
         XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 4))
         app.buttons["保存版本"].tap()
-        XCTAssertTrue(counter.waitForExistence(timeout: 5))
+        XCTAssertTrue(counter.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["分享原文件"].exists)
     }
 

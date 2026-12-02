@@ -430,6 +430,7 @@ struct WuMindWorkspaceView: View {
                                         }
                                     }
                                 )
+                                .id(previewWork.id)
                                 .frame(minWidth: 360, idealWidth: 440, maxWidth: 520)
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                                 .accessibilityIdentifier("wumind.ipad.splitPreview")

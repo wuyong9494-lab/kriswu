@@ -149,6 +149,8 @@ struct WuMindChatArtifactPreview: View {
     @State private var scene: WuMindSpatialSceneDocument?
     @State private var sceneSource: String?
     @State private var plainText: String?
+    @State private var previewHTML: String?
+    @State private var previewReloadToken = 0
     @State private var didLoad = false
     @State private var editingCode = false
     @State private var savedCodeWork: WuMindLocalWork?
@@ -167,12 +169,19 @@ struct WuMindChatArtifactPreview: View {
                             hideRoofs: false, hideExteriorWalls: false, activeCameraPresetID: nil, cameraCommandRevision: 0,
                             walkDeltaCommand: nil, onSelectNode: { _ in }, onPerfUpdate: { _, _, _ in }
                         )
-                    } else if work.workType == .code, let html = plainText {
-                        if editingCode {
-                            TextEditor(text: Binding(get: { plainText ?? "" }, set: { plainText = $0 }))
-                                .font(.system(.footnote, design: .monospaced))
-                        } else {
-                            WuMindOfflineHTMLPreview(html: html)
+                    } else if work.workType == .code, plainText != nil {
+                        ZStack {
+                            if let previewHTML {
+                                WuMindOfflineHTMLPreview(html: previewHTML, reloadToken: previewReloadToken)
+                                    .opacity(editingCode ? 0 : 1)
+                                    .allowsHitTesting(!editingCode)
+                                    .accessibilityHidden(editingCode)
+                            }
+                            if editingCode {
+                                TextEditor(text: Binding(get: { plainText ?? "" }, set: { plainText = $0 }))
+                                    .font(.system(.footnote, design: .monospaced))
+                                    .background(DS.Palette.background)
+                            }
                         }
                     } else if let plainText {
                         ScrollView {
@@ -239,6 +248,8 @@ struct WuMindChatArtifactPreview: View {
         }
         savedCodeWork = next
         plainText = html
+        previewHTML = html
+        previewReloadToken &+= 1
         editingCode = false
     }
 
@@ -253,7 +264,9 @@ struct WuMindChatArtifactPreview: View {
             if work.workType == .code {
                 if let data = try? handle.read(upToCount: 1_000_001), data.count <= 1_000_000,
                    let html = String(data: data, encoding: .utf8) {
-                    plainText = WuMindChatBuild.standaloneHTML(html)
+                    let standalone = WuMindChatBuild.standaloneHTML(html)
+                    plainText = standalone
+                    previewHTML = standalone
                 }
             } else if let prefix = try? handle.read(upToCount: 32_768) {
                 plainText = String(decoding: prefix, as: UTF8.self)
@@ -266,9 +279,11 @@ struct WuMindChatArtifactPreview: View {
 /// The child document has an opaque origin and can run inline scripts only.
 private struct WuMindOfflineHTMLPreview: UIViewRepresentable {
     let html: String
+    let reloadToken: Int
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var loadedHTML: String?
+        var loadedReloadToken = -1
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
@@ -287,8 +302,9 @@ private struct WuMindOfflineHTMLPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.loadedHTML != html else { return }
+        guard context.coordinator.loadedHTML != html || context.coordinator.loadedReloadToken != reloadToken else { return }
         context.coordinator.loadedHTML = html
+        context.coordinator.loadedReloadToken = reloadToken
         view.loadHTMLString(WuMindChatBuild.offlinePreviewDocument(html), baseURL: nil)
     }
 }
