@@ -308,8 +308,9 @@ final class DuelSession: ObservableObject {
             catch { failure = "人物资源无法载入，请返回后重试。" }
         }
         weaponAssets = assets
-        localMatchSeed = 20261107
-        game = Self.localGame(for: setup, assets: assets, seed: localMatchSeed, practiceDummyMode: practiceDummyMode)
+        let initialSeed: UInt64 = 20261107
+        localMatchSeed = initialSeed
+        game = Self.localGame(for: setup, assets: assets, seed: initialSeed, practiceDummyMode: .stand)
         if setup.originalWeapons && game.weaponFight == nil { failure = "人物资源无法载入，请返回后重试。" }
         loadError = failure; paused = failure != nil
         observeInterruptions()
