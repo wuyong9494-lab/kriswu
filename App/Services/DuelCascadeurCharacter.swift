@@ -1626,7 +1626,7 @@ final class DuelCascadeurCharacterInstance {
             case .dashForward: role = .dashForward
             case .dashBack: role = .dashBack
             }
-            let isBigSpecial = attack.move.isShadowSkill || attack.move == .ultimate || attack.move == .emperorTransform || attack.move == .monkeyHeavenlyPillar
+            let isBigSpecial = attack.move.isShadowSkill || attack.move == .ultimate || attack.move.isInquisitorLightMove
             let maxRate: Float = isBigSpecial ? 3.2 : ((attack.move.isRoll || attack.move.isDash) ? 2.4 : 2.8)
             let progress = realTimeProgress(for: role, elapsedTicks: max(0, Float(attack.age) + subframeOffset),
                                             totalTicks: max(1, data.duration),

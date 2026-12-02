@@ -106,6 +106,17 @@ public struct DuelGame: Equatable, Sendable {
             self == .inquisitorLightUp || self == .inquisitorLightForward ||
                 self == .inquisitorLightDown || self == .inquisitorLightSpin
         }
+        public var isShadowSkill: Bool {
+            switch self {
+            case .shogunFierceReprisal, .shogunDespotism,
+                 .emperorTransform, .emperorBeastShadowJump,
+                 .legionShadowChain, .legionShadowForward, .legionShadowDown,
+                 .monkeyHeavenlyPillar, .midnightRemoval:
+                return true
+            default:
+                return false
+            }
+        }
     }
     public struct Attack: Equatable, Sendable {
         public let move: Move
