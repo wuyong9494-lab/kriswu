@@ -163,19 +163,16 @@ struct WuMindGlobalSearchSheet: View {
         UserDefaults.standard.removeObject(forKey: recentDefaultsKey)
     }
 
-    private func highlightedText(_ source: String) -> AttributedString {
+    private func highlightedText(_ source: String) -> Text {
         let spans = WuMindSearchHighlight.spans(in: source, query: trimmedQuery)
-        var result = AttributedString()
-        for span in spans {
-            var part = AttributedString(span.text)
+        guard !spans.isEmpty else { return Text(source) }
+        return spans.reduce(Text("")) { acc, span in
             if span.isMatch {
-                part.backgroundColor = Color.accentColor.opacity(0.22)
-                part.foregroundColor = Color.primary
-                part.inlinePresentationIntent = .stronglyEmphasized
+                return acc + Text(span.text).bold().foregroundColor(.accentColor)
+            } else {
+                return acc + Text(span.text)
             }
-            result.append(part)
         }
-        return result
     }
 
     private var availableScopes: [ScopeFilter] {
@@ -413,7 +410,7 @@ struct WuMindGlobalSearchSheet: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(highlightedText(hit.title))
+                    highlightedText(hit.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -427,7 +424,7 @@ struct WuMindGlobalSearchSheet: View {
                 }
 
                 if !hit.snippet.isEmpty {
-                    Text(highlightedText(hit.snippet))
+                    highlightedText(hit.snippet)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

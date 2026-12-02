@@ -13,6 +13,7 @@ on:
       - 'App/Views/WuMindComposerSubviews.swift'
       - 'App/Views/WuMindInlineBuildCard.swift'
       - 'App/Views/WuMindInChatConnectorsSheet.swift'
+      - 'App/Views/WuMindGlobalSearchSheet.swift'
       - 'App/Services/WuMindChatBuildService.swift'
       - 'Tests/ArenaFlowTests/DeepSeekChatNavigationTests.swift'
       - 'Tests/ArenaFlowTests/WuMindStudioNavigationTests.swift'
