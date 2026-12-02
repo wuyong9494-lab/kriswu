@@ -214,10 +214,28 @@ def cmd_preflight(manifest_path: Path, state_path: Path) -> None:
             f"CI run {run_id} did not pass (status={run.get('status')}, conclusion={run.get('conclusion')})"
         )
     jobs = gh_get(f"/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
-    passed_jobs = [j["name"] for j in jobs if j.get("conclusion") == "success"]
-    for required in ("iPhone Duel Minimal Regression", "iPad Duel Minimal Regression"):
-        if required not in passed_jobs:
-            raise DeliveryError(f"Required dual-platform CI job missing/unsuccessful: {required}")
+    passed_jobs = {j["name"] for j in jobs if j.get("conclusion") == "success"}
+    legacy_required = (
+        "iPhone Duel Minimal Regression",
+        "iPad Duel Minimal Regression",
+    )
+    sharded_required = (
+        "Build ArenaFlow Test Bundle (Once)",
+        "iPhone · duel-3d",
+        "iPad · duel-3d",
+        "iPhone · wumind-a",
+        "iPad · wumind-a",
+        "iPhone · wumind-b",
+        "iPad · wumind-b",
+    )
+    if not (
+        all(required in passed_jobs for required in legacy_required)
+        or all(required in passed_jobs for required in sharded_required)
+    ):
+        missing_sharded = [required for required in sharded_required if required not in passed_jobs]
+        raise DeliveryError(
+            f"Required dual-platform CI job missing/unsuccessful: {missing_sharded} (passed={sorted(passed_jobs)})"
+        )
 
     app_id = lookup_app(manifest["bundle_id"])
     min_floor = int(manifest.get("min_build_floor", 707))
