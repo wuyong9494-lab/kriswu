@@ -1786,20 +1786,7 @@ private struct DuelMatchContent: View {
                         Text("累计命中 \(session.localLandedHits) 次 · 伤害 \(session.localDamageDealt)")
                             .font(.caption.monospacedDigit()).accessibilityIdentifier("duel.hits")
                         if !session.setup.originalWeapons && session.setup.mode == .practice {
-                            let advText: String = {
-                                guard let adv = session.lastFrameAdvantage else { return "帧差 --" }
-                                return adv > 0 ? "+\(adv)f 有利" : adv < 0 ? "\(adv)f 不利" : "0f 均势"
-                            }()
-                            let advColor: Color = {
-                                guard let adv = session.lastFrameAdvantage else { return .white.opacity(0.75) }
-                                return adv > 0 ? Color(red: 0.34, green: 0.94, blue: 0.56) : adv < 0 ? Color(red: 1.0, green: 0.44, blue: 0.36) : Color(red: 0.96, green: 0.86, blue: 0.52)
-                            }()
-                            Text("连段 \(session.matchStats.lastComboDamage) · \(advText)")
-                                .font(.system(size: 11, weight: .heavy, design: .rounded).monospacedDigit())
-                                .foregroundStyle(advColor)
-                                .padding(.horizontal, 8).padding(.vertical, 2)
-                                .background(Capsule().fill(Color.black.opacity(0.55)))
-                                .accessibilityIdentifier("duel.practice.frameData")
+                            practiceFrameDataBadge
                         }
                     }
                 }
@@ -2166,31 +2153,29 @@ private struct DuelMatchContent: View {
             HStack(spacing: 4) {
                 if i == 1 { Spacer(minLength: 0) }
                 ForEach(Array(roster.enumerated()), id: \.offset) { idx, member in
-                    let defeated = idx < activeIdx
-                    let current = idx == activeIdx
-                    let badge = String(member.name.prefix(1))
-                    Text(badge)
-                        .font(.system(size: 8.5, weight: .heavy, design: .rounded))
-                        .foregroundStyle(defeated ? Color.white.opacity(0.32) : current ? Color.black : Color.white.opacity(0.86))
-                        .padding(.horizontal, 4.5).padding(.vertical, 1)
-                        .background(
-                            Capsule().fill(
-                                current ? Color(red: 0.96, green: 0.82, blue: 0.38)
-                                : defeated ? Color.black.opacity(0.28)
-                                : Color.white.opacity(0.16)
-                            )
-                        )
-                        .overlay(
-                            Capsule().stroke(
-                                current ? Color.white.opacity(0.85) : Color.white.opacity(defeated ? 0.14 : 0.35),
-                                lineWidth: 0.7
-                            )
-                        )
+                    squadPipBadge(member: member, defeated: idx < activeIdx, current: idx == activeIdx)
                 }
                 if i == 0 { Spacer(minLength: 0) }
             }
             .accessibilityIdentifier("duel.squad.\(i)")
         }
+    }
+    private func squadPipBadge(member: DuelGame.Hero, defeated: Bool, current: Bool) -> some View {
+        let badge = String(member.name.prefix(1))
+        let textColor: Color = defeated ? Color.white.opacity(0.32) : (current ? Color.black : Color.white.opacity(0.86))
+        let fillColor: Color = current
+            ? Color(red: 0.96, green: 0.82, blue: 0.38)
+            : (defeated ? Color.black.opacity(0.28) : Color.white.opacity(0.16))
+        let strokeColor: Color = current
+            ? Color.white.opacity(0.85)
+            : Color.white.opacity(defeated ? 0.14 : 0.35)
+        return Text(badge)
+            .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+            .foregroundStyle(textColor)
+            .padding(.horizontal, 4.5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(fillColor))
+            .overlay(Capsule().stroke(strokeColor, lineWidth: 0.7))
     }
     private func statsSummaryString(for i: Int) -> String {
         let f = session.game.fighters[i]
@@ -2894,11 +2879,7 @@ private struct DuelMatchContent: View {
                                     HStack(spacing: 6) {
                                         Text(entry.name).font(.subheadline.bold()).foregroundStyle(.white)
                                         ForEach(entry.tags, id: \.self) { tag in
-                                            Text(tag)
-                                                .font(.system(size: 9.5, weight: .heavy))
-                                                .foregroundStyle(tag == "破防" ? Color(red: 1.0, green: 0.44, blue: 0.36) : tag == "暗影" ? Color(red: 0.50, green: 0.92, blue: 1.0) : Color(red: 0.98, green: 0.84, blue: 0.42))
-                                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                                .background(Capsule().fill(Color.white.opacity(0.10)))
+                                            moveListTagBadge(tag)
                                         }
                                     }
                                     Text(entry.detail)
@@ -2920,6 +2901,49 @@ private struct DuelMatchContent: View {
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color(red: 0.88, green: 0.72, blue: 0.40).opacity(0.45), lineWidth: 1))
             .accessibilityIdentifier("duel.moveList.panel")
         }
+    }
+    private var practiceFrameDataBadge: some View {
+        let adv = session.lastFrameAdvantage
+        let advText: String
+        let advColor: Color
+        if let adv {
+            if adv > 0 {
+                advText = "+\(adv)f 有利"
+                advColor = Color(red: 0.34, green: 0.94, blue: 0.56)
+            } else if adv < 0 {
+                advText = "\(adv)f 不利"
+                advColor = Color(red: 1.0, green: 0.44, blue: 0.36)
+            } else {
+                advText = "0f 均势"
+                advColor = Color(red: 0.96, green: 0.86, blue: 0.52)
+            }
+        } else {
+            advText = "帧差 --"
+            advColor = .white.opacity(0.75)
+        }
+        return Text("连段 \(session.matchStats.lastComboDamage) · \(advText)")
+            .font(.system(size: 11, weight: .heavy, design: .rounded).monospacedDigit())
+            .foregroundStyle(advColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color.black.opacity(0.55)))
+            .accessibilityIdentifier("duel.practice.frameData")
+    }
+    private func moveListTagBadge(_ tag: String) -> some View {
+        let color: Color
+        if tag == "破防" {
+            color = Color(red: 1.0, green: 0.44, blue: 0.36)
+        } else if tag == "暗影" {
+            color = Color(red: 0.50, green: 0.92, blue: 1.0)
+        } else {
+            color = Color(red: 0.98, green: 0.84, blue: 0.42)
+        }
+        return Text(tag)
+            .font(.system(size: 9.5, weight: .heavy))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Color.white.opacity(0.10)))
     }
     private func panel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         ZStack {
