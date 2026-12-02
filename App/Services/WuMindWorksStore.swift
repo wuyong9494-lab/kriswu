@@ -131,6 +131,28 @@ final class WuMindWorksStore: ObservableObject {
             migratedOwners.insert(owner)
             migrateLegacyLocalWorksIfNeeded(owner: owner)
         }
+        applyBackupPolicy(to: works)
+        WuMindJobLiveActivityManager.endActivitiesNotOwned(by: owner)
+        WuMindSpotlightIndexer.shared.reindexWorks(works, ownerID: owner) { [weak self] work in
+            self?.localThumbnailURL(for: work)
+        }
+    }
+
+    /// iOS Data Storage Guidelines (2.23): thumbnails are re-generable and cloud-synced assets are
+    /// re-downloadable, so both are excluded from iCloud backup. Local-only creations stay backed up.
+    private func applyBackupPolicy(to items: [WuMindLocalWork]) {
+        for item in items {
+            let dir = ownerDirectory(item.ownerID)
+            if let thumb = item.thumbnailFileName {
+                WuMindStorageGovernance.setExcludedFromBackup(true, at: dir.appendingPathComponent(thumb))
+            }
+            if let asset = item.assetFileName {
+                let exclude = WuMindStorageGovernance.shouldExcludeWorkAssetFromBackup(
+                    syncStateRawValue: item.resolvedAssetSyncState.rawValue
+                )
+                WuMindStorageGovernance.setExcludedFromBackup(exclude, at: dir.appendingPathComponent(asset))
+            }
+        }
     }
 
     // MARK: - Immediate Persistence on Task Submit / Completion / Failure
@@ -188,6 +210,7 @@ final class WuMindWorksStore: ObservableObject {
             syncedToCloud: false
         )
         upsertLocal(work)
+        WuMindJobLiveActivityManager.sync(work: work)
         if syncToCloud {
             Task { await pushCreateOrUpdateToCloud(work, assetData: nil, previewBase64: nil, projectJSON: nil, createNewVersion: false) }
         }
@@ -267,6 +290,8 @@ final class WuMindWorksStore: ObservableObject {
         works[idx] = item
         works.sort { $0.updatedAt > $1.updatedAt }
         saveIndex(for: owner)
+        WuMindJobLiveActivityManager.sync(work: item)
+        WuMindSpotlightIndexer.shared.indexWork(item, thumbnailURL: localThumbnailURL(for: item))
 
         if syncToCloud {
             Task {
@@ -294,7 +319,9 @@ final class WuMindWorksStore: ObservableObject {
             if let videoJobOrigin, videoJobOrigin.jobID == upstreamJobID { works[idx].videoJobOrigin = videoJobOrigin }
         }
         works[idx].updatedAt = Date()
+        let updated = works[idx]
         saveIndex(for: owner)
+        WuMindJobLiveActivityManager.sync(work: updated)
     }
 
     func failWork(id: String, errorMessage: String, syncToCloud: Bool = true) {
@@ -307,6 +334,7 @@ final class WuMindWorksStore: ObservableObject {
         works[idx].updatedAt = Date()
         let snapshot = works[idx]
         saveIndex(for: owner)
+        WuMindJobLiveActivityManager.sync(work: snapshot)
         if syncToCloud {
             Task { await pushCreateOrUpdateToCloud(snapshot, assetData: nil, previewBase64: nil, projectJSON: nil, createNewVersion: false) }
         }
@@ -325,7 +353,9 @@ final class WuMindWorksStore: ObservableObject {
         }
         works[idx].errorMessage = String(message.prefix(400))
         works[idx].updatedAt = Date()
+        let updated = works[idx]
         saveIndex(for: owner)
+        WuMindJobLiveActivityManager.sync(work: updated)
     }
 
     /// Saves an edited revision as a NEW version (v2, v3, ...) while keeping the original version completely intact!
@@ -409,6 +439,7 @@ final class WuMindWorksStore: ObservableObject {
         }
 
         upsertLocal(child)
+        WuMindSpotlightIndexer.shared.indexWork(child, thumbnailURL: localThumbnailURL(for: child))
         Task {
             await pushVersionToCloud(
                 parentID: parent.id,
@@ -431,6 +462,8 @@ final class WuMindWorksStore: ObservableObject {
         }
         works.removeAll { $0.id == id }
         saveIndex(for: owner)
+        WuMindJobLiveActivityManager.end(workID: id)
+        WuMindSpotlightIndexer.shared.removeWork(id: id, ownerID: owner)
 
         let gw = WuMindStore.shared.gatewayBaseURL
         let hasCloudAuth = WuMindStore.shared.hasGatewayURL && (WuMindStore.shared.managedSessionToken?.isEmpty == false)
@@ -652,6 +685,12 @@ final class WuMindWorksStore: ObservableObject {
         return fm.fileExists(atPath: url.path) ? url : nil
     }
 
+    func localThumbnailURL(for work: WuMindLocalWork) -> URL? {
+        guard let name = work.thumbnailFileName else { return nil }
+        let url = ownerDirectory(work.ownerID).appendingPathComponent(name)
+        return fm.fileExists(atPath: url.path) ? url : nil
+    }
+
     func loadLocalAssetData(for work: WuMindLocalWork) -> Data? {
         guard let name = work.assetFileName else { return nil }
         return readFile(name: name, owner: work.ownerID)
@@ -809,14 +848,33 @@ final class WuMindWorksStore: ObservableObject {
                 saveIndex(for: ownerID)
             }
             do {
-                let uploaded = try await client.uploadWorkAssetBinary(
-                    gatewayURL: gateway,
-                    userToken: token,
-                    workID: remoteWorkID,
-                    data: rawAsset,
-                    mimeType: defaultMime(for: workType, explicit: assetMime),
-                    kind: "asset"
-                )
+                let mime = defaultMime(for: workType, explicit: assetMime)
+                let localFile = works.first(where: { $0.id == localID }).flatMap { localAssetURL(for: $0) }
+                let fileMatches = localFile.flatMap { url -> Bool? in
+                    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
+                    return size == rawAsset.count
+                } ?? false
+                let uploaded: WuMindWorkAssetUploadResult
+                if let localFile, fileMatches {
+                    // Stream from disk: no second in-memory copy and no 45 s whole-request cap for large assets.
+                    uploaded = try await client.uploadWorkAssetFile(
+                        gatewayURL: gateway,
+                        userToken: token,
+                        workID: remoteWorkID,
+                        fileURL: localFile,
+                        mimeType: mime,
+                        kind: "asset"
+                    )
+                } else {
+                    uploaded = try await client.uploadWorkAssetBinary(
+                        gatewayURL: gateway,
+                        userToken: token,
+                        workID: remoteWorkID,
+                        data: rawAsset,
+                        mimeType: mime,
+                        kind: "asset"
+                    )
+                }
                 if let idx = works.firstIndex(where: { $0.id == localID }) {
                     works[idx].hasRemoteAsset = true
                     works[idx].assetSyncState = .synced
@@ -825,6 +883,7 @@ final class WuMindWorksStore: ObservableObject {
                     works[idx].lastAssetUploadError = nil
                     works[idx].syncedToCloud = true
                     saveIndex(for: ownerID)
+                    applyBackupPolicy(to: [works[idx]])
                 }
             } catch let gwErr as WuMindGatewayClient.GatewayError {
                 if let idx = works.firstIndex(where: { $0.id == localID }) {

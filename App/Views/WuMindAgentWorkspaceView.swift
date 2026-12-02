@@ -725,12 +725,27 @@ private struct SystemBroadcastButton: UIViewRepresentable {
 }
 
 /// Sandboxed interactive WKWebView rendering user-generated single-file HTML mini-apps live on device.
+///
+/// Generated HTML is untrusted: it is wrapped by `WuMindChatBuild.offlinePreviewDocument`
+/// (strict CSP, `sandbox="allow-scripts"` opaque-origin iframe, no network, no forms),
+/// loaded with a `nil` base URL so it never inherits the production `app.wumind.ai` origin,
+/// and every navigation other than `about:` is cancelled.
 private struct InteractiveMiniAppWebView: UIViewRepresentable {
     let html: String
-    var baseURL: URL? = URL(string: "https://app.wumind.ai")
 
-    final class Coordinator {
-        var lastLoadedHTML: String = ""
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        var lastLoadedHTML: String?
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(action.request.url?.scheme == "about" ? .allow : .cancel)
+        }
+
+        /// Block `window.open` / `target=_blank` popups entirely.
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            nil
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -738,18 +753,25 @@ private struct InteractiveMiniAppWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.allowsInlineMediaPlayback = true
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
-        context.coordinator.lastLoadedHTML = html
-        webView.loadHTMLString(html, baseURL: baseURL)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.allowsLinkPreview = false
+        load(html, into: webView, coordinator: context.coordinator)
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        if context.coordinator.lastLoadedHTML != html {
-            context.coordinator.lastLoadedHTML = html
-            uiView.loadHTMLString(html, baseURL: baseURL)
-        }
+        load(html, into: uiView, coordinator: context.coordinator)
+    }
+
+    private func load(_ html: String, into webView: WKWebView, coordinator: Coordinator) {
+        guard coordinator.lastLoadedHTML != html else { return }
+        coordinator.lastLoadedHTML = html
+        webView.loadHTMLString(WuMindChatBuild.offlinePreviewDocument(html), baseURL: nil)
     }
 }

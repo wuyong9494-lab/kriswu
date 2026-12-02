@@ -719,6 +719,7 @@ final class WuMindSpatial3DStore: ObservableObject {
     }
 
     func openSavedProject(id: UUID) {
+        Self.diskWriter.flush()
         let url = Self.projectsDir(create: false).appendingPathComponent("\(id.uuidString).wumind3d.json")
         guard let data = try? Data(contentsOf: url),
               let loaded = try? WuMindSpatial3DEngine.decodeProjectJSON(data) else {
@@ -730,7 +731,8 @@ final class WuMindSpatial3DStore: ObservableObject {
 
     func deleteSavedProject(id: UUID) {
         let url = Self.projectsDir(create: false).appendingPathComponent("\(id.uuidString).wumind3d.json")
-        try? FileManager.default.removeItem(at: url)
+        // Ordered with queued saves so a pending autosave can't resurrect the deleted project.
+        Self.diskWriter.remove(at: url)
         refreshProjectIndex()
     }
 
@@ -751,25 +753,49 @@ final class WuMindSpatial3DStore: ObservableObject {
             .appendingPathComponent("WuMindSpatial3D", isDirectory: true)
             .appendingPathComponent(owner, isDirectory: true)
             .appendingPathComponent("Exports", isDirectory: true)
-        if create { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        if create {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // Exports are re-generated from the backed-up project JSON: exclude from iCloud backup.
+            WuMindStorageGovernance.setExcludedFromBackup(true, at: dir)
+        }
         return dir
     }
 
     // MARK: - Persistence Helpers
 
+    /// Off-main, latest-wins writer: rapid gizmo drags no longer encode + fsync the scene on the MainActor.
+    private static let diskWriter = WuMindCoalescingFileWriter(label: "com.kriswu.wumind.spatial3d.io")
+    private var projectIndexGeneration = 0
+
     private func persistCurrentScene() {
-        guard let data = try? WuMindSpatial3DEngine.encodeProjectJSON(scene) else { return }
-        let projURL = Self.projectsDir(create: true).appendingPathComponent("\(scene.id.uuidString).wumind3d.json")
-        try? data.write(to: projURL, options: [.atomic, .completeFileProtection])
+        let snapshot = scene
+        let projURL = Self.projectsDir(create: true).appendingPathComponent("\(snapshot.id.uuidString).wumind3d.json")
+        Self.diskWriter.write(to: projURL, options: [.atomic, .completeFileProtection]) {
+            try WuMindSpatial3DEngine.encodeProjectJSON(snapshot)
+        }
         let lastURL = Self.rootDir(create: true).appendingPathComponent("last_active_id.txt")
-        try? Data(scene.id.uuidString.utf8).write(to: lastURL, options: [.atomic])
+        Self.diskWriter.write(Data(snapshot.id.uuidString.utf8), to: lastURL)
     }
 
     private func refreshProjectIndex() {
         let dir = Self.projectsDir(create: true)
+        projectIndexGeneration += 1
+        let generation = projectIndexGeneration
+        // Scans + decodes every saved project: run after pending writes on the writer queue, not on MainActor.
+        Self.diskWriter.perform {
+            let items = Self.scanProjectSummaries(in: dir)
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.projectIndexGeneration else { return }
+                self.savedProjectSummaries = items
+            }
+        }
+    }
+
+    private nonisolated static func scanProjectSummaries(
+        in dir: URL
+    ) -> [(id: UUID, title: String, sceneType: WuMindSpatialSceneType, updatedAt: Date)] {
         guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
-            savedProjectSummaries = []
-            return
+            return []
         }
         var items: [(id: UUID, title: String, sceneType: WuMindSpatialSceneType, updatedAt: Date)] = []
         for file in files where file.pathExtension == "json" {
@@ -778,10 +804,12 @@ final class WuMindSpatial3DStore: ObservableObject {
                 items.append((doc.id, doc.title, doc.sceneType, doc.updatedAt))
             }
         }
-        savedProjectSummaries = items.sorted { $0.updatedAt > $1.updatedAt }
+        return items.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     private static func loadLastActiveProject() -> WuMindSpatialSceneDocument? {
+        // Read-after-write: make sure queued saves (possibly of the previous account) are on disk first.
+        diskWriter.flush()
         let lastURL = rootDir(create: false).appendingPathComponent("last_active_id.txt")
         if let rawID = try? String(contentsOf: lastURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            let uuid = UUID(uuidString: rawID),

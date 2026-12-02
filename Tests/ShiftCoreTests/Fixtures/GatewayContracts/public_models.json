@@ -1,0 +1,75 @@
+{
+  "capability": "all",
+  "capabilitySource": "gateway_verified",
+  "count": 1,
+  "models": [
+    {
+      "cachePricePerMillion": 0,
+      "capabilities": [
+        "chat"
+      ],
+      "capabilityProbes": null,
+      "declaredCapabilities": [
+        "chat"
+      ],
+      "deprecated": false,
+      "discoveredFrom": "",
+      "displayName": "DeepSeek Chat",
+      "enabled": true,
+      "fxUsdToCny": 7.25,
+      "id": "deepseek-chat",
+      "inputPricePerMillion": 2,
+      "lastProbedAt": null,
+      "lastSyncedAt": null,
+      "markupMultiplier": 1.5,
+      "officialCacheUSDPerMillion": null,
+      "officialInputUSDPerMillion": null,
+      "officialOutputUSDPerMillion": null,
+      "officialReferenceNote": "",
+      "officialUnitUSD": null,
+      "outputPricePerMillion": 8,
+      "priceVersion": 1,
+      "pricingMode": "token",
+      "pricingStatus": "priced",
+      "probeEndpoint": "",
+      "probeLatencyMs": 0,
+      "probeMessage": "",
+      "probeStatus": "verified",
+      "provider": "deepSeek",
+      "supportedParams": {},
+      "supportsReferenceImage": false,
+      "supportsThinking": false,
+      "unitPriceYuan": 0,
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "upstreamProvider": "deepSeek",
+      "vendor": "deepSeek",
+      "verifiedCapabilities": null
+    }
+  ],
+  "ok": true,
+  "tierSummary": {
+    "capabilitySource": "gateway_verified",
+    "counts": {
+      "fast": 1,
+      "image": 0,
+      "reasoning": 0,
+      "video": 0,
+      "vision": 0
+    },
+    "coveredTiers": [
+      "fast"
+    ],
+    "missingTiers": [
+      "reasoning",
+      "vision",
+      "image"
+    ],
+    "recommendedByTier": {
+      "fast": "deepseek-chat",
+      "image": null,
+      "reasoning": null,
+      "video": null,
+      "vision": null
+    }
+  }
+}

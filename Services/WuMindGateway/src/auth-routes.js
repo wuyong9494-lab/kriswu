@@ -4,6 +4,7 @@
  */
 
 import { consumeRateLimit } from "./observability.js";
+import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
 
 function normalizeMainlandPhone(raw) {
   let digits = String(raw || "").replace(/\D+/g, "");
@@ -108,11 +109,11 @@ export async function handleAuthSMSSend(request, env, { json, isEnvTrue, sha256H
     if ((env.SMS_WEBHOOK_SECRET || "").trim()) {
       headers.Authorization = `Bearer ${(env.SMS_WEBHOOK_SECRET || "").trim()}`;
     }
-    const smsRes = await fetch(webhookURL, {
+    const smsRes = await upstreamFetch(webhookURL, {
       method: "POST",
       headers,
       body: JSON.stringify({ phone, code, ttlSeconds: 300, scene: "wumind_external_login" }),
-    });
+    }, { timeoutMs: UPSTREAM_TIMEOUTS.webhook, circuitKey: "sms-webhook" });
     if (!smsRes.ok) {
       return json({ error: `短信网关发送失败（HTTP ${smsRes.status}），请稍后重试。`, code: "sms_delivery_failed" }, 502);
     }
@@ -246,7 +247,7 @@ export async function handleAuthWeChatLogin(request, env, { json, isEnvTrue, ran
   let wxNickname = nicknameInput || "微信用户";
   if (appID && appSecret) {
     const tokenURL = `https://api.weixin.qq.com/sns/oauth2/access_token?appid=${encodeURIComponent(appID)}&secret=${encodeURIComponent(appSecret)}&code=${encodeURIComponent(code)}&grant_type=authorization_code`;
-    const wxRes = await fetch(tokenURL, { method: "GET" });
+    const wxRes = await upstreamFetch(tokenURL, { method: "GET" }, { timeoutMs: UPSTREAM_TIMEOUTS.auth, circuitKey: "wechat-oauth" });
     if (!wxRes.ok) {
       return json({ error: `微信授权校验失败（HTTP ${wxRes.status}）。`, code: "wechat_exchange_failed" }, 502);
     }
@@ -257,7 +258,7 @@ export async function handleAuthWeChatLogin(request, env, { json, isEnvTrue, ran
     openid = String(wxJson.openid);
     if (wxJson.access_token) {
       try {
-        const infoRes = await fetch(`https://api.weixin.qq.com/sns/userinfo?access_token=${encodeURIComponent(wxJson.access_token)}&openid=${encodeURIComponent(openid)}&lang=zh_CN`);
+        const infoRes = await upstreamFetch(`https://api.weixin.qq.com/sns/userinfo?access_token=${encodeURIComponent(wxJson.access_token)}&openid=${encodeURIComponent(openid)}&lang=zh_CN`, {}, { timeoutMs: UPSTREAM_TIMEOUTS.auth, circuitKey: "wechat-oauth" });
         if (infoRes.ok) {
           const info = await infoRes.json();
           if (info?.nickname) wxNickname = String(info.nickname).slice(0, 32);

@@ -191,4 +191,28 @@ final class WuMindShareableWebAppEngineTests: XCTestCase {
             XCTAssertFalse(icons.isEmpty)
         }
     }
+
+    // MARK: - In-app mini-app preview sandbox (Batch E1)
+
+    func testMiniAppPreviewIsWrappedInStrictOpaqueOriginSandbox() {
+        let apps = [
+            WuMindShareableWebAppEngine.createRenovationQuoteCalculator(stableSlug: "calc-sandbox"),
+            WuMindShareableWebAppEngine.createTwoLevelPortraitGame(stableSlug: "game-sandbox"),
+        ]
+        for app in apps {
+            let pub = WuMindShareableWebAppEngine.publishSanitizedSharePackage(app: app)
+            let doc = WuMindChatBuild.offlinePreviewDocument(pub.shareableHTML + "<script src=\"https://evil.example/x.js\"></script><form action=\"https://evil.example\"></form>")
+            XCTAssertTrue(doc.contains("default-src 'none'"))
+            XCTAssertTrue(doc.contains("form-action 'none'"))
+            XCTAssertTrue(doc.contains("base-uri 'none'"))
+            XCTAssertTrue(doc.contains("sandbox=\"allow-scripts\""))
+            XCTAssertFalse(doc.contains("allow-same-origin"))
+            XCTAssertFalse(doc.contains("allow-top-navigation"))
+            XCTAssertFalse(doc.contains("allow-popups"))
+            // Untrusted markup only lives inside the escaped srcdoc attribute, never as live tags.
+            XCTAssertFalse(doc.contains("<script src=\"https://evil.example"))
+            XCTAssertFalse(doc.contains("<form action="))
+            XCTAssertTrue(doc.contains("&lt;script src=&quot;https://evil.example/x.js&quot;&gt;"))
+        }
+    }
 }

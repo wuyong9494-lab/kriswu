@@ -4,6 +4,7 @@
  */
 
 import { redactUpstreamDiagnostic } from "./upstream-diagnostics.js";
+import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
 
 const MICROS_PER_YUAN = 1_000_000;
 const AIHUBMIX_QUOTA_PER_USD = 500_000;
@@ -541,23 +542,23 @@ async function fetchAIHubMixSelfBalance(env) {
 
   // Official AIHubMix CLI uses raw Authorization: <token>; get-self doc also shows Bearer <token>.
   // Try raw first per CLI spec, fall back once to Bearer on HTTP 401.
-  let res = await fetch(url, {
+  let res = await upstreamFetch(url, {
     method: "GET",
     headers: {
       Authorization: manageKey,
       Accept: "application/json",
       "Content-Type": "application/json",
     },
-  });
+  }, { timeoutMs: UPSTREAM_TIMEOUTS.auth, circuitKey: "aihubmix-manage" });
   if (res.status === 401 && !manageKey.toLowerCase().startsWith("bearer ")) {
-    res = await fetch(url, {
+    res = await upstreamFetch(url, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${manageKey}`,
         Accept: "application/json",
         "Content-Type": "application/json",
       },
-    });
+    }, { timeoutMs: UPSTREAM_TIMEOUTS.auth, circuitKey: "aihubmix-manage" });
   }
 
   const rawText = await res.text();
@@ -1775,12 +1776,12 @@ export async function handleRealtimeWebSocketProxy(request, env, { json, authent
   const upstreamURL = `${upstreamOrigin}/v1/realtime?model=${encodeURIComponent(model)}`;
 
   // Server-side WebSocket handshake: NEVER forward browser Origin header (AIHubMix rejects Origin!)
-  const upstreamResp = await fetch(upstreamURL, {
+  const upstreamResp = await upstreamFetch(upstreamURL, {
     headers: {
       Upgrade: "websocket",
       Authorization: `Bearer ${upstreamKey}`,
     },
-  });
+  }, UPSTREAM_TIMEOUTS.auth);
 
   if (upstreamResp.status !== 101 || !upstreamResp.webSocket) {
     const rawErr = await upstreamResp.text().catch(() => "");

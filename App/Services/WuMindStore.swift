@@ -761,6 +761,7 @@ private struct WuMindDiskSnapshot: Codable, Sendable {
 }
 
 private struct WuMindAccountPrivateSnapshot: Codable, Sendable {
+    /// Legacy inline history. Empty once the account has migrated to per-thread files.
     var conversations: [WuMindConversation]
     var projects: [WuMindProject]
     var activeProjectID: UUID?
@@ -768,6 +769,8 @@ private struct WuMindAccountPrivateSnapshot: Codable, Sendable {
     var scheduledTasks: [WuMindScheduledTask]
     var customSkills: [WuMindSkill]
     var activeSkillID: String?
+    /// Present when conversations live in `threads/<id>.json` (see `WuMindThreadPartitionStore`).
+    var threadIndex: WuMindThreadIndex? = nil
 }
 
 /// Persistent local conversation history, Projects, Customizations, Scheduled Tasks,
@@ -845,6 +848,8 @@ final class WuMindStore: ObservableObject {
 
     private let maxStoredConversations = 120
     private let saveIOQueue = DispatchQueue(label: "com.kriswu.wumind.diskio", qos: .utility)
+    /// Per-conversation file persistence. Confined to `saveIOQueue` (never touch from MainActor directly).
+    private let threadPartition = WuMindThreadPartitionStore<WuMindConversation>()
     private var saveTask: Task<Void, Never>?
     private var activeGenerationTask: Task<Void, Never>?
     private var flushTimerTask: Task<Void, Never>?
@@ -2208,6 +2213,8 @@ final class WuMindStore: ObservableObject {
             activeConversationID = nil
         }
         let snapshot = conversations[idx]
+        let owner = activeStorageOwnerID.isEmpty ? currentStorageOwnerID : activeStorageOwnerID
+        WuMindSpotlightIndexer.shared.removeConversation(id: id, ownerID: owner)
         scheduleSave()
         return snapshot
     }
@@ -2234,13 +2241,20 @@ final class WuMindStore: ObservableObject {
         if activeConversationID == id {
             activeConversationID = nil
         }
+        let owner = activeStorageOwnerID.isEmpty ? currentStorageOwnerID : activeStorageOwnerID
+        WuMindSpotlightIndexer.shared.removeConversation(id: id, ownerID: owner)
         scheduleSave()
     }
 
     func deleteAllConversations() {
         stopGeneration()
+        let owner = activeStorageOwnerID.isEmpty ? currentStorageOwnerID : activeStorageOwnerID
+        let removedIDs = conversations.map(\.id)
         conversations.removeAll()
         activeConversationID = nil
+        for id in removedIDs {
+            WuMindSpotlightIndexer.shared.removeConversation(id: id, ownerID: owner)
+        }
         saveNow()
     }
 
@@ -5001,6 +5015,8 @@ final class WuMindStore: ObservableObject {
         cloudSyncVersion = 0
         lastCloudSyncDevice = nil
         WuMindSearchIndexCoordinator.shared.resetConversationIndex()
+        WuMindSpotlightIndexer.shared.clearAllForAccountSwitch()
+        WuMindJobLiveActivityManager.endAll()
     }
 
     private func applySettings(from snapshot: WuMindDiskSnapshot) {
@@ -5067,9 +5083,23 @@ final class WuMindStore: ObservableObject {
         guard let url = try? Self.accountStorageURL(ownerID: ownerID, create: false),
               let data = try? Data(contentsOf: url),
               let priv = try? JSONDecoder().decode(WuMindAccountPrivateSnapshot.self, from: data) else {
+            let partition = threadPartition
+            saveIOQueue.sync { partition.reset() }
             return
         }
-        conversations = priv.conversations
+        let partition = threadPartition
+        let threadsDir = WuMindThreadPartitionStore<WuMindConversation>.threadsDirectory(forSnapshotFile: url)
+        let index = priv.threadIndex
+        let partitioned: [WuMindConversation] = saveIOQueue.sync {
+            partition.load(index: index, directory: threadsDir)
+        }
+        if index != nil {
+            conversations = partitioned
+        } else {
+            // Legacy inline snapshot; also recover thread files left by a newer build (downgrade round-trip).
+            let inlineIDs = Set(priv.conversations.map(\.id))
+            conversations = priv.conversations + partitioned.filter { !inlineIDs.contains($0.id) }
+        }
         projects = priv.projects
         activeProjectID = priv.activeProjectID
         memories = priv.memories
@@ -5077,6 +5107,7 @@ final class WuMindStore: ObservableObject {
         customSkills = priv.customSkills
         activeSkillID = priv.activeSkillID
         syncPerAccountSearchIndex(ownerID: ownerID, conversations: conversations)
+        WuMindSpotlightIndexer.shared.reindexConversations(conversations, ownerID: ownerID)
     }
 
     private func load() {
@@ -5239,10 +5270,31 @@ final class WuMindStore: ObservableObject {
             return
         }
         // Encode and write off MainActor on a dedicated serial queue so long chat histories NEVER hitch UI/scrolling.
+        // Per-thread partitioning: only conversations that changed since the last write are re-encoded,
+        // so streaming into one chat no longer rewrites the account's entire history every 350 ms.
         syncPerAccountSearchIndex(ownerID: owner, conversations: conversationsToSave)
+        if activeGenerationTask == nil {
+            WuMindSpotlightIndexer.shared.scheduleConversationSync(conversationsToSave, ownerID: owner)
+        }
+        let partition = threadPartition
+        let threadsDir = WuMindThreadPartitionStore<WuMindConversation>.threadsDirectory(forSnapshotFile: url)
+        let threadPairs = conversationsToSave.map { (id: $0.id.uuidString, thread: $0) }
         saveIOQueue.async {
-            if let data = try? JSONEncoder().encode(privSnap) {
-                try? data.write(to: url, options: [.atomic, .completeFileProtection])
+            let protection: Data.WritingOptions = [.atomic, .completeFileProtection]
+            do {
+                let report = try partition.save(threadPairs, directory: threadsDir, writeOptions: protection)
+                var indexed = privSnap
+                indexed.conversations = []
+                indexed.threadIndex = report.index
+                try JSONEncoder().encode(indexed).write(to: url, options: protection)
+                partition.commitDeletions()
+            } catch {
+                // Never lose history: fall back to the legacy inline snapshot and force a full rewrite next time.
+                partition.reset()
+                if let data = try? JSONEncoder().encode(privSnap),
+                   (try? data.write(to: url, options: protection)) != nil {
+                    partition.pruneFiles(keeping: threadPairs.map(\.id), directory: threadsDir)
+                }
             }
         }
     }

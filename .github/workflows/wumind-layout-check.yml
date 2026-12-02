@@ -7,6 +7,8 @@ on:
       - 'App/Views/SettingsView.swift'
       - 'Tests/ArenaFlowTests/DutyDetailReviewTests.swift'
       - 'App/Views/WuMindView.swift'
+      - 'App/Views/WuMindModelHubSheet.swift'
+      - 'App/Views/WuMindGitHubSheet.swift'
       - 'App/Views/WuMindWorkbenchView.swift'
       - 'App/Views/WuMindComposerSubviews.swift'
       - 'App/Views/WuMindInlineBuildCard.swift'

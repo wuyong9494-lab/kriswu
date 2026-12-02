@@ -142,4 +142,20 @@ final class TenderShareInboxTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try body(root)
     }
+
+    func testExternalAccountRestrictionFlagBlocksTenderIntake() throws {
+        let suite = "tender-external-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertFalse(TenderShareInbox.isExternalAccountRestricted(defaults: defaults))
+        defaults.set(true, forKey: TenderShareInbox.externalAccountRestrictedKey)
+        XCTAssertTrue(TenderShareInbox.isExternalAccountRestricted(defaults: defaults))
+        defaults.set(false, forKey: TenderShareInbox.externalAccountRestrictedKey)
+        XCTAssertFalse(TenderShareInbox.isExternalAccountRestricted(defaults: defaults))
+
+        XCTAssertEqual(TenderShareInbox.externalAccountRestrictedKey, "widget.externalAccountRestricted.v1",
+                       "Must match WidgetStore's App Group key so App, Widget and Share Extension agree")
+        XCTAssertTrue(TenderShareInbox.Failure.externalAccountRestricted.errorDescription?.contains("外部账号") == true)
+    }
 }

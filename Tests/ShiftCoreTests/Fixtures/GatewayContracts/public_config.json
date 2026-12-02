@@ -1,0 +1,119 @@
+{
+  "aihubmixAllowedModelsCount": 0,
+  "aihubmixConfigured": false,
+  "alipayQRBase64": null,
+  "announcement": "WUMIND 内置旗舰通道按真实 Token 实时计费，余额永久有效。",
+  "appleIAPProductionEnabled": false,
+  "appleIAPSandboxTestEnabled": false,
+  "autoCheckoutEnabled": false,
+  "autoCreditPaused": true,
+  "billingMode": "hybrid",
+  "callableModels": [
+    {
+      "cachePricePerMillion": 0,
+      "capabilities": [
+        "chat"
+      ],
+      "capabilityProbes": null,
+      "declaredCapabilities": [
+        "chat"
+      ],
+      "deprecated": false,
+      "discoveredFrom": "",
+      "displayName": "DeepSeek Chat",
+      "enabled": true,
+      "fxUsdToCny": 7.25,
+      "id": "deepseek-chat",
+      "inputPricePerMillion": 2,
+      "lastProbedAt": null,
+      "lastSyncedAt": null,
+      "markupMultiplier": 1.5,
+      "officialCacheUSDPerMillion": null,
+      "officialInputUSDPerMillion": null,
+      "officialOutputUSDPerMillion": null,
+      "officialReferenceNote": "",
+      "officialUnitUSD": null,
+      "outputPricePerMillion": 8,
+      "priceVersion": 1,
+      "pricingMode": "token",
+      "pricingStatus": "priced",
+      "probeEndpoint": "",
+      "probeLatencyMs": 0,
+      "probeMessage": "",
+      "probeStatus": "verified",
+      "provider": "deepSeek",
+      "supportedParams": {},
+      "supportsReferenceImage": false,
+      "supportsThinking": false,
+      "unitPriceYuan": 0,
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "upstreamProvider": "deepSeek",
+      "vendor": "deepSeek",
+      "verifiedCapabilities": null
+    }
+  ],
+  "contactNote": "",
+  "iapPacks": [
+    {
+      "badge": null,
+      "creditYuan": 6,
+      "fallbackPriceLabel": "¥6",
+      "id": "com.kriswu.wumind.credit.6",
+      "title": "轻量流量包"
+    },
+    {
+      "badge": "推荐",
+      "creditYuan": 18,
+      "fallbackPriceLabel": "¥18",
+      "id": "com.kriswu.wumind.credit.18",
+      "title": "常用流量包"
+    },
+    {
+      "badge": "划算",
+      "creditYuan": 68,
+      "fallbackPriceLabel": "¥68",
+      "id": "com.kriswu.wumind.credit.68",
+      "title": "深度研发包"
+    }
+  ],
+  "objectStorageConfigured": false,
+  "paymentWebhookNote": "支持支付宝/微信第三方回调 HMAC-SHA256 签名自动入账，或启用 Apple StoreKit 2 应用内购实时到账。",
+  "pricing": [
+    {
+      "displayName": "DeepSeek V4 Pro（深度思考）",
+      "enabled": true,
+      "id": "deepseek-reasoner",
+      "inputPricePerMillion": 5,
+      "officialReferenceNote": "官方参考约 ¥2 / ¥8",
+      "outputPricePerMillion": 20,
+      "provider": "deepSeek",
+      "supportsThinking": true
+    },
+    {
+      "displayName": "DeepSeek Flash（极速）",
+      "enabled": true,
+      "id": "deepseek-chat",
+      "inputPricePerMillion": 2.5,
+      "officialReferenceNote": "官方参考约 ¥1 / ¥4",
+      "outputPricePerMillion": 8,
+      "provider": "deepSeek",
+      "supportsThinking": false
+    },
+    {
+      "displayName": "OpenAI GPT-4o",
+      "enabled": true,
+      "id": "gpt-4o",
+      "inputPricePerMillion": 36,
+      "officialReferenceNote": "官方参考约 ¥18 / ¥72",
+      "outputPricePerMillion": 144,
+      "provider": "openAI",
+      "supportsThinking": false
+    }
+  ],
+  "rechargeNote": "扫码转账时请备注你的 WUMIND 账号 ID（如 WM-849201），付款后联系管理员秒发兑换码或直接入账。",
+  "searchConfigured": false,
+  "smsAuthConfigured": false,
+  "webSearchCostYuan": 0.03,
+  "wechatAuthConfigured": false,
+  "wechatQRBase64": null
+}

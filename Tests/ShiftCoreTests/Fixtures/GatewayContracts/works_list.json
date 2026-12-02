@@ -1,0 +1,41 @@
+{
+  "hasMore": false,
+  "limit": 80,
+  "nextOffset": null,
+  "objectStorageConfigured": false,
+  "offset": 0,
+  "ok": true,
+  "total": 1,
+  "userID": "WM-752916",
+  "works": [
+    {
+      "assetMime": null,
+      "assetObjectKey": null,
+      "assetSHA256": null,
+      "assetSizeBytes": 0,
+      "assetSyncState": "local_only",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "errorMessage": null,
+      "hasAsset": false,
+      "hasProject": false,
+      "id": "WRK-CONTRACT-1",
+      "idempotencyKey": null,
+      "modelID": "deepseek-chat",
+      "objectStorageConfigured": false,
+      "params": {},
+      "parentWorkID": null,
+      "previewBase64": null,
+      "progress": 100,
+      "prompt": "季度汇报",
+      "referenceAssets": [],
+      "status": "completed",
+      "timing": null,
+      "title": "契约样例",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "upstreamJobID": null,
+      "userID": "WM-752916",
+      "versionNumber": 1,
+      "workType": "ppt"
+    }
+  ]
+}

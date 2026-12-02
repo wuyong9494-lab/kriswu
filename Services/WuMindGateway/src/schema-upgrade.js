@@ -5,6 +5,10 @@
  */
 
 const upgradedDBs = new WeakSet();
+const inflightUpgrades = new WeakMap();
+
+/** `config` row recording which additive-upgrade revision this D1 database already carries. */
+export const SCHEMA_VERSION_CONFIG_KEY = "schema_version";
 
 async function ensureColumn(db, table, column, definition) {
   const info = await db.prepare(`PRAGMA table_info(${table})`).all();
@@ -18,10 +22,72 @@ async function ensureColumn(db, table, column, definition) {
   }
 }
 
+/**
+ * Cold-start fast path: every new Worker isolate used to replay 30+ sequential
+ * `PRAGMA table_info` / `CREATE ... IF NOT EXISTS` D1 round-trips (~300-900 ms TTFB).
+ * Once a database is fully upgraded we stamp `config.schema_version`; later isolates
+ * then need exactly ONE `SELECT` to confirm the schema is current.
+ *
+ * The version is a fingerprint of the upgrade routine's own source, so any future
+ * column/table added to `runAdditiveUpgrades` automatically invalidates the stamp
+ * and re-runs the (idempotent, non-destructive) upgrade — no manual bump to forget.
+ */
 export async function ensureSchemaUpgraded(env) {
   if (!env?.DB) return;
-  if (upgradedDBs.has(env.DB)) return;
+  const db = env.DB;
+  if (upgradedDBs.has(db)) return;
+  const pending = inflightUpgrades.get(db);
+  if (pending) return pending;
 
+  const work = (async () => {
+    if (await readSchemaVersion(db) === CURRENT_SCHEMA_VERSION) {
+      upgradedDBs.add(db);
+      return;
+    }
+    await runAdditiveUpgrades(env);
+    await writeSchemaVersion(db);
+    upgradedDBs.add(db);
+  })();
+  inflightUpgrades.set(db, work);
+  try {
+    await work;
+  } finally {
+    inflightUpgrades.delete(db);
+  }
+}
+
+async function readSchemaVersion(db) {
+  try {
+    const row = await db.prepare("SELECT value FROM config WHERE key = ?").bind(SCHEMA_VERSION_CONFIG_KEY).first();
+    return row?.value ?? null;
+  } catch {
+    // Fresh / partial database without a `config` table yet: fall through to the full upgrade.
+    return null;
+  }
+}
+
+async function writeSchemaVersion(db) {
+  try {
+    await db.prepare(
+      "INSERT INTO config (key, value, updated_at) VALUES (?, ?, datetime('now')) " +
+      "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+    ).bind(SCHEMA_VERSION_CONFIG_KEY, CURRENT_SCHEMA_VERSION).run();
+  } catch {
+    // Never fail a user request because the stamp could not be written; the next
+    // isolate will simply run the idempotent upgrade again.
+  }
+}
+
+function fnv1a32(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+async function runAdditiveUpgrades(env) {
   // 1. Non-destructive additive columns on existing tables
   await ensureColumn(env.DB, "users", "reserved_micros", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(env.DB, "users", "sandbox_reserved_micros", "INTEGER NOT NULL DEFAULT 0");
@@ -283,6 +349,7 @@ export async function ensureSchemaUpgraded(env) {
     )`
   ).run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON gateway_rate_limits(window_start_epoch)").run();
-
-  upgradedDBs.add(env.DB);
 }
+
+/** Auto-derived from the upgrade routine source (see `ensureSchemaUpgraded`). */
+export const CURRENT_SCHEMA_VERSION = `auto-${fnv1a32(runAdditiveUpgrades.toString() + ensureColumn.toString())}`;

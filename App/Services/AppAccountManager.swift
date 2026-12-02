@@ -75,6 +75,17 @@ final class AppAccountManager: ObservableObject {
         } else {
             self.externalProfile = nil
         }
+        syncSharedAccessBoundary()
+    }
+
+    /// Mirror the account boundary into the App Group so widgets, Live Activities and
+    /// extensions never render internal duty data while an external account is active.
+    func syncSharedAccessBoundary() {
+        let restricted = isExternalRestricted
+        WidgetStore.setExternalRestricted(restricted)
+        if restricted {
+            DutyActivityManager.endAll()
+        }
     }
 
     /// True when the active session is strictly confined to the external boundary
@@ -122,6 +133,8 @@ final class AppAccountManager: ObservableObject {
         if returnToRosterOnboarding {
             AppStore.shared.settings.onboardingDone = false
         }
+        syncSharedAccessBoundary()
+        AppStore.shared.updateWidget()
     }
 
     // MARK: - Gateway Phone SMS & WeChat Auth Calls
@@ -201,6 +214,7 @@ final class AppAccountManager: ObservableObject {
         accessRole = .externalUser
         UserDefaults.standard.set(AppUserAccessRole.externalUser.rawValue, forKey: Self.roleStorageKey)
         AppStore.shared.settings.onboardingDone = true
+        syncSharedAccessBoundary()
         if let wm = profile.wumindUserID, !wm.isEmpty, WuMindStore.shared.managedAccountID != wm {
             WuMindStore.shared.managedAccountID = wm
         }

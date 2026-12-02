@@ -15,6 +15,17 @@ public struct TenderShareInbox: Sendable {
     /// Expiry is enforced on the next inbox access, not by an iOS background timer.
     public static let expirationInterval: TimeInterval = 24 * 60 * 60
 
+    /// App Group `UserDefaults` flag mirrored by the main App (`WidgetStore.setExternalRestricted`)
+    /// while an external / guest account is active. Keep in sync with `Shared/WidgetShared.swift`.
+    public static let externalAccountRestrictedKey = "widget.externalAccountRestricted.v1"
+
+    /// Internal tender intake is an employee-only surface: the share extension must refuse
+    /// files while the containing App is signed in with an external / guest account.
+    public static func isExternalAccountRestricted(defaults: UserDefaults? = nil) -> Bool {
+        let store = defaults ?? UserDefaults(suiteName: appGroupIdentifier)
+        return store?.bool(forKey: externalAccountRestrictedKey) ?? false
+    }
+
     public struct Item: Codable, Equatable, Identifiable, Sendable {
         public let id: UUID
         public let filename: String
@@ -23,7 +34,7 @@ public struct TenderShareInbox: Sendable {
     }
 
     public enum Failure: LocalizedError, Equatable, Sendable {
-        case unavailable, invalidDocument, tooLarge, noLongerAvailable, storageFull
+        case unavailable, invalidDocument, tooLarge, noLongerAvailable, storageFull, externalAccountRestricted
 
         public var errorDescription: String? {
             switch self {
@@ -32,6 +43,7 @@ public struct TenderShareInbox: Sendable {
             case .tooLarge: return "单个文件不能超过 16 MB。"
             case .noLongerAvailable: return "这份文件已删除、已过期或无法读取，请重新分享。"
             case .storageFull: return "本机收件箱已满，请先在值班提醒中移除不再需要的文件。"
+            case .externalAccountRestricted: return "当前为外部账号，招标收件箱仅对内部值班成员开放。"
             }
         }
     }
@@ -44,6 +56,7 @@ public struct TenderShareInbox: Sendable {
     }
 
     public static func appGroup() throws -> Self {
+        guard !isExternalAccountRestricted() else { throw Failure.externalAccountRestricted }
         #if os(iOS)
         guard let group = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupIdentifier

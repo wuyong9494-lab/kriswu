@@ -33,6 +33,7 @@ import {
   encodeUint8ArrayBase64,
   extractAndValidateGeneratedImages,
 } from "./image-payload.js";
+import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
 
 const MICROS_PER_YUAN = 1_000_000;
 
@@ -341,7 +342,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       if (hasReferenceImage && refCleanBase64) {
         unifiedPayload.image = `data:${refMime};base64,${refCleanBase64}`;
       }
-      const res = await fetch(targetURL, {
+      const res = await upstreamFetch(targetURL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -349,7 +350,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
           ...(supply.extraHeaders || {}),
         },
         body: JSON.stringify(unifiedPayload),
-      });
+      }, UPSTREAM_TIMEOUTS.media);
       return { res, text: await res.text() };
     };
 
@@ -364,7 +365,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         parts.push({ inline_data: { mime_type: refMime, data: refCleanBase64 } });
       }
       parts.push({ text: prompt });
-      upstreamRes = await fetch(targetURL, {
+      upstreamRes = await upstreamFetch(targetURL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -381,7 +382,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
             },
           },
         }),
-      });
+      }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
       if (!upstreamRes.ok && isAIHubMixGemini && (upstreamRes.status === 404 || rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
         const fallback = await callAIHubMixUnified();
@@ -403,14 +404,14 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       form.append("output_format", outputFormat);
       form.append("image", new Blob([refBytes], { type: refMime }), String(refObj.filename || `reference.${ext}`).slice(0, 64));
 
-      upstreamRes = await fetch(targetURL, {
+      upstreamRes = await upstreamFetch(targetURL, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${supply.key}`,
           ...(supply.extraHeaders || {}),
         },
         body: form,
-      });
+      }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
       if (!upstreamRes.ok && supply.provider === "aihubmix" && (rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
         const fallback = await callAIHubMixUnified();
@@ -432,7 +433,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         delete reqPayload.output_format;
         reqPayload.response_format = "b64_json";
       }
-      upstreamRes = await fetch(targetURL, {
+      upstreamRes = await upstreamFetch(targetURL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -440,7 +441,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
           ...(supply.extraHeaders || {}),
         },
         body: JSON.stringify(reqPayload),
-      });
+      }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
       if (!upstreamRes.ok && supply.provider === "aihubmix" && (rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
         const fallback = await callAIHubMixUnified();
@@ -778,7 +779,7 @@ export async function handleManagedVideoCreate(request, env, {
     if (protocol === "gemini_interactions" && supply.style === "gemini") {
       submitURL = `${supply.baseOrigin}/v1beta/interactions`;
       storedVideoBase = submitURL;
-      upstreamRes = await fetch(submitURL, {
+      upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": supply.key },
         body: JSON.stringify({
@@ -795,26 +796,26 @@ export async function handleManagedVideoCreate(request, env, {
           store: true,
           stream: false,
         }),
-      });
+      }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
     } else if (protocol === "gemini_veo" && supply.style === "gemini") {
       submitURL = `${supply.chatURL}/${encodeURIComponent(model.id)}:predictLongRunning`;
-      upstreamRes = await fetch(submitURL, {
+      upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": supply.key },
         body: JSON.stringify({
           instances: [{ prompt }],
           parameters: { aspectRatio, durationSeconds: paramCheck.seconds, resolution },
         }),
-      });
+      }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
     } else if (protocol === "grok_videos" && supply.provider === "grok") {
       submitURL = supply.videosURL;
-      upstreamRes = await fetch(submitURL, {
+      upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${supply.key}` },
         body: JSON.stringify({ model: model.id, prompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution }),
-      });
+      }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
     } else {
       // OpenAI / AIHubMix unified POST /v1/videos (with Kling/Seedance schemas)
@@ -855,11 +856,11 @@ export async function handleManagedVideoCreate(request, env, {
         Authorization: `Bearer ${supply.key}`,
         ...(supply.extraHeaders || {}),
       };
-      upstreamRes = await fetch(submitURL, {
+      upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
         headers,
         body: JSON.stringify(wireBody),
-      });
+      }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
 
 
@@ -1041,7 +1042,7 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
   if (supply.style === "gemini") headers["x-goog-api-key"] = supply.key;
   else headers.Authorization = `Bearer ${supply.key}`;
 
-  const res = await fetch(pollURL, { method: "GET", headers });
+  const res = await upstreamFetch(pollURL, { method: "GET", headers }, UPSTREAM_TIMEOUTS.poll);
   const rawText = await res.text();
   if (!res.ok) {
     const { clean } = sanitizeErrorMessage(res.status, rawText, supply);
@@ -1228,7 +1229,7 @@ export async function handleManagedVideoContent(request, env, jobID, { json, aut
   // Gemini Interactions GET returns inline base64 MP4 when no download_url was cached
   if (isGeminiInteractions && (!job.download_url || !/^https:\/\//i.test(job.download_url))) {
     const getURL = `${supply.baseOrigin}/v1beta/interactions/${encodeURIComponent(job.upstream_job_id)}`;
-    const res = await fetch(getURL, { method: "GET", headers: { Accept: "application/json", "x-goog-api-key": supply.key } });
+    const res = await upstreamFetch(getURL, { method: "GET", headers: { Accept: "application/json", "x-goog-api-key": supply.key } }, UPSTREAM_TIMEOUTS.poll);
     if (!res.ok) {
       const raw = await res.text();
       const { clean } = sanitizeErrorMessage(res.status, raw, supply);
@@ -1274,7 +1275,7 @@ export async function handleManagedVideoContent(request, env, jobID, { json, aut
     else headers.Authorization = `Bearer ${supply.key}`;
   }
 
-  const res = await fetch(contentURL, { method: "GET", headers });
+  const res = await upstreamFetch(contentURL, { method: "GET", headers }, UPSTREAM_TIMEOUTS.download);
   if (res.status === 202) {
     return json({ error: "视频成片正在封装中，请稍后重试下载。", code: "video_still_generating" }, 202);
   }

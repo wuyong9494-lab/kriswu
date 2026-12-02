@@ -8,6 +8,7 @@ import AVKit
 /// - Preserves full version lineage (`v1`, `v2`, ...) and failed task params for manual retry.
 struct WuMindWorksView: View {
     let initialFilter: WuMindWorkType?
+    var initialWorkID: String? = nil
     var isEmbedded: Bool = false
     var onReopenPPT: ((WuMindPPTDeck, String) -> Void)? = nil
     var onReopenScene3D: ((String, String) -> Void)? = nil
@@ -20,17 +21,20 @@ struct WuMindWorksView: View {
     @State private var selectedFilter: WuMindWorkType?
     @State private var searchText: String = ""
     @State private var activeWork: WuMindLocalWork? = nil
+    @State private var handledInitialWorkID: String? = nil
     @State private var refreshingWorkID: String? = nil
     @State private var retryingUploadID: String? = nil
 
     init(
         initialFilter: WuMindWorkType? = nil,
+        initialWorkID: String? = nil,
         isEmbedded: Bool = false,
         onReopenPPT: ((WuMindPPTDeck, String) -> Void)? = nil,
         onReopenScene3D: ((String, String) -> Void)? = nil,
         onRetryWork: ((WuMindLocalWork) -> Void)? = nil
     ) {
         self.initialFilter = initialFilter
+        self.initialWorkID = initialWorkID
         self.isEmbedded = isEmbedded
         self.onReopenPPT = onReopenPPT
         self.onReopenScene3D = onReopenScene3D
@@ -95,10 +99,28 @@ struct WuMindWorksView: View {
                 }
             )
         }
+        .onAppear {
+            openInitialWorkIfNeeded()
+        }
+        .onChange(of: initialWorkID) { _ in
+            openInitialWorkIfNeeded()
+        }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await refreshWorks()
+            openInitialWorkIfNeeded()
         }
+    }
+
+    private func openInitialWorkIfNeeded() {
+        guard let targetID = initialWorkID,
+              !targetID.isEmpty,
+              handledInitialWorkID != targetID,
+              let match = worksStore.works.first(where: { $0.id == targetID }) else {
+            return
+        }
+        handledInitialWorkID = targetID
+        activeWork = match
     }
 
     private func closeForAction() {

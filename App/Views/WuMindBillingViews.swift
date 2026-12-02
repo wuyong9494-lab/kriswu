@@ -1422,7 +1422,9 @@ struct WuMindAdminBillingView: View {
 // MARK: - Sub-Page 3: 充值与支付 (QR Codes, Vouchers, Compliance Mode, Search Price)
 
 private struct WuMindAdminPaymentsPage: View {
-    @ObservedObject private var wumind = WuMindStore.shared
+    /// Body renders nothing from WuMindStore (only actions read it), so don't observe its ~50 @Published
+    /// properties — streaming chat tokens no longer re-diff this admin page.
+    private var wumind: WuMindStore { WuMindStore.shared }
     let summary: WuMindAdminSummary?
     let canPublish: Bool
     let onUpdated: () -> Void
@@ -1709,7 +1711,9 @@ private struct WuMindAdminPaymentsPage: View {
 // MARK: - Sub-Page 4: 网关与诊断 (Gateway URL, Admin Secret, Manage Key Balance & Threshold, Setup Guide)
 
 private struct WuMindAdminGatewayDiagnosticsPage: View {
-    @ObservedObject private var wumind = WuMindStore.shared
+    /// Re-render only when routing (gateway URL / channel / model) changes, not on every streamed token.
+    @StateObject private var routing = WuMindRoutingSliceObserver()
+    private var wumind: WuMindStore { WuMindStore.shared }
     @Binding var upstreamBalance: WuMindAdminUpstreamBalance?
     let summary: WuMindAdminSummary?
     let onUpdated: () -> Void
@@ -1723,7 +1727,7 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
     @State private var errorBanner: String?
 
     private var hasAdminSecret: Bool {
-        Keychain.wuMindGatewayAdminSecret(for: wumind.gatewayBaseURL) != nil
+        Keychain.wuMindGatewayAdminSecret(for: routing.gatewayBaseURL) != nil
     }
 
     var body: some View {
@@ -1753,7 +1757,7 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
             )
 
             Section {
-                LabeledContent("当前版本的网关", value: wumind.hasGatewayURL ? wumind.gatewayBaseURL : "待管理员配置构建地址")
+                LabeledContent("当前版本的网关", value: routing.hasGatewayURL ? routing.gatewayBaseURL : "待管理员配置构建地址")
                     .accessibilityIdentifier("wumind.admin.gatewayURL")
 
                 SecureField(
@@ -1765,7 +1769,7 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
                 .accessibilityIdentifier("wumind.admin.secret")
 
                 Button("保存管理凭据", action: saveConnection)
-                    .disabled(!wumind.hasGatewayURL || adminSecretDraft.isEmpty)
+                    .disabled(!routing.hasGatewayURL || adminSecretDraft.isEmpty)
                 .buttonStyle(.borderedProminent)
             } header: {
                 Text("云端计费网关凭据")

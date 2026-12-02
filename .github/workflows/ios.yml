@@ -57,14 +57,7 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
-      - name: 核心逻辑单元测试
-        shell: bash -eo pipefail {0}
-        run: |
-          swift test 2>&1 | tee swift-test.log || {
-            # 失败的断言也作为注释显示在检查结果里，方便查看
-            grep -E "error:" swift-test.log | head -20 | sed 's/^/::error::/'
-            exit 1
-          }
+      # 核心逻辑单元测试（macOS）已拆到并行的 core-tests-macos 任务：不再占用编译 App 的关键路径（约省 10 分钟）
 
       - name: 生成 Xcode 工程
         run: |
@@ -203,6 +196,34 @@ jobs:
           else
             gh release create app ShiftReminder.ipa sidestore.json --target "$GITHUB_SHA" --title "$title" --notes "$notes" --latest
           fi
+
+  # 核心逻辑单元测试（macOS）：与编译 App 并行跑，覆盖只在苹果系统上编译的代码分支（#if canImport(Darwin)）
+  core-tests-macos:
+    if: ${{ !startsWith(github.ref, 'refs/heads/codex/fighter-lab-') && !startsWith(github.head_ref, 'codex/fighter-lab-') }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    concurrency:
+      group: core-macos-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 选用最新的 Xcode（26 或更新）
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          [ -n "$XCODE" ] || XCODE=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$XCODE" ] || { echo "::error::这台云端电脑上没有 Xcode 26"; exit 1; }
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 核心逻辑单元测试
+        shell: bash -eo pipefail {0}
+        run: |
+          swift test 2>&1 | tee swift-test.log || {
+            # 失败的断言也作为注释显示在检查结果里，方便查看
+            grep -E "error:" swift-test.log | head -20 | sed 's/^/::error::/'
+            exit 1
+          }
 
   # 核心逻辑（解析、规则、推算）在 Linux 上也跑一遍：几分钟出结果，不用排队等 Mac 机器
   core-tests-linux:
@@ -834,7 +855,7 @@ jobs:
   # 手动发布或性能发布分支推送：编译、核心测试和本轮动画/截图检查通过后上传。
   # 需要在仓库 Settings › Secrets and variables › Actions 里配好苹果的密钥。没配就跳过。
   testflight:
-    needs: [build, core-tests-linux, arena-look]
+    needs: [build, core-tests-macos, core-tests-linux, arena-look]
     if: >-
       github.ref != 'refs/heads/codex/plan-fighter-recovery-20261108' &&
       !startsWith(github.ref, 'refs/heads/codex/fighter-lab-') &&

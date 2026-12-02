@@ -20,6 +20,6 @@ let package = Package(
         .executableTarget(name: "StarExpeditionAudit", dependencies: ["ShiftCore"], path: "Tools/StarExpeditionAudit"),
         .executableTarget(name: "StarJourneyAudit", dependencies: ["ShiftCore"], path: "Tools/StarJourneyAudit"),
         .executableTarget(name: "TileDailyAudit", dependencies: ["ShiftCore"], path: "Tools/TileDailyAudit"),
-        .testTarget(name: "ShiftCoreTests", dependencies: ["ShiftCore"]),
+        .testTarget(name: "ShiftCoreTests", dependencies: ["ShiftCore"], exclude: ["Fixtures"]),
     ]
 )

@@ -69,6 +69,7 @@ final class DuelOnDemandAssetPackStore: ObservableObject {
 
     private init() {
         restoreVerifiedCachedPackIfPresent()
+        WuMindStorageGovernance.setExcludedFromBackup(true, at: Self.packRootDirectory)
     }
 
     /// Thread-safe asset resolution usable from background GLB loader tasks and digest hashing.
@@ -169,6 +170,8 @@ final class DuelOnDemandAssetPackStore: ObservableObject {
 
         let fm = FileManager.default
         try fm.createDirectory(at: Self.packRootDirectory, withIntermediateDirectories: true)
+        // Re-downloadable On-Demand pack: never inflate the user's iCloud backup (Guideline 2.23).
+        WuMindStorageGovernance.setExcludedFromBackup(true, at: Self.packRootDirectory)
         let activeDir = Self.activeCachedDirectory
         let backupDir = Self.packRootDirectory.appendingPathComponent("active_prev_\(UUID().uuidString)", isDirectory: true)
         var movedBackup = false

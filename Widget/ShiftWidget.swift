@@ -201,6 +201,7 @@ struct ShiftWidgetBundle: WidgetBundle {
         NextDutyWidget()
         TeamDutyWidget()
         DutyLiveActivity()
+        WuMindJobLiveActivity()
         CaptureWidget()
         if #available(iOSApplicationExtension 18.0, *) {
             RecordControl()
@@ -268,6 +269,132 @@ struct DutyLiveActivity: Widget {
                 Text("📡")
             }
             .widgetURL(URL(string: "shiftreminder://day/\(context.attributes.day)"))
+        }
+    }
+}
+
+/// WUMIND 创作任务（视频 / 生图 / PPT / 3D）锁屏与灵动岛实时进度
+struct WuMindJobLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: WuMindJobActivityAttributes.self) { context in
+            let isDone = context.state.phaseRaw == "completed"
+            let isFailed = context.state.phaseRaw == "failed"
+            let isActive = !isDone && !isFailed
+            let accent = isDone
+                ? Color(hex: "#10B981")
+                : (isFailed ? Color(hex: "#EF4444") : Color(hex: "#6366F1"))
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(accent.opacity(0.22))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: isDone ? "checkmark.circle.fill" : (isFailed ? "exclamationmark.triangle.fill" : context.attributes.iconName))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("WUMIND · \(context.attributes.workTypeTitle)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            if isActive {
+                                Text(context.state.startedAt, style: .timer)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(context.attributes.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    if isDone {
+                        Text("100%")
+                            .font(.caption.monospacedDigit().bold())
+                            .foregroundStyle(accent)
+                    } else if !isFailed {
+                        Text("\(context.state.progress)%")
+                            .font(.caption.monospacedDigit().bold())
+                            .foregroundStyle(accent)
+                    }
+                }
+                if !isFailed {
+                    ProgressView(value: Double(max(0, min(100, context.state.progress))), total: 100)
+                        .tint(accent)
+                }
+                Text(context.state.statusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding()
+            .activityBackgroundTint(accent.opacity(0.16))
+            .widgetURL(context.attributes.deepLinkURL)
+        } dynamicIsland: { context in
+            let isDone = context.state.phaseRaw == "completed"
+            let isFailed = context.state.phaseRaw == "failed"
+            let accent = isDone
+                ? Color(hex: "#10B981")
+                : (isFailed ? Color(hex: "#EF4444") : Color(hex: "#6366F1"))
+
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Label(context.attributes.workTypeTitle, systemImage: context.attributes.iconName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accent)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    if isDone {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(accent)
+                    } else if isFailed {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(accent)
+                    } else {
+                        Text("\(context.state.progress)%")
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(accent)
+                    }
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(context.attributes.title)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        if !isFailed {
+                            ProgressView(value: Double(max(0, min(100, context.state.progress))), total: 100)
+                                .tint(accent)
+                        }
+                        Text(context.state.statusText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: isDone ? "checkmark.circle.fill" : (isFailed ? "exclamationmark.triangle.fill" : context.attributes.iconName))
+                    .foregroundStyle(accent)
+            } compactTrailing: {
+                if isDone {
+                    Text("完成")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                } else if isFailed {
+                    Text("失败")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                } else {
+                    Text("\(context.state.progress)%")
+                        .font(.caption2.monospacedDigit().bold())
+                        .foregroundStyle(accent)
+                }
+            } minimal: {
+                Image(systemName: isDone ? "checkmark.circle.fill" : context.attributes.iconName)
+                    .foregroundStyle(accent)
+            }
+            .widgetURL(context.attributes.deepLinkURL)
         }
     }
 }

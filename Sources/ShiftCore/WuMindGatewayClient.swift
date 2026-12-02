@@ -747,6 +747,8 @@ public struct WuMindGatewayClient: Sendable {
 
     internal let dataTransport: DataTransport
     private let streamTransport: StreamTransport
+    /// `true` for the production initializer; injected transports (tests) receive file uploads as mapped bodies.
+    internal let usesDefaultTransport: Bool
 
     public init() {
         self.dataTransport = { request in
@@ -755,11 +757,13 @@ public struct WuMindGatewayClient: Sendable {
         self.streamTransport = { request, onStatus, onLine in
             try await Self.defaultStreamSend(request, status: onStatus, line: onLine)
         }
+        self.usesDefaultTransport = true
     }
 
     public init(dataTransport: @escaping DataTransport, streamTransport: @escaping StreamTransport) {
         self.dataTransport = dataTransport
         self.streamTransport = streamTransport
+        self.usesDefaultTransport = false
     }
 
     public static func normalizedGatewayURL(_ raw: String) throws -> URL {
@@ -1599,6 +1603,21 @@ private enum WuMindGatewaySession {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.timeoutIntervalForResource = 45
+        return URLSession(configuration: config, delegate: GatewayBlockRedirects(), delegateQueue: nil)
+    }()
+}
+
+/// Dedicated session for streamed work-asset uploads. The shared JSON session caps whole-request time at
+/// 45 s, which made 50–100 MB uploads on slower networks fail deterministically.
+internal enum WuMindGatewayUploadSession {
+    static let shared: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 15 * 60
         return URLSession(configuration: config, delegate: GatewayBlockRedirects(), delegateQueue: nil)
     }()
 }

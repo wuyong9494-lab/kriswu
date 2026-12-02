@@ -368,3 +368,63 @@ test("pruneExpiredOperationalRows removes stale operational rows while keeping f
   const remTel = await db.prepare("SELECT id FROM client_telemetry_events").all();
   assert.deepEqual(remTel.results.map((r) => r.id), ["new_t"]);
 });
+
+// ---------------------------------------------------------------------------
+// Batch F1: cold-start schema fast path (1 SELECT instead of 30+ PRAGMA/CREATE)
+// ---------------------------------------------------------------------------
+
+/** A brand-new D1 binding object over the SAME sqlite file == a fresh Worker isolate. */
+function countingIsolateBinding(sqlite) {
+  const statements = [];
+  function wrap(sql, params = []) {
+    return {
+      bind(...args) { return wrap(sql, args); },
+      async first() { statements.push(sql); return sqlite.prepare(sql).get(...params) ?? null; },
+      async all() { statements.push(sql); return { results: sqlite.prepare(sql).all(...params) }; },
+      async run() {
+        statements.push(sql);
+        const info = sqlite.prepare(sql).run(...params);
+        return { success: true, meta: { changes: Number(info.changes || 0) } };
+      },
+    };
+  }
+  return { statements, prepare(sql) { return wrap(sql, []); } };
+}
+
+test("schema upgrade stamps config.schema_version and fresh isolates need exactly one SELECT", async () => {
+  const { CURRENT_SCHEMA_VERSION, SCHEMA_VERSION_CONFIG_KEY } = await import("../src/schema-upgrade.js");
+  const db = createMockD1();
+
+  const cold = countingIsolateBinding(db.sqlite);
+  await ensureSchemaUpgraded({ DB: cold });
+  assert.ok(cold.statements.length > 20, `first upgrade should run the full additive plan (ran ${cold.statements.length})`);
+  const stamp = db.sqlite.prepare("SELECT value FROM config WHERE key = ?").get(SCHEMA_VERSION_CONFIG_KEY);
+  assert.equal(stamp?.value, CURRENT_SCHEMA_VERSION);
+  assert.match(CURRENT_SCHEMA_VERSION, /^auto-[0-9a-f]{8}$/);
+
+  const warm = countingIsolateBinding(db.sqlite);
+  await ensureSchemaUpgraded({ DB: warm });
+  assert.equal(warm.statements.length, 1, `already-upgraded DB must cost one round-trip, got: ${warm.statements.join(" | ")}`);
+  assert.match(warm.statements[0], /^SELECT value FROM config/);
+  assert.ok(!warm.statements.some((sql) => /PRAGMA|CREATE|ALTER/i.test(sql)));
+
+  // Same isolate again: zero round-trips.
+  await ensureSchemaUpgraded({ DB: warm });
+  assert.equal(warm.statements.length, 1);
+});
+
+test("schema upgrade re-runs when the stamp is stale and dedupes concurrent cold requests", async () => {
+  const { CURRENT_SCHEMA_VERSION, SCHEMA_VERSION_CONFIG_KEY } = await import("../src/schema-upgrade.js");
+  const db = createMockD1();
+  await ensureSchemaUpgraded({ DB: countingIsolateBinding(db.sqlite) });
+  db.sqlite.prepare("UPDATE config SET value = 'auto-00000000' WHERE key = ?").run(SCHEMA_VERSION_CONFIG_KEY);
+
+  const isolate = countingIsolateBinding(db.sqlite);
+  const env = { DB: isolate };
+  await Promise.all([ensureSchemaUpgraded(env), ensureSchemaUpgraded(env), ensureSchemaUpgraded(env)]);
+  const selects = isolate.statements.filter((sql) => /^SELECT value FROM config/.test(sql));
+  assert.equal(selects.length, 1, "concurrent cold requests in one isolate must share a single upgrade");
+  assert.ok(isolate.statements.some((sql) => /PRAGMA table_info/.test(sql)), "stale stamp must trigger the additive upgrade");
+  const stamp = db.sqlite.prepare("SELECT value FROM config WHERE key = ?").get(SCHEMA_VERSION_CONFIG_KEY);
+  assert.equal(stamp?.value, CURRENT_SCHEMA_VERSION);
+});

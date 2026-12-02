@@ -49,7 +49,20 @@ enum DutyActivityManager {
                                    tasksDone: tasks?.done.count, tasksTotal: tasks?.total, nextTask: tasks?.todo.first))
     }
 
+    /// End every duty Live Activity immediately (external-account boundary / sign-out).
+    static func endAll() {
+        for activity in Activity<DutyAttributes>.activities {
+            let id = activity.id
+            Task { await endActivity(id: id) }
+        }
+    }
+
     static func update(schedule: [DayKey: String], matcher: ShiftMatcher, enabled: Bool) {
+        // External / guest accounts must never see internal duty countdowns on the Lock Screen.
+        guard !WidgetStore.isExternalRestricted else {
+            endAll()
+            return
+        }
         let target = enabled && ActivityAuthorizationInfo().areActivitiesEnabled
             ? current(schedule: schedule, matcher: matcher) : nil
         var showing = false

@@ -173,7 +173,7 @@ struct ExternalAuthView: View {
 struct ExternalAccountProfileView: View {
     @EnvironmentObject private var appStore: AppStore
     @ObservedObject private var account = AppAccountManager.shared
-    @ObservedObject private var wumind = WuMindStore.shared
+    private var wumind: WuMindStore { WuMindStore.shared }
 
     @State private var showingExternalAuth = false
     @State private var showingWallet = false

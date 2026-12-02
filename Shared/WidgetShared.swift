@@ -61,13 +61,46 @@ enum WidgetStore {
             .appendingPathComponent("widget.json")
     }
 
+    // MARK: - External account boundary (shared by App, Widget and extensions)
+
+    private static let externalRestrictedKey = "widget.externalAccountRestricted.v1"
+    private static var groupDefaults: UserDefaults? { UserDefaults(suiteName: groupID) }
+
+    /// True while an external / guest account is active in the main App. Internal duty
+    /// schedules, task lists and team rosters must never be rendered by widgets,
+    /// Live Activities or extensions in that state.
+    static var isExternalRestricted: Bool {
+        groupDefaults?.bool(forKey: externalRestrictedKey) ?? false
+    }
+
+    /// Called by the main App whenever the account boundary changes. Entering the
+    /// external boundary wipes the cached duty snapshot and pending widget toggles.
+    static func setExternalRestricted(_ restricted: Bool) {
+        let changed = isExternalRestricted != restricted
+        groupDefaults?.set(restricted, forKey: externalRestrictedKey)
+        if restricted {
+            clearDutyData()
+        }
+        if changed || restricted {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    /// Remove every internal duty artefact from the App Group container.
+    static func clearDutyData() {
+        if let url = fileURL { try? FileManager.default.removeItem(at: url) }
+        PendingTaskToggles.clear()
+    }
+
     static func save(_ snapshot: WidgetSnapshot) {
+        guard !isExternalRestricted else { return }
         guard let url = fileURL, let data = try? JSONEncoder().encode(snapshot) else { return }
         try? data.write(to: url, options: .atomic)
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     static func load() -> WidgetSnapshot? {
+        guard !isExternalRestricted else { return nil }
         guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
     }

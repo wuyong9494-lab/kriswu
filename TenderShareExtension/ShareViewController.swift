@@ -38,6 +38,14 @@ final class ShareViewController: UIViewController {
         view.backgroundColor = .systemBackground
         buildInterface()
 
+        if TenderShareInbox.isExternalAccountRestricted() {
+            heading.text = "招标收件箱不可用"
+            status.text = TenderShareInbox.Failure.externalAccountRestricted.errorDescription
+            saveButton.isEnabled = false
+            saveButton.isHidden = true
+            return
+        }
+
         let allProviders = (extensionContext?.inputItems ?? []).compactMap { $0 as? NSExtensionItem }
             .flatMap { $0.attachments ?? [] }
         let candidates = allProviders.compactMap(Self.admit)
@@ -153,7 +161,7 @@ final class ShareViewController: UIViewController {
     }
 
     @objc private func save() {
-        guard let candidate, !saving, !saved else { return }
+        guard let candidate, !saving, !saved, !TenderShareInbox.isExternalAccountRestricted() else { return }
         saving = true
         dismissButton.isEnabled = false
         saveButton.isEnabled = false

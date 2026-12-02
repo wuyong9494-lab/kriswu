@@ -1511,7 +1511,10 @@ struct WuMindSettingsSheet: View {
                 hubLinksSection
                 Section {
                     NavigationLink("数据与诊断") {
-                        Form { performanceSection }
+                        Form {
+                            WuMindStorageCacheSection()
+                            performanceSection
+                        }
                             .appList()
                             .navigationTitle("数据与诊断")
                     }

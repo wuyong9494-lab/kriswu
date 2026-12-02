@@ -1417,8 +1417,105 @@ extension WuMindGatewayClient {
         req.httpMethod = "PUT"
         req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
         req.setValue(mimeType.isEmpty ? "application/octet-stream" : mimeType, forHTTPHeaderField: "Content-Type")
+        #if canImport(Darwin)
+        if usesDefaultTransport {
+            let responseData: Data
+            let response: URLResponse
+            do {
+                try Task.checkCancellation()
+                (responseData, response) = try await WuMindGatewayUploadSession.shared.upload(for: req, from: data)
+                try Task.checkCancellation()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw GatewayError.network
+            }
+            return try Self.decodeAssetUploadResponse(data: responseData, response: response)
+        }
+        #endif
         req.httpBody = data
         return try await performJSON(req, maxBytes: 4 * 1024 * 1024)
+    }
+
+    /// Hard cap mirrored from the Gateway `PUT /v1/works/:id/asset` limit.
+    public static let maxWorkAssetUploadBytes: Int64 = 100 * 1024 * 1024
+
+    /// Builds the `PUT /v1/works/:id/asset` request for a streamed file body (no `httpBody`).
+    public func makeWorkAssetUploadRequest(
+        gatewayURL: String,
+        userToken: String,
+        workID: String,
+        contentLength: Int64,
+        mimeType: String,
+        kind: String = "asset"
+    ) throws -> URLRequest {
+        let encoded = workID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? workID
+        let query = kind == "project" ? "?kind=project" : ""
+        let url = try makeURL(base: gatewayURL, path: "/v1/works/\(encoded)/asset\(query)")
+        // Large uploads on cellular can legitimately take minutes; per-chunk inactivity is bounded by this.
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        req.httpMethod = "PUT"
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        req.setValue(mimeType.isEmpty ? "application/octet-stream" : mimeType, forHTTPHeaderField: "Content-Type")
+        req.setValue(String(contentLength), forHTTPHeaderField: "Content-Length")
+        return req
+    }
+
+    /// Streams a local file to `PUT /v1/works/:id/asset` without loading it into an `httpBody` buffer.
+    /// On Darwin uses `URLSession.upload(for:fromFile:)` on a dedicated session whose resource timeout
+    /// scales with large assets; elsewhere (Linux tests) falls back to a memory-mapped body via `dataTransport`.
+    public func uploadWorkAssetFile(
+        gatewayURL: String,
+        userToken: String,
+        workID: String,
+        fileURL: URL,
+        mimeType: String,
+        kind: String = "asset"
+    ) async throws -> WuMindWorkAssetUploadResult {
+        let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 0 else { throw GatewayError.invalidResponse }
+        guard size <= Self.maxWorkAssetUploadBytes else {
+            throw GatewayError.serverMessage("作品文件超过 100 MB 上限，无法上传到云端。")
+        }
+        var req = try makeWorkAssetUploadRequest(
+            gatewayURL: gatewayURL, userToken: userToken, workID: workID,
+            contentLength: size, mimeType: mimeType, kind: kind
+        )
+        let data: Data
+        let response: URLResponse
+        do {
+            try Task.checkCancellation()
+            #if canImport(Darwin)
+            if usesDefaultTransport {
+                (data, response) = try await WuMindGatewayUploadSession.shared.upload(for: req, fromFile: fileURL)
+            } else {
+                req.httpBody = try Data(contentsOf: fileURL, options: .mappedIfSafe)
+                (data, response) = try await dataTransport(req)
+            }
+            #else
+            req.httpBody = try Data(contentsOf: fileURL, options: .mappedIfSafe)
+            (data, response) = try await dataTransport(req)
+            #endif
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw GatewayError.network
+        }
+        return try Self.decodeAssetUploadResponse(data: data, response: response)
+    }
+
+    private static func decodeAssetUploadResponse(data: Data, response: URLResponse) throws -> WuMindWorkAssetUploadResult {
+        guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw mapHTTPError(statusCode: http.statusCode, data: data)
+        }
+        guard data.count <= 4 * 1024 * 1024,
+              let decoded = try? JSONDecoder().decode(WuMindWorkAssetUploadResult.self, from: data) else {
+            throw GatewayError.invalidResponse
+        }
+        return decoded
     }
 
     public func downloadWorkAsset(

@@ -83,6 +83,7 @@ import {
   handleAuthWeChatLogin,
   handleAuthMe,
 } from "./auth-routes.js";
+import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
 
 const MICROS_PER_YUAN = 1_000_000;
 
@@ -1314,7 +1315,7 @@ async function handleChatCompletions(request, env, ctx) {
     const upstreamFetchStart = Date.now();
     let res;
     try {
-      res = await fetch(upstream.url, {
+      res = await upstreamFetch(upstream.url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1322,8 +1323,12 @@ async function handleChatCompletions(request, env, ctx) {
           ...(upstream.extraHeaders || {}),
         },
         body: JSON.stringify(payload),
-      });
-    } catch {
+      }, UPSTREAM_TIMEOUTS.chat);
+    } catch (err) {
+      if (err?.code === "timeout") {
+        await releaseIfReserved("upstream_timeout");
+        return json({ error: "上游模型长时间未响应，已自动中止，本次未扣费。", code: "upstream_timeout" }, 504);
+      }
       await releaseIfReserved("upstream_network_error");
       return json({ error: "上游模型服务连接中断，本次未扣费。", code: "upstream_network_error" }, 502);
     }
@@ -1472,7 +1477,7 @@ async function handleChatCompletions(request, env, ctx) {
     const upstreamFetchStart = Date.now();
     let res;
     try {
-      res = await fetch(upstream.url, {
+      res = await upstreamFetch(upstream.url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1481,8 +1486,12 @@ async function handleChatCompletions(request, env, ctx) {
           "anthropic-version": "2023-06-01",
         },
         body: JSON.stringify(payload),
-      });
-    } catch {
+      }, UPSTREAM_TIMEOUTS.chat);
+    } catch (err) {
+      if (err?.code === "timeout") {
+        await releaseIfReserved("upstream_timeout");
+        return json({ error: "上游模型长时间未响应，已自动中止，本次未扣费。", code: "upstream_timeout" }, 504);
+      }
       await releaseIfReserved("claude_network_error");
       return json({ error: "Claude 上游连接失败，本次未扣费。" }, 502);
     }
@@ -1686,7 +1695,7 @@ async function handleChatCompletions(request, env, ctx) {
     const upstreamFetchStart = Date.now();
     let res;
     try {
-      res = await fetch(endpoint, {
+      res = await upstreamFetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1694,8 +1703,12 @@ async function handleChatCompletions(request, env, ctx) {
           "x-goog-api-key": upstream.key,
         },
         body: JSON.stringify(payload),
-      });
-    } catch {
+      }, UPSTREAM_TIMEOUTS.chat);
+    } catch (err) {
+      if (err?.code === "timeout") {
+        await releaseIfReserved("upstream_timeout");
+        return json({ error: "上游模型长时间未响应，已自动中止，本次未扣费。", code: "upstream_timeout" }, 504);
+      }
       await releaseIfReserved("gemini_network_error");
       return json({ error: "Gemini 上游连接失败，本次未扣费。" }, 502);
     }
@@ -2512,7 +2525,7 @@ async function executeDueCloudSchedules(env, options = {}) {
     }
 
     try {
-      const res = await fetch(supply.chatURL, {
+      const res = await upstreamFetch(supply.chatURL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2525,7 +2538,7 @@ async function executeDueCloudSchedules(env, options = {}) {
           stream: false,
           max_tokens: plan.maxOutputTokens,
         }),
-      });
+      }, UPSTREAM_TIMEOUTS.chat);
       if (!res.ok) {
         if (reservationID) {
           await releaseReservationAtomic(env, { reservationID, userID: row.user_id, reason: `schedule_http_${res.status}` });
@@ -3740,10 +3753,10 @@ async function crossCheckAppleServerAPI(env, environment, bundleId, transactionI
   const baseHost = environment === "Production"
     ? "https://api.storekit.itunes.apple.com"
     : "https://api.storekit-sandbox.itunes.apple.com";
-  const res = await fetch(`${baseHost}/inApps/v1/transactions/${encodeURIComponent(transactionID)}`, {
+  const res = await upstreamFetch(`${baseHost}/inApps/v1/transactions/${encodeURIComponent(transactionID)}`, {
     method: "GET",
     headers: { Authorization: `Bearer ${jwt}` },
-  });
+  }, { timeoutMs: UPSTREAM_TIMEOUTS.auth, circuitKey: "apple-app-store-server" });
   if (!res.ok) {
     throw new Error(`Apple App Store Server API 复核失败（HTTP ${res.status}）。`);
   }

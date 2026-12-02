@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "schedule": {
+    "enabled": true,
+    "executionMode": "ai_run",
+    "id": "sched-contract-1",
+    "intervalMinutes": 1440,
+    "lastAnswer": null,
+    "lastCostYuan": 0,
+    "lastError": null,
+    "lastRunAt": null,
+    "lastRunStatus": null,
+    "modelID": "deepseek-chat",
+    "nextRunBeijingText": "2026-12-02 08:30 (北京时间)",
+    "nextRunEpoch": 0,
+    "prompt": "总结今天核心待办",
+    "recurrenceKind": "daily",
+    "runCount": 0,
+    "runs": [],
+    "scheduleHour": 8,
+    "scheduleMinute": 30,
+    "scheduleWeekday": 1,
+    "status": "active",
+    "supportsLockScreenCloudExecution": true,
+    "timezone": "Asia/Shanghai",
+    "title": "每日晨报"
+  },
+  "serverConfirmed": true
+}

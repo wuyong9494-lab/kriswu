@@ -1,3 +1,4 @@
+import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
 /**
  * Shared WUMIND Image Binary Validator & Multi-Protocol Response Extractor.
  * Used identically by BOTH catalog probing (`model-catalog.js`) AND runtime managed generation (`media-routes.js`).
@@ -214,13 +215,13 @@ export async function extractAndValidateGeneratedImages(parsed, { supply } = {})
         byteLength: check.byteLength,
       });
     } else if (cand.kind === "content_url") {
-      const dl = await fetch(cand.url, {
+      const dl = await upstreamFetch(cand.url, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${supply.key}`,
           ...(supply.extraHeaders || {}),
         },
-      });
+      }, UPSTREAM_TIMEOUTS.download);
       if (!dl.ok) {
         rejectedReasons.push(`content_url_http_${dl.status}`);
         continue;

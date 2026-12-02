@@ -197,6 +197,8 @@ public final class WuMindSearchDatabase: @unchecked Sendable {
         _ = execLocked("PRAGMA journal_mode=WAL;")
         _ = execLocked("PRAGMA synchronous=NORMAL;")
         _ = execLocked("PRAGMA temp_store=MEMORY;")
+        // Derived index, fully rebuilt from source records: keep it out of iCloud backups (Guideline 2.23).
+        WuMindStorageGovernance.excludeSQLiteFamilyFromBackup(databaseURL)
 
         let schema = """
         CREATE TABLE IF NOT EXISTS conversations_meta (

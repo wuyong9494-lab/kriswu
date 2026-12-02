@@ -4,7 +4,9 @@ import UserNotifications
 
 struct SettingsView: View {
     @EnvironmentObject private var store: AppStore
-    @ObservedObject private var wumind = WuMindStore.shared
+    @StateObject private var wumindBilling = WuMindBillingSliceObserver()
+    @StateObject private var wumindRouting = WuMindRoutingSliceObserver()
+    private var wumind: WuMindStore { WuMindStore.shared }
     @Environment(\.scenePhase) private var scenePhase
     @State private var aliasText = ""
     /// 用户在这页真的改过名字 / 密码才存（页面里的值可能是旧的，别写回去）
@@ -88,7 +90,7 @@ struct SettingsView: View {
                         wuMindDestination = .wallet
                     } label: {
                         row("WUMIND 账号与钱包", icon: "creditcard",
-                            detail: wumind.managedAccountID.isEmpty ? "登录 / 余额" : wumind.managedAccountID)
+                            detail: wumindBilling.managedAccountID.isEmpty ? "登录 / 余额" : wumindBilling.managedAccountID)
                     }
                     .foregroundStyle(.primary)
 
@@ -96,7 +98,7 @@ struct SettingsView: View {
                         wuMindDestination = .settings
                     } label: {
                         row("记忆、模型与推理偏好", icon: "cpu",
-                            detail: wumind.selectedModelID)
+                            detail: wumindRouting.selectedModelID)
                     }
                     .foregroundStyle(.primary)
                     .accessibilityIdentifier("settings.wumindPreferences")
@@ -107,7 +109,7 @@ struct SettingsView: View {
                             WuMindAdminBillingView()
                         } label: {
                             row("商业计费管理", icon: "creditcard.and.123",
-                                detail: wumind.hasGatewayURL ? "用户 · 1.50×定价 · 网关" : "管理员专属")
+                                detail: wumindRouting.hasGatewayURL ? "用户 · 1.50×定价 · 网关" : "管理员专属")
                         }
                         .accessibilityIdentifier("settings.wumindAdmin")
                     }

@@ -54,6 +54,10 @@ final class WuMindRoutingSliceObserver: ObservableObject {
     @Published private(set) var managedSelectedModelID: String
     @Published private(set) var gatewayBaseURL: String
 
+    var hasGatewayURL: Bool {
+        (try? WuMindGatewayConfiguration.address(gatewayBaseURL)) != nil
+    }
+
     private var cancellables = Set<AnyCancellable>()
 
     init(store: WuMindStore = .shared) {

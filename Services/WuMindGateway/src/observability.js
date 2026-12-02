@@ -1,3 +1,4 @@
+import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
 /**
  * WUMIND Gateway Observability, Tier Coverage Contract, Webhook Alerting,
  * Client MetricKit Telemetry Ingestion, and Daily Billing Ledger Reconciliation.
@@ -414,7 +415,7 @@ export async function evaluateAndEmitGatewayAlerts(env, { models = [], reconcili
     let webhookSent = false;
     if (webhookURL) {
       try {
-        const resp = await fetch(webhookURL, {
+        const resp = await upstreamFetch(webhookURL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -422,7 +423,7 @@ export async function evaluateAndEmitGatewayAlerts(env, { models = [], reconcili
             emittedAt: new Date().toISOString(),
             ...alert,
           }),
-        });
+        }, { timeoutMs: UPSTREAM_TIMEOUTS.webhook, circuitKey: "alert-webhook" });
         webhookSent = resp.ok;
       } catch {
         webhookSent = false;

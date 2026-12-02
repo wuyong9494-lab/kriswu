@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 import UserNotifications
 
@@ -241,6 +242,18 @@ struct RootView: View {
         }
     }
 
+    private func openWuMindDeepLink(_ link: WuMindDeepLink) {
+        rootSheet = nil
+        openDay = nil
+        camera = false
+        if account.isExternalRestricted {
+            externalTab = .wumind
+            visitedExternal.insert(.wumind)
+        }
+        switchWorkspace(to: .wumind, considerWhatsNew: false)
+        WuMindDeepLinkRouter.shared.dispatch(link)
+    }
+
     /// 点通知进来：自动切入值班工作区并打开对应的详情页
     private func openPendingRoute() {
         guard let route = AppDelegate.pendingRoute else { return }
@@ -392,6 +405,8 @@ struct RootView: View {
                         ToastCenter.shared.show("乱斗资源包已导入，可在大厅的英雄或设置页面查看", style: .success)
                     }
                 }
+            } else if let wumindLink = WuMindDeepLink.parse(url) {
+                openWuMindDeepLink(wumindLink)
             } else if account.isExternalRestricted {
                 ToastCenter.shared.show("值班数据仅限内部人员查看或导入。", style: .error)
                 return
@@ -430,6 +445,26 @@ struct RootView: View {
                 tab = .today
                 rootSheet = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { openDay = day }
+            }
+        }
+        // Spotlight 系统搜索跳转：严格校验账号归属，绝不跨账号打开他人对话或作品
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            guard let rawID = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                  let parsed = WuMindSpotlightPolicy.parseUniqueIdentifier(rawID) else {
+                return
+            }
+            let activeOwner = WuMindStore.shared.activeStorageOwnerID.isEmpty
+                ? WuMindStore.shared.currentStorageOwnerID
+                : WuMindStore.shared.activeStorageOwnerID
+            guard WuMindSpotlightPolicy.canOpen(parsed, activeOwnerID: activeOwner) else {
+                ToastCenter.shared.show("该记录属于其他 WUMIND 账号，当前无法打开。", style: .error)
+                return
+            }
+            switch parsed.target {
+            case .conversation(let id):
+                openWuMindDeepLink(.conversation(id))
+            case .work(let id):
+                openWuMindDeepLink(.work(id))
             }
         }
         // 控制中心、操作按钮、快捷指令：动作写在 App Group 里，App 打开后接着做

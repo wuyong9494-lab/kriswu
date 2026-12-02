@@ -837,13 +837,20 @@ final class WuMindShortDramaStore: ObservableObject {
 
     // MARK: - Persistence & Background Protection
 
+    /// Off-main, latest-wins writer: storyboard edits no longer encode + fsync the whole project on MainActor.
+    private static let diskWriter = WuMindCoalescingFileWriter(label: "com.kriswu.wumind.shortdrama.io")
+
     private func persistProject() {
-        guard let url = Self.projectJSONURL(ownerID: activeOwnerID, create: true),
-              let data = try? JSONEncoder().encode(project) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtection])
+        // URL is resolved now (on MainActor) so a later account switch can never redirect this write.
+        guard let url = Self.projectJSONURL(ownerID: activeOwnerID, create: true) else { return }
+        let snapshot = project
+        Self.diskWriter.write(to: url, options: [.atomic, .completeFileProtection]) {
+            try JSONEncoder().encode(snapshot)
+        }
     }
 
     private static func loadSavedProject(ownerID: String? = nil) -> WuMindShortDramaProject? {
+        diskWriter.flush()
         let owner = ownerID ?? WuMindAccountScopeRegistry.shared.activeOwnerID
         if let url = projectJSONURL(ownerID: owner, create: false),
            let data = try? Data(contentsOf: url),
@@ -1143,11 +1150,14 @@ final class WuMindShortDramaStore: ObservableObject {
 
     private func persistPublishVariants() {
         let url = Self.publishVariantsURL(projectID: project.id, create: true)
-        guard let data = try? JSONEncoder().encode(publishVariants) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtection])
+        let snapshot = publishVariants
+        Self.diskWriter.write(to: url, options: [.atomic, .completeFileProtection]) {
+            try JSONEncoder().encode(snapshot)
+        }
     }
 
     private static func loadSavedPublishVariants(projectID: UUID) -> [WuMindPlatformPublishVariant]? {
+        diskWriter.flush()
         let url = publishVariantsURL(projectID: projectID, create: false)
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode([WuMindPlatformPublishVariant].self, from: data) else {
@@ -1166,6 +1176,8 @@ final class WuMindShortDramaStore: ObservableObject {
             .appendingPathComponent(projectID.uuidString, isDirectory: true)
         if create {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // Platform variants are re-generated from the project: exclude from iCloud backup.
+            WuMindStorageGovernance.setExcludedFromBackup(true, at: dir.deletingLastPathComponent())
         }
         return dir
     }

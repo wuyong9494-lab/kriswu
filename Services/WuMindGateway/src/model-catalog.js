@@ -13,6 +13,7 @@
 import { redactUpstreamDiagnostic } from "./upstream-diagnostics.js";
 
 import { extractAndValidateGeneratedImages } from "./image-payload.js";
+import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS, upstreamCircuitKey } from "./upstream-fetch.js";
 
 const TINY_PROBE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADklEQVR4nGNgGAX4AAAAWAABaN+c3wAAAABJRU5ErkJggg==";
@@ -755,7 +756,7 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
     }
 
     try {
-      const res = await fetch(supply.modelsURL, { method: "GET", headers });
+      const res = await upstreamFetch(supply.modelsURL, { method: "GET", headers }, { timeoutMs: UPSTREAM_TIMEOUTS.catalog, circuitKey: upstreamCircuitKey(supply.modelsURL, "models") });
       if (!res.ok) {
         const errText = sanitizeUpstreamError(res.status, await res.text(), supply);
         providerReports.push({
@@ -965,7 +966,7 @@ async function probeSingleCatalogModel(row, env) {
         payload = { model: row.model_id, messages: [{ role: "user", content: "Reply OK" }], max_tokens: 8, stream: false };
       }
 
-      const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload) });
+      const res = await upstreamFetch(url, { method: "POST", headers, body: JSON.stringify(payload) }, UPSTREAM_TIMEOUTS.poll);
       const latency = Date.now() - started;
       const raw = await res.text();
       if (!res.ok) {
@@ -1040,7 +1041,7 @@ async function probeSingleCatalogModel(row, env) {
             ? (supply.geminiNativeBaseURL || `${supply.baseOrigin}/gemini/v1beta/models`)
             : supply.chatURL;
           let url = `${geminiBase}/${encodeURIComponent(row.model_id)}:generateContent`;
-          let res = await fetch(url, {
+          let res = await upstreamFetch(url, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1054,11 +1055,11 @@ async function probeSingleCatalogModel(row, env) {
                 imageConfig: { aspectRatio: "1:1", imageSize: "1K" },
               },
             }),
-          });
+          }, UPSTREAM_TIMEOUTS.media);
           let raw = await res.text();
           if (!res.ok && isAIHubMixGemini && supply.unifiedImageGenURL && (res.status === 404 || raw.includes("protocol_not_supported") || raw.includes("/ai/v1/images"))) {
             url = supply.unifiedImageGenURL;
-            res = await fetch(url, {
+            res = await upstreamFetch(url, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -1072,14 +1073,14 @@ async function probeSingleCatalogModel(row, env) {
                 aspect_ratio: "1:1",
                 response_format: "b64_json",
               }),
-            });
+            }, UPSTREAM_TIMEOUTS.media);
             raw = await res.text();
           }
           return await evaluateImageResponse(res, raw, url, "文生图");
         }
 
         let url = supply.imageGenURL || `${supply.baseOrigin}/v1/images/generations`;
-        let res = await fetch(url, {
+        let res = await upstreamFetch(url, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1092,11 +1093,11 @@ async function probeSingleCatalogModel(row, env) {
             n: 1,
             size: "1024x1024",
           }),
-        });
+        }, UPSTREAM_TIMEOUTS.media);
         let raw = await res.text();
         if (!res.ok && supply.provider === "aihubmix" && supply.unifiedImageGenURL && (raw.includes("protocol_not_supported") || raw.includes("/ai/v1/images"))) {
           url = supply.unifiedImageGenURL;
-          res = await fetch(url, {
+          res = await upstreamFetch(url, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1110,7 +1111,7 @@ async function probeSingleCatalogModel(row, env) {
               aspect_ratio: "1:1",
               response_format: "b64_json",
             }),
-          });
+          }, UPSTREAM_TIMEOUTS.media);
           raw = await res.text();
         }
         return await evaluateImageResponse(res, raw, url, "文生图");
@@ -1122,7 +1123,7 @@ async function probeSingleCatalogModel(row, env) {
             ? (supply.geminiNativeBaseURL || `${supply.baseOrigin}/gemini/v1beta/models`)
             : supply.chatURL;
           let url = `${geminiBase}/${encodeURIComponent(row.model_id)}:generateContent`;
-          let res = await fetch(url, {
+          let res = await upstreamFetch(url, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1142,11 +1143,11 @@ async function probeSingleCatalogModel(row, env) {
                 imageConfig: { aspectRatio: "1:1", imageSize: "1K" },
               },
             }),
-          });
+          }, UPSTREAM_TIMEOUTS.media);
           let raw = await res.text();
           if (!res.ok && isAIHubMixGemini && supply.unifiedImageGenURL && (res.status === 404 || raw.includes("protocol_not_supported") || raw.includes("/ai/v1/images"))) {
             url = supply.unifiedImageGenURL;
-            res = await fetch(url, {
+            res = await upstreamFetch(url, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -1161,7 +1162,7 @@ async function probeSingleCatalogModel(row, env) {
                 response_format: "b64_json",
                 image: `data:image/png;base64,${TINY_PROBE_PNG_BASE64}`,
               }),
-            });
+            }, UPSTREAM_TIMEOUTS.media);
             raw = await res.text();
           }
           return await evaluateImageResponse(res, raw, url, "参考图编辑");
@@ -1176,15 +1177,15 @@ async function probeSingleCatalogModel(row, env) {
         form.append("quality", "low");
         form.append("image", new Blob([base64ToUint8Array(TINY_PROBE_PNG_BASE64)], { type: "image/png" }), "probe.png");
 
-        let res = await fetch(url, {
+        let res = await upstreamFetch(url, {
           method: "POST",
           headers: { Authorization: `Bearer ${supply.key}`, ...(supply.extraHeaders || {}) },
           body: form,
-        });
+        }, UPSTREAM_TIMEOUTS.media);
         let raw = await res.text();
         if (!res.ok && supply.provider === "aihubmix" && supply.unifiedImageGenURL && (raw.includes("protocol_not_supported") || raw.includes("/ai/v1/images"))) {
           url = supply.unifiedImageGenURL;
-          res = await fetch(url, {
+          res = await upstreamFetch(url, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1199,7 +1200,7 @@ async function probeSingleCatalogModel(row, env) {
               response_format: "b64_json",
               image: `data:image/png;base64,${TINY_PROBE_PNG_BASE64}`,
             }),
-          });
+          }, UPSTREAM_TIMEOUTS.media);
           raw = await res.text();
         }
         return await evaluateImageResponse(res, raw, url, "参考图编辑");
@@ -1330,7 +1331,7 @@ async function probeSingleCatalogModel(row, env) {
 
       const wanRequest = buildAIHubMixWan26VideoRequest(supply, row.model_id, payload.prompt, params.defaultSeconds || 5, params.defaultSize || "1280x720");
       if (wanRequest) ({ url, payload } = wanRequest);
-      const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload) });
+      const res = await upstreamFetch(url, { method: "POST", headers, body: JSON.stringify(payload) }, UPSTREAM_TIMEOUTS.media);
       const raw = await res.text();
       const latency = Date.now() - started;
       if (!res.ok) {
