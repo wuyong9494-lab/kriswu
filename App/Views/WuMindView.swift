@@ -104,6 +104,7 @@ struct WuMindWorkspaceView: View {
     @ObservedObject private var store = WuMindStore.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     var onClose: (() -> Void)? = nil
     var onReturnHome: (() -> Void)? = nil
     var isStandaloneFullScreen: Bool = false
@@ -117,6 +118,12 @@ struct WuMindWorkspaceView: View {
     @State private var drawerSearch = ""
     @State private var includeArchivedInSearch = false
     @State private var showingArchivedSheet = false
+    @State private var showingGlobalSearch = false
+    @State private var showingOutlineSheet = false
+    @State private var scrollToTurnID: UUID? = nil
+    @State private var editingTurn: WuMindTurn? = nil
+    @State private var editTurnDraft = ""
+    @State private var splitArtifactPreview = true
     @State private var archiveUndoTarget: (id: UUID, title: String)? = nil
     @State private var archiveUndoTask: Task<Void, Never>? = nil
     @State private var showingModelHub = false
@@ -324,76 +331,110 @@ struct WuMindWorkspaceView: View {
                     #endif
                     upstreamBalanceNoticeBanner
                     if selectedMainTab == .chat {
-                        if let prompt = store.searchContinuationPrompt,
-                           !isTemporaryChat,
-                           store.activeGenerationConversationID == store.activeConversationID {
-                            searchContinuationBanner(prompt)
-                        }
-                        if let bgID = store.activeGenerationConversationID,
-                           bgID != store.activeConversationID {
-                            Button {
-                                Haptics.tap()
-                                store.openConversation(bgID)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    ProgressView().controlSize(.mini)
-                                    Text("「\(store.activeGenerationConversationTitle ?? "对话")」正在后台生成中")
-                                        .font(.caption.weight(.semibold))
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text("点击查看")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(activeAccentColor)
+                        let showInlineSplitPreview = horizontalSizeClass == .regular
+                            && !AppStore.isDemo
+                            && splitArtifactPreview
+                            && chatBuildPreview != nil
+                        HStack(spacing: 0) {
+                            VStack(spacing: 0) {
+                                if let prompt = store.searchContinuationPrompt,
+                                   !isTemporaryChat,
+                                   store.activeGenerationConversationID == store.activeConversationID {
+                                    searchContinuationBanner(prompt)
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(activeAccentColor.opacity(0.10))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("wumind.bg.banner")
-                        }
-                        if isTemporaryChat {
-                            HStack(spacing: 8) {
-                                Image(systemName: "eye.slash.fill")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(.orange)
-                                Text("临时聊天模式 · 不保存历史记录，不读写长期记忆")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Button("退出") {
-                                    Haptics.tap()
-                                    exitTemporaryChat()
-                                }
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.orange)
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Color.orange.opacity(0.11))
-                            .overlay(
-                                Rectangle()
-                                    .frame(height: 0.7)
-                                    .foregroundStyle(Color.orange.opacity(0.28)),
-                                alignment: .bottom
-                            )
-                            .accessibilityIdentifier("wumind.tempChat.banner")
-                        }
-                        transcriptView
-                            .safeAreaInset(edge: .bottom, spacing: 0) {
-                                VStack(spacing: 0) {
-                                    if let source = footageSource {
-                                        HStack {
-                                            Label(source.filename, systemImage: "film").lineLimit(1)
+                                if let bgID = store.activeGenerationConversationID,
+                                   bgID != store.activeConversationID {
+                                    Button {
+                                        Haptics.tap()
+                                        store.openConversation(bgID)
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            ProgressView().controlSize(.mini)
+                                            Text("「\(store.activeGenerationConversationTitle ?? "对话")」正在后台生成中")
+                                                .font(.caption.weight(.semibold))
+                                                .lineLimit(1)
                                             Spacer()
-                                            Button("移除素材") { footageSource = nil }
-                                        }.font(.caption).padding(.horizontal)
+                                            Text("点击查看")
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundStyle(activeAccentColor)
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(activeAccentColor.opacity(0.10))
                                     }
-                                    composerBar
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("wumind.bg.banner")
                                 }
+                                if isTemporaryChat {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "eye.slash.fill")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(.orange)
+                                        Text("临时聊天模式 · 不保存历史记录，不读写长期记忆")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Button("退出") {
+                                            Haptics.tap()
+                                            exitTemporaryChat()
+                                        }
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.orange)
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(Color.orange.opacity(0.11))
+                                    .overlay(
+                                        Rectangle()
+                                            .frame(height: 0.7)
+                                            .foregroundStyle(Color.orange.opacity(0.28)),
+                                        alignment: .bottom
+                                    )
+                                    .accessibilityIdentifier("wumind.tempChat.banner")
+                                }
+                                transcriptView
+                                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                                        VStack(spacing: 0) {
+                                            if let source = footageSource {
+                                                HStack {
+                                                    Label(source.filename, systemImage: "film").lineLimit(1)
+                                                    Spacer()
+                                                    Button("移除素材") { footageSource = nil }
+                                                }.font(.caption).padding(.horizontal)
+                                            }
+                                            composerBar
+                                        }
+                                    }
                             }
+                            .frame(maxWidth: .infinity)
+
+                            if showInlineSplitPreview, let previewWork = chatBuildPreview {
+                                Divider()
+                                WuMindChatArtifactPreview(
+                                    work: previewWork,
+                                    onReopenPPT: { deck, id in
+                                        WuMindPPTWorkflowStore.shared.loadExternalDeck(deck, workID: id)
+                                        chatBuildPreview = nil
+                                        openTool(.ppt)
+                                    },
+                                    onReopenScene3D: { json, id in
+                                        WuMindSpatial3DStore.shared.openProjectJSON(json, linkedWorkID: id)
+                                        chatBuildPreview = nil
+                                        openTool(.spatial3d)
+                                    },
+                                    onDismissPane: {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            chatBuildPreview = nil
+                                        }
+                                    }
+                                )
+                                .frame(minWidth: 360, idealWidth: 440, maxWidth: 520)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                                .accessibilityIdentifier("wumind.ipad.splitPreview")
+                            }
+                        }
                     } else if selectedMainTab == .workbench {
                         WuMindWorkbenchView(
                             store: store,
@@ -768,7 +809,10 @@ struct WuMindWorkspaceView: View {
                 )
             }
         }
-        .sheet(item: $chatBuildPreview, onDismiss: {
+        .sheet(item: Binding(
+            get: { (horizontalSizeClass == .regular && !AppStore.isDemo && splitArtifactPreview) ? nil : chatBuildPreview },
+            set: { chatBuildPreview = $0 }
+        ), onDismiss: {
             if let destination = editAfterPreview {
                 editAfterPreview = nil
                 openTool(destination)
@@ -783,6 +827,54 @@ struct WuMindWorkspaceView: View {
                 editAfterPreview = .spatial3d
                 chatBuildPreview = nil
             })
+        }
+        .sheet(isPresented: $showingGlobalSearch) {
+            WuMindGlobalSearchSheet(
+                store: store,
+                onOpenConversation: { convoID in
+                    if isTemporaryChat { exitTemporaryChat() }
+                    store.openConversation(convoID)
+                    selectedMainTab = .chat
+                    drawerOpen = false
+                },
+                onOpenWork: { work in
+                    pendingWorksHighlightID = work.id
+                    showingMyWorks = true
+                },
+                onOpenWorkLog: {
+                    AppDelegate.pendingRoute = "workLog"
+                    NotificationCenter.default.post(name: .openRoute, object: nil)
+                }
+            )
+        }
+        .sheet(isPresented: $showingOutlineSheet) {
+            WuMindConversationOutlineSheet(
+                title: store.activeConversation?.title ?? "当前对话",
+                turns: turns,
+                onSelectTurn: { turnID in
+                    showingOutlineSheet = false
+                    scrollToTurnID = turnID
+                }
+            )
+        }
+        .alert("编辑提问并重新生成", isPresented: Binding(
+            get: { editingTurn != nil },
+            set: { if !$0 { editingTurn = nil } }
+        )) {
+            TextField("修改后的提问内容", text: $editTurnDraft)
+            Button("重新生成") {
+                if let target = editingTurn,
+                   let cid = store.activeConversationID {
+                    let clean = editTurnDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty {
+                        store.editAndBranchTurn(conversationID: cid, turnID: target.id, newQuestion: clean)
+                    }
+                }
+                editingTurn = nil
+            }
+            Button("取消", role: .cancel) { editingTurn = nil }
+        } message: {
+            Text("原回答会自动保留在版本分支中，可随时切回对比。")
         }
         .alert("开始生成作品？", isPresented: $showChatBuildConfirmation) {
             Button("生成") { beginRequest() }
@@ -864,9 +956,15 @@ struct WuMindWorkspaceView: View {
                 .accessibilityIdentifier("wumind.archive.undoBanner")
             }
         }
+        .background {
+            keyboardShortcutsLayer
+        }
         .onAppear(perform: handleWorkspaceAppear)
         .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithDutyDraft)) { _ in
             applyPendingDutyHandoffIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithPromptDraft)) { _ in
+            applyPendingPromptHandoffIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .wumindOpenDeepLink)) { _ in
             applyPendingWuMindDeepLinkIfNeeded()
@@ -885,6 +983,38 @@ struct WuMindWorkspaceView: View {
         .accessibilityIdentifier("deepseek.chat")
     }
 
+    private var keyboardShortcutsLayer: some View {
+        Group {
+            Button("") {
+                Haptics.tap()
+                if isTemporaryChat { exitTemporaryChat() }
+                store.startNewConversation()
+                store.clearAttachments()
+                draftState.clear()
+                selectedMainTab = .chat
+                composerFocused = true
+            }
+            .keyboardShortcut("n", modifiers: .command)
+
+            Button("") {
+                Haptics.tap()
+                dismissKeyboard()
+                showingGlobalSearch = true
+            }
+            .keyboardShortcut("k", modifiers: .command)
+
+            Button("") { selectedMainTab = .chat }
+                .keyboardShortcut("1", modifiers: .command)
+            Button("") { selectedMainTab = .workbench }
+                .keyboardShortcut("2", modifiers: .command)
+            Button("") { selectedMainTab = .works }
+                .keyboardShortcut("3", modifiers: .command)
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
     private func applyPendingDutyHandoffIfNeeded() {
         guard let draft = store.consumePendingDutyHandoffDraft() else { return }
         if isTemporaryChat {
@@ -893,8 +1023,21 @@ struct WuMindWorkspaceView: View {
         store.startNewConversation()
         selectedMainTab = .chat
         drawerOpen = false
+        showingMyWorks = false
         draftState.setText(draft)
         ToastCenter.shared.show("已带入值班草稿，核对后再发送", style: .success)
+    }
+
+    private func applyPendingPromptHandoffIfNeeded() {
+        guard let draft = WuMindPromptHandoffBox.shared.consume() else { return }
+        if isTemporaryChat {
+            exitTemporaryChat()
+        }
+        selectedMainTab = .chat
+        drawerOpen = false
+        showingMyWorks = false
+        draftState.setText(draft)
+        composerFocused = true
     }
 
     private func applyPendingWuMindDeepLinkIfNeeded() {
@@ -920,6 +1063,30 @@ struct WuMindWorkspaceView: View {
             drawerOpen = false
             pendingWorksHighlightID = nil
             showingMyWorks = true
+        case .newChat:
+            if isTemporaryChat { exitTemporaryChat() }
+            store.startNewConversation()
+            selectedMainTab = .chat
+            drawerOpen = false
+            showingMyWorks = false
+            composerFocused = true
+        case .voice:
+            selectedMainTab = .chat
+            drawerOpen = false
+            showingMyWorks = false
+            showingRealtimeCall = true
+        case .studio(let rawID):
+            drawerOpen = false
+            showingMyWorks = false
+            switch rawID.lowercased() {
+            case "image": openTool(.image)
+            case "video": openTool(.video)
+            case "ppt": openTool(.ppt)
+            case "3d", "spatial3d": openTool(.spatial3d)
+            case "code": openTool(.code)
+            case "tender": openTool(.tender)
+            default: selectedMainTab = .workbench
+            }
         }
     }
 
@@ -1006,6 +1173,7 @@ struct WuMindWorkspaceView: View {
         }
         draftState.restoreIfEmpty()
         applyPendingDutyHandoffIfNeeded()
+        applyPendingPromptHandoffIfNeeded()
         applyPendingWuMindDeepLinkIfNeeded()
         if store.channel == .managed && store.hasGatewayURL {
             Task { @MainActor in
@@ -1418,11 +1586,80 @@ struct WuMindWorkspaceView: View {
                         let msg = await store.recoverInterruptedTurn(conversationID: cid, turnID: turn.id)
                         ToastCenter.shared.show(msg, style: msg.contains("恢复") ? .success : .info)
                     }
-                } : nil
+                } : nil,
+                onQuoteFollowUp: { answerText in
+                    let snippet = WuMindConversationExporter.quoteSnippet(from: answerText)
+                    guard !snippet.isEmpty else { return }
+                    Haptics.tap()
+                    draftState.setText(snippet)
+                    composerFocused = true
+                },
+                onEditAndBranch: isTemporaryChat ? nil : {
+                    guard !generating else { return }
+                    Haptics.tap()
+                    editTurnDraft = turn.question
+                    editingTurn = turn
+                },
+                onSwitchBranch: isTemporaryChat ? nil : { delta in
+                    guard let cid = store.activeConversationID else { return }
+                    Haptics.select()
+                    store.switchTurnBranch(conversationID: cid, turnID: turn.id, delta: delta)
+                }
             )
             .equatable()
         }
         if let workID = turn.chatBuildWorkID { chatBuildCard(id: workID) }
+    }
+
+    private var transcriptUtilityBar: some View {
+        HStack(spacing: 8) {
+            if turns.count >= 2 {
+                Button {
+                    dismissKeyboard()
+                    Haptics.tap()
+                    showingOutlineSheet = true
+                } label: {
+                    Label("目录 · \(turns.count) 轮", systemImage: "list.bullet.indent")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(elevatedSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("wumind.chat.outline")
+            }
+
+            Menu {
+                Button {
+                    copyText(buildConversationMarkdown())
+                } label: {
+                    Label("复制为 Markdown", systemImage: "doc.on.doc")
+                }
+                Button {
+                    exportConversationMarkdownFile()
+                } label: {
+                    Label("导出 Markdown 文件 (.md)", systemImage: "doc.plaintext")
+                }
+                Button {
+                    exportConversationPDF()
+                } label: {
+                    Label("导出 PDF 文档 (.pdf)", systemImage: "doc.richtext")
+                }
+            } label: {
+                Label("导出", systemImage: "square.and.arrow.up")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(elevatedSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.8))
+            }
+            .accessibilityIdentifier("wumind.chat.export")
+
+            Spacer(minLength: 0)
+        }
     }
 
     private var transcriptView: some View {
@@ -1436,6 +1673,9 @@ struct WuMindWorkspaceView: View {
                                     welcomeCanvas
                                         .frame(minHeight: max(0, viewportGeo.size.height - 44))
                                 } else {
+                                    if !isTemporaryChat {
+                                        transcriptUtilityBar
+                                    }
                                     if !isTemporaryChat,
                                        let convo = store.activeConversation,
                                        let summary = convo.compactedSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1465,6 +1705,7 @@ struct WuMindWorkspaceView: View {
                                     }
                                     ForEach(lazyTranscriptTurns) { turn in
                                         transcriptRow(turn)
+                                            .id(turn.id)
                                     }
                                 }
                             }
@@ -1475,6 +1716,7 @@ struct WuMindWorkspaceView: View {
                             // iPhone (stack samples from WuMind Layout Check run 46110672767).
                             if let live = liveTranscriptTail {
                                 transcriptRow(live)
+                                    .id(live.id)
                             }
                             HStack(spacing: 0) {
                                 #if DEBUG
@@ -1533,6 +1775,13 @@ struct WuMindWorkspaceView: View {
                         if scrollFollow.shouldAutoScrollOnStreamTick {
                             scroller.scrollTo(bottomAnchor, anchor: .bottom)
                         }
+                    }
+                    .onChange(of: scrollToTurnID) { targetID in
+                        guard let targetID else { return }
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            scroller.scrollTo(targetID, anchor: .top)
+                        }
+                        scrollToTurnID = nil
                     }
                     if generatingInCurrentConversation {
                         Button {
@@ -1646,8 +1895,10 @@ struct WuMindWorkspaceView: View {
     }
 
     private var welcomeCanvas: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            Spacer(minLength: DS.Space.l)
+        let isInternal = !AppAccountManager.shared.isExternalRestricted && !isStandaloneFullScreen
+        let recentWork = AppStore.isDemo ? nil : WuMindWorksStore.shared.works.first
+        return VStack(alignment: .leading, spacing: DS.Space.m) {
+            Spacer(minLength: DS.Space.m)
             Text(isTemporaryChat ? "临时聊天" : "今天想聊点什么？")
                 .font(DS.Font.display)
                 .foregroundStyle(.primary)
@@ -1656,46 +1907,274 @@ struct WuMindWorkspaceView: View {
                 .accessibilityIdentifier("wumind.chat.greeting")
 
             if !isTemporaryChat {
-                if !AppAccountManager.shared.isExternalRestricted && !isStandaloneFullScreen {
-                    welcomeSuggestion("查今天的值班", icon: "calendar", id: "wumind.starter.dutyToday") {
-                        draftState.setText("今天谁值班、哪组休息、谁请假或出差？")
-                        composerFocused = true
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: DS.Space.s),
+                        GridItem(.flexible(), spacing: DS.Space.s),
+                    ],
+                    spacing: DS.Space.s
+                ) {
+                    if isInternal {
+                        welcomeScenarioCard(
+                            title: "查今天的值班",
+                            subtitle: "谁值班 · 休假 · 调班",
+                            icon: "calendar",
+                            tint: .indigo,
+                            id: "wumind.starter.dutyToday"
+                        ) {
+                            draftState.setText("今天谁值班、哪组休息、谁请假或出差？")
+                            composerFocused = true
+                        }
+                    } else {
+                        welcomeScenarioCard(
+                            title: "联网查资料",
+                            subtitle: "多源检索 · 标注出处",
+                            icon: "globe",
+                            tint: .blue,
+                            id: "wumind.starter.webResearch"
+                        ) {
+                            store.webSearchEnabled = true
+                            draftState.setText("请帮我联网查证并整理最新进展，标注原文来源：")
+                            composerFocused = true
+                        }
                     }
-                } else {
-                    welcomeSuggestion("联网查资料", icon: "globe", id: "wumind.starter.webResearch") {
-                        store.webSearchEnabled = true
-                        draftState.setText("请帮我联网查证并整理最新进展，标注原文来源：")
-                        composerFocused = true
+
+                    welcomeScenarioCard(
+                        title: "商业 PPT",
+                        subtitle: "大纲到可编辑幻灯片",
+                        icon: "rectangle.on.rectangle.angled",
+                        tint: .orange,
+                        id: "wumind.starter.ppt"
+                    ) {
+                        selectChatBuild(.ppt)
+                        draftState.setText("帮我生成一份 10 页汇报 PPT，主题是：")
+                    }
+
+                    welcomeScenarioCard(
+                        title: "创意生图",
+                        subtitle: "海报 · 写实 · 概念图",
+                        icon: "photo.on.rectangle.angled",
+                        tint: .pink,
+                        id: "wumind.starter.image"
+                    ) {
+                        selectChatBuild(.image)
+                        draftState.setText("生成一张高质感视觉图：")
+                    }
+
+                    if isInternal {
+                        welcomeScenarioCard(
+                            title: "深度调研",
+                            subtitle: "联网核验 · 结构研报",
+                            icon: "magnifyingglass.circle",
+                            tint: .teal,
+                            id: "wumind.starter.research"
+                        ) {
+                            store.webSearchEnabled = true
+                            store.agentModeEnabled = true
+                            draftState.setText("请联网深度调研以下主题并附原始链接：")
+                            composerFocused = true
+                        }
+                    } else {
+                        welcomeScenarioCard(
+                            title: "交互小应用",
+                            subtitle: "单文件 HTML 可视化",
+                            icon: "chevron.left.forwardslash.chevron.right",
+                            tint: .purple,
+                            id: "wumind.starter.code"
+                        ) {
+                            selectChatBuild(.code)
+                            draftState.setText("帮我做一个简洁可交互的网页小工具：")
+                        }
                     }
                 }
+
+                if let recentWork {
+                    Button {
+                        Haptics.tap()
+                        pendingWorksHighlightID = recentWork.id
+                        showingMyWorks = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: recentWork.workType.iconName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.indigo)
+                            Text("继续最近作品：\(recentWork.title.isEmpty ? recentWork.workType.title : recentWork.title)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(elevatedSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("wumind.starter.recentWork")
+                }
             }
-            Spacer(minLength: DS.Space.l)
+            Spacer(minLength: DS.Space.m)
         }
         .padding(.horizontal, DS.Space.xs)
         .frame(maxWidth: DS.readableWidth, alignment: .leading)
         .frame(maxWidth: .infinity)
     }
 
-    private func welcomeSuggestion(_ title: String, icon: String, id: String, action: @escaping () -> Void) -> some View {
+    private func welcomeScenarioCard(
+        title: String,
+        subtitle: String,
+        icon: String,
+        tint: Color,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
         Button {
             Haptics.tap()
             action()
         } label: {
-            HStack(spacing: DS.Space.xs) {
-                Image(systemName: icon)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 26, height: 26)
+                        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
                 Text(title)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                Image(systemName: "arrow.turn.down.left")
-                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .font(.subheadline)
-            .frame(minHeight: 44)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+            .background(elevatedSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(subtleBorder, lineWidth: 0.9)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(title)，\(subtitle)")
         .accessibilityIdentifier(id)
+    }
+
+    private func handleSlashCommand(_ cmd: WuMindSlashCommand) {
+        let remainder = WuMindSlashCommand.stripLeadingCommand(from: draftState.text)
+        switch cmd.action {
+        case .webResearch:
+            store.webSearchEnabled = true
+            let body = remainder.isEmpty ? (cmd.promptPrefix ?? "") : remainder
+            draftState.setText(body)
+            composerFocused = true
+        case .buildImage:
+            selectChatBuild(.image)
+            draftState.setText(remainder)
+        case .buildVideo:
+            selectChatBuild(.video)
+            draftState.setText(remainder)
+        case .buildPPT:
+            selectChatBuild(.ppt)
+            draftState.setText(remainder)
+        case .build3D:
+            selectChatBuild(.spatial3d)
+            draftState.setText(remainder)
+        case .buildCode:
+            selectChatBuild(.code)
+            draftState.setText(remainder)
+        case .shortDrama:
+            draftState.setText(remainder)
+            openTool(.video)
+        case .dutyBrief:
+            let today = DayKey.today
+            let shift = AppStore.shared.shift(on: today) ?? "今日班次"
+            let logText = WorkLogStore.shared.handoverSummary(for: today, store: AppStore.shared)
+            let draft = "请帮我把今天（\(today.description)，\(shift)）的值班情况整理成简洁的微信交班简报（严格按事实汇总）：\n\(logText.isEmpty ? "（请补充本班重点事项）" : logText)"
+            draftState.setText(draft)
+            composerFocused = true
+        case .clearContext:
+            store.startNewConversation()
+            store.clearAttachments()
+            draftState.clear()
+            selectedChatBuild = nil
+            ToastCenter.shared.show("已开启新对话", style: .success)
+        }
+    }
+
+    private func handleMentionSelection(_ item: WuMindComposerMentionItem) {
+        switch item {
+        case .project(let proj):
+            store.selectProject(proj.id, startFreshChat: false)
+            draftState.setText(WuMindMentionQuery.replacingTrailingMention(in: draftState.text, with: ""))
+            ToastCenter.shared.show("已绑定项目「\(proj.name)」", style: .success)
+        case .skill(let skill):
+            store.selectSkill(skill)
+            draftState.setText(WuMindMentionQuery.replacingTrailingMention(in: draftState.text, with: ""))
+            ToastCenter.shared.show("已切换技能「\(skill.name)」", style: .success)
+        case .work(let work):
+            let title = work.title.isEmpty ? work.workType.title : work.title
+            let snippet = "「\(title)（\(work.workType.title) v\(work.versionNumber)）」"
+            draftState.setText(WuMindMentionQuery.replacingTrailingMention(in: draftState.text, with: snippet))
+        case .dutyToday:
+            guard !AppAccountManager.shared.isExternalRestricted else { return }
+            let today = DayKey.today
+            let shift = AppStore.shared.shift(on: today) ?? "无排班"
+            let snippet = "今日（\(today.description)，我的班次：\(shift)）"
+            draftState.setText(WuMindMentionQuery.replacingTrailingMention(in: draftState.text, with: snippet))
+        }
+        composerFocused = true
+    }
+
+    private func makeExportTurns() -> [WuMindExportTurn] {
+        turns.map { t in
+            WuMindExportTurn(
+                question: t.question,
+                answer: t.answer,
+                modelLabel: t.modelLabel,
+                timestampText: t.createdAt.formatted(date: .abbreviated, time: .shortened)
+            )
+        }
+    }
+
+    private func buildConversationMarkdown() -> String {
+        let title = store.activeConversation?.title ?? "WUMIND 对话记录"
+        return WuMindConversationExporter.markdown(title: title, turns: makeExportTurns())
+    }
+
+    private func exportConversationMarkdownFile() {
+        let md = buildConversationMarkdown()
+        let rawTitle = (store.activeConversation?.title ?? "WUMIND-对话")
+            .replacingOccurrences(of: "/", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let filename = "\(rawTitle.isEmpty ? "WUMIND-对话" : String(rawTitle.prefix(32))).md"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try md.write(to: url, atomically: true, encoding: .utf8)
+            WuMindConversationPDFExporter.presentShareSheet(items: [url])
+        } catch {
+            ToastCenter.shared.show("导出 Markdown 失败：\(error.localizedDescription)", style: .error)
+        }
+    }
+
+    private func exportConversationPDF() {
+        let title = store.activeConversation?.title ?? "WUMIND 对话记录"
+        let html = WuMindConversationExporter.printableHTML(title: title, turns: makeExportTurns())
+        guard let url = WuMindConversationPDFExporter.renderPDF(html: html, title: title) else {
+            ToastCenter.shared.show("生成 PDF 失败，请改用 Markdown 导出。", style: .error)
+            return
+        }
+        WuMindConversationPDFExporter.presentShareSheet(items: [url])
     }
 
     // MARK: - Flagship Multi-Model Capsule Composer
@@ -1715,7 +2194,7 @@ struct WuMindWorkspaceView: View {
         if let skill = store.activeSkill {
             return "以「\(skill.name)」模式向 WUMIND 提问…"
         }
-        return "问 WuMind，或描述想构建的作品"
+        return "问 WuMind，或输入 / 快捷指令 · @ 引用上下文"
     }
 
     private var compactComposerModelTitle: String {
@@ -1750,6 +2229,8 @@ struct WuMindWorkspaceView: View {
             composerFocused: $composerFocused,
             selectedBuild: isTemporaryChat ? nil : selectedChatBuild,
             onSelectBuild: selectChatBuild,
+            onSelectSlashCommand: handleSlashCommand,
+            onSelectMention: handleMentionSelection,
             onOpenProjects: {
                 dismissKeyboard()
                 showingProjects = true
@@ -2772,6 +3253,8 @@ private struct WuMindIsolatedComposerBar: View {
     var composerFocused: FocusState<Bool>.Binding
     let selectedBuild: WuMindChatBuild?
     let onSelectBuild: (WuMindChatBuild?) -> Void
+    let onSelectSlashCommand: (WuMindSlashCommand) -> Void
+    let onSelectMention: (WuMindComposerMentionItem) -> Void
 
     let onOpenProjects: () -> Void
     let onOpenSkills: () -> Void
@@ -2803,6 +3286,19 @@ private struct WuMindIsolatedComposerBar: View {
 
         let expanded = composerFocused.wrappedValue && !generating
         VStack(spacing: 6) {
+            if !generating && !draftState.text.isEmpty {
+                WuMindComposerAutocompleteBar(
+                    draftText: draftState.text,
+                    store: store,
+                    isTemporaryChat: isTemporaryChat,
+                    allowInternal: !AppAccountManager.shared.isExternalRestricted,
+                    elevatedSurface: elevatedSurface,
+                    subtleBorder: subtleBorder,
+                    onSelectSlashCommand: onSelectSlashCommand,
+                    onSelectMention: onSelectMention
+                )
+            }
+
             VStack(alignment: .leading, spacing: expanded ? 10 : 4) {
                 WuMindComposerAttachmentsStrip(
                     store: store,
@@ -3032,8 +3528,12 @@ private struct WuMindTurnView: View, Equatable {
     let onCompare: (() -> Void)?
     let onAdoptComparison: ((UUID) -> Void)?
     let onRecoverTask: (() -> Void)?
+    let onQuoteFollowUp: ((String) -> Void)?
+    let onEditAndBranch: (() -> Void)?
+    let onSwitchBranch: ((Int) -> Void)?
     let hasCompareAction: Bool
     let hasRecoverAction: Bool
+    let hasEditAction: Bool
 
     init(
         turn: WuMindTurn,
@@ -3055,7 +3555,10 @@ private struct WuMindTurnView: View, Equatable {
         onOpenWallet: @escaping () -> Void,
         onCompare: (() -> Void)? = nil,
         onAdoptComparison: ((UUID) -> Void)? = nil,
-        onRecoverTask: (() -> Void)? = nil
+        onRecoverTask: (() -> Void)? = nil,
+        onQuoteFollowUp: ((String) -> Void)? = nil,
+        onEditAndBranch: (() -> Void)? = nil,
+        onSwitchBranch: ((Int) -> Void)? = nil
     ) {
         self.turn = turn
         self.liveAnswer = liveAnswer
@@ -3077,8 +3580,12 @@ private struct WuMindTurnView: View, Equatable {
         self.onCompare = onCompare
         self.onAdoptComparison = onAdoptComparison
         self.onRecoverTask = onRecoverTask
+        self.onQuoteFollowUp = onQuoteFollowUp
+        self.onEditAndBranch = onEditAndBranch
+        self.onSwitchBranch = onSwitchBranch
         self.hasCompareAction = onCompare != nil
         self.hasRecoverAction = onRecoverTask != nil
+        self.hasEditAction = onEditAndBranch != nil
     }
 
     nonisolated static func == (lhs: WuMindTurnView, rhs: WuMindTurnView) -> Bool {
@@ -3094,6 +3601,7 @@ private struct WuMindTurnView: View, Equatable {
             && lhs.subtleBorder == rhs.subtleBorder
             && lhs.hasCompareAction == rhs.hasCompareAction
             && lhs.hasRecoverAction == rhs.hasRecoverAction
+            && lhs.hasEditAction == rhs.hasEditAction
     }
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -3141,7 +3649,59 @@ private struct WuMindTurnView: View, Equatable {
                             RoundedRectangle(cornerRadius: 20, style: .continuous)
                                 .strokeBorder(subtleBorder, lineWidth: 0.8)
                         )
+                        .contextMenu {
+                            if let onEditAndBranch, !isGenerating {
+                                Button {
+                                    onEditAndBranch()
+                                } label: {
+                                    Label("编辑并重新提问", systemImage: "pencil.line")
+                                }
+                            }
+                            Button {
+                                onCopy(turn.question)
+                            } label: {
+                                Label("复制提问", systemImage: "doc.on.doc")
+                            }
+                        }
                         .accessibilityLabel(Text("你：\(turn.question)"))
+
+                    if let branchList = turn.branches, branchList.count > 1, let onSwitchBranch, !isGenerating {
+                        let curIdx = min(max(0, turn.activeBranchIndex ?? (branchList.count - 1)), branchList.count - 1)
+                        HStack(spacing: 4) {
+                            Button {
+                                onSwitchBranch(-1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.caption2.weight(.bold))
+                                    .frame(width: 26, height: 26)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(curIdx <= 0)
+                            .foregroundStyle(curIdx <= 0 ? Color.secondary.opacity(0.4) : Color.primary)
+                            .accessibilityLabel("上一个回答版本")
+
+                            Text("\(curIdx + 1) / \(branchList.count)")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.secondary)
+
+                            Button {
+                                onSwitchBranch(1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.bold))
+                                    .frame(width: 26, height: 26)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(curIdx >= branchList.count - 1)
+                            .foregroundStyle(curIdx >= branchList.count - 1 ? Color.secondary.opacity(0.4) : Color.primary)
+                            .accessibilityLabel("下一个回答版本")
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(elevatedSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.8))
+                        .accessibilityIdentifier("wumind.turn.branchSwitcher")
+                    }
                 }
             }
 
@@ -3236,36 +3796,10 @@ private struct WuMindTurnView: View, Equatable {
                     }
                 case .complete:
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 7) {
-                            Button { onCopy(turn.answer) } label: {
-                                Label("复制", systemImage: "doc.on.doc")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(elevatedSurface, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
-                            }
-                            .buttonStyle(.plain)
-
-                            if let onCompare {
-                                Button(action: onCompare) {
-                                    Label("对比/复核", systemImage: "rectangle.split.2x1")
-                                        .font(DS.Font.caption.weight(.semibold))
-                                        .foregroundStyle(DS.Palette.accent)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color.indigo.opacity(0.11), in: Capsule())
-                                        .frame(minHeight: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("wumind.turn.compare")
-                            }
-
-                            if !turn.reasoning.isEmpty {
-                                Button { onCopy(turn.reasoning) } label: {
-                                    Label("思考", systemImage: "brain")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 7) {
+                                Button { onCopy(turn.answer) } label: {
+                                    Label("复制", systemImage: "doc.on.doc")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 9)
@@ -3274,19 +3808,75 @@ private struct WuMindTurnView: View, Equatable {
                                         .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
                                 }
                                 .buttonStyle(.plain)
-                            }
 
-                            if isLast {
-                                Button(action: onRegenerate) {
-                                    Label("重答", systemImage: "arrow.clockwise")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
-                                        .background(elevatedSurface, in: Capsule())
-                                        .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
+                                if let onQuoteFollowUp, !turn.answer.isEmpty {
+                                    Button { onQuoteFollowUp(turn.answer) } label: {
+                                        Label("引用追问", systemImage: "quote.bubble")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(elevatedSurface, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("wumind.turn.quote")
                                 }
-                                .buttonStyle(.plain)
+
+                                if let onCompare {
+                                    Button(action: onCompare) {
+                                        Label("对比/复核", systemImage: "rectangle.split.2x1")
+                                            .font(DS.Font.caption.weight(.semibold))
+                                            .foregroundStyle(DS.Palette.accent)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(Color.indigo.opacity(0.11), in: Capsule())
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("wumind.turn.compare")
+                                }
+
+                                if !turn.reasoning.isEmpty {
+                                    Button { onCopy(turn.reasoning) } label: {
+                                        Label("思考", systemImage: "brain")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(elevatedSurface, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                if let onEditAndBranch {
+                                    Button(action: onEditAndBranch) {
+                                        Label("改问", systemImage: "pencil.line")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(elevatedSurface, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("wumind.turn.editBranch")
+                                }
+
+                                if isLast {
+                                    Button(action: onRegenerate) {
+                                        Label("重答", systemImage: "arrow.clockwise")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(elevatedSurface, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
 
@@ -4333,3 +4923,127 @@ private struct WuMindArchivedConversationsSheet: View {
     }
 }
 
+// MARK: - Conversation Outline Sheet & Printable PDF / Markdown Share Exporter
+
+private struct WuMindConversationOutlineSheet: View {
+    let title: String
+    let turns: [WuMindTurn]
+    let onSelectTurn: (UUID) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(turns.enumerated()), id: \.element.id) { idx, turn in
+                        Button {
+                            Haptics.select()
+                            onSelectTurn(turn.id)
+                        } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Text("\(idx + 1)")
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(.indigo)
+                                    .frame(width: 24, height: 24)
+                                    .background(Color.indigo.opacity(0.12), in: Circle())
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(turn.question)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(2)
+                                    HStack(spacing: 6) {
+                                        Text(turn.modelLabel)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Text("·")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                        Text(turn.createdAt.formatted(date: .omitted, time: .shortened))
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.top, 4)
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("wumind.outline.turn.\(idx)")
+                    }
+                } header: {
+                    Text("\(title) · 共 \(turns.count) 轮")
+                }
+            }
+            .appList()
+            .navigationTitle("对话目录")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .accessibilityIdentifier("wumind.outline.sheet")
+        }
+    }
+}
+
+@MainActor
+private enum WuMindConversationPDFExporter {
+    static func renderPDF(html: String, title: String) -> URL? {
+        let formatter = UIMarkupTextPrintFormatter(markupText: html)
+        let renderer = UIPrintPageRenderer()
+        renderer.addPrintFormatter(formatter, startingAtPageAt: 0)
+
+        let pageRect = CGRect(x: 0, y: 0, width: 595.2, height: 841.8) // A4 points
+        let printableRect = pageRect.insetBy(dx: 36, dy: 36)
+        renderer.setValue(NSValue(cgRect: pageRect), forKey: "paperRect")
+        renderer.setValue(NSValue(cgRect: printableRect), forKey: "printableRect")
+
+        let pdfData = NSMutableData()
+        UIGraphicsBeginPDFContextToData(pdfData, pageRect, nil)
+        renderer.prepare(forDrawingPages: NSRange(location: 0, length: renderer.numberOfPages))
+        for page in 0..<renderer.numberOfPages {
+            UIGraphicsBeginPDFPage()
+            renderer.drawPage(at: page, in: UIGraphicsGetPDFContextBounds())
+        }
+        UIGraphicsEndPDFContext()
+
+        guard pdfData.length > 0 else { return nil }
+        let safeName = title
+            .replacingOccurrences(of: "/", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let filename = "\(safeName.isEmpty ? "WUMIND-对话" : String(safeName.prefix(32))).pdf"
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try pdfData.write(to: outURL, options: .atomic)
+            return outURL
+        } catch {
+            return nil
+        }
+    }
+
+    static func presentShareSheet(items: [Any]) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+            return
+        }
+        var presenter = root
+        while let next = presenter.presentedViewController {
+            presenter = next
+        }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = presenter.view
+            pop.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        presenter.present(vc, animated: true)
+    }
+}

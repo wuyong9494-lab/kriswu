@@ -200,6 +200,7 @@ struct ShiftWidgetBundle: WidgetBundle {
         WeekWidget()
         NextDutyWidget()
         TeamDutyWidget()
+        WuMindQuickWidget()
         DutyLiveActivity()
         WuMindJobLiveActivity()
         CaptureWidget()
@@ -828,5 +829,212 @@ struct TeamDutyWidget: Widget {
         .configurationDisplayName("谁值遥测")
         .description("今天、明天值遥测的同事。")
         .supportedFamilies([.systemSmall, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+// MARK: - WUMIND 快捷工作台小组件（独立于值班数据，内外账号均可用）
+
+struct WuMindQuickWidgetEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WuMindQuickWidgetSnapshot
+}
+
+struct WuMindQuickWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> WuMindQuickWidgetEntry {
+        WuMindQuickWidgetEntry(
+            date: Date(),
+            snapshot: WuMindQuickWidgetSnapshot(
+                activeJobCount: 1,
+                latestWorkTitle: "季度经营复盘 PPT",
+                latestWorkTypeTitle: "PPT",
+                latestWorkID: nil,
+                conversationCount: 6,
+                updatedAt: Date()
+            )
+        )
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (WuMindQuickWidgetEntry) -> Void) {
+        if context.isPreview {
+            completion(placeholder(in: context))
+            return
+        }
+        let snap = WuMindQuickWidgetStore.load() ?? WuMindQuickWidgetSnapshot()
+        completion(WuMindQuickWidgetEntry(date: Date(), snapshot: snap))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<WuMindQuickWidgetEntry>) -> Void) {
+        let snap = WuMindQuickWidgetStore.load() ?? WuMindQuickWidgetSnapshot()
+        let entry = WuMindQuickWidgetEntry(date: Date(), snapshot: snap)
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
+        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+    }
+}
+
+struct WuMindQuickWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: WuMindQuickWidgetEntry
+
+    private var snap: WuMindQuickWidgetSnapshot { entry.snapshot }
+
+    private var obsidianGradient: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(red: 0.08, green: 0.10, blue: 0.16),
+                Color(red: 0.14, green: 0.16, blue: 0.28),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    var body: some View {
+        switch family {
+        case .accessoryCircular:
+            ZStack {
+                Circle().fill(.thinMaterial)
+                Image(systemName: "sparkles")
+                    .font(.title3.weight(.semibold))
+            }
+            .widgetURL(URL(string: "shiftreminder://wumind/new"))
+            .widgetBackground(Color.clear)
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles").font(.caption2)
+                    Text("WuMind AI").font(.caption2.weight(.semibold))
+                }
+                if snap.activeJobCount > 0 {
+                    Text("\(snap.activeJobCount) 项任务生成中")
+                        .font(.headline)
+                        .lineLimit(1)
+                } else if let title = snap.latestWorkTitle, !title.isEmpty {
+                    Text(title)
+                        .font(.headline)
+                        .lineLimit(1)
+                } else {
+                    Text("点此快速提问")
+                        .font(.headline)
+                }
+                Text(snap.conversationCount > 0 ? "历史对话 \(snap.conversationCount) 段" : "新对话 · 语音 · 创作")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .widgetURL(URL(string: "shiftreminder://wumind/new"))
+            .widgetBackground(Color.clear)
+
+        case .systemSmall:
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.66, green: 0.74, blue: 1.0))
+                    Text("WuMind")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                }
+                Spacer(minLength: 0)
+                if snap.activeJobCount > 0 {
+                    Text("\(snap.activeJobCount) 项进行中")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("点击查看任务进度")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.72))
+                } else if let title = snap.latestWorkTitle, !title.isEmpty {
+                    Text(snap.latestWorkTypeTitle ?? "最近作品")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.72, green: 0.80, blue: 1.0))
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                } else {
+                    Text("快速提问")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("AI 对话 · 生图 · PPT")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.72))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .widgetPadding()
+            .widgetURL(URL(string: snap.latestWorkID.map { "shiftreminder://wumind/work/\($0)" } ?? "shiftreminder://wumind/new"))
+            .widgetBackground(obsidianGradient)
+
+        default:
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.66, green: 0.74, blue: 1.0))
+                    Text("WuMind AI 快捷入口")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    if snap.activeJobCount > 0 {
+                        Text("\(snap.activeJobCount) 生成中")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.indigo.opacity(0.7), in: Capsule())
+                    } else if let latest = snap.latestWorkTitle, !latest.isEmpty {
+                        Text(latest)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(1)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    quickLink(title: "新对话", icon: "bubble.left.and.bubble.right.fill", url: "shiftreminder://wumind/new")
+                    quickLink(title: "语音通话", icon: "waveform", url: "shiftreminder://wumind/voice")
+                    quickLink(title: "创意生图", icon: "photo.on.rectangle.angled", url: "shiftreminder://wumind/studio/image")
+                    quickLink(title: "我的作品", icon: "square.stack.3d.up.fill", url: "shiftreminder://wumind/works")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .widgetPadding()
+            .widgetBackground(obsidianGradient)
+        }
+    }
+
+    private func quickLink(title: String, icon: String, url: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+            )
+        }
+    }
+}
+
+struct WuMindQuickWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WuMindQuickWidgetStore.kind, provider: WuMindQuickWidgetProvider()) { entry in
+            WuMindQuickWidgetView(entry: entry)
+        }
+        .configurationDisplayName("WuMind 快捷入口")
+        .description("一键新建对话、实时语音、生图或查看最近作品与生成进度。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }

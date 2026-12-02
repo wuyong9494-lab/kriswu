@@ -13,6 +13,9 @@ final class WuMindSpotlightAndActivityPolicyTests: XCTestCase {
 
         let worksLink = WuMindDeepLink.works
         XCTAssertEqual(WuMindDeepLink.parse(worksLink.url), worksLink)
+        XCTAssertEqual(WuMindDeepLink.parse(WuMindDeepLink.newChat.url), .newChat)
+        XCTAssertEqual(WuMindDeepLink.parse(WuMindDeepLink.voice.url), .voice)
+        XCTAssertEqual(WuMindDeepLink.parse(WuMindDeepLink.studio("image").url), .studio("image"))
 
         // Must never match Duty links or unknown schemes.
         XCTAssertNil(WuMindDeepLink.parse(URL(string: "shiftreminder://day/2026-12-01")!))

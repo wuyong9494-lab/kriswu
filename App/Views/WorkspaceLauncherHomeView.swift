@@ -1,13 +1,44 @@
 import SwiftUI
 
-/// Pure dual-card workspace launcher home matching the obsidian glassmorphic reference:
-/// - Pure black canvas with two equal-sized dark frosted graphite glass cards (`On Duty` / `WuMind`)
-/// - Stacked vertically on portrait iPhone/iPad; arranged side-by-side cleanly on wide landscape iPad (>= 760pt)
-/// - Crisp high-contrast icons, orbital hairline curves, frosted silver metallic edge sheen, and directional arrow
+/// Obsidian glassmorphic workspace launcher home featuring three equal-sized dark frosted
+/// graphite glass cards (`On Duty` / `WuMind` / `Games`):
+/// - Stacked vertically on portrait iPhone/iPad; arranged side-by-side in 3 columns on wide landscape (>= 760pt)
+/// - Crisp high-contrast platinum-silver icons, subtle orbital hairline curves, frosted metallic rim sheen
+/// - Optional ultra-subtle 1-line live status subtitle (suppressed in Demo mode and for Duty under external role)
 struct WorkspaceLauncherHomeView: View {
     let onSelectDuty: () -> Void
     let onSelectWuMind: () -> Void
+    let onSelectGames: () -> Void
+
+    @EnvironmentObject private var appStore: AppStore
+    @ObservedObject private var account = AppAccountManager.shared
+    @ObservedObject private var worksStore = WuMindWorksStore.shared
+    @AppStorage("launcher.showLiveStatus") private var showLiveStatus = true
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var dutyMicroStatus: String? {
+        guard showLiveStatus, !AppStore.isDemo, !account.isExternalRestricted else { return nil }
+        let today = DayKey(date: Date(), calendar: .app)
+        guard let raw = appStore.shift(on: today) else { return nil }
+        let name = appStore.matcher.displayName(raw)
+        guard !name.isEmpty else { return nil }
+        return "今日 · \(name)"
+    }
+
+    private var wumindMicroStatus: String? {
+        guard showLiveStatus, !AppStore.isDemo else { return nil }
+        let active = worksStore.works.filter(\.isInProgress).count
+        if active > 0 { return "\(active) 项创作进行中" }
+        if let latest = worksStore.works.first, !latest.title.isEmpty {
+            return "最近 · \(String(latest.title.prefix(16)))"
+        }
+        return nil
+    }
+
+    private var gamesMicroStatus: String? {
+        guard showLiveStatus, !AppStore.isDemo else { return nil }
+        return "勇者乱斗 · 裂隙对决 · 星了个星"
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -19,15 +50,16 @@ struct WorkspaceLauncherHomeView: View {
                 Color.black.ignoresSafeArea()
 
                 if isWide {
-                    let horizontalInset: CGFloat = min(56, max(28, safeW * 0.06))
-                    let cardGap: CGFloat = 28
-                    let cardW = min(430, max(300, (safeW - horizontalInset * 2 - cardGap) / 2))
-                    let cardH = min(260, max(196, cardW * 0.62))
+                    let horizontalInset: CGFloat = min(40, max(20, safeW * 0.04))
+                    let cardGap: CGFloat = 20
+                    let cardW = min(330, max(210, (safeW - horizontalInset * 2 - cardGap * 2) / 3))
+                    let cardH = min(226, max(172, cardW * 0.68))
 
                     HStack(spacing: cardGap) {
                         WorkspaceLauncherCard(
                             iconName: "WorkspaceOnDutyIcon",
                             title: "On Duty",
+                            microStatus: dutyMicroStatus,
                             cardWidth: cardW,
                             cardHeight: cardH,
                             orbitalVariant: .upper,
@@ -39,26 +71,40 @@ struct WorkspaceLauncherHomeView: View {
                         WorkspaceLauncherCard(
                             iconName: "WorkspaceWuMindIcon",
                             title: "WuMind",
+                            microStatus: wumindMicroStatus,
                             cardWidth: cardW,
                             cardHeight: cardH,
                             orbitalVariant: .lower,
                             accessibilityID: "workspace.home.wumind",
                             accessibilityLabel: "WuMind",
                             action: onSelectWuMind
+                        )
+
+                        WorkspaceLauncherCard(
+                            iconName: "WorkspaceGamesIcon",
+                            title: "Games",
+                            microStatus: gamesMicroStatus,
+                            cardWidth: cardW,
+                            cardHeight: cardH,
+                            orbitalVariant: .third,
+                            accessibilityID: "workspace.home.games",
+                            accessibilityLabel: "Games 游戏",
+                            action: onSelectGames
                         )
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 } else {
                     let isPad = safeW >= 600
                     let cardW = isPad ? min(safeW * 0.56, 468) : min(safeW - 36, 396)
-                    let cardGap = isPad ? 32.0 : min(34.0, max(24.0, safeH * 0.036))
-                    let maxAllowedCardH = max(170, (safeH - cardGap - 64) / 2)
-                    let cardH = min(maxAllowedCardH, max(188, cardW * 0.685))
+                    let cardGap = isPad ? 22.0 : min(20.0, max(14.0, safeH * 0.022))
+                    let maxAllowedCardH = max(132, (safeH - cardGap * 2 - 48) / 3)
+                    let cardH = min(maxAllowedCardH, max(142, cardW * 0.48))
 
                     VStack(spacing: cardGap) {
                         WorkspaceLauncherCard(
                             iconName: "WorkspaceOnDutyIcon",
                             title: "On Duty",
+                            microStatus: dutyMicroStatus,
                             cardWidth: cardW,
                             cardHeight: cardH,
                             orbitalVariant: .upper,
@@ -70,12 +116,25 @@ struct WorkspaceLauncherHomeView: View {
                         WorkspaceLauncherCard(
                             iconName: "WorkspaceWuMindIcon",
                             title: "WuMind",
+                            microStatus: wumindMicroStatus,
                             cardWidth: cardW,
                             cardHeight: cardH,
                             orbitalVariant: .lower,
                             accessibilityID: "workspace.home.wumind",
                             accessibilityLabel: "WuMind",
                             action: onSelectWuMind
+                        )
+
+                        WorkspaceLauncherCard(
+                            iconName: "WorkspaceGamesIcon",
+                            title: "Games",
+                            microStatus: gamesMicroStatus,
+                            cardWidth: cardW,
+                            cardHeight: cardH,
+                            orbitalVariant: .third,
+                            accessibilityID: "workspace.home.games",
+                            accessibilityLabel: "Games 游戏",
+                            action: onSelectGames
                         )
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -91,10 +150,12 @@ private struct WorkspaceLauncherCard: View {
     enum OrbitalVariant {
         case upper
         case lower
+        case third
     }
 
     let iconName: String
     let title: String
+    let microStatus: String?
     let cardWidth: CGFloat
     let cardHeight: CGFloat
     let orbitalVariant: OrbitalVariant
@@ -102,14 +163,14 @@ private struct WorkspaceLauncherCard: View {
     let accessibilityLabel: String
     let action: () -> Void
 
-    private var cornerRadius: CGFloat { 28 }
+    private var cornerRadius: CGFloat { 26 }
 
     var body: some View {
-        let iconSize = max(84, min(cardHeight * 0.455, 134))
-        let titleFontSize = max(24, min(cardWidth * 0.088, 36))
-        let leadingInset = max(18, min(cardWidth * 0.068, 30))
-        let trailingInset = max(20, min(cardWidth * 0.072, 32))
-        let iconToTitleGap = max(14, min(cardWidth * 0.054, 24))
+        let iconSize = max(58, min(cardHeight * 0.50, cardWidth * 0.28, 108))
+        let titleFontSize = max(19, min(cardWidth * 0.084, 32))
+        let leadingInset = max(14, min(cardWidth * 0.064, 28))
+        let trailingInset = max(14, min(cardWidth * 0.066, 28))
+        let iconToTitleGap = max(10, min(cardWidth * 0.048, 22))
 
         Button {
             Haptics.tap()
@@ -151,7 +212,7 @@ private struct WorkspaceLauncherCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     .allowsHitTesting(false)
 
-                // Crisp single-midline card content: Official Icon | Left-Aligned Title | Spacer | Hairline Arrow
+                // Crisp single-midline card content: Official Icon | Title (+ optional 1-line micro status) | Arrow
                 HStack(spacing: 0) {
                     Image(iconName)
                         .resizable()
@@ -161,18 +222,28 @@ private struct WorkspaceLauncherCard: View {
                         .shadow(color: Color.black.opacity(0.62), radius: 12, x: 0, y: 6)
                         .accessibilityHidden(true)
 
-                    Text(title)
-                        .font(.system(size: titleFontSize, weight: .regular, design: .default))
-                        .tracking(0.25)
-                        .foregroundStyle(Color.white.opacity(0.95))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.84)
-                        .padding(.leading, iconToTitleGap)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.system(size: titleFontSize, weight: .regular, design: .default))
+                            .tracking(0.25)
+                            .foregroundStyle(Color.white.opacity(0.95))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
 
-                    Spacer(minLength: 10)
+                        if let microStatus, !microStatus.isEmpty {
+                            Text(microStatus)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.48))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .padding(.leading, iconToTitleGap)
+
+                    Spacer(minLength: 8)
 
                     Image(systemName: "arrow.right")
-                        .font(.system(size: max(20, min(cardWidth * 0.064, 26)), weight: .light))
+                        .font(.system(size: max(18, min(cardWidth * 0.06, 24)), weight: .light))
                         .foregroundStyle(Color.white.opacity(0.90))
                         .accessibilityHidden(true)
                 }
@@ -225,11 +296,17 @@ private struct WorkspaceOrbitalOverlay: View {
             let strokeThin = Color.white.opacity(0.11)
             let strokeFaint = Color.white.opacity(0.065)
 
+            let upperYOffset: CGFloat = switch variant {
+            case .upper: -h * 0.28
+            case .lower: -h * 0.22
+            case .third: -h * 0.16
+            }
+
             // Upper-right orbital ellipse
             var upperArc = Path()
             let upperRect = CGRect(
                 x: w * 0.48,
-                y: variant == .upper ? -h * 0.28 : -h * 0.22,
+                y: upperYOffset,
                 width: w * 0.62,
                 height: h * 0.76
             )
@@ -239,7 +316,7 @@ private struct WorkspaceOrbitalOverlay: View {
             // Secondary sweeping orbital trajectory across right corner
             var sweepArc = Path()
             let sweepRect = CGRect(
-                x: w * 0.58,
+                x: w * (variant == .third ? 0.54 : 0.58),
                 y: -h * 0.12,
                 width: w * 0.60,
                 height: h * 0.64
@@ -251,7 +328,7 @@ private struct WorkspaceOrbitalOverlay: View {
             var lowerArc = Path()
             let lowerRect = CGRect(
                 x: w * 0.44,
-                y: h * 0.72,
+                y: h * (variant == .third ? 0.68 : 0.72),
                 width: w * 0.66,
                 height: h * 0.62
             )

@@ -8,6 +8,7 @@ struct SettingsView: View {
     @StateObject private var wumindRouting = WuMindRoutingSliceObserver()
     private var wumind: WuMindStore { WuMindStore.shared }
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("launcher.showLiveStatus") private var showLauncherLiveStatus = true
     @State private var aliasText = ""
     /// 用户在这页真的改过名字 / 密码才存（页面里的值可能是旧的，别写回去）
     @State private var aliasEdited = false
@@ -436,6 +437,8 @@ struct SettingsView: View {
                     Label("班次类型与颜色", systemImage: "paintpalette")
                 }
             }
+            Toggle("首页卡片显示实时状态", isOn: $showLauncherLiveStatus)
+                .accessibilityIdentifier("settings.launcherLiveStatus")
             Picker("外观", selection: $store.settings.appearance) {
                 ForEach(Appearance.allCases) { Text($0.title).tag($0) }
             }

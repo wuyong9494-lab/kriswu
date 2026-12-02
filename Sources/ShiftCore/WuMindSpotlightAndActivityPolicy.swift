@@ -7,6 +7,9 @@ public enum WuMindDeepLink: Equatable, Sendable {
     case conversation(UUID)
     case work(String)
     case works
+    case newChat
+    case voice
+    case studio(String)
 
     public var url: URL {
         switch self {
@@ -18,6 +21,14 @@ public enum WuMindDeepLink: Equatable, Sendable {
             return URL(string: "shiftreminder://wumind/work/\(encoded)")!
         case .works:
             return URL(string: "shiftreminder://wumind/works")!
+        case .newChat:
+            return URL(string: "shiftreminder://wumind/new")!
+        case .voice:
+            return URL(string: "shiftreminder://wumind/voice")!
+        case .studio(let name):
+            let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+            let encoded = name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name
+            return URL(string: "shiftreminder://wumind/studio/\(encoded)")!
         }
     }
 
@@ -38,6 +49,17 @@ public enum WuMindDeepLink: Equatable, Sendable {
             return .work(clean)
         case "works":
             return .works
+        case "new":
+            return .newChat
+        case "voice":
+            return .voice
+        case "studio":
+            guard parts.count >= 2 else { return nil }
+            let studioID = (parts[1].removingPercentEncoding ?? parts[1])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            guard !studioID.isEmpty, studioID.count <= 32 else { return nil }
+            return .studio(studioID)
         default:
             return nil
         }

@@ -936,3 +936,213 @@ struct WuMindTurnCitationsSection: View {
         .padding(.vertical, 3)
     }
 }
+
+// MARK: - Slash Commands (`/`) & `@` Mention Floating Autocomplete Bar
+
+enum WuMindComposerMentionItem: Identifiable {
+    case project(WuMindProject)
+    case skill(WuMindSkill)
+    case work(WuMindLocalWork)
+    case dutyToday
+
+    var id: String {
+        switch self {
+        case .project(let p): return "proj-\(p.id.uuidString)"
+        case .skill(let s): return "skill-\(s.id)"
+        case .work(let w): return "work-\(w.id)"
+        case .dutyToday: return "duty-today"
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .project: return "项目"
+        case .skill: return "技能"
+        case .work(let w): return w.workType.title
+        case .dutyToday: return "值班"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .project(let p): return p.name
+        case .skill(let s): return s.name
+        case .work(let w): return w.title.isEmpty ? w.workType.title : w.title
+        case .dutyToday: return "今日值班与任务"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .project(let p): return p.icon
+        case .skill(let s): return s.icon
+        case .work(let w): return w.workType.iconName
+        case .dutyToday: return "calendar.badge.clock"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .project(let p): return WuMindTintPalette.color(for: p.colorKey)
+        case .skill: return .indigo
+        case .work: return .purple
+        case .dutyToday: return .teal
+        }
+    }
+}
+
+/// Lightweight floating autocomplete bar triggered only when composer starts with `/` or ends with `@query`.
+struct WuMindComposerAutocompleteBar: View {
+    let draftText: String
+    @ObservedObject var store: WuMindStore
+    @ObservedObject private var worksStore = WuMindWorksStore.shared
+    let isTemporaryChat: Bool
+    let allowInternal: Bool
+    let elevatedSurface: Color
+    let subtleBorder: Color
+    let onSelectSlashCommand: (WuMindSlashCommand) -> Void
+    let onSelectMention: (WuMindComposerMentionItem) -> Void
+
+    private var slashMatches: [WuMindSlashCommand] {
+        guard !isTemporaryChat else { return [] }
+        return WuMindSlashCommand.suggestions(for: draftText, allowInternal: allowInternal)
+    }
+
+    private var mentionMatches: [WuMindComposerMentionItem] {
+        guard !isTemporaryChat, slashMatches.isEmpty,
+              let token = WuMindMentionQuery.trailingMention(in: draftText) else {
+            return []
+        }
+        let q = token.query.lowercased()
+        var items: [WuMindComposerMentionItem] = []
+        if allowInternal {
+            let dutyKeywords = "今日值班排班任务交班duty"
+            if q.isEmpty || dutyKeywords.localizedCaseInsensitiveContains(q) {
+                items.append(.dutyToday)
+            }
+        }
+        for proj in store.projects {
+            if q.isEmpty || proj.name.localizedCaseInsensitiveContains(q) || "项目".contains(q) {
+                items.append(.project(proj))
+            }
+        }
+        for skill in store.allSkills {
+            if q.isEmpty || skill.name.localizedCaseInsensitiveContains(q) || skill.summary.localizedCaseInsensitiveContains(q) || "技能".contains(q) {
+                items.append(.skill(skill))
+            }
+        }
+        for work in worksStore.works.prefix(10) {
+            let label = work.title.isEmpty ? work.workType.title : work.title
+            if q.isEmpty || label.localizedCaseInsensitiveContains(q) || work.workType.title.localizedCaseInsensitiveContains(q) || "作品".contains(q) {
+                items.append(.work(work))
+            }
+        }
+        return Array(items.prefix(8))
+    }
+
+    var body: some View {
+        if !slashMatches.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Image(systemName: "command")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.indigo)
+                    Text("快捷指令")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("点选执行")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(slashMatches.prefix(6)) { cmd in
+                            Button {
+                                Haptics.select()
+                                onSelectSlashCommand(cmd)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: cmd.icon)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(.indigo)
+                                        .frame(width: 26, height: 26)
+                                        .background(Color.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        HStack(spacing: 6) {
+                                            Text(cmd.trigger)
+                                                .font(.caption.weight(.bold).monospaced())
+                                                .foregroundStyle(.indigo)
+                                            Text(cmd.title)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                        }
+                                        Text(cmd.subtitle)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "arrow.turn.down.left")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("wumind.slash.\(cmd.id)")
+                        }
+                    }
+                    .padding(.bottom, 6)
+                }
+                .frame(maxHeight: 220)
+            }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(subtleBorder, lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+            .accessibilityIdentifier("wumind.slash.panel")
+        } else if !mentionMatches.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(mentionMatches) { item in
+                        Button {
+                            Haptics.select()
+                            onSelectMention(item)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(item.tint)
+                                Text(item.badge)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(item.tint)
+                                Text(item.title)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(minHeight: 36)
+                            .background(elevatedSurface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(item.tint.opacity(0.28), lineWidth: 0.9))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .accessibilityIdentifier("wumind.mention.panel")
+        }
+    }
+}

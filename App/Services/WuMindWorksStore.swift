@@ -136,6 +136,23 @@ final class WuMindWorksStore: ObservableObject {
         WuMindSpotlightIndexer.shared.reindexWorks(works, ownerID: owner) { [weak self] work in
             self?.localThumbnailURL(for: work)
         }
+        publishQuickWidgetSnapshot()
+    }
+
+    func publishQuickWidgetSnapshot(conversationCountOverride: Int? = nil) {
+        let activeJobs = works.filter(\.isInProgress).count
+        let latest = works.first
+        let convCount = conversationCountOverride ?? WuMindQuickWidgetStore.load()?.conversationCount ?? 0
+        WuMindQuickWidgetStore.save(
+            WuMindQuickWidgetSnapshot(
+                activeJobCount: activeJobs,
+                latestWorkTitle: latest.map { $0.title.isEmpty ? $0.workType.title : $0.title },
+                latestWorkTypeTitle: latest?.workType.title,
+                latestWorkID: latest?.id,
+                conversationCount: convCount,
+                updatedAt: Date()
+            )
+        )
     }
 
     /// iOS Data Storage Guidelines (2.23): thumbnails are re-generable and cloud-synced assets are
@@ -1237,6 +1254,7 @@ final class WuMindWorksStore: ObservableObject {
         if let data = try? JSONEncoder().encode(trimmed) {
             try? data.write(to: indexURL(for: owner), options: .atomic)
         }
+        publishQuickWidgetSnapshot()
     }
 
     private func writeFile(_ data: Data, name: String, owner: String) -> Bool {

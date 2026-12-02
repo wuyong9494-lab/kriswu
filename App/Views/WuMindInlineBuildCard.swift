@@ -144,6 +144,7 @@ struct WuMindChatArtifactPreview: View {
     let work: WuMindLocalWork
     var onReopenPPT: ((WuMindPPTDeck, String) -> Void)? = nil
     var onReopenScene3D: ((String, String) -> Void)? = nil
+    var onDismissPane: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var scene: WuMindSpatialSceneDocument?
     @State private var sceneSource: String?
@@ -191,7 +192,11 @@ struct WuMindChatArtifactPreview: View {
                 .navigationTitle(work.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") {
+                            if let onDismissPane { onDismissPane() } else { dismiss() }
+                        }
+                    }
                     if let sceneSource, let onReopenScene3D {
                         ToolbarItem(placement: .primaryAction) {
                             Button("编辑场景") { onReopenScene3D(sceneSource, work.id) }

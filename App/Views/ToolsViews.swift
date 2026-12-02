@@ -32,39 +32,100 @@ struct SwapHelperView: View {
                 SyncNowButton(source: "找人换班")
             } else if list.isEmpty {
                 Text("那天没找到合适的人。").foregroundStyle(.secondary)
-            }
-            ForEach(list, id: \.name) { c in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Avatar(name: c.name, size: 32)
-                        Text(c.name).font(DS.Font.headline)
-                        Text(c.thatDay).font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Text("本月已上 \(c.recentWork) 天").font(.caption).foregroundStyle(.secondary)
+            } else {
+                let adviceList = DutyIntelligenceEngine.recommendSwaps(
+                    day: day,
+                    myPostDisplay: store.matcher.displayName(myPost),
+                    candidates: list,
+                    roster: store.roster,
+                    matcher: store.matcher,
+                    topCount: 3
+                )
+                if !adviceList.isEmpty {
+                    Section {
+                        ForEach(adviceList) { advice in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Avatar(name: advice.candidate.name, size: 30)
+                                    Text(advice.candidate.name)
+                                        .font(DS.Font.headline)
+                                    Spacer()
+                                    Text("匹配度 \(advice.matchScore)%")
+                                        .font(.caption2.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(DS.Palette.accent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(DS.Palette.accentSoft, in: Capsule())
+                                }
+                                Text(advice.summaryReason)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: DS.Space.s) {
+                                    Button {
+                                        UIPasteboard.general.string = advice.messageText
+                                        Haptics.success()
+                                        ToastCenter.shared.show("已复制推荐话术，去微信发给\(advice.candidate.name)", style: .success)
+                                    } label: {
+                                        Label("复制推荐话术", systemImage: "doc.on.doc")
+                                    }
+                                    if !AppAccountManager.shared.isExternalRestricted {
+                                        Button {
+                                            Haptics.tap()
+                                            let prompt = "请帮我将下面这段换班请求润色得更礼貌自然、简明不客套（只输出最终微信消息）：\n\n\(advice.messageText)"
+                                            WuMindStore.shared.handoffDutyDraftToWuMind(prompt)
+                                        } label: {
+                                            Label("WuMind 润色", systemImage: "sparkles")
+                                        }
+                                        .accessibilityIdentifier("duty.swap.wumind.\(advice.candidate.name)")
+                                    }
+                                }
+                                .font(.caption)
+                                .buttonStyle(.bordered)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    } header: {
+                        Text("智能优先推荐（综合欠班 · 互换 · 本月均衡度）")
                     }
-                    if !c.reasons.isEmpty {
-                        Text(c.reasons.joined(separator: " · ")).font(.subheadline)
-                            .foregroundStyle(c.owesMe > 0 ? Color.green : Color.primary)
-                    }
-                    if !c.returnDays.isEmpty {
-                        Text("可以换回来的日子：" + c.returnDays.map { "\($0.dateText) \(store.roster[c.name]?[$0].map(store.matcher.displayName) ?? "")" }
-                            .joined(separator: "、"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    let request = requestText(to: c.name, myPost: myPost, returnDays: c.returnDays)
-                    HStack(spacing: DS.Space.s) {
-                        Button {
-                            UIPasteboard.general.string = request
-                            Haptics.success()
-                            ToastCenter.shared.show("已复制，去微信粘贴发给\(c.name)", style: .success)
-                        } label: { Label("复制请求", systemImage: "doc.on.doc") }
-                        ShareLink(item: request) { Label("发给他", systemImage: "square.and.arrow.up") }
-                    }
-                    .font(.caption)
-                    .buttonStyle(.bordered)
-                    .padding(.top, 2)
+                    .accessibilityIdentifier("duty.swap.recommendations")
                 }
-                .padding(.vertical, 2)
+            }
+            if !list.isEmpty {
+                Section("全部可替班人选（\(list.count)）") {
+                    ForEach(list, id: \.name) { c in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Avatar(name: c.name, size: 32)
+                                Text(c.name).font(DS.Font.headline)
+                                Text(c.thatDay).font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Text("本月已上 \(c.recentWork) 天").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !c.reasons.isEmpty {
+                                Text(c.reasons.joined(separator: " · ")).font(.subheadline)
+                                    .foregroundStyle(c.owesMe > 0 ? Color.green : Color.primary)
+                            }
+                            if !c.returnDays.isEmpty {
+                                Text("可以换回来的日子：" + c.returnDays.map { "\($0.dateText) \(store.roster[c.name]?[$0].map(store.matcher.displayName) ?? "")" }
+                                    .joined(separator: "、"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            let request = requestText(to: c.name, myPost: myPost, returnDays: c.returnDays)
+                            HStack(spacing: DS.Space.s) {
+                                Button {
+                                    UIPasteboard.general.string = request
+                                    Haptics.success()
+                                    ToastCenter.shared.show("已复制，去微信粘贴发给\(c.name)", style: .success)
+                                } label: { Label("复制请求", systemImage: "doc.on.doc") }
+                                ShareLink(item: request) { Label("发给他", systemImage: "square.and.arrow.up") }
+                            }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                            .padding(.top, 2)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
             }
         }
         .appList()

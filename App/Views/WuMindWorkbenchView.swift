@@ -37,6 +37,7 @@ struct WuMindWorkbenchView: View {
     @State private var toolQuery = ""
     @FocusState private var searchFocused: Bool
     @State private var showPipelines = false
+    @State private var showRecipes = false
     @State private var showQueue = false
     @State private var showManagement = false
     @State private var showingGlobalSearch = false
@@ -67,6 +68,9 @@ struct WuMindWorkbenchView: View {
                 VStack(alignment: .leading, spacing: DS.Space.l) {
                     headerRow
                     searchBar
+                    if searchTerm.isEmpty && activeCount > 0 {
+                        activeJobsStrip
+                    }
                     if wide && searchTerm.isEmpty {
                         HStack(alignment: .top, spacing: DS.Space.xl) {
                             directory(columns: columns)
@@ -141,14 +145,40 @@ struct WuMindWorkbenchView: View {
     private struct StudioEntry: Identifiable {
         let id: String
         let title: String
+        let subtitle: String
         let icon: String
+        let tint: Color
         let keywords: String
         let action: () -> Void
     }
 
+    private static func studioStyle(for destination: WuMindWorkspaceView.ToolboxDestination) -> (subtitle: String, tint: Color) {
+        switch destination {
+        case .image: return ("文生图 · 参考重绘", .pink)
+        case .video: return ("分镜成片 · 后台追踪", .purple)
+        case .ppt: return ("大纲到可编辑幻灯片", .orange)
+        case .spatial3d: return ("户型与交互 3D 场景", .cyan)
+        case .tender: return ("招标解析 · 应标编写", .teal)
+        case .code: return ("可运行单文件小应用", .blue)
+        case .live: return ("低延迟实时语音通话", .green)
+        case .speech: return ("语音合成与高精度转写", .mint)
+        case .work: return ("公文润色与办公辅助", .indigo)
+        case .agentOS: return ("多步自主工具执行", .indigo)
+        case .hub: return ("全部 AI 工具目录", .indigo)
+        }
+    }
+
     private var studioEntries: [StudioEntry] {
         WuMindStudioLink.all.map { studio in
-            StudioEntry(id: studio.workbenchID, title: studio.title, icon: studio.icon, keywords: studio.keywords) {
+            let style = Self.studioStyle(for: studio.destination)
+            return StudioEntry(
+                id: studio.workbenchID,
+                title: studio.title,
+                subtitle: style.subtitle,
+                icon: studio.icon,
+                tint: style.tint,
+                keywords: studio.keywords
+            ) {
                 onOpenTool(studio.destination)
             }
         }
@@ -156,16 +186,71 @@ struct WuMindWorkbenchView: View {
 
     private var managementEntries: [StudioEntry] {
         [
-            .init(id: "wumind.quick.research", title: "深度调研", icon: "globe", keywords: "搜索 核验 联网", action: onStartDeepResearch),
-            .init(id: "wumind.quick.plugins", title: "插件", icon: "puzzlepiece.extension", keywords: "连接器 GitHub", action: onOpenInChatConnectors),
-            .init(id: "ai.providers.open", title: "全部工具", icon: "square.grid.2x2", keywords: "工坊 工具") { onOpenTool(.hub) },
-            .init(id: "wumind.dock.projects", title: "项目空间", icon: "folder", keywords: "知识库 项目", action: onOpenProjects),
-            .init(id: "wumind.dock.schedules", title: "定时任务", icon: "clock", keywords: "提醒 日程", action: onOpenSchedules),
-            .init(id: "wumind.dock.models", title: "模型与密钥", icon: "cpu", keywords: "API Key", action: onOpenModelHub),
-            .init(id: "wumind.wallet.open", title: "钱包", icon: "wallet.bifold", keywords: "计费 充值 余额", action: onOpenWallet),
-            .init(id: "wumind.dock.skills", title: "技能", icon: "bolt", keywords: "智能体 自定义", action: onOpenSkills),
-            .init(id: "wumind.dock.works", title: "作品", icon: "tray", keywords: "历史 文件", action: onSwitchToWorks),
+            .init(id: "wumind.quick.research", title: "深度调研", subtitle: "联网检索并核验多源原文", icon: "globe", tint: .blue, keywords: "搜索 核验 联网", action: onStartDeepResearch),
+            .init(id: "wumind.quick.plugins", title: "插件", subtitle: "GitHub 与对话内连接器", icon: "puzzlepiece.extension", tint: .purple, keywords: "连接器 GitHub", action: onOpenInChatConnectors),
+            .init(id: "ai.providers.open", title: "全部工具", subtitle: "查看所有内置创作工坊", icon: "square.grid.2x2", tint: .indigo, keywords: "工坊 工具") { onOpenTool(.hub) },
+            .init(id: "wumind.dock.projects", title: "项目空间", subtitle: "专属知识库与指令上下文", icon: "folder", tint: .orange, keywords: "知识库 项目", action: onOpenProjects),
+            .init(id: "wumind.dock.schedules", title: "定时任务", subtitle: "锁屏云端定时巡检与简报", icon: "clock", tint: .teal, keywords: "提醒 日程", action: onOpenSchedules),
+            .init(id: "wumind.dock.models", title: "模型与密钥", subtitle: "内置通道与自有 API Key", icon: "cpu", tint: .indigo, keywords: "API Key", action: onOpenModelHub),
+            .init(id: "wumind.wallet.open", title: "钱包", subtitle: "余额明细、流量包与兑换码", icon: "wallet.bifold", tint: .green, keywords: "计费 充值 余额", action: onOpenWallet),
+            .init(id: "wumind.dock.skills", title: "技能", subtitle: "自定义智能体角色模板", icon: "bolt", tint: .yellow, keywords: "智能体 自定义", action: onOpenSkills),
+            .init(id: "wumind.dock.works", title: "作品", subtitle: "全部生成资产与版本历史", icon: "tray", tint: .pink, keywords: "历史 文件", action: onSwitchToWorks),
         ]
+    }
+
+    private var activeJobsStrip: some View {
+        let running = worksStore.works.filter(\.isInProgress)
+        return VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.indigo)
+                    .frame(width: 7, height: 7)
+                Text("正在生成（\(running.count)）")
+                    .font(DS.Font.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DS.Space.s) {
+                    ForEach(running.prefix(6)) { work in
+                        Button {
+                            Haptics.tap()
+                            selectedDetailWork = work
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: work.workType.iconName)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.indigo)
+                                    Text(work.title.isEmpty ? work.workType.title : work.title)
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text("\(max(5, work.progress))%")
+                                        .font(.caption2.monospacedDigit().weight(.bold))
+                                        .foregroundStyle(.indigo)
+                                }
+                                ProgressView(value: Double(max(5, min(100, work.progress))), total: 100)
+                                    .tint(.indigo)
+                                Text(work.statusLabel)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .padding(12)
+                            .frame(width: 210, alignment: .leading)
+                            .background(elevatedSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(Color.indigo.opacity(0.28), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("wumind.workbench.activeJobs")
     }
 
     private var headerRow: some View {
@@ -233,7 +318,7 @@ struct WuMindWorkbenchView: View {
 
     private func directory(columns: Int) -> some View {
         let matches = searchTerm.isEmpty ? studioEntries : (studioEntries + managementEntries).filter {
-            ($0.title + " " + $0.keywords).localizedCaseInsensitiveContains(searchTerm)
+            ($0.title + " " + $0.subtitle + " " + $0.keywords).localizedCaseInsensitiveContains(searchTerm)
         }
         return Group {
             if matches.isEmpty {
@@ -247,8 +332,8 @@ struct WuMindWorkbenchView: View {
     }
 
     private func studioGrid(_ entries: [StudioEntry], columns: Int) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: DS.Space.m), count: columns),
-                  alignment: .leading, spacing: 0) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: DS.Space.s), count: columns),
+                  alignment: .leading, spacing: DS.Space.s) {
             ForEach(entries) { entry in
                 Button {
                     Haptics.tap()
@@ -256,24 +341,42 @@ struct WuMindWorkbenchView: View {
                     entry.action()
                 } label: {
                     HStack(spacing: DS.Space.s) {
-                        Image(systemName: entry.icon)
-                            .resizable()
-                            .scaledToFit()
-                            .foregroundStyle(DS.Palette.iconPrimary)
-                            .frame(width: min(toolIconSize, 44), height: min(toolIconSize, 44))
-                            .accessibilityHidden(true)
-                        Text(entry.title)
-                            .font(.body.weight(.medium))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .foregroundStyle(.primary)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(entry.tint.opacity(0.14))
+                                .frame(width: min(max(38, toolIconSize + 15), 46),
+                                       height: min(max(38, toolIconSize + 15), 46))
+                            Image(systemName: entry.icon)
+                                .font(.system(size: min(toolIconSize * 0.82, 20), weight: .semibold))
+                                .foregroundStyle(entry.tint)
+                        }
+                        .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.title)
+                                .font(.subheadline.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .foregroundStyle(.primary)
+                            if !dynamicTypeSize.isAccessibilitySize {
+                                Text(entry.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
                         Spacer(minLength: 0)
                     }
-                    .padding(.vertical, DS.Space.xs)
-                    .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+                    .background(elevatedSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(subtleBorder, lineWidth: 0.8)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .overlay(alignment: .bottom) { Divider() }
+                .buttonStyle(PressableStyle())
                 .accessibilityIdentifier(entry.id)
             }
         }
@@ -281,6 +384,10 @@ struct WuMindWorkbenchView: View {
 
     private var activityAndManagement: some View {
         VStack(alignment: .leading, spacing: 0) {
+            expandableRow("一键组合流", icon: "wand.and.stars",
+                          id: "wumind.workbench.recipes", expanded: $showRecipes)
+            if showRecipes { workflowRecipesSection }
+            Divider()
             expandableRow("继续编辑", icon: "clock.arrow.circlepath",
                           id: "wumind.workbench.continue", expanded: $showPipelines)
             if showPipelines { multiStepPipelinesSection }
@@ -295,6 +402,89 @@ struct WuMindWorkbenchView: View {
                           id: "wumind.workbench.manage", expanded: $showManagement)
             if showManagement { studioGrid(managementEntries, columns: 1) }
         }
+    }
+
+    private var workflowRecipesSection: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            recipeCard(
+                title: "深度调研 → 商业 PPT 大纲",
+                subtitle: "自动开启联网搜索，产出带来源的结构化 8 页演示大纲",
+                icon: "globe.badge.chevron.backward",
+                tint: .orange,
+                id: "wumind.recipe.researchToPPT"
+            ) {
+                store.handoffPromptToWuMind(
+                    "请先联网调研最新公开数据并标注来源，再整理一份可直接导入 PPT 工坊的 8 页高管汇报大纲（每页含标题、3 条要点、核心数据指标）：\n主题：",
+                    enableWebSearch: true
+                )
+            }
+            recipeCard(
+                title: "笔记 / 纪要 → 决策汇报稿",
+                subtitle: "提炼核心结论、风险清单与可执行 Next Steps",
+                icon: "doc.text.magnifyingglass",
+                tint: .indigo,
+                id: "wumind.recipe.notesToBrief"
+            ) {
+                store.handoffPromptToWuMind(
+                    "请将以下原始笔记/纪要整理为结构化汇报稿（一页结论、关键事实、待决策风险、下周行动项与责任人）：\n\n"
+                )
+            }
+            recipeCard(
+                title: "一句话创意 → 短剧分镜脚本",
+                subtitle: "输出 6 镜头竖屏短剧分镜、台词与画面提示词",
+                icon: "film.stack",
+                tint: .purple,
+                id: "wumind.recipe.ideaToDrama"
+            ) {
+                store.handoffPromptToWuMind(
+                    "请把下面的一句话创意扩展成 6 镜头竖屏短剧分镜脚本（含景别、画面英文生成词、人物台词、时长与节奏转场）：\n创意："
+                )
+            }
+        }
+        .padding(.bottom, DS.Space.s)
+    }
+
+    private func recipeCard(
+        title: String,
+        subtitle: String,
+        icon: String,
+        tint: Color,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 34, height: 34)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.8))
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier(id)
     }
 
     private func expandableRow(_ title: String, icon: String, id: String, expanded: Binding<Bool>) -> some View {

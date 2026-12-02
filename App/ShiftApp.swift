@@ -171,7 +171,7 @@ extension Notification.Name {
 }
 
 struct RootView: View {
-    enum ActiveWorkspace: String, Hashable { case home, duty, wumind }
+    enum ActiveWorkspace: String, Hashable { case home, duty, wumind, games }
     enum Tab: String, CaseIterable { case today, calendar, stats, games, site, settings }
     enum ExternalTab: String, CaseIterable { case wumind, games, profile }
     @EnvironmentObject private var store: AppStore
@@ -334,12 +334,13 @@ struct RootView: View {
                 NavigationStack { ScreenCatalog.view(screen) }
                     .onAppear { ScreenCatalog.scrollIfAsked() }
             } else {
-                // 三层持久化 ZStack（工作区选择首页 / On Duty / WuMind）：
+                // 四层持久化 ZStack（工作区选择首页 / On Duty / WuMind / Games）：
                 // 任一工作区返回首页时绝不卸载视图树，所有草稿、图片/视频后台生成任务与导航进度原样保留。
                 ZStack {
                     WorkspaceLauncherHomeView(
                         onSelectDuty: { switchWorkspace(to: .duty) },
-                        onSelectWuMind: { switchWorkspace(to: .wumind) }
+                        onSelectWuMind: { switchWorkspace(to: .wumind) },
+                        onSelectGames: { switchWorkspace(to: .games) }
                     )
                     .opacity(activeWorkspace == .home ? 1 : 0)
                     .zIndex(activeWorkspace == .home ? 2 : 0)
@@ -360,6 +361,14 @@ struct RootView: View {
                             .zIndex(activeWorkspace == .wumind ? 2 : 0)
                             .allowsHitTesting(activeWorkspace == .wumind)
                             .accessibilityHidden(activeWorkspace != .wumind)
+                    }
+
+                    if activeWorkspace == .games || visitedWorkspaces.contains(.games) {
+                        gamesWorkspaceContent
+                            .opacity(activeWorkspace == .games ? 1 : 0)
+                            .zIndex(activeWorkspace == .games ? 2 : 0)
+                            .allowsHitTesting(activeWorkspace == .games)
+                            .accessibilityHidden(activeWorkspace != .games)
                     }
                 }
             }
@@ -474,6 +483,11 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openRoute)) { _ in openPendingRoute() }
         .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithDutyDraft)) { _ in
             guard !account.isExternalRestricted else { return }
+            rootSheet = nil
+            openDay = nil
+            switchWorkspace(to: .wumind, considerWhatsNew: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithPromptDraft)) { _ in
             rootSheet = nil
             openDay = nil
             switchWorkspace(to: .wumind, considerWhatsNew: false)
@@ -613,6 +627,13 @@ struct RootView: View {
                 onClose: nil,
                 onReturnHome: { returnToLauncherHome() }
             )
+        }
+    }
+
+    /// 独立 Games 游戏工作区（从首页「Games」卡片直达，左上角返回首页）
+    private var gamesWorkspaceContent: some View {
+        NavigationStack {
+            GamesHomeView(onReturnHome: { returnToLauncherHome() })
         }
     }
 

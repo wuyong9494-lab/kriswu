@@ -141,7 +141,42 @@ struct WuMindGlobalSearchSheet: View {
 
     @State private var query: String = ""
     @State private var scope: ScopeFilter = .all
+    @State private var recentQueries: [String] = []
     @FocusState private var searchFocused: Bool
+
+    private var recentDefaultsKey: String {
+        WuMindAccountScopeRegistry.shared.defaultsKey("wumind.globalSearch.recent")
+    }
+
+    private func loadRecentQueries() {
+        recentQueries = UserDefaults.standard.stringArray(forKey: recentDefaultsKey) ?? []
+    }
+
+    private func recordRecentQuery(_ raw: String) {
+        let updated = WuMindSearchHighlight.recordRecentQuery(raw, into: recentQueries, limit: 8)
+        recentQueries = updated
+        UserDefaults.standard.set(updated, forKey: recentDefaultsKey)
+    }
+
+    private func clearRecentQueries() {
+        recentQueries = []
+        UserDefaults.standard.removeObject(forKey: recentDefaultsKey)
+    }
+
+    private func highlightedText(_ source: String) -> AttributedString {
+        let spans = WuMindSearchHighlight.spans(in: source, query: trimmedQuery)
+        var result = AttributedString()
+        for span in spans {
+            var part = AttributedString(span.text)
+            if span.isMatch {
+                part.backgroundColor = Color.accentColor.opacity(0.22)
+                part.foregroundColor = Color.primary
+                part.inlinePresentationIntent = .stronglyEmphasized
+            }
+            result.append(part)
+        }
+        return result
+    }
 
     private var availableScopes: [ScopeFilter] {
         account.isExternalRestricted
@@ -217,10 +252,12 @@ struct WuMindGlobalSearchSheet: View {
                 if account.isExternalRestricted && scope == .workLog {
                     scope = .all
                 }
+                loadRecentQueries()
                 searchFocused = true
             }
             .onChange(of: store.currentStorageOwnerID) { _ in
                 query = ""
+                loadRecentQueries()
             }
         }
     }
@@ -238,7 +275,10 @@ struct WuMindGlobalSearchSheet: View {
             .autocorrectionDisabled()
             .focused($searchFocused)
             .submitLabel(.search)
-            .onSubmit { searchFocused = false }
+            .onSubmit {
+                recordRecentQuery(trimmedQuery)
+                searchFocused = false
+            }
             .accessibilityIdentifier("wumind.globalSearch.input")
 
             if !query.isEmpty {
@@ -285,20 +325,62 @@ struct WuMindGlobalSearchSheet: View {
     }
 
     private var emptyPromptView: some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: "text.magnifyingglass")
-                .font(.system(size: 34))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(account.isExternalRestricted ? "跨对话与作品实时检索" : "跨对话、作品与工作留痕统一检索")
-                .font(.headline)
-            Text("基于本机账号隔离 FTS5 索引，输入关键词即可直达对应记录。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-            Spacer()
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.Space.l) {
+                if !recentQueries.isEmpty {
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        HStack {
+                            Text("最近搜索")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("清空") {
+                                Haptics.tap()
+                                clearRecentQueries()
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("wumind.globalSearch.clearRecent")
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(recentQueries, id: \.self) { term in
+                                    Button {
+                                        Haptics.select()
+                                        query = term
+                                    } label: {
+                                        Label(term, systemImage: "clock.arrow.circlepath")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 7)
+                                            .background(DS.Palette.surfaceSunken, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, DS.Space.m)
+                    .padding(.top, DS.Space.m)
+                }
+
+                VStack(spacing: 12) {
+                    Image(systemName: "text.magnifyingglass")
+                        .font(.system(size: 34))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(account.isExternalRestricted ? "跨对话与作品实时检索" : "跨对话、作品与工作留痕统一检索")
+                        .font(.headline)
+                    Text("基于本机账号隔离 FTS5 索引，输入关键词即可直达对应记录并高亮命中词。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, recentQueries.isEmpty ? 96 : 48)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -331,7 +413,7 @@ struct WuMindGlobalSearchSheet: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(hit.title)
+                    Text(highlightedText(hit.title))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -345,7 +427,7 @@ struct WuMindGlobalSearchSheet: View {
                 }
 
                 if !hit.snippet.isEmpty {
-                    Text(hit.snippet)
+                    Text(highlightedText(hit.snippet))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -378,6 +460,7 @@ struct WuMindGlobalSearchSheet: View {
     }
 
     private func openHit(_ hit: WuMindGlobalSearchHit) {
+        recordRecentQuery(trimmedQuery)
         switch hit.domain {
         case .conversation:
             guard let id = UUID(uuidString: hit.targetID) else { return }

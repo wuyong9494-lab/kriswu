@@ -16,14 +16,20 @@ struct WuMindWorksView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var worksStore = WuMindWorksStore.shared
     @ObservedObject private var wmStore = WuMindStore.shared
+    @AppStorage("wumind.works.gridMode") private var isGridMode = true
+    @Namespace private var galleryNamespace
     @State private var selectedFilter: WuMindWorkType?
     @State private var searchText: String = ""
     @State private var activeWork: WuMindLocalWork? = nil
     @State private var handledInitialWorkID: String? = nil
     @State private var refreshingWorkID: String? = nil
     @State private var retryingUploadID: String? = nil
+    @State private var isSelecting = false
+    @State private var selectedWorkIDs: Set<String> = []
+    @State private var confirmingBatchDelete = false
 
     init(
         initialFilter: WuMindWorkType? = nil,
@@ -50,6 +56,7 @@ struct WuMindWorksView: View {
             $0.title.lowercased().contains(q)
                 || $0.prompt.lowercased().contains(q)
                 || $0.modelID.lowercased().contains(q)
+                || $0.workType.title.lowercased().contains(q)
         }
     }
 
@@ -68,7 +75,11 @@ struct WuMindWorksView: View {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("关闭") { dismiss() }
                             }
-                            ToolbarItem(placement: .topBarTrailing) {
+                            ToolbarItemGroup(placement: .topBarTrailing) {
+                                if !filteredWorks.isEmpty {
+                                    selectToggleButton
+                                    layoutToggleButton
+                                }
                                 refreshButton
                             }
                         }
@@ -77,7 +88,7 @@ struct WuMindWorksView: View {
         }
         .sheet(item: $activeWork) { work in
             let retry = initialFilter == nil || initialFilter == work.workType ? onRetryWork : nil
-            WuMindWorkDetailSheet(
+            let detail = WuMindWorkDetailSheet(
                 work: work,
                 onReopenPPT: onReopenPPT.map { open in
                     { deck, workID in
@@ -98,6 +109,27 @@ struct WuMindWorksView: View {
                     }
                 }
             )
+            if #available(iOS 18.0, *) {
+                detail.navigationTransition(.zoom(sourceID: work.id, in: galleryNamespace))
+            } else {
+                detail
+            }
+        }
+        .confirmationDialog(
+            "删除选中的 \(selectedWorkIDs.count) 项作品？",
+            isPresented: $confirmingBatchDelete,
+            titleVisibility: .visible
+        ) {
+            Button("删除 \(selectedWorkIDs.count) 项作品", role: .destructive) {
+                for id in selectedWorkIDs {
+                    worksStore.deleteWork(id: id)
+                }
+                selectedWorkIDs.removeAll()
+                isSelecting = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后本地文件将立即移除，并同步向云端提交删除请求。")
         }
         .onAppear {
             openInitialWorkIfNeeded()
@@ -136,6 +168,38 @@ struct WuMindWorksView: View {
         }
     }
 
+    private var layoutToggleButton: some View {
+        Button {
+            Haptics.tap()
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isGridMode.toggle()
+            }
+        } label: {
+            Image(systemName: isGridMode ? "list.bullet" : "square.grid.2x2")
+                .font(.system(size: 15, weight: .medium))
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isGridMode ? "切换为列表视图" : "切换为画廊视图")
+        .accessibilityIdentifier("wumind.works.layoutToggle")
+    }
+
+    private var selectToggleButton: some View {
+        Button {
+            Haptics.tap()
+            withAnimation(.easeInOut(duration: 0.18)) {
+                isSelecting.toggle()
+                if !isSelecting { selectedWorkIDs.removeAll() }
+            }
+        } label: {
+            Text(isSelecting ? "完成" : "选择")
+                .font(.subheadline.weight(.medium))
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("wumind.works.selectToggle")
+    }
+
     private var refreshButton: some View {
         Button {
             Task { await refreshWorks() }
@@ -150,13 +214,60 @@ struct WuMindWorksView: View {
         .accessibilityIdentifier("wumind.works.refresh")
     }
 
+    private var filterPillStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterPill(title: "全部", count: worksStore.works.count, type: nil)
+                ForEach(WuMindWorkType.allCases) { type in
+                    let count = worksStore.works(of: type).count
+                    if count > 0 || selectedFilter == type {
+                        filterPill(title: type.title, count: count, type: type)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func filterPill(title: String, count: Int, type: WuMindWorkType?) -> some View {
+        let active = selectedFilter == type
+        return Button {
+            Haptics.tap()
+            withAnimation(.easeInOut(duration: 0.18)) {
+                selectedFilter = type
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let type {
+                    Image(systemName: type.iconName)
+                        .font(.caption2.weight(.semibold))
+                }
+                Text("\(title) \(count)")
+                    .font(.caption.weight(active ? .semibold : .medium))
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .background(
+                active ? DS.Palette.accent : DS.Palette.surfaceSunken,
+                in: Capsule()
+            )
+            .foregroundStyle(active ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
     private var embeddedContent: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack {
+            HStack(spacing: 4) {
                 Text("作品")
                     .font(DS.Font.display)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                if !filteredWorks.isEmpty {
+                    selectToggleButton
+                    layoutToggleButton
+                }
                 refreshButton
                     .frame(minWidth: 44, minHeight: 44)
             }
@@ -184,22 +295,30 @@ struct WuMindWorksView: View {
                 .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
                 filterMenu
             }
+            if !worksStore.works.isEmpty {
+                filterPillStrip
+            }
             mainListContent
         }
         .padding(.horizontal, DS.Space.m)
         .padding(.top, DS.Space.m)
-        .frame(maxWidth: DS.readableWidth)
+        .frame(maxWidth: 1120)
         .frame(maxWidth: .infinity)
     }
 
     private var mainListContent: some View {
         VStack(spacing: 0) {
             if !isEmbedded {
-                HStack {
-                    Spacer()
+                HStack(spacing: DS.Space.xs) {
+                    if !worksStore.works.isEmpty {
+                        filterPillStrip
+                    } else {
+                        Spacer()
+                    }
                     filterMenu
                 }
                 .padding(.horizontal, DS.Space.m)
+                .padding(.bottom, 4)
             }
             if worksStore.pendingDeleteCount > 0 {
                 HStack(spacing: 8) {
@@ -240,23 +359,78 @@ struct WuMindWorksView: View {
             if filteredWorks.isEmpty {
                 emptyState
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(filteredWorks) { work in
-                            workCard(work)
+                GeometryReader { geo in
+                    let gridCols = dynamicTypeSize.isAccessibilitySize ? 1 : (geo.size.width >= 760 ? 3 : 2)
+                    ScrollView {
+                        if isGridMode && !dynamicTypeSize.isAccessibilitySize {
+                            LazyVGrid(
+                                columns: Array(repeating: GridItem(.flexible(), spacing: DS.Space.s), count: gridCols),
+                                spacing: DS.Space.s
+                            ) {
+                                ForEach(filteredWorks) { work in
+                                    workGridCard(work)
+                                }
+                            }
+                            .padding(.horizontal, isEmbedded ? 0 : DS.Space.m)
+                            .padding(.vertical, DS.Space.s)
+                        } else {
+                            LazyVStack(spacing: 0) {
+                                ForEach(filteredWorks) { work in
+                                    workCard(work)
+                                }
+                            }
+                            .padding(.horizontal, isEmbedded ? 0 : DS.Space.m)
+                            .padding(.vertical, DS.Space.s)
+                            .frame(maxWidth: DS.readableWidth)
+                            .frame(maxWidth: .infinity)
                         }
                     }
-                    .padding(.horizontal, isEmbedded ? 0 : DS.Space.m)
-                    .padding(.vertical, DS.Space.s)
-                    .frame(maxWidth: DS.readableWidth)
-                    .frame(maxWidth: .infinity)
+                    .refreshable {
+                        await worksStore.syncFromCloud(type: selectedFilter)
+                    }
                 }
-                .refreshable {
-                    await worksStore.syncFromCloud(type: selectedFilter)
-                }
+            }
+
+            if isSelecting {
+                batchSelectionBar
             }
         }
         .appBackground()
+    }
+
+    private var batchSelectionBar: some View {
+        HStack(spacing: DS.Space.m) {
+            Text("已选 \(selectedWorkIDs.count) 项")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            if wmStore.hasGatewayURL {
+                Button {
+                    let ids = Array(selectedWorkIDs)
+                    Task {
+                        for id in ids {
+                            await worksStore.retryAssetUpload(id: id)
+                        }
+                        ToastCenter.shared.show("已完成批量云端同步尝试", style: .success)
+                    }
+                } label: {
+                    Label("同步云端", systemImage: "icloud.and.arrow.up")
+                        .font(.footnote.weight(.semibold))
+                }
+                .disabled(selectedWorkIDs.isEmpty)
+            }
+            Button(role: .destructive) {
+                confirmingBatchDelete = true
+            } label: {
+                Label("删除", systemImage: "trash")
+                    .font(.footnote.weight(.semibold))
+            }
+            .disabled(selectedWorkIDs.isEmpty)
+        }
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private var filterMenu: some View {
@@ -290,11 +464,157 @@ struct WuMindWorksView: View {
         .frame(maxWidth: DS.readableWidth, maxHeight: .infinity)
     }
 
+    private func toggleSelection(for id: String) {
+        Haptics.tap()
+        if selectedWorkIDs.contains(id) {
+            selectedWorkIDs.remove(id)
+        } else {
+            selectedWorkIDs.insert(id)
+        }
+    }
+
+    private func continueWorkInChat(_ work: WuMindLocalWork) {
+        let promptBody = work.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = work.title.isEmpty ? work.workType.title : work.title
+        let draft = "请基于我之前的\(work.workType.title)作品「\(title)」继续优化迭代：\n原提示词：\(promptBody.isEmpty ? "（无）" : promptBody)\n\n本轮修改需求："
+        WuMindStore.shared.handoffPromptToWuMind(draft)
+        if !isEmbedded { dismiss() }
+    }
+
+    @ViewBuilder
+    private func workGridCard(_ work: WuMindLocalWork) -> some View {
+        let selected = selectedWorkIDs.contains(work.id)
+        let card = Button {
+            if isSelecting {
+                toggleSelection(for: work.id)
+            } else {
+                activeWork = work
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(colorForType(work.workType).opacity(0.12))
+                        .aspectRatio(4.0 / 3.0, contentMode: .fit)
+                        .overlay {
+                            if let img = worksStore.loadThumbnailImage(for: work) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                VStack(spacing: 6) {
+                                    Image(systemName: work.workType.iconName)
+                                        .font(.system(size: 28, weight: .semibold))
+                                        .foregroundStyle(colorForType(work.workType))
+                                    if work.isInProgress {
+                                        ProgressView(value: Double(max(5, work.progress)), total: 100)
+                                            .tint(colorForType(work.workType))
+                                            .frame(width: 72)
+                                    }
+                                }
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    HStack(spacing: 4) {
+                        Text(work.workType.title)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.ultraThinMaterial, in: Capsule())
+                        if work.versionNumber > 1 {
+                            Text("v\(work.versionNumber)")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Color.indigo.opacity(0.85), in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                        Spacer(minLength: 4)
+                        if isSelecting {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(selected ? DS.Palette.accent : Color.white.opacity(0.85))
+                                .shadow(radius: 2)
+                        }
+                    }
+                    .padding(8)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(work.title.isEmpty ? "未命名作品" : work.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        statusBadge(for: work)
+                        Spacer(minLength: 2)
+                        Text(work.updatedAt.formatted(date: .abbreviated, time: .omitted))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.bottom, 6)
+            }
+            .padding(6)
+            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(selected ? DS.Palette.accent : Color.primary.opacity(0.08), lineWidth: selected ? 2 : 0.8)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier("wumind.works.open.\(work.id)")
+        .contextMenu {
+            Button {
+                activeWork = work
+            } label: {
+                Label("查看详情", systemImage: "eye")
+            }
+            Button {
+                continueWorkInChat(work)
+            } label: {
+                Label("带入对话继续改", systemImage: "sparkles")
+            }
+            if work.isCompleted, worksStore.localAssetURL(for: work) != nil {
+                Button {
+                    Task { await worksStore.retryAssetUpload(id: work.id) }
+                } label: {
+                    Label("重新同步原文件到云端", systemImage: "icloud.and.arrow.up")
+                }
+            }
+            Button(role: .destructive) {
+                worksStore.deleteWork(id: work.id)
+            } label: {
+                Label("删除作品", systemImage: "trash")
+            }
+        }
+
+        if #available(iOS 18.0, *) {
+            card.matchedTransitionSource(id: work.id, in: galleryNamespace)
+        } else {
+            card
+        }
+    }
+
     private func workCard(_ work: WuMindLocalWork) -> some View {
         Button {
-            activeWork = work
+            if isSelecting {
+                toggleSelection(for: work.id)
+            } else {
+                activeWork = work
+            }
         } label: {
             HStack(alignment: .top, spacing: 12) {
+                if isSelecting {
+                    Image(systemName: selectedWorkIDs.contains(work.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selectedWorkIDs.contains(work.id) ? DS.Palette.accent : .secondary)
+                        .padding(.top, 22)
+                }
                 thumbnailBox(for: work)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(work.title.isEmpty ? "未命名作品" : work.title)
@@ -509,6 +829,7 @@ struct WuMindWorkDetailSheet: View {
     @State private var pending: VersionRequest?
     @State private var loadError: String?
     @State private var showsAllVersions = false
+    @State private var showingVersionCompare = false
     @ScaledMetric(relativeTo: .body) private var versionWidth: CGFloat = 92
 
     private struct VersionRequest {
@@ -603,6 +924,9 @@ struct WuMindWorkDetailSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showingVersionCompare) {
+                WuMindWorkVersionCompareSheet(versions: lineage, initialRightID: currentWork.id)
+            }
             .onAppear { selectVersion(currentWork) }
             .onDisappear {
                 pending = nil
@@ -627,7 +951,20 @@ struct WuMindWorkDetailSheet: View {
             visible[visible.count - 1] = currentWork
         }
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
-            Text("版本").font(DS.Font.headline).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("版本").font(DS.Font.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button {
+                    Haptics.tap()
+                    showingVersionCompare = true
+                } label: {
+                    Label("对比版本", systemImage: "rectangle.split.2x1")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("wumind.work.compareVersions")
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: versionWidth), spacing: DS.Space.xs)],
                       alignment: .leading, spacing: DS.Space.xs) {
                 ForEach(showsAllVersions ? versions : visible) { version in
@@ -724,6 +1061,14 @@ struct WuMindWorkDetailSheet: View {
                     .buttonStyle(DSButtonStyle(kind: ready && !canEdit && !needsDownload ? .primary : .secondary,
                                                fullWidth: true))
             }
+            detailButton("带入对话继续改", icon: "sparkles", primary: false) {
+                let promptBody = currentWork.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = currentWork.title.isEmpty ? currentWork.workType.title : currentWork.title
+                let draft = "请基于我之前的\(currentWork.workType.title)作品「\(title)」（v\(currentWork.versionNumber)）继续优化迭代：\n原提示词：\(promptBody.isEmpty ? "（无）" : promptBody)\n\n本轮修改需求："
+                WuMindStore.shared.handoffPromptToWuMind(draft)
+                dismiss()
+            }
+            .accessibilityIdentifier("wumind.work.continueInChat")
         }
     }
 
@@ -814,5 +1159,248 @@ struct WuMindWorkDetailSheet: View {
             }
             selectVersion(updated)
         }
+    }
+}
+
+/// Interactive side-by-side & split-slider version comparator for saved work lineages (`v1` vs `v2`, ...).
+struct WuMindWorkVersionCompareSheet: View {
+    let versions: [WuMindLocalWork]
+    let initialRightID: String
+
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var worksStore = WuMindWorksStore.shared
+    @State private var leftID: String
+    @State private var rightID: String
+    @State private var splitRatio: Double = 0.5
+
+    init(versions: [WuMindLocalWork], initialRightID: String) {
+        self.versions = versions
+        self.initialRightID = initialRightID
+        let sorted = versions.sorted { $0.versionNumber < $1.versionNumber }
+        let right = sorted.first(where: { $0.id == initialRightID }) ?? sorted.last
+        let left = sorted.last(where: { $0.id != right?.id && $0.versionNumber < (right?.versionNumber ?? Int.max) })
+            ?? sorted.first(where: { $0.id != right?.id })
+            ?? sorted.first
+        _leftID = State(initialValue: left?.id ?? initialRightID)
+        _rightID = State(initialValue: right?.id ?? initialRightID)
+    }
+
+    private var sortedVersions: [WuMindLocalWork] {
+        versions.sorted { $0.versionNumber < $1.versionNumber }
+    }
+
+    private var leftWork: WuMindLocalWork? {
+        sortedVersions.first(where: { $0.id == leftID }) ?? sortedVersions.first
+    }
+
+    private var rightWork: WuMindLocalWork? {
+        sortedVersions.first(where: { $0.id == rightID }) ?? sortedVersions.last
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.l) {
+                    selectorRow
+                    if let left = leftWork, let right = rightWork {
+                        visualCompareCard(left: left, right: right)
+                        metadataCompareCard(left: left, right: right)
+                    }
+                }
+                .frame(maxWidth: DS.readableWidth)
+                .padding(DS.Space.m)
+                .frame(maxWidth: .infinity)
+            }
+            .appBackground()
+            .navigationTitle("版本对比")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private var selectorRow: some View {
+        HStack(spacing: DS.Space.s) {
+            versionMenu(title: "基准版本", selection: $leftID, idPrefix: "left")
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            versionMenu(title: "对比版本", selection: $rightID, idPrefix: "right")
+        }
+    }
+
+    private func versionMenu(title: String, selection: Binding<String>, idPrefix: String) -> some View {
+        let current = sortedVersions.first(where: { $0.id == selection.wrappedValue })
+        return Menu {
+            ForEach(sortedVersions) { ver in
+                Button {
+                    selection.wrappedValue = ver.id
+                } label: {
+                    let label = "v\(ver.versionNumber) · \(ver.updatedAt.formatted(date: .omitted, time: .shortened))"
+                    if ver.id == selection.wrappedValue {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("v\(current?.versionNumber ?? 1)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, DS.Space.s)
+            .padding(.vertical, DS.Space.xs)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+        }
+        .accessibilityLabel("\(title)，当前 v\(current?.versionNumber ?? 1)")
+        .accessibilityIdentifier("wumind.work.compare.\(idPrefix)")
+    }
+
+    @ViewBuilder
+    private func visualCompareCard(left: WuMindLocalWork, right: WuMindLocalWork) -> some View {
+        let leftImg = bestPreviewImage(for: left)
+        let rightImg = bestPreviewImage(for: right)
+        if let leftImg, let rightImg {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                GeometryReader { geo in
+                    let w = max(1, geo.size.width)
+                    let cutX = max(8, min(w - 8, w * splitRatio))
+                    ZStack(alignment: .leading) {
+                        Image(uiImage: rightImg)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+
+                        Image(uiImage: leftImg)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                            .mask(alignment: .leading) {
+                                Rectangle().frame(width: cutX)
+                            }
+
+                        Rectangle()
+                            .fill(Color.white.opacity(0.92))
+                            .frame(width: 2, height: geo.size.height)
+                            .shadow(color: .black.opacity(0.35), radius: 2)
+                            .offset(x: cutX - 1)
+
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 28, height: 28)
+                            .overlay(
+                                Image(systemName: "chevron.left.chevron.right")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.black)
+                            )
+                            .shadow(color: .black.opacity(0.28), radius: 4, y: 1)
+                            .offset(x: cutX - 14)
+
+                        VStack {
+                            HStack {
+                                versionPill("v\(left.versionNumber)")
+                                Spacer()
+                                versionPill("v\(right.versionNumber)")
+                            }
+                            .padding(DS.Space.s)
+                            Spacer()
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                splitRatio = min(max(0.05, value.location.x / w), 0.95)
+                            }
+                    )
+                }
+                .aspectRatio(4 / 3, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("版本对比预览，左 v\(left.versionNumber)，右 v\(right.versionNumber)")
+
+                HStack(spacing: DS.Space.s) {
+                    Text("v\(left.versionNumber)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Slider(value: $splitRatio, in: 0.05...0.95)
+                        .accessibilityLabel("拖动对比滑块")
+                    Text("v\(right.versionNumber)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func versionPill(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.black.opacity(0.62), in: Capsule())
+    }
+
+    private func metadataCompareCard(left: WuMindLocalWork, right: WuMindLocalWork) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            AppSectionCard(title: "v\(left.versionNumber) · 基准") {
+                versionDetailBlock(left)
+            }
+            AppSectionCard(title: "v\(right.versionNumber) · 对比") {
+                versionDetailBlock(right)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func versionDetailBlock(_ work: WuMindLocalWork) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack {
+                Text(work.statusLabel).font(.caption.weight(.semibold)).foregroundStyle(DS.Palette.accent)
+                Spacer()
+                Text(work.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !work.modelID.isEmpty {
+                LabeledContent("模型", value: work.modelID)
+                    .font(.caption)
+            }
+            if let size = work.formattedAssetSize {
+                LabeledContent("大小", value: size)
+                    .font(.caption)
+            }
+            if !work.prompt.isEmpty {
+                Text(work.prompt)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private func bestPreviewImage(for work: WuMindLocalWork) -> UIImage? {
+        if work.workType == .image,
+           let url = worksStore.localAssetURL(for: work),
+           let full = UIImage(contentsOfFile: url.path) {
+            return full
+        }
+        return worksStore.loadThumbnailImage(for: work)
     }
 }

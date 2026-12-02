@@ -345,6 +345,16 @@ struct DutyHandoffView: View {
     private var wumindHandoffSection: some View {
         Section {
             Button {
+                let brief = buildInstantWeChatBrief()
+                UIPasteboard.general.string = brief
+                Haptics.success()
+                ToastCenter.shared.show("已复制微信交班简报，可直接粘贴发送", style: .success)
+            } label: {
+                Label("一键生成并复制微信交班简报", systemImage: "doc.on.clipboard")
+            }
+            .accessibilityIdentifier("duty.handoff.copyBrief")
+
+            Button {
                 Haptics.tap()
                 WuMindStore.shared.handoffDutyDraftToWuMind(handoffDraftText())
             } label: {
@@ -354,8 +364,29 @@ struct DutyHandoffView: View {
         } header: {
             Text("AI 辅助整理")
         } footer: {
-            Text("仅把当前交班卡内容填入 WuMind 输入框作为草稿，由你确认后再发送，绝不自动发出。")
+            Text("「复制微信交班简报」完全在本地按事实汇总，零外发；「交给 WuMind」仅填入输入框作为草稿，由你确认后再发送。")
         }
+    }
+
+    private func buildInstantWeChatBrief() -> String {
+        let activeMemo = memo.normalized
+        let tasks = store.taskRecord(on: window.day)
+        let openMeetings = store.myMeetingIssues
+            .filter { $0.status == .open }
+            .map(\.text)
+        let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store)
+        let input = DutyIntelligenceEngine.HandoverInput(
+            shiftLabel: window.label,
+            windowText: "\(dutyStamp(window.start)) ～ \(dutyStamp(window.end))",
+            doneTasks: tasks?.done ?? [],
+            todoTasks: tasks?.todo ?? [],
+            outstandingMemo: activeMemo.outstanding,
+            planChangesMemo: activeMemo.planChanges,
+            anomaliesMemo: activeMemo.anomalies,
+            workLogSummary: workLogSummary,
+            myOpenMeetingItems: openMeetings
+        )
+        return DutyIntelligenceEngine.buildWeChatHandoverBrief(input)
     }
 
     private func handoffDraftText() -> String {

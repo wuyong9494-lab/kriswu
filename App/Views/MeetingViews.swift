@@ -696,6 +696,33 @@ struct MeetingIssuesView: View {
             }
             Button("删除", role: .destructive) { store.deleteMeetingIssue(issue.id) }
         }
+        .contextMenu {
+            if !AppAccountManager.shared.isExternalRestricted {
+                Button {
+                    handoffMeetingIssueToWuMind(issue)
+                } label: {
+                    Label("交给 WuMind 梳理推进清单", systemImage: "sparkles")
+                }
+            }
+            Button {
+                UIPasteboard.general.string = "[\(issue.group)] \(issue.text)"
+                Haptics.success()
+                ToastCenter.shared.show("已复制周会事项", style: .success)
+            } label: {
+                Label("复制问题文本", systemImage: "doc.on.doc")
+            }
+        }
+    }
+
+    private func handoffMeetingIssueToWuMind(_ issue: MeetingIssue) {
+        Haptics.tap()
+        let suggestion = DutyIntelligenceEngine.meetingIssueReminderSuggestion(
+            groupName: issue.group,
+            issueTitle: issue.text,
+            deadlineText: issue.progress
+        )
+        WuMindStore.shared.handoffDutyDraftToWuMind(suggestion.prompt)
+        ToastCenter.shared.show("已带入 WuMind 对话草稿", style: .success)
     }
 
     /// 展开后：文档里属于哪一项、进展、什么时候提的，和改状态的按钮
@@ -727,6 +754,14 @@ struct MeetingIssuesView: View {
                 Button("还没解决") { store.setMeetingIssue(issue.id, status: .open) }
             case .resolved:
                 Button("其实没解决") { store.setMeetingIssue(issue.id, status: .open) }
+            }
+            if !AppAccountManager.shared.isExternalRestricted && issue.status != .resolved {
+                Button {
+                    handoffMeetingIssueToWuMind(issue)
+                } label: {
+                    Label("WuMind 跟进", systemImage: "sparkles")
+                }
+                .accessibilityIdentifier("duty.meeting.wumind")
             }
         }
         .buttonStyle(.bordered)

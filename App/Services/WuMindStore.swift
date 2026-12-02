@@ -284,7 +284,7 @@ struct WuMindTurn: Codable, Identifiable, Equatable, Sendable {
     }
 
     let id: UUID
-    let question: String
+    var question: String
     var reasoning: String
     var reasoningSeconds: Double?
     var answer: String
@@ -313,6 +313,8 @@ struct WuMindTurn: Codable, Identifiable, Equatable, Sendable {
     var clientRequestID: String?
     var callTrace: WuMindCallTraceRecord?
     var chatBuildWorkID: String? = nil
+    var branches: [WuMindTurnBranchSnapshot]? = nil
+    var activeBranchIndex: Int? = nil
 
     init(id: UUID = UUID(),
          question: String,
@@ -342,7 +344,9 @@ struct WuMindTurn: Codable, Identifiable, Equatable, Sendable {
          toolFailureNotices: [WuMindToolFailureNotice]? = nil,
          assistantIntroLead: String? = nil,
          clientRequestID: String? = nil,
-         callTrace: WuMindCallTraceRecord? = nil) {
+         callTrace: WuMindCallTraceRecord? = nil,
+         branches: [WuMindTurnBranchSnapshot]? = nil,
+         activeBranchIndex: Int? = nil) {
         self.id = id
         self.question = question
         self.reasoning = reasoning
@@ -372,6 +376,8 @@ struct WuMindTurn: Codable, Identifiable, Equatable, Sendable {
         self.assistantIntroLead = assistantIntroLead
         self.clientRequestID = clientRequestID
         self.callTrace = callTrace
+        self.branches = branches
+        self.activeBranchIndex = activeBranchIndex
     }
 }
 
@@ -2187,6 +2193,53 @@ final class WuMindStore: ObservableObject {
         }
     }
 
+    func editAndBranchTurn(conversationID: UUID, turnID: UUID, newQuestion: String) {
+        let cleaned = newQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isGenerating, !cleaned.isEmpty else { return }
+        activeConversationID = conversationID
+        let autoRepoName = attachedGitHubContext == nil ? WuMindGitHubClient.detectRepoInText(cleaned) : nil
+        startGeneration(
+            displayQuestion: cleaned,
+            outgoingPrompt: cleaned,
+            attachmentNames: nil,
+            imageAttachments: [],
+            autoRepoName: autoRepoName,
+            replacingTurnID: turnID
+        )
+    }
+
+    func switchTurnBranch(conversationID: UUID, turnID: UUID, delta: Int) {
+        guard !isGenerating else { return }
+        guard let cIdx = conversations.firstIndex(where: { $0.id == conversationID }),
+              let tIdx = conversations[cIdx].turns.firstIndex(where: { $0.id == turnID }) else { return }
+        var turn = conversations[cIdx].turns[tIdx]
+        guard var list = turn.branches, list.count > 1 else { return }
+        let currentIdx = min(max(0, turn.activeBranchIndex ?? (list.count - 1)), list.count - 1)
+        list[currentIdx] = WuMindTurnBranchSnapshot(
+            id: list[currentIdx].id,
+            question: turn.question,
+            reasoning: turn.reasoning,
+            reasoningSeconds: turn.reasoningSeconds,
+            answer: turn.answer,
+            modelLabel: turn.modelLabel,
+            createdAt: turn.createdAt
+        )
+        let targetIdx = WuMindTurnBranchPolicy.nextIndex(current: currentIdx, delta: delta, total: list.count)
+        guard targetIdx != currentIdx else { return }
+        let snap = list[targetIdx]
+        turn.question = snap.question
+        turn.reasoning = snap.reasoning
+        turn.reasoningSeconds = snap.reasoningSeconds
+        turn.answer = snap.answer
+        turn.modelLabel = snap.modelLabel
+        turn.createdAt = snap.createdAt
+        turn.state = .complete
+        turn.branches = list
+        turn.activeBranchIndex = targetIdx
+        conversations[cIdx].turns[tIdx] = turn
+        scheduleSave()
+    }
+
     func togglePin(_ id: UUID) {
         guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[idx].isPinned.toggle()
@@ -2390,7 +2443,8 @@ final class WuMindStore: ObservableObject {
         sessionTagPrefix: String? = nil,
         forceNewConversationInProject: UUID? = nil,
         sendTriggeredAt: Date = Date(),
-        attachmentPrepMs: Int = 0
+        attachmentPrepMs: Int = 0,
+        replacingTurnID: UUID? = nil
     ) {
         guard !isGenerating else { return }
         let activeChannel = channel
@@ -2403,9 +2457,58 @@ final class WuMindStore: ObservableObject {
             initialPrompt: displayQuestion,
             projectIDOverride: forceNewConversationInProject
         )
-        let turnID = UUID()
-        let stableClientRequestID = "turn-\(turnID.uuidString)-s1"
-        let priorTurns = conversations.first(where: { $0.id == convoID })?.turns ?? []
+
+        let turnID: UUID
+        let priorTurns: [WuMindTurn]
+        var archivedBranches: [WuMindTurnBranchSnapshot]? = nil
+        var nextBranchIndex: Int? = nil
+
+        if let targetTurnID = replacingTurnID,
+           let cIdx = conversations.firstIndex(where: { $0.id == convoID }),
+           let tIdx = conversations[cIdx].turns.firstIndex(where: { $0.id == targetTurnID }) {
+            turnID = targetTurnID
+            priorTurns = Array(conversations[cIdx].turns.prefix(tIdx))
+            let existingTurn = conversations[cIdx].turns[tIdx]
+            let currentSnap = WuMindTurnBranchSnapshot(
+                question: existingTurn.question,
+                reasoning: existingTurn.reasoning,
+                reasoningSeconds: existingTurn.reasoningSeconds,
+                answer: existingTurn.answer,
+                modelLabel: existingTurn.modelLabel,
+                createdAt: existingTurn.createdAt
+            )
+            var existingList = existingTurn.branches ?? []
+            if existingList.isEmpty {
+                let archived = WuMindTurnBranchPolicy.archiveCurrentBeforeRegenerating(
+                    current: currentSnap,
+                    existingBranches: []
+                )
+                existingList = archived.branches
+            } else if let activeIdx = existingTurn.activeBranchIndex, existingList.indices.contains(activeIdx) {
+                existingList[activeIdx] = currentSnap
+            } else {
+                existingList.append(currentSnap)
+            }
+            let placeholder = WuMindTurnBranchSnapshot(
+                question: displayQuestion,
+                reasoning: "",
+                reasoningSeconds: nil,
+                answer: "",
+                modelLabel: modelLabel,
+                createdAt: sendTriggeredAt
+            )
+            existingList.append(placeholder)
+            if existingList.count > WuMindTurnBranchPolicy.maxStoredBranches {
+                existingList = Array(existingList.suffix(WuMindTurnBranchPolicy.maxStoredBranches))
+            }
+            archivedBranches = existingList
+            nextBranchIndex = existingList.count - 1
+        } else {
+            turnID = UUID()
+            priorTurns = conversations.first(where: { $0.id == convoID })?.turns ?? []
+        }
+
+        let stableClientRequestID = "turn-\(turnID.uuidString)-\(nextBranchIndex ?? 0)-s1"
 
         // Clear any stale streaming buffer before starting
         pendingReasoning = ""
@@ -2498,9 +2601,19 @@ final class WuMindStore: ObservableObject {
             taskChainID: chainID,
             modelCapabilityBadge: initialCapabilityBadge,
             clientRequestID: stableClientRequestID,
-            callTrace: pendingCallTrace
+            callTrace: pendingCallTrace,
+            branches: archivedBranches,
+            activeBranchIndex: nextBranchIndex
         )
-        appendTurn(turn, to: convoID)
+        if replacingTurnID != nil,
+           let cIdx = conversations.firstIndex(where: { $0.id == convoID }),
+           let tIdx = conversations[cIdx].turns.firstIndex(where: { $0.id == turnID }) {
+            conversations[cIdx].turns[tIdx] = turn
+            conversations[cIdx].updatedAt = Date()
+            scheduleSave()
+        } else {
+            appendTurn(turn, to: convoID)
+        }
 
         // Programmatic-first intranet Duty query path:
         // Only triggers on Duty App questions (normal chat returns nil and never touches internal data).
@@ -4352,6 +4465,20 @@ final class WuMindStore: ObservableObject {
                 }
             }
             item.state = state
+            if var branchList = item.branches, !branchList.isEmpty {
+                let idx = min(max(0, item.activeBranchIndex ?? (branchList.count - 1)), branchList.count - 1)
+                branchList[idx] = WuMindTurnBranchSnapshot(
+                    id: branchList[idx].id,
+                    question: item.question,
+                    reasoning: item.reasoning,
+                    reasoningSeconds: item.reasoningSeconds,
+                    answer: item.answer,
+                    modelLabel: item.modelLabel,
+                    createdAt: item.createdAt
+                )
+                item.branches = branchList
+                item.activeBranchIndex = idx
+            }
         }
 
         let convoTitle = conversations.first(where: { $0.id == conversationID })?.title ?? "WUMIND"
@@ -5017,6 +5144,8 @@ final class WuMindStore: ObservableObject {
         WuMindSearchIndexCoordinator.shared.resetConversationIndex()
         WuMindSpotlightIndexer.shared.clearAllForAccountSwitch()
         WuMindJobLiveActivityManager.endAll()
+        WuMindQuickWidgetStore.clear()
+        WuMindPromptHandoffBox.shared.pendingDraft = nil
     }
 
     private func applySettings(from snapshot: WuMindDiskSnapshot) {
@@ -5108,6 +5237,7 @@ final class WuMindStore: ObservableObject {
         activeSkillID = priv.activeSkillID
         syncPerAccountSearchIndex(ownerID: ownerID, conversations: conversations)
         WuMindSpotlightIndexer.shared.reindexConversations(conversations, ownerID: ownerID)
+        WuMindWorksStore.shared.publishQuickWidgetSnapshot(conversationCountOverride: activeConversations.count)
     }
 
     private func load() {
@@ -5275,6 +5405,7 @@ final class WuMindStore: ObservableObject {
         syncPerAccountSearchIndex(ownerID: owner, conversations: conversationsToSave)
         if activeGenerationTask == nil {
             WuMindSpotlightIndexer.shared.scheduleConversationSync(conversationsToSave, ownerID: owner)
+            WuMindWorksStore.shared.publishQuickWidgetSnapshot(conversationCountOverride: activeConversations.count)
         }
         let partition = threadPartition
         let threadsDir = WuMindThreadPartitionStore<WuMindConversation>.threadsDirectory(forSnapshotFile: url)

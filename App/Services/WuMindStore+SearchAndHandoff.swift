@@ -166,4 +166,32 @@ extension WuMindStore {
         pendingDutyHandoffDraft = nil
         return draft
     }
+
+    /// Universal prompt handoff into WuMind chat composer (used by Works "带入对话继续改" &
+    /// Workbench Workflow Recipes). Works for both internal and external accounts without auto-sending.
+    func handoffPromptToWuMind(_ prompt: String, enableWebSearch: Bool = false) {
+        let cleaned = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        if enableWebSearch {
+            webSearchEnabled = true
+        }
+        WuMindPromptHandoffBox.shared.pendingDraft = cleaned
+        NotificationCenter.default.post(name: .wumindOpenWithPromptDraft, object: nil)
+    }
+}
+
+extension Notification.Name {
+    static let wumindOpenWithPromptDraft = Notification.Name("com.kriswu.wumind.openWithPromptDraft")
+}
+
+@MainActor
+final class WuMindPromptHandoffBox {
+    static let shared = WuMindPromptHandoffBox()
+    var pendingDraft: String?
+    private init() {}
+
+    func consume() -> String? {
+        defer { pendingDraft = nil }
+        return pendingDraft
+    }
 }
