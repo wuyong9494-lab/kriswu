@@ -12,9 +12,10 @@ struct WorkspaceLauncherHomeView: View {
 
     @EnvironmentObject private var appStore: AppStore
     @ObservedObject private var account = AppAccountManager.shared
-    @ObservedObject private var worksStore = WuMindWorksStore.shared
     @AppStorage("launcher.showLiveStatus") private var showLiveStatus = true
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var wumindSnapshot: WuMindQuickWidgetSnapshot? = nil
 
     private var dutyMicroStatus: String? {
         guard showLiveStatus, !AppStore.isDemo, !account.isExternalRestricted else { return nil }
@@ -26,11 +27,10 @@ struct WorkspaceLauncherHomeView: View {
     }
 
     private var wumindMicroStatus: String? {
-        guard showLiveStatus, !AppStore.isDemo else { return nil }
-        let active = worksStore.works.filter(\.isInProgress).count
-        if active > 0 { return "\(active) 项创作进行中" }
-        if let latest = worksStore.works.first, !latest.title.isEmpty {
-            return "最近 · \(String(latest.title.prefix(16)))"
+        guard showLiveStatus, !AppStore.isDemo, let snap = wumindSnapshot else { return nil }
+        if snap.activeJobCount > 0 { return "\(snap.activeJobCount) 项创作进行中" }
+        if let latest = snap.latestWorkTitle, !latest.isEmpty {
+            return "最近 · \(String(latest.prefix(16)))"
         }
         return nil
     }
@@ -143,6 +143,16 @@ struct WorkspaceLauncherHomeView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace.home.root")
+        .onAppear {
+            if showLiveStatus && !AppStore.isDemo {
+                wumindSnapshot = WuMindQuickWidgetStore.load()
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active && showLiveStatus && !AppStore.isDemo {
+                wumindSnapshot = WuMindQuickWidgetStore.load()
+            }
+        }
     }
 }
 

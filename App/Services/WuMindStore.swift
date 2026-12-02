@@ -5237,7 +5237,7 @@ final class WuMindStore: ObservableObject {
         activeSkillID = priv.activeSkillID
         syncPerAccountSearchIndex(ownerID: ownerID, conversations: conversations)
         WuMindSpotlightIndexer.shared.reindexConversations(conversations, ownerID: ownerID)
-        WuMindWorksStore.shared.publishQuickWidgetSnapshot(conversationCountOverride: activeConversations.count)
+        WuMindQuickWidgetStore.updateConversationCount(activeConversations.count)
     }
 
     private func load() {
@@ -5405,7 +5405,7 @@ final class WuMindStore: ObservableObject {
         syncPerAccountSearchIndex(ownerID: owner, conversations: conversationsToSave)
         if activeGenerationTask == nil {
             WuMindSpotlightIndexer.shared.scheduleConversationSync(conversationsToSave, ownerID: owner)
-            WuMindWorksStore.shared.publishQuickWidgetSnapshot(conversationCountOverride: activeConversations.count)
+            WuMindQuickWidgetStore.updateConversationCount(activeConversations.count)
         }
         let partition = threadPartition
         let threadsDir = WuMindThreadPartitionStore<WuMindConversation>.threadsDirectory(forSnapshotFile: url)

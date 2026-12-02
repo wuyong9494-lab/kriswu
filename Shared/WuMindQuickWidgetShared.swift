@@ -43,6 +43,14 @@ enum WuMindQuickWidgetStore {
         WidgetCenter.shared.reloadTimelines(ofKind: kind)
     }
 
+    static func updateConversationCount(_ count: Int) {
+        var snap = load() ?? WuMindQuickWidgetSnapshot()
+        guard snap.conversationCount != count else { return }
+        snap.conversationCount = count
+        snap.updatedAt = Date()
+        save(snap)
+    }
+
     static func load() -> WuMindQuickWidgetSnapshot? {
         guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(WuMindQuickWidgetSnapshot.self, from: data)
