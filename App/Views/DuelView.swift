@@ -2181,39 +2181,48 @@ private struct DuelMatchContent: View {
     private func statsSummaryString(for i: Int) -> String {
         let f = session.game.fighters[i]
         let maxHP = session.game.maximumHealth(i)
-        return session.game.weaponFight?.triadState(i).map {
-            "生命 \(f.health) · 雾气 \($0.mist)/\($0.rules.mist.maximum)"
-        } ?? session.game.weaponFight?.panguState(i).map {
-            "生命 \(f.health) · 光能 \($0.light)/\($0.rules.light.maximum) · 连击 \($0.combo)"
-        } ?? session.game.shogunState(i).map { s in
+        if let triad = session.game.weaponFight?.triadState(i) {
+            return "生命 \(f.health) · 雾气 \(triad.mist)/\(triad.rules.mist.maximum)"
+        }
+        if let pangu = session.game.weaponFight?.panguState(i) {
+            return "生命 \(f.health) · 光能 \(pangu.light)/\(pangu.rules.light.maximum) · 连击 \(pangu.combo)"
+        }
+        if let s = session.game.shogunState(i) {
             let phaseText = s.isCataclysm ? "灾变决杀" : s.isInShadow ? "暗影形态" : "蓄影"
             let allyText = s.companionPhase == .unconscious ? "死士昏迷" : s.agonyRemainingTicks > 0 ? "死士狂暴" : s.isCompanionAvailable ? "死士就绪" : "死士冷却"
             return "生命 \(f.health)/\(maxHP) · 暗影 \(s.shadowEnergy)/200 · \(phaseText) · \(allyText)"
-        } ?? session.game.emperorState(i).map { emp in
+        }
+        if let emp = session.game.emperorState(i) {
             let formText = emp.isBeastForm ? "暗影兽形态" : emp.canTransformToBeast ? "变身就绪" : "人形态"
             let passiveText = emp.isBeastForm ? "爪击吸血" : emp.canCastRanged ? "飞镖就绪" : "飞镖冷却"
             return "生命 \(f.health)/\(maxHP) · 暗影 \(emp.shadowEnergy)/100 · \(formText) · \(passiveText)"
-        } ?? session.game.legionKingState(i).map { lk in
+        }
+        if let lk = session.game.legionKingState(i) {
             let formText = lk.isShadowEmpowered ? "暗影化身" : lk.hasRevivedThisRound ? "化身已用" : "化身待命"
             let chainText = lk.canCastChain ? "锁链就绪" : "锁链冷却"
             return "生命 \(f.health)/\(maxHP) · 暗影 \(lk.shadowEnergy)/100 · \(formText) · \(chainText)"
-        } ?? session.game.monkeyKingState(i).map { mk in
+        }
+        if let mk = session.game.monkeyKingState(i) {
             let formText = mk.isPerchedOnPillar ? "腾云攀棍" : mk.hasHeavenlyAura ? "齐天金光" : mk.canCastHeavenlyPillar ? "神柱就绪" : "金箍棒势"
             let perchText = mk.isPerchedOnPillar ? "凌空规避" : mk.canEnterAscension ? "攀棍就绪" : "攀棍冷却"
             return "生命 \(f.health)/\(maxHP) · 暗影 \(mk.shadowEnergy)/100 · \(formText) · \(perchText)"
-        } ?? session.game.inquisitorState(i).map { inq in
+        }
+        if let inq = session.game.inquisitorState(i) {
             let formText = inq.isInFormOfLight ? "圣光形态" : inq.canEnterFormOfLight ? "圣光就绪" : "蓄光"
             let markText = inq.hasStigmataOnOpponent ? "圣痕 \((inq.stigmataTicks + 59) / 60)s" : "祝福 \(inq.blessings)"
             return "生命 \(f.health)/\(maxHP) · 圣光 \(inq.lightPower)/100 · \(formText) · \(markText)"
-        } ?? session.game.nonnaState(i).map { nonna in
+        }
+        if let nonna = session.game.nonnaState(i) {
             let formText = nonna.isInFlameForm ? "烈焰形态" : nonna.empoweredStrikeReady ? "余烬破防" : nonna.canEnterFlameForm ? "烈焰就绪" : "蓄怒"
             let spiritText = nonna.wolfActive ? "灵狼出击" : nonna.owlPhase == .latched ? "灵枭待召" : nonna.owlPhase == .outbound || nonna.owlPhase == .returning ? "灵枭飞行" : "灵兽就绪"
             return "生命 \(f.health)/\(maxHP) · 怒火 \(nonna.flamePower)/100 · \(formText) · \(spiritText)"
-        } ?? session.game.midnightState(i).map { mid in
+        }
+        if let mid = session.game.midnightState(i) {
             let phaseText = mid.isPhasedOut ? "影移虚化" : mid.isInBlinkStance ? "瞬闪防反" : mid.isInShadowForm ? "暗影暴击" : mid.canUseRemoval ? "抹除就绪" : "潜影"
             let corneredText = f.health <= (maxHP * DuelMidnightState.corneredBeastThresholdPermille) / 1000 ? " · 困兽+25%" : ""
             return "生命 \(f.health)/\(maxHP) · 影能 \(mid.shadowEnergy)/100 · \(phaseText)\(corneredText)"
-        } ?? "生命 \(f.health)/\(maxHP) · 防御 \(f.guardMeter / 10) · 能量 \(f.energy)"
+        }
+        return "生命 \(f.health)/\(maxHP) · 防御 \(f.guardMeter / 10) · 能量 \(f.energy)"
     }
     private func activeFormPill(for i: Int) -> (text: String, tint: Color)? {
         if let s = session.game.shogunState(i) {
