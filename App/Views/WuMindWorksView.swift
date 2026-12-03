@@ -16,7 +16,6 @@ struct WuMindWorksView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var worksStore = WuMindWorksStore.shared
     @ObservedObject private var wmStore = WuMindStore.shared
     @AppStorage("wumind.works.gridMode") private var isGridMode = true
@@ -63,57 +62,55 @@ struct WuMindWorksView: View {
     var body: some View {
         Group {
             if isEmbedded {
-                embeddedContent
+                WuMindWorksEmbeddedContentView(
+                    worksStore: worksStore,
+                    wmStore: wmStore,
+                    filteredWorks: filteredWorks,
+                    isGridMode: $isGridMode,
+                    selectedFilter: $selectedFilter,
+                    searchText: $searchText,
+                    activeWork: $activeWork,
+                    refreshingWorkID: $refreshingWorkID,
+                    retryingUploadID: $retryingUploadID,
+                    isSelecting: $isSelecting,
+                    selectedWorkIDs: $selectedWorkIDs,
+                    confirmingBatchDelete: $confirmingBatchDelete,
+                    galleryNamespace: galleryNamespace,
+                    onRefresh: { Task { await refreshWorks() } },
+                    onContinueInChat: continueWorkInChat
+                )
             } else {
-                NavigationStack {
-                    mainListContent
-                        .navigationTitle(initialFilter == nil ? "我的作品" : "\(initialFilter!.title)历史")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbarBackground(.visible, for: .navigationBar)
-                        .searchable(text: $searchText, prompt: "按标题、提示词或模型检索")
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button("关闭") { dismiss() }
-                            }
-                            ToolbarItemGroup(placement: .topBarTrailing) {
-                                if !filteredWorks.isEmpty {
-                                    selectToggleButton
-                                    layoutToggleButton
-                                }
-                                refreshButton
-                            }
-                        }
-                }
+                WuMindWorksNavigationContentView(
+                    worksStore: worksStore,
+                    wmStore: wmStore,
+                    initialFilter: initialFilter,
+                    filteredWorks: filteredWorks,
+                    isGridMode: $isGridMode,
+                    selectedFilter: $selectedFilter,
+                    searchText: $searchText,
+                    activeWork: $activeWork,
+                    refreshingWorkID: $refreshingWorkID,
+                    retryingUploadID: $retryingUploadID,
+                    isSelecting: $isSelecting,
+                    selectedWorkIDs: $selectedWorkIDs,
+                    confirmingBatchDelete: $confirmingBatchDelete,
+                    galleryNamespace: galleryNamespace,
+                    onDismiss: { dismiss() },
+                    onRefresh: { Task { await refreshWorks() } },
+                    onContinueInChat: continueWorkInChat
+                )
             }
         }
         .sheet(item: $activeWork) { work in
-            let retry = initialFilter == nil || initialFilter == work.workType ? onRetryWork : nil
-            let detail = WuMindWorkDetailSheet(
+            WuMindWorkDetailSheetHostView(
                 work: work,
-                onReopenPPT: onReopenPPT.map { open in
-                    { deck, workID in
-                        closeForAction()
-                        open(deck, workID)
-                    }
-                },
-                onReopenScene3D: onReopenScene3D.map { open in
-                    { json, workID in
-                        closeForAction()
-                        open(json, workID)
-                    }
-                },
-                onRetryWork: retry.map { run in
-                    { failed in
-                        closeForAction()
-                        run(failed)
-                    }
-                }
+                galleryNamespace: galleryNamespace,
+                canRetry: initialFilter == nil || initialFilter == work.workType,
+                onCloseForAction: closeForAction,
+                onReopenPPT: onReopenPPT,
+                onReopenScene3D: onReopenScene3D,
+                onRetryWork: onRetryWork
             )
-            if #available(iOS 18.0, *) {
-                detail.navigationTransition(.zoom(sourceID: work.id, in: galleryNamespace))
-            } else {
-                detail
-            }
         }
         .confirmationDialog(
             "删除选中的 \(selectedWorkIDs.count) 项作品？",
@@ -168,7 +165,201 @@ struct WuMindWorksView: View {
         }
     }
 
-    private var layoutToggleButton: some View {
+
+    private func continueWorkInChat(_ work: WuMindLocalWork) {
+        let promptBody = work.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = work.title.isEmpty ? work.workType.title : work.title
+        let draft = "请基于我之前的\(work.workType.title)作品「\(title)」继续优化迭代：\n原提示词：\(promptBody.isEmpty ? "（无）" : promptBody)\n\n本轮修改需求："
+        WuMindStore.shared.handoffPromptToWuMind(draft)
+        if !isEmbedded { dismiss() }
+    }
+}
+
+private struct WuMindWorkDetailSheetHostView: View {
+    let work: WuMindLocalWork
+    let galleryNamespace: Namespace.ID
+    let canRetry: Bool
+    let onCloseForAction: () -> Void
+    let onReopenPPT: ((WuMindPPTDeck, String) -> Void)?
+    let onReopenScene3D: ((String, String) -> Void)?
+    let onRetryWork: ((WuMindLocalWork) -> Void)?
+
+    var body: some View {
+        let retry = canRetry ? onRetryWork : nil
+        let detail = WuMindWorkDetailSheet(
+            work: work,
+            onReopenPPT: onReopenPPT.map { open in
+                { deck, workID in
+                    onCloseForAction()
+                    open(deck, workID)
+                }
+            },
+            onReopenScene3D: onReopenScene3D.map { open in
+                { json, workID in
+                    onCloseForAction()
+                    open(json, workID)
+                }
+            },
+            onRetryWork: retry.map { run in
+                { failed in
+                    onCloseForAction()
+                    run(failed)
+                }
+            }
+        )
+        if #available(iOS 18.0, *) {
+            detail.navigationTransition(.zoom(sourceID: work.id, in: galleryNamespace))
+        } else {
+            detail
+        }
+    }
+}
+
+private struct WuMindWorksEmbeddedContentView: View {
+    @ObservedObject var worksStore: WuMindWorksStore
+    @ObservedObject var wmStore: WuMindStore
+    let filteredWorks: [WuMindLocalWork]
+    @Binding var isGridMode: Bool
+    @Binding var selectedFilter: WuMindWorkType?
+    @Binding var searchText: String
+    @Binding var activeWork: WuMindLocalWork?
+    @Binding var refreshingWorkID: String?
+    @Binding var retryingUploadID: String?
+    @Binding var isSelecting: Bool
+    @Binding var selectedWorkIDs: Set<String>
+    @Binding var confirmingBatchDelete: Bool
+    let galleryNamespace: Namespace.ID
+    let onRefresh: () -> Void
+    let onContinueInChat: (WuMindLocalWork) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(spacing: 4) {
+                Text("作品")
+                    .font(DS.Font.display)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if !filteredWorks.isEmpty {
+                    WuMindWorksSelectToggleButton(isSelecting: $isSelecting, selectedWorkIDs: $selectedWorkIDs)
+                    WuMindWorksLayoutToggleButton(isGridMode: $isGridMode)
+                }
+                WuMindWorksRefreshButton(isSyncing: worksStore.isSyncing, onRefresh: onRefresh)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            HStack(spacing: DS.Space.s) {
+                HStack(spacing: DS.Space.xs) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("搜索标题、提示词或模型", text: $searchText)
+                        .submitLabel(.search)
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除搜索")
+                    }
+                }
+                .padding(.horizontal, DS.Space.s)
+                .frame(minHeight: 46)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+                WuMindWorksFilterMenuView(worksStore: worksStore, selectedFilter: $selectedFilter)
+            }
+            if !worksStore.works.isEmpty {
+                WuMindWorksFilterPillStripView(worksStore: worksStore, selectedFilter: $selectedFilter)
+            }
+            WuMindWorksMainListContentView(
+                worksStore: worksStore,
+                wmStore: wmStore,
+                isEmbedded: true,
+                filteredWorks: filteredWorks,
+                searchText: searchText,
+                isGridMode: isGridMode,
+                selectedFilter: $selectedFilter,
+                activeWork: $activeWork,
+                refreshingWorkID: $refreshingWorkID,
+                retryingUploadID: $retryingUploadID,
+                isSelecting: isSelecting,
+                selectedWorkIDs: $selectedWorkIDs,
+                confirmingBatchDelete: $confirmingBatchDelete,
+                galleryNamespace: galleryNamespace,
+                onContinueInChat: onContinueInChat
+            )
+        }
+        .padding(.horizontal, DS.Space.m)
+        .padding(.top, DS.Space.m)
+        .frame(maxWidth: 1120)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct WuMindWorksNavigationContentView: View {
+    @ObservedObject var worksStore: WuMindWorksStore
+    @ObservedObject var wmStore: WuMindStore
+    let initialFilter: WuMindWorkType?
+    let filteredWorks: [WuMindLocalWork]
+    @Binding var isGridMode: Bool
+    @Binding var selectedFilter: WuMindWorkType?
+    @Binding var searchText: String
+    @Binding var activeWork: WuMindLocalWork?
+    @Binding var refreshingWorkID: String?
+    @Binding var retryingUploadID: String?
+    @Binding var isSelecting: Bool
+    @Binding var selectedWorkIDs: Set<String>
+    @Binding var confirmingBatchDelete: Bool
+    let galleryNamespace: Namespace.ID
+    let onDismiss: () -> Void
+    let onRefresh: () -> Void
+    let onContinueInChat: (WuMindLocalWork) -> Void
+
+    var body: some View {
+        NavigationStack {
+            WuMindWorksMainListContentView(
+                worksStore: worksStore,
+                wmStore: wmStore,
+                isEmbedded: false,
+                filteredWorks: filteredWorks,
+                searchText: searchText,
+                isGridMode: isGridMode,
+                selectedFilter: $selectedFilter,
+                activeWork: $activeWork,
+                refreshingWorkID: $refreshingWorkID,
+                retryingUploadID: $retryingUploadID,
+                isSelecting: isSelecting,
+                selectedWorkIDs: $selectedWorkIDs,
+                confirmingBatchDelete: $confirmingBatchDelete,
+                galleryNamespace: galleryNamespace,
+                onContinueInChat: onContinueInChat
+            )
+            .navigationTitle(initialFilter == nil ? "我的作品" : "\(initialFilter!.title)历史")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .searchable(text: $searchText, prompt: "按标题、提示词或模型检索")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("关闭", action: onDismiss)
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !filteredWorks.isEmpty {
+                        WuMindWorksSelectToggleButton(isSelecting: $isSelecting, selectedWorkIDs: $selectedWorkIDs)
+                        WuMindWorksLayoutToggleButton(isGridMode: $isGridMode)
+                    }
+                    WuMindWorksRefreshButton(isSyncing: worksStore.isSyncing, onRefresh: onRefresh)
+                }
+            }
+        }
+    }
+}
+
+private struct WuMindWorksLayoutToggleButton: View {
+    @Binding var isGridMode: Bool
+
+    var body: some View {
         Button {
             Haptics.tap()
             withAnimation(.easeInOut(duration: 0.2)) {
@@ -183,8 +374,13 @@ struct WuMindWorksView: View {
         .accessibilityLabel(isGridMode ? "切换为列表视图" : "切换为画廊视图")
         .accessibilityIdentifier("wumind.works.layoutToggle")
     }
+}
 
-    private var selectToggleButton: some View {
+private struct WuMindWorksSelectToggleButton: View {
+    @Binding var isSelecting: Bool
+    @Binding var selectedWorkIDs: Set<String>
+
+    var body: some View {
         Button {
             Haptics.tap()
             withAnimation(.easeInOut(duration: 0.18)) {
@@ -199,12 +395,15 @@ struct WuMindWorksView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("wumind.works.selectToggle")
     }
+}
 
-    private var refreshButton: some View {
-        Button {
-            Task { await refreshWorks() }
-        } label: {
-            if worksStore.isSyncing {
+private struct WuMindWorksRefreshButton: View {
+    let isSyncing: Bool
+    let onRefresh: () -> Void
+
+    var body: some View {
+        Button(action: onRefresh) {
+            if isSyncing {
                 ProgressView().controlSize(.small)
             } else {
                 Image(systemName: "arrow.clockwise")
@@ -213,8 +412,13 @@ struct WuMindWorksView: View {
         .accessibilityLabel("刷新作品")
         .accessibilityIdentifier("wumind.works.refresh")
     }
+}
 
-    private var filterPillStrip: some View {
+private struct WuMindWorksFilterPillStripView: View {
+    @ObservedObject var worksStore: WuMindWorksStore
+    @Binding var selectedFilter: WuMindWorkType?
+
+    var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 filterPill(title: "全部", count: worksStore.works.count, type: nil)
@@ -256,66 +460,71 @@ struct WuMindWorksView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
+}
 
-    private var embeddedContent: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(spacing: 4) {
-                Text("作品")
-                    .font(DS.Font.display)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if !filteredWorks.isEmpty {
-                    selectToggleButton
-                    layoutToggleButton
+private struct WuMindWorksFilterMenuView: View {
+    @ObservedObject var worksStore: WuMindWorksStore
+    @Binding var selectedFilter: WuMindWorkType?
+
+    var body: some View {
+        Menu {
+            Picker("作品类型", selection: $selectedFilter) {
+                Text("全部 (\(worksStore.works.count))").tag(nil as WuMindWorkType?)
+                ForEach(WuMindWorkType.allCases) { type in
+                    Text("\(type.title) (\(worksStore.works(of: type).count))").tag(Optional(type))
                 }
-                refreshButton
-                    .frame(minWidth: 44, minHeight: 44)
             }
-            HStack(spacing: DS.Space.s) {
-                HStack(spacing: DS.Space.xs) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    TextField("搜索标题、提示词或模型", text: $searchText)
-                        .submitLabel(.search)
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("清除搜索")
-                    }
-                }
-                .padding(.horizontal, DS.Space.s)
-                .frame(minHeight: 46)
-                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
-                filterMenu
+        } label: {
+            HStack(spacing: DS.Space.xxs) {
+                Image(systemName: "line.3.horizontal.decrease")
+                Text(selectedFilter?.title ?? "全部")
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if !worksStore.works.isEmpty {
-                filterPillStrip
-            }
-            mainListContent
+            .font(.subheadline.weight(.medium))
+            .frame(minWidth: 44, minHeight: 44)
         }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.top, DS.Space.m)
-        .frame(maxWidth: 1120)
-        .frame(maxWidth: .infinity)
+        .accessibilityLabel("筛选作品，\(selectedFilter?.title ?? "全部")")
+        .accessibilityIdentifier("wumind.works.filter")
+    }
+}
+
+private struct WuMindWorksMainListContentView: View {
+    @ObservedObject var worksStore: WuMindWorksStore
+    @ObservedObject var wmStore: WuMindStore
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let isEmbedded: Bool
+    let filteredWorks: [WuMindLocalWork]
+    let searchText: String
+    let isGridMode: Bool
+    @Binding var selectedFilter: WuMindWorkType?
+    @Binding var activeWork: WuMindLocalWork?
+    @Binding var refreshingWorkID: String?
+    @Binding var retryingUploadID: String?
+    let isSelecting: Bool
+    @Binding var selectedWorkIDs: Set<String>
+    @Binding var confirmingBatchDelete: Bool
+    let galleryNamespace: Namespace.ID
+    let onContinueInChat: (WuMindLocalWork) -> Void
+
+    private func toggleSelection(for id: String) {
+        Haptics.tap()
+        if selectedWorkIDs.contains(id) {
+            selectedWorkIDs.remove(id)
+        } else {
+            selectedWorkIDs.insert(id)
+        }
     }
 
-    private var mainListContent: some View {
+    var body: some View {
         VStack(spacing: 0) {
             if !isEmbedded {
                 HStack(spacing: DS.Space.xs) {
                     if !worksStore.works.isEmpty {
-                        filterPillStrip
+                        WuMindWorksFilterPillStripView(worksStore: worksStore, selectedFilter: $selectedFilter)
                     } else {
                         Spacer()
                     }
-                    filterMenu
+                    WuMindWorksFilterMenuView(worksStore: worksStore, selectedFilter: $selectedFilter)
                 }
                 .padding(.horizontal, DS.Space.m)
                 .padding(.bottom, 4)
@@ -357,7 +566,13 @@ struct WuMindWorksView: View {
             }
 
             if filteredWorks.isEmpty {
-                emptyState
+                AppEmptyStateCard(
+                    icon: selectedFilter?.iconName ?? "square.stack.3d.up",
+                    title: searchText.isEmpty ? "暂无\(selectedFilter?.title ?? "")作品" : "未找到作品",
+                    message: searchText.isEmpty ? "已保存的作品会显示在这里。" : "试试其他标题、提示词或模型名称。"
+                )
+                .padding(DS.Space.m)
+                .frame(maxWidth: DS.readableWidth, maxHeight: .infinity)
             } else {
                 GeometryReader { geo in
                     let gridCols = dynamicTypeSize.isAccessibilitySize ? 1 : (geo.size.width >= 760 ? 3 : 2)
@@ -368,7 +583,22 @@ struct WuMindWorksView: View {
                                 spacing: DS.Space.s
                             ) {
                                 ForEach(filteredWorks) { work in
-                                    workGridCard(work)
+                                    WuMindWorkGridCardView(
+                                        work: work,
+                                        worksStore: worksStore,
+                                        isSelecting: isSelecting,
+                                        selected: selectedWorkIDs.contains(work.id),
+                                        galleryNamespace: galleryNamespace,
+                                        onTap: {
+                                            if isSelecting {
+                                                toggleSelection(for: work.id)
+                                            } else {
+                                                activeWork = work
+                                            }
+                                        },
+                                        onOpenDetail: { activeWork = work },
+                                        onContinueInChat: { onContinueInChat(work) }
+                                    )
                                 }
                             }
                             .padding(.horizontal, isEmbedded ? 0 : DS.Space.m)
@@ -376,7 +606,22 @@ struct WuMindWorksView: View {
                         } else {
                             LazyVStack(spacing: 0) {
                                 ForEach(filteredWorks) { work in
-                                    workCard(work)
+                                    WuMindWorkListCardView(
+                                        work: work,
+                                        worksStore: worksStore,
+                                        wmStore: wmStore,
+                                        isSelecting: isSelecting,
+                                        selected: selectedWorkIDs.contains(work.id),
+                                        refreshingWorkID: $refreshingWorkID,
+                                        retryingUploadID: $retryingUploadID,
+                                        onTap: {
+                                            if isSelecting {
+                                                toggleSelection(for: work.id)
+                                            } else {
+                                                activeWork = work
+                                            }
+                                        }
+                                    )
                                 }
                             }
                             .padding(.horizontal, isEmbedded ? 0 : DS.Space.m)
@@ -392,13 +637,25 @@ struct WuMindWorksView: View {
             }
 
             if isSelecting {
-                batchSelectionBar
+                WuMindWorksBatchSelectionBarView(
+                    worksStore: worksStore,
+                    wmStore: wmStore,
+                    selectedWorkIDs: selectedWorkIDs,
+                    onConfirmDelete: { confirmingBatchDelete = true }
+                )
             }
         }
         .appBackground()
     }
+}
 
-    private var batchSelectionBar: some View {
+private struct WuMindWorksBatchSelectionBarView: View {
+    @ObservedObject var worksStore: WuMindWorksStore
+    @ObservedObject var wmStore: WuMindStore
+    let selectedWorkIDs: Set<String>
+    let onConfirmDelete: () -> Void
+
+    var body: some View {
         HStack(spacing: DS.Space.m) {
             Text("已选 \(selectedWorkIDs.count) 项")
                 .font(.footnote.weight(.semibold))
@@ -419,9 +676,7 @@ struct WuMindWorksView: View {
                 }
                 .disabled(selectedWorkIDs.isEmpty)
             }
-            Button(role: .destructive) {
-                confirmingBatchDelete = true
-            } label: {
+            Button(role: .destructive, action: onConfirmDelete) {
                 Label("删除", systemImage: "trash")
                     .font(.footnote.weight(.semibold))
             }
@@ -432,69 +687,24 @@ struct WuMindWorksView: View {
         .background(.ultraThinMaterial)
         .overlay(alignment: .top) { Divider() }
     }
+}
 
-    private var filterMenu: some View {
-        Menu {
-            Picker("作品类型", selection: $selectedFilter) {
-                Text("全部 (\(worksStore.works.count))").tag(nil as WuMindWorkType?)
-                ForEach(WuMindWorkType.allCases) { type in
-                    Text("\(type.title) (\(worksStore.works(of: type).count))").tag(Optional(type))
-                }
-            }
-        } label: {
-            HStack(spacing: DS.Space.xxs) {
-                Image(systemName: "line.3.horizontal.decrease")
-                Text(selectedFilter?.title ?? "全部")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline.weight(.medium))
-            .frame(minWidth: 44, minHeight: 44)
-        }
-        .accessibilityLabel("筛选作品，\(selectedFilter?.title ?? "全部")")
-        .accessibilityIdentifier("wumind.works.filter")
-    }
+private struct WuMindWorkGridCardView: View {
+    let work: WuMindLocalWork
+    @ObservedObject var worksStore: WuMindWorksStore
+    let isSelecting: Bool
+    let selected: Bool
+    let galleryNamespace: Namespace.ID
+    let onTap: () -> Void
+    let onOpenDetail: () -> Void
+    let onContinueInChat: () -> Void
 
-    private var emptyState: some View {
-        AppEmptyStateCard(
-            icon: selectedFilter?.iconName ?? "square.stack.3d.up",
-            title: searchText.isEmpty ? "暂无\(selectedFilter?.title ?? "")作品" : "未找到作品",
-            message: searchText.isEmpty ? "已保存的作品会显示在这里。" : "试试其他标题、提示词或模型名称。"
-        )
-        .padding(DS.Space.m)
-        .frame(maxWidth: DS.readableWidth, maxHeight: .infinity)
-    }
-
-    private func toggleSelection(for id: String) {
-        Haptics.tap()
-        if selectedWorkIDs.contains(id) {
-            selectedWorkIDs.remove(id)
-        } else {
-            selectedWorkIDs.insert(id)
-        }
-    }
-
-    private func continueWorkInChat(_ work: WuMindLocalWork) {
-        let promptBody = work.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = work.title.isEmpty ? work.workType.title : work.title
-        let draft = "请基于我之前的\(work.workType.title)作品「\(title)」继续优化迭代：\n原提示词：\(promptBody.isEmpty ? "（无）" : promptBody)\n\n本轮修改需求："
-        WuMindStore.shared.handoffPromptToWuMind(draft)
-        if !isEmbedded { dismiss() }
-    }
-
-    @ViewBuilder
-    private func workGridCard(_ work: WuMindLocalWork) -> some View {
-        let selected = selectedWorkIDs.contains(work.id)
-        let card = Button {
-            if isSelecting {
-                toggleSelection(for: work.id)
-            } else {
-                activeWork = work
-            }
-        } label: {
+    var body: some View {
+        let card = Button(action: onTap) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(colorForType(work.workType).opacity(0.12))
+                        .fill(WuMindWorkVisualStyle.color(for: work.workType).opacity(0.12))
                         .aspectRatio(4.0 / 3.0, contentMode: .fit)
                         .overlay {
                             if let img = worksStore.loadThumbnailImage(for: work) {
@@ -505,10 +715,10 @@ struct WuMindWorksView: View {
                                 VStack(spacing: 6) {
                                     Image(systemName: work.workType.iconName)
                                         .font(.system(size: 28, weight: .semibold))
-                                        .foregroundStyle(colorForType(work.workType))
+                                        .foregroundStyle(WuMindWorkVisualStyle.color(for: work.workType))
                                     if work.isInProgress {
                                         ProgressView(value: Double(max(5, work.progress)), total: 100)
-                                            .tint(colorForType(work.workType))
+                                            .tint(WuMindWorkVisualStyle.color(for: work.workType))
                                             .frame(width: 72)
                                     }
                                 }
@@ -547,7 +757,7 @@ struct WuMindWorksView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     HStack(spacing: 6) {
-                        statusBadge(for: work)
+                        WuMindWorkStatusBadgeView(work: work)
                         Spacer(minLength: 2)
                         Text(work.updatedAt.formatted(date: .abbreviated, time: .omitted))
                             .font(.caption2)
@@ -569,14 +779,10 @@ struct WuMindWorksView: View {
         .buttonStyle(PressableStyle())
         .accessibilityIdentifier("wumind.works.open.\(work.id)")
         .contextMenu {
-            Button {
-                activeWork = work
-            } label: {
+            Button(action: onOpenDetail) {
                 Label("查看详情", systemImage: "eye")
             }
-            Button {
-                continueWorkInChat(work)
-            } label: {
+            Button(action: onContinueInChat) {
                 Label("带入对话继续改", systemImage: "sparkles")
             }
             if work.isCompleted, worksStore.localAssetURL(for: work) != nil {
@@ -599,23 +805,28 @@ struct WuMindWorksView: View {
             card
         }
     }
+}
 
-    private func workCard(_ work: WuMindLocalWork) -> some View {
-        Button {
-            if isSelecting {
-                toggleSelection(for: work.id)
-            } else {
-                activeWork = work
-            }
-        } label: {
+private struct WuMindWorkListCardView: View {
+    let work: WuMindLocalWork
+    @ObservedObject var worksStore: WuMindWorksStore
+    @ObservedObject var wmStore: WuMindStore
+    let isSelecting: Bool
+    let selected: Bool
+    @Binding var refreshingWorkID: String?
+    @Binding var retryingUploadID: String?
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
             HStack(alignment: .top, spacing: 12) {
                 if isSelecting {
-                    Image(systemName: selectedWorkIDs.contains(work.id) ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(selectedWorkIDs.contains(work.id) ? DS.Palette.accent : .secondary)
+                        .foregroundStyle(selected ? DS.Palette.accent : .secondary)
                         .padding(.top, 22)
                 }
-                thumbnailBox(for: work)
+                thumbnailBox
                 VStack(alignment: .leading, spacing: 5) {
                     Text(work.title.isEmpty ? "未命名作品" : work.title)
                         .font(.headline)
@@ -625,7 +836,7 @@ struct WuMindWorksView: View {
                         Text(work.workType.title)
                         if work.versionNumber > 1 { Text("v\(work.versionNumber)") }
                         if let sizeLabel = work.formattedAssetSize { Text(sizeLabel) }
-                        statusBadge(for: work)
+                        WuMindWorkStatusBadgeView(work: work)
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -637,7 +848,7 @@ struct WuMindWorksView: View {
                             .lineLimit(1)
                     }
 
-                    if let timing = work.timing, let summary = formatTimingSummary(timing) {
+                    if let timing = work.timing, let summary = WuMindWorkVisualStyle.formatTimingSummary(timing) {
                         Text(summary)
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.teal)
@@ -655,7 +866,7 @@ struct WuMindWorksView: View {
                         Text(work.updatedAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
-                        assetSyncBadge(for: work)
+                        assetSyncBadge
                         Spacer()
                         if work.isCompleted,
                            (work.resolvedAssetSyncState == .failed || work.resolvedAssetSyncState == .localOnly || work.resolvedAssetSyncState == .pendingUpload),
@@ -727,7 +938,7 @@ struct WuMindWorksView: View {
     }
 
     @ViewBuilder
-    private func assetSyncBadge(for work: WuMindLocalWork) -> some View {
+    private var assetSyncBadge: some View {
         let state = work.resolvedAssetSyncState
         switch state {
         case .synced:
@@ -760,7 +971,7 @@ struct WuMindWorksView: View {
         }
     }
 
-    private func thumbnailBox(for work: WuMindLocalWork) -> some View {
+    private var thumbnailBox: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 10)
                 .fill(Color(.tertiarySystemFill))
@@ -774,22 +985,28 @@ struct WuMindWorksView: View {
             } else {
                 Image(systemName: work.workType.iconName)
                     .font(.title2)
-                    .foregroundStyle(colorForType(work.workType))
+                    .foregroundStyle(WuMindWorkVisualStyle.color(for: work.workType))
             }
         }
     }
+}
 
-    private func statusBadge(for work: WuMindLocalWork) -> some View {
+private struct WuMindWorkStatusBadgeView: View {
+    let work: WuMindLocalWork
+
+    var body: some View {
         let color: Color = work.isCompleted ? .green : (work.isFailed ? .red : .orange)
-        return Text(work.statusLabel)
+        Text(work.statusLabel)
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(color.opacity(0.14), in: Capsule())
             .foregroundStyle(color)
     }
+}
 
-    private func colorForType(_ type: WuMindWorkType) -> Color {
+private enum WuMindWorkVisualStyle {
+    static func color(for type: WuMindWorkType) -> Color {
         switch type {
         case .image: return .pink
         case .video: return .purple
@@ -800,7 +1017,7 @@ struct WuMindWorksView: View {
         }
     }
 
-    private func formatTimingSummary(_ t: WuMindCloudWorkTiming) -> String? {
+    static func formatTimingSummary(_ t: WuMindCloudWorkTiming) -> String? {
         var parts: [String] = []
         if let u = t.uploadPrepareMs, u > 0 { parts.append(String(format: "准备 %.1fs", Double(u) / 1000)) }
         if let g = t.gatewaySubmitMs, g > 0 { parts.append(String(format: "网关 %.1fs", Double(g) / 1000)) }

@@ -24,7 +24,7 @@ struct WuMindWorkbenchView: View {
     let onStartDeepResearch: () -> Void
     var onOpenConversation: ((UUID) -> Void)? = nil
 
-    private enum TaskStatusFilter: String, CaseIterable, Identifiable {
+    fileprivate enum TaskStatusFilter: String, CaseIterable, Identifiable {
         case all = "全部"
         case active = "进行中"
         case completed = "已完成"
@@ -66,23 +66,99 @@ struct WuMindWorkbenchView: View {
             let columns = dynamicTypeSize.isAccessibilitySize || geometry.size.width < 340 ? 1 : 2
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.l) {
-                    headerRow
-                    searchBar
+                    WuMindWorkbenchHeaderRowView(
+                        onOpenGlobalSearch: { showingGlobalSearch = true },
+                        onOpenSettings: onOpenSettings
+                    )
+                    WuMindWorkbenchSearchBarView(
+                        toolQuery: $toolQuery,
+                        searchFocused: $searchFocused
+                    )
                     if searchTerm.isEmpty && activeCount > 0 {
-                        activeJobsStrip
+                        WuMindWorkbenchActiveJobsStripView(
+                            running: worksStore.works.filter(\.isInProgress),
+                            elevatedSurface: elevatedSurface,
+                            onSelectWork: { selectedDetailWork = $0 }
+                        )
                     }
                     if wide && searchTerm.isEmpty {
                         HStack(alignment: .top, spacing: DS.Space.xl) {
-                            directory(columns: columns)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            WuMindWorkbenchDirectoryView(
+                                matches: matchedDirectoryEntries,
+                                columns: columns,
+                                toolIconSize: toolIconSize,
+                                dynamicTypeSize: dynamicTypeSize,
+                                elevatedSurface: elevatedSurface,
+                                subtleBorder: subtleBorder,
+                                onDismissSearchFocus: { searchFocused = false }
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Divider()
-                            activityAndManagement
-                                .frame(width: min(300, geometry.size.width * 0.3))
+                            WuMindWorkbenchActivityPanelView(
+                                store: store,
+                                worksStore: worksStore,
+                                pptStore: pptStore,
+                                spatial3DStore: spatial3DStore,
+                                elevatedSurface: elevatedSurface,
+                                subtleBorder: subtleBorder,
+                                toolIconSize: toolIconSize,
+                                dynamicTypeSize: dynamicTypeSize,
+                                managementEntries: managementEntries,
+                                filteredTasks: filteredTasks,
+                                activeCount: activeCount,
+                                completedCount: completedCount,
+                                failedCount: failedCount,
+                                showRecipes: $showRecipes,
+                                showPipelines: $showPipelines,
+                                showQueue: $showQueue,
+                                showManagement: $showManagement,
+                                statusFilter: $statusFilter,
+                                selectedDetailWork: $selectedDetailWork,
+                                refreshingWorkID: $refreshingWorkID,
+                                retryingUploadID: $retryingUploadID,
+                                onOpenTool: onOpenTool,
+                                onSwitchToWorks: onSwitchToWorks,
+                                onDismissSearchFocus: { searchFocused = false }
+                            )
+                            .frame(width: min(300, geometry.size.width * 0.3))
                         }
                     } else {
-                        directory(columns: columns)
+                        WuMindWorkbenchDirectoryView(
+                            matches: matchedDirectoryEntries,
+                            columns: columns,
+                            toolIconSize: toolIconSize,
+                            dynamicTypeSize: dynamicTypeSize,
+                            elevatedSurface: elevatedSurface,
+                            subtleBorder: subtleBorder,
+                            onDismissSearchFocus: { searchFocused = false }
+                        )
                         if searchTerm.isEmpty {
-                            activityAndManagement
+                            WuMindWorkbenchActivityPanelView(
+                                store: store,
+                                worksStore: worksStore,
+                                pptStore: pptStore,
+                                spatial3DStore: spatial3DStore,
+                                elevatedSurface: elevatedSurface,
+                                subtleBorder: subtleBorder,
+                                toolIconSize: toolIconSize,
+                                dynamicTypeSize: dynamicTypeSize,
+                                managementEntries: managementEntries,
+                                filteredTasks: filteredTasks,
+                                activeCount: activeCount,
+                                completedCount: completedCount,
+                                failedCount: failedCount,
+                                showRecipes: $showRecipes,
+                                showPipelines: $showPipelines,
+                                showQueue: $showQueue,
+                                showManagement: $showManagement,
+                                statusFilter: $statusFilter,
+                                selectedDetailWork: $selectedDetailWork,
+                                refreshingWorkID: $refreshingWorkID,
+                                retryingUploadID: $retryingUploadID,
+                                onOpenTool: onOpenTool,
+                                onSwitchToWorks: onSwitchToWorks,
+                                onDismissSearchFocus: { searchFocused = false }
+                            )
                         }
                     }
                 }
@@ -142,7 +218,17 @@ struct WuMindWorkbenchView: View {
         }
     }
 
-    private struct StudioEntry: Identifiable {
+    private var searchTerm: String {
+        toolQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var matchedDirectoryEntries: [StudioEntry] {
+        searchTerm.isEmpty ? studioEntries : (studioEntries + managementEntries).filter {
+            ($0.title + " " + $0.subtitle + " " + $0.keywords).localizedCaseInsensitiveContains(searchTerm)
+        }
+    }
+
+    fileprivate struct StudioEntry: Identifiable {
         let id: String
         let title: String
         let subtitle: String
@@ -198,9 +284,81 @@ struct WuMindWorkbenchView: View {
         ]
     }
 
-    private var activeJobsStrip: some View {
-        let running = worksStore.works.filter(\.isInProgress)
-        return VStack(alignment: .leading, spacing: DS.Space.xs) {
+}
+
+private struct WuMindWorkbenchHeaderRowView: View {
+    let onOpenGlobalSearch: () -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("工作台")
+                .font(DS.Font.display)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button(action: onOpenGlobalSearch) {
+                Image(systemName: "text.magnifyingglass")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("全局检索")
+            .accessibilityIdentifier("wumind.workbench.globalSearch")
+            Button(action: onOpenSettings) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("设置")
+            .accessibilityIdentifier("wumind.workbench.settings")
+        }
+    }
+}
+
+private struct WuMindWorkbenchSearchBarView: View {
+    @Binding var toolQuery: String
+    var searchFocused: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("搜索工具", text: $toolQuery)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused(searchFocused)
+                .submitLabel(.search)
+                .onSubmit { searchFocused.wrappedValue = false }
+                .accessibilityIdentifier("wumind.workbench.search")
+            if !toolQuery.isEmpty {
+                Button {
+                    toolQuery = ""
+                    searchFocused.wrappedValue = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+                .accessibilityIdentifier("wumind.workbench.clearSearch")
+            }
+        }
+        .padding(.horizontal, DS.Space.s)
+        .frame(minHeight: 46)
+        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+    }
+}
+
+private struct WuMindWorkbenchActiveJobsStripView: View {
+    let running: [WuMindLocalWork]
+    let elevatedSurface: Color
+    let onSelectWork: (WuMindLocalWork) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(Color.indigo)
@@ -214,7 +372,7 @@ struct WuMindWorkbenchView: View {
                     ForEach(running.prefix(6)) { work in
                         Button {
                             Haptics.tap()
-                            selectedDetailWork = work
+                            onSelectWork(work)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
@@ -252,92 +410,52 @@ struct WuMindWorkbenchView: View {
         }
         .accessibilityIdentifier("wumind.workbench.activeJobs")
     }
+}
 
-    private var headerRow: some View {
-        HStack(spacing: 4) {
-            Text("工作台")
-                .font(DS.Font.display)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button {
-                showingGlobalSearch = true
-            } label: {
-                Image(systemName: "text.magnifyingglass")
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("全局检索")
-            .accessibilityIdentifier("wumind.workbench.globalSearch")
-            Button(action: onOpenSettings) {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(width: 44, height: 44)
+private struct WuMindWorkbenchDirectoryView: View {
+    let matches: [WuMindWorkbenchView.StudioEntry]
+    let columns: Int
+    let toolIconSize: CGFloat
+    let dynamicTypeSize: DynamicTypeSize
+    let elevatedSurface: Color
+    let subtleBorder: Color
+    let onDismissSearchFocus: () -> Void
 
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("设置")
-            .accessibilityIdentifier("wumind.workbench.settings")
-        }
-    }
-
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
+    var body: some View {
+        if matches.isEmpty {
+            Text("没有匹配的工具")
                 .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("搜索工具", text: $toolQuery)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .onSubmit { searchFocused = false }
-                .accessibilityIdentifier("wumind.workbench.search")
-            if !toolQuery.isEmpty {
-                Button {
-                    toolQuery = ""
-                    searchFocused = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .frame(width: 44, height: 44)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
-                .accessibilityIdentifier("wumind.workbench.clearSearch")
-            }
-        }
-        .padding(.horizontal, DS.Space.s)
-        .frame(minHeight: 46)
-        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
-    }
-
-    private var searchTerm: String {
-        toolQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func directory(columns: Int) -> some View {
-        let matches = searchTerm.isEmpty ? studioEntries : (studioEntries + managementEntries).filter {
-            ($0.title + " " + $0.subtitle + " " + $0.keywords).localizedCaseInsensitiveContains(searchTerm)
-        }
-        return Group {
-            if matches.isEmpty {
-                Text("没有匹配的工具")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 88)
-            } else {
-                studioGrid(matches, columns: columns)
-            }
+                .frame(maxWidth: .infinity, minHeight: 88)
+        } else {
+            WuMindWorkbenchStudioGridView(
+                entries: matches,
+                columns: columns,
+                toolIconSize: toolIconSize,
+                dynamicTypeSize: dynamicTypeSize,
+                elevatedSurface: elevatedSurface,
+                subtleBorder: subtleBorder,
+                onDismissSearchFocus: onDismissSearchFocus
+            )
         }
     }
+}
 
-    private func studioGrid(_ entries: [StudioEntry], columns: Int) -> some View {
+private struct WuMindWorkbenchStudioGridView: View {
+    let entries: [WuMindWorkbenchView.StudioEntry]
+    let columns: Int
+    let toolIconSize: CGFloat
+    let dynamicTypeSize: DynamicTypeSize
+    let elevatedSurface: Color
+    let subtleBorder: Color
+    let onDismissSearchFocus: () -> Void
+
+    var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: DS.Space.s), count: columns),
                   alignment: .leading, spacing: DS.Space.s) {
             ForEach(entries) { entry in
                 Button {
                     Haptics.tap()
-                    searchFocused = false
+                    onDismissSearchFocus()
                     entry.action()
                 } label: {
                     HStack(spacing: DS.Space.s) {
@@ -381,30 +499,148 @@ struct WuMindWorkbenchView: View {
             }
         }
     }
+}
 
-    private var activityAndManagement: some View {
+private struct WuMindWorkbenchActivityPanelView: View {
+    @ObservedObject var store: WuMindStore
+    @ObservedObject var worksStore: WuMindWorksStore
+    @ObservedObject var pptStore: WuMindPPTWorkflowStore
+    @ObservedObject var spatial3DStore: WuMindSpatial3DStore
+    let elevatedSurface: Color
+    let subtleBorder: Color
+    let toolIconSize: CGFloat
+    let dynamicTypeSize: DynamicTypeSize
+    let managementEntries: [WuMindWorkbenchView.StudioEntry]
+    let filteredTasks: [WuMindLocalWork]
+    let activeCount: Int
+    let completedCount: Int
+    let failedCount: Int
+    @Binding var showRecipes: Bool
+    @Binding var showPipelines: Bool
+    @Binding var showQueue: Bool
+    @Binding var showManagement: Bool
+    @Binding var statusFilter: WuMindWorkbenchView.TaskStatusFilter
+    @Binding var selectedDetailWork: WuMindLocalWork?
+    @Binding var refreshingWorkID: String?
+    @Binding var retryingUploadID: String?
+    let onOpenTool: (WuMindWorkspaceView.ToolboxDestination) -> Void
+    let onSwitchToWorks: () -> Void
+    let onDismissSearchFocus: () -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            expandableRow("一键组合流", icon: "wand.and.stars",
-                          id: "wumind.workbench.recipes", expanded: $showRecipes)
-            if showRecipes { workflowRecipesSection }
+            WuMindWorkbenchExpandableRowView(
+                title: "一键组合流",
+                icon: "wand.and.stars",
+                id: "wumind.workbench.recipes",
+                expanded: $showRecipes
+            )
+            if showRecipes {
+                WuMindWorkbenchRecipesSectionView(
+                    store: store,
+                    elevatedSurface: elevatedSurface,
+                    subtleBorder: subtleBorder
+                )
+            }
             Divider()
-            expandableRow("继续编辑", icon: "clock.arrow.circlepath",
-                          id: "wumind.workbench.continue", expanded: $showPipelines)
-            if showPipelines { multiStepPipelinesSection }
+            WuMindWorkbenchExpandableRowView(
+                title: "继续编辑",
+                icon: "clock.arrow.circlepath",
+                id: "wumind.workbench.continue",
+                expanded: $showPipelines
+            )
+            if showPipelines {
+                WuMindWorkbenchPipelinesSectionView(
+                    pptStore: pptStore,
+                    spatial3DStore: spatial3DStore,
+                    onOpenTool: onOpenTool
+                )
+            }
             Divider()
             if !worksStore.works.isEmpty {
-                expandableRow(activeCount > 0 ? "任务 · \(activeCount) 项进行中" : "任务记录",
-                              icon: "tray", id: "wumind.workbench.queue", expanded: $showQueue)
-                if showQueue { taskQueueSection }
+                WuMindWorkbenchExpandableRowView(
+                    title: activeCount > 0 ? "任务 · \(activeCount) 项进行中" : "任务记录",
+                    icon: "tray",
+                    id: "wumind.workbench.queue",
+                    expanded: $showQueue
+                )
+                if showQueue {
+                    WuMindWorkbenchTaskQueueSectionView(
+                        worksStore: worksStore,
+                        elevatedSurface: elevatedSurface,
+                        subtleBorder: subtleBorder,
+                        filteredTasks: filteredTasks,
+                        activeCount: activeCount,
+                        completedCount: completedCount,
+                        failedCount: failedCount,
+                        statusFilter: $statusFilter,
+                        selectedDetailWork: $selectedDetailWork,
+                        refreshingWorkID: $refreshingWorkID,
+                        retryingUploadID: $retryingUploadID,
+                        onSwitchToWorks: onSwitchToWorks
+                    )
+                }
                 Divider()
             }
-            expandableRow("空间与账户", icon: "slider.horizontal.3",
-                          id: "wumind.workbench.manage", expanded: $showManagement)
-            if showManagement { studioGrid(managementEntries, columns: 1) }
+            WuMindWorkbenchExpandableRowView(
+                title: "空间与账户",
+                icon: "slider.horizontal.3",
+                id: "wumind.workbench.manage",
+                expanded: $showManagement
+            )
+            if showManagement {
+                WuMindWorkbenchStudioGridView(
+                    entries: managementEntries,
+                    columns: 1,
+                    toolIconSize: toolIconSize,
+                    dynamicTypeSize: dynamicTypeSize,
+                    elevatedSurface: elevatedSurface,
+                    subtleBorder: subtleBorder,
+                    onDismissSearchFocus: onDismissSearchFocus
+                )
+            }
         }
     }
+}
 
-    private var workflowRecipesSection: some View {
+private struct WuMindWorkbenchExpandableRowView: View {
+    let title: String
+    let icon: String
+    let id: String
+    @Binding var expanded: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                Label {
+                    Text(title).foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: icon)
+                }
+                .font(.subheadline.weight(.medium))
+                Spacer()
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 52)
+            .foregroundStyle(.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+        .accessibilityValue(expanded ? "已展开" : "已收起")
+    }
+}
+
+private struct WuMindWorkbenchRecipesSectionView: View {
+    @ObservedObject var store: WuMindStore
+    let elevatedSurface: Color
+    let subtleBorder: Color
+
+    var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             recipeCard(
                 title: "深度调研 → 商业 PPT 大纲",
@@ -486,35 +722,14 @@ struct WuMindWorkbenchView: View {
         .buttonStyle(PressableStyle())
         .accessibilityIdentifier(id)
     }
+}
 
-    private func expandableRow(_ title: String, icon: String, id: String, expanded: Binding<Bool>) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.18)) { expanded.wrappedValue.toggle() }
-        } label: {
-            HStack(spacing: 10) {
-                Label {
-                    Text(title).foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: icon)
-                }
-                .font(.subheadline.weight(.medium))
-                Spacer()
-                Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: 52)
-            .foregroundStyle(.secondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(id)
-        .accessibilityValue(expanded.wrappedValue ? "已展开" : "已收起")
-    }
+private struct WuMindWorkbenchPipelinesSectionView: View {
+    @ObservedObject var pptStore: WuMindPPTWorkflowStore
+    @ObservedObject var spatial3DStore: WuMindSpatial3DStore
+    let onOpenTool: (WuMindWorkspaceView.ToolboxDestination) -> Void
 
-    // MARK: - Live Multi-Step Workflows (Real State from PPT & 3D Studios)
-
-    private var multiStepPipelinesSection: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             let deck = pptStore.deck
             documentRow(title: deck?.title ?? "新建幻灯片",
@@ -557,10 +772,23 @@ struct WuMindWorkbenchView: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    // MARK: - Unified Task Queue (In-Progress / Completed / Failed)
+private struct WuMindWorkbenchTaskQueueSectionView: View {
+    @ObservedObject var worksStore: WuMindWorksStore
+    let elevatedSurface: Color
+    let subtleBorder: Color
+    let filteredTasks: [WuMindLocalWork]
+    let activeCount: Int
+    let completedCount: Int
+    let failedCount: Int
+    @Binding var statusFilter: WuMindWorkbenchView.TaskStatusFilter
+    @Binding var selectedDetailWork: WuMindLocalWork?
+    @Binding var refreshingWorkID: String?
+    @Binding var retryingUploadID: String?
+    let onSwitchToWorks: () -> Void
 
-    private var taskQueueSection: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("任务与产物队列")
@@ -597,7 +825,7 @@ struct WuMindWorkbenchView: View {
         }
     }
 
-    private func statusFilterChip(_ filter: TaskStatusFilter, count: Int) -> some View {
+    private func statusFilterChip(_ filter: WuMindWorkbenchView.TaskStatusFilter, count: Int) -> some View {
         let selected = statusFilter == filter
         return Button {
             Haptics.select()
@@ -626,7 +854,6 @@ struct WuMindWorkbenchView: View {
                     Image(systemName: work.workType.iconName)
                         .font(.body.weight(.medium))
                         .foregroundStyle(DS.Palette.iconPrimary)
-
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -717,5 +944,4 @@ struct WuMindWorkbenchView: View {
         }
         .buttonStyle(.plain)
     }
-
 }
