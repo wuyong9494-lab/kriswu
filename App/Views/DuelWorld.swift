@@ -129,6 +129,8 @@ final class DuelWorldView: SCNView {
     private var visualTimeScale: Double = 1.0
     private var currentSubframeAlpha: Float = 1.0
     private var smoothedShadowCameraZ: Float = 5.45
+    /// Smoothed highest fighter elevation (m) so jumps / launches / juggles stay framed without cropping heads.
+    private var smoothedShadowCameraAirY: Float = 0
     private var shadowCameraInitialized = false
     private var atmosphereShadowBlend: Float = 0
     private var atmosphereLightBlend: Float = 0
@@ -1188,16 +1190,24 @@ final class DuelWorldView: SCNView {
             // Keep camera rock-solid and grounded like Shadow Fight 4: gentle straight-on zoom only on crits/ults,
             // NEVER wild horizon tilting, sweeping round-intro pans, or spinning victory orbits!
             let zoomPull: Float = ultimateMicroCloseup ? 0.46 : 0.24
-            let targetZ = max(4.15, min(8.6, max(minVertZ, minHorizZ)) - dramaticWeight * zoomPull)
+            // Track the highest airborne fighter so launches / juggles / jump-ins never crop heads.
+            let airY: Float = min(2.2, max(0, session.game.fighters.map { Float($0.y) / 1000 }.max() ?? 0))
+            let targetZ = max(4.15, min(9.2, max(minVertZ, minHorizZ) + airY * 0.5) - dramaticWeight * zoomPull)
             if !shadowCameraInitialized {
                 smoothedShadowCameraZ = targetZ
+                smoothedShadowCameraAirY = airY
                 shadowCameraInitialized = true
             } else {
                 smoothedShadowCameraZ += (targetZ - smoothedShadowCameraZ) * 0.14
+                // Rise a little quicker than we settle, so the frame leads the launch and lands softly.
+                smoothedShadowCameraAirY += (airY - smoothedShadowCameraAirY) * (airY > smoothedShadowCameraAirY ? 0.16 : 0.09)
             }
             position.z = smoothedShadowCameraZ
-            position.y = 1.46 + (smoothedShadowCameraZ - 5.2) * 0.08 - dramaticWeight * (ultimateMicroCloseup ? 0.08 : 0.05)
-            trackedY = 1.03 * (1 - dramaticWeight * 0.18) + dramaticFocusY * (dramaticWeight * 0.18)
+            let airLift: Float = smoothedShadowCameraAirY * 0.35
+            let dramaticDrop: Float = dramaticWeight * (ultimateMicroCloseup ? 0.08 : 0.05)
+            position.y = 1.46 + (smoothedShadowCameraZ - 5.2) * 0.08 + airLift - dramaticDrop
+            let baseLookY: Float = 1.03 + smoothedShadowCameraAirY * 0.45
+            trackedY = baseLookY * (1 - dramaticWeight * 0.18) + dramaticFocusY * (dramaticWeight * 0.18)
 
             if ultimateMicroCloseup && dramaticWeight > 0.08 {
                 cinematicFovOverride = 34.0 - 2.8 * dramaticWeight
@@ -1612,10 +1622,15 @@ final class DuelWorldView: SCNView {
         let activeFrame = koCinematicActive ? koVisualTick : session.animationTick
         for i in 0..<actors.count {
             let fighter = session.game.fighters[i]
-            // Victim-only high-frequency shiver during hit-stop (attackers stay rock-solid on their strike apex!).
+            // Victim shiver during hit-stop, scaled by remaining freeze (heavier hits shake harder and settle as
+            // the freeze runs out). Attackers get only a faint tremor on heavy impacts to sell the contact.
             let isVictimInImpact = fighter.flash > 0 && (fighter.stun > 0 || fighter.knockdown > 0)
-            let shiver: Float = (!reduceMotion && hitStop > 0 && isVictimInImpact)
-                ? (hitStop % 2 == 0 ? 0.026 : -0.026)
+            let isAttackerInHeavyImpact = !isVictimInImpact && fighter.attack != nil && hitStop >= 9
+            let shiverAmp: Float = isVictimInImpact
+                ? min(0.044, 0.010 + 0.0024 * Float(hitStop))
+                : (isAttackerInHeavyImpact ? 0.006 : 0)
+            let shiver: Float = (!reduceMotion && hitStop > 0 && shiverAmp > 0)
+                ? (hitStop % 2 == 0 ? shiverAmp : -shiverAmp)
                 : 0
             actors[i].pose(fighter, frame: activeFrame, grapple: session.game.grapple, index: i, phase: session.game.phase, shadow: session.game.weaponFight?.shadowVisual(i),
                            sourceTrailActive: sourceWeaponSkinsEnabled && session.game.weaponFight?.weaponTrailIsActive(i) == true,
@@ -1883,7 +1898,9 @@ final class DuelWorldView: SCNView {
             ultimateMicroCloseup = true
             if let flashColor { session.ultimateFlashColor = flashColor }
         }
-        if slowTicks > 0 {
+        // SF4 keeps the combat clock honest: ordinary crits / counters / wall-splats sell weight through
+        // hit-stop + camera punch only. Simulation slow-mo is reserved for ultimate cinematics.
+        if slowTicks > 0 && isUltimate {
             slowMoTargetScale = min(slowMoTargetScale, slowScale)
             slowMoTicks = max(slowMoTicks, slowTicks)
         }
@@ -1951,7 +1968,7 @@ final class DuelWorldView: SCNView {
                 case .hit(let attacker, let damage):
                     let defender = 1 - attacker
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
-                    let heavy = (game.ruleset == .shadowArena && damage >= 360) || (game.ruleset == .laboratory && damage >= 145)
+                    let heavy = (game.ruleset == .shadowArena && (game.hitStop >= 9 || damage >= 420)) || (game.ruleset == .laboratory && damage >= 145)
                     eventImpacts.append(.init(kind: heavy ? .heavy : .light, direction: game.fighters[attacker].facing))
                     triggerHitSpark(at: game.fighters[defender], color: heavy ? .systemOrange : .systemYellow)
                     if !playedPrimaryImpactAudio {

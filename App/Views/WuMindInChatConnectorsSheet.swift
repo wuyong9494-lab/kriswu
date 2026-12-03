@@ -123,7 +123,7 @@ struct WuMindInChatConnectorsSheet: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 11)
             .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
         }
         .buttonStyle(.plain)
     }
@@ -232,7 +232,7 @@ struct WuMindInChatConnectorsSheet: View {
         }
         .padding(13)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
     }
 
     private var pluginsInlineSection: some View {
@@ -291,7 +291,7 @@ struct WuMindInChatConnectorsSheet: View {
                 }
             }
             .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
 
             Button("管理全部插件与 Skills") {
                 dismiss()
@@ -322,7 +322,7 @@ struct WuMindInChatConnectorsSheet: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
             .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
         }
         .buttonStyle(.plain)
     }

@@ -3,7 +3,8 @@ import Foundation
 
 /// 100% original procedural martial combat SFX player for Shadow Arena mode.
 /// Pre-synthesizes every `DuelOriginalAudioPCM.Cue` buffer once and plays them through a
-/// bounded 8-voice `AVAudioEngine` pool with zero disk I/O during combat frames.
+/// bounded 14-voice `AVAudioEngine` pool (5 voices reserved for impact layers so footsteps / whooshes
+/// never steal a hit crunch) with zero disk I/O during combat frames.
 @MainActor
 final class DuelOriginalSound: NSObject {
     static let shared = DuelOriginalSound()
@@ -25,6 +26,13 @@ final class DuelOriginalSound: NSObject {
     private var voices: [Voice] = []
     private var buffers: [DuelOriginalAudioPCM.Cue: AVAudioPCMBuffer] = [:]
     private var nextVoice = 0
+    private var nextImpactVoice = 0
+    private static let voiceCount = 14
+    private static let impactVoiceCount = 5
+    private static let impactCues: Set<DuelOriginalAudioPCM.Cue> = [
+        .hitLight, .hitHeavy, .headHit, .criticalHit, .blockClang, .guardBreak, .throwSlam, .koFinishBoom,
+        .odachiSlice, .axeCleave, .greatswordChime, .ninjatoTwinSlice
+    ]
     private var pitchSeed: UInt64 = 0x5A17_BEEF
     private var active = false
     private var interrupted = false
@@ -84,7 +92,7 @@ final class DuelOriginalSound: NSObject {
             }
             buffers[cue] = buffer
         }
-        for _ in 0..<8 {
+        for _ in 0..<Self.voiceCount {
             let player = AVAudioPlayerNode()
             let mixer = AVAudioMixerNode()
             let varispeed = AVAudioUnitVarispeed()
@@ -123,6 +131,8 @@ final class DuelOriginalSound: NSObject {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.ambient, mode: .default)
+            // Short IO buffer keeps impact audio within ~5 ms of the hit-stop frame.
+            try? session.setPreferredIOBufferDuration(0.005)
             try session.setActive(true)
             guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else {
                 running = false
@@ -148,6 +158,7 @@ final class DuelOriginalSound: NSObject {
         engine.pause()
         running = false
         nextVoice = 0
+        nextImpactVoice = 0
     }
 
     /// Maps fighter arena millimeter X (0...10_000, center 5_000) into subtle stereo pan (-0.75...0.75).
@@ -166,8 +177,20 @@ final class DuelOriginalSound: NSObject {
     func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05) {
         guard active, !interrupted, running, engine.isRunning,
               let buffer = buffers[cue], !voices.isEmpty else { return }
-        let voice = voices[nextVoice]
-        nextVoice = (nextVoice + 1) % voices.count
+        let voice: Voice
+        if voices.count > Self.impactVoiceCount + 1 {
+            let generalCount = voices.count - Self.impactVoiceCount
+            if Self.impactCues.contains(cue) {
+                voice = voices[generalCount + nextImpactVoice % Self.impactVoiceCount]
+                nextImpactVoice = (nextImpactVoice + 1) % Self.impactVoiceCount
+            } else {
+                voice = voices[nextVoice % generalCount]
+                nextVoice = (nextVoice + 1) % generalCount
+            }
+        } else {
+            voice = voices[nextVoice % voices.count]
+            nextVoice = (nextVoice + 1) % voices.count
+        }
         guard !engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty else { return }
         voice.player.volume = min(1.0, max(0.0, volume))
         voice.player.pan = max(-1.0, min(1.0, pan))

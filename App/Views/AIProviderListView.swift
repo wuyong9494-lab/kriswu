@@ -158,7 +158,7 @@ struct ProviderKeyView: View {
                     }
                     .padding(14)
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
 
                     DisclosureGroup("高级设置", isExpanded: $advancedExpanded) {
                         VStack(alignment: .leading, spacing: 10) {
@@ -199,7 +199,7 @@ struct ProviderKeyView: View {
                     }
                     .padding(14)
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
 
                     // Action Buttons Card
                     VStack(alignment: .leading, spacing: 10) {
@@ -280,7 +280,7 @@ struct ProviderKeyView: View {
                     }
                     .padding(14)
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
                 .padding(14)
             }
@@ -508,7 +508,7 @@ struct AIHubMixConnectionSheet: View {
                     }
                     .padding(DS.Space.m)
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
 
                     VStack(alignment: .leading, spacing: 10) {
                         AppPrimaryCTA(
@@ -579,7 +579,7 @@ struct AIHubMixConnectionSheet: View {
                     }
                     .padding(DS.Space.m)
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
                 .padding(DS.Space.m)
                 .frame(maxWidth: DS.readableWidth)

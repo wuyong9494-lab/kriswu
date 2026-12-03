@@ -554,9 +554,21 @@ public struct DuelGame: Equatable, Sendable {
         let recovery = max(14, (raw.recovery * 145) / 100)
         let armorStart = raw.armorStart >= 0 ? (raw.armorStart * 145) / 100 : -1
         let armorEnd = raw.armorEnd >= 0 ? (raw.armorEnd * 140) / 100 : -1
-        let hitStop = raw.hitStop > 0 ? min(14, raw.hitStop + 2) : 0
-        let stunTicks = max(raw.stunTicks, (raw.stunTicks * 125) / 100)
-        let blockStunTicks = max(raw.blockStunTicks, (raw.blockStunTicks * 120) / 100)
+        // SF4-style hit-stop weight tiers: light jabs freeze briefly (5-6 ticks) so strings stay snappy,
+        // while heavies / throws / shadow finishers get a pronounced crunch (8-15 ticks).
+        let hitStop: Int = {
+            guard raw.hitStop > 0 else { return 0 }
+            return raw.hitStop <= 5 ? raw.hitStop + 1 : min(15, raw.hitStop * 2 - 4)
+        }()
+        // Startup/active/recovery are stretched for readable animation; stun must absorb the same stretch,
+        // otherwise every light becomes punishable on block (jab was -8). Preserve the authored advantage.
+        let timingStretch = max(0, recovery - raw.recovery) + max(0, active - raw.active)
+        let stunTicks = raw.stunTicks > 0
+            ? max((raw.stunTicks * 125) / 100, raw.stunTicks + timingStretch)
+            : raw.stunTicks
+        let blockStunTicks = raw.blockStunTicks > 0
+            ? max((raw.blockStunTicks * 120) / 100, raw.blockStunTicks + (timingStretch * 85) / 100)
+            : raw.blockStunTicks
         let chipBps = raw.isShadow ? min(raw.chipBps, 2400) : min(raw.chipBps, 1200)
         return .init(
             startup: startup,
@@ -1803,7 +1815,7 @@ public struct DuelGame: Equatable, Sendable {
             let hitLeftWall = nextX <= Self.leftWall && f.velocityX < 0
             let hitRightWall = nextX >= Self.rightWall && f.velocityX > 0
             f.x = min(Self.rightWall, max(Self.leftWall, nextX))
-            if (hitLeftWall || hitRightWall) && abs(f.velocityX) >= 65 && (f.stun > 0 || f.knockdown > 20 || f.y > 0) && f.health > 0 {
+            if (hitLeftWall || hitRightWall) && abs(f.velocityX) >= 110 && (f.stun > 0 || f.knockdown > 20 || f.y > 0) && f.health > 0 {
                 // Authentic SF4 Wall-Splat: slam into courtyard boundary -> bounce into juggle!
                 let bounceSign = hitLeftWall ? 1 : -1
                 f.velocityX = bounceSign * 42
@@ -2599,7 +2611,7 @@ public struct DuelGame: Equatable, Sendable {
                 if target.health == 0 { target.knockdown = 43 }
                 events.append(.blocked(defender: defender))
                 if actualChip > 0 { events.append(.chipDamage(attacker: attacker, damage: actualChip)) }
-                hitStop = max(hitStop, 4)
+                hitStop = max(hitStop, ruleset == .shadowArena ? min(9, max(3, (data.hitStop * 55) / 100)) : 4)
                 if shogunStates[attacker] != nil && !isCompanion {
                     awardShogunShadow(to: attacker, amount: max(6, data.shadowGain / 2))
                 }
@@ -2658,7 +2670,9 @@ public struct DuelGame: Equatable, Sendable {
                     }
                 }
                 // Velocity-based sliding block pushback!
-                let blockVel = min(92, max(40, (data.push * 22) / 100))
+                let blockVel = ruleset == .shadowArena
+                    ? min(120, max(55, (data.push * 30) / 100))
+                    : min(92, max(40, (data.push * 22) / 100))
                 target.velocityX = direction * blockVel
                 target.flash = 6; fighters[defender] = target
                 return
@@ -3290,12 +3304,18 @@ public struct DuelGame: Equatable, Sendable {
             let effectivePush = armored ? data.push / 4 : (criticalTriggered || counterHitTriggered ? (data.push * 125) / 100 : data.push)
             // Compute crisp initial slide velocity (with friction=24/tick, v=135 slides ~420mm smoothly over 6 frames!)
             // Intermediate hits of a multi-hit string keep tight hit-glue so follow-up hits land cleanly.
-            let rawSlide = min(210, max(36, (effectivePush * 34) / 100))
+            let rawSlide = min(230, max(60, (effectivePush * 45) / 100))
             let slideVel = isMultiHitIntermediate ? min(44, max(24, rawSlide / 2)) : rawSlide
             target.velocityX = direction * slideVel
         } else {
             let push = armored ? data.push / 4 : data.push
             target.x = min(Self.rightWall, max(Self.leftWall, target.x + direction * push))
+        }
+        if ruleset == .shadowArena && !isCompanion {
+            // Intermediate hits of a string only get a short "tick" freeze so the rhythm stays fluid;
+            // the final hit carries the full weighted crunch. Stacked counter/head/crit bonuses are capped.
+            if isMultiHitIntermediate { effectiveHitStop = min(effectiveHitStop, 4) }
+            effectiveHitStop = min(16, effectiveHitStop)
         }
         hitStop = max(hitStop, effectiveHitStop)
         target.flash = 8; fighters[defender] = target
@@ -3569,6 +3589,30 @@ public struct DuelGame: Equatable, Sendable {
                 }
             }
 
+            // SF4-style fundamentals (normal & master): punish unsafe blocked moves and keep pressure on a
+            // confirmed hit instead of passively backing off. Decisions are buffered and fire on the first
+            // actionable frame, so the punish lands right as blockstun ends.
+            if difficulty != .learning, let foeAtk = foe.attack, foe.knockdown == 0 {
+                let foeData = moveData(forFighter: 0, move: foeAtk.move, chargeTicks: foeAtk.chargeTicks)
+                let foeRemaining = max(0, foeData.duration - foeAtk.age)
+                let inRecovery = foeAtk.age >= foeData.startup + foeData.active
+                let punishable = foeAtk.connected && inRecovery && me.guarding && foeRemaining > me.stun + 6
+                if punishable && distance < 1350 && choice < (difficulty == .master ? 85 : 42) {
+                    input.move = toward
+                    input.weaponCommand = distance < 1080 ? .weapon : .weaponForward
+                    botHeld = Input(move: input.move)
+                    return input
+                }
+            }
+            if difficulty != .learning, let myAtk = me.attack, myAtk.connected,
+               foe.stun > 0, !foe.guarding, foe.knockdown == 0, distance < 1350,
+               choice < (difficulty == .master ? 88 : 50) {
+                // Confirmed hit: buffer the next string link (jab → cross → finisher via the combo queue).
+                input.weaponCommand = .weapon
+                botHeld = Input(move: input.move)
+                return input
+            }
+
             // In Shadow Arena, standing neutral or backing up automatically blocks!
             if foe.attack != nil && distance < 1500 && difficulty != .learning && choice < (difficulty == .master ? 52 : 36),
                case .midnight(let mid) = arenaKitStates[1], mid.canUseBlink {
@@ -3628,9 +3672,17 @@ public struct DuelGame: Equatable, Sendable {
             } else if difficulty != .learning && foe.attack != nil && distance < 1150 && choice >= 72 && choice < 86 {
                 input.dashDirection = -toward
             } else if distance < 1300 {
-                let moves: [DuelWeaponCommand] = distance <= Self.throwMaxDistance && difficulty == .learning
-                    ? [.weapon, .weaponUp, .weaponDown, .kick, .kickDown, .heavy]
-                    : [.weapon, .weaponForward, .weaponUp, .weaponDown, .weaponBack, .kick, .kickDown, .heavy]
+                // Only throw strikes that can actually reach: at the edge of range use long pokes
+                // (or step in) instead of whiffing short kicks into a punish.
+                let moves: [DuelWeaponCommand]
+                if distance > 1120 {
+                    moves = [.weaponForward, .weapon, .heavy, .weaponForward]
+                    if choice % 5 == 0 { input.move = toward }
+                } else if distance <= Self.throwMaxDistance && difficulty == .learning {
+                    moves = [.weapon, .weaponUp, .weaponDown, .kick, .kickDown, .heavy]
+                } else {
+                    moves = [.weapon, .weaponForward, .weaponUp, .weaponDown, .weaponBack, .kick, .kickDown, .heavy]
+                }
                 input.weaponCommand = moves[choice % moves.count]
             } else if distance < 4200 && rangedReady && choice < (difficulty == .master ? 64 : 48) {
                 input.weaponCommand = .ranged

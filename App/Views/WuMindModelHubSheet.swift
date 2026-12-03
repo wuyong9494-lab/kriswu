@@ -611,7 +611,7 @@ struct WuMindModelHubSheet: View {
             }
             .padding(14)
             .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
 
             // Instant Full-Catalog Search Box (No truncation!)
             HStack(spacing: 8) {
@@ -636,7 +636,7 @@ struct WuMindModelHubSheet: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .background(cardBg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
 
             // Full Un-Truncated Chat Model List
             if !viewingProvider.hasKey && viewingProvider != .deepSeek {
@@ -706,7 +706,7 @@ struct WuMindModelHubSheet: View {
                 }
                 .padding(12)
                 .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
             }
         }
     }

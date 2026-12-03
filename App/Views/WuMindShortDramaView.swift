@@ -288,7 +288,7 @@ struct WuMindShortDramaView: View {
         }
         .padding(10)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
     }
 
     // MARK: - Tracks and export

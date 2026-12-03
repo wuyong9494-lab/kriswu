@@ -897,6 +897,9 @@ final class DuelCascadeurCharacterInstance {
     private var lastStunValue = 0
     private var stunStartTick = 0
     private var stunTotalTicks = 22
+    /// Hit weight captured at stun onset from the game's hit-stop (light ≈0.6 … finisher ≈1.35);
+    /// scales additive bone recoil so jabs flick and heavies crunch.
+    private var impactWeight: Float = 1.0
     private var lastKnockdownValue = 0
     private var knockdownStartTick = 0
     private var soles: [SCNNode] = []
@@ -1144,6 +1147,9 @@ final class DuelCascadeurCharacterInstance {
                 if lastStunValue == 0 || fighter.stun > lastStunValue {
                     stunStartTick = tick
                     stunTotalTicks = max(10, fighter.stun)
+                    impactWeight = hitStop > 0
+                        ? min(1.35, max(0.6, Float(hitStop) / 10.0))
+                        : 0.75
                 }
             }
             lastStunValue = fighter.stun
@@ -1275,14 +1281,17 @@ final class DuelCascadeurCharacterInstance {
         let isGuardingRecoil = fighter.stun > 0 && fighter.guarding
         if fighter.stun > 0 {
             let stunAge = max(0, Float(tick - stunStartTick) + subframeOffset)
+            // Heavier hits hold the snap-back slightly longer (light 8 ticks … finisher ~13 ticks).
+            let decayTicks: Float = 6.0 + 5.0 * impactWeight
             if hitStop > 0 && fighter.flash > 0 {
                 hitReactStrength = 1.0
-            } else if stunAge < 9.5 {
-                let t = max(0, stunAge) / 9.5
+            } else if stunAge < decayTicks {
+                let t = max(0, stunAge) / decayTicks
                 hitReactStrength = (1.0 - t) * (1.0 - t)
             }
+            hitReactStrength *= isGuardingRecoil ? min(1.15, 0.7 + 0.35 * impactWeight) : impactWeight
         } else if hitStop > 0 && fighter.flash > 0 && fighter.knockdown > 0 {
-            hitReactStrength = 0.85
+            hitReactStrength = 0.85 * max(1.0, impactWeight)
         }
         let lowHipDipY: Float = (!isGuardingRecoil && fighter.lastHitZone == .low && fighter.y == 0)
             ? (-0.075 * hitReactStrength)
@@ -1589,9 +1598,11 @@ final class DuelCascadeurCharacterInstance {
         return min(1.0, (elapsedSec * effectiveRate) / naturalSec)
     }
 
-    /// Samples attack clips at TRUE 1.0x native Shadow Fight 4 speed (max 1.06x normal / 1.12x special)
-    /// while trimming ONLY bounded dead pre-swing idle lead-in so the physical weapon strike apex
-    /// arrives right on `startup ..< startup + active` (matching hit-stop, sparks, audio, and recoil!).
+    /// Samples attack clips with a piecewise time-warp anchored on the measured GLB strike apex:
+    /// windup [0, startup] → clip [0, peak] and recovery → clip tail. This makes the physical blade/limb
+    /// apex land exactly on the simulation's first active tick, so hit-stop, sparks, audio and recoil all fire
+    /// on visible contact (SF4 "crunch") instead of several ticks before the weapon arrives.
+    /// Windup playback is bounded (≤1.5x plus ≤45% dead lead-in trim) so it never reads as fast-forward.
     private func attackProgress(
         for role: DuelCascadeurCharacterAsset.ClipRole,
         elapsedTicks: Float,
@@ -1602,25 +1613,47 @@ final class DuelCascadeurCharacterInstance {
         alternate: Bool,
         maxRate: Float = 1.06
     ) -> Float {
-        let naturalSec = naturalDurationSeconds(for: role, alternate: alternate)
-        let startupSec = max(0.08, Float(max(1, startupTicks)) / 60.0)
-        let targetApexSec = startupSec + Float(max(1, activeTicks)) / 120.0
+        let naturalSec = max(0.05, naturalDurationSeconds(for: role, alternate: alternate))
+        let elapsedSec = max(0, elapsedTicks) / 60.0
+        let moveSec = max(0.20, Float(max(1, totalTicks)) / 60.0)
+        // Sim contact happens on the first active tick; aim the apex half a tick into it.
+        let targetApexSec = max(0.06, (Float(max(1, startupTicks)) + 0.5) / 60.0)
 
-        // Compute bounded dead-idle lead-in trim using measured GLB weapon/limb angular velocity peak.
+        guard let rawPeak = strikePeakSeconds(for: role, alternate: alternate),
+              rawPeak > 0.02, rawPeak < naturalSec - 0.02 else {
+            // No measured apex: stay near 1.0x real-time.
+            let rate = min(maxRate, max(0.94, naturalSec / moveSec))
+            return min(1.0, (elapsedSec * rate) / naturalSec)
+        }
+        let peakSec = rawPeak
+        let maxWindupRate: Float = max(1.5, maxRate + 0.38)
+        let minWindupRate: Float = 0.82
+
+        // Phase 1 — windup: trim only dead pre-swing lead-in, then play at a bounded rate.
         var leadInSec: Float = 0
-        if hitCount <= 1, let peakSec = strikePeakSeconds(for: role, alternate: alternate), peakSec > targetApexSec {
-            // Preserve at least 52% of the pre-peak windup so heavy/light telegraphs stay clear and weighty.
-            let maxAllowedTrim = min(peakSec * 0.48, max(0, naturalSec - Float(max(1, totalTicks)) / 60.0))
-            leadInSec = min(maxAllowedTrim, max(0, peakSec - targetApexSec))
+        var windupRate = peakSec / targetApexSec
+        if windupRate > maxWindupRate {
+            leadInSec = min(peakSec * 0.45, peakSec - maxWindupRate * targetApexSec)
+            windupRate = (peakSec - leadInSec) / targetApexSec
+            windupRate = min(maxWindupRate, windupRate)
+        } else if windupRate < minWindupRate {
+            // Authored swing is much quicker than the sim startup: hold the stance briefly, then swing
+            // at 0.82x so the apex still lands on the first active tick.
+            windupRate = minWindupRate
+            leadInSec = peakSec - minWindupRate * targetApexSec // negative → initial hold
+        }
+        if elapsedSec <= targetApexSec {
+            let sample = leadInSec + elapsedSec * windupRate
+            return min(1.0, max(0, sample / naturalSec))
         }
 
-        let remainingNaturalSec = max(0.22, naturalSec - leadInSec)
-        let moveSec = max(0.20, Float(max(1, totalTicks)) / 60.0)
-        // Stay strictly near 1.0x real-time (never cram a 2s sheath-return tail into a 0.55s jab!).
-        let effectiveRate = min(maxRate, max(0.94, remainingNaturalSec / moveSec))
-        let elapsedSec = max(0, elapsedTicks) / 60.0
-        let sampleSec = leadInSec + elapsedSec * effectiveRate
-        return min(1.0, max(0, sampleSec / naturalSec))
+        // Phase 2 — follow-through/recovery: map the remaining sim time onto the clip tail.
+        let apexSample = min(naturalSec, leadInSec + targetApexSec * windupRate)
+        let tailClipSec = max(0.05, naturalSec - apexSample)
+        let tailSimSec = max(0.10, moveSec - targetApexSec)
+        let tailRate = min(1.35, max(0.85, tailClipSec / tailSimSec))
+        let sample = apexSample + (elapsedSec - targetApexSec) * tailRate
+        return min(1.0, max(0, sample / naturalSec))
     }
 
     private func selectClip(fighter: DuelGame.Fighter, tick: Int, subframeOffset: Float, index: Int,
@@ -1666,8 +1699,10 @@ final class DuelCascadeurCharacterInstance {
             case .low: hitRole = .hitLow
             case .mid: hitRole = .hit
             }
-            let elapsed = max(0, Float(tick - stunStartTick) + subframeOffset)
-            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(12, stunTotalTicks), alternate: alt, maxRate: 1.12)
+            // Start 3 ticks into the hit clip so the frozen victim shows a genuine "struck" pose during
+            // hit-stop (frame 0 is near-neutral), then play the reaction fitted to the stun length.
+            let elapsed = max(0, Float(tick - stunStartTick) + subframeOffset) + 3.0
+            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(12, stunTotalTicks + 3), alternate: alt, maxRate: 1.25)
             // Instant 0-tick blend snap on impact so head/torso recoil whips back immediately on Frame 1!
             return ("hit.\(hitRole.rawValue).\(stunStartTick)", hitRole, p, 0)
         }
@@ -1748,8 +1783,8 @@ final class DuelCascadeurCharacterInstance {
                     maxRate: isBigSpecial ? 1.12 : 1.06
                 )
             }
-            // Smooth 4-tick blend into windup/combo link, 0-tick lock once strike swings into active impact!
-            return ("atk.\(attack.move.rawValue).\(tick - attack.age)", role, progress, attack.age < data.startup ? 4 : 0)
+            // Crisp 2-tick blend into windup/combo link (reads as instant response), 0-tick lock once the strike is active.
+            return ("atk.\(attack.move.rawValue).\(tick - attack.age)", role, progress, attack.age < data.startup ? 2 : 0)
         }
         if let shogun, shogun.heavyChargeTicks > 0 {
             let p = realTimeProgress(for: .heavyCharge, elapsedTicks: max(0, Float(shogun.heavyChargeTicks) + subframeOffset),

@@ -143,7 +143,7 @@ struct WuMindGitHubSheet: View {
                             }
                             .padding(14)
                             .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                         }
                     }
 
@@ -198,7 +198,7 @@ struct WuMindGitHubSheet: View {
                     }
                     .padding(14)
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
 
                     if hasToken {
                         VStack(alignment: .leading, spacing: 10) {
@@ -254,7 +254,7 @@ struct WuMindGitHubSheet: View {
                         }
                         .padding(14)
                         .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                     }
 
                     // Device-only PAT card
@@ -306,7 +306,7 @@ struct WuMindGitHubSheet: View {
                     }
                     .padding(14)
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
                 .padding(14)
             }

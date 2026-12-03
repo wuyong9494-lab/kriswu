@@ -53,6 +53,8 @@ enum DS {
         static let hairline = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.09)
         static let rimTop = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.14)
         static let rimBottom = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.045)
+        /// 二级 / 三级菜单卡片统一的铂金顶光渐变描边（替代旧版单色 hairline 描边）
+        static let rim = LinearGradient(colors: [rimTop, rimBottom], startPoint: .top, endPoint: .bottom)
         /// 图标、标签栏的单色
         static let iconPrimary = Color(light: 0x2C2C30, dark: 0xECEEF2)
         static let iconSecondary = Color(light: 0x8A8A93, dark: 0x8E929E)

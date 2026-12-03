@@ -435,7 +435,7 @@ struct WuMindSpatial3DStudioView: View {
             .padding(.vertical, 6)
         }
         .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
     }
 
     private var freeRoamPad: some View {
@@ -483,7 +483,7 @@ struct WuMindSpatial3DStudioView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
                         .background(cardBg, in: Capsule())
-                        .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
                 .disabled(!spatialStore.canUndo)
                 .accessibilityIdentifier("ai.spatial3d.undo")
@@ -496,7 +496,7 @@ struct WuMindSpatial3DStudioView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
                         .background(cardBg, in: Capsule())
-                        .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
                 .disabled(!spatialStore.canRedo)
 
@@ -511,7 +511,7 @@ struct WuMindSpatial3DStudioView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(spatialStore.hideRoofs ? Color.orange : cardBg, in: Capsule())
-                        .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("ai.spatial3d.hideRoofs")
@@ -527,7 +527,7 @@ struct WuMindSpatial3DStudioView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(spatialStore.hideExteriorWalls ? Color.indigo : cardBg, in: Capsule())
-                        .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
                 .buttonStyle(.plain)
 
@@ -550,7 +550,7 @@ struct WuMindSpatial3DStudioView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(cardBg, in: Capsule())
-                        .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                     }
                     .tint(.primary)
                 }
@@ -770,7 +770,7 @@ struct WuMindSpatial3DStudioView: View {
             }
             .aspectRatio(4.0 / 3.0, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
 
             if !isMeasured {
                 Text("未检测到原图标尺：所有墙体、门窗及房间尺寸均已标为「估算」，绝不冒充精确毫米尺寸。")
@@ -1053,7 +1053,7 @@ struct WuMindSpatial3DStudioView: View {
         }
         .padding(12)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
     }
 
     private func presentLocalFileSaver(url: URL, type: UTType) {
@@ -1109,7 +1109,7 @@ struct WuMindSpatial3DStudioView: View {
         }
         .padding(12)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
     }
 
     private var sceneOutlinerCard: some View {
@@ -1168,7 +1168,7 @@ struct WuMindSpatial3DStudioView: View {
         }
         .padding(12)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
     }
 
     // MARK: - Helpers

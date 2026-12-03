@@ -1031,9 +1031,12 @@ final class DuelSession: ObservableObject {
                     presentedGame.midnightState(attacker)?.isInShadowForm == true
                 recordDamage(defender: 1 - attacker, amount: damage, kind: shadowHit ? .shadow : .normal)
                 if canPresentStep {
-                    if damage >= 280 { haptics.play(.heavyImpact, intensity: 0.94) }
-                    else if damage >= 140 { haptics.play(.heavyImpact, intensity: 0.68) }
-                    else { haptics.play(.lightTap, intensity: 0.60) }
+                    // Weight from the hit's freeze length (move weight), not combo-scaled damage.
+                    let weight = presentedGame.hitStop
+                    if weight >= 12 { haptics.play(.heavyImpact, intensity: 1.0) }
+                    else if weight >= 8 { haptics.play(.heavyImpact, intensity: 0.8) }
+                    else if weight >= 6 { haptics.play(.lightTap, intensity: 0.78) }
+                    else { haptics.play(.lightTap, intensity: 0.5) }
                 }
             case .blocked(let defender):
                 feedback = defender == localFighterIndex ? "防御成功" : "对手防御成功"

@@ -1956,7 +1956,7 @@ final class DuelOriginalVFX {
                 let def = game.fighters[1 - attacker]
                 let dir = Float(game.fighters[attacker].facing)
                 let pos = impactPosition(defender: def, z: 0.32)
-                let heavy = (game.ruleset == .shadowArena && damage >= 360) || (game.ruleset == .laboratory && damage >= 145)
+                let heavy = (game.ruleset == .shadowArena && (game.hitStop >= 9 || damage >= 420)) || (game.ruleset == .laboratory && damage >= 145)
                 let sparkCol = shadowWorld
                     ? UIColor(red: 0.56, green: 0.94, blue: 1.0, alpha: 1)
                     : (heavy ? UIColor(red: 1.0, green: 0.82, blue: 0.38, alpha: 1) : UIColor(red: 1.0, green: 0.92, blue: 0.68, alpha: 1))
