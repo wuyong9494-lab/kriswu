@@ -1078,4 +1078,56 @@ final class DuelShadowArenaTests: XCTestCase {
         }
         XCTAssertTrue(dummyJumped, "Anti-Air Jump dummy must jump to evade incoming close ground attacks")
     }
+
+    func testSF4CombatFeelWeightTiersFrameAdvantageAndCornerPushback() {
+        // 1. Weighted hit-stop tiers: heavy clearly freezes longer than light jab.
+        let jab = DuelGame.data(.jab, hero: .wuYong, ruleset: .shadowArena)
+        let heavy = DuelGame.data(.heavy, hero: .wuYong, ruleset: .shadowArena)
+        XCTAssertGreaterThanOrEqual(heavy.hitStop, jab.hitStop + 4,
+                                    "Heavy strikes must deliver substantially heavier hit-stop than light jabs")
+        // Jab must stay safe-ish on block (never -8 punishable after Shadow Arena timing stretch).
+        let jabRecovery = jab.recovery
+        XCTAssertGreaterThanOrEqual(jab.blockStunTicks, jabRecovery - 3,
+                                    "Calibrated light jab must preserve safe block advantage")
+        XCTAssertGreaterThan(jab.stunTicks, jabRecovery,
+                             "Calibrated light jab must remain plus on hit for SF4 pressure")
+
+        // 2. Attacker corner pushback: hitting a defender pinned at rightWall pushes the attacker back.
+        var corner = DuelGame(hero: .wuYong, seed: 701, opponentHero: .ember, ruleset: .shadowArena)
+        for _ in 0..<95 {
+            corner.step(.init(move: 1), opponent: .init(move: 1))
+        }
+        XCTAssertGreaterThanOrEqual(corner.fighters[1].x, DuelGame.rightWall - 260)
+        for _ in 0..<25 where abs(corner.fighters[1].x - corner.fighters[0].x) > 1050 {
+            corner.step(.init(move: 1), opponent: .neutral)
+        }
+        corner.step(.init(weaponCommand: .weapon), opponent: .neutral) // guarded corner jab
+        var sawAttackerRecoil = false
+        for _ in 0..<30 {
+            corner.step(.neutral, opponent: .neutral)
+            if corner.fighters[0].velocityX < 0 {
+                sawAttackerRecoil = true
+                break
+            }
+        }
+        XCTAssertTrue(sawAttackerRecoil, "Blocking or landing a strike against a cornered defender must push the attacker back")
+
+        // 3. Early combo buffer & immediate active-end cancel: pressing weapon 3 ticks before jab active queues cross.
+        var combo = closeArena(.wuYong, opponent: .ember, seed: 702)
+        combo.step(.init(weaponCommand: .weapon), opponent: .init(move: -1))
+        XCTAssertEqual(combo.fighters[0].attack?.move, .jab)
+        while let atk = combo.fighters[0].attack, atk.age < max(2, jab.startup - 3) {
+            combo.step(.neutral, opponent: .init(move: -1))
+        }
+        combo.step(.init(weaponCommand: .weapon), opponent: .init(move: -1))
+        var chainedToCross = false
+        for _ in 0..<35 {
+            combo.step(.neutral, opponent: .init(move: -1))
+            if combo.fighters[0].attack?.move == .cross {
+                chainedToCross = true
+                break
+            }
+        }
+        XCTAssertTrue(chainedToCross, "Pressing weapon shortly before active frames must buffer and chain jab -> cross on hit")
+    }
 }

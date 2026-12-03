@@ -900,6 +900,7 @@ final class DuelOriginalVFX {
     private var hasLiveBladeSegments: [Bool] = [false, false]
     private var lastAttackKeys: [String?] = [nil, nil]
     private var lastTrailAttackKeys: [String?] = [nil, nil]
+    private var lastBladeTrailTick = -1
     private var previousKnockdown: [Int] = [0, 0]
     private var previousAirborne: [Bool] = [false, false]
 
@@ -983,7 +984,7 @@ final class DuelOriginalVFX {
         let node = SCNNode()
         private let material = SCNMaterial()
         private var samples: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
-        private let maxSamples = 6
+        private let maxSamples = 10
 
         init() {
             node.name = "duel.blade.ribbon"
@@ -1392,6 +1393,7 @@ final class DuelOriginalVFX {
         flashLightNode.light?.intensity = 0
         lastAttackKeys = [nil, nil]
         lastTrailAttackKeys = [nil, nil]
+        lastBladeTrailTick = -1
         hasLiveBladeSegments = [false, false]
         previousKnockdown = [0, 0]
         previousAirborne = [false, false]
@@ -1705,10 +1707,16 @@ final class DuelOriginalVFX {
         }
     }
 
-    /// Sample live world-space weapon `(base, tip)` segments from rigged actors every frame
+    /// Sample live world-space weapon `(base, tip)` segments from rigged actors every animation tick
     /// to paint sleek SF4-style tapered steel/shadow blade ribbons hugging the moving weapon.
-    func sampleBladeTrails(game: DuelGame, bladeSegments: [[(base: SIMD3<Float>, tip: SIMD3<Float>)]]) {
+    /// Freezes the glowing arc in mid-air during hit-stop so the slash frames the impact sparks!
+    func sampleBladeTrails(game: DuelGame, tick: Int, bladeSegments: [[(base: SIMD3<Float>, tip: SIMD3<Float>)]]) {
         guard game.fighters.count == 2 else { return }
+        // During hit-stop freeze frames, hold the blade ribbon intact instead of clearing or collapsing it!
+        if game.hitStop > 0 { return }
+        // Deduplicate 120Hz ProMotion redraws that share the same animation tick so arc length stays constant.
+        if tick == lastBladeTrailTick { return }
+        lastBladeTrailTick = tick
         for i in 0..<2 {
             let segs = bladeSegments.indices.contains(i) ? bladeSegments[i] : []
             hasLiveBladeSegments[i] = !segs.isEmpty
@@ -1719,7 +1727,7 @@ final class DuelOriginalVFX {
             var color = heroEnergyColor(f.hero, enhanced: enhanced)
             var hdrBoost: Float = enhanced ? 1.68 : 1.28
             if let attack = f.attack, !Self.isKickOrThrow(attack.move) {
-                let trailKey = "\(attack.move.rawValue):\(game.frame - attack.age)"
+                let trailKey = "\(attack.move.rawValue):\(tick - attack.age)"
                 if lastTrailAttackKeys[i] != trailKey {
                     lastTrailAttackKeys[i] = trailKey
                     for ribbon in bladeRibbons[i] { ribbon.clear() }

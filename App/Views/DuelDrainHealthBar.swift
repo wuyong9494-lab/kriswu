@@ -38,6 +38,7 @@ struct DuelDrainHealthBar: View {
     var slanted: Bool = false
 
     @State private var lagged: Double = 1
+    @State private var previousFraction: Double = 1
     @State private var flash: Double = 0
     @State private var drainToken = 0
 
@@ -155,21 +156,27 @@ struct DuelDrainHealthBar: View {
                 }
             }
         }
-        .onAppear { lagged = fraction }
+        .onAppear {
+            lagged = fraction
+            previousFraction = fraction
+        }
         .onChange(of: health) { _ in
             let target = fraction
+            let drop = max(0, previousFraction - target)
+            previousFraction = target
             if target > lagged {
                 // Healing / round reset: snap the drain segment up with the fill.
                 lagged = target
                 return
             }
-            flash = 0.65
-            withAnimation(.easeOut(duration: 0.20)) { flash = 0 }
+            // Differentiate chip (<1.5% HP) vs normal vs heavy (≥8% HP) hit flashes like SF4.
+            flash = drop >= 0.08 ? 0.82 : (drop >= 0.015 ? 0.54 : 0.18)
+            withAnimation(.easeOut(duration: drop >= 0.08 ? 0.22 : 0.16)) { flash = 0 }
             drainToken += 1
             let token = drainToken
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.48) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
                 guard token == drainToken else { return }
-                withAnimation(.easeIn(duration: 0.58)) { lagged = fraction }
+                withAnimation(.easeInOut(duration: 0.45)) { lagged = fraction }
             }
         }
         .accessibilityHidden(true)

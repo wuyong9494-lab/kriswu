@@ -1389,10 +1389,24 @@ final class DuelCascadeurCharacterInstance {
             overrideEmission = UIColor(red: 0.14, green: 0.42, blue: 0.62, alpha: 1)
             weaponEmission = UIColor(red: 0.20, green: 0.56, blue: 0.82, alpha: 1)
         } else if fighter.flash > 0 {
-            overrideEmission = fighter.hero == .gale
-                ? UIColor(red: 0.14, green: 0.10, blue: 0.05, alpha: 1)
-                : UIColor(red: 0.26, green: 0.18, blue: 0.09, alpha: 1)
-            weaponEmission = UIColor.black
+            let decay = CGFloat(min(1.0, Float(fighter.flash) / 8.0))
+            if fighter.guarding {
+                // Cool steel-blue parry gleam on guard contact — visually unmistakable from taking a clean hit.
+                let peak: CGFloat = hitStop > 0 ? 1.0 : decay
+                overrideEmission = UIColor(red: 0.14 * peak, green: 0.28 * peak, blue: 0.44 * peak, alpha: 1)
+                weaponEmission = UIColor(red: 0.36 * peak, green: 0.68 * peak, blue: 0.96 * peak, alpha: 1)
+            } else {
+                // Crisp warm ivory-amber hit flash scaled by impact weight (brightest during hit-stop, smooth decay).
+                let peak: CGFloat = (hitStop > 0 ? 1.0 : decay) * CGFloat(min(1.25, max(0.75, impactWeight)))
+                let scale: CGFloat = fighter.hero == .gale ? 0.65 : 1.0
+                overrideEmission = UIColor(
+                    red: min(0.55, 0.42 * peak * scale),
+                    green: min(0.42, 0.30 * peak * scale),
+                    blue: min(0.24, 0.16 * peak * scale),
+                    alpha: 1
+                )
+                weaponEmission = UIColor.black
+            }
         } else if let shogun, shogun.isCataclysm {
             bodyMultiply = UIColor(red: 0.42, green: 0.28, blue: 0.30, alpha: 1)
             overrideEmission = UIColor(red: 0.24, green: 0.03, blue: 0.06, alpha: 1)

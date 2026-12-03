@@ -1721,6 +1721,7 @@ struct AIImageToolView: View {
                     let token = try await wmStore.ensureManagedAccount()
                     let reqStart = Date()
                     liveStageLabel = "3/4 WuMind 内置（\(managedModel.displayName)）出图中…"
+                    WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 55)
                     let res = try await WuMindGatewayClient().generateManagedImages(
                         gatewayURL: wmStore.gatewayBaseURL,
                         userToken: token,
@@ -1734,12 +1735,16 @@ struct AIImageToolView: View {
                         referenceImage: targetRef,
                         idempotencyKey: idemKey
                     )
-                    guard activeRunID == runID, !Task.isCancelled else { return }
+                    guard activeRunID == runID, !Task.isCancelled else {
+                        WuMindWorksStore.shared.failWork(id: work.id, errorMessage: "已手动停止等待。")
+                        return
+                    }
                     let netMs = Int(Date().timeIntervalSince(reqStart) * 1000)
                     let gwMs = res.timing?.gatewaySubmitMs ?? max(1, netMs / 8)
                     let upMs = res.timing?.upstreamGenerateMs ?? max(1, netMs - gwMs)
 
                     liveStageLabel = "4/4 解码与显示首图…"
+                    WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 85)
                     let renderStart = Date()
                     var firstImageData: Data? = nil
                     for (idx, item) in res.data.enumerated() {
@@ -1821,8 +1826,12 @@ struct AIImageToolView: View {
                     }
                 } catch is CancellationError {
                     finalizeSession(sessionID: sessionID, errorMessage: "已停止等待。")
+                    WuMindWorksStore.shared.failWork(id: work.id, errorMessage: "已手动停止等待。")
                 } catch {
-                    guard activeRunID == runID, !Task.isCancelled else { return }
+                    guard activeRunID == runID, !Task.isCancelled else {
+                        WuMindWorksStore.shared.failWork(id: work.id, errorMessage: "已手动停止等待。")
+                        return
+                    }
                     let classified = AIImageErrorClassifier.classify(error: error, route: .managedGateway)
                     if classified.isRetryableWithSameIdempotencyKey {
                         pendingRetrySignature = requestSignature
@@ -1892,6 +1901,7 @@ struct AIImageToolView: View {
                 liveStageLabel = targetRef != nil
                     ? "1/4 上传参考图 → 3/4 \(ownTarget.route.badgeText)（\(targetModel.shortStudioName)）出图中…"
                     : "3/4 \(ownTarget.route.badgeText)（\(targetModel.shortStudioName)）出图中…"
+                WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 55)
                 let reqStart = Date()
                 @MainActor final class FirstSlotBox {
                     var rawData: Data? = nil
@@ -1910,6 +1920,7 @@ struct AIImageToolView: View {
                     options: options
                 ) { @MainActor slotResult in
                     liveStageLabel = "4/4 解码与显示首图…"
+                    WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 85)
                     let decodeStart = Date()
                     let decoded = await Self.decodeImageOffMain(slotResult.data)
                     let dMs = max(1, Int(Date().timeIntervalSince(decodeStart) * 1000))
@@ -1933,7 +1944,10 @@ struct AIImageToolView: View {
                     }
                 }
 
-                guard activeRunID == runID, !Task.isCancelled else { return }
+                guard activeRunID == runID, !Task.isCancelled else {
+                    WuMindWorksStore.shared.failWork(id: work.id, errorMessage: "已手动停止等待。")
+                    return
+                }
                 let upstreamMs = max(1, Int(Date().timeIntervalSince(reqStart) * 1000) - firstSlot.displayMs)
                 let timing = WuMindCloudWorkTiming(
                     uploadPrepareMs: prepMs,
@@ -1985,8 +1999,12 @@ struct AIImageToolView: View {
                 }
             } catch is CancellationError {
                 finalizeSession(sessionID: sessionID, errorMessage: "已停止等待。")
+                WuMindWorksStore.shared.failWork(id: work.id, errorMessage: "已手动停止等待。")
             } catch {
-                guard activeRunID == runID, !Task.isCancelled else { return }
+                guard activeRunID == runID, !Task.isCancelled else {
+                    WuMindWorksStore.shared.failWork(id: work.id, errorMessage: "已手动停止等待。")
+                    return
+                }
                 let classified = AIImageErrorClassifier.classify(error: error, route: ownTarget.route)
                 if classified.isRetryableWithSameIdempotencyKey {
                     pendingRetrySignature = requestSignature

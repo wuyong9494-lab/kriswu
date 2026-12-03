@@ -1210,10 +1210,10 @@ public struct DuelGame: Equatable, Sendable {
             if var attack = fighters[i].attack {
                 attack.age += 1
                 let data = moveData(forFighter: i, move: attack.move, chargeTicks: attack.chargeTicks)
-                // Snappy SF4 combo cancel: jab -> cross -> finisher chains right after active window!
+                // Snappy SF4 combo cancel: jab -> cross -> finisher chains right as active frames complete!
                 if ruleset == .shadowArena && attack.comboQueued && attack.connected &&
                     data.cancelAfterActive && attack.move != .finisher &&
-                    attack.age >= data.startup + data.active + 2 {
+                    attack.age >= data.startup + data.active {
                     fighters[i].attack = Attack(move: attack.move == .jab ? .cross : .finisher)
                 } else if attack.age >= data.duration {
                     let isNonStrike = attack.move.isRoll || attack.move.isDash
@@ -2014,7 +2014,8 @@ public struct DuelGame: Equatable, Sendable {
                     foe.knockdown == 0 && foe.invulnerable == 0 && absDist <= Self.throwMaxDistance
                 if var attack = f.attack {
                     let data = moveData(forFighter: i, move: attack.move, chargeTicks: attack.chargeTicks)
-                    if (taps.contains(.light) || command == .weapon) && attack.age >= data.startup && attack.age < data.duration &&
+                    let minQueueAge = ruleset == .shadowArena ? max(2, data.startup - 4) : data.startup
+                    if (taps.contains(.light) || command == .weapon) && attack.age >= minQueueAge && attack.age < data.duration &&
                         (attack.move == .jab || attack.move == .cross) { attack.comboQueued = true }
                     f.attack = attack
                 } else if ruleset == .shadowArena && f.y > 0 {
@@ -2669,11 +2670,18 @@ public struct DuelGame: Equatable, Sendable {
                         break
                     }
                 }
-                // Velocity-based sliding block pushback!
+                // Velocity-based sliding block pushback + SF4 attacker corner pushback when defender is walled!
                 let blockVel = ruleset == .shadowArena
                     ? min(120, max(55, (data.push * 30) / 100))
                     : min(92, max(40, (data.push * 22) / 100))
                 target.velocityX = direction * blockVel
+                if ruleset == .shadowArena && !isCompanion {
+                    let pinnedAtWall = (direction > 0 && target.x >= Self.rightWall - 260)
+                        || (direction < 0 && target.x <= Self.leftWall + 260)
+                    if pinnedAtWall {
+                        fighters[attacker].velocityX = -direction * max(40, (blockVel * 65) / 100)
+                    }
+                }
                 target.flash = 6; fighters[defender] = target
                 return
             } else {
@@ -3307,6 +3315,13 @@ public struct DuelGame: Equatable, Sendable {
             let rawSlide = min(230, max(60, (effectivePush * 45) / 100))
             let slideVel = isMultiHitIntermediate ? min(44, max(24, rawSlide / 2)) : rawSlide
             target.velocityX = direction * slideVel
+            if !isCompanion && !isMultiHitIntermediate {
+                let pinnedAtWall = (direction > 0 && target.x >= Self.rightWall - 260)
+                    || (direction < 0 && target.x <= Self.leftWall + 260)
+                if pinnedAtWall {
+                    fighters[attacker].velocityX = -direction * min(135, max(44, (slideVel * 60) / 100))
+                }
+            }
         } else {
             let push = armored ? data.push / 4 : data.push
             target.x = min(Self.rightWall, max(Self.leftWall, target.x + direction * push))

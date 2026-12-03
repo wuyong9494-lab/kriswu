@@ -1851,7 +1851,7 @@ final class DuelWorldView: SCNView {
                 spark.isHidden = true
             }
         }
-        originalVFX?.sampleBladeTrails(game: session.game, bladeSegments: actors.map { $0.bladeWorldSegments() })
+        originalVFX?.sampleBladeTrails(game: session.game, tick: activeFrame, bladeSegments: actors.map { $0.bladeWorldSegments() })
         originalVFX?.updateAuras(session.game)
         let alive = Set(session.game.projectiles.map(\.id))
         for id in Array(bolts.keys) where !alive.contains(id) { bolts.removeValue(forKey: id)?.removeFromParentNode() }
@@ -1963,32 +1963,69 @@ final class DuelWorldView: SCNView {
             }
             var eventImpacts: [DuelCombatCamera.Impact] = []
             var playedPrimaryImpactAudio = false
+            var playedHurtVocal = false
+            var recordedPrimaryCameraImpact = false
+
+            // Inspect highest-priority impact modifiers in this tick so a single crit/counter/head hit
+            // plays ONE cohesive layered sound instead of firing hitHeavy + headHit + criticalHit + 3 vocalHurts!
+            let hasCritThisTick = game.events.contains {
+                switch $0 {
+                case .criticalHit, .shogunCritical, .shogunCataclysmStrike: return true
+                default: return false
+                }
+            }
+            let hasCounterThisTick = game.events.contains {
+                if case .counterHit = $0 { return true }; return false
+            }
+            let hasHeadThisTick = game.events.contains {
+                if case .headHit = $0 { return true }; return false
+            }
+
             for event in game.events {
                 switch event {
                 case .hit(let attacker, let damage):
                     let defender = 1 - attacker
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
                     let heavy = (game.ruleset == .shadowArena && (game.hitStop >= 9 || damage >= 420)) || (game.ruleset == .laboratory && damage >= 145)
-                    eventImpacts.append(.init(kind: heavy ? .heavy : .light, direction: game.fighters[attacker].facing))
+                    if !recordedPrimaryCameraImpact {
+                        let elevated = heavy || hasCritThisTick || hasCounterThisTick || hasHeadThisTick
+                        eventImpacts.append(.init(kind: elevated ? .heavy : .light, direction: game.fighters[attacker].facing))
+                        recordedPrimaryCameraImpact = true
+                    }
                     triggerHitSpark(at: game.fighters[defender], color: heavy ? .systemOrange : .systemYellow)
                     if !playedPrimaryImpactAudio {
-                        sound.play(heavy ? .hitHeavy : .hitLight, volume: heavy ? 0.86 : 0.72, pan: pan)
+                        if hasCritThisTick {
+                            sound.play(.criticalHit, volume: 0.94, pan: pan)
+                        } else if hasCounterThisTick || hasHeadThisTick {
+                            sound.play(.headHit, volume: 0.90, pan: pan)
+                        } else {
+                            sound.play(heavy ? .hitHeavy : .hitLight, volume: heavy ? 0.86 : 0.72, pan: pan)
+                        }
                         if let signature = Self.weaponSignatureCue(for: game.fighters[attacker]) {
                             sound.play(signature, volume: heavy ? 0.82 : 0.66, pan: pan)
                         }
-                        if heavy {
-                            sound.play(.vocalHurt, volume: 0.38, pan: pan, pitchJitter: 0.06)
+                        if (heavy || hasCritThisTick || hasCounterThisTick) && !playedHurtVocal {
+                            sound.play(.vocalHurt, volume: 0.40, pan: pan, pitchJitter: 0.06)
+                            playedHurtVocal = true
                         }
                         playedPrimaryImpactAudio = true
                     }
                 case .counterHit(let attacker, _):
                     let defender = 1 - attacker
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
-                    eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
+                    if !recordedPrimaryCameraImpact {
+                        eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
+                        recordedPrimaryCameraImpact = true
+                    }
                     triggerHitSpark(at: game.fighters[defender], color: .systemOrange)
-                    sound.play(.headHit, volume: 0.90, pan: pan)
-                    sound.play(.vocalHurt, volume: 0.42, pan: pan)
-                    playedPrimaryImpactAudio = true
+                    if !playedPrimaryImpactAudio {
+                        sound.play(.headHit, volume: 0.90, pan: pan)
+                        playedPrimaryImpactAudio = true
+                    }
+                    if !playedHurtVocal {
+                        sound.play(.vocalHurt, volume: 0.42, pan: pan)
+                        playedHurtVocal = true
+                    }
                 case .bladeClash(let x, _):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: x)
                     eventImpacts.append(.init(kind: .heavy, direction: 0))
@@ -1997,6 +2034,7 @@ final class DuelWorldView: SCNView {
                     sound.play(.blockClang, volume: 0.96, pan: pan)
                     sound.play(.odachiSlice, volume: 0.76, pan: pan)
                     playedPrimaryImpactAudio = true
+                    recordedPrimaryCameraImpact = true
                 case .wallSplat(let defender):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
                     eventImpacts.append(.init(kind: .heavy, direction: -game.fighters[defender].facing))
@@ -2005,19 +2043,30 @@ final class DuelWorldView: SCNView {
                 case .headHit(let attacker, _):
                     let defender = 1 - attacker
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
-                    eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
-                    triggerHitSpark(at: game.fighters[defender], color: .systemYellow)
-                    sound.play(.headHit, volume: 0.90, pan: pan)
-                    playedPrimaryImpactAudio = true
+                    if !recordedPrimaryCameraImpact {
+                        eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
+                        recordedPrimaryCameraImpact = true
+                    }
+                    if !playedPrimaryImpactAudio {
+                        sound.play(.headHit, volume: 0.90, pan: pan)
+                        playedPrimaryImpactAudio = true
+                    }
                 case .criticalHit(let attacker, _):
                     let defender = 1 - attacker
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
-                    eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
-                    triggerHitSpark(at: game.fighters[defender], color: .systemYellow)
-                    sound.play(.criticalHit, volume: 0.94, pan: pan)
-                    sound.play(.vocalHurt, volume: 0.44, pan: pan)
+                    if !recordedPrimaryCameraImpact {
+                        eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
+                        recordedPrimaryCameraImpact = true
+                    }
+                    if !playedPrimaryImpactAudio {
+                        sound.play(.criticalHit, volume: 0.94, pan: pan)
+                        playedPrimaryImpactAudio = true
+                    }
+                    if !playedHurtVocal {
+                        sound.play(.vocalHurt, volume: 0.44, pan: pan)
+                        playedHurtVocal = true
+                    }
                     triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 14, slowTicks: 6, slowScale: 0.50)
-                    playedPrimaryImpactAudio = true
                 case .throwHit(let attacker, _, _):
                     let defender = 1 - attacker
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
@@ -2025,6 +2074,7 @@ final class DuelWorldView: SCNView {
                     triggerHitSpark(at: game.fighters[defender], color: .systemYellow)
                     sound.play(.throwSlam, volume: 0.88, pan: pan)
                     playedPrimaryImpactAudio = true
+                    recordedPrimaryCameraImpact = true
                 case .shogunShadowForm(let fighter):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[fighter].x)
                     sound.play(.shadowActivate, volume: 0.90, pan: pan, pitchJitter: 0.02)
@@ -2034,19 +2084,28 @@ final class DuelWorldView: SCNView {
                 case .shogunCataclysmStrike(let attacker, _):
                     let defender = 1 - attacker
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
-                    eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
+                    if !recordedPrimaryCameraImpact {
+                        eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
+                        recordedPrimaryCameraImpact = true
+                    }
                     triggerHitSpark(at: game.fighters[defender], color: .systemRed)
-                    sound.play(.criticalHit, volume: 0.95, pan: pan)
+                    if !playedPrimaryImpactAudio {
+                        sound.play(.criticalHit, volume: 0.95, pan: pan)
+                        playedPrimaryImpactAudio = true
+                    }
                     triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 16, slowTicks: 7, slowScale: 0.48)
-                    playedPrimaryImpactAudio = true
                 case .shogunCritical(let attacker, _):
                     let defender = 1 - attacker
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
-                    eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
-                    triggerHitSpark(at: game.fighters[defender], color: .systemYellow)
-                    sound.play(.criticalHit, volume: 0.94, pan: pan)
+                    if !recordedPrimaryCameraImpact {
+                        eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
+                        recordedPrimaryCameraImpact = true
+                    }
+                    if !playedPrimaryImpactAudio {
+                        sound.play(.criticalHit, volume: 0.94, pan: pan)
+                        playedPrimaryImpactAudio = true
+                    }
                     triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 14, slowTicks: 6, slowScale: 0.50)
-                    playedPrimaryImpactAudio = true
                 case .shogunCataclysm(let fighter):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[fighter].x)
                     eventImpacts.append(.init(kind: .heavy, direction: game.fighters[fighter].facing))
