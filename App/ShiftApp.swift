@@ -177,7 +177,6 @@ struct RootView: View {
     enum ExternalTab: String, CaseIterable { case wumind, games, profile }
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var account = AppAccountManager.shared
-    @ObservedObject private var tabBarVisibility = AppTabBarVisibility.shared
     @State private var activeWorkspace: ActiveWorkspace
     @State private var visitedWorkspaces: Set<ActiveWorkspace> = []
     @State private var tab: Tab
@@ -330,311 +329,166 @@ struct RootView: View {
     }
 
     var body: some View {
-        Group {
-            if let screen = customCatalogScreen {
-                NavigationStack { ScreenCatalog.view(screen) }
-                    .onAppear { ScreenCatalog.scrollIfAsked() }
-            } else {
-                // 四层持久化 ZStack（工作区选择首页 / On Duty / WuMind / Games）：
-                // 任一工作区返回首页时绝不卸载视图树，所有草稿、图片/视频后台生成任务与导航进度原样保留。
-                ZStack {
-                    WorkspaceLauncherHomeView(
-                        onSelectDuty: { switchWorkspace(to: .duty) },
-                        onSelectWuMind: { switchWorkspace(to: .wumind) },
-                        onSelectGames: { switchWorkspace(to: .games) }
-                    )
-                    .opacity(activeWorkspace == .home ? 1 : 0)
-                    .zIndex(activeWorkspace == .home ? 2 : 0)
-                    .allowsHitTesting(activeWorkspace == .home)
-                    .accessibilityHidden(activeWorkspace != .home)
-
-                    if !account.isExternalRestricted && (activeWorkspace == .duty || visitedWorkspaces.contains(.duty)) {
-                        dutyWorkspaceContent
-                            .opacity(activeWorkspace == .duty ? 1 : 0)
-                            .zIndex(activeWorkspace == .duty ? 2 : 0)
-                            .allowsHitTesting(activeWorkspace == .duty)
-                            .accessibilityHidden(activeWorkspace != .duty)
-                    }
-
-                    if activeWorkspace == .wumind || visitedWorkspaces.contains(.wumind) {
-                        wumindWorkspaceContent
-                            .opacity(activeWorkspace == .wumind ? 1 : 0)
-                            .zIndex(activeWorkspace == .wumind ? 2 : 0)
-                            .allowsHitTesting(activeWorkspace == .wumind)
-                            .accessibilityHidden(activeWorkspace != .wumind)
-                    }
-
-                    if activeWorkspace == .games || visitedWorkspaces.contains(.games) {
-                        gamesWorkspaceContent
-                            .opacity(activeWorkspace == .games ? 1 : 0)
-                            .zIndex(activeWorkspace == .games ? 2 : 0)
-                            .allowsHitTesting(activeWorkspace == .games)
-                            .accessibilityHidden(activeWorkspace != .games)
-                    }
-                }
-            }
-        }
-        // 换主题色时整个界面重画一遍
-        .id(store.settings.accentTheme)
-        .tint(DS.Palette.accent)
-        .preferredColorScheme(
-            (customCatalogScreen == nil && activeWorkspace == .home)
-                ? .dark
-                : store.settings.appearance.colorScheme
-        )
-        .overlay { ToastOverlay() }
-        // 点了「先看演示」：仅在进入工作区后提示（绝不叠加在纯净双卡工作区首页上）
-        .overlay(alignment: .top) {
-            if inReviewDemo && activeWorkspace != .home {
-                Button {
+        RootWorkspaceHostView(
+            layers: RootWorkspaceLayersView(
+                customCatalogScreen: customCatalogScreen,
+                activeWorkspace: activeWorkspace,
+                visitedWorkspaces: visitedWorkspaces,
+                isExternalRestricted: account.isExternalRestricted,
+                tabs: tabs,
+                externalTabs: externalTabs,
+                tab: $tab,
+                visited: $visited,
+                externalTab: $externalTab,
+                visitedExternal: $visitedExternal,
+                tabBarTop: $tabBarTop,
+                onSelectDuty: { switchWorkspace(to: .duty) },
+                onSelectWuMind: { switchWorkspace(to: .wumind) },
+                onSelectGames: { switchWorkspace(to: .games) },
+                onReturnHome: returnToLauncherHome
+            ),
+            chrome: RootWorkspaceChromeModifier(
+                accentTheme: store.settings.accentTheme,
+                colorScheme: (customCatalogScreen == nil && activeWorkspace == .home)
+                    ? .dark
+                    : store.settings.appearance.colorScheme,
+                showReviewDemoBanner: inReviewDemo && activeWorkspace != .home,
+                onExitDemo: {
                     store.exitDemo()
                     inReviewDemo = false
-                } label: {
-                    Label("演示模式（虚构数据）· 点这里退出", systemImage: "play.rectangle.fill")
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(Capsule().fill(Color.orange))
-                        .foregroundStyle(.white)
                 }
-                .padding(.top, 2)
-            }
-        }
-        .onReceive(store.objectWillChange) { _ in
-            let flag = UserDefaults.standard.bool(forKey: AppStore.demoKey)
-            if flag != inReviewDemo { DispatchQueue.main.async { inReviewDemo = flag } }
-        }
-        // 「用值班提醒打开」的录音（比如备忘录里的通话录音）：存进工作留痕；
-        // shiftreminder://capture/photo|record|note：小组件上的按钮
-        .onOpenURL { url in
-            if url.isFileURL, url.pathExtension.lowercased() == "arenapack" {
-                Task {
-                    await ArenaResourcePackStore.shared.install(from: url)
-                    if let error = ArenaResourcePackStore.shared.error {
-                        ToastCenter.shared.show(error, style: .error)
-                    } else {
-                        ToastCenter.shared.show("乱斗资源包已导入，可在大厅的英雄或设置页面查看", style: .success)
-                    }
+            ),
+            notifications: RootWorkspaceNotificationEventsModifier(
+                store: store,
+                account: account,
+                onDemoFlagChanged: { flag in
+                    if flag != inReviewDemo { DispatchQueue.main.async { inReviewDemo = flag } }
+                },
+                onPendingCapture: { action in startCapture(action) },
+                onOpenPendingRoute: openPendingRoute,
+                onOpenWuMindWithDutyDraft: {
+                    guard !account.isExternalRestricted else { return }
+                    rootSheet = nil
+                    openDay = nil
+                    switchWorkspace(to: .wumind, considerWhatsNew: false)
+                },
+                onOpenWuMindWithPromptDraft: {
+                    rootSheet = nil
+                    openDay = nil
+                    switchWorkspace(to: .wumind, considerWhatsNew: false)
                 }
-            } else if let wumindLink = WuMindDeepLink.parse(url) {
-                openWuMindDeepLink(wumindLink)
-            } else if account.isExternalRestricted {
-                ToastCenter.shared.show("值班数据仅限内部人员查看或导入。", style: .error)
-                return
-            } else if url.isFileURL, ["xlsx", "csv", "tsv"].contains(url.pathExtension.lowercased()),
-               let plan = try? PlanReader.read(file: url) {
-                // 导出、分享过来的数传计划：自动切入值班工作区并打开「发数传计划」
-                switchWorkspace(to: .duty, considerWhatsNew: false)
-                passPlanReading = plan
-                tab = .today
-                rootSheet = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { rootSheet = .passPlan }
-            } else if url.isFileURL, ["xlsx", "csv", "tsv"].contains(url.pathExtension.lowercased()) {
-                // 金山文档里导出、分享过来的周会表格
-                switchWorkspace(to: .duty, considerWhatsNew: false)
-                let result = store.importMeetingFile(url)
-                ToastCenter.shared.show(result, style: AppStore.meetingImportFailed(result) ? .error : .success)
-                tab = .today
-                rootSheet = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { rootSheet = .meeting }
-            } else if url.isFileURL {
-                switchWorkspace(to: .duty, considerWhatsNew: false)
-                if WorkLogStore.shared.importFile(url) != nil {
-                    tab = .today
-                    rootSheet = .workLog
-                    ToastCenter.shared.show("已存进工作留痕", style: .success)
-                } else {
-                    ToastCenter.shared.show("没能存进工作留痕", style: .error)
-                }
-            } else if url.scheme == "shiftreminder", url.host == "capture",
-                      let action = CaptureAction(rawValue: url.lastPathComponent) {
-                startCapture(action)
-            } else if url.scheme == "shiftreminder", url.host == "day" || url.host == "managed-calendar",
-                      let day = DayKey(string: url.lastPathComponent) {
-                // 小组件或本版生成的日历日程：自动切入值班工作区并打开那一天
-                switchWorkspace(to: .duty, considerWhatsNew: false)
-                tab = .today
-                rootSheet = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { openDay = day }
-            }
-        }
-        // Spotlight 系统搜索跳转：严格校验账号归属，绝不跨账号打开他人对话或作品
-        .onContinueUserActivity(CSSearchableItemActionType) { activity in
-            guard let rawID = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
-                  let parsed = WuMindSpotlightPolicy.parseUniqueIdentifier(rawID) else {
-                return
-            }
-            let activeOwner = WuMindStore.shared.activeStorageOwnerID.isEmpty
-                ? WuMindStore.shared.currentStorageOwnerID
-                : WuMindStore.shared.activeStorageOwnerID
-            guard WuMindSpotlightPolicy.canOpen(parsed, activeOwnerID: activeOwner) else {
-                ToastCenter.shared.show("该记录属于其他 WUMIND 账号，当前无法打开。", style: .error)
-                return
-            }
-            switch parsed.target {
-            case .conversation(let id):
-                openWuMindDeepLink(.conversation(id))
-            case .work(let id):
-                openWuMindDeepLink(.work(id))
-            }
-        }
-        // 控制中心、操作按钮、快捷指令：动作写在 App Group 里，App 打开后接着做
-        .onReceive(NotificationCenter.default.publisher(for: .pendingCapture)) { _ in
-            if !account.isExternalRestricted, let action = PendingCapture.take() { startCapture(action) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openRoute)) { _ in openPendingRoute() }
-        .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithDutyDraft)) { _ in
-            guard !account.isExternalRestricted else { return }
-            rootSheet = nil
-            openDay = nil
-            switchWorkspace(to: .wumind, considerWhatsNew: false)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithPromptDraft)) { _ in
-            rootSheet = nil
-            openDay = nil
-            switchWorkspace(to: .wumind, considerWhatsNew: false)
-        }
-        // 过了零点（或换了时区）：所有页面按新的一天重画，图标、小组件、提醒跟着换
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            if !account.isExternalRestricted {
-                store.objectWillChange.send()
-                store.requestReschedule()
-            }
-        }
-        .onAppear {
-            openPendingRoute()
-            showWhatsNewIfNeeded()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .pendingTaskToggles)) { _ in
-            if !account.isExternalRestricted {
-                store.applyPendingTaskToggles()
-            }
-        }
-        .onChange(of: scenePhase) { phase in
-            if phase == .active, !account.isExternalRestricted, let action = PendingCapture.take() { startCapture(action) }
-        }
-        .onChange(of: store.settings.wumindStandaloneMode) { enabled in
-            if enabled && activeWorkspace == .duty { switchWorkspace(to: .wumind) }
-        }
-        .onChange(of: account.isExternalRestricted) { restricted in
-            if restricted {
-                visitedWorkspaces.remove(.duty)
-                if activeWorkspace == .duty {
-                    visitedWorkspaces.insert(.wumind)
-                    activeWorkspace = .wumind
-                }
-            }
-        }
-        .sheet(item: $openDay) { DayEditor(day: $0) }
-        .sheet(item: $rootSheet) { sheet in
-            switch sheet {
-            case .workLog:
-                NavigationStack {
-                    WorkLogView()
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { rootSheet = nil } } }
-                }
-            case .record: RecorderSheet(autoStart: true)
-            case .note: NoteSheet()
-            case .whatsNew: WhatsNewView()
-            case .notices:
-                NavigationStack {
-                    SiteNoticesView()
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { rootSheet = nil } } }
-                }
-            case .passPlan:
-                NavigationStack {
-                    PassPlanView(reading: passPlanReading, autoScan: passPlanAutoScan)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { rootSheet = nil } } }
-                }
-                .onDisappear {
-                    passPlanReading = nil
-                    passPlanAutoScan = false
-                }
-            case .meeting, .meetingMine:
-                NavigationStack {
-                    MeetingIssuesView(mineOnly: sheet == .meetingMine)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { rootSheet = nil } } }
-                }
-            case .rosterLog, .teamChanges:
-                NavigationStack {
-                    Group {
-                        if sheet == .rosterLog { RosterLogView() } else { TeamChangesView() }
-                    }
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { rootSheet = nil } } }
-                }
-            }
-        }
-        // 第一次进入值班工作区：设置向导（冷启动停在双卡工作区首页时不弹窗遮挡）
-        .fullScreenCover(isPresented: Binding(get: { activeWorkspace == .duty && !AppStore.isDemo && !store.settings.onboardingDone },
-                                              set: { if !$0 { store.settings.onboardingDone = true } })) {
-            OnboardingView()
-        }
-        .fullScreenCover(isPresented: $camera) {
-            CameraPicker { image in
-                if WorkLogStore.shared.addPhoto(image) != nil {
-                    ToastCenter.shared.show("照片已存进工作留痕", style: .success)
-                }
-            }
-            .ignoresSafeArea()
-        }
-    }
-
-    /// 内部 On Duty 值班工作区（保持六标签持久化，左上角返回工作区首页）
-    private var dutyWorkspaceContent: some View {
-        ZStack {
-            page(.today) { TodayView(onReturnHome: { returnToLauncherHome() }) }
-            page(.calendar) { CalendarView() }
-            page(.stats) { NavigationStack { WorkloadView().observeTabRootNavigationDepth(tabID: "stats") } }
-            page(.games) { NavigationStack { GamesHomeView().observeTabRootNavigationDepth(tabID: "games") } }
-            page(.site) { SiteView(isSelected: tab == .site) }
-            page(.settings) { SettingsView() }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !tabBarVisibility.shouldHideTabBar(for: tab.rawValue) {
-                FloatingTabBar(items: tabs, selection: $tab)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .onPreferenceChange(TabBarTopKey.self) { value in
-            if abs(value - tabBarTop) > 0.5 || value.isInfinite != tabBarTop.isInfinite {
-                tabBarTop = value
-            }
-        }
-        .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: tab.rawValue) ? .infinity : tabBarTop)
-        .fontDesign(.rounded)
-        .onAppear {
-            ScreenCatalog.scrollIfAsked()
-        }
-    }
-
-    /// WuMind 工作区（外部账号严格保留三标签权限界限；内部账号直达全屏 WuMind；均带左上角返回首页）
-    @ViewBuilder
-    private var wumindWorkspaceContent: some View {
-        if account.isExternalRestricted {
-            ZStack {
-                externalPage(.wumind) { WuMindWorkspaceView(onClose: nil, onReturnHome: { returnToLauncherHome() }) }
-                externalPage(.games) { NavigationStack { GamesHomeView().observeTabRootNavigationDepth(tabID: "ext.games") } }
-                externalPage(.profile) { ExternalAccountProfileView() }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !tabBarVisibility.shouldHideTabBar(for: "ext.\(externalTab.rawValue)") {
-                    FloatingTabBar(items: externalTabs, selection: $externalTab)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .onPreferenceChange(TabBarTopKey.self) { tabBarTop = $0 }
-            .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: "ext.\(externalTab.rawValue)") ? .infinity : tabBarTop)
-        } else {
-            WuMindWorkspaceView(
-                onClose: nil,
-                onReturnHome: { returnToLauncherHome() }
             )
+        )
+        .modifier(RootWorkspaceRoutingAndLifecycleModifier(
+            store: store,
+            account: account,
+            scenePhase: scenePhase,
+            onOpenURL: handleOpenURL,
+            onSpotlightActivity: handleSpotlightActivity,
+            onAppear: {
+                openPendingRoute()
+                showWhatsNewIfNeeded()
+            },
+            onScenePhaseChanged: { phase in
+                if phase == .active, !account.isExternalRestricted, let action = PendingCapture.take() { startCapture(action) }
+            },
+            onStandaloneModeChanged: { enabled in
+                if enabled && activeWorkspace == .duty { switchWorkspace(to: .wumind) }
+            },
+            onExternalRestrictedChanged: { restricted in
+                if restricted {
+                    visitedWorkspaces.remove(.duty)
+                    if activeWorkspace == .duty {
+                        visitedWorkspaces.insert(.wumind)
+                        activeWorkspace = .wumind
+                    }
+                }
+            }
+        ))
+        .modifier(RootWorkspacePresentationsModifier(
+            store: store,
+            activeWorkspace: activeWorkspace,
+            openDay: $openDay,
+            rootSheet: $rootSheet,
+            camera: $camera,
+            passPlanReading: $passPlanReading,
+            passPlanAutoScan: $passPlanAutoScan
+        ))
+    }
+
+    // 「用值班提醒打开」的录音（比如备忘录里的通话录音）：存进工作留痕；
+    // shiftreminder://capture/photo|record|note：小组件上的按钮
+    private func handleOpenURL(_ url: URL) {
+        if url.isFileURL, url.pathExtension.lowercased() == "arenapack" {
+            Task {
+                await ArenaResourcePackStore.shared.install(from: url)
+                if let error = ArenaResourcePackStore.shared.error {
+                    ToastCenter.shared.show(error, style: .error)
+                } else {
+                    ToastCenter.shared.show("乱斗资源包已导入，可在大厅的英雄或设置页面查看", style: .success)
+                }
+            }
+        } else if let wumindLink = WuMindDeepLink.parse(url) {
+            openWuMindDeepLink(wumindLink)
+        } else if account.isExternalRestricted {
+            ToastCenter.shared.show("值班数据仅限内部人员查看或导入。", style: .error)
+            return
+        } else if url.isFileURL, ["xlsx", "csv", "tsv"].contains(url.pathExtension.lowercased()),
+           let plan = try? PlanReader.read(file: url) {
+            // 导出、分享过来的数传计划：自动切入值班工作区并打开「发数传计划」
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            passPlanReading = plan
+            tab = .today
+            rootSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { rootSheet = .passPlan }
+        } else if url.isFileURL, ["xlsx", "csv", "tsv"].contains(url.pathExtension.lowercased()) {
+            // 金山文档里导出、分享过来的周会表格
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            let result = store.importMeetingFile(url)
+            ToastCenter.shared.show(result, style: AppStore.meetingImportFailed(result) ? .error : .success)
+            tab = .today
+            rootSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { rootSheet = .meeting }
+        } else if url.isFileURL {
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            if WorkLogStore.shared.importFile(url) != nil {
+                tab = .today
+                rootSheet = .workLog
+                ToastCenter.shared.show("已存进工作留痕", style: .success)
+            } else {
+                ToastCenter.shared.show("没能存进工作留痕", style: .error)
+            }
+        } else if url.scheme == "shiftreminder", url.host == "capture",
+                  let action = CaptureAction(rawValue: url.lastPathComponent) {
+            startCapture(action)
+        } else if url.scheme == "shiftreminder", url.host == "day" || url.host == "managed-calendar",
+                  let day = DayKey(string: url.lastPathComponent) {
+            // 小组件或本版生成的日历日程：自动切入值班工作区并打开那一天
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            tab = .today
+            rootSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { openDay = day }
         }
     }
 
-    /// 独立 Games 游戏工作区（从首页「Games」卡片直达，左上角返回首页）
-    private var gamesWorkspaceContent: some View {
-        NavigationStack {
-            GamesHomeView(onReturnHome: { returnToLauncherHome() })
+    // Spotlight 系统搜索跳转：严格校验账号归属，绝不跨账号打开他人对话或作品
+    private func handleSpotlightActivity(_ activity: NSUserActivity) {
+        guard let rawID = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+              let parsed = WuMindSpotlightPolicy.parseUniqueIdentifier(rawID) else {
+            return
+        }
+        let activeOwner = WuMindStore.shared.activeStorageOwnerID.isEmpty
+            ? WuMindStore.shared.currentStorageOwnerID
+            : WuMindStore.shared.activeStorageOwnerID
+        guard WuMindSpotlightPolicy.canOpen(parsed, activeOwnerID: activeOwner) else {
+            ToastCenter.shared.show("该记录属于其他 WUMIND 账号，当前无法打开。", style: .error)
+            return
+        }
+        switch parsed.target {
+        case .conversation(let id):
+            openWuMindDeepLink(.conversation(id))
+        case .work(let id):
+            openWuMindDeepLink(.work(id))
         }
     }
 
@@ -660,19 +514,182 @@ struct RootView: View {
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func page<V: View>(_ t: Tab, @ViewBuilder content: () -> V) -> some View {
-        let selected = tab == t
-        if selected || visited.contains(t) {
-            pageBody(selected, content: content)
-                .environment(\.floatingTabScope, t.rawValue)
-                .onAppear { visited.insert(t) }
+private struct RootWorkspaceHostView: View {
+    let layers: RootWorkspaceLayersView
+    let chrome: RootWorkspaceChromeModifier
+    let notifications: RootWorkspaceNotificationEventsModifier
+
+    var body: some View {
+        layers
+            .modifier(chrome)
+            .modifier(notifications)
+    }
+}
+
+private struct RootWorkspaceLayersView: View {
+    let customCatalogScreen: String?
+    let activeWorkspace: RootView.ActiveWorkspace
+    let visitedWorkspaces: Set<RootView.ActiveWorkspace>
+    let isExternalRestricted: Bool
+    let tabs: [FloatingTabBar<RootView.Tab>.Item]
+    let externalTabs: [FloatingTabBar<RootView.ExternalTab>.Item]
+    @Binding var tab: RootView.Tab
+    @Binding var visited: Set<RootView.Tab>
+    @Binding var externalTab: RootView.ExternalTab
+    @Binding var visitedExternal: Set<RootView.ExternalTab>
+    @Binding var tabBarTop: CGFloat
+    let onSelectDuty: () -> Void
+    let onSelectWuMind: () -> Void
+    let onSelectGames: () -> Void
+    let onReturnHome: () -> Void
+
+    var body: some View {
+        if let screen = customCatalogScreen {
+            NavigationStack { ScreenCatalog.view(screen) }
+                .onAppear { ScreenCatalog.scrollIfAsked() }
+        } else {
+            // 四层持久化 ZStack（工作区选择首页 / On Duty / WuMind / Games）：
+            // 任一工作区返回首页时绝不卸载视图树，所有草稿、图片/视频后台生成任务与导航进度原样保留。
+            ZStack {
+                WorkspaceLauncherHomeView(
+                    onSelectDuty: onSelectDuty,
+                    onSelectWuMind: onSelectWuMind,
+                    onSelectGames: onSelectGames
+                )
+                .opacity(activeWorkspace == .home ? 1 : 0)
+                .zIndex(activeWorkspace == .home ? 2 : 0)
+                .allowsHitTesting(activeWorkspace == .home)
+                .accessibilityHidden(activeWorkspace != .home)
+
+                if !isExternalRestricted && (activeWorkspace == .duty || visitedWorkspaces.contains(.duty)) {
+                    RootDutyWorkspaceView(
+                        tabs: tabs,
+                        tab: $tab,
+                        visited: $visited,
+                        tabBarTop: $tabBarTop,
+                        onReturnHome: onReturnHome
+                    )
+                    .opacity(activeWorkspace == .duty ? 1 : 0)
+                    .zIndex(activeWorkspace == .duty ? 2 : 0)
+                    .allowsHitTesting(activeWorkspace == .duty)
+                    .accessibilityHidden(activeWorkspace != .duty)
+                }
+
+                if activeWorkspace == .wumind || visitedWorkspaces.contains(.wumind) {
+                    RootWuMindWorkspaceView(
+                        isExternalRestricted: isExternalRestricted,
+                        externalTabs: externalTabs,
+                        externalTab: $externalTab,
+                        visitedExternal: $visitedExternal,
+                        tabBarTop: $tabBarTop,
+                        onReturnHome: onReturnHome
+                    )
+                    .opacity(activeWorkspace == .wumind ? 1 : 0)
+                    .zIndex(activeWorkspace == .wumind ? 2 : 0)
+                    .allowsHitTesting(activeWorkspace == .wumind)
+                    .accessibilityHidden(activeWorkspace != .wumind)
+                }
+
+                if activeWorkspace == .games || visitedWorkspaces.contains(.games) {
+                    RootGamesWorkspaceView(onReturnHome: onReturnHome)
+                        .opacity(activeWorkspace == .games ? 1 : 0)
+                        .zIndex(activeWorkspace == .games ? 2 : 0)
+                        .allowsHitTesting(activeWorkspace == .games)
+                        .accessibilityHidden(activeWorkspace != .games)
+                }
+            }
+        }
+    }
+}
+
+/// 内部 On Duty 值班工作区（保持六标签持久化，左上角返回工作区首页）
+private struct RootDutyWorkspaceView: View {
+    @ObservedObject private var tabBarVisibility = AppTabBarVisibility.shared
+    let tabs: [FloatingTabBar<RootView.Tab>.Item]
+    @Binding var tab: RootView.Tab
+    @Binding var visited: Set<RootView.Tab>
+    @Binding var tabBarTop: CGFloat
+    let onReturnHome: () -> Void
+
+    var body: some View {
+        ZStack {
+            page(.today) { TodayView(onReturnHome: onReturnHome) }
+            page(.calendar) { CalendarView() }
+            page(.stats) { NavigationStack { WorkloadView().observeTabRootNavigationDepth(tabID: "stats") } }
+            page(.games) { NavigationStack { GamesHomeView().observeTabRootNavigationDepth(tabID: "games") } }
+            page(.site) { SiteView(isSelected: tab == .site) }
+            page(.settings) { SettingsView() }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !tabBarVisibility.shouldHideTabBar(for: tab.rawValue) {
+                FloatingTabBar(items: tabs, selection: $tab)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onPreferenceChange(TabBarTopKey.self) { value in
+            if abs(value - tabBarTop) > 0.5 || value.isInfinite != tabBarTop.isInfinite {
+                tabBarTop = value
+            }
+        }
+        .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: tab.rawValue) ? .infinity : tabBarTop)
+        .fontDesign(.rounded)
+        .onAppear {
+            ScreenCatalog.scrollIfAsked()
         }
     }
 
     @ViewBuilder
-    private func externalPage<V: View>(_ t: ExternalTab, @ViewBuilder content: () -> V) -> some View {
+    private func page<V: View>(_ t: RootView.Tab, @ViewBuilder content: () -> V) -> some View {
+        let selected = tab == t
+        if selected || visited.contains(t) {
+            content()
+                .opacity(selected ? 1 : 0)
+                .zIndex(selected ? 1 : 0)
+                .allowsHitTesting(selected)
+                .accessibilityHidden(!selected)
+                .environment(\.floatingTabScope, t.rawValue)
+                .onAppear { visited.insert(t) }
+        }
+    }
+}
+
+/// WuMind 工作区（外部账号严格保留三标签权限界限；内部账号直达全屏 WuMind；均带左上角返回首页）
+private struct RootWuMindWorkspaceView: View {
+    @ObservedObject private var tabBarVisibility = AppTabBarVisibility.shared
+    let isExternalRestricted: Bool
+    let externalTabs: [FloatingTabBar<RootView.ExternalTab>.Item]
+    @Binding var externalTab: RootView.ExternalTab
+    @Binding var visitedExternal: Set<RootView.ExternalTab>
+    @Binding var tabBarTop: CGFloat
+    let onReturnHome: () -> Void
+
+    var body: some View {
+        if isExternalRestricted {
+            ZStack {
+                externalPage(.wumind) { WuMindWorkspaceView(onClose: nil, onReturnHome: onReturnHome) }
+                externalPage(.games) { NavigationStack { GamesHomeView().observeTabRootNavigationDepth(tabID: "ext.games") } }
+                externalPage(.profile) { ExternalAccountProfileView() }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !tabBarVisibility.shouldHideTabBar(for: "ext.\(externalTab.rawValue)") {
+                    FloatingTabBar(items: externalTabs, selection: $externalTab)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .onPreferenceChange(TabBarTopKey.self) { tabBarTop = $0 }
+            .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: "ext.\(externalTab.rawValue)") ? .infinity : tabBarTop)
+        } else {
+            WuMindWorkspaceView(
+                onClose: nil,
+                onReturnHome: onReturnHome
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func externalPage<V: View>(_ t: RootView.ExternalTab, @ViewBuilder content: () -> V) -> some View {
         let selected = externalTab == t
         if selected || visitedExternal.contains(t) {
             content()
@@ -684,13 +701,191 @@ struct RootView: View {
                 .onAppear { visitedExternal.insert(t) }
         }
     }
+}
 
-    private func pageBody<V: View>(_ selected: Bool, @ViewBuilder content: () -> V) -> some View {
-        content()
-            .opacity(selected ? 1 : 0)
-            .zIndex(selected ? 1 : 0)
-            .allowsHitTesting(selected)
-            .accessibilityHidden(!selected)
+/// 独立 Games 游戏工作区（从首页「Games」卡片直达，左上角返回首页）
+private struct RootGamesWorkspaceView: View {
+    let onReturnHome: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            GamesHomeView(onReturnHome: onReturnHome)
+        }
+    }
+}
+
+private struct RootWorkspaceChromeModifier: ViewModifier {
+    let accentTheme: AccentTheme
+    let colorScheme: ColorScheme?
+    let showReviewDemoBanner: Bool
+    let onExitDemo: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            // 换主题色时整个界面重画一遍
+            .id(accentTheme)
+            .tint(DS.Palette.accent)
+            .preferredColorScheme(colorScheme)
+            .overlay { ToastOverlay() }
+            // 点了「先看演示」：仅在进入工作区后提示（绝不叠加在纯净双卡工作区首页上）
+            .overlay(alignment: .top) {
+                if showReviewDemoBanner {
+                    Button(action: onExitDemo) {
+                        Label("演示模式（虚构数据）· 点这里退出", systemImage: "play.rectangle.fill")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Capsule().fill(Color.orange))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+    }
+}
+
+private struct RootWorkspaceNotificationEventsModifier: ViewModifier {
+    let store: AppStore
+    @ObservedObject var account: AppAccountManager
+    let onDemoFlagChanged: (Bool) -> Void
+    let onPendingCapture: (CaptureAction) -> Void
+    let onOpenPendingRoute: () -> Void
+    let onOpenWuMindWithDutyDraft: () -> Void
+    let onOpenWuMindWithPromptDraft: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(store.objectWillChange) { _ in
+                onDemoFlagChanged(UserDefaults.standard.bool(forKey: AppStore.demoKey))
+            }
+            // 控制中心、操作按钮、快捷指令：动作写在 App Group 里，App 打开后接着做
+            .onReceive(NotificationCenter.default.publisher(for: .pendingCapture)) { _ in
+                if !account.isExternalRestricted, let action = PendingCapture.take() { onPendingCapture(action) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .openRoute)) { _ in onOpenPendingRoute() }
+            .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithDutyDraft)) { _ in
+                onOpenWuMindWithDutyDraft()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .wumindOpenWithPromptDraft)) { _ in
+                onOpenWuMindWithPromptDraft()
+            }
+            // 过了零点（或换了时区）：所有页面按新的一天重画，图标、小组件、提醒跟着换
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                if !account.isExternalRestricted {
+                    store.objectWillChange.send()
+                    store.requestReschedule()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pendingTaskToggles)) { _ in
+                if !account.isExternalRestricted {
+                    store.applyPendingTaskToggles()
+                }
+            }
+    }
+}
+
+private struct RootWorkspaceRoutingAndLifecycleModifier: ViewModifier {
+    let store: AppStore
+    @ObservedObject var account: AppAccountManager
+    let scenePhase: ScenePhase
+    let onOpenURL: (URL) -> Void
+    let onSpotlightActivity: (NSUserActivity) -> Void
+    let onAppear: () -> Void
+    let onScenePhaseChanged: (ScenePhase) -> Void
+    let onStandaloneModeChanged: (Bool) -> Void
+    let onExternalRestrictedChanged: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onOpenURL(perform: onOpenURL)
+            .onContinueUserActivity(CSSearchableItemActionType, perform: onSpotlightActivity)
+            .onAppear(perform: onAppear)
+            .onChange(of: scenePhase, perform: onScenePhaseChanged)
+            .onChange(of: store.settings.wumindStandaloneMode, perform: onStandaloneModeChanged)
+            .onChange(of: account.isExternalRestricted, perform: onExternalRestrictedChanged)
+    }
+}
+
+private struct RootWorkspacePresentationsModifier: ViewModifier {
+    let store: AppStore
+    let activeWorkspace: RootView.ActiveWorkspace
+    @Binding var openDay: DayKey?
+    @Binding var rootSheet: RootView.RootSheet?
+    @Binding var camera: Bool
+    @Binding var passPlanReading: PassPlan.Reading?
+    @Binding var passPlanAutoScan: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $openDay) { DayEditor(day: $0) }
+            .sheet(item: $rootSheet) { sheet in
+                RootSheetContentView(
+                    sheet: sheet,
+                    passPlanReading: $passPlanReading,
+                    passPlanAutoScan: $passPlanAutoScan,
+                    onClose: { rootSheet = nil }
+                )
+            }
+            // 第一次进入值班工作区：设置向导（冷启动停在双卡工作区首页时不弹窗遮挡）
+            .fullScreenCover(isPresented: Binding(
+                get: { activeWorkspace == .duty && !AppStore.isDemo && !store.settings.onboardingDone },
+                set: { if !$0 { store.settings.onboardingDone = true } }
+            )) {
+                OnboardingView()
+            }
+            .fullScreenCover(isPresented: $camera) {
+                CameraPicker { image in
+                    if WorkLogStore.shared.addPhoto(image) != nil {
+                        ToastCenter.shared.show("照片已存进工作留痕", style: .success)
+                    }
+                }
+                .ignoresSafeArea()
+            }
+    }
+}
+
+private struct RootSheetContentView: View {
+    let sheet: RootView.RootSheet
+    @Binding var passPlanReading: PassPlan.Reading?
+    @Binding var passPlanAutoScan: Bool
+    let onClose: () -> Void
+
+    var body: some View {
+        switch sheet {
+        case .workLog:
+            NavigationStack {
+                WorkLogView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .record: RecorderSheet(autoStart: true)
+        case .note: NoteSheet()
+        case .whatsNew: WhatsNewView()
+        case .notices:
+            NavigationStack {
+                SiteNoticesView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .passPlan:
+            NavigationStack {
+                PassPlanView(reading: passPlanReading, autoScan: passPlanAutoScan)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+            .onDisappear {
+                passPlanReading = nil
+                passPlanAutoScan = false
+            }
+        case .meeting, .meetingMine:
+            NavigationStack {
+                MeetingIssuesView(mineOnly: sheet == .meetingMine)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .rosterLog, .teamChanges:
+            NavigationStack {
+                Group {
+                    if sheet == .rosterLog { RosterLogView() } else { TeamChangesView() }
+                }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        }
     }
 }
 

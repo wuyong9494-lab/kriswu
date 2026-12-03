@@ -95,7 +95,7 @@ struct WorkspaceLauncherHomeView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 } else {
                     let isPad = safeW >= 600
-                    let cardW = isPad ? min(safeW * 0.56, 468) : min(safeW - 36, 396)
+                    let cardW = max(120, isPad ? min(safeW * 0.56, 468) : min(safeW - 36, 396))
                     let cardGap = isPad ? 22.0 : min(20.0, max(14.0, safeH * 0.022))
                     let maxAllowedCardH = max(132, (safeH - cardGap * 2 - 48) / 3)
                     let cardH = min(maxAllowedCardH, max(142, cardW * 0.48))
