@@ -1528,6 +1528,7 @@ struct DuelMatchView: View {
                     .modifier(ArenaLandscape())
             } else if !setup.originalWeapons {
                 DuelPreparingOriginalMatch(setup: setup, verifiedIndex: verifiedIndex).id(setup.id)
+                    .modifier(ArenaLandscape())
             } else {
                 DuelOfflineMatchContent(setup: setup, verifiedIndex: verifiedIndex)
             }

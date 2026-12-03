@@ -389,6 +389,98 @@ async function run() {
     assert.equal(balAfterFail.balance_micros, balBeforeFail);
     assert.equal(balAfterFail.reserved_micros, 0);
     console.log("PASS 3: Real event-driven web-search SSE (`searching` -> `reading` -> `page_result` -> `done`) and 0-charge failure verified");
+
+    // PASS 4: Same idempotencyKey POST /v1/works advances in_progress 15% -> completed 100%,
+    // and PUT /v1/works/:id/asset on a still-in_progress image auto-promotes it to completed 100%.
+    const imgIdem = "img-idem-progress-advance-1";
+    const imgCreate1 = await req(env, "POST", "/v1/works", {
+      token,
+      body: {
+        id: "WRK-IMG15STUCK",
+        workType: "image",
+        title: "黄金时刻人像",
+        prompt: "黄金时刻窗边人像",
+        modelID: "nano-banana-2",
+        status: "in_progress",
+        progress: 15,
+        idempotencyKey: imgIdem,
+      },
+    });
+    assert.equal(imgCreate1.status, 200);
+    const createdImg1 = (await imgCreate1.json()).work;
+    assert.equal(createdImg1.status, "in_progress");
+    assert.equal(createdImg1.progress, 15);
+
+    const imgCreate2 = await req(env, "POST", "/v1/works", {
+      token,
+      body: {
+        id: "WRK-IMG15STUCK",
+        workType: "image",
+        title: "黄金时刻人像",
+        prompt: "黄金时刻窗边人像",
+        modelID: "nano-banana-2",
+        status: "completed",
+        progress: 100,
+        idempotencyKey: imgIdem,
+      },
+    });
+    assert.equal(imgCreate2.status, 200);
+    const imgCreate2Data = await imgCreate2.json();
+    assert.equal(imgCreate2Data.idempotentReplay, true);
+    assert.equal(imgCreate2Data.updated, true);
+    assert.equal(imgCreate2Data.work.status, "completed");
+    assert.equal(imgCreate2Data.work.progress, 100);
+
+    // Also test PUT /v1/works/:id/asset auto-promoting an image row that was still at 15%
+    const r2Store = new Map();
+    const envWithR2 = {
+      ...env,
+      WORKS_BUCKET: {
+        async put(key, value) {
+          const buf = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(await new Response(value).arrayBuffer());
+          r2Store.set(key, buf);
+        },
+        async get(key) {
+          const buf = r2Store.get(key);
+          if (!buf) return null;
+          return { body: buf, arrayBuffer: async () => buf.buffer };
+        },
+        async delete(key) { r2Store.delete(key); },
+      },
+    };
+    const img2Create = await req(envWithR2, "POST", "/v1/works", {
+      token,
+      body: {
+        id: "WRK-IMG15ASSET",
+        workType: "image",
+        title: "R2 自动完成验证",
+        prompt: "prompt",
+        modelID: "nano-banana-2",
+        status: "in_progress",
+        progress: 15,
+        idempotencyKey: "img-idem-r2-auto-promote",
+      },
+    });
+    assert.equal(img2Create.status, 200);
+    const putResp = await worker.fetch(
+      new Request("https://gw.test/v1/works/WRK-IMG15ASSET/asset?kind=asset", {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "image/jpeg",
+        },
+        body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+      }),
+      envWithR2,
+      { waitUntil() {} }
+    );
+    assert.equal(putResp.status, 200);
+    const fetchedAfterUpload = await req(envWithR2, "GET", "/v1/works/WRK-IMG15ASSET", { token });
+    assert.equal(fetchedAfterUpload.status, 200);
+    const promotedWork = (await fetchedAfterUpload.json()).work;
+    assert.equal(promotedWork.status, "completed");
+    assert.equal(promotedWork.progress, 100);
+    console.log("PASS 4: Idempotent POST /v1/works lifecycle advancement and PUT /asset auto-promotion verified");
   } finally {
     globalThis.fetch = originalFetch;
   }

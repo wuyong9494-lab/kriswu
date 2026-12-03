@@ -144,24 +144,50 @@ struct WuMindWalletSheet: View {
 
     private var balanceOverviewSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: DS.Space.m) {
-                    VStack(alignment: .leading, spacing: DS.Space.xs) {
-                        Text("可用余额").font(DS.Font.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "creditcard.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.Palette.accent)
+                            Text("可用余额")
+                                .font(DS.Font.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
                         Text(formattedBalance)
-                            .font(.largeTitle.weight(.semibold).monospacedDigit())
+                            .font(.system(.largeTitle, design: .rounded).weight(.bold).monospacedDigit())
                             .accessibilityIdentifier("wumind.wallet.balance")
                         if let reserved = store.managedAccountStatus?.reservedYuan, reserved > 0 {
                             Text(String(format: "进行中任务已预留 ¥%.4f", reserved))
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
                     if store.hasGatewayURL {
                         Button { refreshAll() } label: {
-                            if busy { ProgressView() } else { Label("刷新", systemImage: "arrow.clockwise") }
+                            HStack(spacing: 5) {
+                                if busy {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.caption.weight(.bold))
+                                }
+                                Text("刷新")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(DS.Palette.cardElevated, in: Capsule())
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    LinearGradient(colors: [DS.Palette.rimTop, DS.Palette.rimBottom], startPoint: .top, endPoint: .bottom),
+                                    lineWidth: 0.8
+                                )
+                            )
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.plain)
                         .disabled(busy)
                     }
                 }
@@ -177,7 +203,8 @@ struct WuMindWalletSheet: View {
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.purple.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.purple.opacity(0.28), lineWidth: 0.75))
                     .accessibilityIdentifier("wumind.wallet.adminExemptBanner")
                 }
 
@@ -1331,11 +1358,18 @@ struct WuMindAdminBillingView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
-        .padding(11)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(12)
+        .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(tint.opacity(0.22), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [tint.opacity(0.32), DS.Palette.rimBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
         )
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)

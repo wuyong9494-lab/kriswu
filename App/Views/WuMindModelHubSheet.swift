@@ -62,15 +62,15 @@ struct WuMindModelHubSheet: View {
         _viewingProvider = State(initialValue: store.selectedProvider)
     }
 
+    @State private var managedRefreshing = false
+    @State private var managedRefreshError: String? = nil
+
     private var isDark: Bool { colorScheme == .dark }
-    private var pageBg: Color {
-        DS.Palette.background
-    }
-    private var cardBg: Color {
-        DS.Palette.cardSurface
-    }
-    private var cardBorder: Color {
-        DS.Palette.hairline
+    private var pageBg: Color { DS.Palette.background }
+    private var cardBg: Color { DS.Palette.cardSurface }
+    private var cardBorder: Color { DS.Palette.hairline }
+    private var rimStroke: LinearGradient {
+        LinearGradient(colors: [DS.Palette.rimTop, DS.Palette.rimBottom], startPoint: .top, endPoint: .bottom)
     }
 
     private var allProviderModels: [WuMindModelOption] {
@@ -101,15 +101,15 @@ struct WuMindModelHubSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Top Channel & Capability Entrance Bar (Zero horizontal scroll!)
+                // Sleek Obsidian Segmented Capability & Channel Header
                 VStack(spacing: 10) {
-                    // 3-Capability Entrance Segmented Bar (Chat / Image / Realtime Voice)
-                    HStack(spacing: 6) {
+                    // 3-Capability Segmented Glass Track
+                    HStack(spacing: 4) {
                         ForEach(CapabilityTab.allCases) { tab in
                             let active = capabilityTab == tab
                             Button {
                                 Haptics.select()
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                                     capabilityTab = tab
                                 }
                             } label: {
@@ -117,15 +117,17 @@ struct WuMindModelHubSheet: View {
                                     Image(systemName: tab.icon)
                                         .font(.system(size: 11.5, weight: .semibold))
                                     Text(tab.title)
-                                        .font(.caption.weight(.bold))
+                                        .font(.caption.weight(.semibold))
                                         .lineLimit(1)
                                 }
                                 .foregroundStyle(active ? (isDark ? Color.black : Color.white) : .secondary)
                                 .frame(maxWidth: .infinity)
-                                .frame(minHeight: 48)
+                                .frame(minHeight: 40)
                                 .background(
-                                    active ? (isDark ? Color.white : Color.black) : Color.secondary.opacity(0.11),
-                                    in: Capsule()
+                                    active
+                                        ? (isDark ? Color(red: 0.94, green: 0.95, blue: 0.98) : Color.black)
+                                        : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -133,12 +135,16 @@ struct WuMindModelHubSheet: View {
                             .accessibilityIdentifier("wumind.models.tab.\(tab.rawValue)")
                         }
                     }
+                    .padding(4)
+                    .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(rimStroke, lineWidth: 0.85))
 
                     if capabilityTab == .chat {
-                        // Channel quick toggle (Own API vs WUMIND Managed)
-                        HStack(spacing: 6) {
+                        // Sleek Channel Switcher Track (Own API vs WUMIND Managed)
+                        HStack(spacing: 4) {
                             ForEach(WuMindChannel.allCases) { ch in
                                 let active = store.channel == ch
+                                let accentColor: Color = ch == .managed ? DS.Palette.accent : viewingProvider.brandColor
                                 Button {
                                     Haptics.select()
                                     store.setChannel(ch)
@@ -147,15 +153,21 @@ struct WuMindModelHubSheet: View {
                                         Image(systemName: ch == .managed ? "bolt.shield.fill" : "key.fill")
                                             .font(.system(size: 10.5, weight: .semibold))
                                         Text(ch == .managed ? "WUMIND 内置" : "自有通道")
-                                            .font(.caption2.weight(.bold))
+                                            .font(.caption.weight(.semibold))
                                             .lineLimit(1)
                                     }
                                     .foregroundStyle(active ? .white : .secondary)
                                     .frame(maxWidth: .infinity)
-                                    .frame(minHeight: 48)
+                                    .frame(minHeight: 38)
                                     .background(
-                                        active ? (ch == .managed ? Color.indigo : viewingProvider.brandColor) : Color.secondary.opacity(0.10),
-                                        in: Capsule()
+                                        active
+                                            ? AnyShapeStyle(LinearGradient(
+                                                colors: [accentColor.blended(with: .white, 0.08), accentColor.blended(with: .black, 0.14)],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            ))
+                                            : AnyShapeStyle(Color.clear),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -163,10 +175,15 @@ struct WuMindModelHubSheet: View {
                                 .accessibilityIdentifier("wumind.channel.\(ch.rawValue)")
                             }
                         }
+                        .padding(4)
+                        .background(cardBg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(rimStroke, lineWidth: 0.85))
 
                         if store.channel == .ownAPI {
                             HStack {
-                                Text("服务商").font(.subheadline)
+                                Text("服务商")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.secondary)
                                 Spacer()
                                 Menu {
                                     ForEach(WuMindProvider.allCases) { provider in
@@ -183,19 +200,25 @@ struct WuMindModelHubSheet: View {
                                         ? AICompatibleChatService.matching(AIProviderEndpoints.baseURL(for: .openAI)) : nil
                                     Label(service?.displayName ?? viewingProvider.displayName, systemImage: "chevron.up.chevron.down")
                                         .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(DS.Palette.cardElevated, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(rimStroke, lineWidth: 0.85))
                                 }
                                 .accessibilityIdentifier("wumind.provider.menu")
                             }
-
+                            .padding(.top, 2)
                         }
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
-                .padding(.bottom, 10)
+                .padding(.bottom, 12)
                 .background(pageBg)
 
-                Divider()
+                Rectangle()
+                    .fill(DS.Palette.hairline)
+                    .frame(height: 0.6)
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
@@ -213,9 +236,11 @@ struct WuMindModelHubSheet: View {
                         }
                     }
                     .padding(14)
+                    .frame(maxWidth: DS.readableWidth)
+                    .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .background(pageBg.ignoresSafeArea())
+                .appBackground()
             }
             .navigationTitle("WUMIND 模型与能力中心")
             .navigationBarTitleDisplayMode(.inline)
@@ -228,6 +253,11 @@ struct WuMindModelHubSheet: View {
                     Button("收起键盘") {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     }
+                }
+            }
+            .task {
+                if store.hasGatewayURL {
+                    await refreshManagedModels(silent: true)
                 }
             }
             .alert(
@@ -253,31 +283,93 @@ struct WuMindModelHubSheet: View {
         }
     }
 
+    private func refreshManagedModels(silent: Bool) async {
+        guard !managedRefreshing, store.hasGatewayURL else { return }
+        managedRefreshing = true
+        if !silent { managedRefreshError = nil }
+        defer { managedRefreshing = false }
+        do {
+            try await store.syncManagedGatewayConfig()
+            managedRefreshError = nil
+        } catch {
+            if !silent {
+                managedRefreshError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
     // MARK: - Managed Channel Models
 
     private var managedChatSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let managedList = store.enabledManagedModels
+        return VStack(alignment: .leading, spacing: 12) {
             Button {
+                Haptics.tap()
                 onOpenWallet()
             } label: {
-                HStack {
-                    Label("钱包与用量", systemImage: "creditcard.fill")
-                        .font(.subheadline.weight(.semibold))
+                HStack(spacing: 12) {
+                    IconBadge(icon: "creditcard.fill", color: DS.Palette.accent, size: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("钱包与用量")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(store.isBillingExempt ? "管理员免充值通道" : "按实际 Token 实时结算")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Text(store.managedBalanceYuan.map { String(format: "¥%.2f", $0) } ?? "余额未知")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.primary)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                 }
-                .padding(13)
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                .card(padding: 13)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
 
-            ForEach(store.enabledManagedModels) { item in
+            HStack {
+                Text("已上线文字模型（\(managedList.count)）")
+                    .font(DS.Font.overline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if store.hasGatewayURL {
+                    Button {
+                        Haptics.tap()
+                        Task { await refreshManagedModels(silent: false) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if managedRefreshing {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10.5, weight: .bold))
+                            }
+                            Text(managedRefreshing ? "同步中" : "刷新目录")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(DS.Palette.cardElevated, in: Capsule())
+                        .overlay(Capsule().strokeBorder(rimStroke, lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(managedRefreshing)
+                    .accessibilityIdentifier("wumind.managed.refreshCatalog")
+                }
+            }
+            .padding(.horizontal, 4)
+
+            if let managedRefreshError {
+                Text(managedRefreshError)
+                    .font(.caption)
+                    .foregroundStyle(DS.Palette.danger)
+                    .padding(.horizontal, 4)
+            }
+
+            ForEach(managedList) { item in
                 let active = store.activeManagedModel?.id == item.id
                 Button {
                     Haptics.select()
@@ -293,30 +385,81 @@ struct WuMindModelHubSheet: View {
                         dismiss()
                     }
                 } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.displayName)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text("输入 ¥\(String(format: "%.1f", item.inputPricePerMillion)) · 输出 ¥\(String(format: "%.1f", item.outputPricePerMillion)) / 百万 Token")
-                                .font(.caption2)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text(item.displayName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                if item.supportsThinking {
+                                    Text("深度思考")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(DS.Palette.info)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(DS.Palette.info.opacity(0.14), in: Capsule())
+                                }
+                            }
+                            if item.displayName != item.id {
+                                Text(item.id)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Text("输入 ¥\(String(format: "%.2f", item.inputPricePerMillion)) · 输出 ¥\(String(format: "%.2f", item.outputPricePerMillion)) / 百万 Token")
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if active {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.indigo)
-                                .font(.title3)
-                        }
+                        Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(active ? DS.Palette.accent : Color.secondary.opacity(0.42))
+                            .font(.title3)
                     }
-                    .padding(13)
-                    .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(14)
+                    .background(active ? DS.Palette.cardElevated : cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(active ? Color.indigo.opacity(0.55) : cardBorder, lineWidth: active ? 1.4 : 1)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(
+                                active
+                                    ? LinearGradient(colors: [DS.Palette.accent.opacity(0.75), DS.Palette.accent.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+                                    : rimStroke,
+                                lineWidth: active ? 1.35 : 0.85
+                            )
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle())
+            }
+
+            if managedList.count <= 1 {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(DS.Palette.info)
+                        Text(managedList.isEmpty ? "当前暂无已上线的内置文字模型" : "为什么目前只显示 \(managedList.count) 个内置模型？")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                    }
+                    Text("WUMIND 内置仅展示云端目录中「已通过实测 + 已定价 + 已启用」的模型，避免调用报错。管理员可在「管理控制台 › 模型目录」实测并批量启用更多模型；你也可以切换到「自有通道」使用全部服务商模型。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Button {
+                            Haptics.select()
+                            store.setChannel(.ownAPI)
+                        } label: {
+                            Label("切换到自有通道", systemImage: "key.fill")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(DS.Palette.cardElevated, in: Capsule())
+                                .overlay(Capsule().strokeBorder(rimStroke, lineWidth: 0.85))
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                    }
+                }
+                .card(padding: 14)
             }
         }
     }
@@ -654,10 +797,15 @@ struct WuMindModelHubSheet: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(isActive ? DS.Palette.cardElevated : cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(isActive ? viewingProvider.brandColor.opacity(0.55) : cardBorder, lineWidth: isActive ? 1.3 : 1)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(
+                    isActive
+                        ? LinearGradient(colors: [viewingProvider.brandColor.opacity(0.75), viewingProvider.brandColor.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+                        : rimStroke,
+                    lineWidth: isActive ? 1.35 : 0.85
+                )
         )
     }
 
@@ -681,6 +829,7 @@ struct WuMindModelHubSheet: View {
         return VStack(alignment: .leading, spacing: 12) {
             LabeledContent(routeLabel) {
                 Text("可用 \(readyCount) / \(AIImageTool.models.count)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
             }
             .font(DS.Font.callout)
             .card(padding: DS.Space.m)
@@ -715,7 +864,7 @@ struct WuMindModelHubSheet: View {
                     onOpenTool(.image)
                 } label: {
                     HStack(spacing: 12) {
-                        WuMindIconBadge(icon: "wand.and.stars", color: isReady ? .purple : (isGatewayConfigInvalid ? .orange : .secondary))
+                        IconBadge(icon: "wand.and.stars", color: isReady ? .purple : (isGatewayConfigInvalid ? .orange : .secondary), size: 38)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.displayName)
                                 .font(.subheadline.weight(.bold))
@@ -738,11 +887,9 @@ struct WuMindModelHubSheet: View {
                                 in: Capsule()
                             )
                     }
-                    .padding(13)
-                    .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .card(padding: 13)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle())
             }
         }
     }
@@ -754,6 +901,7 @@ struct WuMindModelHubSheet: View {
             Label(store.channel == .managed ? "内置通道" : "自有通道", systemImage: "waveform")
                 .font(DS.Font.callout)
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
 
             ForEach(AILiveProtocol.models) { item in
                 Button {
@@ -761,7 +909,7 @@ struct WuMindModelHubSheet: View {
                     onOpenTool(.live)
                 } label: {
                     HStack(spacing: 12) {
-                        WuMindIconBadge(icon: "waveform.circle.fill", color: .teal)
+                        IconBadge(icon: "waveform.circle.fill", color: .teal, size: 38)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.displayName)
                                 .font(.subheadline.weight(.bold))
@@ -778,11 +926,9 @@ struct WuMindModelHubSheet: View {
                             .padding(.vertical, 5)
                             .background(Color.teal, in: Capsule())
                     }
-                    .padding(13)
-                    .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    .card(padding: 13)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle())
             }
 
             Button {
@@ -790,7 +936,7 @@ struct WuMindModelHubSheet: View {
                 onOpenTool(.speech)
             } label: {
                 HStack(spacing: 12) {
-                    WuMindIconBadge(icon: "mic.fill", color: .indigo)
+                    IconBadge(icon: "mic.fill", color: .indigo, size: 38)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("语音合成与录音转写（TTS / STT）")
                             .font(.subheadline.weight(.bold))
@@ -802,13 +948,11 @@ struct WuMindModelHubSheet: View {
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                 }
-                .padding(13)
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                .card(padding: 13)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
         }
     }
 

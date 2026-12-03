@@ -89,6 +89,7 @@ final class WuMindWorksStore: ObservableObject {
     private let fm = FileManager.default
     private var migratedOwners: Set<String> = []
     private var pendingDeletes = WuMindPendingDeleteQueue()
+    private var cloudRepairQueuedIDs: Set<String> = []
 
     private init() {
         reloadForCurrentAccount()
@@ -121,12 +122,14 @@ final class WuMindWorksStore: ObservableObject {
     func reloadForCurrentAccount() {
         let owner = currentOwnerID
         activeOwnerID = owner
+        cloudRepairQueuedIDs.removeAll()
         pendingDeletes = loadPendingDeletes(for: owner)
         pendingDeleteCount = pendingDeletes.count
         pendingDeleteError = pendingDeletes.isEmpty ? nil : "有 \(pendingDeletes.count) 项删除待同步到云端，联网后将自动补发。"
         works = loadIndex(for: owner)
             .filter { !pendingDeletes.shouldSkipRemoteWork($0.id) }
             .sorted { $0.updatedAt > $1.updatedAt }
+        healStaleLocalWorkStatuses(owner: owner)
         if !migratedOwners.contains(owner) {
             migratedOwners.insert(owner)
             migrateLegacyLocalWorksIfNeeded(owner: owner)
@@ -970,27 +973,98 @@ final class WuMindWorksStore: ObservableObject {
         let r2Project = (projectJSON != nil && inlineProject == nil) ? projectJSON : nil
         let hasBinaryAsset = (assetData?.isEmpty == false)
 
+        let client = WuMindGatewayClient()
+        let isFinalized = (work.status == "completed" || work.status == "failed")
+
         do {
-            let remote = try await WuMindGatewayClient().createWork(
-                gatewayURL: gateway,
-                userToken: token,
-                id: work.id,
-                workType: work.workType,
-                title: work.title,
-                prompt: work.prompt,
-                modelID: work.modelID,
-                params: work.params,
-                status: work.status,
-                progress: work.progress,
-                upstreamJobID: work.upstreamJobID,
-                idempotencyKey: work.idempotencyKey,
-                errorMessage: work.errorMessage,
-                previewBase64: previewBase64,
-                assetMime: work.assetMime,
-                assetBase64: nil,
-                projectJSON: inlineProject,
-                timing: work.timing
-            )
+            var remote: WuMindCloudWork
+            if isFinalized {
+                do {
+                    remote = try await client.updateWork(
+                        gatewayURL: gateway,
+                        userToken: token,
+                        workID: work.id,
+                        title: work.title,
+                        prompt: work.prompt,
+                        status: work.status,
+                        progress: work.progress,
+                        errorMessage: work.errorMessage,
+                        previewBase64: previewBase64,
+                        assetMime: work.assetMime,
+                        assetBase64: nil,
+                        projectJSON: inlineProject,
+                        timing: work.timing,
+                        createNewVersion: false
+                    )
+                } catch {
+                    // Initial POST /v1/works may not have reached cloud yet; create then reconcile.
+                    remote = try await client.createWork(
+                        gatewayURL: gateway,
+                        userToken: token,
+                        id: work.id,
+                        workType: work.workType,
+                        title: work.title,
+                        prompt: work.prompt,
+                        modelID: work.modelID,
+                        params: work.params,
+                        status: work.status,
+                        progress: work.progress,
+                        upstreamJobID: work.upstreamJobID,
+                        idempotencyKey: work.idempotencyKey,
+                        errorMessage: work.errorMessage,
+                        previewBase64: previewBase64,
+                        assetMime: work.assetMime,
+                        assetBase64: nil,
+                        projectJSON: inlineProject,
+                        timing: work.timing
+                    )
+                }
+            } else {
+                remote = try await client.createWork(
+                    gatewayURL: gateway,
+                    userToken: token,
+                    id: work.id,
+                    workType: work.workType,
+                    title: work.title,
+                    prompt: work.prompt,
+                    modelID: work.modelID,
+                    params: work.params,
+                    status: work.status,
+                    progress: work.progress,
+                    upstreamJobID: work.upstreamJobID,
+                    idempotencyKey: work.idempotencyKey,
+                    errorMessage: work.errorMessage,
+                    previewBase64: previewBase64,
+                    assetMime: work.assetMime,
+                    assetBase64: nil,
+                    projectJSON: inlineProject,
+                    timing: work.timing
+                )
+            }
+
+            // If an older gateway replayed a stale queued/in_progress row by idempotency_key,
+            // immediately PATCH the authoritative status/progress in place.
+            if remote.status != work.status || (work.status == "completed" && remote.progress < 100) || (work.progress > remote.progress && work.status == remote.status) {
+                if let patched = try? await client.updateWork(
+                    gatewayURL: gateway,
+                    userToken: token,
+                    workID: remote.id,
+                    title: work.title,
+                    prompt: work.prompt,
+                    status: work.status,
+                    progress: work.progress,
+                    errorMessage: work.errorMessage,
+                    previewBase64: previewBase64,
+                    assetMime: work.assetMime,
+                    assetBase64: nil,
+                    projectJSON: inlineProject,
+                    timing: work.timing,
+                    createNewVersion: false
+                ) {
+                    remote = patched
+                }
+            }
+
             if let idx = works.firstIndex(where: { $0.id == work.id }) {
                 if inlineProject != nil { works[idx].hasRemoteProject = true }
                 // Only mark synced immediately if there is NO binary asset waiting for R2 upload!
@@ -1118,15 +1192,30 @@ final class WuMindWorksStore: ObservableObject {
         }
 
         let remoteSyncState = rw.assetSyncState.flatMap(WuMindAssetSyncState.init(rawValue:))
-        let remoteAssetSynced = (remoteSyncState == .synced) || (rw.hasAsset == true && remoteSyncState != .pendingUpload)
+        let remoteHasAsset = (remoteSyncState == .pendingUpload) ? false : (rw.hasAsset ?? false)
+        let remoteAssetSynced = (remoteSyncState == .synced) || (remoteHasAsset && remoteSyncState != .pendingUpload)
 
         if let idx = works.firstIndex(where: { $0.id == rw.id }) {
+            let localWork = works[idx]
+            let hasLocalAsset = localAssetURL(for: localWork) != nil
+            let effectiveHasRemoteAsset = (remoteSyncState == .pendingUpload) ? false : (rw.hasAsset ?? localWork.hasRemoteAsset)
+            let reconciled = WuMindWorkStatusReconciler.reconcile(
+                localStatus: localWork.status,
+                localProgress: localWork.progress,
+                remoteStatus: rw.status,
+                remoteProgress: rw.progress,
+                workType: type,
+                hasLocalAsset: hasLocalAsset,
+                hasRemoteAsset: effectiveHasRemoteAsset,
+                assetSyncState: remoteSyncState ?? localWork.assetSyncState
+            )
+
             works[idx].title = rw.title.isEmpty ? works[idx].title : rw.title
-            works[idx].status = rw.status
-            works[idx].progress = rw.progress
-            works[idx].errorMessage = rw.errorMessage
+            works[idx].status = reconciled.status
+            works[idx].progress = reconciled.progress
+            works[idx].errorMessage = reconciled.status == "completed" ? nil : (rw.errorMessage ?? works[idx].errorMessage)
             works[idx].upstreamJobID = works[idx].videoJobOrigin?.jobID ?? rw.upstreamJobID ?? works[idx].upstreamJobID
-            works[idx].hasRemoteAsset = (remoteSyncState == .pendingUpload) ? false : (rw.hasAsset ?? works[idx].hasRemoteAsset)
+            works[idx].hasRemoteAsset = effectiveHasRemoteAsset
             works[idx].hasRemoteProject = rw.hasProject ?? works[idx].hasRemoteProject
             works[idx].timing = rw.timing ?? works[idx].timing
             works[idx].versionNumber = rw.versionNumber
@@ -1142,8 +1231,21 @@ final class WuMindWorksStore: ObservableObject {
             }
             if let thumbName { works[idx].thumbnailFileName = thumbName }
             works[idx].updatedAt = max(works[idx].updatedAt, updated)
-            works[idx].syncedToCloud = remoteAssetSynced || (rw.status != "completed" && remoteSyncState != .pendingUpload)
+            works[idx].syncedToCloud = !reconciled.needsCloudRepair && (remoteAssetSynced || (reconciled.status != "completed" && remoteSyncState != .pendingUpload))
+            if reconciled.needsCloudRepair {
+                scheduleCloudStatusRepair(work: works[idx])
+            }
         } else {
+            let reconciled = WuMindWorkStatusReconciler.reconcile(
+                localStatus: nil,
+                localProgress: nil,
+                remoteStatus: rw.status,
+                remoteProgress: rw.progress,
+                workType: type,
+                hasLocalAsset: false,
+                hasRemoteAsset: remoteHasAsset,
+                assetSyncState: remoteSyncState
+            )
             let item = WuMindLocalWork(
                 id: rw.id,
                 ownerID: owner,
@@ -1152,40 +1254,109 @@ final class WuMindWorksStore: ObservableObject {
                 prompt: rw.prompt,
                 modelID: rw.modelID,
                 params: rw.params ?? [:],
-                status: rw.status,
-                progress: rw.progress,
+                status: reconciled.status,
+                progress: reconciled.progress,
                 upstreamJobID: rw.upstreamJobID,
                 idempotencyKey: rw.idempotencyKey,
-                errorMessage: rw.errorMessage,
+                errorMessage: reconciled.status == "completed" ? nil : rw.errorMessage,
                 thumbnailFileName: thumbName,
                 assetFileName: nil,
                 assetMime: rw.assetMime,
                 projectFileName: nil,
-                hasRemoteAsset: (remoteSyncState == .pendingUpload) ? false : (rw.hasAsset ?? false),
+                hasRemoteAsset: remoteHasAsset,
                 hasRemoteProject: rw.hasProject ?? false,
                 timing: rw.timing,
                 versionNumber: rw.versionNumber,
                 parentWorkID: rw.parentWorkID,
                 createdAt: created,
                 updatedAt: updated,
-                syncedToCloud: remoteAssetSynced || (rw.status != "completed" && remoteSyncState != .pendingUpload),
-                assetSyncState: remoteSyncState ?? ((rw.hasAsset == true) ? .synced : .localOnly),
+                syncedToCloud: !reconciled.needsCloudRepair && (remoteAssetSynced || (reconciled.status != "completed" && remoteSyncState != .pendingUpload)),
+                assetSyncState: remoteSyncState ?? (remoteHasAsset ? .synced : .localOnly),
                 assetSizeBytes: rw.assetSizeBytes,
                 assetSHA256: rw.assetSHA256
             )
             works.append(item)
+            if reconciled.needsCloudRepair {
+                scheduleCloudStatusRepair(work: item)
+            }
+        }
+    }
+
+    private func healStaleLocalWorkStatuses(owner: String) {
+        var changed = false
+        var repairQueue: [WuMindLocalWork] = []
+        for idx in works.indices {
+            let work = works[idx]
+            let healed = WuMindWorkStatusReconciler.healLocalStatus(
+                status: work.status,
+                progress: work.progress,
+                workType: work.workType,
+                hasLocalAsset: localAssetURL(for: work) != nil,
+                hasRemoteAsset: work.hasRemoteAsset,
+                assetSyncState: work.assetSyncState
+            )
+            if healed.status != work.status || healed.progress != work.progress {
+                works[idx].status = healed.status
+                works[idx].progress = healed.progress
+                if healed.status == "completed" {
+                    works[idx].errorMessage = nil
+                }
+                changed = true
+                if healed.needsCloudRepair {
+                    repairQueue.append(works[idx])
+                }
+            }
+        }
+        if changed {
+            saveIndex(for: owner)
+            for item in repairQueue {
+                WuMindJobLiveActivityManager.sync(work: item)
+                scheduleCloudStatusRepair(work: item)
+            }
+        }
+    }
+
+    private func scheduleCloudStatusRepair(work: WuMindLocalWork) {
+        guard !cloudRepairQueuedIDs.contains(work.id) else { return }
+        let wmStore = WuMindStore.shared
+        let gateway = wmStore.gatewayBaseURL
+        guard wmStore.hasGatewayURL, let token = wmStore.managedSessionToken, !token.isEmpty else { return }
+        cloudRepairQueuedIDs.insert(work.id)
+        let workID = work.id
+        let ownerID = work.ownerID
+        let status = work.status
+        let progress = work.progress
+        let errorMessage = work.errorMessage
+        Task { @MainActor in
+            let patched = try? await WuMindGatewayClient().updateWork(
+                gatewayURL: gateway,
+                userToken: token,
+                workID: workID,
+                status: status,
+                progress: progress,
+                errorMessage: errorMessage,
+                createNewVersion: false
+            )
+            if patched != nil, currentOwnerID == ownerID, let idx = works.firstIndex(where: { $0.id == workID }) {
+                works[idx].syncedToCloud = true
+                saveIndex(for: ownerID)
+            } else {
+                cloudRepairQueuedIDs.remove(workID)
+            }
         }
     }
 
     private func ensureOwnerLoaded(_ owner: String) {
         if activeOwnerID != owner {
             activeOwnerID = owner
+            cloudRepairQueuedIDs.removeAll()
             pendingDeletes = loadPendingDeletes(for: owner)
             pendingDeleteCount = pendingDeletes.count
             pendingDeleteError = pendingDeletes.isEmpty ? nil : "有 \(pendingDeletes.count) 项删除待同步到云端，联网后将自动补发。"
             works = loadIndex(for: owner)
                 .filter { !pendingDeletes.shouldSkipRemoteWork($0.id) }
                 .sorted { $0.updatedAt > $1.updatedAt }
+            healStaleLocalWorkStatuses(owner: owner)
         }
     }
 

@@ -866,6 +866,15 @@ struct WuMindAdminPricingPage: View {
                     Label("同步模型目录", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .accessibilityIdentifier("wumind.admin.catalog.discover")
+                let readyToEnable = models.filter { !$0.enabled && !$0.isDeprecated && $0.isVerified && $0.isPriced }
+                if !readyToEnable.isEmpty {
+                    Button {
+                        Task { await enableAllVerifiedPriced(readyToEnable) }
+                    } label: {
+                        Label("一键启用全部已验证模型（\(readyToEnable.count)）", systemImage: "checkmark.seal.fill")
+                    }
+                    .accessibilityIdentifier("wumind.admin.catalog.enableAllVerified")
+                }
                 if !selectedIDs.isEmpty {
                     Button {
                         Task { await probeSelected() }
@@ -1254,6 +1263,30 @@ struct WuMindAdminPricingPage: View {
                 await loadCatalog(page: 1, reset: true)
                 onCatalogUpdated()
             }
+        } catch {
+            errorMsg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func enableAllVerifiedPriced(_ targets: [WuMindCatalogModel]) async {
+        guard !targets.isEmpty else { return }
+        isBusy = true
+        errorMsg = nil
+        statusMsg = nil
+        defer { isBusy = false }
+        do {
+            let patches = targets.map { WuMindCatalogUpdatePatch(id: $0.id, enabled: true) }
+            let res = try await WuMindGatewayClient().adminBatchUpdateModels(
+                gatewayURL: gatewayURL,
+                adminSecret: adminSecret,
+                updates: patches
+            )
+            let okCount = max(0, patches.count - res.rejected.count)
+            statusMsg = res.rejected.isEmpty
+                ? "已一键启用 \(okCount) 个已实测且已定价模型。"
+                : "已启用 \(okCount) 个模型，\(res.rejected.count) 个被服务端拒绝。"
+            await loadCatalog(page: 1, reset: true)
+            onCatalogUpdated()
         } catch {
             errorMsg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

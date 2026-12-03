@@ -1076,22 +1076,8 @@ struct WuMindWorkDetailSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.l) {
-                    VStack(alignment: .leading, spacing: DS.Space.xs) {
-                        Text(currentWork.title.isEmpty ? "未命名作品" : currentWork.title)
-                            .font(DS.Font.title)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("wumind.work.title")
-                        Text("\(currentWork.workType.title) · \(currentWork.statusLabel)")
-                            .font(DS.Font.callout)
-                            .foregroundStyle(.secondary)
-                        if let error = currentWork.errorMessage, !error.isEmpty {
-                            Text(error)
-                                .font(DS.Font.body)
-                                .foregroundStyle(currentWork.isFailed ? DS.Palette.danger : Color.primary)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    workHeaderCard
                     if lineage.count > 1 { versionPicker }
                     previewArea
                     actionButtons
@@ -1100,7 +1086,10 @@ struct WuMindWorkDetailSheet: View {
                     }
                     if !currentWork.prompt.isEmpty {
                         AppSectionCard(title: "提示词") {
-                            Text(currentWork.prompt).font(DS.Font.body).textSelection(.enabled)
+                            Text(currentWork.prompt)
+                                .font(DS.Font.body)
+                                .foregroundStyle(.primary.opacity(0.92))
+                                .textSelection(.enabled)
                         }
                     }
                     AppSectionCard(title: "文件信息") {
@@ -1144,10 +1133,22 @@ struct WuMindWorkDetailSheet: View {
             .sheet(isPresented: $showingVersionCompare) {
                 WuMindWorkVersionCompareSheet(versions: lineage, initialRightID: currentWork.id)
             }
-            .onAppear { selectVersion(currentWork) }
+            .onAppear {
+                if let live = worksStore.works.first(where: { $0.id == currentWork.id }) {
+                    selectVersion(live)
+                } else {
+                    selectVersion(currentWork)
+                }
+            }
             .onDisappear {
                 pending = nil
                 previewPlayer?.pause()
+            }
+            .onChange(of: worksStore.works) { updatedWorks in
+                if let live = updatedWorks.first(where: { $0.id == currentWork.id }),
+                   live != currentWork {
+                    currentWork = live
+                }
             }
             .onChange(of: worksStore.activeOwnerID) { owner in
                 if owner != currentWork.ownerID {
@@ -1159,6 +1160,43 @@ struct WuMindWorkDetailSheet: View {
                 if let pending { await perform(pending) }
             }
         }
+    }
+
+    private var workHeaderCard: some View {
+        let accent = WuMindWorkVisualStyle.color(for: currentWork.workType)
+        return VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(alignment: .top, spacing: DS.Space.s) {
+                IconBadge(icon: currentWork.workType.iconName, color: accent, size: 40)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(currentWork.title.isEmpty ? "未命名作品" : currentWork.title)
+                        .font(DS.Font.title)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("wumind.work.title")
+                    HStack(spacing: 6) {
+                        Text(currentWork.workType.title)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(DS.Palette.glass, in: Capsule())
+                        WuMindWorkStatusBadgeView(work: currentWork)
+                        if let size = currentWork.formattedAssetSize {
+                            Text(size)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            if let error = currentWork.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(DS.Font.caption)
+                    .foregroundStyle(currentWork.isFailed ? DS.Palette.danger : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .card(padding: DS.Space.m)
     }
 
     private var versionPicker: some View {
@@ -1221,7 +1259,14 @@ struct WuMindWorkDetailSheet: View {
         if let previewPlayer {
             VideoPlayer(player: previewPlayer)
                 .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.m))
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(colors: [DS.Palette.rimTop, DS.Palette.rimBottom], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.85
+                        )
+                )
         } else if let previewImage {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 Image(uiImage: previewImage)
@@ -1229,7 +1274,15 @@ struct WuMindWorkDetailSheet: View {
                     .scaledToFit()
                     .frame(maxHeight: currentWork.workType == .image ? nil : 200)
                     .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.m))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(colors: [DS.Palette.rimTop, DS.Palette.rimBottom], startPoint: .top, endPoint: .bottom),
+                                lineWidth: 0.85
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(0.24), radius: 12, y: 4)
                     .accessibilityLabel("\(currentWork.title)，版本 \(currentWork.versionNumber) 预览")
                 if currentWork.workType == .image && currentWork.hasRemoteAsset && loadedAssetURL == nil {
                     Text("正在显示缩略图").font(DS.Font.caption).foregroundStyle(.secondary)

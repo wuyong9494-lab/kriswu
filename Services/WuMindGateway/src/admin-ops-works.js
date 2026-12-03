@@ -1124,6 +1124,59 @@ export async function handleCreateUserWork(request, env, { json, authenticateUse
       "SELECT * FROM user_works WHERE user_id = ? AND idempotency_key = ?"
     ).bind(user.id, idem).first();
     if (existing) {
+      const existingStatus = String(existing.status || "queued");
+      const incomingStatus = typeof body.status === "string" && body.status.trim()
+        ? body.status.trim()
+        : existingStatus;
+      const existingProgress = Number(existing.progress || 0);
+      const incomingProgress = body.progress !== undefined
+        ? Math.max(0, Math.min(100, Math.round(Number(body.progress))))
+        : existingProgress;
+      const isExistingActive = existingStatus === "queued" || existingStatus === "in_progress" || existingStatus === "status_unknown";
+      const advancesLifecycle =
+        (isExistingActive && (incomingStatus === "completed" || incomingStatus === "failed")) ||
+        (isExistingActive && incomingStatus === existingStatus && incomingProgress > existingProgress) ||
+        (!existing.preview_base64 && typeof body.previewBase64 === "string" && body.previewBase64.length > 0) ||
+        (!existing.project_json && body.projectJSON !== undefined && body.projectJSON !== null) ||
+        (!existing.timing_json && body.timing !== undefined && body.timing !== null);
+
+      if (advancesLifecycle) {
+        const mergedStatus = existingStatus === "completed"
+          ? "completed"
+          : (incomingStatus === "completed" || incomingStatus === "failed" ? incomingStatus : existingStatus);
+        const mergedProgress = mergedStatus === "completed"
+          ? 100
+          : (mergedStatus === "failed" ? 0 : Math.max(existingProgress, incomingProgress));
+        await upsertWorkFromGatewayTask(env, {
+          id: existing.id,
+          userID: user.id,
+          workType: existing.work_type || workType,
+          title: body.title || existing.title,
+          prompt: body.prompt || existing.prompt,
+          modelID: body.modelID || existing.model_id,
+          params: body.params || safeParseJSON(existing.params_json, {}),
+          referenceAssets: Array.isArray(body.referenceAssets)
+            ? body.referenceAssets.slice(0, 6)
+            : safeParseJSON(existing.reference_assets_json, []),
+          status: mergedStatus,
+          progress: mergedProgress,
+          upstreamJobID: body.upstreamJobID || existing.upstream_job_id || null,
+          idempotencyKey: idem,
+          errorMessage: mergedStatus === "completed" ? null : (body.errorMessage ?? existing.error_message ?? null),
+          previewBase64: body.previewBase64 || existing.preview_base64 || null,
+          assetMime: body.assetMime || existing.asset_mime || null,
+          assetBase64: body.assetBase64 || null,
+          projectJSON: typeof body.projectJSON === "string"
+            ? body.projectJSON
+            : (body.projectJSON ? JSON.stringify(body.projectJSON) : existing.project_json),
+          timing: body.timing || safeParseJSON(existing.timing_json, null),
+          assetSyncState: typeof body.assetSyncState === "string" ? body.assetSyncState : existing.asset_sync_state,
+        });
+        const refreshed = await env.DB.prepare(
+          "SELECT * FROM user_works WHERE id = ? AND user_id = ?"
+        ).bind(existing.id, user.id).first();
+        return json({ ok: true, idempotentReplay: true, updated: true, work: serializeWorkDetail(refreshed, env) });
+      }
       return json({ ok: true, idempotentReplay: true, work: serializeWorkDetail(existing, env) });
     }
   }
@@ -1551,12 +1604,26 @@ export async function handlePutUserWorkAsset(request, env, workID, { json, authe
        WHERE id = ? AND user_id = ?`
     ).bind(stored.objectKey, stored.sizeBytes, workID, user.id).run();
   } else {
-    await env.DB.prepare(
-      `UPDATE user_works
-       SET asset_object_key = ?, asset_mime = ?, asset_size_bytes = ?, asset_sha256 = ?,
-           asset_base64 = NULL, asset_sync_state = 'synced', updated_at = datetime('now')
-       WHERE id = ? AND user_id = ?`
-    ).bind(stored.objectKey, mime, stored.sizeBytes, stored.sha256, workID, user.id).run();
+    const shouldPromoteCompleted = row.work_type !== "video";
+    if (shouldPromoteCompleted) {
+      await env.DB.prepare(
+        `UPDATE user_works
+         SET asset_object_key = ?, asset_mime = ?, asset_size_bytes = ?, asset_sha256 = ?,
+             asset_base64 = NULL, asset_sync_state = 'synced',
+             status = CASE WHEN status IN ('queued', 'in_progress', 'status_unknown') THEN 'completed' ELSE status END,
+             progress = CASE WHEN status IN ('queued', 'in_progress', 'status_unknown') THEN 100 ELSE progress END,
+             error_message = CASE WHEN status IN ('queued', 'in_progress', 'status_unknown') THEN NULL ELSE error_message END,
+             updated_at = datetime('now')
+         WHERE id = ? AND user_id = ?`
+      ).bind(stored.objectKey, mime, stored.sizeBytes, stored.sha256, workID, user.id).run();
+    } else {
+      await env.DB.prepare(
+        `UPDATE user_works
+         SET asset_object_key = ?, asset_mime = ?, asset_size_bytes = ?, asset_sha256 = ?,
+             asset_base64 = NULL, asset_sync_state = 'synced', updated_at = datetime('now')
+         WHERE id = ? AND user_id = ?`
+      ).bind(stored.objectKey, mime, stored.sizeBytes, stored.sha256, workID, user.id).run();
+    }
   }
 
   return json({

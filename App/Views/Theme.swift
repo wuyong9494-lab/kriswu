@@ -38,23 +38,26 @@ enum DS {
         static let danger = Color(light: 0xE5484D, dark: 0xFF6369)
         static let info = Color(light: 0x0E9AA7, dark: 0x3DD1DB)
 
-        /// 页面背景：不是一整块纯色，上浅下深，再叠两团很淡的光
-        static let background = Color(light: 0xF4F5F8, dark: 0x0B0B0F)
-        static let backgroundBottom = Color(light: 0xEEF0F5, dark: 0x111218)
-        static let backgroundGlowA = Color(light: 0x5B8DEF, dark: 0x3F7BFF, opacity: 0.10)
-        static let backgroundGlowB = Color(light: 0x8E7CF0, dark: 0xA25CFF, opacity: 0.08)
-        /// 卡片表面（预混合不透明底色，彻底避免滚动中逐卡毛玻璃离屏渲染掉帧）
-        static let cardSurface = Color(light: 0xFFFFFF, dark: 0x191C2A)
-        static let surface = Color(light: 0xFFFFFF, dark: 0x1A1D2B, opacity: 0.94)
+        /// 页面背景：暗色为纯粹黑曜石磨砂底面，浅色为温润瓷白，避免旧版灰蓝浑浊感
+        static let background = Color(light: 0xF5F6F9, dark: 0x07080B)
+        static let backgroundBottom = Color(light: 0xECEFF4, dark: 0x0D0E13)
+        static let backgroundGlowA = Color(light: 0x5B8DEF, dark: 0x5A7BFF, opacity: 0.055)
+        static let backgroundGlowB = Color(light: 0x8E7CF0, dark: 0x9C78FF, opacity: 0.04)
+        /// 卡片表面（预混合不透明黑曜石石墨底色，彻底避免滚动中逐卡毛玻璃离屏渲染掉帧）
+        static let cardSurface = Color(light: 0xFFFFFF, dark: 0x14161D)
+        static let cardElevated = Color(light: 0xF7F8FB, dark: 0x1B1E27)
+        static let surface = Color(light: 0xFFFFFF, dark: 0x15171F, opacity: 0.96)
         static let surfaceSunken = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.05)
         /// 图标方块：玻璃感的单色底
-        static let glass = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.06)
-        static let hairline = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.07)
+        static let glass = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.065)
+        static let hairline = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.09)
+        static let rimTop = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.14)
+        static let rimBottom = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.045)
         /// 图标、标签栏的单色
-        static let iconPrimary = Color(light: 0x2C2C30, dark: 0xE8E8E8)
-        static let iconSecondary = Color(light: 0x8A8A93, dark: 0x8A8A93)
+        static let iconPrimary = Color(light: 0x2C2C30, dark: 0xECEEF2)
+        static let iconSecondary = Color(light: 0x8A8A93, dark: 0x8E929E)
         static let textTertiary = Color(uiColor: .tertiaryLabel)
-        static let shadow = Color(light: 0x1B1F3B, dark: 0x000000, opacity: 0.08)
+        static let shadow = Color(light: 0x1B1F3B, dark: 0x000000, opacity: 0.14)
 
         /// 图标用的一组鲜艳颜色（深色背景上也亮）
         static let vivid: [Color] = [
@@ -170,7 +173,7 @@ struct AppBackground: View {
 }
 
 extension View {
-    /// 列表、表单二级页面统一优化：统一圆角分组卡片、细分隔线与零掉帧静态背景
+    /// 列表、表单二级页面统一优化：统一黑曜石圆角分组卡片、细分隔线与零掉帧静态背景
     func appList() -> some View {
         listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
@@ -192,21 +195,33 @@ extension View {
 
 // MARK: - 卡片
 
-/// 高帧率旗舰卡片：预混合实心卡片底面 + 1pt 极细描边 + 轻量化解析阴影，彻底消除滚动时多卡毛玻璃掉帧
+/// 高帧率旗舰卡片：预混合实心黑曜石底面 + 顶部铂金金属细高光描边 + 轻量化解析阴影
 struct CardModifier: ViewModifier {
     var tint: Color?
     var padding: CGFloat = DS.Space.m
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.l + 2, style: .continuous)
         let baseFill: Color = {
             guard let tint else { return DS.Palette.cardSurface }
-            return DS.Palette.cardSurface.blended(with: tint, scheme == .dark ? 0.14 : 0.06)
+            return DS.Palette.cardSurface.blended(with: tint, scheme == .dark ? 0.11 : 0.05)
         }()
-        let borderColor: Color = {
-            if let tint { return tint.opacity(scheme == .dark ? 0.30 : 0.22) }
-            return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)
+        let rimStroke: LinearGradient = {
+            if let tint {
+                return LinearGradient(
+                    colors: [tint.opacity(scheme == .dark ? 0.36 : 0.24), tint.opacity(scheme == .dark ? 0.12 : 0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            return LinearGradient(
+                colors: scheme == .dark
+                    ? [Color.white.opacity(0.13), Color.white.opacity(0.04)]
+                    : [Color.black.opacity(0.07), Color.black.opacity(0.04)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         }()
 
         content
@@ -215,9 +230,9 @@ struct CardModifier: ViewModifier {
             .background {
                 shape
                     .fill(baseFill)
-                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.22 : 0.05), radius: 6, x: 0, y: 2)
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.045), radius: 8, x: 0, y: 3)
             }
-            .overlay(shape.strokeBorder(borderColor, lineWidth: 0.75))
+            .overlay(shape.strokeBorder(rimStroke, lineWidth: 0.85))
     }
 }
 
@@ -249,7 +264,7 @@ struct DutySecondaryBanner: View {
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(color.opacity(0.14), in: Capsule())
+                            .background(color.opacity(0.16), in: Capsule())
                             .foregroundStyle(color)
                             .lineLimit(1)
                     }
@@ -263,7 +278,7 @@ struct DutySecondaryBanner: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 }
 
@@ -420,31 +435,63 @@ private struct DSButtonBody: View {
     let kind: DSButtonStyle.Kind
     let fullWidth: Bool
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.m + 2, style: .continuous)
         configuration.label
-            .font(DS.Font.callout)
+            .font(DS.Font.callout.weight(.semibold))
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.s)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(minHeight: 44)
+            .frame(minHeight: 46)
             .foregroundStyle(foreground)
             .background {
                 switch kind {
                 case .primary:
-                    shape.fill(LinearGradient(colors: [DS.Palette.accent.opacity(0.88), DS.Palette.accent],
-                                              startPoint: .top, endPoint: .bottom))
-                        .shadow(color: DS.Palette.accent.opacity(0.3), radius: configuration.isPressed ? 4 : 10, y: 4)
+                    shape
+                        .fill(
+                            LinearGradient(
+                                colors: scheme == .dark
+                                    ? [DS.Palette.accent.blended(with: .white, 0.08), DS.Palette.accent.blended(with: .black, 0.12)]
+                                    : [DS.Palette.accent.opacity(0.92), DS.Palette.accent],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            shape.strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(scheme == .dark ? 0.28 : 0.20), Color.white.opacity(0.04)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.85
+                            )
+                        )
+                        .shadow(color: DS.Palette.accent.opacity(scheme == .dark ? 0.22 : 0.24), radius: configuration.isPressed ? 3 : 8, y: 3)
                 case .destructive:
-                    shape.fill(DS.Palette.danger)
+                    shape
+                        .fill(DS.Palette.danger)
+                        .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
                 case .secondary:
-                    shape.fill(DS.Palette.cardSurface).overlay(shape.strokeBorder(DS.Palette.hairline, lineWidth: 1))
+                    shape
+                        .fill(DS.Palette.cardElevated)
+                        .overlay(
+                            shape.strokeBorder(
+                                LinearGradient(
+                                    colors: [DS.Palette.rimTop, DS.Palette.rimBottom],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.85
+                            )
+                        )
                 case .ghost:
                     shape.fill(configuration.isPressed ? DS.Palette.accentSoft : Color.clear)
                 }
             }
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .brightness(configuration.isPressed ? -0.04 : 0)
             .opacity(isEnabled ? 1 : 0.45)
             .animation(DS.Motion.snappy, value: configuration.isPressed)

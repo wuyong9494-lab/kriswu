@@ -137,10 +137,16 @@ struct WuMindCustomizationsSheet: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 13)
             .padding(.vertical, 10)
-            .background(cardBg, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(colors: [DS.Palette.rimTop, DS.Palette.rimBottom], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.85
+                    )
+            )
         }
     }
 
@@ -413,11 +419,20 @@ struct WuMindCustomizationsSheet: View {
                 .accessibilityLabel("安装 \(spec.name)")
             }
         }
-        .padding(12)
-        .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .padding(13)
+        .background(installed ? DS.Palette.cardElevated : cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(installed ? Color.indigo.opacity(0.24) : Color.secondary.opacity(0.12), lineWidth: 1)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: installed
+                            ? [DS.Palette.accent.opacity(0.45), DS.Palette.rimBottom]
+                            : [DS.Palette.rimTop, DS.Palette.rimBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
         )
     }
 
@@ -431,9 +446,9 @@ struct WuMindCustomizationsSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: skill.icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(active ? .white : .indigo)
-                    .frame(width: 34, height: 34)
-                    .background(active ? Color.indigo : Color.indigo.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .foregroundStyle(active ? .white : DS.Palette.accent)
+                    .frame(width: 36, height: 36)
+                    .background(active ? DS.Palette.accent : DS.Palette.accentSoft, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(skill.name)
                         .font(.subheadline.weight(.semibold))
@@ -446,7 +461,7 @@ struct WuMindCustomizationsSheet: View {
                 Spacer()
                 if active {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(DS.Palette.accent)
                 } else if !skill.isBuiltIn {
                     Button {
                         editingSkill = skill
@@ -458,14 +473,23 @@ struct WuMindCustomizationsSheet: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(12)
-            .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(13)
+            .background(active ? DS.Palette.cardElevated : cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(active ? Color.indigo.opacity(0.45) : Color.secondary.opacity(0.12), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: active
+                                ? [DS.Palette.accent.opacity(0.65), DS.Palette.accent.opacity(0.22)]
+                                : [DS.Palette.rimTop, DS.Palette.rimBottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: active ? 1.2 : 0.85
+                    )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
     }
 }
 
@@ -1493,30 +1517,57 @@ struct WuMindSettingsSheet: View {
             Form {
                 accountSection
                 Section("对话偏好") {
-                    NavigationLink("个性化与记忆") {
+                    NavigationLink {
                         Form { memorySection }
                             .appList()
                             .scrollDismissesKeyboard(.interactively)
                             .navigationTitle("个性化与记忆")
+                    } label: {
+                        HStack(spacing: DS.Space.s) {
+                            IconBadge(icon: "brain.head.profile", color: .purple, size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("个性化与记忆").font(DS.Font.body)
+                                Text("长期偏好、规则与项目记忆隔离")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                    NavigationLink("上下文与智能体") {
+                    NavigationLink {
                         Form {
                             contextSection
                             agentSection
                         }
                             .appList()
                             .navigationTitle("上下文与智能体")
+                    } label: {
+                        HStack(spacing: DS.Space.s) {
+                            IconBadge(icon: "cpu.fill", color: DS.Palette.accent, size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("上下文与智能体").font(DS.Font.body)
+                                Text("自动工具调用、推理深度与上下文策略")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
                 hubLinksSection
                 Section {
-                    NavigationLink("数据与诊断") {
+                    NavigationLink {
                         Form {
                             WuMindStorageCacheSection()
                             performanceSection
                         }
                             .appList()
                             .navigationTitle("数据与诊断")
+                    } label: {
+                        HStack(spacing: DS.Space.s) {
+                            IconBadge(icon: "internaldrive.fill", color: .teal, size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("数据与诊断").font(DS.Font.body)
+                                Text("缓存空间治理与本机性能指标")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
             }
