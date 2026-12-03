@@ -329,15 +329,15 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             // cast dark polygonal patches across cheeks, eyes, or noses in the showroom!
             let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
             headKey.light?.castsShadow = false
-            headKey.light?.intensity = 1480
-            headKey.light?.color = UIColor(red: 1.0, green: 0.93, blue: 0.82, alpha: 1)
+            headKey.light?.intensity = 980
+            headKey.light?.color = UIColor(red: 1.0, green: 0.93, blue: 0.84, alpha: 1)
             headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
             headKey.eulerAngles = SCNVector3(-0.32, -0.24, 0)
             world.rootNode.addChildNode(headKey)
 
             let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
             headFill.light?.castsShadow = false
-            headFill.light?.intensity = 540
+            headFill.light?.intensity = 340
             headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.88, alpha: 1)
             headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
             headFill.eulerAngles = SCNVector3(-0.08, 0.28, 0)

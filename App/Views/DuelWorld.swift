@@ -751,8 +751,8 @@ final class DuelWorldView: SCNView {
             // left-facing and right-facing fighters stay clean, sculpted, and 100% free of dark facial patches.
             let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
             headKey.light?.castsShadow = false
-            headKey.light?.color = UIColor(red: 1.0, green: 0.93, blue: 0.82, alpha: 1)
-            headKey.light?.intensity = 1420
+            headKey.light?.color = UIColor(red: 1.0, green: 0.93, blue: 0.84, alpha: 1)
+            headKey.light?.intensity = 960
             headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
             headKey.eulerAngles = SCNVector3(-0.34, -0.22, 0)
             world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
@@ -760,7 +760,7 @@ final class DuelWorldView: SCNView {
             let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
             headFill.light?.castsShadow = false
             headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.88, alpha: 1)
-            headFill.light?.intensity = 520
+            headFill.light?.intensity = 320
             headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
             headFill.eulerAngles = SCNVector3(-0.08, 0.26, 0)
             world.rootNode.addChildNode(headFill); headFillLightNode = headFill
@@ -1803,8 +1803,8 @@ final class DuelWorldView: SCNView {
 
             ambientLightNode?.light?.intensity = CGFloat(185 - atmosphereShadowBlend * 62 + atmosphereLightBlend * 45)
             keyLightNode?.light?.intensity = CGFloat(1800 - atmosphereShadowBlend * 880 + atmosphereLightBlend * 240)
-            headKeyLightNode?.light?.intensity = CGFloat(1420 - atmosphereShadowBlend * 540 + atmosphereLightBlend * 180)
-            headFillLightNode?.light?.intensity = CGFloat(520 - atmosphereShadowBlend * 190 + atmosphereLightBlend * 70)
+            headKeyLightNode?.light?.intensity = CGFloat(960 - atmosphereShadowBlend * 360 + atmosphereLightBlend * 140)
+            headFillLightNode?.light?.intensity = CGFloat(320 - atmosphereShadowBlend * 120 + atmosphereLightBlend * 50)
             if let rim = rimLightNode?.light {
                 rim.intensity = CGFloat(1250 + atmosphereShadowBlend * 1550 + atmosphereLightBlend * 320)
                 rim.color = UIColor(

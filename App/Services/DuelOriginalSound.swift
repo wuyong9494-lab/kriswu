@@ -10,8 +10,9 @@ final class DuelOriginalSound: NSObject {
     static let shared = DuelOriginalSound()
 
     private let engine = AVAudioEngine()
+    private let voiceBusMixer = AVAudioMixerNode()
     private let stageReverb = AVAudioUnitReverb()
-    private var reverbAttached = false
+    private var busAttached = false
     private let format = AVAudioFormat(
         standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
         channels: 1
@@ -104,10 +105,13 @@ final class DuelOriginalSound: NSObject {
 
     private func installBuffersIfNeeded(_ synthesized: [(DuelOriginalAudioPCM.Cue, [Float])]) {
         guard voices.isEmpty else { return }
-        if !reverbAttached {
+        if !busAttached {
+            engine.attach(voiceBusMixer)
             engine.attach(stageReverb)
-            engine.connect(stageReverb, to: engine.mainMixerNode, format: stereoFormat)
-            reverbAttached = true
+            // Multi-input sub-mixer sums all 14 voices cleanly before the single-input stageReverb unit!
+            engine.connect(voiceBusMixer, to: stageReverb, format: nil)
+            engine.connect(stageReverb, to: engine.mainMixerNode, format: nil)
+            busAttached = true
         }
         for (cue, samples) in synthesized {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
@@ -126,10 +130,10 @@ final class DuelOriginalSound: NSObject {
             engine.attach(player)
             engine.attach(mixer)
             engine.attach(varispeed)
-            // Mono player -> stereo voice mixer (enables native player.pan) -> stereo varispeed -> stageReverb -> mainMixerNode.
+            // Mono player -> stereo voice mixer (native pan) -> stereo varispeed -> voiceBusMixer -> stageReverb -> mainMixerNode.
             engine.connect(player, to: mixer, format: format)
             engine.connect(mixer, to: varispeed, format: stereoFormat)
-            engine.connect(varispeed, to: stageReverb, format: stereoFormat)
+            engine.connect(varispeed, to: voiceBusMixer, format: stereoFormat)
             player.volume = 0.72
             voices.append(Voice(player: player, mixer: mixer, varispeed: varispeed))
         }
@@ -153,6 +157,14 @@ final class DuelOriginalSound: NSObject {
         startEngine()
     }
 
+    private func isVoiceConnected(_ voice: Voice) -> Bool {
+        !engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty
+            && !engine.outputConnectionPoints(for: voice.mixer, outputBus: 0).isEmpty
+            && !engine.outputConnectionPoints(for: voice.varispeed, outputBus: 0).isEmpty
+            && !engine.outputConnectionPoints(for: voiceBusMixer, outputBus: 0).isEmpty
+            && !engine.outputConnectionPoints(for: stageReverb, outputBus: 0).isEmpty
+    }
+
     private func startEngine() {
         guard active, !interrupted, !running, !voices.isEmpty else { return }
         do {
@@ -171,7 +183,7 @@ final class DuelOriginalSound: NSObject {
                 running = false
                 return
             }
-            for voice in voices where !engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty {
+            for voice in voices where isVoiceConnected(voice) {
                 voice.player.play()
             }
             running = true
@@ -218,7 +230,7 @@ final class DuelOriginalSound: NSObject {
             voice = voices[nextVoice % voices.count]
             nextVoice = (nextVoice + 1) % voices.count
         }
-        guard !engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty else { return }
+        guard isVoiceConnected(voice) else { return }
         voice.player.volume = min(1.0, max(0.0, volume))
         voice.player.pan = max(-1.0, min(1.0, pan))
         voice.varispeed.rate = nextPitchRate(jitter: pitchJitter)
