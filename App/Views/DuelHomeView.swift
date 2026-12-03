@@ -399,15 +399,13 @@ struct DuelHomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 11) {
                         difficultyPicker
+                        opponentPicker
+                        networkEntry
                         if !usesOriginalWeapons {
                             matchFormatPicker
-                        }
-                        opponentPicker
-                        if !usesOriginalWeapons {
                             stagePicker
                             talentsButton
                         }
-                        networkEntry
                         Divider().overlay(bronze.opacity(0.35))
                         skillHelp
                     }
