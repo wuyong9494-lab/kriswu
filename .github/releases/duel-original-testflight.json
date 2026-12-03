@@ -2,10 +2,10 @@
   "channel": "testflight-external",
   "bundle_id": "com.kriswu.shiftreminder",
   "version": "1.2",
-  "min_build_floor": 722,
+  "min_build_floor": 723,
   "source_branch": "codex/wumind-flagship-next",
-  "source_sha": "1757aba30284194d84461d779823f0e1dd441e1e",
-  "source_run_id": 46827424035,
+  "source_sha": "6cc24ac824b3cb2ca401e7edafda37bb8bfdc48d",
+  "source_run_id": 47053032812,
   "notify_external_testers": true,
-  "notes": "旗舰版 UI/UX、平台底座与《裂隙对决》统一发版：\n• 全新黑曜石启动首页与 Phase 1–4 旗舰界面升级：首页直达「值班提醒 / WuMind / 小游戏」三入口，优化对话、工作台、作品库、全局搜索与离线 HTML 预览（编辑源码时保持 WKWebView 预热不闪烁）。\n• 平台能力与稳定性全面加固（Batch A–H）：新增 SQLite FTS5 全文检索、实时活动（Live Activity）与 Spotlight 索引、Duty→WuMind 草稿流转、MetricKit 性能采集、流式自适应节流及 3D 资源 ODR 清单校验。\n• 稳定性与并发零警告修复：修复冷启动 WuMindStore ↔ WuMindWorksStore 循环初始化死锁，清零 Swift 6 严格并发警告，并通过 iPhone/iPad 全量分片回归（duel-3d + wumind-a/b）。\n• 正式网关与《裂隙对决》4 英雄 3D 私库资源包统一打包：内置正式生产网关与 4 位英雄完整 3D 高精模型、兽化形态与武器道具。"
+  "notes": "紧急崩溃修复、全量 SwiftUI 实机栈深度加固与《裂隙对决》大厅修复：\n• 彻底修复 iPhone 真机打开 WuMind 直接闪退（EXC_BAD_ACCESS / Stack Guard，崩溃 ID ALVG3SdrqvNYVYc5EtzNSG0）：将 RootView、WuMindWorkspaceView、WuMindTurnView、WuMindWorkbenchView、WuMindWorksView、DuelHomeView 拆分为浅层具名 SwiftUI 子视图与 ViewModifier，9 个核心视图泛型深度全部压至 ≤ 18（WuMindWorkspaceView 65+→3、DuelHomeView 63→3、WuMindWorksView 53→8、WuMindWorkbenchView 47→18），并新增 WuMindViewTypeDepthTests 实机栈预算回归守卫。\n• 修复 WuMind 欢迎页同步磁盘/Spotlight 读取与启动首页卡片负宽度保护；修复 Xcode 16 表达式类型推断超时，保持 Swift 6 严格并发 0 警告。\n• 《裂隙对决》暗影竞技场 Phase A–D 完整升级与横屏大厅优化：包含 4 大东方舞台与天空盒/地面材质升级、3v3 车轮战与武者天赋、自适应原创战乐，并优化 iPhone 横屏大厅「双人选角 · 联机对战」入口位置避免被顶栏遮挡。\n• 全部 7 个 iPhone / iPad UI 回归分片（duel-3d + wumind-a/b）、WuMind Layout Check 及核心单测均已 100% 通过。"
 }
