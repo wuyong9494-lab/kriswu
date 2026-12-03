@@ -1090,6 +1090,18 @@ public struct DuelGame: Equatable, Sendable {
                         if data.isThrow {
                             let dist = (defender.x - fighters[i].x) * fighters[i].facing
                             if defender.knockdown == 0 && defender.invulnerable == 0 && defender.y == 0 && dist >= -120 && dist <= data.reach {
+                                // SF4 Throw Tech (拆投): simultaneous close throws cancel symmetrically and shove both apart!
+                                if let defAtk = defender.attack,
+                                   (defAtk.move == .throwForward || defAtk.move == .throwBack),
+                                   defAtk.age <= data.startup + 2 {
+                                    fighters[i].attack = nil
+                                    fighters[1 - i].attack = nil
+                                    fighters[i].velocityX = -fighters[i].facing * 92
+                                    fighters[1 - i].velocityX = -fighters[1 - i].facing * 92
+                                    hitStop = max(hitStop, 8)
+                                    events.append(.bladeClash(x: (fighters[i].x + defender.x) / 2, y: 1120))
+                                    continue
+                                }
                                 contacts.append((i, attack.move, data, fighters[i].facing, false,
                                                  .mid, (fighters[i].x + defender.x) / 2, 1080))
                                 attack.connected = true
@@ -2010,8 +2022,47 @@ public struct DuelGame: Equatable, Sendable {
                     arenaKitStates[i] = .midnight(mid)
                 }
                 let absDist = abs(foe.x - f.x)
-                let canCloseThrow = ruleset == .shadowArena && f.y == 0 && foe.y == 0 &&
-                    foe.knockdown == 0 && foe.invulnerable == 0 && absDist <= Self.throwMaxDistance
+                let foeInHitstun = foe.stun > 0 && !foe.guarding
+                var canCloseThrow = ruleset == .shadowArena && f.y == 0 && foe.y == 0 &&
+                    foe.knockdown == 0 && foe.invulnerable == 0 && !foeInHitstun && absDist <= Self.throwMaxDistance
+                // SF4 Hit-Confirm Cancel Tree (never cancels on whiff!):
+                // 1) Confirmed normal/directional strike -> Shadow ability cancel right after active frames.
+                // 2) Clean hit-confirmed jab/cross -> directional weapon or kick cancel for expressive SF4 strings.
+                if let attack = f.attack, ruleset == .shadowArena, f.y == 0, attack.connected {
+                    let data = moveData(forFighter: i, move: attack.move, chargeTicks: attack.chargeTicks)
+                    let inCancelWindow = attack.age >= data.startup + data.active &&
+                        attack.age < data.startup + data.active + max(6, data.recovery / 2)
+                    if inCancelWindow && !data.isShadow && !data.isThrow && !attack.move.isRoll && !attack.move.isDash {
+                        let wantsShadow = (taps.contains(.ultimate) || command == .shadow) && f.velocityY == 0
+                        let canCancelShadow: Bool = {
+                            guard wantsShadow else { return false }
+                            if let s = shogunStates[i] { return s.canUseShadowAbility }
+                            switch arenaKitStates[i] {
+                            case .emperor(let e): return e.canTransformToBeast || e.canCastBeastShadow
+                            case .legionKing(let lk): return lk.canCastShadowAbility
+                            case .monkeyKing(let mk): return mk.canCastHeavenlyPillar
+                            case .inquisitor(let inq): return inq.canEnterFormOfLight || inq.canCastDeliverance
+                            case .nonna(let n): return n.canEnterFlameForm
+                            case .midnight(let m): return m.canUseRemoval
+                            case .none: return false
+                            }
+                        }()
+                        let isLightHitConfirm = (attack.move == .jab || attack.move == .cross) && !foe.guarding
+                        let wantsLinkFollowup: Bool = {
+                            guard isLightHitConfirm, let cmd = command else { return false }
+                            switch cmd {
+                            case .weaponForward, .weaponUp, .weaponDown, .weaponBack, .kick, .kickForward:
+                                return true
+                            default:
+                                return false
+                            }
+                        }()
+                        if canCancelShadow || wantsLinkFollowup {
+                            f.attack = nil
+                            canCloseThrow = false
+                        }
+                    }
+                }
                 if var attack = f.attack {
                     let data = moveData(forFighter: i, move: attack.move, chargeTicks: attack.chargeTicks)
                     let minQueueAge = ruleset == .shadowArena ? max(2, data.startup - 4) : data.startup

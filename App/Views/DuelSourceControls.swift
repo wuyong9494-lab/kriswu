@@ -601,6 +601,11 @@ final class DuelSourceControlsView: UIView {
                 ? accent.withAlphaComponent(0.30)
                 : (highlighted ? accent.withAlphaComponent(0.18) : UIColor(white: 0.04, alpha: 0.24))
             button.alpha = (enabled ? (held ? 0.88 : (highlighted ? 0.78 : (state.ready ? 0.58 : 0.34))) : 0.22) * artworkFade
+            let targetScale: CGFloat = (enabled && held) ? 0.92 : 1.0
+            let targetTransform = CGAffineTransform(scaleX: targetScale, y: targetScale)
+            if button.transform != targetTransform {
+                button.transform = targetTransform
+            }
         }
         if action == .shadow {
             shadowStatus.text = !inputEnabled ? "操作已暂停" : state.description

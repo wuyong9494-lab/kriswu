@@ -10,6 +10,8 @@ final class DuelOriginalSound: NSObject {
     static let shared = DuelOriginalSound()
 
     private let engine = AVAudioEngine()
+    private let stageReverb = AVAudioUnitReverb()
+    private var reverbAttached = false
     private let format = AVAudioFormat(
         standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
         channels: 1
@@ -41,6 +43,8 @@ final class DuelOriginalSound: NSObject {
 
     override init() {
         super.init()
+        stageReverb.loadFactoryPreset(.mediumHall)
+        stageReverb.wetDryMix = 11
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interruption(_:)),
                            name: AVAudioSession.interruptionNotification, object: nil)
@@ -51,6 +55,24 @@ final class DuelOriginalSound: NSObject {
     }
 
     deinit { NotificationCenter.default.removeObserver(self) }
+
+    /// Tunes subtle environmental space acoustics to match the active combat courtyard.
+    func setStageTheme(_ theme: DuelStageTheme) {
+        switch theme {
+        case .sanctuary:
+            stageReverb.loadFactoryPreset(.mediumHall)
+            stageReverb.wetDryMix = 11
+        case .bambooShrine:
+            stageReverb.loadFactoryPreset(.smallRoom)
+            stageReverb.wetDryMix = 8
+        case .crimsonCliff:
+            stageReverb.loadFactoryPreset(.largeHall)
+            stageReverb.wetDryMix = 14
+        case .frostBridge:
+            stageReverb.loadFactoryPreset(.mediumHall2)
+            stageReverb.wetDryMix = 12
+        }
+    }
 
     /// Synthesizes all procedural combat PCM buffers on a background thread so entering
     /// a match never stalls the main thread. Safe to call repeatedly from the lobby or match.
@@ -82,6 +104,11 @@ final class DuelOriginalSound: NSObject {
 
     private func installBuffersIfNeeded(_ synthesized: [(DuelOriginalAudioPCM.Cue, [Float])]) {
         guard voices.isEmpty else { return }
+        if !reverbAttached {
+            engine.attach(stageReverb)
+            engine.connect(stageReverb, to: engine.mainMixerNode, format: stereoFormat)
+            reverbAttached = true
+        }
         for (cue, samples) in synthesized {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
                                                 frameCapacity: AVAudioFrameCount(samples.count)),
@@ -99,10 +126,10 @@ final class DuelOriginalSound: NSObject {
             engine.attach(player)
             engine.attach(mixer)
             engine.attach(varispeed)
-            // Mono player -> stereo voice mixer (enables native player.pan) -> stereo varispeed -> mainMixerNode.
+            // Mono player -> stereo voice mixer (enables native player.pan) -> stereo varispeed -> stageReverb -> mainMixerNode.
             engine.connect(player, to: mixer, format: format)
             engine.connect(mixer, to: varispeed, format: stereoFormat)
-            engine.connect(varispeed, to: engine.mainMixerNode, format: stereoFormat)
+            engine.connect(varispeed, to: stageReverb, format: stereoFormat)
             player.volume = 0.72
             voices.append(Voice(player: player, mixer: mixer, varispeed: varispeed))
         }

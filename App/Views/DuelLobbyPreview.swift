@@ -287,8 +287,8 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         if let cam = cameraNode?.camera {
             cam.wantsHDR = true
             cam.wantsExposureAdaptation = false
-            cam.exposureOffset = -0.04
-            cam.contrast = 0.14
+            cam.exposureOffset = 0.0
+            cam.contrast = 0.09
             cam.saturation = 1.06
             cam.bloomIntensity = 0.10
             cam.bloomThreshold = 1.65
@@ -303,31 +303,54 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             }
         }
         let ambient = SCNNode(); ambient.light = SCNLight(); ambient.light?.type = .ambient
-        ambient.light?.intensity = 135; ambient.light?.color = UIColor(red: 0.72, green: 0.78, blue: 0.86, alpha: 1)
+        ambient.light?.intensity = 200; ambient.light?.color = UIColor(red: 0.76, green: 0.80, blue: 0.86, alpha: 1)
+        ambient.light?.categoryBitMask = DuelLightingCategory.all
         world.rootNode.addChildNode(ambient)
         let key = SCNNode(); key.light = SCNLight(); key.light?.type = .directional
-        key.light?.intensity = 1950; key.light?.color = UIColor(red: 1.0, green: 0.90, blue: 0.74, alpha: 1)
+        key.light?.intensity = 1850; key.light?.color = UIColor(red: 1.0, green: 0.91, blue: 0.76, alpha: 1)
         if stage == nil {
             key.light?.castsShadow = true
             key.light?.shadowMode = .forward
             key.light?.shadowMapSize = CGSize(width: 1024, height: 1024)
             key.light?.shadowSampleCount = 2
-            key.light?.shadowRadius = 2.2
-            key.light?.shadowBias = 2.0
-            key.light?.shadowColor = UIColor(red: 0.04, green: 0.06, blue: 0.11, alpha: 0.54)
+            key.light?.shadowRadius = 3.2
+            key.light?.shadowBias = 2.4
+            key.light?.shadowColor = UIColor(red: 0.04, green: 0.06, blue: 0.11, alpha: 0.42)
             key.light?.automaticallyAdjustsShadowProjection = false
             key.light?.orthographicScale = 5.2
             key.light?.zNear = 1.0
             key.light?.zFar = 22.0
+            key.light?.categoryBitMask = DuelLightingCategory.world
             key.position = SCNVector3(2.5, 8.0, 6.0)
         }
         key.eulerAngles = SCNVector3(-0.58, -0.52, 0); world.rootNode.addChildNode(key); keyLightNode = key
+        if stage == nil {
+            // Dedicated non-shadow-casting portrait lights for hero heads/faces so coarse shadow maps never
+            // cast dark polygonal patches across cheeks, eyes, or noses in the showroom!
+            let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
+            headKey.light?.castsShadow = false
+            headKey.light?.intensity = 1480
+            headKey.light?.color = UIColor(red: 1.0, green: 0.93, blue: 0.82, alpha: 1)
+            headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
+            headKey.eulerAngles = SCNVector3(-0.32, -0.24, 0)
+            world.rootNode.addChildNode(headKey)
+
+            let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
+            headFill.light?.castsShadow = false
+            headFill.light?.intensity = 540
+            headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.88, alpha: 1)
+            headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
+            headFill.eulerAngles = SCNVector3(-0.08, 0.28, 0)
+            world.rootNode.addChildNode(headFill)
+        }
         let rim = SCNNode(); rim.light = SCNLight(); rim.light?.type = .directional
         rim.light?.intensity = 1050; rim.light?.color = UIColor(red: 0.68, green: 0.86, blue: 1.0, alpha: 1)
+        rim.light?.categoryBitMask = DuelLightingCategory.all
         rim.eulerAngles = SCNVector3(-0.36, 2.55, 0); world.rootNode.addChildNode(rim)
         let fill = SCNNode(); fill.light = SCNLight(); fill.light?.type = .directional
         // Soft low ground-bounce fill keeps armor shadow side rich without flattening PBR metalness.
-        fill.light?.intensity = 160; fill.light?.color = UIColor(red: 0.82, green: 0.78, blue: 0.72, alpha: 1)
+        fill.light?.intensity = 260; fill.light?.color = UIColor(red: 0.86, green: 0.82, blue: 0.76, alpha: 1)
+        fill.light?.categoryBitMask = DuelLightingCategory.all
         fill.eulerAngles = SCNVector3(0.45, 0.35, 0); world.rootNode.addChildNode(fill)
         for name in [UIScreen.didConnectNotification, UIScreen.didDisconnectNotification,
                      UIScreen.modeDidChangeNotification, UIScreen.capturedDidChangeNotification] {

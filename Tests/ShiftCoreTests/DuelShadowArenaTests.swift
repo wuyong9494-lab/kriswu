@@ -1129,5 +1129,47 @@ final class DuelShadowArenaTests: XCTestCase {
             }
         }
         XCTAssertTrue(chainedToCross, "Pressing weapon shortly before active frames must buffer and chain jab -> cross on hit")
+
+        // 4. SF4 Hit-Confirm Cancel Tree: clean hit jab can immediately cancel into kickForward / directional weapon
+        // right at active-end, while whiffed jab NEVER cancels early.
+        var hc = closeArena(.wuYong, opponent: .ember, seed: 703)
+        hc.step(.init(weaponCommand: .weapon), opponent: .init(move: -1))
+        var sawHit = false
+        for _ in 0..<25 {
+            hc.step(.neutral, opponent: .init(move: -1))
+            if hc.fighters[0].attack?.connected == true {
+                sawHit = true
+                break
+            }
+        }
+        XCTAssertTrue(sawHit)
+        while hc.hitStop > 0 { hc.step(.neutral, opponent: .neutral) }
+        while let atk = hc.fighters[0].attack, atk.age < jab.startup + jab.active {
+            hc.step(.neutral, opponent: .neutral)
+        }
+        let ageBeforeCancel = hc.fighters[0].attack?.age ?? 0
+        XCTAssertLessThan(ageBeforeCancel, jab.duration - 4)
+        hc.step(.init(weaponCommand: .weaponForward), opponent: .neutral)
+        XCTAssertEqual(hc.fighters[0].attack?.move, .weaponForward,
+                       "Hit-confirmed jab must cancel directly into directional weapon follow-up")
+
+        // 5. SF4 Throw Tech (拆投): simultaneous close throws bounce both fighters apart cleanly with zero damage.
+        var tech = DuelGame(hero: .wuYong, seed: 704, opponentHero: .ember, ruleset: .shadowArena)
+        for _ in 0..<90 where abs(tech.fighters[1].x - tech.fighters[0].x) > DuelGame.throwMaxDistance - 80 {
+            tech.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        let hp0 = tech.fighters[0].health, hp1 = tech.fighters[1].health
+        tech.step(.init(weaponCommand: .weaponForward), opponent: .init(weaponCommand: .weaponForward))
+        var sawTechClash = false
+        for _ in 0..<18 {
+            tech.step(.neutral, opponent: .neutral)
+            if tech.events.contains(where: { if case .bladeClash = $0 { return true }; return false }) {
+                sawTechClash = true
+                break
+            }
+        }
+        XCTAssertTrue(sawTechClash, "Simultaneous close throws must trigger SF4 Throw Tech clash")
+        XCTAssertEqual(tech.fighters[0].health, hp0)
+        XCTAssertEqual(tech.fighters[1].health, hp1)
     }
 }

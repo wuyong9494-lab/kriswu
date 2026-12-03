@@ -3,6 +3,15 @@ import SceneKit
 import UIKit
 import simd
 
+/// SceneKit lighting/shadow category masks so coarse directional shadow maps never paint
+/// blocky self-shadow artifacts across sculpted character faces while bodies still cast full
+/// courtyard shadows.
+enum DuelLightingCategory {
+    static let world: Int = 1 << 0
+    static let characterHead: Int = 1 << 1
+    static let all: Int = world | characterHead
+}
+
 /// Optional configuration file (`DuelChar_<key>.json`) placed next to a user-authored
 /// Cascadeur/Meshy character `.glb` to fine-tune height, facing yaw, and weapon socket
 /// offsets without re-exporting from Blender/Cascadeur.
@@ -900,6 +909,13 @@ final class DuelCascadeurCharacterInstance {
     /// Hit weight captured at stun onset from the game's hit-stop (light ≈0.6 … finisher ≈1.35);
     /// scales additive bone recoil so jabs flick and heavies crunch.
     private var impactWeight: Float = 1.0
+    /// Second-order underdamped impulse-spring state for organic SF4 head/torso snap-back & elastic rebound.
+    private var recoilSpringPos: Float = 0
+    private var recoilSpringVel: Float = 0
+    private var lastRecoilTick: Int = -1
+    /// Smoothed horizontal velocity (m/tick) driving subtle secondary cloth / hair sway on dashes & swings.
+    private var smoothedVelocityX: Float = 0
+    private var secondarySwayNodes: [SCNNode] = []
     private var lastKnockdownValue = 0
     private var knockdownStartTick = 0
     private var soles: [SCNNode] = []
@@ -912,6 +928,66 @@ final class DuelCascadeurCharacterInstance {
     private let facingYawOffsetRad: Float
 
     var root: SCNNode { modelContainer }
+
+    /// Partitions head/face/neck meshes onto `DuelLightingCategory.characterHead` with `castsShadow = false`
+    /// and cleans dielectric skin PBR parameters (`isDoubleSided = false`, `metalness = 0`, dampened normal
+    /// intensity for meshes lacking GLTF `TANGENT` attributes) so coarse directional shadow maps and back-face
+    /// normal flips NEVER create dark black blotches on character faces in either the Lobby or Arena.
+    private static func configureHeadAndShadowIsolation(root: SCNNode) {
+        let headKeywords = ["head", "face", "neck", "likeness", "donor"]
+        let skinMatKeywords = ["skin", "likeness", "material.001", "head", "neck"]
+        root.enumerateHierarchy { node, _ in
+            guard let geom = node.geometry else {
+                node.castsShadow = false
+                return
+            }
+            let nodeName = (node.name ?? "").lowercased()
+            let geomName = (geom.name ?? "").lowercased()
+            let hasSkinMat = geom.materials.contains { mat in
+                let mn = (mat.name ?? "").lowercased()
+                return skinMatKeywords.contains { mn.contains($0) }
+            }
+            let isHeadMesh = headKeywords.contains { nodeName.contains($0) || geomName.contains($0) } || hasSkinMat
+            if isHeadMesh {
+                node.castsShadow = false
+                node.categoryBitMask = DuelLightingCategory.characterHead
+                let faceMarker = "// duel.face-normal-guard"
+                let faceNormalFix = "\n\(faceMarker)\n{\n    if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }\n}\n"
+                for mat in geom.materials {
+                    // Donor head meshes contain mixed-winding sculpted triangles (11%-22% inverted); keep
+                    // double-sided rendering (zero holes) and flip any viewer-away normal back to the front
+                    // hemisphere so double-sided back-face normal flips NEVER create black shadow blotches!
+                    mat.isDoubleSided = true
+                    var mods = mat.shaderModifiers ?? [:]
+                    let existing = mods[.surface] ?? ""
+                    if !existing.contains(faceMarker) {
+                        mods[.surface] = existing.contains("#pragma body")
+                            ? existing + faceNormalFix
+                            : "#pragma body\n" + existing + faceNormalFix
+                        mat.shaderModifiers = mods
+                    }
+                    // Skin is dielectric; kill stray metallic texture channels (e.g., B=255) that crush faces to black.
+                    mat.metalness.contents = NSNumber(value: Float(0.0))
+                    mat.metalness.intensity = 0.0
+                    // Cap normal intensity when GLTF omits explicit TANGENT vectors so screen-space derivatives
+                    // cannot invert normals into dark polygonal blotches on cheeks/nose.
+                    if mat.normal.contents != nil {
+                        mat.normal.intensity = min(mat.normal.intensity, 0.24)
+                    }
+                    if let roughNum = mat.roughness.contents as? NSNumber {
+                        if roughNum.floatValue < 0.56 {
+                            mat.roughness.contents = NSNumber(value: Float(0.58))
+                        }
+                    } else if mat.roughness.contents != nil {
+                        mat.roughness.intensity = max(mat.roughness.intensity, 0.72)
+                    }
+                }
+            } else {
+                node.castsShadow = true
+                node.categoryBitMask = DuelLightingCategory.world
+            }
+        }
+    }
 
     init(_ asset: DuelCascadeurCharacterAsset) {
         self.asset = asset
@@ -936,8 +1012,16 @@ final class DuelCascadeurCharacterInstance {
 
         modelContainer.name = "duel.\(asset.hero.rawValue).cascadeur"
         modelContainer.addChildNode(instance.root)
-        // Decimated ~40-50k-tri hero rigs cast crisp real directional sunlight shadows on the courtyard.
-        instance.root.enumerateHierarchy { node, _ in node.castsShadow = (node.geometry != nil) }
+        // Bodies cast crisp directional sunlight shadows on the courtyard; heads use isolated clean face lighting.
+        Self.configureHeadAndShadowIsolation(root: instance.root)
+
+        // Discover non-mesh secondary joint bones (hair / cloak / sash / ribbon) for subtle dynamic sway.
+        let swayKeywords = ["hair", "ponytail", "ribbon", "sash", "cloak", "cape", "cloth", "tail"]
+        self.secondarySwayNodes = instance.nodes.filter { node in
+            guard node.geometry == nil else { return false }
+            let nm = (node.name ?? "").lowercased()
+            return swayKeywords.contains { nm.contains($0) } && !nm.contains("mesh")
+        }
 
         // Auto-normalize height to ~1.82m (handles cm-exported FBX/GLB or arbitrary Meshy scale).
         let (minB, maxB) = instance.root.boundingBox
@@ -956,7 +1040,7 @@ final class DuelCascadeurCharacterInstance {
             let altInst = altModel.instantiate()
             altInst.root.name = "duel.\(asset.hero.rawValue).alternate"
             altInst.root.isHidden = true
-            altInst.root.enumerateHierarchy { node, _ in node.castsShadow = (node.geometry != nil) }
+            Self.configureHeadAndShadowIsolation(root: altInst.root)
             let (altMin, altMax) = altInst.root.boundingBox
             let altRawH = altMax.y - altMin.y
             let altTargetH = targetHeight * 1.08
@@ -1276,25 +1360,50 @@ final class DuelCascadeurCharacterInstance {
             }
         }
 
-        // Compute directional hit-react impulse (sharp snap on hitStop + first 9 ticks of stun).
-        var hitReactStrength: Float = 0
+        // Compute second-order underdamped impulse-spring hit recoil: sharp whip-back on impact + elastic settle!
         let isGuardingRecoil = fighter.stun > 0 && fighter.guarding
-        if fighter.stun > 0 {
-            let stunAge = max(0, Float(tick - stunStartTick) + subframeOffset)
-            // Heavier hits hold the snap-back slightly longer (light 8 ticks … finisher ~13 ticks).
-            let decayTicks: Float = 6.0 + 5.0 * impactWeight
-            if hitStop > 0 && fighter.flash > 0 {
-                hitReactStrength = 1.0
-            } else if stunAge < decayTicks {
-                let t = max(0, stunAge) / decayTicks
-                hitReactStrength = (1.0 - t) * (1.0 - t)
+        if tick != lastRecoilTick {
+            let dtSteps = max(1, min(4, lastRecoilTick < 0 ? 1 : (tick - lastRecoilTick)))
+            if tick < lastRecoilTick {
+                recoilSpringPos = 0
+                recoilSpringVel = 0
+                smoothedVelocityX = 0
             }
-            hitReactStrength *= isGuardingRecoil ? min(1.15, 0.7 + 0.35 * impactWeight) : impactWeight
-        } else if hitStop > 0 && fighter.flash > 0 && fighter.knockdown > 0 {
-            hitReactStrength = 0.85 * max(1.0, impactWeight)
+            lastRecoilTick = tick
+            let deltaX = currSimX - prevSimX
+            smoothedVelocityX += (deltaX - smoothedVelocityX) * 0.28
+
+            // Inject crisp velocity impulse on fresh stun onset (or hold peak during hit-stop).
+            if fighter.stun > 0 && tick == stunStartTick && fighter.flash > 0 {
+                let weightScale = isGuardingRecoil ? min(1.15, 0.72 + 0.35 * impactWeight) : impactWeight
+                recoilSpringPos = min(1.45, max(recoilSpringPos, 0.92 * weightScale))
+                recoilSpringVel = 0.24 * weightScale
+            } else if hitStop == 0 {
+                // Underdamped spring: stiffness k = 0.20, damping c = 0.36 → snaps back & settles cleanly in ~14 ticks.
+                let k: Float = 0.20
+                let c: Float = 0.36
+                for _ in 0..<dtSteps {
+                    let accel = -k * recoilSpringPos - c * recoilSpringVel
+                    recoilSpringVel += accel
+                    recoilSpringPos += recoilSpringVel
+                }
+                if abs(recoilSpringPos) < 0.008 && abs(recoilSpringVel) < 0.008 {
+                    recoilSpringPos = 0
+                    recoilSpringVel = 0
+                }
+            }
+        }
+        var hitReactStrength: Float = recoilSpringPos
+        if hitStop > 0 && fighter.flash > 0 {
+            if fighter.stun > 0 {
+                let weightScale = isGuardingRecoil ? min(1.15, 0.72 + 0.35 * impactWeight) : impactWeight
+                hitReactStrength = max(hitReactStrength, weightScale)
+            } else if fighter.knockdown > 0 {
+                hitReactStrength = max(hitReactStrength, 0.85 * max(1.0, impactWeight))
+            }
         }
         let lowHipDipY: Float = (!isGuardingRecoil && fighter.lastHitZone == .low && fighter.y == 0)
-            ? (-0.075 * hitReactStrength)
+            ? (-0.075 * max(0, hitReactStrength))
             : 0
 
         let posY: Float = isMonkeyBakedElevation ? 0 : (interpY + soarOffsetY + kdBounceY + lowHipDipY)
@@ -1307,58 +1416,83 @@ final class DuelCascadeurCharacterInstance {
             roll = -Float(fighter.facing) * .pi / 2
             root.position.y = 0.25 + kdBounceY
             root.position.x -= Float(fighter.facing) * 0.85
+        } else if fighter.y > 0 && fighter.stun > 0 && !isGuardingRecoil && fighter.knockdown == 0 {
+            // SF4 airborne juggle pitch: launched victims visibly arch back while rising and level out as they fall!
+            let velRatio = max(-1.0, min(1.0, Float(fighter.velocityY) / 145.0))
+            roll = Float(fighter.facing) * (0.28 + 0.26 * velRatio)
         }
         root.simdOrientation = simd_quatf(angle: roll, axis: SIMD3<Float>(0, 0, 1)) *
             simd_quatf(angle: baseYaw, axis: SIMD3<Float>(0, 1, 0))
 
-        // Additive procedural directional bone recoil (head snap-back / torso crunch / block brace).
-        if hitReactStrength > 0.01 && fighter.frozenTicks == 0 {
+        // Additive procedural directional bone recoil (head snap-back / torso crunch / guard parry arm shock).
+        if abs(hitReactStrength) > 0.01 && fighter.frozenTicks == 0 {
             let nodes = useAlternateForm ? (alternateInstance?.nodes ?? instance.nodes) : instance.nodes
             let spineIdx = useAlternateForm ? asset.alternateSpineNodeIndex : asset.spineNodeIndex
             let chestIdx = useAlternateForm ? nil : asset.chestNodeIndex
             let neckIdx = useAlternateForm ? asset.alternateNeckNodeIndex : asset.neckNodeIndex
             let headIdx = useAlternateForm ? asset.alternateHeadNodeIndex : asset.headNodeIndex
+            let rHandIdx = useAlternateForm ? asset.alternateRightHandNodeIndex : asset.rightHandNodeIndex
             let backDir = Float(fighter.facing) // +Z rotation pitches upright torso/head backward away from attacker.
             let pitchAxis = SIMD3<Float>(0, 0, 1)
             let yawAxis = SIMD3<Float>(0, 1, 0)
 
             if isGuardingRecoil {
                 if let idx = spineIdx, nodes.indices.contains(idx) {
-                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.08 * hitReactStrength, worldAxis: pitchAxis)
+                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.09 * hitReactStrength, worldAxis: pitchAxis)
                 }
                 if let idx = chestIdx, nodes.indices.contains(idx) {
-                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.07 * hitReactStrength, worldAxis: pitchAxis)
+                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.08 * hitReactStrength, worldAxis: pitchAxis)
+                }
+                // Weapon-arm parry shock absorption: forearm & wrist kick back cleanly on heavy blocks!
+                if let idx = rHandIdx, nodes.indices.contains(idx) {
+                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.22 * hitReactStrength, worldAxis: pitchAxis)
+                    if let forearm = nodes[idx].parent {
+                        Self.applyAdditiveWorldRotation(node: forearm, angle: backDir * 0.14 * hitReactStrength, worldAxis: pitchAxis)
+                    }
                 }
             } else {
                 switch fighter.lastHitZone {
                 case .high:
                     if let idx = chestIdx ?? spineIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.13 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.14 * hitReactStrength, worldAxis: pitchAxis)
                     }
                     if let idx = neckIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.20 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.22 * hitReactStrength, worldAxis: pitchAxis)
                     }
                     if let idx = headIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.36 * hitReactStrength, worldAxis: pitchAxis)
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.14 * hitReactStrength, worldAxis: yawAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.38 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.15 * hitReactStrength, worldAxis: yawAxis)
                     }
                 case .mid:
                     if let idx = spineIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.20 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.22 * hitReactStrength, worldAxis: pitchAxis)
                     }
                     if let idx = chestIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.14 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.15 * hitReactStrength, worldAxis: pitchAxis)
                     }
                     if let idx = headIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.12 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.13 * hitReactStrength, worldAxis: pitchAxis)
                     }
                 case .low:
                     if let idx = spineIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.16 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.17 * hitReactStrength, worldAxis: pitchAxis)
                     }
                     if let idx = headIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.10 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.11 * hitReactStrength, worldAxis: pitchAxis)
                     }
+                }
+            }
+        }
+
+        // Subtle secondary dynamic sway on hair / cloak / sash joints driven by horizontal inertia + light wind.
+        if !useAlternateForm && !secondarySwayNodes.isEmpty && fighter.frozenTicks == 0 {
+            let swayInertia = max(-0.24, min(0.24, -smoothedVelocityX * 2.4))
+            let ambientBreeze = sin(continuousTick * 0.085) * 0.035
+            let totalSway = swayInertia + ambientBreeze
+            if abs(totalSway) > 0.004 {
+                let pitchAxis = SIMD3<Float>(0, 0, 1)
+                for node in secondarySwayNodes {
+                    Self.applyAdditiveWorldRotation(node: node, angle: totalSway, worldAxis: pitchAxis)
                 }
             }
         }

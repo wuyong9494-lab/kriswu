@@ -137,6 +137,8 @@ final class DuelWorldView: SCNView {
     private var atmosphereFlameBlend: Float = 0
     private var ambientLightNode: SCNNode?
     private var keyLightNode: SCNNode?
+    private var headKeyLightNode: SCNNode?
+    private var headFillLightNode: SCNNode?
     private var rimLightNode: SCNNode?
     private var fillLightNode: SCNNode?
     private var sunbeamNodes: [SCNNode] = []
@@ -686,18 +688,18 @@ final class DuelWorldView: SCNView {
             camera.camera?.zFar = 120
             camera.camera?.wantsHDR = true
             camera.camera?.wantsExposureAdaptation = false
-            camera.camera?.exposureOffset = -0.10
+            camera.camera?.exposureOffset = -0.02
             camera.camera?.bloomIntensity = 0.10
             camera.camera?.bloomThreshold = 1.65
             camera.camera?.bloomBlurRadius = 4.0
             camera.camera?.vignettingPower = 1.15
-            camera.camera?.vignettingIntensity = 0.34
+            camera.camera?.vignettingIntensity = 0.28
             camera.camera?.saturation = 1.06
-            camera.camera?.contrast = 0.14
-            // Restrained SSAO grounds boots & armor crevices without stalling mobile GPUs; disabled during TV casting.
-            camera.camera?.screenSpaceAmbientOcclusionIntensity = 0.42
-            camera.camera?.screenSpaceAmbientOcclusionRadius = 0.24
-            camera.camera?.screenSpaceAmbientOcclusionBias = 0.025
+            camera.camera?.contrast = 0.10
+            // Subtle tight-radius SSAO grounds armor & boots without painting dark bruises onto faces!
+            camera.camera?.screenSpaceAmbientOcclusionIntensity = 0.14
+            camera.camera?.screenSpaceAmbientOcclusionRadius = 0.11
+            camera.camera?.screenSpaceAmbientOcclusionBias = 0.055
             // Subtle depth of field on native phone; automatically disabled during TV/AirPlay casting.
             camera.camera?.wantsDepthOfField = true
             camera.camera?.focusDistance = 5.45
@@ -712,28 +714,31 @@ final class DuelWorldView: SCNView {
         world.rootNode.addChildNode(camera); pointOfView = camera
         let ambient = SCNNode(); ambient.light = SCNLight(); ambient.light?.type = .ambient
         ambient.light?.color = isShadowArena
-            ? UIColor(red: 0.68, green: 0.74, blue: 0.82, alpha: 1)
+            ? UIColor(red: 0.74, green: 0.78, blue: 0.85, alpha: 1)
             : UIColor(red: 0.56, green: 0.58, blue: 0.68, alpha: 1)
-        // Low ambient lets our HDR IBL + directional key + rim light carve dramatic 3D form (zero chalky flat wash!)
-        ambient.light?.intensity = isShadowArena ? 115 : 560
+        // Balanced ambient + HDR IBL keeps shadow-side skin clean while directional key + rim carve 3D form.
+        ambient.light?.intensity = isShadowArena ? 185 : 560
+        ambient.light?.categoryBitMask = DuelLightingCategory.all
         world.rootNode.addChildNode(ambient); ambientLightNode = ambient
         let key = SCNNode(); key.light = SCNLight(); key.light?.type = .directional
         key.light?.color = isShadowArena
-            ? UIColor(red: 1.0, green: 0.90, blue: 0.72, alpha: 1)
+            ? UIColor(red: 1.0, green: 0.91, blue: 0.75, alpha: 1)
             : UIColor(red: 1.0, green: 0.94, blue: 0.86, alpha: 1)
-        key.light?.intensity = isShadowArena ? 1850 : 1320
+        key.light?.intensity = isShadowArena ? 1800 : 1320
         key.light?.castsShadow = isShadowArena || session.setup.originalWeapons
         if isShadowArena {
             key.light?.shadowMode = .forward
             key.light?.shadowMapSize = CGSize(width: 1024, height: 1024)
             key.light?.shadowSampleCount = 2
-            key.light?.shadowRadius = 2.2
-            key.light?.shadowBias = 2.2
-            key.light?.shadowColor = UIColor(red: 0.04, green: 0.06, blue: 0.11, alpha: 0.56)
+            key.light?.shadowRadius = 3.2
+            key.light?.shadowBias = 2.4
+            key.light?.shadowColor = UIColor(red: 0.04, green: 0.06, blue: 0.11, alpha: 0.42)
             key.light?.automaticallyAdjustsShadowProjection = false
             key.light?.orthographicScale = 8.5
             key.light?.zNear = 1.0
             key.light?.zFar = 28.0
+            // Restrict coarse directional shadow maps to world/body so heads/faces NEVER receive jagged black blocks!
+            key.light?.categoryBitMask = DuelLightingCategory.world
             key.position = SCNVector3(1.5, 9.5, 7.5)
         } else if session.setup.originalWeapons {
             key.light?.shadowMapSize = CGSize(width: 1024, height: 1024)
@@ -742,19 +747,39 @@ final class DuelWorldView: SCNView {
         key.eulerAngles = isShadowArena ? SCNVector3(-0.62, -0.48, 0) : SCNVector3(-0.68, -0.38, 0)
         world.rootNode.addChildNode(key); keyLightNode = key
         if isShadowArena {
+            // Dedicated non-shadow-casting portrait key + frontal wrap fill for character heads so BOTH
+            // left-facing and right-facing fighters stay clean, sculpted, and 100% free of dark facial patches.
+            let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
+            headKey.light?.castsShadow = false
+            headKey.light?.color = UIColor(red: 1.0, green: 0.93, blue: 0.82, alpha: 1)
+            headKey.light?.intensity = 1420
+            headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
+            headKey.eulerAngles = SCNVector3(-0.34, -0.22, 0)
+            world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
+
+            let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
+            headFill.light?.castsShadow = false
+            headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.88, alpha: 1)
+            headFill.light?.intensity = 520
+            headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
+            headFill.eulerAngles = SCNVector3(-0.08, 0.26, 0)
+            world.rootNode.addChildNode(headFill); headFillLightNode = headFill
+
             // Heroic cool sky back-rim light carves crisp metallic highlights around shoulders, blades & armor!
             let rim = SCNNode(); rim.light = SCNLight(); rim.light?.type = .directional
             rim.light?.color = UIColor(red: 0.68, green: 0.86, blue: 1.0, alpha: 1)
             rim.light?.intensity = 1200
+            rim.light?.categoryBitMask = DuelLightingCategory.all
             rim.eulerAngles = SCNVector3(-0.38, 2.58, 0)
             world.rootNode.addChildNode(rim); rimLightNode = rim
         }
         let fill = SCNNode(); fill.light = SCNLight()
         if isShadowArena {
-            // Soft warm courtyard ground-bounce fill (replaces chalky frontal omni blast!)
+            // Soft warm courtyard ground-bounce fill keeps shadow-side faces & armor legible without chalky wash.
             fill.light?.type = .directional
-            fill.light?.color = UIColor(red: 0.82, green: 0.76, blue: 0.66, alpha: 1)
-            fill.light?.intensity = 165
+            fill.light?.color = UIColor(red: 0.86, green: 0.82, blue: 0.74, alpha: 1)
+            fill.light?.intensity = 260
+            fill.light?.categoryBitMask = DuelLightingCategory.all
             fill.eulerAngles = SCNVector3(0.45, 0.35, 0)
         } else {
             fill.light?.type = .omni
@@ -1074,7 +1099,7 @@ final class DuelWorldView: SCNView {
         if isShadowArenaScene {
             if let cam = pointOfView?.camera {
                 cam.wantsDepthOfField = budget.allowsDepthOfField
-                cam.screenSpaceAmbientOcclusionIntensity = budget.allowsAmbientOcclusion ? 0.42 : 0.0
+                cam.screenSpaceAmbientOcclusionIntensity = budget.allowsAmbientOcclusion ? 0.14 : 0.0
                 if !budget.allowsBloom { cam.bloomIntensity = 0.0 }
             }
             if let keyLight = keyLightNode?.light {
@@ -1334,6 +1359,7 @@ final class DuelWorldView: SCNView {
         rendersContinuously = triadRenderSurface == nil; isPlaying = triadRenderSurface == nil
         triadRenderSurface?.setPaused(false)
         if !session.setup.originalWeapons && !usesSyntheticPresentationResources {
+            DuelOriginalSound.shared.setStageTheme(session.setup.stageTheme)
             DuelOriginalSound.shared.setActive(true)
             DuelAdaptiveBGM.shared.setMode(.battle, paused: false)
         }
@@ -1775,8 +1801,10 @@ final class DuelWorldView: SCNView {
             }
             scene?.lightingEnvironment.intensity = CGFloat(1.18 - 0.24 * atmosphereShadowBlend + 0.16 * atmosphereLightBlend)
 
-            ambientLightNode?.light?.intensity = CGFloat(115 - atmosphereShadowBlend * 48 + atmosphereLightBlend * 45)
-            keyLightNode?.light?.intensity = CGFloat(1850 - atmosphereShadowBlend * 920 + atmosphereLightBlend * 240)
+            ambientLightNode?.light?.intensity = CGFloat(185 - atmosphereShadowBlend * 62 + atmosphereLightBlend * 45)
+            keyLightNode?.light?.intensity = CGFloat(1800 - atmosphereShadowBlend * 880 + atmosphereLightBlend * 240)
+            headKeyLightNode?.light?.intensity = CGFloat(1420 - atmosphereShadowBlend * 540 + atmosphereLightBlend * 180)
+            headFillLightNode?.light?.intensity = CGFloat(520 - atmosphereShadowBlend * 190 + atmosphereLightBlend * 70)
             if let rim = rimLightNode?.light {
                 rim.intensity = CGFloat(1250 + atmosphereShadowBlend * 1550 + atmosphereLightBlend * 320)
                 rim.color = UIColor(
@@ -1792,11 +1820,11 @@ final class DuelWorldView: SCNView {
             }
 
             if let cam = pointOfView?.camera, cam.wantsHDR {
-                // Keep saturation rich enough (~0.62) in Shadow World so electric cyan shadow skills & crimson flames pop!
-                cam.saturation = CGFloat(1.08 - 0.44 * atmosphereShadowBlend + 0.10 * atmosphereLightBlend + 0.14 * atmosphereFlameBlend)
-                cam.contrast = CGFloat(0.14 + 0.22 * atmosphereShadowBlend + 0.06 * atmosphereLightBlend)
-                cam.exposureOffset = CGFloat(-0.08 - 0.18 * atmosphereShadowBlend + 0.06 * atmosphereLightBlend)
-                cam.vignettingIntensity = CGFloat(0.32 + 0.44 * formPeak)
+                // Keep saturation rich enough (~0.56) in Shadow World so electric cyan shadow skills & crimson flames pop!
+                cam.saturation = CGFloat(1.06 - 0.50 * atmosphereShadowBlend + 0.10 * atmosphereLightBlend + 0.14 * atmosphereFlameBlend)
+                cam.contrast = CGFloat(0.10 + 0.20 * atmosphereShadowBlend + 0.05 * atmosphereLightBlend)
+                cam.exposureOffset = CGFloat(-0.02 - 0.16 * atmosphereShadowBlend + 0.05 * atmosphereLightBlend)
+                cam.vignettingIntensity = CGFloat(0.28 + 0.44 * formPeak)
                 cam.bloomIntensity = isCastingDisplay ? 0.0 : CGFloat(0.14 + 0.22 * formPeak)
             }
             let matchPoint = session.game.wins.contains(1) ||

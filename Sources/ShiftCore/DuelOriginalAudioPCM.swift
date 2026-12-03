@@ -147,33 +147,44 @@ public enum DuelOriginalAudioPCM {
         var rng = PRNG(state: seed)
         let sr = Double(sampleRate)
         var phase: Double = 0
+        var subPhase: Double = 0
         var lp: Double = 0
+        var hpPrev: Double = 0
         for i in 0..<n {
             let sec = Double(i) / sr
             let t = Double(i) / Double(n)
-            let freq = bodyEnd + (bodyStart - bodyEnd) * exp(-sec * 34.0)
+            let freq = bodyEnd + (bodyStart - bodyEnd) * exp(-sec * 36.0)
             phase += 2.0 * .pi * freq / sr
-            let bodyEnv = exp(-sec * 18.0)
-            let body = sin(phase) * bodyEnv * Double(bodyGain)
+            let bodyEnv = exp(-sec * 16.5)
+            let body = tanh(sin(phase) * 1.45) * bodyEnv * Double(bodyGain)
+
+            // Warm 52 Hz chest sub-thump layered beneath medium/heavy impacts for physical punch on phone speakers.
+            let subFreq = 44.0 + 34.0 * exp(-sec * 24.0)
+            subPhase += 2.0 * .pi * subFreq / sr
+            let subPunch = sin(subPhase) * exp(-sec * 13.0) * Double(bodyGain) * 0.36
 
             let noise = Double(rng.nextFloat())
-            lp += 0.35 * (noise - lp)
-            let snapEnv = exp(-sec * 65.0)
-            let snap = (noise * 0.6 + lp * 0.4) * snapEnv * Double(snapGain)
+            lp += 0.32 * (noise - lp)
+            let crispEdge = noise - hpPrev * 0.82
+            hpPrev = noise
+            let snapEnv = exp(-sec * 72.0)
+            let armorCrunch = (crispEdge * 0.45 + lp * 0.55) * exp(-sec * 28.0) * Double(snapGain) * 0.42
+            let snap = (noise * 0.55 + lp * 0.45) * snapEnv * Double(snapGain)
 
             var ring: Double = 0
             if !ringFreqs.isEmpty {
-                let ringEnv = exp(-sec * 24.0)
-                for f in ringFreqs {
-                    ring += sin(2.0 * .pi * f * sec)
+                let ringEnv = exp(-sec * 22.0)
+                for (idx, f) in ringFreqs.enumerated() {
+                    ring += sin(2.0 * .pi * f * sec) * (idx == 0 ? 1.0 : 0.72)
                 }
                 ring = (ring / Double(ringFreqs.count)) * ringEnv * Double(ringGain)
             }
-            let attack = min(1.0, Double(i) / 48.0)
-            let fadeOut = t > 0.85 ? (1.0 - t) / 0.15 : 1.0
-            out[i] = Float((body + snap + ring) * attack * fadeOut)
+            let attack = min(1.0, Double(i) / 30.0)
+            let fadeOut = t > 0.84 ? (1.0 - t) / 0.16 : 1.0
+            let mixed = tanh((body + subPunch + snap + armorCrunch + ring) * 1.15)
+            out[i] = Float(mixed * attack * fadeOut)
         }
-        return clampPeak(out, limit: 0.92)
+        return clampPeak(out, limit: 0.94)
     }
 
     private static func synthesizeCritical() -> [Float] {
@@ -183,47 +194,48 @@ public enum DuelOriginalAudioPCM {
         var rng = PRNG(state: 7777)
         let sr = Double(sampleRate)
         var phase: Double = 0
-        let modes: [(Double, Double)] = [(1640, 0.24), (2490, 0.18), (3710, 0.12)]
+        let modes: [(Double, Double)] = [(1640, 0.24), (2490, 0.18), (3710, 0.12), (5120, 0.08)]
         for i in 0..<n {
             let sec = Double(i) / sr
-            let freq = 28.0 + 110.0 * exp(-sec * 16.0)
+            let freq = 28.0 + 115.0 * exp(-sec * 16.0)
             phase += 2.0 * .pi * freq / sr
-            let sub = tanh(sin(phase) * 1.9) * exp(-sec * 7.5) * 0.78
-            let crack = Double(rng.nextFloat()) * exp(-sec * 42.0) * 0.55
+            let sub = tanh(sin(phase) * 2.0) * exp(-sec * 7.2) * 0.82
+            let crack = Double(rng.nextFloat()) * exp(-sec * 44.0) * 0.58
             var metal = 0.0
             for (f, g) in modes {
-                metal += sin(2.0 * .pi * f * sec) * g * exp(-sec * 13.0)
+                metal += sin(2.0 * .pi * f * sec) * g * exp(-sec * 12.5)
             }
-            let env = min(1.0, Double(i) / 36.0) * (sec > 0.30 ? max(0, (duration - sec) / 0.06) : 1.0)
-            out[i] = Float((sub + crack + metal) * env)
+            let env = min(1.0, Double(i) / 28.0) * (sec > 0.30 ? max(0, (duration - sec) / 0.06) : 1.0)
+            out[i] = Float(tanh((sub + crack + metal) * 1.12) * env)
         }
-        return clampPeak(out, limit: 0.95)
+        return clampPeak(out, limit: 0.96)
     }
 
     private static func synthesizeBlockClang() -> [Float] {
-        let duration = 0.24
+        let duration = 0.26
         let n = Int(duration * Double(sampleRate))
         var out = [Float](repeating: 0, count: n)
         var rng = PRNG(state: 8888)
         let sr = Double(sampleRate)
-        // Inharmonic steel blade parry modes for authentic katana/sword clang
+        // Rich inharmonic forged-steel blade parry overtones + heavy guard-stop thud.
         let modes: [(Double, Double, Double)] = [
-            (1380, 0.36, 16.0),
-            (2260, 0.30, 20.0),
-            (3410, 0.22, 26.0),
-            (4890, 0.14, 34.0)
+            (1180, 0.26, 15.0),
+            (1560, 0.34, 17.5),
+            (2390, 0.28, 21.0),
+            (3580, 0.20, 27.0),
+            (5140, 0.13, 36.0)
         ]
         for i in 0..<n {
             let sec = Double(i) / sr
-            var sum = Double(rng.nextFloat()) * exp(-sec * 110.0) * 0.45
+            var sum = Double(rng.nextFloat()) * exp(-sec * 125.0) * 0.52
             for (f, g, decay) in modes {
                 sum += sin(2.0 * .pi * f * sec) * g * exp(-sec * decay)
             }
-            let thud = sin(2.0 * .pi * 170.0 * sec) * exp(-sec * 45.0) * 0.22
-            let env = min(1.0, Double(i) / 20.0)
-            out[i] = Float((sum + thud) * env)
+            let thud = tanh(sin(2.0 * .pi * 155.0 * sec) * 1.5) * exp(-sec * 40.0) * 0.28
+            let env = min(1.0, Double(i) / 16.0)
+            out[i] = Float(tanh((sum + thud) * 1.1) * env)
         }
-        return clampPeak(out, limit: 0.88)
+        return clampPeak(out, limit: 0.90)
     }
 
     private static func synthesizeGuardBreak() -> [Float] {

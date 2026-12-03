@@ -69,6 +69,14 @@ final class DuelHeroPortraitRenderer {
         rim.eulerAngles = SCNVector3(-0.25, 2.55, 0)
         scene.rootNode.addChildNode(rim)
 
+        let fill = SCNNode()
+        fill.light = SCNLight()
+        fill.light?.type = .directional
+        fill.light?.intensity = 520
+        fill.light?.color = UIColor(red: 0.94, green: 0.92, blue: 0.90, alpha: 1)
+        fill.eulerAngles = SCNVector3(-0.08, 0.35, 0)
+        scene.rootNode.addChildNode(fill)
+
         // Frame upper chest & head bust cleanly across all 4 hero heights
         let camNode = SCNNode()
         let cam = SCNCamera()
