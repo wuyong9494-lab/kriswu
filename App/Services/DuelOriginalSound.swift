@@ -139,26 +139,43 @@ final class DuelOriginalSound: NSObject {
         guard frameCount > 0,
               let srcBuf = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: frameCount) else { return nil }
         do { try file.read(into: srcBuf) } catch { return nil }
-        guard let targetFmt = AVAudioFormat(standardFormatWithSampleRate: targetSampleRate, channels: 1) else {
-            return nil
-        }
-        let ratio = targetSampleRate / max(1.0, srcFormat.sampleRate)
-        let outFrames = AVAudioFrameCount(ceil(Double(srcBuf.frameLength) * ratio)) + 64
-        guard let converter = AVAudioConverter(from: srcFormat, to: targetFmt),
-              let dstBuf = AVAudioPCMBuffer(pcmFormat: targetFmt, frameCapacity: outFrames) else { return nil }
-        var consumed = false
-        var convError: NSError?
-        converter.convert(to: dstBuf, error: &convError) { _, outStatus in
-            if consumed {
-                outStatus.pointee = .endOfStream
-                return nil
+        let srcFrames = Int(srcBuf.frameLength)
+        guard srcFrames > 0, !srcFormat.isInterleaved, let channelData = srcBuf.floatChannelData else { return nil }
+        let channelCount = max(1, Int(srcFormat.channelCount))
+        var mono = [Float](repeating: 0, count: srcFrames)
+        if channelCount == 1 {
+            let ptr = channelData[0]
+            for i in 0..<srcFrames {
+                mono[i] = ptr[i]
             }
-            consumed = true
-            outStatus.pointee = .haveData
-            return srcBuf
+        } else {
+            let scale = 1.0 / Float(channelCount)
+            for i in 0..<srcFrames {
+                var sum: Float = 0
+                for ch in 0..<channelCount {
+                    sum += channelData[ch][i]
+                }
+                mono[i] = sum * scale
+            }
         }
-        guard convError == nil, dstBuf.frameLength > 0, let ch = dstBuf.floatChannelData?[0] else { return nil }
-        return Array(UnsafeBufferPointer(start: ch, count: Int(dstBuf.frameLength)))
+        let srcRate = srcFormat.sampleRate
+        if abs(srcRate - targetSampleRate) < 1.0 || srcRate <= 0 {
+            return mono
+        }
+        let step = srcRate / max(1.0, targetSampleRate)
+        let outFrames = max(1, Int(floor(Double(srcFrames) / step)))
+        var resampled = [Float](repeating: 0, count: outFrames)
+        for i in 0..<outFrames {
+            let pos = Double(i) * step
+            let idx = Int(pos)
+            if idx >= srcFrames - 1 {
+                resampled[i] = mono[srcFrames - 1]
+            } else {
+                let frac = Float(pos - Double(idx))
+                resampled[i] = mono[idx] + (mono[idx + 1] - mono[idx]) * frac
+            }
+        }
+        return resampled
     }
 
     func setActive(_ isActive: Bool) {
