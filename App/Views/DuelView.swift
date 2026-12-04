@@ -1077,7 +1077,7 @@ final class DuelSession: ObservableObject {
                         game.grantPrologueShadowEnergy(side: localFighterIndex)
                     } else if prologueState.beat == .completed {
                         DuelRiftTowerStore.shared.recordStandardMatch(hero: setup.hero, won: true, parries: 1)
-                        DuelGameCenterService.shared.reportAchievement(id: "com.kriswu.bladerift.ach.first_win")
+                        DuelGameCenterService.shared.unlockAchievement(.dojoTrialClear)
                     }
                 }
             }
