@@ -180,11 +180,7 @@ struct DuelSettingsAndStoreSheet: View {
 
             HStack(spacing: 10) {
                 Button {
-                    let presenter = UIApplication.shared.connectedScenes
-                        .compactMap { $0 as? UIWindowScene }
-                        .flatMap(\.windows)
-                        .first(where: \.isKeyWindow)?.rootViewController
-                    recorder.toggleRecording(presenter: presenter)
+                    recorder.toggleRecording()
                 } label: {
                     Label(recorder.isRecording ? "停止高光录屏" : "开启高光录屏", systemImage: recorder.isRecording ? "stop.circle.fill" : "record.circle")
                         .font(.caption.bold())

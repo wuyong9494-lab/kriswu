@@ -2325,7 +2325,7 @@ final class DuelWorldView: SCNView {
                     triggerHitSpark(at: game.fighters[defender], color: .cyan)
                     triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 16, slowTicks: 14, slowScale: 0.30)
                     postProcess.triggerImpact(chroma: 0.54, flash: 0.36, vignette: 0.44, tint: .shadowCyan)
-                    sound.play(.whooshLight, volume: 0.90, pan: pan, pitchJitter: 0.06)
+                    sound.play(.bladeWhooshLight, volume: 0.90, pan: pan, pitchJitter: 0.06)
                     sound.play(.shadowActivate, volume: 0.42, pan: pan, pitchJitter: 0.04)
                 case .squadTagIn(let side, _):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[side].x)

@@ -295,7 +295,7 @@ final class DuelStoreKitService: ObservableObject {
     }
 
     func restorePurchases() async {
-        try? await AppStore.sync()
+        try? await StoreKit.AppStore.sync()
         await refreshEntitlements()
         statusMessage = ownedProductIDs.isEmpty ? "未发现可恢复的外观项目" : "已恢复 \(ownedProductIDs.count) 项典藏外观"
     }
@@ -315,30 +315,37 @@ final class DuelHighlightRecorder: NSObject, ObservableObject {
         isAvailable = RPScreenRecorder.shared().isAvailable
     }
 
-    func toggleRecording(presenter: UIViewController?) {
+    func toggleRecording() {
         let recorder = RPScreenRecorder.shared()
         guard recorder.isAvailable else { return }
         if isRecording {
-            Task { @MainActor [weak self, weak presenter] in
-                guard let self else { return }
-                let preview = try? await recorder.stopRecording()
-                self.isRecording = false
-                if let preview, let host = presenter {
-                    preview.previewControllerDelegate = self
-                    host.present(preview, animated: true)
+            recorder.stopRecording { previewController, _ in
+                Task { @MainActor in
+                    let shared = DuelHighlightRecorder.shared
+                    shared.isRecording = false
+                    if let preview = previewController, let host = Self.topViewController() {
+                        preview.previewControllerDelegate = shared
+                        host.present(preview, animated: true)
+                    }
                 }
             }
         } else {
             recorder.isMicrophoneEnabled = false
-            Task { @MainActor [weak self] in
-                do {
-                    try await recorder.startRecording()
-                    self?.isRecording = true
-                } catch {
-                    self?.isRecording = false
+            recorder.startRecording { error in
+                let started = (error == nil)
+                Task { @MainActor in
+                    DuelHighlightRecorder.shared.isRecording = started
                 }
             }
         }
+    }
+
+    private static func topViewController() -> UIViewController? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .rootViewController
     }
 }
 
