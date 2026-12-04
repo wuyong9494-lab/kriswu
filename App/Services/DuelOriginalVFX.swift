@@ -1179,14 +1179,14 @@ final class DuelOriginalVFX {
             emberSystem.particleImage = DuelProceduralVFXAssets.sparkNeedle
             emberSystem.particleLifeSpan = 0.46
             emberSystem.particleLifeSpanVariation = 0.14
-            emberSystem.particleSize = 0.052
-            emberSystem.particleSizeVariation = 0.018
+            emberSystem.particleSize = 0.036
+            emberSystem.particleSizeVariation = 0.012
             emberSystem.particleVelocity = 1.05
             emberSystem.particleVelocityVariation = 0.35
             emberSystem.spreadingAngle = 28
             emberSystem.emittingDirection = SCNVector3(0, 1, 0)
             emberSystem.emitterShape = SCNCylinder(radius: 0.30, height: 1.30)
-            emberSystem.stretchFactor = 0.04
+            emberSystem.stretchFactor = 0.020
             emberSystem.blendMode = .additive
             emberSystem.isLightingEnabled = false
             emberSystem.isAffectedByGravity = false
@@ -1214,73 +1214,73 @@ final class DuelOriginalVFX {
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.03, green: 0.04, blue: 0.08, alpha: 0.68)
                 wispSystem.birthRate = 24; wispSystem.particleSize = 0.34
-                emberSystem.stretchFactor = 0.045
+                emberSystem.stretchFactor = 0.022
                 emberSystem.particleColor = UIColor(red: 0.40, green: 0.78, blue: 1.0, alpha: 0.78)
-                emberSystem.birthRate = 14; emberSystem.particleSize = 0.046
+                emberSystem.birthRate = 12; emberSystem.particleSize = 0.036
             case .emperorBeast:
-                // Authentic Shadow Fight 4 Shadow Beast: continuous billowing black-violet dark matter smoke + rising cyan-violet embers!
+                // Authentic Shadow Fight 4 Shadow Beast: continuous billowing black-violet dark matter smoke + delicate rising violet-cyan embers.
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.08, green: 0.03, blue: 0.16, alpha: 0.76)
-                wispSystem.birthRate = 36; wispSystem.particleSize = 0.42
-                emberSystem.stretchFactor = 0.055
-                emberSystem.particleColor = UIColor(red: 0.56, green: 0.34, blue: 1.0, alpha: 0.88)
-                emberSystem.birthRate = 22; emberSystem.particleSize = 0.056
+                wispSystem.particleColor = UIColor(red: 0.08, green: 0.03, blue: 0.16, alpha: 0.74)
+                wispSystem.birthRate = 34; wispSystem.particleSize = 0.40
+                emberSystem.stretchFactor = 0.022
+                emberSystem.particleColor = UIColor(red: 0.56, green: 0.36, blue: 1.0, alpha: 0.84)
+                emberSystem.birthRate = 14; emberSystem.particleSize = 0.038
             case .shogunCataclysm:
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.12, green: 0.03, blue: 0.04, alpha: 0.68)
                 wispSystem.birthRate = 24; wispSystem.particleSize = 0.34
-                emberSystem.stretchFactor = 0.045
+                emberSystem.stretchFactor = 0.022
                 emberSystem.particleColor = UIColor(red: 0.92, green: 0.32, blue: 0.22, alpha: 0.78)
-                emberSystem.birthRate = 15; emberSystem.particleSize = 0.046
+                emberSystem.birthRate = 12; emberSystem.particleSize = 0.036
             case .shogunCharge:
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.18, green: 0.16, blue: 0.14, alpha: 0.24)
                 wispSystem.birthRate = 8; wispSystem.particleSize = 0.20
-                emberSystem.stretchFactor = 0.035
+                emberSystem.stretchFactor = 0.018
                 emberSystem.particleColor = UIColor(red: 0.94, green: 0.80, blue: 0.50, alpha: 0.68)
-                emberSystem.birthRate = 9; emberSystem.particleSize = 0.040
+                emberSystem.birthRate = 8; emberSystem.particleSize = 0.032
             case .inquisitorLight:
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.96, green: 0.88, blue: 0.62, alpha: 0.22)
                 wispSystem.birthRate = 12; wispSystem.particleSize = 0.24
-                emberSystem.stretchFactor = 0.04
+                emberSystem.stretchFactor = 0.020
                 emberSystem.particleColor = UIColor(red: 1.0, green: 0.88, blue: 0.44, alpha: 0.78)
-                emberSystem.birthRate = 14; emberSystem.particleSize = 0.046
+                emberSystem.birthRate = 11; emberSystem.particleSize = 0.036
             case .nonnaFlame:
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.14, green: 0.09, blue: 0.06, alpha: 0.56)
                 wispSystem.birthRate = 18; wispSystem.particleSize = 0.28
-                emberSystem.stretchFactor = 0.045
+                emberSystem.stretchFactor = 0.022
                 emberSystem.particleColor = UIColor(red: 0.96, green: 0.48, blue: 0.16, alpha: 0.80)
-                emberSystem.birthRate = 16; emberSystem.particleSize = 0.048
+                emberSystem.birthRate = 13; emberSystem.particleSize = 0.036
             case .nonnaEmber:
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.16, green: 0.11, blue: 0.08, alpha: 0.28)
                 wispSystem.birthRate = 8; wispSystem.particleSize = 0.18
-                emberSystem.stretchFactor = 0.035
+                emberSystem.stretchFactor = 0.018
                 emberSystem.particleColor = UIColor(red: 0.92, green: 0.56, blue: 0.24, alpha: 0.65)
-                emberSystem.birthRate = 8; emberSystem.particleSize = 0.040
+                emberSystem.birthRate = 8; emberSystem.particleSize = 0.032
             case .midnightShift:
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.03, green: 0.04, blue: 0.09, alpha: 0.66)
                 wispSystem.birthRate = 20; wispSystem.particleSize = 0.32
-                emberSystem.stretchFactor = 0.04
+                emberSystem.stretchFactor = 0.020
                 emberSystem.particleColor = UIColor(red: 0.48, green: 0.78, blue: 0.94, alpha: 0.68)
-                emberSystem.birthRate = 10; emberSystem.particleSize = 0.042
+                emberSystem.birthRate = 9; emberSystem.particleSize = 0.034
             case .midnightBlink:
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.08, green: 0.12, blue: 0.18, alpha: 0.36)
                 wispSystem.birthRate = 12; wispSystem.particleSize = 0.22
-                emberSystem.stretchFactor = 0.035
+                emberSystem.stretchFactor = 0.018
                 emberSystem.particleColor = UIColor(red: 0.64, green: 0.84, blue: 0.96, alpha: 0.72)
-                emberSystem.birthRate = 10; emberSystem.particleSize = 0.042
+                emberSystem.birthRate = 9; emberSystem.particleSize = 0.034
             case .midnightShadow:
                 wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.02, green: 0.03, blue: 0.07, alpha: 0.68)
                 wispSystem.birthRate = 22; wispSystem.particleSize = 0.34
-                emberSystem.stretchFactor = 0.045
+                emberSystem.stretchFactor = 0.022
                 emberSystem.particleColor = UIColor(red: 0.44, green: 0.76, blue: 0.94, alpha: 0.74)
-                emberSystem.birthRate = 14; emberSystem.particleSize = 0.044
+                emberSystem.birthRate = 11; emberSystem.particleSize = 0.036
             }
             node.addParticleSystem(wispSystem)
             node.addParticleSystem(emberSystem)
@@ -1300,18 +1300,18 @@ final class DuelOriginalVFX {
             sys.emissionDuration = 0.05
             sys.loops = false
             sys.particleImage = DuelProceduralVFXAssets.sparkNeedle
-            sys.particleLifeSpan = 0.26
-            sys.particleLifeSpanVariation = 0.10
-            sys.particleSize = 0.08
-            sys.particleSizeVariation = 0.03
-            sys.particleVelocity = 5.2
-            sys.particleVelocityVariation = 2.2
+            sys.particleLifeSpan = 0.22
+            sys.particleLifeSpanVariation = 0.08
+            sys.particleSize = 0.048
+            sys.particleSizeVariation = 0.018
+            sys.particleVelocity = 4.8
+            sys.particleVelocityVariation = 1.9
             sys.spreadingAngle = 115
-            sys.stretchFactor = 0.07
+            sys.stretchFactor = 0.032
             sys.blendMode = .additive
             sys.isLightingEnabled = false
             sys.isAffectedByGravity = true
-            sys.acceleration = SCNVector3(0, -7.2, 0)
+            sys.acceleration = SCNVector3(0, -7.8, 0)
             node.addParticleSystem(sys)
             root.addChildNode(node)
             sparkPool.append((node, sys))
@@ -1487,13 +1487,14 @@ final class DuelOriginalVFX {
         sys.reset()
         sys.particleImage = DuelProceduralVFXAssets.sparkNeedle
         sys.particleColor = color
-        sys.particleSize = max(0.075, size * 1.18)
-        sys.particleVelocity = speed * 1.12
+        sys.particleSize = min(0.056, max(0.032, size * 0.62))
+        sys.particleVelocity = min(6.2, speed * 0.92)
+        sys.stretchFactor = 0.032
         sys.spreadingAngle = spread
         sys.emittingDirection = direction
         sys.idleDuration = 0
         sys.emissionDuration = 0.055
-        sys.birthRate = (count * 1.35) / 0.055
+        sys.birthRate = min(count, 22) / 0.055
         sys.loops = false
         entry.node.addParticleSystem(sys)
     }
@@ -1547,45 +1548,45 @@ final class DuelOriginalVFX {
         entry.node.addParticleSystem(sys)
     }
 
-    /// Spawns tumbling 3D weathered basalt stone shards erupting from heavy pillar slams, throws, and wall splats.
-    private func spawnDebrisBurst(atX fx: Float, count: Int = 9, isShadow: Bool = false) {
-        let clamped = min(count, 12)
+    /// Spawns tumbling 3D weathered basalt stone chips erupting from heavy pillar slams, throws, and wall splats.
+    private func spawnDebrisBurst(atX fx: Float, count: Int = 8, isShadow: Bool = false) {
+        let clamped = min(count, 8)
         // Bound active debris count to keep GPU draw calls ultra-light.
-        while debrisChunks.count + clamped > 28, !debrisChunks.isEmpty {
+        while debrisChunks.count + clamped > 24, !debrisChunks.isEmpty {
             debrisChunks.removeFirst().node.removeFromParentNode()
         }
         let mat = SCNMaterial()
         mat.lightingModel = .physicallyBased
         mat.diffuse.contents = isShadow
-            ? UIColor(red: 0.14, green: 0.13, blue: 0.22, alpha: 1)
-            : UIColor(red: 0.42, green: 0.39, blue: 0.34, alpha: 1)
-        mat.roughness.contents = NSNumber(value: Float(0.92))
+            ? UIColor(red: 0.12, green: 0.11, blue: 0.20, alpha: 1)
+            : UIColor(red: 0.25, green: 0.23, blue: 0.21, alpha: 1)
+        mat.roughness.contents = NSNumber(value: Float(0.94))
         mat.metalness.contents = NSNumber(value: Float(0.0))
 
         for k in 0..<clamped {
             let phase = Float(k) * 1.37 + fx * 3.1
-            let sx = CGFloat(0.045 + 0.042 * abs(sin(phase * 1.9)))
-            let sy = CGFloat(0.032 + 0.034 * abs(cos(phase * 2.3)))
-            let sz = CGFloat(0.040 + 0.036 * abs(sin(phase * 3.1)))
-            let box = SCNBox(width: sx, height: sy, length: sz, chamferRadius: 0.008)
+            let sx = CGFloat(0.018 + 0.022 * abs(sin(phase * 1.9)))
+            let sy = CGFloat(0.012 + 0.016 * abs(cos(phase * 2.3)))
+            let sz = CGFloat(0.016 + 0.020 * abs(sin(phase * 3.1)))
+            let box = SCNBox(width: sx, height: sy, length: sz, chamferRadius: 0.004)
             box.materials = [mat]
             let node = SCNNode(geometry: box)
             node.castsShadow = false
             let spreadAngle = (Float(k) / Float(max(1, clamped - 1)) - 0.5) * 2.2
-            let offsetX = spreadAngle * 0.22
-            let offsetZ = sin(phase * 2.7) * 0.26
-            node.position = SCNVector3(fx + offsetX, 0.09, offsetZ)
-            let vx = spreadAngle * (1.8 + 1.4 * abs(cos(phase)))
-            let vy: Float = 3.2 + 2.4 * abs(sin(phase * 1.7))
-            let vz = sin(phase * 2.1) * 1.4
-            let spin = SIMD3<Float>(sin(phase) * 0.24, cos(phase * 1.4) * 0.26, sin(phase * 2.1) * 0.22)
+            let offsetX = spreadAngle * 0.20
+            let offsetZ = sin(phase * 2.7) * 0.24
+            node.position = SCNVector3(fx + offsetX, 0.06, offsetZ)
+            let vx = spreadAngle * (1.5 + 1.2 * abs(cos(phase)))
+            let vy: Float = 2.0 + 1.8 * abs(sin(phase * 1.7))
+            let vz = sin(phase * 2.1) * 1.1
+            let spin = SIMD3<Float>(sin(phase) * 0.28, cos(phase * 1.4) * 0.30, sin(phase * 2.1) * 0.26)
             root.addChildNode(node)
             debrisChunks.append(DebrisChunkFX(
                 node: node,
                 velocity: SIMD3<Float>(vx, vy, vz),
                 spin: spin,
                 age: 0,
-                duration: 38
+                duration: 32
             ))
         }
     }

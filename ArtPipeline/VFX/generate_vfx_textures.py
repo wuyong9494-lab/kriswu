@@ -53,29 +53,33 @@ def clamp8(v: float) -> int:
 
 
 def bake_spark_streak(out: Path) -> None:
-    """Incandescent forged-steel spark needle streak (bright white core -> warm amber tail)."""
-    w, h = 256, 64
-    img = Image.new("RGBA", (w, h))
+    """Incandescent forged-steel vertical spark needle (128x128 square, razor-thin along X, stretched along Y by SceneKit stretchFactor)."""
+    s = 128
+    img = Image.new("RGBA", (s, s))
     px = img.load()
-    for y in range(h):
-        ny = (y / (h - 1)) * 2.0 - 1.0
-        for x in range(w):
-            nx = x / (w - 1)  # 0=tail, 1=hot tip
-            # Asymmetric tear-drop taper (hot tip near x=0.78, long glowing tail toward x=0)
-            if nx < 0.78:
-                lx = (nx / 0.78) ** 0.75
-            else:
-                lx = max(0.0, 1.0 - ((nx - 0.78) / 0.22) ** 1.35)
-            width_at_x = max(0.08, 0.20 + 0.65 * lx)
-            rad_y = abs(ny) / width_at_x
-            core = math.exp(-rad_y * rad_y * 4.2) * (lx ** 0.85)
-            glow = math.exp(-rad_y * rad_y * 1.3) * (lx ** 1.1) * 0.55
+    for y in range(s):
+        ny = y / (s - 1)  # 0=hot leading tip, 1=fading tail (SceneKit stretches along vertical Y axis)
+        # Smooth teardrop envelope along vertical velocity axis
+        if ny < 0.26:
+            ly = max(0.0, (ny / 0.26) ** 0.72)
+        else:
+            ly = max(0.0, (1.0 - (ny - 0.26) / 0.74) ** 1.45)
+        # Keep needle strictly razor-thin across horizontal X so additive stacking never creates blobs!
+        width_at_y = max(0.016, 0.022 + 0.068 * ly)
+        for x in range(s):
+            nx = (x / (s - 1)) * 2.0 - 1.0  # -1..+1 perpendicular cross-section
+            if abs(nx) > 0.28 or ly <= 0.001:
+                px[x, y] = (0, 0, 0, 0)
+                continue
+            rad_x = abs(nx) / width_at_y
+            core = math.exp(-rad_x * rad_x * 4.8) * (ly ** 0.75)
+            glow = math.exp(-rad_x * rad_x * 1.35) * (ly ** 1.15) * 0.42
             intensity = min(1.0, core + glow)
-            # Keep white-tinted neutral so SceneKit particleColor multiplies cleanly!
-            r = min(1.0, intensity * 1.15)
-            g = min(1.0, (core * 1.05 + glow * 0.82))
-            b = min(1.0, (core * 0.95 + glow * 0.52))
-            a = min(1.0, intensity ** 0.85)
+            # Clean incandescent white core so SceneKit particleColor tints gold, cyan, and violet sharply
+            r = min(1.0, core * 1.12 + glow * 0.96)
+            g = min(1.0, core * 1.05 + glow * 0.88)
+            b = min(1.0, core * 0.96 + glow * 0.76)
+            a = min(1.0, intensity ** 0.92)
             px[x, y] = (clamp8(r), clamp8(g), clamp8(b), clamp8(a))
     img.save(out)
 
