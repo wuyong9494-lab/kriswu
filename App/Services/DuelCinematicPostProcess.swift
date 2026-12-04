@@ -28,13 +28,61 @@ final class DuelCinematicPostProcess {
 
     init() {
         let definition: [String: Any] = [
+            "targets": [
+                "bloomHalf": [
+                    "type": "color",
+                    "scaleFactor": 0.5,
+                ],
+                "bloomQuarter": [
+                    "type": "color",
+                    "scaleFactor": 0.25,
+                ],
+                "bloomUp": [
+                    "type": "color",
+                    "scaleFactor": 0.5,
+                ],
+            ],
             "passes": [
+                "bloom_extract": [
+                    "draw": "DRAW_QUAD",
+                    "metalVertexShader": "duelCinemaQuadVertex",
+                    "metalFragmentShader": "duelBloomExtractFragment",
+                    "inputs": [
+                        "colorSampler": "COLOR",
+                    ],
+                    "outputs": [
+                        "color": "bloomHalf",
+                    ],
+                ],
+                "kawase_down": [
+                    "draw": "DRAW_QUAD",
+                    "metalVertexShader": "duelCinemaQuadVertex",
+                    "metalFragmentShader": "duelKawaseDownFragment",
+                    "inputs": [
+                        "srcSampler": "bloomHalf",
+                    ],
+                    "outputs": [
+                        "color": "bloomQuarter",
+                    ],
+                ],
+                "kawase_up": [
+                    "draw": "DRAW_QUAD",
+                    "metalVertexShader": "duelCinemaQuadVertex",
+                    "metalFragmentShader": "duelKawaseUpFragment",
+                    "inputs": [
+                        "srcSampler": "bloomQuarter",
+                    ],
+                    "outputs": [
+                        "color": "bloomUp",
+                    ],
+                ],
                 "cinema_impact": [
                     "draw": "DRAW_QUAD",
                     "metalVertexShader": "duelCinemaQuadVertex",
                     "metalFragmentShader": "duelCinemaImpactFragment",
                     "inputs": [
                         "colorSampler": "COLOR",
+                        "bloomSampler": "bloomUp",
                         "cinemaParams": "cinemaParamsSymbol",
                     ],
                     "outputs": [
@@ -42,7 +90,7 @@ final class DuelCinematicPostProcess {
                     ],
                 ],
             ],
-            "sequence": ["cinema_impact"],
+            "sequence": ["bloom_extract", "kawase_down", "kawase_up", "cinema_impact"],
             "symbols": [
                 "cinemaParamsSymbol": ["type": "vec4"],
             ],
@@ -58,7 +106,9 @@ final class DuelCinematicPostProcess {
         tintMode = tint.rawValue
     }
 
-    /// Advances smooth exponential decay and binds/unbinds the Metal technique on `view`.
+    /// Advances smooth exponential decay and keeps the 4-pass Metal cinema pipeline
+    /// (CAS micro-sharpening + Dual-Kawase optical bloom + combat impact pulse) live
+    /// whenever thermal/display budgets allow, cleanly detaching on AirPlay or ThermalSafe.
     func step(on view: SCNView, allowPostFX: Bool) {
         guard allowPostFX, let technique else {
             if attached {
@@ -70,13 +120,13 @@ final class DuelCinematicPostProcess {
             vignetteLevel = 0
             return
         }
-        if chromaLevel > 0.008 || flashLevel > 0.008 || vignetteLevel > 0.008 {
-            if !attached {
-                view.technique = technique
-                attached = true
-            }
-            let params = SCNVector4(chromaLevel, flashLevel, vignetteLevel, tintMode)
-            technique.setObject(NSValue(scnVector4: params), forKeyedSubscript: "cinemaParamsSymbol" as NSCopying)
+        if !attached {
+            view.technique = technique
+            attached = true
+        }
+        let params = SCNVector4(chromaLevel, flashLevel, vignetteLevel, tintMode)
+        technique.setObject(NSValue(scnVector4: params), forKeyedSubscript: "cinemaParamsSymbol" as NSCopying)
+        if chromaLevel > 0.004 || flashLevel > 0.004 || vignetteLevel > 0.004 {
             chromaLevel *= 0.80
             flashLevel *= 0.72
             vignetteLevel *= 0.84
@@ -84,10 +134,6 @@ final class DuelCinematicPostProcess {
             chromaLevel = 0
             flashLevel = 0
             vignetteLevel = 0
-            if attached {
-                view.technique = nil
-                attached = false
-            }
         }
     }
 

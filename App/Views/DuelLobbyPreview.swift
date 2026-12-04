@@ -199,6 +199,8 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
     private var equippedIdle: DuelWeaponClip?
     private var idleDriver: CADisplayLink?
     private var idleTick = 0
+    private var flourishRemainingTicks = 0
+    private static let flourishDurationTicks = 44
     private var lastIdleTime: CFTimeInterval?
     private var accumulatedIdleTime: CFTimeInterval = 0
     private(set) var yaw: Float = .pi
@@ -279,6 +281,10 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(zoomCharacter(_:)))
         pinch.delegate = self
         addGestureRecognizer(pinch)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(flourishCharacter(_:)))
+        tap.numberOfTapsRequired = 1
+        tap.require(toFail: rotate)
+        addGestureRecognizer(tap)
         if let envURL = DuelEnvironmentAssetCache.bundledHDRURL(named: stageTheme.hdrResourceName)
             ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
             world.lightingEnvironment.contents = envURL
@@ -528,8 +534,16 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
     func renderIdle(at tick: Int) {
         if let cascadeur = cascadeurCharacter {
             let period = max(60, cascadeur.idlePeriodTicks)
-            idleTick = tick % period
-            cascadeur.applyShowroomIdle(progress: Float(idleTick) / Float(period))
+            if flourishRemainingTicks > 0 {
+                let elapsed = Self.flourishDurationTicks - flourishRemainingTicks
+                let progress = Float(elapsed) / Float(max(1, Self.flourishDurationTicks))
+                cascadeur.applyShowroomFlourish(progress: progress)
+                flourishRemainingTicks = max(0, flourishRemainingTicks - 1)
+                idleTick = tick % period
+            } else {
+                idleTick = tick % period
+                cascadeur.applyShowroomIdle(progress: Float(idleTick) / Float(period))
+            }
             cascadeur.root.position = SCNVector3(4.7, 0.015, -0.35)
             cascadeur.clampShowroomGround(targetY: 0)
             showroomFrameCount += 1
@@ -579,6 +593,13 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
     @objc private func zoomCharacter(_ gesture: UIPinchGestureRecognizer) {
         scalePreview(by: Float(gesture.scale))
         gesture.scale = 1
+    }
+    @objc private func flourishCharacter(_ gesture: UITapGestureRecognizer) {
+        guard cascadeurCharacter != nil, flourishRemainingTicks == 0 else { return }
+        flourishRemainingTicks = Self.flourishDurationTicks
+        DuelOriginalSound.shared.play(.bladeWhooshLight)
+        DuelHapticsEngine.shared.play(.uiTick)
+        setNeedsDisplay()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -728,7 +749,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         }
         if let previousHero { previousAssets?.releaseCharacter(for: previousHero) }
         selectedHero = hero
-        idleTick = 0; yaw = nextCascadeur != nil ? 0 : .pi; zoom = Self.defaultZoom
+        idleTick = 0; flourishRemainingTicks = 0; yaw = nextCascadeur != nil ? 0 : .pi; zoom = Self.defaultZoom
         updateCameraFraming()
         scene.rootNode.addChildNode(nextRoot)
         startIdle()
@@ -741,6 +762,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         cascadeurLoadTask = nil
         sanctuaryStageTask?.cancel()
         sanctuaryStageTask = nil
+        flourishRemainingTicks = 0
         stopIdle()
         NotificationCenter.default.removeObserver(self)
         gestureRecognizers?.forEach { removeGestureRecognizer($0) }

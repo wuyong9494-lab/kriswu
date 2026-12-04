@@ -85,7 +85,7 @@ def validate_glb(path: str, is_stage: bool = False, strict: bool = False) -> int
         if mr_idx is not None:
             im = load_tex(gltf, bin_chunk, mr_idx)
             im_s = im.resize((min(256, im.width), min(256, im.height)), Image.NEAREST)
-            px = list(im_s.getdata())
+            px = list(im_s.get_flattened_data() if hasattr(im_s, "get_flattened_data") else im_s.getdata())
             r_vals = [p[0] for p in px]
             r_mean = sum(r_vals) / len(r_vals)
             r_std = math.sqrt(sum((v - r_mean) ** 2 for v in r_vals) / len(r_vals))
@@ -124,7 +124,7 @@ def validate_glb(path: str, is_stage: bool = False, strict: bool = False) -> int
         # 4. Catch over-bright / over-saturated toy-plastic albedo
         if bc_idx is not None and not is_skin:
             im = load_tex(gltf, bin_chunk, bc_idx).resize((128, 128), Image.NEAREST)
-            px = list(im.getdata())
+            px = list(im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata())
             lums = sorted((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 for r, g, b in px)
             sats = [((max(r, g, b) - min(r, g, b)) / max(r, g, b)) if max(r, g, b) > 0 else 0.0 for r, g, b in px]
             p95_lum = lums[int(0.95 * len(lums))]

@@ -161,6 +161,7 @@ public struct DuelGame: Equatable, Sendable {
         public var parryCooldownTicks = 0
         public var evadeWindowTicks = 0
         public var evadeCooldownTicks = 0
+        public var parryEmpowerTicks = 0
     }
     public struct Projectile: Equatable, Sendable {
         public enum Kind: UInt8, Codable, Equatable, Sendable {
@@ -169,9 +170,9 @@ public struct DuelGame: Equatable, Sendable {
             case emperorShadowDart = 2
         }
         public let id: Int
-        public let owner: Int
+        public var owner: Int
         public var x: Int
-        public let direction: Int
+        public var direction: Int
         public var lifetime = 65
         public let kind: Kind
         public init(id: Int, owner: Int, x: Int, direction: Int, lifetime: Int = 65, kind: Kind = .salvationPillar) {
@@ -582,6 +583,25 @@ public struct DuelGame: Equatable, Sendable {
             shogunStates[i]?.heavyChargeTicks = 0
         }
         botHeld = .neutral
+    }
+    /// Tutorial/Prologue helper that fills shadow energy for Beat 3 ("暗影觉醒终结") cleanly.
+    public mutating func grantPrologueShadowEnergy(side: Int = 0) {
+        guard mode == .tutorial, fighters.indices.contains(side) else { return }
+        fighters[side].energy = 100
+        if var shogun = shogunStates[side] {
+            shogun.shadowEnergy = 100
+            shogunStates[side] = shogun
+        }
+        switch arenaKitStates[side] {
+        case .emperor(var emp):
+            emp.shadowEnergy = 100; arenaKitStates[side] = .emperor(emp)
+        case .legionKing(var lk):
+            lk.shadowEnergy = 100; arenaKitStates[side] = .legionKing(lk)
+        case .monkeyKing(var mk):
+            mk.shadowEnergy = 100; arenaKitStates[side] = .monkeyKing(mk)
+        default:
+            break
+        }
     }
     public static func data(_ move: Move, hero: Hero, chargeTicks: Int = 0,
                             ruleset: CombatRuleset = .laboratory,
@@ -1114,6 +1134,12 @@ public struct DuelGame: Equatable, Sendable {
                     nextProjectile += 1
                     projectiles.append(.init(id: nextProjectile, owner: i, x: fighters[i].x + fighters[i].facing * 460,
                                              direction: fighters[i].facing, lifetime: 46, kind: .emperorShadowDart))
+                    if talent(for: i).tier1 == .right {
+                        // Mechanism Talent — 疾影双镖: Twin Rapid Shadow Dart Volley!
+                        nextProjectile += 1
+                        projectiles.append(.init(id: nextProjectile, owner: i, x: fighters[i].x + fighters[i].facing * 240,
+                                                 direction: fighters[i].facing, lifetime: 48, kind: .emperorShadowDart))
+                    }
                     attack.spawned = true
                 }
             } else if ruleset == .shadowArena && fighters[i].hero == .ember && attack.move == .skill1,
@@ -1233,8 +1259,22 @@ public struct DuelGame: Equatable, Sendable {
             }()
             projectiles[index].x += projectiles[index].direction * speed
             projectiles[index].lifetime -= 1
-            let p = projectiles[index], target = fighters[1 - p.owner]
+            let p = projectiles[index], defIdx = 1 - p.owner, target = fighters[defIdx]
             let hitRadius = p.kind == .salvationPillar ? 440 : 380
+            // Mechanism Talent — 孙登·如意反震 (Tier 1 Right): Back+Weapon Staff Spin reflects enemy projectiles!
+            if ruleset == .shadowArena && target.hero == .ember && talent(for: defIdx).tier1 == .right,
+               let defAtk = target.attack, defAtk.move == .weaponBack, defAtk.age >= 2 && defAtk.age <= 24,
+               abs(p.x - target.x) < hitRadius + 240 && target.knockdown == 0 {
+                projectiles[index].owner = defIdx
+                projectiles[index].direction = -p.direction
+                projectiles[index].x = target.x + (-p.direction) * (hitRadius + 120)
+                projectiles[index].lifetime = max(42, p.lifetime)
+                fighters[defIdx].flash = 8
+                awardArenaEnergy(to: defIdx, amount: 12)
+                hitStop = max(hitStop, 6)
+                events.append(.bladeClash(x: p.x, y: target.y + 1180))
+                continue
+            }
             if abs(p.x - target.x) < hitRadius && target.y < 1100 && target.knockdown == 0 && target.invulnerable == 0 {
                 if p.kind == .shadowKunai {
                     let kunaiData = MoveData(startup: 0, active: 1, recovery: 0, reach: 360,
@@ -1259,7 +1299,6 @@ public struct DuelGame: Equatable, Sendable {
                 projectiles.remove(at: index)
             } else if ruleset == .shadowArena && abs(p.x - target.x) < hitRadius && target.y < 1100 &&
                       target.knockdown == 0 && target.invulnerable > 0 && target.evadeWindowTicks > 0 {
-                let defIdx = 1 - p.owner
                 fighters[defIdx].evadeWindowTicks = 0
                 fighters[defIdx].guardMeter = min(1000, fighters[defIdx].guardMeter + 140)
                 fighters[defIdx].flash = 8
@@ -2006,6 +2045,7 @@ public struct DuelGame: Equatable, Sendable {
         if f.parryCooldownTicks > 0 { f.parryCooldownTicks -= 1 }
         if f.evadeWindowTicks > 0 { f.evadeWindowTicks -= 1 }
         if f.evadeCooldownTicks > 0 { f.evadeCooldownTicks -= 1 }
+        if f.parryEmpowerTicks > 0 { f.parryEmpowerTicks -= 1 }
         if f.attack == nil { f.facing = fighters[1 - i].x >= f.x ? 1 : -1 }
         let isChargingShogunHeavy = (shogunStates[i]?.heavyChargeTicks ?? 0) > 0
         if ruleset == .shadowArena {
@@ -2751,9 +2791,13 @@ public struct DuelGame: Equatable, Sendable {
                   case .midnight(let atkMid) = arenaKitStates[attacker] else { return false }
             return atkMid.isNocturneReady
         }()
+        let wuYongParryEmpowered: Bool = ruleset == .shadowArena && !isCompanion && !data.isThrow && !move.isKick &&
+            fighters[attacker].hero == .wuYong && fighters[attacker].parryEmpowerTicks > 0 && talent(for: attacker).tier1 == .left
+        let monkeyPillarGuardBreak: Bool = ruleset == .shadowArena && !isCompanion &&
+            fighters[attacker].hero == .ember && move == .monkeyHeavenlyPillar && talent(for: attacker).tier2 == .right
         let attackerBreaksBlock: Bool = {
             guard !isCompanion else { return false }
-            if midnightNocturneArmed { return true }
+            if midnightNocturneArmed || wuYongParryEmpowered || monkeyPillarGuardBreak { return true }
             if ruleset == .shadowArena && (data.breaksBlock || data.isShadow || data.isCritical || shogunStates[attacker]?.isCataclysm == true) {
                 return true
             }
@@ -2772,6 +2816,10 @@ public struct DuelGame: Equatable, Sendable {
                 target.guardMeter = min(1000, target.guardMeter + 220)
                 target.stun = 0
                 target.flash = 10
+                if target.hero == .wuYong && talent(for: defender).tier1 == .left {
+                    // Mechanism Talent — 疾速破甲居合: Perfect Parry empowers next weapon strike into Unblockable Crimson Flash!
+                    target.parryEmpowerTicks = 180
+                }
                 fighters[defender] = target
                 awardArenaEnergy(to: defender, amount: 18)
                 target = fighters[defender]
@@ -2799,7 +2847,7 @@ public struct DuelGame: Equatable, Sendable {
             if attackerBreaksBlock {
                 target.guardMeter = 0
                 target.guarding = false
-                target.stun = max(target.stun, 24)
+                target.stun = max(target.stun, monkeyPillarGuardBreak ? 34 : 24)
                 events.append(.guardBreak(defender: defender))
             } else if ruleset == .shadowArena {
                 // Active Guard Integrity / Posture drain: prevents infinite turtling & rewards Crimson Edge pressure!
@@ -3126,15 +3174,23 @@ public struct DuelGame: Equatable, Sendable {
         }
         var talentGuaranteedCrit = false
         var talentBonusCritPct = 0
+        var emperorTransformJuggleLaunch = false
         if !isCompanion && ruleset == .shadowArena {
             switch fighters[attacker].hero {
             case .wuYong:
+                if wuYongParryEmpowered {
+                    // Mechanism Talent — 疾速破甲居合: consume Parry Empower for +22% Unblockable Crimson Flash!
+                    fighters[attacker].parryEmpowerTicks = 0
+                    damage = (damage * 122) / 100
+                    effectiveHitStop += 3
+                }
                 if atkTalent.tier3 == .left && (data.isShadow || cataclysmConsumed) {
                     damage = (damage * 114) / 100
                 }
             case .liu:
                 if move == .emperorTransform && atkTalent.tier3 == .left {
                     damage = (damage * 125) / 100
+                    emperorTransformJuggleLaunch = true
                 } else if move == .emperorBeastShadowJump && atkTalent.tier2 == .right {
                     damage = (damage * 116) / 100
                 }
@@ -3146,6 +3202,15 @@ public struct DuelGame: Equatable, Sendable {
                     damage = (damage * 120) / 100
                 } else if atkTalent.tier3 == .left && (data.isShadow || (legionKingState(attacker)?.isShadowEmpowered == true && move == .heavy)) {
                     damage = (damage * 114) / 100
+                }
+                if atkTalent.tier3 == .left && !move.isKick && !data.isThrow {
+                    let isLowHP = target.health * 100 <= defenderMaxHP * 22
+                    let isGuardBroken = !target.guarding && target.stun >= 24
+                    if isLowHP || isGuardBroken {
+                        // Mechanism Talent — 军团处决: +45% Execution Strike on low-HP or guard-broken foes!
+                        damage = (damage * 145) / 100
+                        effectiveHitStop = max(effectiveHitStop, 12)
+                    }
                 }
             case .ember:
                 if move == .monkeyAscensionPlunge && atkTalent.tier2 == .left {
@@ -3179,9 +3244,14 @@ public struct DuelGame: Equatable, Sendable {
         var armored = false
         if !cataclysmConsumed && !nonnaExecuted && !data.isThrow, let defAttack = target.attack {
             let defData = moveData(defAttack.move, hero: target.hero, chargeTicks: defAttack.chargeTicks)
-            if defData.armorStart >= 0 && defAttack.age >= defData.armorStart && defAttack.age < defData.armorEnd {
+            let legionEarlyArmor = ruleset == .shadowArena && target.hero == .gale && defAttack.move == .heavy && defTalent.tier1 == .right
+            let armorStart = legionEarlyArmor ? min(5, defData.armorStart >= 0 ? defData.armorStart : 5) : defData.armorStart
+            let armorEnd = legionEarlyArmor ? max(defData.armorEnd, defData.startup + defData.active) : defData.armorEnd
+            if armorStart >= 0 && defAttack.age >= armorStart && defAttack.age < armorEnd {
                 armored = true
-                damage = max(1, (damage * 4) / 10)
+                let isEarlyTalentWindow = legionEarlyArmor && (defData.armorStart < 0 || defAttack.age < defData.armorStart)
+                // Early Heavy Super-Armor talent absorbs with 35% damage reduction (65% taken); native late hyper-armor reduces to 40%.
+                damage = max(1, isEarlyTalentWindow ? (damage * 65) / 100 : (damage * 4) / 10)
                 events.append(.shogunArmorAbsorbed(defender: defender))
                 if case .nonna(var defNonna) = arenaKitStates[defender], !defNonna.wolfActive {
                     defNonna.gainFlame(16)
@@ -3267,7 +3337,8 @@ public struct DuelGame: Equatable, Sendable {
                 target.frozenTicks = 0
                 if ruleset == .shadowArena && target.health > 0 {
                     let wasAirborne = target.y > 0
-                    let launches = data.launchVelocityY > 0
+                    let launches = data.launchVelocityY > 0 || emperorTransformJuggleLaunch
+                    let effectiveLaunchV = emperorTransformJuggleLaunch ? max(128, data.launchVelocityY) : data.launchVelocityY
                     if wasAirborne && target.juggleHits < 2 {
                         // Mid-air Juggle continuation!
                         target.juggleHits += 1
@@ -3279,11 +3350,11 @@ public struct DuelGame: Equatable, Sendable {
                             target.knockdown = 0
                             target.velocityY = max(target.velocityY, 105)
                         }
-                    } else if launches && !data.knockdown && !nonnaExecuted {
+                    } else if launches && (!data.knockdown || emperorTransformJuggleLaunch) && !nonnaExecuted {
                         // Launch cleanly into Juggle state (knockdown = 0 while airborne!)
                         target.stun = max(effectiveStun, 32)
                         target.knockdown = 0
-                        target.velocityY = data.launchVelocityY
+                        target.velocityY = effectiveLaunchV
                         target.juggleHits = 0
                     } else {
                         target.stun = effectiveStun
@@ -3367,8 +3438,16 @@ public struct DuelGame: Equatable, Sendable {
                     fighters[attacker].energy = atkShogun.shadowEnergy
                     handleShogunPhaseTransition(owner: attacker, phase: .cataclysm)
                 }
-            } else if data.shadowGain > 0 && !cataclysmConsumed {
-                awardShogunShadow(to: attacker, amount: data.shadowGain)
+            } else {
+                // Mechanism Talent — 吴庸·影刃噬魂 (Tier 2 Left): Shadow Form weapon strikes heal 15% of damage dealt!
+                if ruleset == .shadowArena && atkTalent.tier2 == .left && !move.isKick && !data.isThrow &&
+                    shogunStates[attacker]?.isInShadow == true {
+                    let shadowHeal = max(1, (damage * 15) / 100)
+                    fighters[attacker].health = min(attackerMaxHP, fighters[attacker].health + shadowHeal)
+                }
+                if data.shadowGain > 0 && !cataclysmConsumed {
+                    awardShogunShadow(to: attacker, amount: data.shadowGain)
+                }
             }
         } else {
             switch arenaKitStates[attacker] {

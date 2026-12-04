@@ -156,6 +156,7 @@ final class DuelSession: ObservableObject {
     @Published private(set) var shortCallout = ""
     @Published private(set) var sideDamagePopups: [DuelDamagePopup?] = [nil, nil]
     @Published private(set) var tutorialStep = 0
+    @Published private(set) var prologueState = DuelPrologueState()
     @Published private(set) var report = ""
     @Published var cinematicBanner = ""
     @Published var ultimateFlashColor: Color? = nil
@@ -381,6 +382,11 @@ final class DuelSession: ObservableObject {
         activeComboTrial = DuelComboTrialTracker(trial: nextTrial)
         practiceDummyMode = nextTrial.dummyMode
         game.practiceDummyMode = nextTrial.dummyMode
+        DuelHapticsEngine.shared.play(.uiTick)
+    }
+
+    func skipPrologue() {
+        prologueState.skip()
         DuelHapticsEngine.shared.play(.uiTick)
     }
 
@@ -1045,6 +1051,35 @@ final class DuelSession: ObservableObject {
                attack.move == .skill1 || attack.move == .skill2 {
                 practicedSkills.insert(attack.move)
                 if practicedSkills.count == 2 { tutorialStep = 4 }
+            }
+            if !setup.originalWeapons && prologueState.isActive {
+                let oppIdx = 1 - localFighterIndex
+                let enemyWindup: Bool = {
+                    guard let enemyAtk = presentedGame.fighters[oppIdx].attack else { return false }
+                    let enemyData = presentedGame.moveData(forFighter: oppIdx, move: enemyAtk.move, chargeTicks: enemyAtk.chargeTicks)
+                    return enemyAtk.age >= max(0, enemyData.startup - 6) && enemyAtk.age < enemyData.startup
+                }()
+                let playerShadowActive: Bool = {
+                    if presentedGame.shogunState(localFighterIndex)?.isInShadow == true { return true }
+                    if presentedGame.emperorState(localFighterIndex)?.isBeastForm == true { return true }
+                    if presentedGame.legionKingState(localFighterIndex)?.isShadowEmpowered == true { return true }
+                    if presentedGame.monkeyKingState(localFighterIndex)?.hasHeavenlyAura == true { return true }
+                    return false
+                }()
+                let advanced = prologueState.observe(
+                    events: presentedGame.events,
+                    enemyAttackingWindup: enemyWindup,
+                    playerShadowActive: playerShadowActive
+                )
+                if advanced {
+                    DuelHapticsEngine.shared.play(.uiTick)
+                    if prologueState.beat == .shadowAwakening {
+                        game.grantPrologueShadowEnergy(side: localFighterIndex)
+                    } else if prologueState.beat == .completed {
+                        DuelRiftTowerStore.shared.recordStandardMatch(hero: setup.hero, won: true, parries: 1)
+                        DuelGameCenterService.shared.reportAchievement(id: "com.kriswu.bladerift.ach.first_win")
+                    }
+                }
             }
         }
         if presentedGame.weaponFight?.missedMeleeSeats.contains(localFighterIndex) == true {
@@ -1907,7 +1942,56 @@ private struct DuelMatchContent: View {
             VStack(spacing: 4) {
                 hud
                 if session.setup.mode == .tutorial {
-                    Text(session.tutorial).font(.caption.bold()).padding(8).background(.black.opacity(0.65), in: Capsule())
+                    if !session.setup.originalWeapons && !session.prologueState.skipped {
+                        HStack(spacing: 10) {
+                            Image(systemName: session.prologueState.slowMoParryPromptActive ? "shield.lefthalf.filled" : (session.prologueState.beat == .completed ? "checkmark.seal.fill" : "sparkles"))
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(session.prologueState.slowMoParryPromptActive
+                                                 ? Color(red: 0.42, green: 0.88, blue: 1.0)
+                                                 : Color(red: 0.96, green: 0.82, blue: 0.42))
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(session.prologueState.beat.title)
+                                        .font(.system(size: 11.5, weight: .heavy))
+                                        .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.50))
+                                    if session.prologueState.beat == .threeHitPressure {
+                                        Text("\(session.prologueState.hitCounter)/3")
+                                            .font(.system(size: 10.5, weight: .heavy, design: .rounded).monospacedDigit())
+                                            .foregroundStyle(.white)
+                                    } else if session.prologueState.slowMoParryPromptActive {
+                                        Text("慢镜弹反！")
+                                            .font(.system(size: 10, weight: .black))
+                                            .foregroundStyle(.black)
+                                            .padding(.horizontal, 5).padding(.vertical, 1)
+                                            .background(Color(red: 0.45, green: 0.92, blue: 1.0), in: Capsule())
+                                    }
+                                }
+                                Text(session.prologueState.beat.instruction)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.90))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
+                            }
+                            if session.prologueState.isActive {
+                                Button("跳过序章") {
+                                    session.skipPrologue()
+                                }
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("跳过序章教学")
+                                .accessibilityIdentifier("duel.prologue.skip")
+                            }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.70), in: Capsule())
+                        .overlay(Capsule().stroke(Color(red: 0.86, green: 0.68, blue: 0.36).opacity(0.55), lineWidth: 1))
+                        .accessibilityIdentifier("duel.prologue.banner")
+                    } else {
+                        Text(session.tutorial).font(.caption.bold()).padding(8).background(.black.opacity(0.65), in: Capsule())
+                    }
                 }
                 if !session.setup.originalWeapons {
                     shadowArenaOverlayCallouts

@@ -58,6 +58,16 @@ public enum DuelStageSelection: Equatable, Hashable, Codable, Sendable {
         }
     }
 
+    public var shortTitle: String {
+        switch self {
+        case .fixed(.sanctuary): return "古寺"
+        case .fixed(.bambooShrine): return "竹林"
+        case .fixed(.crimsonCliff): return "赤壁"
+        case .fixed(.frostBridge): return "雪桥"
+        case .random: return "随机"
+        }
+    }
+
     public func resolve(seed: UInt64 = UInt64.random(in: 1...UInt64.max)) -> DuelStageTheme {
         switch self {
         case .fixed(let theme): return theme

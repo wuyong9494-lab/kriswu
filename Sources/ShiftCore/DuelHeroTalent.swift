@@ -71,10 +71,10 @@ public enum DuelHeroTalent {
         case .wuYong:
             return [
                 Tier(id: 0, label: "第一重 · 刀意",
-                     left: Option(branch: .left, title: "疾速居合", summary: "重击蓄力速度 +25%"),
+                     left: Option(branch: .left, title: "疾速破甲居合", summary: "重击蓄力 +25%；完美弹反后下一次武器斩化为破防红闪 (+22% 伤害)"),
                      right: Option(branch: .right, title: "死士余震", summary: "死士突袭眩晕延长 +12 帧")),
                 Tier(id: 1, label: "第二重 · 威压",
-                     left: Option(branch: .left, title: "影刃贪噬", summary: "暗影能量获取 +20%"),
+                     left: Option(branch: .left, title: "影刃噬魂", summary: "暗影能量获取 +20%；暗影形态武器斩附带 15% 吸血"),
                      right: Option(branch: .right, title: "铁甲霸权", summary: "无情突进踢冷却缩短 30%")),
                 Tier(id: 2, label: "第三重 · 霸主",
                      left: Option(branch: .left, title: "灾变狂斩", summary: "暗影技与灾变斩伤害 +14%"),
@@ -84,34 +84,34 @@ public enum DuelHeroTalent {
             return [
                 Tier(id: 0, label: "第一重 · 影仪",
                      left: Option(branch: .left, title: "影镖聚能", summary: "人形态蓄影速度 +25%"),
-                     right: Option(branch: .right, title: "疾影飞镖", summary: "远程飞镖/影刺冷却缩短 25%")),
+                     right: Option(branch: .right, title: "疾影双镖", summary: "远程冷却 -25%，人形态一次连发两枚暗影飞镖")),
                 Tier(id: 1, label: "第二重 · 兽性",
                      left: Option(branch: .left, title: "噬血狂爪", summary: "暗影兽爪击命中与格挡吸血 +35%"),
                      right: Option(branch: .right, title: "兽影裂空", summary: "兽态暗影扑杀伤害 +16%")),
                 Tier(id: 2, label: "第三重 · 降临",
-                     left: Option(branch: .left, title: "震波爆发", summary: "变身暗影兽震波伤害 +25%"),
+                     left: Option(branch: .left, title: "震波浮空", summary: "变身震波伤害 +25%，并击飞浮空对手衔接空连"),
                      right: Option(branch: .right, title: "暗影狂怒", summary: "暗影兽形态暴击率 +8%"))
             ]
         case .gale:
             return [
                 Tier(id: 0, label: "第一重 · 铁链",
                      left: Option(branch: .left, title: "鬼链疾驰", summary: "暗影锁链冷却缩短 25%"),
-                     right: Option(branch: .right, title: "重锁破甲", summary: "暗影锁链命中伤害 +20%")),
+                     right: Option(branch: .right, title: "铁壁霸体", summary: "暗影锁链伤害 +20%；重剑第 5 帧即获霸体且减伤 35%")),
                 Tier(id: 1, label: "第二重 · 亡灵",
                      left: Option(branch: .left, title: "不灭庇护", summary: "暗影化身复苏额外 +220 生命"),
                      right: Option(branch: .right, title: "暗影增幅", summary: "暗影能量获取 +20%")),
                 Tier(id: 2, label: "第三重 · 军团",
-                     left: Option(branch: .left, title: "军团裁决", summary: "暗影技与强化重击伤害 +14%"),
+                     left: Option(branch: .left, title: "军团处决", summary: "暗影技伤害 +14%；对 22% 血下或破防目标斩杀 +45% 伤害"),
                      right: Option(branch: .right, title: "钢铁统御", summary: "最大生命值提升 +300"))
             ]
         case .ember:
             return [
                 Tier(id: 0, label: "第一重 · 腾云",
                      left: Option(branch: .left, title: "筋斗凌空", summary: "腾云攀棍冷却缩短 25%"),
-                     right: Option(branch: .right, title: "金箍蓄势", summary: "凌空闪避额外获得 +8 暗影")),
+                     right: Option(branch: .right, title: "如意反震", summary: "凌空闪避 +8 暗影；后+武器旋棍可直接反弹敌方飞行物")),
                 Tier(id: 1, label: "第二重 · 神柱",
                      left: Option(branch: .left, title: "俯冲必暴", summary: "攀棍俯冲劈棍必定触发暴击"),
-                     right: Option(branch: .right, title: "定海霸体", summary: "定海神柱天降伤害 +15%")),
+                     right: Option(branch: .right, title: "定海破防", summary: "定海神柱伤害 +15%，并附带强力破防震荡波")),
                 Tier(id: 2, label: "第三重 · 齐天",
                      left: Option(branch: .left, title: "齐天战意", summary: "全武器招式伤害 +8%"),
                      right: Option(branch: .right, title: "金刚之躯", summary: "最大生命值提升 +300"))

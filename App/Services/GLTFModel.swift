@@ -410,6 +410,12 @@ final class GLTFModel: @unchecked Sendable {
                         sources.append(GLTFModel.source(shading, .normal, width: 3))
                     }
                 }
+                if let tangentIndex = attributes["TANGENT"] {
+                    let tangents = reader.floats(tangentIndex)
+                    if tangents.count == count * 4 {
+                        sources.append(GLTFModel.source(tangents, .tangent, width: 4))
+                    }
+                }
                 if let uvIndex = attributes["TEXCOORD_0"] {
                     let uvs = reader.floats(uvIndex)
                     if uvs.count == count * 2 { sources.append(GLTFModel.source(uvs, .texcoord, width: 2)) }

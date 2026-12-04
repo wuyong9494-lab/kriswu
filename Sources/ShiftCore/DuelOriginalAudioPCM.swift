@@ -212,30 +212,43 @@ public enum DuelOriginalAudioPCM {
     }
 
     private static func synthesizeBlockClang() -> [Float] {
-        let duration = 0.26
+        let duration = 0.28
         let n = Int(duration * Double(sampleRate))
         var out = [Float](repeating: 0, count: n)
         var rng = PRNG(state: 8888)
         let sr = Double(sampleRate)
-        // Rich inharmonic forged-steel blade parry overtones + heavy guard-stop thud.
+        // 7-mode physical clamped-free Damascus steel bar resonance + initial edge-scrape transient + hilt thud.
         let modes: [(Double, Double, Double)] = [
-            (1180, 0.26, 15.0),
-            (1560, 0.34, 17.5),
-            (2390, 0.28, 21.0),
-            (3580, 0.20, 27.0),
-            (5140, 0.13, 36.0)
+            (1210, 0.24, 13.5),
+            (1685, 0.32, 16.0),
+            (2415, 0.28, 19.5),
+            (3490, 0.22, 24.0),
+            (4820, 0.16, 31.0),
+            (6240, 0.10, 42.0),
+            (7910, 0.06, 56.0)
         ]
+        var thudPhase = 0.0
+        var hp = 0.0, prevNoise = 0.0
         for i in 0..<n {
             let sec = Double(i) / sr
-            var sum = Double(rng.nextFloat()) * exp(-sec * 125.0) * 0.52
+            let nv = Double(rng.nextFloat())
+            hp = 0.78 * (hp + nv - prevNoise)
+            prevNoise = nv
+            // Crisp metallic scrape transient on first 18ms
+            let scrape = hp * exp(-sec * 130.0) * 0.56
+            var modal = 0.0
             for (f, g, decay) in modes {
-                sum += sin(2.0 * .pi * f * sec) * g * exp(-sec * decay)
+                let beat = 1.0 + 0.06 * sin(2.0 * .pi * 11.5 * sec)
+                modal += sin(2.0 * .pi * f * sec) * g * exp(-sec * decay) * beat
             }
-            let thud = tanh(sin(2.0 * .pi * 155.0 * sec) * 1.5) * exp(-sec * 40.0) * 0.28
-            let env = min(1.0, Double(i) / 16.0)
-            out[i] = Float(tanh((sum + thud) * 1.1) * env)
+            let thudFreq = 52.0 + 118.0 * exp(-sec * 34.0)
+            thudPhase += 2.0 * .pi * thudFreq / sr
+            let thud = tanh(sin(thudPhase) * 1.65) * exp(-sec * 36.0) * 0.30
+            let attack = min(1.0, Double(i) / 14.0)
+            let tail = sec > 0.23 ? max(0.0, (duration - sec) / 0.05) : 1.0
+            out[i] = Float(tanh((scrape + modal + thud) * 1.12) * attack * tail)
         }
-        return clampPeak(out, limit: 0.90)
+        return clampPeak(out, limit: 0.92)
     }
 
     private static func synthesizeGuardBreak() -> [Float] {
@@ -589,26 +602,55 @@ public enum DuelOriginalAudioPCM {
     }
 
     /// Original synthesized martial-arts vocal formant effort / hurt exhale (zero recorded speech).
+    /// Uses a bandlimited glottal pulse + aspirated breath noise routed through 3 parallel 2nd-order
+    /// vocal-tract resonant formant filters (F1, F2, F3) for organic, non-robotic martial efforts.
     private static func synthesizeVocalFormant(duration: Double, pitchStart: Double, pitchEnd: Double,
                                                f1: Double, f2: Double, seed: UInt64) -> [Float] {
         let n = Int(duration * Double(sampleRate))
         var out = [Float](repeating: 0, count: n)
         var rng = PRNG(state: seed)
         let sr = Double(sampleRate)
+        let f3 = 2580.0
+
+        func biquadCoeffs(freq: Double, bw: Double) -> (a1: Double, a2: Double, gain: Double) {
+            let r = exp(-.pi * bw / sr)
+            let cosW = cos(2.0 * .pi * freq / sr)
+            return (-2.0 * r * cosW, r * r, (1.0 - r * r) * 0.5)
+        }
+        let c1 = biquadCoeffs(freq: f1, bw: 95.0)
+        let c2 = biquadCoeffs(freq: f2, bw: 130.0)
+        let c3 = biquadCoeffs(freq: f3, bw: 190.0)
+
+        var y1a = 0.0, y1b = 0.0
+        var y2a = 0.0, y2b = 0.0
+        var y3a = 0.0, y3b = 0.0
         var glottalPhase = 0.0
+
         for i in 0..<n {
             let sec = Double(i) / sr
             let t = sec / duration
-            let pitch = pitchStart + (pitchEnd - pitchStart) * t
+            let pitch = pitchStart + (pitchEnd - pitchStart) * pow(t, 0.75)
             glottalPhase += pitch / sr
-            let pulse = sin(2.0 * .pi * glottalPhase) + 0.5 * sin(4.0 * .pi * glottalPhase)
-            let formant1 = sin(2.0 * .pi * f1 * sec) * 0.42
-            let formant2 = sin(2.0 * .pi * f2 * sec) * 0.24
-            let breath = Double(rng.nextFloat()) * 0.22
-            let env = min(1.0, t / 0.14) * pow(max(0.0, 1.0 - t), 1.35)
-            out[i] = Float(((pulse * 0.48 + breath) * (0.45 + formant1 + formant2)) * env)
+            if glottalPhase >= 1.0 { glottalPhase -= 1.0 }
+            // Rosenberg / LF-inspired asymmetric glottal wave (rich lower harmonics, natural rolloff)
+            let g = glottalPhase < 0.42
+                ? 0.5 * (1.0 - cos(.pi * glottalPhase / 0.42))
+                : (glottalPhase < 0.58 ? cos(.pi * (glottalPhase - 0.42) / 0.32) : 0.0)
+            let breath = Double(rng.nextFloat()) * (0.28 + 0.16 * (1.0 - t))
+            let exc = (g - 0.32) * 1.15 + breath * 0.45
+
+            let o1 = c1.gain * exc - c1.a1 * y1a - c1.a2 * y1b
+            y1b = y1a; y1a = o1
+            let o2 = c2.gain * exc - c2.a1 * y2a - c2.a2 * y2b
+            y2b = y2a; y2a = o2
+            let o3 = c3.gain * exc - c3.a1 * y3a - c3.a2 * y3b
+            y3b = y3a; y3a = o3
+
+            let vocal = o1 * 1.10 + o2 * 0.72 + o3 * 0.34
+            let env = min(1.0, t / 0.10) * pow(max(0.0, 1.0 - t), 1.35)
+            out[i] = Float(tanh(vocal * 1.65) * env)
         }
-        return clampPeak(out, limit: 0.72)
+        return clampPeak(out, limit: 0.74)
     }
 
     /// Liu Quanwei (Emperor / Shadow Beast): feral shadow-claw rend with dual slash hiss & low growl.

@@ -10,6 +10,7 @@ struct BladeRiftApp: App {
             DuelHomeView()
                 .preferredColorScheme(.dark)
                 .onAppear {
+                    DuelMetal3Engine.shared.prewarmPipelinesAsync()
                     DuelGameCenterService.shared.configureSilently()
                     DuelStoreKitService.shared.startListening()
                     DuelCloudSyncStore.shared.pullControlPreferencesInto(DuelControlPreferences.shared)

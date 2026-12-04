@@ -171,4 +171,169 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
         XCTAssertTrue(tracker.completed)
         XCTAssertEqual(tracker.progressText, "试炼达成")
     }
+
+    func testWuYongParryEmpowersNextWeaponIntoUnblockableCrimsonFlash() {
+        let wuTalent = DuelHeroTalentLoadout(tier1: .left, tier2: .left, tier3: .none)
+        var game = DuelGame(
+            hero: .wuYong, difficulty: .challenging, mode: .versus, seed: 101,
+            opponentHero: .gale, ruleset: .shadowArena, talents: [wuTalent, .standard]
+        )
+        for _ in 0..<80 {
+            if abs(game.fighters[1].x - game.fighters[0].x) <= 1150 { break }
+            game.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        var atk = DuelGame.Input.neutral
+        atk.taps = .light
+        game.step(.init(move: 1), opponent: atk)
+
+        var parried = false
+        for tick in 1..<28 {
+            var def = DuelGame.Input.neutral
+            if tick >= 6 { def.guardHeld = true } else { def.move = 1 }
+            game.step(def, opponent: .neutral)
+            if game.fighters[0].parryEmpowerTicks > 0 {
+                parried = true
+                break
+            }
+        }
+        XCTAssertTrue(parried, "Wu Yong Tier 1 Left Perfect Parry must grant parryEmpowerTicks")
+
+        // Let opponent recover into active guard, then swing Wu Yong's light weapon: it must SHATTER guard!
+        for _ in 0..<28 { game.step(.neutral, opponent: .init(guardHeld: true)) }
+        XCTAssertGreaterThan(game.fighters[0].parryEmpowerTicks, 0)
+        var counterSlash = DuelGame.Input.neutral
+        counterSlash.taps = .light
+        game.step(counterSlash, opponent: .init(guardHeld: true))
+        var brokeGuard = false
+        for _ in 0..<22 {
+            game.step(.neutral, opponent: .init(guardHeld: true))
+            if game.events.contains(where: { if case .guardBreak(let d) = $0 { return d == 1 }; return false }) {
+                brokeGuard = true
+                break
+            }
+        }
+        XCTAssertTrue(brokeGuard, "Parry-empowered Wu Yong weapon strike must shatter enemy guard into Unblockable Crimson Flash")
+        XCTAssertEqual(game.fighters[0].parryEmpowerTicks, 0, "Parry empower buff must be consumed on hit")
+    }
+
+    func testLiuQuanweiTwinRapidShadowDartVolley() {
+        let liuTalent = DuelHeroTalentLoadout(tier1: .right, tier2: .none, tier3: .none)
+        var game = DuelGame(
+            hero: .liu, difficulty: .challenging, mode: .versus, seed: 202,
+            opponentHero: .wuYong, ruleset: .shadowArena, talents: [liuTalent, .standard]
+        )
+        var ranged = DuelGame.Input.neutral
+        ranged.taps = .skill1
+        game.step(ranged, opponent: .neutral)
+        var maxDarts = 0
+        for _ in 0..<30 {
+            game.step(.neutral, opponent: .neutral)
+            let darts = game.projectiles.filter { $0.owner == 0 && $0.kind == .emperorShadowDart }.count
+            maxDarts = max(maxDarts, darts)
+        }
+        XCTAssertEqual(maxDarts, 2, "Liu Quanwei Tier 1 Right (疾影双镖) must fire Twin Rapid Shadow Dart Volley")
+    }
+
+    func testSunDengStaffSpinReflectsIncomingEnemyProjectile() {
+        let monkeyTalent = DuelHeroTalentLoadout(tier1: .right, tier2: .none, tier3: .none)
+        var game = DuelGame(
+            hero: .ember, difficulty: .challenging, mode: .versus, seed: 303,
+            opponentHero: .liu, ruleset: .shadowArena, talents: [monkeyTalent, .standard]
+        )
+        // Opponent (Liu, index 1) fires a shadow dart toward Sun Deng (index 0).
+        var dartInput = DuelGame.Input.neutral
+        dartInput.taps = .skill1
+        game.step(.neutral, opponent: dartInput)
+
+        var reflected = false
+        var spinStarted = false
+        for _ in 0..<45 {
+            var p0 = DuelGame.Input.neutral
+            if !spinStarted, let incoming = game.projectiles.first(where: { $0.owner == 1 }),
+               abs(incoming.x - game.fighters[0].x) <= 1350 {
+                // Back + Weapon directional chord triggers .weaponBack staff spin!
+                p0.weaponCommand = .weaponBack
+                spinStarted = true
+            }
+            game.step(p0, opponent: .neutral)
+            if game.projectiles.contains(where: { $0.owner == 0 && $0.direction == 1 }) {
+                reflected = true
+                break
+            }
+        }
+        XCTAssertTrue(reflected, "Sun Deng Tier 1 Right (如意反震) Back+Weapon Staff Spin must reflect enemy projectiles back at caster")
+    }
+
+    func testXuXiaoEarlyHeavySuperArmorAbsorbsHitFromFrameFive() {
+        let galeTalent = DuelHeroTalentLoadout(tier1: .right, tier2: .none, tier3: .left)
+        var game = DuelGame(
+            hero: .gale, difficulty: .challenging, mode: .versus, seed: 404,
+            opponentHero: .wuYong, ruleset: .shadowArena, talents: [galeTalent, .standard]
+        )
+        for _ in 0..<80 {
+            if abs(game.fighters[1].x - game.fighters[0].x) <= 1100 { break }
+            game.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        // Start Xu Xiao's Heavy Greatsword; opponent swings a quick jab 1 tick later so impact lands during early frames (5..12).
+        var heavyIn = DuelGame.Input.neutral
+        heavyIn.taps = .heavy
+        game.step(heavyIn, opponent: .neutral)
+
+        var jabIn = DuelGame.Input.neutral
+        jabIn.taps = .light
+        game.step(.neutral, opponent: jabIn)
+
+        var absorbedWithArmor = false
+        for _ in 0..<24 {
+            game.step(.neutral, opponent: .neutral)
+            if game.events.contains(where: { if case .shogunArmorAbsorbed(let d) = $0 { return d == 0 }; return false }) {
+                absorbedWithArmor = true
+                break
+            }
+        }
+        XCTAssertTrue(absorbedWithArmor, "Xu Xiao Tier 1 Right (铁壁霸体) must grant early Heavy Super-Armor from frame 5")
+    }
+
+    func testGoldenSixtySecondPrologueFullProgressionAndSkip() {
+        var prologue = DuelPrologueState()
+        XCTAssertTrue(prologue.isActive)
+        XCTAssertEqual(prologue.beat, .threeHitPressure)
+
+        // Beat 1: land 3 hits
+        XCTAssertFalse(prologue.observe(events: [.hit(attacker: 0, damage: 120)], enemyAttackingWindup: false, playerShadowActive: false))
+        XCTAssertFalse(prologue.observe(events: [.hit(attacker: 0, damage: 120)], enemyAttackingWindup: false, playerShadowActive: false))
+        XCTAssertTrue(prologue.observe(events: [.hit(attacker: 0, damage: 140)], enemyAttackingWindup: false, playerShadowActive: false))
+        XCTAssertEqual(prologue.beat, .slowMoParry)
+
+        // Beat 2: enemy attack windup activates slow-mo parry cue; Perfect Parry advances to Beat 3
+        XCTAssertFalse(prologue.observe(events: [], enemyAttackingWindup: true, playerShadowActive: false))
+        XCTAssertTrue(prologue.slowMoParryPromptActive)
+        XCTAssertTrue(prologue.observe(events: [.perfectParry(defender: 0, attacker: 1)], enemyAttackingWindup: true, playerShadowActive: false))
+        XCTAssertFalse(prologue.slowMoParryPromptActive)
+        XCTAssertEqual(prologue.beat, .shadowAwakening)
+
+        // Beat 3: Shadow Awakening completes Prologue and grants +300 Mastery XP
+        XCTAssertTrue(prologue.observe(events: [.shogunShadowForm(fighter: 0)], enemyAttackingWindup: false, playerShadowActive: true))
+        XCTAssertEqual(prologue.beat, .completed)
+        XCTAssertFalse(prologue.isActive)
+        XCTAssertEqual(prologue.xpAwarded, DuelPrologueState.completionXPReward)
+
+        // Verify 1-tap skip works cleanly from Beat 1
+        var skippable = DuelPrologueState()
+        skippable.skip()
+        XCTAssertTrue(skippable.skipped)
+        XCTAssertFalse(skippable.isActive)
+    }
+
+    func testDamascusModalAndFormantAudioSynthesisPreservesContract() {
+        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 29, "Audio PCM cue contract must stay pinned at 29 cues")
+        for cue: DuelOriginalAudioPCM.Cue in [.blockClang, .vocalEffortLight, .vocalHurt, .hitHeavy, .criticalHit] {
+            let pcm = DuelOriginalAudioPCM.samples(for: cue)
+            XCTAssertGreaterThan(pcm.count, 1000)
+            XCTAssertTrue(pcm.allSatisfy { $0.isFinite && abs($0) <= 1.0 })
+            let peak = pcm.map(abs).max() ?? 0
+            XCTAssertGreaterThan(peak, 0.25, "Synthesized cue \(cue.rawValue) must produce crisp audible peak")
+        }
+    }
 }
+

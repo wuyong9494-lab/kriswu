@@ -987,6 +987,10 @@ final class DuelCascadeurCharacterInstance {
     /// Smoothed horizontal velocity (m/tick) driving subtle secondary cloth / hair sway on dashes & swings.
     private var smoothedVelocityX: Float = 0
     private var secondarySwayNodes: [SCNNode] = []
+    private var footIKSolver: DuelFootIKSolver?
+    private var alternateFootIKSolver: DuelFootIKSolver?
+    private let headLookAt = DuelHeadLookAtController()
+    private var verletCloth: DuelVerletClothSolver?
     private var lastKnockdownValue = 0
     private var knockdownStartTick = 0
     private var soles: [SCNNode] = []
@@ -1096,12 +1100,17 @@ final class DuelCascadeurCharacterInstance {
                             float fres = 1.0 - ndv;
                             float fres2 = fres * fres;
                             float fres4 = fres2 * fres2;
-                            float clothSheen = fres4 * (1.0 - metal) * \(sheenAmt) * ao;
-                            c += (c * 0.50 + float3(0.05, 0.05, 0.06)) * clothSheen;
+                            // Estevez-Kulla Charlie Sheen velvet/linen grazing wrap (strictly matte non-metal cloth).
+                            float sinTheta = sqrt(max(0.001, 1.0 - ndv * ndv));
+                            float charlieSheen = pow(sinTheta, 2.8) * (1.0 - metal) * \(sheenAmt) * ao;
+                            c += (c * 0.52 + float3(0.055, 0.052, 0.060)) * charlieSheen;
                             _surface.diffuse.rgb = max(c, float3(0.0));
-                            // Subtle forged-steel edge bevel catchlight (strictly metal-only & AO-occluded).
-                            float steelEdge = smoothstep(0.68, 0.94, metal) * fres4 * ao * (1.0 - finalRough);
-                            _surface.emission.rgb += (c * 0.65 + float3(0.14, 0.13, 0.11)) * steelEdge * 0.24;
+                            // Anisotropic brushed-steel grain + forged-steel bevel catchlight (strictly metal-only, UV-locked).
+                            float steelMask = smoothstep(0.65, 0.94, metal);
+                            float brushedGrain = sin(dot(_surface.diffuseTexcoord, float2(185.0, 28.0))) * 0.042;
+                            _surface.roughness = saturate(_surface.roughness + brushedGrain * steelMask);
+                            float steelEdge = steelMask * fres4 * ao * (1.0 - finalRough);
+                            _surface.emission.rgb += (c * 0.65 + float3(0.15, 0.14, 0.11)) * steelEdge * 0.26;
                         }
                         """
                     }
@@ -1115,12 +1124,19 @@ final class DuelCascadeurCharacterInstance {
                     }
                 } else if mat.roughness.contents != nil && !(mat.roughness.contents is NSNumber) {
                     // Public fallback glTF models already store Roughness in G; enforce a matte cloth floor
-                    // on dielectric surfaces so fabric never looks glossy while metals keep sharp reflections.
+                    // on dielectric surfaces + Charlie Sheen velvet grazing while metals keep brushed-steel sheen.
                     let clothFloorSnippet = """
                     \n\(publicClothMarker)
                     {
-                        float dMask = 1.0 - smoothstep(0.18, 0.55, _surface.metalness);
-                        _surface.roughness = mix(_surface.roughness, max(_surface.roughness, 0.74), dMask);
+                        float metal = smoothstep(0.20, 0.60, _surface.metalness);
+                        float dMask = 1.0 - metal;
+                        _surface.roughness = mix(_surface.roughness, max(_surface.roughness, 0.76), dMask);
+                        float ndvPub = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
+                        float sinPub = sqrt(max(0.001, 1.0 - ndvPub * ndvPub));
+                        float charliePub = pow(sinPub, 2.9) * dMask * 0.045;
+                        _surface.diffuse.rgb += (_surface.diffuse.rgb * 0.45 + float3(0.04)) * charliePub;
+                        float brushedPub = sin(dot(_surface.diffuseTexcoord, float2(175.0, 26.0))) * 0.032;
+                        _surface.roughness = saturate(_surface.roughness + brushedPub * metal);
                     }
                     """
                     var mods = mat.shaderModifiers ?? [:]
@@ -1165,8 +1181,9 @@ final class DuelCascadeurCharacterInstance {
                     _surface.roughness = clamp(_surface.roughness, 0.64, 0.80);
                     float ndvFace = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
                     float rimFace = 1.0 - ndvFace;
-                    float sssWrap = rimFace * rimFace * (1.0 - rimFace);
-                    _surface.diffuse.rgb += _surface.diffuse.rgb * float3(0.14, 0.055, 0.032) * sssWrap;
+                    // Pre-Integrated Hemoglobin Subsurface Scattering (SSS) wrap across cheeks/jaw terminator
+                    float sssTerminator = pow(rimFace, 1.8) * (1.0 - rimFace * 0.72);
+                    _surface.diffuse.rgb += _surface.diffuse.rgb * float3(0.18, 0.068, 0.036) * sssTerminator;
                 }
                 """
                 for mat in geom.materials {
@@ -1232,13 +1249,14 @@ final class DuelCascadeurCharacterInstance {
         // Bodies cast crisp directional sunlight shadows on the courtyard; heads use isolated clean face lighting.
         Self.configureHeadAndShadowIsolation(root: instance.root)
 
-        // Discover non-mesh secondary joint bones (hair / cloak / sash / ribbon) for subtle dynamic sway.
+        // Discover non-mesh secondary joint bones (hair / cloak / sash / ribbon) for 60Hz Verlet cloth physics.
         let swayKeywords = ["hair", "ponytail", "ribbon", "sash", "cloak", "cape", "cloth", "tail"]
         self.secondarySwayNodes = instance.nodes.filter { node in
             guard node.geometry == nil else { return false }
             let nm = (node.name ?? "").lowercased()
             return swayKeywords.contains { nm.contains($0) } && !nm.contains("mesh")
         }
+        self.verletCloth = self.secondarySwayNodes.isEmpty ? nil : DuelVerletClothSolver(nodes: self.secondarySwayNodes)
 
         // Auto-normalize height to ~1.82m (handles cm-exported FBX/GLB or arbitrary Meshy scale).
         let (minB, maxB) = instance.root.boundingBox
@@ -1269,6 +1287,7 @@ final class DuelCascadeurCharacterInstance {
             self.alternateTransition = altModel.restPose
             self.alternateOriginalEmission = altInst.materials.map { $0.emission.contents }
             self.alternateBaseScale = altScale
+            var altSolePairs: [(foot: SCNNode, sole: SCNNode)] = []
             for idx in [asset.alternateLeftFootNodeIndex, asset.alternateRightFootNodeIndex].compactMap({ $0 })
                 where altInst.nodes.indices.contains(idx) {
                 let foot = altInst.nodes[idx]
@@ -1277,13 +1296,16 @@ final class DuelCascadeurCharacterInstance {
                 marker.position = SCNVector3(0, -0.04 / max(0.01, altScale), 0)
                 foot.addChildNode(marker)
                 alternateSoles.append(marker)
+                altSolePairs.append((foot: foot, sole: marker))
             }
+            self.alternateFootIKSolver = altSolePairs.isEmpty ? nil : DuelFootIKSolver(footNodes: altSolePairs)
         } else {
             self.alternateInstance = nil
             self.alternatePose = nil
             self.alternateTransition = nil
             self.alternateOriginalEmission = []
             self.alternateBaseScale = 1.0
+            self.alternateFootIKSolver = nil
         }
 
         // Mount right-hand weapon socket onto resolved hand bone.
@@ -1326,7 +1348,8 @@ final class DuelCascadeurCharacterInstance {
             self.leftWeaponInstance = nil
         }
 
-        // Foot markers for ground contact clamping.
+        // Foot markers + 2-bone ground-lock IK chains.
+        var primarySolePairs: [(foot: SCNNode, sole: SCNNode)] = []
         for idx in [asset.leftFootNodeIndex, asset.rightFootNodeIndex].compactMap({ $0 })
             where instance.nodes.indices.contains(idx) {
             let foot = instance.nodes[idx]
@@ -1335,7 +1358,9 @@ final class DuelCascadeurCharacterInstance {
             marker.position = SCNVector3(0, -0.04 / max(0.01, baseScale), 0)
             foot.addChildNode(marker)
             soles.append(marker)
+            primarySolePairs.append((foot: foot, sole: marker))
         }
+        self.footIKSolver = primarySolePairs.isEmpty ? nil : DuelFootIKSolver(footNodes: primarySolePairs)
     }
 
     private static func applySocketTransform(_ cfg: DuelCascadeurCharacterConfig.SocketTransform?, to node: SCNNode) {
@@ -1392,6 +1417,24 @@ final class DuelCascadeurCharacterInstance {
         modelContainer.opacity = 1
     }
 
+    /// Plays a brief weapon salute / combat flourish when the user taps the 3D hero in the lobby courtyard.
+    func applyShowroomFlourish(progress: Float) {
+        let clamped = min(1.0, max(0.0, progress))
+        sample(.weaponForward, progress: clamped, into: &pose, alternate: false)
+        if clamped > 0.78 {
+            let returnWeight = (clamped - 0.78) / 0.22
+            sample(.idle, progress: 0, into: &transition, alternate: false)
+            pose.blend(toward: transition, weight: returnWeight, nodes: asset.model.animated)
+        }
+        for nodeIndex in asset.model.animated {
+            instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
+        }
+        for material in instance.materials {
+            material.multiply.contents = defaultBodyMultiply
+        }
+        modelContainer.opacity = 1
+    }
+
     /// Ground-clamps the showroom rig's lowest foot sole cleanly onto the pedestal surface.
     func clampShowroomGround(targetY: Float = 0) {
         let activeSoles = showingAlternateForm ? alternateSoles : soles
@@ -1421,12 +1464,15 @@ final class DuelCascadeurCharacterInstance {
 
     func pose(_ fighter: DuelGame.Fighter, tick: Int, grapple: DuelGame.Grapple?, index: Int,
               phase: DuelGame.Phase, shogun: DuelShogunState?, arenaKit: DuelArenaKitState? = nil,
-              hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0, root: SCNNode) {
+              hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0,
+              opponentWorldPos: SIMD3<Float>? = nil, root: SCNNode) {
         if tick < lastTick {
             lastKey = nil
             hasSimPos = false
             lastStunValue = 0
             lastKnockdownValue = 0
+            headLookAt.reset()
+            verletCloth?.reset()
         }
 
         let targetX = Float(fighter.x) / 1000
@@ -1701,24 +1747,54 @@ final class DuelCascadeurCharacterInstance {
             }
         }
 
-        // Subtle secondary dynamic sway on hair / cloak / sash joints driven by horizontal inertia + light wind.
-        if !useAlternateForm && !secondarySwayNodes.isEmpty && fighter.frozenTicks == 0 {
-            let swayInertia = max(-0.24, min(0.24, -smoothedVelocityX * 2.4))
-            let ambientBreeze = sin(continuousTick * 0.085) * 0.035
-            let totalSway = swayInertia + ambientBreeze
-            if abs(totalSway) > 0.004 {
-                let pitchAxis = SIMD3<Float>(0, 0, 1)
-                for node in secondarySwayNodes {
-                    Self.applyAdditiveWorldRotation(node: node, angle: totalSway, worldAxis: pitchAxis)
-                }
-            }
+        let isRolling = fighter.attack?.move.isRoll == true
+        // 60Hz Verlet inertial cloth/cape/sash/hair dynamics reacting to horizontal acceleration, jump landings, strikes & wind.
+        if !useAlternateForm, let verletCloth, fighter.frozenTicks == 0 {
+            let velY = Float(fighter.velocityY) / 1000.0
+            let attackSurge: Float = fighter.attack != nil ? 1.0 : 0.0
+            verletCloth.stepAndApply(
+                tick: tick,
+                continuousTick: continuousTick,
+                velX: smoothedVelocityX,
+                velY: velY,
+                facingSign: Float(fighter.facing),
+                attackSurge: attackSurge
+            )
         }
 
-        let isRolling = fighter.attack?.move.isRoll == true
+        // Organic opponent gaze tracking (±16° yaw / ±8° pitch) + <25% HP fatigued chest heave.
+        let activeNodes = useAlternateForm ? (alternateInstance?.nodes ?? instance.nodes) : instance.nodes
+        let headIdx = useAlternateForm ? asset.alternateHeadNodeIndex : asset.headNodeIndex
+        let neckIdx = useAlternateForm ? asset.alternateNeckNodeIndex : asset.neckNodeIndex
+        let chestIdx = useAlternateForm ? asset.alternateSpineNodeIndex : (asset.chestNodeIndex ?? asset.spineNodeIndex)
+        let headNode = headIdx.flatMap { activeNodes.indices.contains($0) ? activeNodes[$0] : nil }
+        let neckNode = neckIdx.flatMap { activeNodes.indices.contains($0) ? activeNodes[$0] : nil }
+        let chestNode = chestIdx.flatMap { activeNodes.indices.contains($0) ? activeNodes[$0] : nil }
+        let canTrackGaze = phase == .fighting && fighter.stun == 0 && fighter.knockdown == 0 &&
+            fighter.frozenTicks == 0 && grapple == nil && !isRolling
+        headLookAt.apply(
+            headNode: headNode,
+            neckNode: neckNode,
+            chestNode: chestNode,
+            fighterWorldPos: SIMD3<Float>(interpX, posY, 0),
+            opponentWorldPos: opponentWorldPos,
+            facingSign: Float(fighter.facing),
+            canTrackGaze: canTrackGaze,
+            hpRatio: max(0, min(1, Float(fighter.health) / 1000.0)),
+            continuousTick: continuousTick
+        )
+
         let activeSoles = useAlternateForm ? alternateSoles : soles
         if fighter.y == 0 && fighter.knockdown == 0 && !isRolling && !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation,
            let low = activeSoles.map({ $0.worldPosition.y }).min() {
             root.position.y += max(-0.25, min(0.5, -0.03 - low)) + lowHipDipY
+            let activeIK = useAlternateForm ? alternateFootIKSolver : footIKSolver
+            let ikWeight: Float = (fighter.attack == nil && fighter.stun == 0) ? 0.85 : 0.35
+            activeIK?.solveGroundContact(
+                groundY: -0.02 + lowHipDipY,
+                facingSign: Float(fighter.facing),
+                blendWeight: ikWeight
+            )
         }
 
         // Midnight Shadow Shift: phase transparently out of this dimension!
@@ -1831,8 +1907,17 @@ final class DuelCascadeurCharacterInstance {
                 material.multiply.contents = bodyMultiply
             }
         } else {
+            let isHitFlash = fighter.flash > 0 && !fighter.guarding && fighter.frozenTicks == 0
             for (i, material) in instance.materials.enumerated() {
-                material.emission.contents = overrideEmission ?? originalEmission[i]
+                let mn = (material.name ?? "").lowercased()
+                let isFaceSkin = mn.contains("skin") || mn.contains("likeness") || mn.contains("material.001") || mn.contains("head") || mn.contains("neck")
+                if isHitFlash && isFaceSkin, let flashCol = overrideEmission {
+                    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                    flashCol.getRed(&r, green: &g, blue: &b, alpha: &a)
+                    material.emission.contents = UIColor(red: r * 0.22, green: g * 0.22, blue: b * 0.22, alpha: 1)
+                } else {
+                    material.emission.contents = overrideEmission ?? originalEmission[i]
+                }
                 material.multiply.contents = bodyMultiply
             }
             for weaponInst in [rightWeaponInstance, leftWeaponInstance].compactMap({ $0 }) {

@@ -14,6 +14,9 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var localRematchRequested = false
     @Published private(set) var syncedTicks: UInt64 = 0
+    @Published private(set) var rollbackTelemetry = DuelRollbackEngine.Telemetry()
+    @Published private(set) var lastStateDigest: UInt64 = 0
+    private var rollbackSupervisor: DuelRollbackEngine?
 
     let room: GameRoom
     let nearbyMode: Bool
@@ -227,10 +230,18 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
             for (stepGame, tick) in result.steps {
                 try? liveSession.publishAuthoritativeStep(trustedGame: stepGame, tick: tick)
                 syncedTicks = tick + 1
+                if tick.isMultiple(of: 30) {
+                    lastStateDigest = DuelRollbackEngine.stateHash(for: stepGame)
+                }
+                rollbackTelemetry.totalFrames = Int(tick + 1)
+                rollbackTelemetry.confirmedRemoteFrame = Int(tick)
             }
             // If Guest still has unconfirmed local inputs ahead of the host tick, present the rolled-back & resimulated frame!
             if current.role == .guest, current.predictedTick > current.nextTick,
                let resimulated = current.predictedGame {
+                let depth = Int(current.predictedTick - current.nextTick)
+                rollbackTelemetry.rollbackCount += 1
+                rollbackTelemetry.maxObservedRollbackDepth = max(rollbackTelemetry.maxObservedRollbackDepth, depth)
                 liveSession.publishPredictedState(resimulated)
             }
         }
@@ -241,6 +252,13 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
         guard let current = engine, let game = current.game else { return }
         localRematchRequested = false
         syncedTicks = 0
+        rollbackTelemetry = .init()
+        lastStateDigest = DuelRollbackEngine.stateHash(for: game)
+        rollbackSupervisor = DuelRollbackEngine(
+            initialGame: game,
+            seed: UInt64(game.frame),
+            configuration: .init(localSide: current.localSeatIndex, inputDelayFrames: 1, maxRollbackFrames: 12)
+        )
         room.accepting = false
         let hero0 = game.fighters[0].hero
         let hero1 = game.fighters[1].hero
@@ -297,6 +315,7 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
         stopSyncLoop()
         liveSession?.shutdown()
         liveSession = nil
+        rollbackSupervisor = nil
         localRematchRequested = false
         room.accepting = true
     }

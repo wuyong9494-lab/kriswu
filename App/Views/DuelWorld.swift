@@ -1501,6 +1501,10 @@ final class DuelWorldView: SCNView {
             }
         }
         if !session.setup.originalWeapons && !reduceMotion {
+            if session.setup.mode == .tutorial && session.prologueState.slowMoParryPromptActive {
+                slowMoTargetScale = min(slowMoTargetScale, 0.28)
+                slowMoTicks = max(slowMoTicks, 4)
+            }
             if slowMoTicks > 0 {
                 slowMoTicks -= 1
                 visualTimeScale += (slowMoTargetScale - visualTimeScale) * 0.38
@@ -1671,6 +1675,8 @@ final class DuelWorldView: SCNView {
             let shiver: Float = (!reduceMotion && hitStop > 0 && shiverAmp > 0)
                 ? (hitStop % 2 == 0 ? shiverAmp : -shiverAmp)
                 : 0
+            let opp = session.game.fighters[1 - i]
+            let oppWorldPos = SIMD3<Float>(Float(opp.x) / 1000.0, Float(opp.y) / 1000.0 + 1.38, 0)
             actors[i].pose(fighter, frame: activeFrame, grapple: session.game.grapple, index: i, phase: session.game.phase, shadow: session.game.weaponFight?.shadowVisual(i),
                            sourceTrailActive: sourceWeaponSkinsEnabled && session.game.weaponFight?.weaponTrailIsActive(i) == true,
                            sourceTrailEnabled: sourceWeaponSkinsEnabled,
@@ -1678,7 +1684,8 @@ final class DuelWorldView: SCNView {
                            arenaKit: session.game.arenaKitStates.indices.contains(i) ? session.game.arenaKitStates[i] : nil,
                            hitStopShiverX: shiver,
                            subframeAlpha: subframeAlpha,
-                           hitStop: hitStop)
+                           hitStop: hitStop,
+                           opponentWorldPos: oppWorldPos)
             if let companion = shogunCompanions[i], let shogun = session.game.shogunState(i) {
                 companion.pose(shogun, frame: session.animationTick)
             }
@@ -3090,7 +3097,7 @@ private final class DuelActor {
         }
         return fallback
     }
-    func pose(_ fighter: DuelGame.Fighter, frame: Int, grapple: DuelGame.Grapple?, index: Int, phase: DuelGame.Phase, shadow: DuelShadowVisual? = nil, sourceTrailActive: Bool = false, sourceTrailEnabled: Bool = true, shogun: DuelShogunState? = nil, arenaKit: DuelArenaKitState? = nil, hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0) {
+    func pose(_ fighter: DuelGame.Fighter, frame: Int, grapple: DuelGame.Grapple?, index: Int, phase: DuelGame.Phase, shadow: DuelShadowVisual? = nil, sourceTrailActive: Bool = false, sourceTrailEnabled: Bool = true, shogun: DuelShogunState? = nil, arenaKit: DuelArenaKitState? = nil, hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0, opponentWorldPos: SIMD3<Float>? = nil) {
         if let weapon {
             weapon.pose(fighter, root: root, shadow: shadow); shield.isHidden = true
             weapon.sourceTrailBinding?.update(clip: fighter.weaponPose?.clip ?? "",
@@ -3100,7 +3107,7 @@ private final class DuelActor {
             return
         }
         if let cascadeur {
-            cascadeur.pose(fighter, tick: frame, grapple: grapple, index: index, phase: phase, shogun: shogun, arenaKit: arenaKit, hitStopShiverX: hitStopShiverX, subframeAlpha: subframeAlpha, hitStop: hitStop, root: root)
+            cascadeur.pose(fighter, tick: frame, grapple: grapple, index: index, phase: phase, shogun: shogun, arenaKit: arenaKit, hitStopShiverX: hitStopShiverX, subframeAlpha: subframeAlpha, hitStop: hitStop, opponentWorldPos: opponentWorldPos, root: root)
             shield.isHidden = !(fighter.guarding && fighter.stun > 0) || grapple != nil
             return
         }

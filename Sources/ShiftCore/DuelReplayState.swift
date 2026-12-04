@@ -5,9 +5,9 @@ import Foundation
 /// Full equipped profiles are included: asset SHA strings alone do not verify
 /// the roles, combo links and collision tracks used by the simulation.
 public enum DuelReplayStateEncoding {
-    public static let schemaVersion: UInt16 = 28
+    public static let schemaVersion: UInt16 = 29
     /// Bump when simulation semantics/constants change, even without new fields.
-    public static let rulesVersion: UInt16 = 32
+    public static let rulesVersion: UInt16 = 33
     public static let maximumBytes = 64 * 1024 * 1024
     public static let maximumStringBytes = 4096
     public static let maximumCollectionCount = 16_384
@@ -211,6 +211,7 @@ struct DuelReplayStateWriter {
         try int(value.velocityX); try int(value.juggleHits); try int(value.frozenTicks)
         try int(value.parryWindowTicks); try int(value.parryCooldownTicks)
         try int(value.evadeWindowTicks); try int(value.evadeCooldownTicks)
+        try int(value.parryEmpowerTicks)
     }
     mutating func projectile(_ value: DuelGame.Projectile) throws {
         try int(value.id); try int(value.owner); try int(value.x); try int(value.direction); try int(value.lifetime)
