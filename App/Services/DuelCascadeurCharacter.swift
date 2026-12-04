@@ -840,6 +840,77 @@ enum DuelEnvironmentAssetCache {
         _ = await loadStageAsync(theme: theme)
     }
 
+    /// Calibrates PBR stage materials so weathered temple stone, courtyard flagstones, mossy earth,
+    /// and wood remain truly matte dielectrics (`metalness = 0`, grounded roughness, full baked AO)
+    /// while forged iron braziers & chains keep crisp metallic specular highlights.
+    static func applyStagePBRCalibration(to root: SCNNode, theme: DuelStageTheme) {
+        root.enumerateHierarchy { node, _ in
+            guard let geom = node.geometry else { return }
+            node.categoryBitMask = DuelLightingCategory.world
+            for mat in geom.materials {
+                let mn = (mat.name ?? "").lowercased()
+                if mn.contains("sky") || mn.contains("ember") || mn.contains("lantern") || mn.contains("glow") {
+                    continue
+                }
+                guard mat.lightingModel == .physicallyBased else { continue }
+                if mn.contains("iron") || mn.contains("metal") || mn.contains("chain") {
+                    mat.metalness.intensity = max(mat.metalness.intensity, 0.92)
+                    if mat.roughness.contents is NSNumber {
+                        mat.roughness.contents = NSNumber(value: Float(0.32))
+                    } else {
+                        mat.roughness.intensity = min(mat.roughness.intensity, 0.72)
+                    }
+                    if mat.normal.contents != nil {
+                        mat.normal.intensity = max(mat.normal.intensity, 1.15)
+                    }
+                } else {
+                    // Kill stray metallic channel values (e.g. B=65..80 on Sanctuary flagstones/earth/wood)
+                    // that turn ancient stone courtyards into wet varnished plastic!
+                    mat.metalness.contents = NSNumber(value: Float(0.0))
+                    mat.metalness.intensity = 0.0
+                    let targetFloor: Float
+                    if mn.contains("lacquer") {
+                        targetFloor = 0.48
+                    } else if mn.contains("frost") || mn.contains("snow") || mn.contains("ice") {
+                        targetFloor = 0.68
+                    } else if mn.contains("bamboo") || mn.contains("torii") {
+                        targetFloor = 0.72
+                    } else {
+                        targetFloor = 0.84
+                    }
+                    if let num = mat.roughness.contents as? NSNumber {
+                        if num.floatValue < targetFloor {
+                            mat.roughness.contents = NSNumber(value: targetFloor)
+                        }
+                    } else if mat.roughness.contents != nil {
+                        mat.roughness.intensity = max(mat.roughness.intensity, 0.98)
+                        let stageMarker = "// duel.stage-matte-stone"
+                        let clampCode = """
+                        \n\(stageMarker)
+                        {
+                            _surface.roughness = max(_surface.roughness, \(targetFloor));
+                        }
+                        """
+                        var mods = mat.shaderModifiers ?? [:]
+                        let existing = mods[.surface] ?? ""
+                        if !existing.contains(stageMarker) {
+                            mods[.surface] = existing.contains("#pragma body")
+                                ? existing + clampCode
+                                : "#pragma body\n" + existing + clampCode
+                            mat.shaderModifiers = mods
+                        }
+                    }
+                    if mat.ambientOcclusion.contents != nil {
+                        mat.ambientOcclusion.intensity = 1.0
+                    }
+                    if mat.normal.contents != nil {
+                        mat.normal.intensity = max(mat.normal.intensity, theme == .sanctuary ? 1.18 : 1.12)
+                    }
+                }
+            }
+        }
+    }
+
     static func prewarmAll() {
         prewarmAllTask?.cancel()
         prewarmAllTask = Task(priority: .utility) {
@@ -929,10 +1000,141 @@ final class DuelCascadeurCharacterInstance {
 
     var root: SCNNode { modelContainer }
 
-    /// Partitions head/face/neck meshes onto `DuelLightingCategory.characterHead` with `castsShadow = false`
-    /// and cleans dielectric skin PBR parameters (`isDoubleSided = false`, `metalness = 0`, dampened normal
-    /// intensity for meshes lacking GLTF `TANGENT` attributes) so coarse directional shadow maps and back-face
-    /// normal flips NEVER create dark black blotches on character faces in either the Lobby or Arena.
+    /// Material prefixes originating from Unity/SF4 packed mask maps where `MR = (R: Baked AO,
+    /// G: Smoothness = 1 - Roughness, B: Metallic)` and `occlusionTexture` was omitted during glTF export.
+    private static let sf4UnityPackedPrefixes = [
+        "mat_shogun_",
+        "mat_legion_king_",
+        "mat_emperor_",
+        "mat_monkey_king_",
+        "mat_monkey_pillar"
+    ]
+
+    /// Restores authentic Shadow Fight 4 PBR material realism on Unity-ported armor, cloth, cloak,
+    /// weapon, Shadow Beast, and Jingu Pillar meshes:
+    ///   1. Binds dropped baked Ambient Occlusion from `MR.R` (`textureComponents = .red`).
+    ///   2. Inverts Unity Smoothness (`MR.G`) -> physical GGX Roughness (matte 0.76..0.96 cloth/capes,
+    ///      crisp 0.14..0.38 forged steel & gold armor/weapons — eliminating the PVC plastic sheen!).
+    ///   3. Sharpens JPEG-ringed metallic masks, applies deep AO cavity grounding, subtle woven-fabric
+    ///      grazing sheen, and double-sided normal hemisphere guarding for cloaks.
+    static func applySF4PBRCalibration(to root: SCNNode) {
+        let sf4Marker = "// duel.sf4-pbr-calibration"
+        let publicClothMarker = "// duel.public-cloth-floor"
+        root.enumerateHierarchy { node, _ in
+            guard let geom = node.geometry else { return }
+            for mat in geom.materials {
+                guard mat.lightingModel == .physicallyBased else { continue }
+                let mn = (mat.name ?? "").lowercased()
+                let isSF4Packed = sf4UnityPackedPrefixes.contains { mn.hasPrefix($0) }
+                if isSF4Packed {
+                    let isWeapon = mn.contains("wpn") || mn.contains("staff") || mn.contains("pillar")
+                    let isCloak = mn.contains("cloak") || mn.contains("tie")
+                    let isBeast = mn.contains("beast")
+
+                    // Restore dropped studio-baked Ambient Occlusion stored in packed MR.R!
+                    if mat.ambientOcclusion.contents == nil, let packedMR = mat.roughness.contents {
+                        mat.ambientOcclusion.contents = packedMR
+                        mat.ambientOcclusion.textureComponents = .red
+                        mat.ambientOcclusion.wrapS = mat.roughness.wrapS
+                        mat.ambientOcclusion.wrapT = mat.roughness.wrapT
+                        mat.ambientOcclusion.minificationFilter = mat.roughness.minificationFilter
+                        mat.ambientOcclusion.magnificationFilter = mat.roughness.magnificationFilter
+                        mat.ambientOcclusion.mipFilter = mat.roughness.mipFilter
+                        mat.ambientOcclusion.intensity = 1.0
+                    }
+
+                    // Enhance engraved armor & weapon relief while keeping cloth folds natural.
+                    if mat.normal.contents != nil {
+                        let targetNormal: CGFloat = isWeapon ? 1.28 : (isCloak ? 1.06 : 1.22)
+                        mat.normal.intensity = max(mat.normal.intensity, targetNormal)
+                    }
+
+                    let shaderSnippet: String
+                    if isBeast {
+                        shaderSnippet = """
+                        \n\(sf4Marker)
+                        {
+                            if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
+                            float invRough = saturate(1.0 - _surface.roughness);
+                            float ao = saturate(_surface.ambientOcclusion);
+                            float beastRough = clamp(mix(0.36, 0.78, smoothstep(0.22, 0.74, invRough)), 0.34, 0.84);
+                            _surface.roughness = saturate(beastRough + (1.0 - ao) * 0.14);
+                            float cavity = mix(0.58, 1.0, smoothstep(0.06, 0.88, ao));
+                            _surface.diffuse.rgb = max(_surface.diffuse.rgb * cavity, float3(0.0));
+                        }
+                        """
+                    } else {
+                        let metalMin = isWeapon ? "0.12" : "0.16"
+                        let metalMax = isWeapon ? "0.31" : "0.38"
+                        let clothMin = isCloak ? "0.82" : "0.76"
+                        let clothMax = isCloak ? "0.97" : "0.95"
+                        let sheenAmt = isCloak ? "0.080" : "0.055"
+                        shaderSnippet = """
+                        \n\(sf4Marker)
+                        {
+                            if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
+                            float metal = smoothstep(0.22, 0.70, _surface.metalness);
+                            _surface.metalness = metal;
+
+                            float invRough = saturate(1.0 - _surface.roughness);
+                            float clothRough = clamp(mix(\(clothMin), \(clothMax), smoothstep(0.38, 0.82, invRough)), \(clothMin), \(clothMax));
+                            float metalRough = clamp(mix(\(metalMin), \(metalMax), smoothstep(0.26, 0.72, invRough)), \(metalMin), \(metalMax));
+                            float finalRough = mix(clothRough, metalRough, metal);
+
+                            float ao = saturate(_surface.ambientOcclusion);
+                            float cavity = mix(0.56, 1.0, smoothstep(0.06, 0.88, ao));
+                            _surface.roughness = saturate(finalRough + (1.0 - ao) * mix(0.08, 0.18, metal));
+
+                            float3 c = _surface.diffuse.rgb;
+                            float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+                            c = mix(float3(luma), c, mix(0.84, 0.88, metal));
+                            float brightDamp = mix(0.90, 0.76, smoothstep(0.26, 0.76, luma));
+                            float metalDamp = mix(0.95, 0.84, smoothstep(0.30, 0.82, luma));
+                            c *= mix(brightDamp, metalDamp, metal) * cavity;
+
+                            float ndv = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
+                            float fres = 1.0 - ndv;
+                            float fres2 = fres * fres;
+                            float clothSheen = fres2 * fres2 * (1.0 - metal) * \(sheenAmt) * ao;
+                            c += (c * 0.50 + float3(0.05, 0.05, 0.06)) * clothSheen;
+                            _surface.diffuse.rgb = max(c, float3(0.0));
+                        }
+                        """
+                    }
+                    var mods = mat.shaderModifiers ?? [:]
+                    let existing = mods[.surface] ?? ""
+                    if !existing.contains(sf4Marker) {
+                        mods[.surface] = existing.contains("#pragma body")
+                            ? existing + shaderSnippet
+                            : "#pragma body\n" + existing + shaderSnippet
+                        mat.shaderModifiers = mods
+                    }
+                } else if mat.roughness.contents != nil && !(mat.roughness.contents is NSNumber) {
+                    // Public fallback glTF models already store Roughness in G; enforce a matte cloth floor
+                    // on dielectric surfaces so fabric never looks glossy while metals keep sharp reflections.
+                    let clothFloorSnippet = """
+                    \n\(publicClothMarker)
+                    {
+                        float dMask = 1.0 - smoothstep(0.18, 0.55, _surface.metalness);
+                        _surface.roughness = mix(_surface.roughness, max(_surface.roughness, 0.74), dMask);
+                    }
+                    """
+                    var mods = mat.shaderModifiers ?? [:]
+                    let existing = mods[.surface] ?? ""
+                    if !existing.contains(publicClothMarker) && !existing.contains("// duel.face-normal-guard") {
+                        mods[.surface] = existing.contains("#pragma body")
+                            ? existing + clothFloorSnippet
+                            : "#pragma body\n" + existing + clothFloorSnippet
+                        mat.shaderModifiers = mods
+                    }
+                }
+            }
+        }
+    }
+
+    /// Partitions head/face/neck meshes onto `DuelLightingCategory.characterHead` with `castsShadow = false`,
+    /// cleans dielectric skin PBR parameters so coarse directional shadow maps and mixed-winding triangles
+    /// NEVER create dark black blotches or waxy sheen on faces, and applies SF4 PBR calibration to body/armor/weapons.
     private static func configureHeadAndShadowIsolation(root: SCNNode) {
         let headKeywords = ["head", "face", "neck", "likeness", "donor"]
         let skinMatKeywords = ["skin", "likeness", "material.001", "head", "neck"]
@@ -952,7 +1154,13 @@ final class DuelCascadeurCharacterInstance {
                 node.castsShadow = false
                 node.categoryBitMask = DuelLightingCategory.characterHead
                 let faceMarker = "// duel.face-normal-guard"
-                let faceNormalFix = "\n\(faceMarker)\n{\n    if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }\n}\n"
+                let faceNormalFix = """
+                \n\(faceMarker)
+                {
+                    if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
+                    _surface.roughness = clamp(_surface.roughness, 0.64, 0.80);
+                }
+                """
                 for mat in geom.materials {
                     // Donor head meshes contain mixed-winding sculpted triangles (11%-22% inverted); keep
                     // double-sided rendering (zero holes) and flip any viewer-away normal back to the front
@@ -972,14 +1180,14 @@ final class DuelCascadeurCharacterInstance {
                     // Cap normal intensity when GLTF omits explicit TANGENT vectors so screen-space derivatives
                     // cannot invert normals into dark polygonal blotches on cheeks/nose.
                     if mat.normal.contents != nil {
-                        mat.normal.intensity = min(mat.normal.intensity, 0.24)
+                        mat.normal.intensity = min(mat.normal.intensity, 0.22)
                     }
                     if let roughNum = mat.roughness.contents as? NSNumber {
-                        if roughNum.floatValue < 0.56 {
-                            mat.roughness.contents = NSNumber(value: Float(0.58))
+                        if roughNum.floatValue < 0.64 {
+                            mat.roughness.contents = NSNumber(value: Float(0.66))
                         }
                     } else if mat.roughness.contents != nil {
-                        mat.roughness.intensity = max(mat.roughness.intensity, 0.72)
+                        mat.roughness.intensity = max(mat.roughness.intensity, 0.78)
                     }
                 }
             } else {
@@ -987,6 +1195,7 @@ final class DuelCascadeurCharacterInstance {
                 node.categoryBitMask = DuelLightingCategory.world
             }
         }
+        applySF4PBRCalibration(to: root)
     }
 
     init(_ asset: DuelCascadeurCharacterAsset) {
