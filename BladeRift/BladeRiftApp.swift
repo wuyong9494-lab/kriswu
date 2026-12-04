@@ -9,6 +9,11 @@ struct BladeRiftApp: App {
         WindowGroup {
             DuelHomeView()
                 .preferredColorScheme(.dark)
+                .onAppear {
+                    DuelGameCenterService.shared.configureSilently()
+                    DuelStoreKitService.shared.startListening()
+                    DuelCloudSyncStore.shared.pullControlPreferencesInto(DuelControlPreferences.shared)
+                }
         }
     }
 }

@@ -297,6 +297,7 @@ targets:
         excludes:
           - Info.plist
           - BladeRift.entitlements
+          - BladeRiftProducts.storekit
       - path: App/Views
         includes:
           - "Duel*.swift"

@@ -100,6 +100,7 @@ struct DuelMatchStats: Equatable, Sendable {
     var criticalHits: [Int] = [0, 0]
     var guardBreaks: [Int] = [0, 0]
     var perfectParries: [Int] = [0, 0]
+    var perfectEvades: [Int] = [0, 0]
     var bladeClashes: Int = 0
     var shadowDamage: [Int] = [0, 0]
     var activeComboDamage: Int = 0
@@ -161,6 +162,7 @@ final class DuelSession: ObservableObject {
     @Published var koResultReady = true
     @Published private(set) var matchStats = DuelMatchStats()
     @Published private(set) var practiceDummyMode: DuelPracticeDummyMode = .stand
+    @Published private(set) var activeComboTrial: DuelComboTrialTracker? = nil
     @Published private(set) var lastFrameAdvantage: Int? = nil
     @Published private(set) var isReplaying = false
     @Published var networkPingMilliseconds: Int? = nil
@@ -351,10 +353,35 @@ final class DuelSession: ObservableObject {
         weaponAssets = assets
         let initialSeed: UInt64 = 20261107
         localMatchSeed = initialSeed
-        game = Self.localGame(for: setup, assets: assets, seed: initialSeed, practiceDummyMode: .stand)
+        let initialTrial: DuelComboTrial? = (!setup.originalWeapons && setup.mode == .practice)
+            ? (DuelComboTrial.trials(for: setup.hero).first { !DuelRiftTowerStore.shared.isTrialCompleted($0.id) }
+               ?? DuelComboTrial.trials(for: setup.hero).first)
+            : nil
+        let initialDummy = initialTrial?.dummyMode ?? .stand
+        practiceDummyMode = initialDummy
+        activeComboTrial = initialTrial.map { DuelComboTrialTracker(trial: $0) }
+        game = Self.localGame(for: setup, assets: assets, seed: initialSeed, practiceDummyMode: initialDummy)
         if setup.originalWeapons && game.weaponFight == nil { failure = "人物资源无法载入，请返回后重试。" }
         loadError = failure; paused = failure != nil
         observeInterruptions()
+    }
+
+    func advanceComboTrial() {
+        guard !setup.originalWeapons, setup.mode == .practice else { return }
+        let heroTrials = DuelComboTrial.trials(for: setup.hero)
+        guard !heroTrials.isEmpty else { return }
+        let nextIndex: Int
+        if let current = activeComboTrial?.trial,
+           let idx = heroTrials.firstIndex(where: { $0.id == current.id }) {
+            nextIndex = (idx + 1) % heroTrials.count
+        } else {
+            nextIndex = 0
+        }
+        let nextTrial = heroTrials[nextIndex]
+        activeComboTrial = DuelComboTrialTracker(trial: nextTrial)
+        practiceDummyMode = nextTrial.dummyMode
+        game.practiceDummyMode = nextTrial.dummyMode
+        DuelHapticsEngine.shared.play(.uiTick)
     }
 
     private static func localGame(for setup: DuelSetup, assets: DuelWeaponAssets?,
@@ -1050,6 +1077,9 @@ final class DuelSession: ObservableObject {
         for side in 0..<2 where presentedGame.comboCount.indices.contains(side) {
             if presentedGame.comboCount[side] > matchStats.maxCombo[side] {
                 matchStats.maxCombo[side] = presentedGame.comboCount[side]
+                if side == localFighterIndex && matchStats.maxCombo[side] >= 5 {
+                    DuelGameCenterService.shared.unlockAchievement(.comboFiveHit)
+                }
             }
         }
         if setup.mode == .practice && !setup.originalWeapons {
@@ -1062,6 +1092,16 @@ final class DuelSession: ObservableObject {
             let localCombo = presentedGame.comboCount.indices.contains(localFighterIndex) ? presentedGame.comboCount[localFighterIndex] : 0
             if localCombo == 0 {
                 matchStats.activeComboDamage = 0
+            }
+            if var tracker = activeComboTrial {
+                let justFinished = tracker.observe(game: presentedGame, playerSide: localFighterIndex)
+                activeComboTrial = tracker
+                if justFinished {
+                    DuelRiftTowerStore.shared.completeComboTrial(tracker.trial)
+                    setMajorCallout("试炼达成!")
+                    feedback = "宗师道场 · \(tracker.trial.title) 达成 (+\(tracker.trial.rewardXP) XP)"
+                    if canPresentStep { DuelHapticsEngine.shared.play(.perfectParry, intensity: 1.0) }
+                }
             }
         }
         let haptics = DuelHapticsEngine.shared
@@ -1091,12 +1131,26 @@ final class DuelSession: ObservableObject {
                 matchStats.guardBreaks[1 - defender] += 1
                 feedback = defender == localFighterIndex ? "防御被击破" : "击破对手防御"
                 setMajorCallout("破防!")
+                if defender != localFighterIndex {
+                    DuelGameCenterService.shared.unlockAchievement(.firstGuardBreak)
+                }
                 if canPresentStep { haptics.play(.guardBreakShatter, intensity: 1.0) }
             case .perfectParry(let defender, _):
                 matchStats.perfectParries[defender] += 1
                 feedback = defender == localFighterIndex ? "完美弹反 · 敌阵破绽！" : "遭对手完美弹反！"
                 setMajorCallout("完美弹反!")
+                if defender == localFighterIndex {
+                    DuelGameCenterService.shared.unlockAchievement(.firstPerfectParry)
+                }
                 if canPresentStep { haptics.play(.perfectParry, intensity: 1.0) }
+            case .perfectEvade(let defender, _):
+                matchStats.perfectEvades[defender] += 1
+                feedback = defender == localFighterIndex ? "极限闪避 · 瞬时反击窗口！" : "对手极限闪避！"
+                setMajorCallout("极限闪避!")
+                if defender == localFighterIndex {
+                    DuelGameCenterService.shared.unlockAchievement(.firstPerfectEvade)
+                }
+                if canPresentStep { haptics.play(.perfectEvade, intensity: 1.0) }
             case .counterHit(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "破招反击 −\(damage)!" : "遭到破招反击 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
@@ -1812,6 +1866,7 @@ private struct DuelMatchContent: View {
     @State private var musicVisible = false
     @State private var networkMenuOpen = false
     @State private var showingMoveList = false
+    @State private var showingSettingsSheet = false
     @State private var recordedOutcome = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -1975,6 +2030,35 @@ private struct DuelMatchContent: View {
                         }
                         .padding(2)
                         .background(Capsule().fill(Color.black.opacity(0.32)))
+
+                        if let tracker = session.activeComboTrial {
+                            Button {
+                                session.advanceComboTrial()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: tracker.completed ? "checkmark.seal.fill" : "scroll.fill")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundStyle(tracker.completed ? Color(red: 0.50, green: 0.96, blue: 0.66) : Color(red: 0.98, green: 0.84, blue: 0.42))
+                                    Text("\(tracker.trial.title) · \(tracker.progressText)")
+                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text("下一试")
+                                        .font(.system(size: 9.5, weight: .heavy))
+                                        .foregroundStyle(Color.black)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.black.opacity(0.56)))
+                                .overlay(Capsule().stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.58), lineWidth: 0.9))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("宗师道场：\(tracker.trial.title)，\(tracker.trial.instruction)，当前进度 \(tracker.progressText)")
+                            .accessibilityIdentifier("duel.practice.comboTrial")
+                        }
                     }
                     Spacer()
                     Button { session.showBoxes.toggle() } label: {
@@ -2031,6 +2115,9 @@ private struct DuelMatchContent: View {
             }
             if showingMoveList {
                 moveListOverlay(for: session.localFighter.hero)
+            }
+            if showingSettingsSheet {
+                DuelSettingsAndStoreSheet(onDismiss: { showingSettingsSheet = false })
             }
         }
         .foregroundStyle(.white).preferredColorScheme(.dark)
@@ -2546,7 +2633,9 @@ private struct DuelMatchContent: View {
                         ? Color(red: 1.0, green: 0.40, blue: 0.22)
                         : allyReady ? Color(red: 0.42, green: 0.90, blue: 1.0) : Color.white.opacity(0.45)
                 HStack(spacing: 3) {
-                    Circle().fill(allyColor).frame(width: 5, height: 5)
+                    Image(systemName: allyReady ? "figure.martial.arts" : "clock.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(allyColor)
                     Text(shogun.companionPhase == .unconscious ? "死士倒地" : shogun.agonyRemainingTicks > 0 ? "死士狂暴" : allyReady ? "死士就绪" : "死士冷却")
                         .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         .foregroundStyle(allyColor)
@@ -2560,7 +2649,9 @@ private struct DuelMatchContent: View {
             } else if let emp = session.game.emperorState(i) {
                 let col: Color = emp.isBeastForm ? Color(red: 0.80, green: 0.56, blue: 1.0) : (emp.canTransformToBeast ? Color(red: 0.44, green: 0.90, blue: 1.0) : Color.white.opacity(0.65))
                 HStack(spacing: 3) {
-                    Circle().fill(col).frame(width: 5, height: 5)
+                    Image(systemName: emp.isBeastForm ? "pawprint.fill" : "sparkles")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(col)
                     Text(emp.isBeastForm ? "暗影兽 · 爪击吸血" : emp.canTransformToBeast ? "暗影满槽 · 点击变身" : "人形态 · 飞镖蓄影")
                         .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         .foregroundStyle(col)
@@ -2568,18 +2659,26 @@ private struct DuelMatchContent: View {
             } else if let lk = session.game.legionKingState(i) {
                 let chainColor: Color = lk.canCastChain ? Color(red: 0.40, green: 0.92, blue: 1.0) : Color.white.opacity(0.45)
                 HStack(spacing: 3) {
-                    Circle().fill(chainColor).frame(width: 5, height: 5)
+                    Image(systemName: "link")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(chainColor)
                     Text(lk.canCastChain ? "锁链就绪" : "锁链冷却")
                         .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         .foregroundStyle(chainColor)
                 }
-                Text(lk.hasRevivedThisRound ? "不灭已触发" : "不灭化身就绪")
-                    .font(.system(size: 8.5, weight: .heavy, design: .rounded))
-                    .foregroundStyle(lk.hasRevivedThisRound ? Color.white.opacity(0.45) : Color(red: 0.46, green: 0.90, blue: 1.0))
+                HStack(spacing: 2.5) {
+                    Image(systemName: lk.hasRevivedThisRound ? "shield.slash" : "shield.fill")
+                        .font(.system(size: 8, weight: .bold))
+                    Text(lk.hasRevivedThisRound ? "不灭已触发" : "不灭化身")
+                        .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                }
+                .foregroundStyle(lk.hasRevivedThisRound ? Color.white.opacity(0.45) : Color(red: 0.46, green: 0.90, blue: 1.0))
             } else if let mk = session.game.monkeyKingState(i) {
                 let col: Color = mk.isPerchedOnPillar ? Color(red: 1.0, green: 0.88, blue: 0.36) : (mk.canEnterAscension ? Color(red: 1.0, green: 0.78, blue: 0.32) : Color.white.opacity(0.55))
                 HStack(spacing: 3) {
-                    Circle().fill(col).frame(width: 5, height: 5)
+                    Image(systemName: mk.isPerchedOnPillar ? "arrow.up.circle.fill" : "bolt.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(col)
                     Text(mk.isPerchedOnPillar ? "攀棍中 · 攻俯冲 / 技神柱" : mk.canEnterAscension ? "腾云攀棍就绪" : "攀棍冷却")
                         .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         .foregroundStyle(col)
@@ -2799,6 +2898,7 @@ private struct DuelMatchContent: View {
     }
     private func resumeMatch(restarting: Bool = false) {
         showingMoveList = false
+        showingSettingsSheet = false
         let resumed = session.performUserResume(restarting: restarting)
         updateMusic()
         // A callback may have closed/paused/failed the session during the
@@ -2808,6 +2908,7 @@ private struct DuelMatchContent: View {
     }
     private func exitMatch() {
         showingMoveList = false
+        showingSettingsSheet = false
         musicVisible = false; music.close()
         if !session.setup.originalWeapons {
             DuelAdaptiveBGM.shared.setMode(.stopped)
@@ -2844,6 +2945,9 @@ private struct DuelMatchContent: View {
                 Button("查看出招表") { showingMoveList = true }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("duel.pause.moveList")
+                Button("操控画质 · 典藏外观") { showingSettingsSheet = true }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("duel.pause.settings")
             }
             Button(onExit != nil ? "退出联机房间" : "返回角色选择") { exitMatch() }.accessibilityIdentifier("duel.exit")
             if gamepad.hasController {

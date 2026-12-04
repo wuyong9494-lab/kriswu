@@ -144,6 +144,7 @@ final class DuelWorldView: SCNView {
     private var fillLightNode: SCNNode?
     private var sunbeamNodes: [SCNNode] = []
     private let postProcess = DuelCinematicPostProcess()
+    private let groundDecals = DuelGroundDecalPool()
     private var sunlitEnvURL: URL?
     private var shadowEnvURL: URL?
     private var activeShadowEnv = false
@@ -1840,7 +1841,12 @@ final class DuelWorldView: SCNView {
                 cam.vignettingIntensity = CGFloat(0.28 + 0.40 * formPeak)
                 cam.bloomIntensity = isCastingDisplay ? 0.0 : CGFloat(0.12 + 0.22 * formPeak)
             }
-            postProcess.step(on: self, allowPostFX: !isCastingDisplay)
+            let perfProfile = DuelPerformanceGovernor.shared.profile
+            postProcess.step(on: self, allowPostFX: !isCastingDisplay && perfProfile.allowsCinematicPostFX)
+            let desiredFPS = isCastingDisplay ? 60 : perfProfile.preferredFramesPerSecond
+            if preferredFramesPerSecond != desiredFPS {
+                preferredFramesPerSecond = desiredFPS
+            }
             let matchPoint = session.game.wins.contains(1) ||
                 session.game.fighters.enumerated().contains { idx, fighter in
                     fighter.health * 10 < session.game.maximumHealth(idx) * 3
@@ -2082,6 +2088,7 @@ final class DuelWorldView: SCNView {
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
                     eventImpacts.append(.init(kind: .heavy, direction: -game.fighters[defender].facing))
                     triggerHitSpark(at: game.fighters[defender], color: .systemOrange)
+                    groundDecals.spawn(atX: Float(game.fighters[defender].x) / 1000, kind: .stoneCrack, scale: 1.05)
                     sound.play(.throwSlam, volume: 0.92, pan: pan)
                 case .headHit(let attacker, _):
                     let defender = 1 - attacker
@@ -2116,6 +2123,7 @@ final class DuelWorldView: SCNView {
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
                     eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
                     triggerHitSpark(at: game.fighters[defender], color: .systemYellow)
+                    groundDecals.spawn(atX: Float(game.fighters[defender].x) / 1000, kind: .stoneCrack, scale: 1.25)
                     sound.play(.throwSlam, volume: 0.88, pan: pan)
                     playedPrimaryImpactAudio = true
                     recordedPrimaryCameraImpact = true
@@ -2299,6 +2307,7 @@ final class DuelWorldView: SCNView {
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
                     eventImpacts.append(.init(kind: .heavy, direction: -game.fighters[defender].facing))
                     triggerHitSpark(at: game.fighters[defender], color: .systemRed)
+                    groundDecals.spawn(atX: Float(game.fighters[defender].x) / 1000, kind: .stoneCrack, scale: 1.18)
                     postProcess.triggerImpact(chroma: 0.78, flash: 0.58, vignette: 0.56, tint: .crimsonBreak)
                     sound.play(.guardBreak, volume: 0.92, pan: pan)
                 case .perfectParry(let defender, _):
@@ -2311,6 +2320,13 @@ final class DuelWorldView: SCNView {
                     sound.play(.odachiSlice, volume: 0.72, pan: pan, pitchJitter: 0.06)
                     playedPrimaryImpactAudio = true
                     recordedPrimaryCameraImpact = true
+                case .perfectEvade(let defender, _):
+                    let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
+                    triggerHitSpark(at: game.fighters[defender], color: .cyan)
+                    triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 16, slowTicks: 14, slowScale: 0.30)
+                    postProcess.triggerImpact(chroma: 0.54, flash: 0.36, vignette: 0.44, tint: .shadowCyan)
+                    sound.play(.whooshLight, volume: 0.90, pan: pan, pitchJitter: 0.06)
+                    sound.play(.shadowActivate, volume: 0.42, pan: pan, pitchJitter: 0.04)
                 case .squadTagIn(let side, _):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[side].x)
                     triggerHitSpark(at: game.fighters[side], color: .systemYellow)
@@ -2582,6 +2598,7 @@ final class DuelWorldView: SCNView {
     private func buildProceduralStage(_ root: SCNNode) {
         sunbeamNodes.forEach { $0.removeFromParentNode() }
         sunbeamNodes.removeAll()
+        groundDecals.attach(to: root)
         let theme = session.setup.stageTheme
 
         if let stageModel = DuelEnvironmentAssetCache.cachedStage(theme: theme) {

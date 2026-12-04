@@ -742,6 +742,7 @@ private struct DuelLobbyLandscapeHeaderView: View {
     let bronze: Color
     @Binding var bgmMuted: Bool
     let onDismiss: () -> Void
+    @State private var showingSettingsSheet = false
 
     var body: some View {
         HStack(alignment: .center) {
@@ -754,12 +755,12 @@ private struct DuelLobbyLandscapeHeaderView: View {
             }
                 .frame(width: sideWidth, alignment: .leading)
             Spacer()
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if hasGamepad {
                     Label("手柄", systemImage: "gamecontroller.fill")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(.black.opacity(0.42), in: Capsule())
                         .overlay(Capsule().stroke(bronze.opacity(0.42), lineWidth: 0.8))
@@ -772,11 +773,12 @@ private struct DuelLobbyLandscapeHeaderView: View {
                 } else {
                     Button {
                         bgmMuted.toggle()
+                        DuelHapticsEngine.shared.play(.uiTick)
                     } label: {
                         Label(bgmMuted ? "静音" : "战乐",
                               systemImage: bgmMuted ? "speaker.slash.fill" : "waveform")
                             .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 9)
+                            .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(.black.opacity(0.42), in: Capsule())
                             .overlay(Capsule().stroke(bronze.opacity(0.40), lineWidth: 0.8))
@@ -784,10 +786,28 @@ private struct DuelLobbyLandscapeHeaderView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(bgmMuted ? "取消战乐静音" : "静音原创东方战乐")
                     .accessibilityIdentifier("duel.lobby.bgmToggle")
+
+                    Button {
+                        DuelHapticsEngine.shared.play(.uiTick)
+                        showingSettingsSheet = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(.black.opacity(0.42), in: Capsule())
+                            .overlay(Capsule().stroke(bronze.opacity(0.40), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("操控画质与典藏外观设置")
+                    .accessibilityIdentifier("duel.lobby.settingsButton")
                 }
             }
             .foregroundStyle(bronze)
-            .frame(width: sideWidth, alignment: .trailing)
+            .frame(minWidth: sideWidth, alignment: .trailing)
+        }
+        .sheet(isPresented: $showingSettingsSheet) {
+            DuelSettingsAndStoreSheet(onDismiss: { showingSettingsSheet = false })
         }
     }
 }

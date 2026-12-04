@@ -172,9 +172,9 @@ final class DuelReplayStateTests: XCTestCase {
         // Independent signed-64/little-endian reference fixture, not JSON or a Swift hash.
         // Schema 26 / rules 32: adds Phase C fields (matchFormat, talents, squadRosters, squadIndices,
         // practiceDummyMode, playerMoveHistory, squadCarryoverHealth = +112 B). Default DuelGame(seed: 7) is 860 B.
-        let fighterTail = "01" + String(repeating: "00", count: 8) + "7e04000000000000" + String(repeating: "00", count: 40)
+        let fighterTail = "01" + String(repeating: "00", count: 8) + "7e04000000000000" + String(repeating: "00", count: 56)
         let hex = [
-            "4455454c535441541b00200001000000000200000000ac0d00000000000000000000000000000000000000000000010000",
+            "4455454c535441541c00200001000000000200000000ac0d00000000000000000000000000000000000000000000010000",
             "0000000000e803000000000000e803000000000000640000000000000000000000000000000000000000000000000000",
             "00000000000000000000000000000000000000000000000000",
             fighterTail,
@@ -218,7 +218,8 @@ final class DuelReplayStateTests: XCTestCase {
         let game = DuelGame(weaponCatalog: catalog)
         // Measured by an independent schema-size calculation, also pinned here.
         // Schema 27 adds Fighter parryWindowTicks/parryCooldownTicks (+32 B) = 892 B.
-        XCTAssertEqual(try Encoding.encode(DuelGame()).count, 892)
+        // Schema 28 adds Fighter evadeWindowTicks/evadeCooldownTicks (+32 B) = 924 B.
+        XCTAssertEqual(try Encoding.encode(DuelGame()).count, 924)
         // Schema 4 added two nil Pangu-profile markers, the two optional
         // runtime states (6 bytes), and the 232-byte empty spatial state.
         // Schema 6 adds two nil throw-profile markers, a two-entry nil state
@@ -249,8 +250,9 @@ final class DuelReplayStateTests: XCTestCase {
         // Schema 25 adds bufferedTicks/bufferedCommandTicks/bufferedCommandVerticals (+60 B to combined game).
         // Schema 26 adds Phase C matchFormat/talents/squad/practice/habit fields (+112 B to combined game).
         // Schema 27 adds Fighter parryWindowTicks/parryCooldownTicks (+32 B to weaponFight, +64 B to combined game).
-        XCTAssertEqual(try Encoding.encode(XCTUnwrap(game.weaponFight)).count, 66_905)
-        XCTAssertEqual(try Encoding.encode(game).count, 67_741)
+        // Schema 28 adds Fighter evadeWindowTicks/evadeCooldownTicks (+32 B to weaponFight, +64 B to combined game).
+        XCTAssertEqual(try Encoding.encode(XCTUnwrap(game.weaponFight)).count, 66_937)
+        XCTAssertEqual(try Encoding.encode(game).count, 67_805)
     }
 
     func testCanonicalScalarsHaveFixedGoldenByteOrderAndLengths() throws {
@@ -259,7 +261,7 @@ final class DuelReplayStateTests: XCTestCase {
         try writer.string("é"); try writer.optional(nil as Int?) { try $0.int($1) }
         try writer.optional(7) { try $0.int($1) }
         XCTAssertEqual(Array(writer.data), [
-            0x44, 0x55, 0x45, 0x4c, 0x53, 0x54, 0x41, 0x54, 27, 0, 32, 0, 1,
+            0x44, 0x55, 0x45, 0x4c, 0x53, 0x54, 0x41, 0x54, 28, 0, 32, 0, 1,
             0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
             0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0x01,
             0, 0, 0, 0, 0, 0, 0xd0, 0x3f,

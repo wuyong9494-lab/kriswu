@@ -62,7 +62,8 @@ final class DuelReplayStateAuditTests: XCTestCase {
         fields(game.fighters[0], ["hero", "x", "y", "velocityY", "facing", "health", "guardMeter", "energy", "stun",
                                  "knockdown", "invulnerable", "guarding", "attack", "flash", "walking",
                                  "movementDirection", "weaponPose", "lastHitZone", "lastContactX", "lastContactY",
-                                 "velocityX", "juggleHits", "frozenTicks", "parryWindowTicks", "parryCooldownTicks"])
+                                 "velocityX", "juggleHits", "frozenTicks", "parryWindowTicks", "parryCooldownTicks",
+                                 "evadeWindowTicks", "evadeCooldownTicks"])
         fields(DuelGame.Input.neutral, ["move", "guardHeld", "taps", "vertical", "weaponCommand", "rangedHeld", "heavyHeld", "dashDirection"])
         fields(DuelGame.Buttons.light, ["rawValue"])
         fields(try XCTUnwrap(game.fighters[0].attack), ["move", "age", "connected", "spawned", "comboQueued", "chargeTicks", "hitsLanded"])

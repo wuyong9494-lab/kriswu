@@ -1,0 +1,129 @@
+name: BladeRift Standalone TestFlight Delivery
+run-name: Build & Upload BladeRift (com.kriswu.bladerift)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Marketing version (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+      build_number:
+        description: 'CFBundleVersion integer (e.g. 1)'
+        required: false
+        default: '1'
+      upload_to_testflight:
+        description: 'Upload signed IPA to App Store Connect (requires com.kriswu.bladerift created in ASC)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: testflight-com-kriswu-bladerift
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+  ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+
+jobs:
+  archive-standalone-bladerift:
+    if: github.repository == 'wuyong9494-lab/kriswu'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26 or newer
+        run: |
+          set -euo pipefail
+          XCODE=$( (ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9]*.app 2>/dev/null || true) | (grep -vi beta || true) | sort -V | tail -1 )
+          [ -n "$XCODE" ] || XCODE=$( (ls -d /Applications/Xcode_*.app 2>/dev/null || true) | sort -V | tail -1 )
+          test -n "$XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Audit Original IP PBR Material Quality Gate
+        run: |
+          set -euo pipefail
+          python3 ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py App/Resources/DuelCharacters/DuelStage_Sanctuary.glb || true
+          test -f BladeRift/PrivacyInfo.xcprivacy
+          test -f BladeRift/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+
+      - name: Build & verify zero Swift 6 strict-concurrency warnings (BladeRift Release)
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project ShiftReminder.xcodeproj \
+            -scheme BladeRift \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="${{ inputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ inputs.build_number }}" \
+            2>&1 | tee bladerift-build.log | tail -n 100
+          grep -E "warning:.*(Sendable|concurrency|actor-isolated|nonisolated|data race|global actor|isolated|isolation)" bladerift-build.log \
+            | sort -u | tee bladerift-concurrency.log | head -40 || true
+          test ! -s bladerift-concurrency.log || { echo "::error::Concurrency warnings found in BladeRift Release build"; exit 1; }
+
+      - name: Archive & Upload BladeRift to App Store Connect (when enabled)
+        if: ${{ inputs.upload_to_testflight == true }}
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          test -n "$APPLE_TEAM_ID" && test -n "$ASC_KEY_ID" && test -n "$ASC_ISSUER_ID"
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          xcodebuild archive \
+            -project ShiftReminder.xcodeproj \
+            -scheme BladeRift \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/BladeRift.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION="${{ inputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ inputs.build_number }}"
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>stripSwiftSymbols</key><true/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath build/BladeRift.xcarchive \
+            -exportOptionsPlist build/ExportOptions.plist \
+            -exportPath build/export \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"

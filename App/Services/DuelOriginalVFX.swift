@@ -1817,6 +1817,21 @@ final class DuelOriginalVFX {
                     let dashSign: Float = (attack.move == .dashBack || attack.move == .rollBack) ? Float(f.facing) : -Float(f.facing)
                     emitGroundDust(atX: fx, isShadow: shadowWorld, count: 13, size: 0.34, speed: 1.65,
                                    direction: SCNVector3(dashSign * 0.75, 0.72, 0))
+                } else if attack.age == 1 && !data.isThrow {
+                    // High-readability 150ms martial telegraph: Crimson glint = Unblockable/Guard-Break, Gold pulse = Super-Armor.
+                    let facing = Float(f.facing)
+                    let fy = Float(f.y) / 1000
+                    let hiltPos = SCNVector3(fx + facing * 0.24, fy + 1.24, 0.34)
+                    if data.breaksBlock || data.isShadow {
+                        let crimson = data.isShadow
+                            ? UIColor(red: 0.42, green: 0.88, blue: 1.0, alpha: 0.96)
+                            : UIColor(red: 1.0, green: 0.24, blue: 0.16, alpha: 0.96)
+                        spawnImpactCross(at: hiltPos, color: crimson, peakScale: 0.82, duration: 9, roll: 0.39, hdrBoost: 1.95)
+                        spawnRipple(at: hiltPos, color: crimson, startScale: 0.14, maxScale: 1.05, duration: 10, vertical: true, hdrBoost: 1.65)
+                    } else if data.armorEnd > data.armorStart {
+                        let gold = UIColor(red: 1.0, green: 0.76, blue: 0.22, alpha: 0.92)
+                        spawnRipple(at: SCNVector3(fx, fy + 1.12, 0.28), color: gold, startScale: 0.22, maxScale: 1.18, duration: 9, vertical: true, hdrBoost: 1.60)
+                    }
                 }
                 if attack.age >= data.startup && lastAttackKeys[i] != key {
                     lastAttackKeys[i] = key
@@ -2052,16 +2067,30 @@ final class DuelOriginalVFX {
                 emitSparks(at: pos, color: shatter, count: 26, speed: 6.2, size: 0.08, spread: 160)
                 triggerAccentLight(at: pos, color: shatter, intensity: 420, ticks: 6)
 
-            case .perfectParry(let defender, _):
+            case .perfectParry(let defender, let attacker):
                 let def = game.fighters[defender]
-                let pos = impactPosition(defender: def, z: 0.42)
+                let atk = game.fighters[attacker]
+                let midX = 0.5 * (Float(def.x) + Float(atk.x)) / 1000
+                let midY = max(0.85, 0.5 * (Float(def.y) + Float(atk.y)) / 1000 + 1.18)
+                let pos = SCNVector3(midX, midY, 0.42)
                 let goldCore = UIColor(red: 1.0, green: 0.94, blue: 0.64, alpha: 1)
                 let silverRim = UIColor(red: 0.86, green: 0.97, blue: 1.0, alpha: 1)
-                spawnImpactCross(at: pos, color: goldCore, peakScale: 1.44, duration: 10, roll: 0.0, hdrBoost: 2.05)
-                spawnImpactCross(at: pos, color: silverRim, peakScale: 1.18, duration: 9, roll: 0.785, hdrBoost: 1.85)
-                spawnRipple(at: pos, color: goldCore, startScale: 0.22, maxScale: 1.75, duration: 12, vertical: true, hdrBoost: 1.80)
-                emitSparks(at: pos, color: goldCore, count: 36, speed: 7.8, size: 0.085, spread: 180)
-                triggerAccentLight(at: pos, color: goldCore, intensity: 540, ticks: 7)
+                spawnImpactCross(at: pos, color: goldCore, peakScale: 1.48, duration: 10, roll: 0.0, hdrBoost: 2.10)
+                spawnImpactCross(at: pos, color: silverRim, peakScale: 1.22, duration: 9, roll: 0.785, hdrBoost: 1.90)
+                spawnRipple(at: pos, color: goldCore, startScale: 0.22, maxScale: 1.82, duration: 12, vertical: true, hdrBoost: 1.85)
+                emitSparks(at: pos, color: goldCore, count: 38, speed: 8.0, size: 0.085, spread: 180)
+                triggerAccentLight(at: pos, color: goldCore, intensity: 560, ticks: 7)
+
+            case .perfectEvade(let defender, _):
+                let def = game.fighters[defender]
+                let pos = SCNVector3(Float(def.x) / 1000, Float(def.y) / 1000 + 0.96, 0.36)
+                let slipCyan = UIColor(red: 0.46, green: 0.94, blue: 1.0, alpha: 0.95)
+                let silver = UIColor(red: 0.92, green: 0.98, blue: 1.0, alpha: 0.92)
+                spawnRipple(at: pos, color: slipCyan, startScale: 0.24, maxScale: 1.68, duration: 14, vertical: true, hdrBoost: 1.75)
+                spawnSlashStreak(at: pos, color: silver, length: 1.45, thickness: 0.14, roll: 0.18 * Float(def.facing), duration: 9, hdrBoost: 1.65)
+                emitSparks(at: pos, color: slipCyan, count: 22, speed: 6.2, size: 0.062, spread: 130)
+                emitGroundDust(atX: Float(def.x) / 1000, isShadow: true, count: 14, size: 0.36, speed: 2.0)
+                triggerAccentLight(at: pos, color: slipCyan, intensity: 380, ticks: 6)
 
             case .throwHit(let attacker, _, _):
                 let def = game.fighters[1 - attacker]
@@ -2678,5 +2707,134 @@ final class DuelOriginalVFX {
         trail.isLightingEnabled = false
         container.addParticleSystem(trail)
         return container
+    }
+}
+
+/// Bounded ring-pool of persistent combat floor scars (cracked stone impacts & scorch rings)
+/// laid flat on the courtyard flagstones (`y = 0.018`) during slams, guard breaks, and heavy throws.
+/// Hard-capped at 8 decals with smooth 6.5s fadeout for zero memory or draw-call growth.
+@MainActor
+final class DuelGroundDecalPool {
+    enum Kind {
+        case stoneCrack
+        case scorchRing
+    }
+
+    private weak var parentRoot: SCNNode?
+    private var decals: [SCNNode] = []
+    private static let maxDecals = 8
+    private static var cachedCrackTex: UIImage?
+    private static var cachedScorchTex: UIImage?
+
+    func attach(to root: SCNNode) {
+        clear()
+        parentRoot = root
+    }
+
+    func clear() {
+        for node in decals { node.removeFromParentNode() }
+        decals.removeAll()
+    }
+
+    func spawn(atX xMeters: Float, kind: Kind, scale: Float = 1.0) {
+        guard let root = parentRoot else { return }
+        if decals.count >= Self.maxDecals {
+            let oldest = decals.removeFirst()
+            oldest.removeAllActions()
+            oldest.removeFromParentNode()
+        }
+
+        let size = CGFloat(max(0.65, min(2.2, 1.15 * scale)))
+        let plane = SCNPlane(width: size, height: size)
+        let mat = SCNMaterial()
+        mat.diffuse.contents = (kind == .stoneCrack) ? Self.crackTexture() : Self.scorchTexture()
+        mat.lightingModel = .constant
+        mat.writesToDepthBuffer = false
+        mat.isDoubleSided = false
+        mat.transparencyMode = .aOne
+        plane.materials = [mat]
+
+        let node = SCNNode(geometry: plane)
+        node.eulerAngles = SCNVector3(-Float.pi / 2, Float(decals.count) * 1.17, 0)
+        node.position = SCNVector3(xMeters, 0.018, 0.04)
+        node.opacity = 0.0
+        node.castsShadow = false
+        node.renderingOrder = 1
+        root.addChildNode(node)
+        decals.append(node)
+
+        let appear = SCNAction.fadeOpacity(to: kind == .stoneCrack ? 0.68 : 0.56, duration: 0.06)
+        let hold = SCNAction.wait(duration: 4.5)
+        let fade = SCNAction.fadeOut(duration: 2.0)
+        node.runAction(.sequence([appear, hold, fade, .removeFromParentNode()]))
+    }
+
+    private static func crackTexture() -> UIImage {
+        if let cached = cachedCrackTex { return cached }
+        let dim = 256
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: dim, height: dim))
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let cx = CGFloat(dim) * 0.5
+            let cy = CGFloat(dim) * 0.5
+            // Subtle darkened impact dust crater
+            let cs = CGColorSpaceCreateDeviceRGB()
+            if let grad = CGGradient(
+                colorsSpace: cs,
+                colors: [
+                    UIColor(red: 0.06, green: 0.05, blue: 0.04, alpha: 0.72).cgColor,
+                    UIColor(red: 0.12, green: 0.10, blue: 0.08, alpha: 0.28).cgColor,
+                    UIColor(red: 0.12, green: 0.10, blue: 0.08, alpha: 0.0).cgColor,
+                ] as CFArray,
+                locations: [0.0, 0.48, 1.0]
+            ) {
+                cg.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 4,
+                                      endCenter: CGPoint(x: cx, y: cy), endRadius: cx * 0.92, options: [])
+            }
+            // Jagged radial fissure cracks
+            cg.setLineCap(.round)
+            for ray in 0..<11 {
+                let baseAngle = (CGFloat(ray) / 11.0) * .pi * 2.0 + 0.21
+                let len = cx * (0.46 + 0.36 * CGFloat((ray * 37) % 10) / 10.0)
+                cg.setStrokeColor(UIColor(red: 0.03, green: 0.03, blue: 0.03, alpha: 0.90).cgColor)
+                cg.setLineWidth(ray.isMultiple(of: 2) ? 2.6 : 1.6)
+                cg.move(to: CGPoint(x: cx, y: cy))
+                let midR = len * 0.48
+                let bend = baseAngle + (ray.isMultiple(of: 2) ? 0.16 : -0.14)
+                let midPt = CGPoint(x: cx + cos(bend) * midR, y: cy + sin(bend) * midR)
+                let endPt = CGPoint(x: cx + cos(baseAngle) * len, y: cy + sin(baseAngle) * len)
+                cg.addLine(to: midPt)
+                cg.addLine(to: endPt)
+                cg.strokePath()
+            }
+        }
+        cachedCrackTex = img
+        return img
+    }
+
+    private static func scorchTexture() -> UIImage {
+        if let cached = cachedScorchTex { return cached }
+        let dim = 256
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: dim, height: dim))
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let cx = CGFloat(dim) * 0.5
+            let cy = CGFloat(dim) * 0.5
+            let cs = CGColorSpaceCreateDeviceRGB()
+            if let grad = CGGradient(
+                colorsSpace: cs,
+                colors: [
+                    UIColor(red: 0.04, green: 0.03, blue: 0.03, alpha: 0.78).cgColor,
+                    UIColor(red: 0.28, green: 0.10, blue: 0.04, alpha: 0.42).cgColor,
+                    UIColor(red: 0.08, green: 0.05, blue: 0.04, alpha: 0.0).cgColor,
+                ] as CFArray,
+                locations: [0.0, 0.52, 1.0]
+            ) {
+                cg.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 6,
+                                      endCenter: CGPoint(x: cx, y: cy), endRadius: cx * 0.95, options: [])
+            }
+        }
+        cachedScorchTex = img
+        return img
     }
 }

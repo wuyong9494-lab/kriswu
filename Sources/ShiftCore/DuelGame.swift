@@ -159,6 +159,8 @@ public struct DuelGame: Equatable, Sendable {
         public var frozenTicks = 0
         public var parryWindowTicks = 0
         public var parryCooldownTicks = 0
+        public var evadeWindowTicks = 0
+        public var evadeCooldownTicks = 0
     }
     public struct Projectile: Equatable, Sendable {
         public enum Kind: UInt8, Codable, Equatable, Sendable {
@@ -222,6 +224,7 @@ public struct DuelGame: Equatable, Sendable {
         case monkeyPillarSlam(attacker: Int, damage: Int)
         case squadTagIn(side: Int, hero: Hero)
         case perfectParry(defender: Int, attacker: Int)
+        case perfectEvade(defender: Int, attacker: Int)
     }
     /// Presentation reads this timeline; no animation callback can extend a hold.
     public struct Grapple: Equatable, Sendable {
@@ -367,6 +370,8 @@ public struct DuelGame: Equatable, Sendable {
     public static let inputBufferTicks = 8
     public static let perfectParryWindowTicks = 6
     public static let perfectParryCooldownTicks = 18
+    public static let perfectEvadeWindowTicks = 7
+    public static let perfectEvadeCooldownTicks = 26
 
     public func moveData(_ move: Move, hero: Hero, chargeTicks: Int = 0) -> MoveData {
         Self.data(move, hero: hero, chargeTicks: chargeTicks, ruleset: ruleset)
@@ -1180,6 +1185,19 @@ public struct DuelGame: Equatable, Sendable {
                                              resolvedZone, hit.pointX, hit.pointY))
                             attack.connected = true
                             attack.hitsLanded += 1
+                        } else if !canStrike && defender.knockdown == 0 && defender.invulnerable > 0 && defender.evadeWindowTicks > 0,
+                                  DuelShadowArenaCollision.evaluateSweep(
+                                    attacker: fighters[i], defender: defender,
+                                    move: attack.move, chargeTicks: attack.chargeTicks,
+                                    activeAge: activeAge, activeDuration: data.active
+                                  ) != nil {
+                            // Perfect Evade ("极限闪避!"): phased through enemy blade during opening evade window!
+                            let defIdx = 1 - i
+                            fighters[defIdx].evadeWindowTicks = 0
+                            fighters[defIdx].guardMeter = min(1000, fighters[defIdx].guardMeter + 140)
+                            fighters[defIdx].flash = 8
+                            awardArenaEnergy(to: defIdx, amount: 14)
+                            events.append(.perfectEvade(defender: defIdx, attacker: i))
                         }
                     } else if canHit(i, reach: data.reach) {
                         contacts.append((i, attack.move, data, fighters[i].facing, false, data.hitZone, nil, nil))
@@ -1239,6 +1257,14 @@ public struct DuelGame: Equatable, Sendable {
                     }
                 }
                 projectiles.remove(at: index)
+            } else if ruleset == .shadowArena && abs(p.x - target.x) < hitRadius && target.y < 1100 &&
+                      target.knockdown == 0 && target.invulnerable > 0 && target.evadeWindowTicks > 0 {
+                let defIdx = 1 - p.owner
+                fighters[defIdx].evadeWindowTicks = 0
+                fighters[defIdx].guardMeter = min(1000, fighters[defIdx].guardMeter + 140)
+                fighters[defIdx].flash = 8
+                awardArenaEnergy(to: defIdx, amount: 14)
+                events.append(.perfectEvade(defender: defIdx, attacker: p.owner))
             } else if p.lifetime <= 0 || p.x < 0 || p.x > 10000 {
                 if ruleset == .shadowArena && p.kind == .salvationPillar && p.lifetime <= 0,
                    case .inquisitor(var inq) = arenaKitStates[p.owner] {
@@ -1978,6 +2004,8 @@ public struct DuelGame: Equatable, Sendable {
         }
         if f.parryWindowTicks > 0 { f.parryWindowTicks -= 1 }
         if f.parryCooldownTicks > 0 { f.parryCooldownTicks -= 1 }
+        if f.evadeWindowTicks > 0 { f.evadeWindowTicks -= 1 }
+        if f.evadeCooldownTicks > 0 { f.evadeCooldownTicks -= 1 }
         if f.attack == nil { f.facing = fighters[1 - i].x >= f.x ? 1 : -1 }
         let isChargingShogunHeavy = (shogunStates[i]?.heavyChargeTicks ?? 0) > 0
         if ruleset == .shadowArena {
@@ -2067,6 +2095,10 @@ public struct DuelGame: Equatable, Sendable {
                 if dashMove == .dashBack {
                     let bonus = hasRelic(.windStep, side: i) ? 4 : 0
                     f.invulnerable = max(f.invulnerable, 10 + bonus)
+                    if f.evadeCooldownTicks == 0 {
+                        f.evadeWindowTicks = Self.perfectEvadeWindowTicks + (bonus > 0 ? 3 : 0)
+                        f.evadeCooldownTicks = Self.perfectEvadeCooldownTicks
+                    }
                 }
                 f.attack = Attack(move: dashMove)
                 let dir = dashMove == .dashForward ? f.facing : -f.facing
@@ -2081,6 +2113,10 @@ public struct DuelGame: Equatable, Sendable {
                 f.guarding = false
                 let bonus = hasRelic(.windStep, side: i) ? 4 : 0
                 f.invulnerable = max(f.invulnerable, 16 + bonus)
+                if f.evadeCooldownTicks == 0 {
+                    f.evadeWindowTicks = Self.perfectEvadeWindowTicks + (bonus > 0 ? 3 : 0)
+                    f.evadeCooldownTicks = Self.perfectEvadeCooldownTicks
+                }
                 f.attack = Attack(move: rollMove)
                 let dir = rollMove == .rollForward ? f.facing : -f.facing
                 f.x = min(Self.rightWall, max(Self.leftWall, f.x + dir * 68))

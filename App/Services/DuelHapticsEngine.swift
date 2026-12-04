@@ -10,6 +10,9 @@ final class DuelHapticsEngine {
         case lightTap
         case blockParry
         case perfectParry
+        case perfectEvade
+        case chargeLock
+        case uiTick
         case heavyImpact
         case critClashDoublePulse
         case guardBreakShatter
@@ -47,7 +50,7 @@ final class DuelHapticsEngine {
     }
 
     func play(_ pattern: Pattern, intensity: Float = 1.0) {
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        guard DuelControlPreferences.shared.hapticsEnabled, !UIAccessibility.isReduceMotionEnabled else { return }
         let scale = max(0.2, min(1.0, intensity))
         if supportsHaptics, playCoreHaptic(pattern, scale: scale) {
             return
@@ -157,6 +160,50 @@ final class DuelHapticsEngine {
                     relativeTime: 0.042,
                     duration: 0.085
                 ),
+            ]
+        case .perfectEvade:
+            // Weightless bullet-time swoosh: soft rising air pulse followed by crisp time-slip snap
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.46)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.32),
+                    ],
+                    relativeTime: 0,
+                    duration: 0.09
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.84)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.88),
+                    ],
+                    relativeTime: 0.045
+                ),
+            ]
+        case .chargeLock:
+            // Crisp mechanical detent when a heavy charge reaches 100% full power
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.76)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.92),
+                    ],
+                    relativeTime: 0
+                )
+            ]
+        case .uiTick:
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.36)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.72),
+                    ],
+                    relativeTime: 0
+                )
             ]
         case .heavyImpact:
             events = [
@@ -287,6 +334,13 @@ final class DuelHapticsEngine {
         case .perfectParry:
             fallbackRigid.impactOccurred(intensity: 1.0 * s)
             fallbackNotify.notificationOccurred(.success)
+        case .perfectEvade:
+            fallbackSoft.impactOccurred(intensity: 0.75 * s)
+            fallbackRigid.impactOccurred(intensity: 0.82 * s)
+        case .chargeLock:
+            fallbackRigid.impactOccurred(intensity: 0.78 * s)
+        case .uiTick:
+            fallbackLight.impactOccurred(intensity: 0.40 * s)
         case .heavyImpact:
             fallbackHeavy.impactOccurred(intensity: 0.92 * s)
         case .critClashDoublePulse:

@@ -1,0 +1,98 @@
+{
+  "identifier": "B1ADE71F-8001-4A10-9F00-000000000001",
+  "nonRenewingSubscriptions": [
+    {
+      "displayPrice": "6.99",
+      "familyShareable": false,
+      "internalID": "BR_PASS_S1",
+      "localizations": [
+        {
+          "description": "8-week cosmetic-only Season Pass unlocking forged weapon auras, armor tints, and victory crests. Zero gameplay stats.",
+          "displayName": "BladeRift Season 1 Battle Pass",
+          "locale": "en_US"
+        },
+        {
+          "description": "8周纯外观演武令：解锁限定流金剑气、甲胄战损染色与专属胜利印记（零数值加成）。",
+          "displayName": "裂隙演武令 · 第一赛季",
+          "locale": "zh_Hans"
+        }
+      ],
+      "productID": "com.kriswu.bladerift.pass.season1",
+      "referenceName": "Season 1 Battle Pass",
+      "type": "NonRenewingSubscription"
+    }
+  ],
+  "products": [
+    {
+      "displayPrice": "19.99",
+      "familyShareable": true,
+      "internalID": "BR_PACK_HEROES",
+      "localizations": [
+        {
+          "description": "Unlocks all launch heroes, Year 1 original fighters, and exclusive Master Dojo cosmetic crests.",
+          "displayName": "All-Hero Master Collection",
+          "locale": "en_US"
+        },
+        {
+          "description": "永久解锁全部首发与首年原创武者外观及宗师道场鎏金徽记（纯外观与便利包）。",
+          "displayName": "全武者宗师典藏包",
+          "locale": "zh_Hans"
+        }
+      ],
+      "productID": "com.kriswu.bladerift.pack.allheroes",
+      "referenceName": "All-Hero Master Pack",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "2.99",
+      "familyShareable": false,
+      "internalID": "BR_SKIN_AURA",
+      "localizations": [
+        {
+          "description": "Cosmetic golden-steel slash trails and shimmering deflect sparks for all weapons.",
+          "displayName": "Celestial Blade Aura",
+          "locale": "en_US"
+        },
+        {
+          "description": "全武器斩击拖尾与完美弹反附带流金辉光特效（纯外观）。",
+          "displayName": "流金剑气幻化",
+          "locale": "zh_Hans"
+        }
+      ],
+      "productID": "com.kriswu.bladerift.skin.celestial_aura",
+      "referenceName": "Celestial Blade Aura",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "BR_SKIN_OBSIDIAN",
+      "localizations": [
+        {
+          "description": "Cosmetic dark-forged obsidian steel & crimson-gold battle-worn armor palette across all 4 heroes.",
+          "displayName": "Obsidian Crown Armor Set",
+          "locale": "en_US"
+        },
+        {
+          "description": "四位武者解锁玄铁锻钢与赤金战损典藏甲胄外观（纯外观）。",
+          "displayName": "玄铁鎏金甲胄染色",
+          "locale": "zh_Hans"
+        }
+      ],
+      "productID": "com.kriswu.bladerift.skin.obsidian_crown",
+      "referenceName": "Obsidian Crown Armor Set",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {
+    "_failTransactionsEnabled": false,
+    "_locale": "zh_Hans",
+    "_storefront": "CHN",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

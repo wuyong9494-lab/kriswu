@@ -369,6 +369,7 @@ final class DuelSourceControlsView: UIView {
     }
 
     private func isFloatingJoystickCandidate(_ point: CGPoint) -> Bool {
+        guard DuelControlPreferences.shared.floatingJoystick else { return false }
         guard bounds.width > 0, bounds.height > 0, layoutSnapshot.joystick.width > 0 else { return false }
         let inLeftHalf = point.x >= safeAreaInsets.left && point.x <= bounds.width * 0.43 &&
             point.y >= bounds.height * 0.36 && point.y <= bounds.height
@@ -638,8 +639,11 @@ final class DuelSourceControlsView: UIView {
             button.backgroundColor = held
                 ? accent.withAlphaComponent(0.30)
                 : (highlighted ? accent.withAlphaComponent(0.18) : UIColor(white: 0.04, alpha: 0.24))
-            button.alpha = (enabled ? (held ? 0.88 : (highlighted ? 0.78 : (state.ready ? 0.58 : 0.34))) : 0.22) * artworkFade
-            let targetScale: CGFloat = (enabled && held) ? 0.92 : 1.0
+            let prefs = DuelControlPreferences.shared
+            let opacityScalar = CGFloat(max(0.45, min(1.0, prefs.hudOpacity)))
+            let scalePref = CGFloat(max(0.85, min(1.25, prefs.buttonScale)))
+            button.alpha = (enabled ? (held ? 0.88 : (highlighted ? 0.78 : (state.ready ? 0.58 : 0.34))) : 0.22) * artworkFade * opacityScalar
+            let targetScale: CGFloat = ((enabled && held) ? 0.92 : 1.0) * scalePref
             let targetTransform = CGAffineTransform(scaleX: targetScale, y: targetScale)
             if button.transform != targetTransform {
                 button.transform = targetTransform
