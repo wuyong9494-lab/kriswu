@@ -16,6 +16,8 @@ final class DuelReplayStateAuditTests: XCTestCase {
         let fight = try XCTUnwrap(game.weaponFight)
         fields(game, ["selectedHero", "difficulty", "mode", "ruleset", "matchFormat", "talents",
                       "squadRosters", "squadIndices", "practiceDummyMode",
+                      "playerRelics", "enemyHealthBps", "enemyDamageBps", "initialPlayerHealthRatioBps", "roundsToWin",
+                      "previousDefendIntent", "phoenixAshUsed",
                       "fighters", "projectiles", "grapple", "phase",
                       "frame", "remainingTicks", "wins", "hitStop", "events", "landedHits", "damageDealt",
                       "weaponFight", "shogunStates", "arenaKitStates", "guardRecoveryTicks", "comboCount",
@@ -60,7 +62,7 @@ final class DuelReplayStateAuditTests: XCTestCase {
         fields(game.fighters[0], ["hero", "x", "y", "velocityY", "facing", "health", "guardMeter", "energy", "stun",
                                  "knockdown", "invulnerable", "guarding", "attack", "flash", "walking",
                                  "movementDirection", "weaponPose", "lastHitZone", "lastContactX", "lastContactY",
-                                 "velocityX", "juggleHits", "frozenTicks"])
+                                 "velocityX", "juggleHits", "frozenTicks", "parryWindowTicks", "parryCooldownTicks"])
         fields(DuelGame.Input.neutral, ["move", "guardHeld", "taps", "vertical", "weaponCommand", "rangedHeld", "heavyHeld", "dashDirection"])
         fields(DuelGame.Buttons.light, ["rawValue"])
         fields(try XCTUnwrap(game.fighters[0].attack), ["move", "age", "connected", "spawned", "comboQueued", "chargeTicks", "hitsLanded"])

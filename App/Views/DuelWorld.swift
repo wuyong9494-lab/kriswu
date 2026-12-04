@@ -2589,35 +2589,12 @@ final class DuelWorldView: SCNView {
             let stageInst = stageModel.instantiate()
             stageInst.root.name = "duel.stage.\(theme.rawValue)"
             DuelEnvironmentAssetCache.applyStagePBRCalibration(to: stageInst.root, theme: theme)
-            let isVolcanic = theme == .crimsonCliff
-            var brazierNodes: [SCNNode] = []
             stageInst.root.enumerateHierarchy { node, _ in
                 let nm = (node.name ?? "").lowercased()
                 let casts = nm.contains("ruinsstone") || nm.contains("brazieriron") || nm.contains("woodyvines") || nm.contains("toriigate")
                 node.castsShadow = casts
-                if nm.contains("brazierembers") {
-                    for mat in node.geometry?.materials ?? [] {
-                        mat.emission.intensity = isVolcanic ? 1.95 : 1.55
-                        mat.diffuse.contents = UIColor(red: 0.34, green: 0.12, blue: 0.04, alpha: 1.0)
-                    }
-                    brazierNodes.append(node)
-                } else if nm.contains("lanternglow") {
-                    for mat in node.geometry?.materials ?? [] {
-                        mat.emission.intensity = 2.6
-                    }
-                }
             }
-            for bNode in brazierNodes {
-                let fireAnchor = SCNNode()
-                fireAnchor.position = SCNVector3(0, 0.06, 0)
-                fireAnchor.addParticleSystem(DuelCinematicPostProcess.makeBrazierFlameEmitter(isVolcanic: isVolcanic))
-                fireAnchor.addParticleSystem(DuelCinematicPostProcess.makeBrazierSparkEmitter(isVolcanic: isVolcanic))
-                bNode.addChildNode(fireAnchor)
-            }
-            let atmoNode = SCNNode()
-            atmoNode.position = SCNVector3(5.0, 2.2, -1.0)
-            atmoNode.addParticleSystem(DuelCinematicPostProcess.makeStageAtmosphereEmitter(theme: theme))
-            stageInst.root.addChildNode(atmoNode)
+            DuelCinematicPostProcess.attachBrazierFires(to: stageInst.root, theme: theme)
             root.addChildNode(stageInst.root)
 
             switch theme {
@@ -2739,6 +2716,7 @@ final class DuelWorldView: SCNView {
         // Per-stage bespoke dynamic atmospheric particle layer!
         let atmoNode = SCNNode()
         let ps = SCNParticleSystem()
+        ps.warmupDuration = 2.5
         ps.particleImage = DuelProceduralVFXAssets.smokeWisp
         ps.isLightingEnabled = false
         ps.isAffectedByGravity = false

@@ -410,32 +410,13 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         let inst = model.instantiate()
         inst.root.name = "duel.lobby.sanctuary"
         DuelEnvironmentAssetCache.applyStagePBRCalibration(to: inst.root, theme: activeStageTheme)
-        let isVolcanic = activeStageTheme == .crimsonCliff
-        var brazierNodes: [SCNNode] = []
         inst.root.enumerateHierarchy { node, _ in
             let nm = (node.name ?? "").lowercased()
             node.castsShadow = nm.contains("ruinsstone") || nm.contains("brazieriron") || nm.contains("toriigate")
-            if nm.contains("brazierembers") {
-                for mat in node.geometry?.materials ?? [] {
-                    mat.emission.intensity = isVolcanic ? 1.85 : 1.50
-                    mat.diffuse.contents = UIColor(red: 0.34, green: 0.12, blue: 0.04, alpha: 1.0)
-                }
-                brazierNodes.append(node)
-            } else if nm.contains("lanternglow") {
-                for mat in node.geometry?.materials ?? [] {
-                    mat.emission.intensity = 2.4
-                }
-            }
         }
-        for bNode in brazierNodes {
-            let fireAnchor = SCNNode()
-            fireAnchor.position = SCNVector3(0, 0.06, 0)
-            fireAnchor.addParticleSystem(DuelCinematicPostProcess.makeBrazierFlameEmitter(isVolcanic: isVolcanic))
-            fireAnchor.addParticleSystem(DuelCinematicPostProcess.makeBrazierSparkEmitter(isVolcanic: isVolcanic))
-            bNode.addChildNode(fireAnchor)
-        }
+        DuelCinematicPostProcess.attachBrazierFires(to: inst.root, theme: activeStageTheme)
         let atmoNode = SCNNode()
-        atmoNode.position = SCNVector3(5.0, 2.2, -1.2)
+        atmoNode.position = SCNVector3(5.0, 2.2, -1.4)
         atmoNode.addParticleSystem(DuelCinematicPostProcess.makeStageAtmosphereEmitter(theme: activeStageTheme))
         inst.root.addChildNode(atmoNode)
         world.rootNode.addChildNode(inst.root)

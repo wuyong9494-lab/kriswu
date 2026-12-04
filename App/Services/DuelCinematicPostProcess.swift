@@ -204,34 +204,120 @@ final class DuelCinematicPostProcess {
         return image
     }
 
+    /// Exact GLB-measured iron brazier bowl centers in stage coordinates
+    /// (stage meshes bake world-space vertices at node origin `(0, 0, 0)`, so particle
+    /// emitters must attach at the true bowl coordinates rather than the mesh node origin).
+    static func brazierPositions(for theme: DuelStageTheme) -> [SCNVector3] {
+        switch theme {
+        case .sanctuary:
+            return [
+                SCNVector3(2.25, 1.46, -3.12),
+                SCNVector3(7.75, 1.46, -3.12),
+            ]
+        case .crimsonCliff:
+            return [
+                SCNVector3(2.15, 1.38, -3.55),
+                SCNVector3(7.85, 1.38, -3.55),
+            ]
+        case .bambooShrine, .frostBridge:
+            return []
+        }
+    }
+
+    /// Hides the static smooth yellow-egg `BrazierEmbers` placeholder mesh and mounts
+    /// recessed charred coal beds + live animated flame & ember particle emitters inside
+    /// every forged-iron brazier bowl on `stageRoot`.
+    static func attachBrazierFires(to stageRoot: SCNNode, theme: DuelStageTheme) {
+        let isVolcanic = theme == .crimsonCliff
+        stageRoot.enumerateHierarchy { node, _ in
+            let nm = (node.name ?? "").lowercased()
+            if nm.contains("brazierembers") {
+                node.isHidden = true
+            } else if nm.contains("lanternglow") {
+                for mat in node.geometry?.materials ?? [] {
+                    mat.emission.intensity = 2.4
+                }
+            }
+        }
+        let positions = brazierPositions(for: theme)
+        guard !positions.isEmpty else { return }
+
+        let coalMat = SCNMaterial()
+        coalMat.lightingModel = .physicallyBased
+        coalMat.diffuse.contents = UIColor(red: 0.08, green: 0.03, blue: 0.02, alpha: 1.0)
+        coalMat.roughness.contents = 0.96
+        coalMat.metalness.contents = 0.0
+        coalMat.emission.contents = isVolcanic
+            ? UIColor(red: 0.95, green: 0.24, blue: 0.03, alpha: 1.0)
+            : UIColor(red: 0.88, green: 0.28, blue: 0.04, alpha: 1.0)
+        coalMat.emission.intensity = isVolcanic ? 1.25 : 0.95
+
+        for (index, pos) in positions.enumerated() {
+            let anchor = SCNNode()
+            anchor.name = "duel.brazier.fire.\(index)"
+            anchor.position = pos
+
+            // Subtle dark charred coal mound seated low inside the iron basket
+            let coalGeom = SCNSphere(radius: isVolcanic ? 0.24 : 0.095)
+            coalGeom.segmentCount = 14
+            coalGeom.materials = [coalMat]
+            let coalNode = SCNNode(geometry: coalGeom)
+            coalNode.position = SCNVector3(0, isVolcanic ? -0.05 : -0.04, 0)
+            coalNode.scale = SCNVector3(1.12, 0.34, 1.12)
+            coalNode.castsShadow = false
+            anchor.addChildNode(coalNode)
+
+            anchor.addParticleSystem(makeBrazierFlameEmitter(isVolcanic: isVolcanic))
+            anchor.addParticleSystem(makeBrazierSparkEmitter(isVolcanic: isVolcanic))
+            stageRoot.addChildNode(anchor)
+        }
+    }
+
     /// Creates a roaring stylized fire/ember particle system to crown iron braziers
     /// (replacing static glowing spheres with genuine animated courtyard flames).
     static func makeBrazierFlameEmitter(isVolcanic: Bool) -> SCNParticleSystem {
         let ps = SCNParticleSystem()
-        ps.birthRate = isVolcanic ? 34 : 24
-        ps.particleLifeSpan = isVolcanic ? 0.85 : 0.72
-        ps.particleLifeSpanVariation = 0.25
-        ps.particleSize = isVolcanic ? 0.17 : 0.13
-        ps.particleSizeVariation = 0.06
-        ps.particleVelocity = isVolcanic ? 0.95 : 0.72
-        ps.particleVelocityVariation = 0.30
-        ps.spreadingAngle = 22
+        ps.warmupDuration = 1.2
+        ps.birthRate = isVolcanic ? 44 : 36
+        ps.particleLifeSpan = isVolcanic ? 0.74 : 0.62
+        ps.particleLifeSpanVariation = 0.18
+        ps.particleSize = isVolcanic ? 0.30 : 0.21
+        ps.particleSizeVariation = 0.07
+        ps.particleVelocity = isVolcanic ? 0.88 : 0.66
+        ps.particleVelocityVariation = 0.22
+        ps.spreadingAngle = 18
         ps.emittingDirection = SCNVector3(0, 1, 0)
-        ps.acceleration = SCNVector3(0.18, 0.65, 0)
-        ps.emitterShape = SCNSphere(radius: 0.13)
+        ps.acceleration = SCNVector3(0.14, 0.72, 0)
+        ps.emitterShape = SCNSphere(radius: isVolcanic ? 0.16 : 0.085)
         ps.birthLocation = .volume
         ps.particleImage = DuelProceduralVFXAssets.smokeWisp
         ps.blendMode = .additive
         ps.isLightingEnabled = false
         ps.particleColor = isVolcanic
-            ? UIColor(red: 1.0, green: 0.44, blue: 0.10, alpha: 0.92)
-            : UIColor(red: 1.0, green: 0.60, blue: 0.18, alpha: 0.88)
-        ps.particleColorVariation = SCNVector4(0.06, 0.16, 0.08, 0.12)
+            ? UIColor(red: 1.0, green: 0.44, blue: 0.08, alpha: 0.92)
+            : UIColor(red: 1.0, green: 0.62, blue: 0.16, alpha: 0.88)
+        ps.particleColorVariation = SCNVector4(0.05, 0.14, 0.06, 0.08)
+
         let sizeAnim = CAKeyframeAnimation()
-        sizeAnim.values = [0.65, 1.15, 0.25]
-        sizeAnim.keyTimes = [0.0, 0.32, 1.0]
+        sizeAnim.values = [0.58, 1.12, 0.16]
+        sizeAnim.keyTimes = [0.0, 0.28, 1.0]
+
+        let opacityAnim = CAKeyframeAnimation()
+        opacityAnim.values = [0.92, 0.78, 0.0]
+        opacityAnim.keyTimes = [0.0, 0.45, 1.0]
+
+        let colorAnim = CAKeyframeAnimation()
+        colorAnim.values = [
+            UIColor(red: 1.0, green: 0.88, blue: 0.40, alpha: 1.0),
+            UIColor(red: 1.0, green: 0.45, blue: 0.09, alpha: 1.0),
+            UIColor(red: 0.78, green: 0.12, blue: 0.02, alpha: 1.0),
+        ]
+        colorAnim.keyTimes = [0.0, 0.42, 1.0]
+
         ps.propertyControllers = [
             .size: SCNParticlePropertyController(animation: sizeAnim),
+            .opacity: SCNParticlePropertyController(animation: opacityAnim),
+            .color: SCNParticlePropertyController(animation: colorAnim),
         ]
         return ps
     }
@@ -239,21 +325,28 @@ final class DuelCinematicPostProcess {
     /// Creates rising glowing sparks above braziers & torches.
     static func makeBrazierSparkEmitter(isVolcanic: Bool) -> SCNParticleSystem {
         let ps = SCNParticleSystem()
-        ps.birthRate = isVolcanic ? 16 : 10
-        ps.particleLifeSpan = 1.65
-        ps.particleLifeSpanVariation = 0.55
-        ps.particleSize = 0.032
-        ps.particleSizeVariation = 0.015
-        ps.particleVelocity = 1.15
-        ps.particleVelocityVariation = 0.45
-        ps.spreadingAngle = 38
-        ps.emittingDirection = SCNVector3(0.12, 1, 0)
-        ps.acceleration = SCNVector3(0.28, 0.22, 0.06)
-        ps.emitterShape = SCNSphere(radius: 0.16)
-        ps.particleImage = DuelProceduralVFXAssets.sparkNeedle
+        ps.warmupDuration = 1.5
+        ps.birthRate = isVolcanic ? 14 : 9
+        ps.particleLifeSpan = 1.45
+        ps.particleLifeSpanVariation = 0.45
+        ps.particleSize = 0.026
+        ps.particleSizeVariation = 0.012
+        ps.particleVelocity = 1.05
+        ps.particleVelocityVariation = 0.40
+        ps.spreadingAngle = 34
+        ps.emittingDirection = SCNVector3(0.10, 1, 0)
+        ps.acceleration = SCNVector3(0.24, 0.20, 0.04)
+        ps.emitterShape = SCNSphere(radius: isVolcanic ? 0.18 : 0.10)
+        ps.particleImage = DuelProceduralVFXAssets.smokeWisp
         ps.blendMode = .additive
         ps.isLightingEnabled = false
-        ps.particleColor = UIColor(red: 1.0, green: 0.82, blue: 0.38, alpha: 1.0)
+        ps.particleColor = UIColor(red: 1.0, green: 0.84, blue: 0.42, alpha: 0.95)
+        let opacityAnim = CAKeyframeAnimation()
+        opacityAnim.values = [0.95, 0.65, 0.0]
+        opacityAnim.keyTimes = [0.0, 0.55, 1.0]
+        ps.propertyControllers = [
+            .opacity: SCNParticlePropertyController(animation: opacityAnim),
+        ]
         return ps
     }
 
@@ -261,59 +354,68 @@ final class DuelCinematicPostProcess {
     /// (floating sanctuary sun-motes, bamboo fireflies, volcanic ash embers, frost snow).
     static func makeStageAtmosphereEmitter(theme: DuelStageTheme) -> SCNParticleSystem {
         let ps = SCNParticleSystem()
-        ps.emitterShape = SCNBox(width: 11.0, height: 3.6, length: 5.0, chamferRadius: 0)
+        ps.warmupDuration = 3.0
+        ps.emitterShape = SCNBox(width: 11.5, height: 3.4, length: 4.6, chamferRadius: 0)
         ps.birthLocation = .volume
         ps.isLightingEnabled = false
+        ps.isAffectedByGravity = false
+        let fadeAnim = CAKeyframeAnimation()
+        fadeAnim.values = [0.0, 1.0, 0.85, 0.0]
+        fadeAnim.keyTimes = [0.0, 0.18, 0.78, 1.0]
+        ps.propertyControllers = [
+            .opacity: SCNParticlePropertyController(animation: fadeAnim),
+        ]
         switch theme {
         case .sanctuary:
-            ps.birthRate = 9
-            ps.particleLifeSpan = 5.5
-            ps.particleLifeSpanVariation = 2.0
-            ps.particleSize = 0.042
-            ps.particleSizeVariation = 0.02
+            ps.birthRate = 7
+            ps.particleLifeSpan = 5.6
+            ps.particleLifeSpanVariation = 1.8
+            ps.particleSize = 0.046
+            ps.particleSizeVariation = 0.018
+            ps.particleVelocity = 0.20
+            ps.particleVelocityVariation = 0.10
+            ps.emittingDirection = SCNVector3(-0.65, -0.35, 0.08)
+            ps.spreadingAngle = 35
+            ps.particleImage = DuelProceduralVFXAssets.smokeWisp
+            ps.blendMode = .additive
+            ps.particleColor = UIColor(red: 1.0, green: 0.86, blue: 0.58, alpha: 0.40)
+        case .bambooShrine:
+            ps.birthRate = 10
+            ps.particleLifeSpan = 5.0
+            ps.particleLifeSpanVariation = 1.8
+            ps.particleSize = 0.056
+            ps.particleSizeVariation = 0.022
             ps.particleVelocity = 0.22
             ps.particleVelocityVariation = 0.12
-            ps.emittingDirection = SCNVector3(0.65, -0.22, 0.10)
-            ps.spreadingAngle = 35
-            ps.particleImage = DuelProceduralVFXAssets.sparkNeedle
+            ps.emittingDirection = SCNVector3(0.28, 0.30, 0.06)
+            ps.spreadingAngle = 110
+            ps.particleImage = DuelProceduralVFXAssets.smokeWisp
             ps.blendMode = .additive
-            ps.particleColor = UIColor(red: 1.0, green: 0.86, blue: 0.58, alpha: 0.55)
-        case .bambooShrine:
-            ps.birthRate = 11
-            ps.particleLifeSpan = 4.8
-            ps.particleLifeSpanVariation = 1.6
-            ps.particleSize = 0.048
-            ps.particleSizeVariation = 0.022
-            ps.particleVelocity = 0.18
-            ps.particleVelocityVariation = 0.10
-            ps.emittingDirection = SCNVector3(0.35, 0.25, 0.0)
-            ps.spreadingAngle = 60
-            ps.particleImage = DuelProceduralVFXAssets.sparkNeedle
-            ps.blendMode = .additive
-            ps.particleColor = UIColor(red: 0.88, green: 1.0, blue: 0.62, alpha: 0.72)
+            ps.particleColor = UIColor(red: 0.82, green: 1.0, blue: 0.58, alpha: 0.72)
         case .crimsonCliff:
-            ps.birthRate = 18
+            ps.birthRate = 15
             ps.particleLifeSpan = 3.6
             ps.particleLifeSpanVariation = 1.2
-            ps.particleSize = 0.040
-            ps.particleSizeVariation = 0.018
-            ps.particleVelocity = 0.68
-            ps.particleVelocityVariation = 0.28
-            ps.emittingDirection = SCNVector3(0.55, 0.78, 0.12)
-            ps.spreadingAngle = 35
-            ps.particleImage = DuelProceduralVFXAssets.sparkNeedle
+            ps.particleSize = 0.044
+            ps.particleSizeVariation = 0.020
+            ps.particleVelocity = 0.76
+            ps.particleVelocityVariation = 0.30
+            ps.emittingDirection = SCNVector3(0.45, 0.92, 0.10)
+            ps.acceleration = SCNVector3(0.14, 0.28, 0)
+            ps.spreadingAngle = 38
+            ps.particleImage = DuelProceduralVFXAssets.smokeWisp
             ps.blendMode = .additive
-            ps.particleColor = UIColor(red: 1.0, green: 0.52, blue: 0.16, alpha: 0.85)
+            ps.particleColor = UIColor(red: 1.0, green: 0.48, blue: 0.14, alpha: 0.82)
         case .frostBridge:
             ps.birthRate = 22
-            ps.particleLifeSpan = 4.6
-            ps.particleLifeSpanVariation = 1.4
-            ps.particleSize = 0.042
+            ps.particleLifeSpan = 5.2
+            ps.particleLifeSpanVariation = 1.6
+            ps.particleSize = 0.040
             ps.particleSizeVariation = 0.018
-            ps.particleVelocity = 0.55
+            ps.particleVelocity = 0.65
             ps.particleVelocityVariation = 0.22
-            ps.emittingDirection = SCNVector3(-0.45, -0.85, 0.08)
-            ps.spreadingAngle = 25
+            ps.emittingDirection = SCNVector3(-0.46, -0.88, 0.08)
+            ps.spreadingAngle = 24
             ps.particleImage = DuelProceduralVFXAssets.smokeWisp
             ps.blendMode = .alpha
             ps.particleColor = UIColor(red: 0.90, green: 0.96, blue: 1.0, alpha: 0.68)
