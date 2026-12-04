@@ -147,14 +147,14 @@ final class DuelAdaptiveBGM: NSObject {
             basePlayer.volume = 0
             intensePlayer.volume = 0
         case .lobby:
-            basePlayer.volume = 0.28
+            basePlayer.volume = 0.20
             intensePlayer.volume = 0.0
-            eq.bands.first?.frequency = 5_200
+            eq.bands.first?.frequency = 2_400
         case .battle:
-            basePlayer.volume = 0.40 - 0.08 * shadowWorldAmount
-            intensePlayer.volume = 0.34 * matchPointIntensity * (1.0 - 0.25 * shadowWorldAmount)
-            // Smooth exponential sweep: 18kHz crisp sunlit courtyard -> 780Hz deep muffled Shadow World!
-            let cutoff: Float = 18_000.0 * pow(780.0 / 18_000.0, shadowWorldAmount)
+            basePlayer.volume = 0.25 - 0.06 * shadowWorldAmount
+            intensePlayer.volume = 0.26 * matchPointIntensity * (1.0 - 0.25 * shadowWorldAmount)
+            // Warm cinematic low-pass sweep: 3.4kHz rich Taiko/low-strings -> 680Hz deep Shadow World pulse!
+            let cutoff: Float = 3_400.0 * pow(680.0 / 3_400.0, shadowWorldAmount)
             eq.bands.first?.frequency = cutoff
         }
     }

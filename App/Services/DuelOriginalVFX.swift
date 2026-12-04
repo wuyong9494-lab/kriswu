@@ -9,15 +9,15 @@ import simd
 enum DuelProceduralVFXAssets {
     private static var cache: [String: UIImage] = [:]
 
-    static var razorRibbon: UIImage { cached("razorRibbon") { makeRazorRibbon() } }
+    static var razorRibbon: UIImage { cached("razorRibbon") { bundledVFXImage("vfx_slash_blade") ?? makeRazorRibbon() } }
     static var slashCrescent: UIImage { cached("slashCrescent") { makeSlashCrescent() } }
     static var slashStreak: UIImage { cached("slashStreak") { makeSlashStreak() } }
-    static var impactCross: UIImage { cached("impactCross") { makeImpactCross() } }
-    static var shockRipple: UIImage { cached("shockRipple") { makeShockRipple() } }
+    static var impactCross: UIImage { cached("impactCross") { bundledVFXImage("vfx_hit_flare") ?? makeImpactCross() } }
+    static var shockRipple: UIImage { cached("shockRipple") { bundledVFXImage("vfx_shockwave_ring") ?? makeShockRipple() } }
     static var crusaderSigil: UIImage { cached("crusaderSigil") { makeCrusaderSigil() } }
     static var shogunSeal: UIImage { cached("shogunSeal") { makeShogunSeal() } }
-    static var sparkNeedle: UIImage { cached("sparkNeedle") { makeSparkNeedle() } }
-    static var smokeWisp: UIImage { cached("smokeWisp") { makeSmokeWisp() } }
+    static var sparkNeedle: UIImage { cached("sparkNeedle") { bundledVFXImage("vfx_spark_streak") ?? makeSparkNeedle() } }
+    static var smokeWisp: UIImage { cached("smokeWisp") { bundledVFXImage("vfx_shadow_smoke") ?? makeSmokeWisp() } }
     static var lightningArc: UIImage { cached("lightningArc") { makeLightningArc() } }
     static var energyBeam: UIImage { cached("energyBeam") { makeEnergyBeam() } }
     static var dojoStone: UIImage { cached("dojoStone") { makeDojoStone() } }
@@ -53,7 +53,7 @@ enum DuelProceduralVFXAssets {
         }
         let missingKeys = [
             "razorRibbon", "slashCrescent", "slashStreak", "impactCross", "shockRipple",
-            "crusaderSigil", "shogunSeal", "sparkNeedle", "smokeWisp",
+            "crusaderSigil", "shogunSeal", "sparkNeedle", "smokeWisp", "dustCloud",
             "lightningArc", "energyBeam", "dojoStone",
             "weatheredStone", "foliageCard", "sanctuaryBackdrop"
         ].filter { cache[$0] == nil }
@@ -74,17 +74,30 @@ enum DuelProceduralVFXAssets {
         await task.value
     }
 
+    private nonisolated static func bundledVFXImage(_ name: String) -> UIImage? {
+        if let url = Bundle.main.url(forResource: name, withExtension: "png")
+            ?? Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "DuelVFX"),
+           let data = try? Data(contentsOf: url),
+           let img = UIImage(data: data) {
+            return img
+        }
+        return nil
+    }
+
+    static var dustCloud: UIImage { cached("dustCloud") { bundledVFXImage("vfx_dust_puff") ?? makeSmokeWisp() } }
+
     private nonisolated static func buildOffMain(_ key: String) -> UIImage? {
         switch key {
-        case "razorRibbon": return makeRazorRibbon()
+        case "razorRibbon": return bundledVFXImage("vfx_slash_blade") ?? makeRazorRibbon()
         case "slashCrescent": return makeSlashCrescent()
         case "slashStreak": return makeSlashStreak()
-        case "impactCross": return makeImpactCross()
-        case "shockRipple": return makeShockRipple()
+        case "impactCross": return bundledVFXImage("vfx_hit_flare") ?? makeImpactCross()
+        case "shockRipple": return bundledVFXImage("vfx_shockwave_ring") ?? makeShockRipple()
         case "crusaderSigil": return makeCrusaderSigil()
         case "shogunSeal": return makeShogunSeal()
-        case "sparkNeedle": return makeSparkNeedle()
-        case "smokeWisp": return makeSmokeWisp()
+        case "sparkNeedle": return bundledVFXImage("vfx_spark_streak") ?? makeSparkNeedle()
+        case "smokeWisp": return bundledVFXImage("vfx_shadow_smoke") ?? makeSmokeWisp()
+        case "dustCloud": return bundledVFXImage("vfx_dust_puff") ?? makeSmokeWisp()
         case "lightningArc": return makeLightningArc()
         case "energyBeam": return makeEnergyBeam()
         case "dojoStone": return makeDojoStone()
@@ -890,6 +903,7 @@ final class DuelOriginalVFX {
     private var impactFlashes: [ImpactFlashFX] = []
     private var lightnings: [LightningFX] = []
     private var skyBeams: [SkyBeamFX] = []
+    private var debrisChunks: [DebrisChunkFX] = []
     private let flashLightNode = SCNNode()
     private var flashTicks = 0
     private var flashPeakIntensity: CGFloat = 650
@@ -947,6 +961,14 @@ final class DuelOriginalVFX {
     private struct SkyBeamFX {
         let node: SCNNode
         let materials: [SCNMaterial]
+        var age: Int
+        let duration: Int
+    }
+
+    private struct DebrisChunkFX {
+        let node: SCNNode
+        var velocity: SIMD3<Float>
+        let spin: SIMD3<Float>
         var age: Int
         let duration: Int
     }
@@ -1130,22 +1152,24 @@ final class DuelOriginalVFX {
 
         enum AuraKind: Equatable {
             case none, shogunShadow, shogunCataclysm, shogunCharge
+            case emperorBeast
             case inquisitorLight, nonnaFlame, nonnaEmber
             case midnightShift, midnightBlink, midnightShadow
         }
 
         init() {
+            node.isHidden = true
             wispSystem.birthRate = 0
             wispSystem.particleImage = DuelProceduralVFXAssets.smokeWisp
-            wispSystem.particleLifeSpan = 0.50
-            wispSystem.particleLifeSpanVariation = 0.16
-            wispSystem.particleSize = 0.20
-            wispSystem.particleSizeVariation = 0.06
-            wispSystem.particleVelocity = 0.55
-            wispSystem.particleVelocityVariation = 0.22
-            wispSystem.spreadingAngle = 22
+            wispSystem.particleLifeSpan = 0.56
+            wispSystem.particleLifeSpanVariation = 0.18
+            wispSystem.particleSize = 0.28
+            wispSystem.particleSizeVariation = 0.08
+            wispSystem.particleVelocity = 0.65
+            wispSystem.particleVelocityVariation = 0.25
+            wispSystem.spreadingAngle = 26
             wispSystem.emittingDirection = SCNVector3(0, 1, 0)
-            wispSystem.emitterShape = SCNCylinder(radius: 0.24, height: 1.15)
+            wispSystem.emitterShape = SCNCylinder(radius: 0.26, height: 1.20)
             wispSystem.blendMode = .alpha
             wispSystem.isLightingEnabled = false
             wispSystem.isAffectedByGravity = false
@@ -1153,97 +1177,113 @@ final class DuelOriginalVFX {
 
             emberSystem.birthRate = 0
             emberSystem.particleImage = DuelProceduralVFXAssets.sparkNeedle
-            emberSystem.particleLifeSpan = 0.42
+            emberSystem.particleLifeSpan = 0.46
             emberSystem.particleLifeSpanVariation = 0.14
-            emberSystem.particleSize = 0.042
-            emberSystem.particleSizeVariation = 0.016
-            emberSystem.particleVelocity = 0.95
+            emberSystem.particleSize = 0.052
+            emberSystem.particleSizeVariation = 0.018
+            emberSystem.particleVelocity = 1.05
             emberSystem.particleVelocityVariation = 0.35
-            emberSystem.spreadingAngle = 24
+            emberSystem.spreadingAngle = 28
             emberSystem.emittingDirection = SCNVector3(0, 1, 0)
-            emberSystem.emitterShape = SCNCylinder(radius: 0.28, height: 1.25)
-            emberSystem.stretchFactor = 0.03
+            emberSystem.emitterShape = SCNCylinder(radius: 0.30, height: 1.30)
+            emberSystem.stretchFactor = 0.04
             emberSystem.blendMode = .additive
             emberSystem.isLightingEnabled = false
             emberSystem.isAffectedByGravity = false
             emberSystem.loops = true
-
-            node.addParticleSystem(wispSystem)
-            node.addParticleSystem(emberSystem)
         }
 
         func update(kind: AuraKind, position: SCNVector3) {
             node.position = position
             guard kind != currentKind else { return }
             currentKind = kind
-            switch kind {
-            case .none:
+            node.removeAllParticleSystems()
+            guard kind != .none else {
+                node.isHidden = true
                 wispSystem.birthRate = 0
                 emberSystem.birthRate = 0
+                return
+            }
+            node.isHidden = false
+            wispSystem.reset()
+            emberSystem.reset()
+            switch kind {
+            case .none:
+                break
             case .shogunShadow:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 0.60)
-                wispSystem.birthRate = 18; wispSystem.particleSize = 0.30
-                emberSystem.stretchFactor = 0.04
-                emberSystem.particleColor = UIColor(red: 0.44, green: 0.72, blue: 0.86, alpha: 0.66)
-                emberSystem.birthRate = 10; emberSystem.particleSize = 0.038
+                wispSystem.particleColor = UIColor(red: 0.03, green: 0.04, blue: 0.08, alpha: 0.68)
+                wispSystem.birthRate = 24; wispSystem.particleSize = 0.34
+                emberSystem.stretchFactor = 0.045
+                emberSystem.particleColor = UIColor(red: 0.40, green: 0.78, blue: 1.0, alpha: 0.78)
+                emberSystem.birthRate = 14; emberSystem.particleSize = 0.046
+            case .emperorBeast:
+                // Authentic Shadow Fight 4 Shadow Beast: continuous billowing black-violet dark matter smoke + rising cyan-violet embers!
+                wispSystem.blendMode = .alpha
+                wispSystem.particleColor = UIColor(red: 0.08, green: 0.03, blue: 0.16, alpha: 0.76)
+                wispSystem.birthRate = 36; wispSystem.particleSize = 0.42
+                emberSystem.stretchFactor = 0.055
+                emberSystem.particleColor = UIColor(red: 0.56, green: 0.34, blue: 1.0, alpha: 0.88)
+                emberSystem.birthRate = 22; emberSystem.particleSize = 0.056
             case .shogunCataclysm:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.10, green: 0.03, blue: 0.04, alpha: 0.64)
-                wispSystem.birthRate = 20; wispSystem.particleSize = 0.32
+                wispSystem.particleColor = UIColor(red: 0.12, green: 0.03, blue: 0.04, alpha: 0.68)
+                wispSystem.birthRate = 24; wispSystem.particleSize = 0.34
                 emberSystem.stretchFactor = 0.045
-                emberSystem.particleColor = UIColor(red: 0.86, green: 0.32, blue: 0.22, alpha: 0.72)
-                emberSystem.birthRate = 12; emberSystem.particleSize = 0.042
+                emberSystem.particleColor = UIColor(red: 0.92, green: 0.32, blue: 0.22, alpha: 0.78)
+                emberSystem.birthRate = 15; emberSystem.particleSize = 0.046
             case .shogunCharge:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.18, green: 0.16, blue: 0.14, alpha: 0.20)
-                wispSystem.birthRate = 6; wispSystem.particleSize = 0.16
-                emberSystem.stretchFactor = 0.03
-                emberSystem.particleColor = UIColor(red: 0.90, green: 0.78, blue: 0.52, alpha: 0.62)
-                emberSystem.birthRate = 7; emberSystem.particleSize = 0.036
+                wispSystem.particleColor = UIColor(red: 0.18, green: 0.16, blue: 0.14, alpha: 0.24)
+                wispSystem.birthRate = 8; wispSystem.particleSize = 0.20
+                emberSystem.stretchFactor = 0.035
+                emberSystem.particleColor = UIColor(red: 0.94, green: 0.80, blue: 0.50, alpha: 0.68)
+                emberSystem.birthRate = 9; emberSystem.particleSize = 0.040
             case .inquisitorLight:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.92, green: 0.86, blue: 0.68, alpha: 0.14)
-                wispSystem.birthRate = 8; wispSystem.particleSize = 0.18
-                emberSystem.stretchFactor = 0.03
-                emberSystem.particleColor = UIColor(red: 0.94, green: 0.86, blue: 0.58, alpha: 0.66)
-                emberSystem.birthRate = 10; emberSystem.particleSize = 0.040
+                wispSystem.particleColor = UIColor(red: 0.96, green: 0.88, blue: 0.62, alpha: 0.22)
+                wispSystem.birthRate = 12; wispSystem.particleSize = 0.24
+                emberSystem.stretchFactor = 0.04
+                emberSystem.particleColor = UIColor(red: 1.0, green: 0.88, blue: 0.44, alpha: 0.78)
+                emberSystem.birthRate = 14; emberSystem.particleSize = 0.046
             case .nonnaFlame:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.14, green: 0.09, blue: 0.06, alpha: 0.52)
-                wispSystem.birthRate = 16; wispSystem.particleSize = 0.26
-                emberSystem.stretchFactor = 0.04
-                emberSystem.particleColor = UIColor(red: 0.92, green: 0.48, blue: 0.18, alpha: 0.74)
-                emberSystem.birthRate = 14; emberSystem.particleSize = 0.044
+                wispSystem.particleColor = UIColor(red: 0.14, green: 0.09, blue: 0.06, alpha: 0.56)
+                wispSystem.birthRate = 18; wispSystem.particleSize = 0.28
+                emberSystem.stretchFactor = 0.045
+                emberSystem.particleColor = UIColor(red: 0.96, green: 0.48, blue: 0.16, alpha: 0.80)
+                emberSystem.birthRate = 16; emberSystem.particleSize = 0.048
             case .nonnaEmber:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.16, green: 0.11, blue: 0.08, alpha: 0.26)
-                wispSystem.birthRate = 6; wispSystem.particleSize = 0.16
-                emberSystem.stretchFactor = 0.03
-                emberSystem.particleColor = UIColor(red: 0.90, green: 0.56, blue: 0.24, alpha: 0.60)
-                emberSystem.birthRate = 7; emberSystem.particleSize = 0.038
+                wispSystem.particleColor = UIColor(red: 0.16, green: 0.11, blue: 0.08, alpha: 0.28)
+                wispSystem.birthRate = 8; wispSystem.particleSize = 0.18
+                emberSystem.stretchFactor = 0.035
+                emberSystem.particleColor = UIColor(red: 0.92, green: 0.56, blue: 0.24, alpha: 0.65)
+                emberSystem.birthRate = 8; emberSystem.particleSize = 0.040
             case .midnightShift:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.03, green: 0.04, blue: 0.07, alpha: 0.60)
-                wispSystem.birthRate = 18; wispSystem.particleSize = 0.30
+                wispSystem.particleColor = UIColor(red: 0.03, green: 0.04, blue: 0.09, alpha: 0.66)
+                wispSystem.birthRate = 20; wispSystem.particleSize = 0.32
                 emberSystem.stretchFactor = 0.04
-                emberSystem.particleColor = UIColor(red: 0.48, green: 0.74, blue: 0.86, alpha: 0.60)
-                emberSystem.birthRate = 8; emberSystem.particleSize = 0.036
+                emberSystem.particleColor = UIColor(red: 0.48, green: 0.78, blue: 0.94, alpha: 0.68)
+                emberSystem.birthRate = 10; emberSystem.particleSize = 0.042
             case .midnightBlink:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.08, green: 0.12, blue: 0.18, alpha: 0.32)
-                wispSystem.birthRate = 10; wispSystem.particleSize = 0.18
+                wispSystem.particleColor = UIColor(red: 0.08, green: 0.12, blue: 0.18, alpha: 0.36)
+                wispSystem.birthRate = 12; wispSystem.particleSize = 0.22
                 emberSystem.stretchFactor = 0.035
-                emberSystem.particleColor = UIColor(red: 0.64, green: 0.82, blue: 0.92, alpha: 0.66)
-                emberSystem.birthRate = 9; emberSystem.particleSize = 0.038
+                emberSystem.particleColor = UIColor(red: 0.64, green: 0.84, blue: 0.96, alpha: 0.72)
+                emberSystem.birthRate = 10; emberSystem.particleSize = 0.042
             case .midnightShadow:
                 wispSystem.blendMode = .alpha
-                wispSystem.particleColor = UIColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 0.62)
-                wispSystem.birthRate = 18; wispSystem.particleSize = 0.30
-                emberSystem.stretchFactor = 0.04
-                emberSystem.particleColor = UIColor(red: 0.44, green: 0.72, blue: 0.86, alpha: 0.66)
-                emberSystem.birthRate = 10; emberSystem.particleSize = 0.038
+                wispSystem.particleColor = UIColor(red: 0.02, green: 0.03, blue: 0.07, alpha: 0.68)
+                wispSystem.birthRate = 22; wispSystem.particleSize = 0.34
+                emberSystem.stretchFactor = 0.045
+                emberSystem.particleColor = UIColor(red: 0.44, green: 0.76, blue: 0.94, alpha: 0.74)
+                emberSystem.birthRate = 14; emberSystem.particleSize = 0.044
             }
+            node.addParticleSystem(wispSystem)
+            node.addParticleSystem(emberSystem)
         }
     }
 
@@ -1389,6 +1429,7 @@ final class DuelOriginalVFX {
         for f in impactFlashes { f.node.removeFromParentNode() }; impactFlashes.removeAll()
         for l in lightnings { l.node.removeFromParentNode() }; lightnings.removeAll()
         for b in skyBeams { b.node.removeFromParentNode() }; skyBeams.removeAll()
+        for d in debrisChunks { d.node.removeFromParentNode() }; debrisChunks.removeAll()
         flashTicks = 0
         flashLightNode.light?.intensity = 0
         lastAttackKeys = [nil, nil]
@@ -1415,21 +1456,21 @@ final class DuelOriginalVFX {
         telegraphGlints.removeAll()
     }
 
-    /// SF4-authentic blade ribbon palette per hero (tempered steel normally; hero signature energy when enhanced).
+    /// SF4-authentic blade ribbon palette per hero (bold forged steel normally; hero signature energy when enhanced).
     private func heroEnergyColor(_ hero: DuelGame.Hero, enhanced: Bool = false) -> UIColor {
         if enhanced {
             switch hero {
-            case .wuYong: return UIColor(red: 0.28, green: 0.84, blue: 1.0, alpha: 0.72)  // Shogun ice-cyan / crimson-shadow
-            case .liu:    return UIColor(red: 0.68, green: 0.30, blue: 1.0, alpha: 0.74)  // Emperor / Shadow Beast void-violet
-            case .gale:   return UIColor(red: 0.20, green: 0.88, blue: 1.0, alpha: 0.72)  // Legion King spectral cyan
-            case .ember:  return UIColor(red: 1.0, green: 0.80, blue: 0.24, alpha: 0.74)  // Monkey King imperial gold
+            case .wuYong: return UIColor(red: 0.28, green: 0.86, blue: 1.0, alpha: 0.86)  // Shogun ice-cyan / crimson-shadow
+            case .liu:    return UIColor(red: 0.64, green: 0.32, blue: 1.0, alpha: 0.88)  // Emperor / Shadow Beast void-violet
+            case .gale:   return UIColor(red: 0.20, green: 0.88, blue: 1.0, alpha: 0.86)  // Legion King spectral cyan
+            case .ember:  return UIColor(red: 1.0, green: 0.82, blue: 0.26, alpha: 0.88)  // Monkey King imperial gold
             }
         }
         switch hero {
-        case .wuYong: return UIColor(red: 0.80, green: 0.84, blue: 0.88, alpha: 0.45)
-        case .liu:    return UIColor(red: 0.76, green: 0.68, blue: 0.88, alpha: 0.46)
-        case .gale:   return UIColor(red: 0.78, green: 0.84, blue: 0.88, alpha: 0.45)
-        case .ember:  return UIColor(red: 0.92, green: 0.82, blue: 0.56, alpha: 0.48)
+        case .wuYong: return UIColor(red: 0.86, green: 0.90, blue: 0.96, alpha: 0.68)
+        case .liu:    return UIColor(red: 0.82, green: 0.72, blue: 0.96, alpha: 0.72)
+        case .gale:   return UIColor(red: 0.84, green: 0.90, blue: 0.96, alpha: 0.68)
+        case .ember:  return UIColor(red: 0.96, green: 0.86, blue: 0.54, alpha: 0.72)
         }
     }
 
@@ -1441,15 +1482,20 @@ final class DuelOriginalVFX {
         sparkCursor = (sparkCursor + 1) % sparkPool.count
         entry.node.position = position
         let sys = entry.system
+        // Re-attaching guarantees iOS Metal SceneKit restarts non-looping burst emitters every time.
+        entry.node.removeAllParticleSystems()
         sys.reset()
+        sys.particleImage = DuelProceduralVFXAssets.sparkNeedle
         sys.particleColor = color
-        sys.particleSize = size
-        sys.particleVelocity = speed
+        sys.particleSize = max(0.075, size * 1.18)
+        sys.particleVelocity = speed * 1.12
         sys.spreadingAngle = spread
         sys.emittingDirection = direction
-        sys.emissionDuration = 0.05
-        sys.birthRate = count / 0.05
+        sys.idleDuration = 0
+        sys.emissionDuration = 0.055
+        sys.birthRate = (count * 1.35) / 0.055
         sys.loops = false
+        entry.node.addParticleSystem(sys)
     }
 
     private func emitWisps(at position: SCNVector3, color: UIColor, count: CGFloat,
@@ -1460,16 +1506,20 @@ final class DuelOriginalVFX {
         wispCursor = (wispCursor + 1) % wispPool.count
         entry.node.position = position
         let sys = entry.system
+        entry.node.removeAllParticleSystems()
         sys.reset()
+        sys.particleImage = DuelProceduralVFXAssets.smokeWisp
         sys.particleColor = color
-        sys.particleSize = size
+        sys.particleSize = size * 1.15
         sys.particleVelocity = speed
         sys.particleLifeSpan = life
         sys.spreadingAngle = spread
         sys.emittingDirection = direction
-        sys.emissionDuration = 0.07
-        sys.birthRate = count / 0.07
+        sys.idleDuration = 0
+        sys.emissionDuration = 0.075
+        sys.birthRate = (count * 1.25) / 0.075
         sys.loops = false
+        entry.node.addParticleSystem(sys)
     }
 
     /// Earthy courtyard dust puff (or dark billowing shadow ink puff during Shadow Form) on falls, landings, rolls, and dashes.
@@ -1481,16 +1531,63 @@ final class DuelOriginalVFX {
         dustCursor = (dustCursor + 1) % dustPool.count
         entry.node.position = SCNVector3(fx, 0.08, 0.14)
         let sys = entry.system
+        entry.node.removeAllParticleSystems()
         sys.reset()
+        sys.particleImage = isShadow ? DuelProceduralVFXAssets.smokeWisp : DuelProceduralVFXAssets.dustCloud
         sys.particleColor = isShadow
-            ? UIColor(red: 0.06, green: 0.08, blue: 0.12, alpha: 0.56)
-            : UIColor(red: 0.72, green: 0.67, blue: 0.58, alpha: 0.46)
-        sys.particleSize = size
-        sys.particleVelocity = speed
+            ? UIColor(red: 0.06, green: 0.05, blue: 0.14, alpha: 0.68)
+            : UIColor(red: 0.78, green: 0.72, blue: 0.62, alpha: 0.58)
+        sys.particleSize = size * 1.15
+        sys.particleVelocity = speed * 1.10
         sys.emittingDirection = direction
+        sys.idleDuration = 0
         sys.emissionDuration = 0.08
-        sys.birthRate = count / 0.08
+        sys.birthRate = (count * 1.25) / 0.08
         sys.loops = false
+        entry.node.addParticleSystem(sys)
+    }
+
+    /// Spawns tumbling 3D weathered basalt stone shards erupting from heavy pillar slams, throws, and wall splats.
+    private func spawnDebrisBurst(atX fx: Float, count: Int = 9, isShadow: Bool = false) {
+        let clamped = min(count, 12)
+        // Bound active debris count to keep GPU draw calls ultra-light.
+        while debrisChunks.count + clamped > 28, !debrisChunks.isEmpty {
+            debrisChunks.removeFirst().node.removeFromParentNode()
+        }
+        let mat = SCNMaterial()
+        mat.lightingModel = .physicallyBased
+        mat.diffuse.contents = isShadow
+            ? UIColor(red: 0.14, green: 0.13, blue: 0.22, alpha: 1)
+            : UIColor(red: 0.42, green: 0.39, blue: 0.34, alpha: 1)
+        mat.roughness.contents = NSNumber(value: Float(0.92))
+        mat.metalness.contents = NSNumber(value: Float(0.0))
+
+        for k in 0..<clamped {
+            let phase = Float(k) * 1.37 + fx * 3.1
+            let sx = CGFloat(0.045 + 0.042 * abs(sin(phase * 1.9)))
+            let sy = CGFloat(0.032 + 0.034 * abs(cos(phase * 2.3)))
+            let sz = CGFloat(0.040 + 0.036 * abs(sin(phase * 3.1)))
+            let box = SCNBox(width: sx, height: sy, length: sz, chamferRadius: 0.008)
+            box.materials = [mat]
+            let node = SCNNode(geometry: box)
+            node.castsShadow = false
+            let spreadAngle = (Float(k) / Float(max(1, clamped - 1)) - 0.5) * 2.2
+            let offsetX = spreadAngle * 0.22
+            let offsetZ = sin(phase * 2.7) * 0.26
+            node.position = SCNVector3(fx + offsetX, 0.09, offsetZ)
+            let vx = spreadAngle * (1.8 + 1.4 * abs(cos(phase)))
+            let vy: Float = 3.2 + 2.4 * abs(sin(phase * 1.7))
+            let vz = sin(phase * 2.1) * 1.4
+            let spin = SIMD3<Float>(sin(phase) * 0.24, cos(phase * 1.4) * 0.26, sin(phase * 2.1) * 0.22)
+            root.addChildNode(node)
+            debrisChunks.append(DebrisChunkFX(
+                node: node,
+                velocity: SIMD3<Float>(vx, vy, vz),
+                spin: spin,
+                age: 0,
+                duration: 38
+            ))
+        }
     }
 
     /// Spawn a restrained expanding air-pressure ring (low opacity, no glowing neon mandala).
@@ -2018,11 +2115,12 @@ final class DuelOriginalVFX {
                 let fx = Float(def.x) / 1000
                 let pos = SCNVector3(fx, max(0.95, Float(def.y) / 1000 + 1.05), 0.30)
                 let stoneGold = UIColor(red: 0.96, green: 0.82, blue: 0.56, alpha: 0.92)
-                spawnRipple(at: pos, color: stoneGold, startScale: 0.35, maxScale: 1.85, duration: 13, vertical: true, hdrBoost: 1.50)
-                emitGroundDust(atX: fx, isShadow: shadowWorld, count: 26, size: 0.52, speed: 2.5,
+                spawnRipple(at: pos, color: stoneGold, startScale: 0.35, maxScale: 1.95, duration: 13, vertical: true, hdrBoost: 1.55)
+                emitGroundDust(atX: fx, isShadow: shadowWorld, count: 28, size: 0.52, speed: 2.5,
                                direction: SCNVector3(Float(def.facing) * 0.9, 0.75, 0))
-                emitSparks(at: pos, color: stoneGold, count: 20, speed: 5.5, size: 0.075, spread: 115,
+                emitSparks(at: pos, color: stoneGold, count: 24, speed: 5.8, size: 0.08, spread: 115,
                            direction: SCNVector3(Float(def.facing), 0.4, 0))
+                spawnDebrisBurst(atX: fx, count: 8, isShadow: shadowWorld)
                 triggerAccentLight(at: pos, color: stoneGold, intensity: 400, ticks: 6)
 
             case .headHit(let attacker, _):
@@ -2030,19 +2128,21 @@ final class DuelOriginalVFX {
                 let raw = impactPosition(defender: def, z: 0.36)
                 let pos = SCNVector3(raw.x, max(raw.y, Float(def.y) / 1000 + 1.54), 0.36)
                 let gold = UIColor(red: 1.0, green: 0.88, blue: 0.38, alpha: 1)
-                spawnImpactCross(at: pos, color: gold, peakScale: 0.98, duration: 8, roll: 0.12, hdrBoost: 1.65)
-                emitSparks(at: pos, color: gold, count: 22, speed: 5.8, size: 0.075, spread: 145)
+                spawnImpactCross(at: pos, color: gold, peakScale: 1.06, duration: 8, roll: 0.12, hdrBoost: 1.72)
+                spawnRipple(at: pos, color: gold, startScale: 0.20, maxScale: 1.25, duration: 9, vertical: true, hdrBoost: 1.45)
+                emitSparks(at: pos, color: gold, count: 26, speed: 6.2, size: 0.082, spread: 145)
                 triggerAccentLight(at: pos, color: gold, intensity: 400, ticks: 5)
 
             case .criticalHit(let attacker, _), .shogunCritical(let attacker, _):
                 let def = game.fighters[1 - attacker]
                 let pos = impactPosition(defender: def, z: 0.38)
                 let gold = UIColor(red: 1.0, green: 0.76, blue: 0.28, alpha: 1)
-                spawnImpactCross(at: pos, color: gold, peakScale: 1.18, duration: 9, roll: 0.0, hdrBoost: 1.75)
-                spawnSlashStreak(at: pos, color: UIColor(red: 1.0, green: 0.88, blue: 0.52, alpha: 0.95),
-                                 length: 1.65, thickness: 0.22, roll: 0.42 * Float(game.fighters[attacker].facing),
-                                 duration: 8, hdrBoost: 1.65)
-                emitSparks(at: pos, color: gold, count: 28, speed: 6.6, size: 0.085, spread: 155)
+                spawnImpactCross(at: pos, color: gold, peakScale: 1.28, duration: 9, roll: 0.0, hdrBoost: 1.82)
+                spawnRipple(at: pos, color: gold, startScale: 0.24, maxScale: 1.65, duration: 11, vertical: true, hdrBoost: 1.58)
+                spawnSlashStreak(at: pos, color: UIColor(red: 1.0, green: 0.88, blue: 0.52, alpha: 0.96),
+                                 length: 1.85, thickness: 0.24, roll: 0.42 * Float(game.fighters[attacker].facing),
+                                 duration: 8, hdrBoost: 1.72)
+                emitSparks(at: pos, color: gold, count: 34, speed: 7.0, size: 0.09, spread: 155)
                 triggerAccentLight(at: pos, color: gold, intensity: 460, ticks: 6)
 
             case .blocked(let defender):
@@ -2050,21 +2150,22 @@ final class DuelOriginalVFX {
                 let pos = impactPosition(defender: def, z: 0.34)
                 let steelBlue = UIColor(red: 0.68, green: 0.92, blue: 1.0, alpha: 1)
                 let facing = Float(def.facing)
-                spawnImpactCross(at: pos, color: steelBlue, peakScale: 0.68, duration: 6, roll: 0.42, hdrBoost: 1.45)
+                spawnImpactCross(at: pos, color: steelBlue, peakScale: 0.74, duration: 6, roll: 0.42, hdrBoost: 1.52)
                 // Directional metallic guard-slide spark streak peeling up and away along the parrying edge.
                 spawnSlashStreak(at: SCNVector3(pos.x + facing * 0.12, pos.y + 0.08, pos.z + 0.02),
-                                 color: UIColor(red: 0.88, green: 0.96, blue: 1.0, alpha: 0.94),
-                                 length: 0.92, thickness: 0.11, roll: 0.62 * facing, duration: 6, hdrBoost: 1.50)
+                                 color: UIColor(red: 0.88, green: 0.96, blue: 1.0, alpha: 0.96),
+                                 length: 0.98, thickness: 0.12, roll: 0.62 * facing, duration: 6, hdrBoost: 1.55)
                 emitSparks(at: pos, color: UIColor(red: 0.86, green: 0.96, blue: 1.0, alpha: 1),
-                           count: 20, speed: 5.8, size: 0.068, spread: 70,
+                           count: 24, speed: 6.2, size: 0.075, spread: 75,
                            direction: SCNVector3(facing * 0.65, 0.72, 0))
 
             case .guardBreak(let defender):
                 let def = game.fighters[defender]
                 let pos = impactPosition(defender: def, z: 0.36)
                 let shatter = UIColor(red: 1.0, green: 0.42, blue: 0.22, alpha: 1)
-                spawnImpactCross(at: pos, color: shatter, peakScale: 1.08, duration: 8, roll: 0.78, hdrBoost: 1.70)
-                emitSparks(at: pos, color: shatter, count: 26, speed: 6.2, size: 0.08, spread: 160)
+                spawnImpactCross(at: pos, color: shatter, peakScale: 1.18, duration: 8, roll: 0.78, hdrBoost: 1.75)
+                spawnRipple(at: pos, color: shatter, startScale: 0.24, maxScale: 1.65, duration: 11, vertical: true, hdrBoost: 1.60)
+                emitSparks(at: pos, color: shatter, count: 32, speed: 6.6, size: 0.085, spread: 160)
                 triggerAccentLight(at: pos, color: shatter, intensity: 420, ticks: 6)
 
             case .perfectParry(let defender, let attacker):
@@ -2096,9 +2197,12 @@ final class DuelOriginalVFX {
                 let def = game.fighters[1 - attacker]
                 let fx = Float(def.x) / 1000
                 let floorPos = SCNVector3(fx, 0.08, 0.20)
-                emitGroundDust(atX: fx, isShadow: shadowWorld, count: 22, size: 0.48, speed: 2.2)
-                emitSparks(at: floorPos, color: UIColor(red: 1.0, green: 0.86, blue: 0.56, alpha: 1),
-                           count: 14, speed: 4.2, size: 0.07, spread: 110, direction: SCNVector3(0, 1, 0))
+                let slamDust = UIColor(red: 1.0, green: 0.86, blue: 0.56, alpha: 1)
+                spawnRipple(at: SCNVector3(fx, 0.08, 0.12), color: slamDust, startScale: 0.26, maxScale: 1.95, duration: 13, vertical: false, hdrBoost: 1.45)
+                emitGroundDust(atX: fx, isShadow: shadowWorld, count: 30, size: 0.54, speed: 2.6)
+                emitSparks(at: floorPos, color: slamDust,
+                           count: 22, speed: 5.0, size: 0.08, spread: 120, direction: SCNVector3(0, 1, 0))
+                spawnDebrisBurst(atX: fx, count: 9, isShadow: shadowWorld)
 
             case .shogunShadowForm(let fighter), .shogunCataclysm(let fighter):
                 let f = game.fighters[fighter]
@@ -2279,12 +2383,13 @@ final class DuelOriginalVFX {
                 let fx = Float(f.x) / 1000
                 let pos = SCNVector3(fx, 1.15, 0.28)
                 let voidViolet = UIColor(red: 0.64, green: 0.28, blue: 1.0, alpha: 1)
-                let shadowInk = UIColor(red: 0.06, green: 0.03, blue: 0.14, alpha: 0.70)
-                spawnRipple(at: pos, color: voidViolet, startScale: 0.35, maxScale: 2.55, duration: 15, vertical: true, hdrBoost: 1.85)
-                spawnRipple(at: SCNVector3(fx, 0.08, 0.10), color: voidViolet, startScale: 0.35, maxScale: 2.65, duration: 16, vertical: false, hdrBoost: 1.65)
-                emitGroundDust(atX: fx, isShadow: true, count: 26, size: 0.52, speed: 2.5)
-                emitWisps(at: pos, color: shadowInk, count: 24, size: 0.42, speed: 2.6, life: 0.46, spread: 140)
-                emitSparks(at: pos, color: voidViolet, count: 32, speed: 7.2, size: 0.085, spread: 170)
+                let shadowInk = UIColor(red: 0.06, green: 0.03, blue: 0.14, alpha: 0.78)
+                spawnRipple(at: pos, color: voidViolet, startScale: 0.35, maxScale: 2.75, duration: 16, vertical: true, hdrBoost: 1.85)
+                spawnRipple(at: SCNVector3(fx, 0.08, 0.10), color: voidViolet, startScale: 0.35, maxScale: 2.95, duration: 18, vertical: false, hdrBoost: 1.75)
+                emitGroundDust(atX: fx, isShadow: true, count: 32, size: 0.56, speed: 2.8)
+                emitWisps(at: pos, color: shadowInk, count: 32, size: 0.48, speed: 2.8, life: 0.52, spread: 145)
+                emitSparks(at: pos, color: voidViolet, count: 38, speed: 7.4, size: 0.09, spread: 175)
+                spawnDebrisBurst(atX: fx, count: 8, isShadow: true)
                 triggerAccentLight(at: pos, color: voidViolet, intensity: 480, ticks: 9)
 
             case .emperorLifesteal(let fighter, _):
@@ -2311,29 +2416,34 @@ final class DuelOriginalVFX {
                 spawnRipple(at: SCNVector3(fx, 0.08, 0.12), color: necroticCyan, startScale: 0.30, maxScale: 2.45, duration: 15, vertical: false, hdrBoost: 1.80)
                 emitGroundDust(atX: fx, isShadow: true, count: 24, size: 0.48, speed: 2.4)
                 emitSparks(at: pos, color: necroticCyan, count: 32, speed: 6.8, size: 0.08, spread: 165)
+                spawnDebrisBurst(atX: fx, count: 8, isShadow: true)
                 triggerAccentLight(at: pos, color: necroticCyan, intensity: 460, ticks: 9)
 
             case .monkeyAscensionPerch(let fighter):
                 let f = game.fighters[fighter]
                 let fx = Float(f.x) / 1000
-                let imperialGold = UIColor(red: 1.0, green: 0.84, blue: 0.34, alpha: 0.92)
-                emitGroundDust(atX: fx, isShadow: false, count: 16, size: 0.38, speed: 1.9)
-                emitSparks(at: SCNVector3(fx, 0.35, 0.20), color: imperialGold, count: 16, speed: 3.8, size: 0.065, spread: 75, direction: SCNVector3(0, 1, 0))
+                let imperialGold = UIColor(red: 1.0, green: 0.84, blue: 0.34, alpha: 0.96)
+                spawnRipple(at: SCNVector3(fx, 0.08, 0.10), color: imperialGold, startScale: 0.28, maxScale: 2.05, duration: 13, vertical: false, hdrBoost: 1.60)
+                emitGroundDust(atX: fx, isShadow: false, count: 26, size: 0.46, speed: 2.4)
+                emitSparks(at: SCNVector3(fx, 0.25, 0.20), color: imperialGold, count: 24, speed: 4.8, size: 0.075, spread: 95, direction: SCNVector3(0, 1, 0))
+                spawnDebrisBurst(atX: fx, count: 8, isShadow: false)
 
             case .monkeyPerchEvade(let fighter):
                 let f = game.fighters[fighter]
                 let pos = SCNVector3(Float(f.x) / 1000, 2.18, 0.24)
-                emitSparks(at: pos, color: UIColor(red: 1.0, green: 0.90, blue: 0.45, alpha: 1), count: 14, speed: 4.2, size: 0.06, spread: 130)
+                emitSparks(at: pos, color: UIColor(red: 1.0, green: 0.90, blue: 0.45, alpha: 1), count: 16, speed: 4.4, size: 0.068, spread: 130)
 
             case .monkeyPillarSlam(let attacker, _):
                 let def = game.fighters[1 - attacker]
+                let fx = Float(def.x) / 1000
                 let pos = impactPosition(defender: def, z: 0.38)
                 let imperialGold = UIColor(red: 1.0, green: 0.82, blue: 0.26, alpha: 1)
-                spawnSlashStreak(at: pos, color: imperialGold, length: 2.30, thickness: 0.30, roll: -0.78 * Float(game.fighters[attacker].facing), duration: 11, hdrBoost: 1.75)
-                spawnRipple(at: SCNVector3(Float(def.x) / 1000, 0.08, 0.12), color: imperialGold, startScale: 0.30, maxScale: 2.15, duration: 13, vertical: false, hdrBoost: 1.65)
-                emitGroundDust(atX: Float(def.x) / 1000, isShadow: false, count: 22, size: 0.46, speed: 2.3)
-                emitSparks(at: pos, color: imperialGold, count: 30, speed: 6.8, size: 0.08, spread: 165)
-                triggerAccentLight(at: pos, color: imperialGold, intensity: 460, ticks: 7)
+                spawnSlashStreak(at: pos, color: imperialGold, length: 2.45, thickness: 0.32, roll: -0.78 * Float(game.fighters[attacker].facing), duration: 11, hdrBoost: 1.85)
+                spawnRipple(at: SCNVector3(fx, 0.08, 0.12), color: imperialGold, startScale: 0.32, maxScale: 2.65, duration: 15, vertical: false, hdrBoost: 1.75)
+                emitGroundDust(atX: fx, isShadow: false, count: 32, size: 0.56, speed: 2.8)
+                emitSparks(at: pos, color: imperialGold, count: 38, speed: 7.4, size: 0.09, spread: 170)
+                spawnDebrisBurst(atX: fx, count: 11, isShadow: false)
+                triggerAccentLight(at: pos, color: imperialGold, intensity: 480, ticks: 7)
 
             default:
                 break
@@ -2420,6 +2530,36 @@ final class DuelOriginalVFX {
                 }
             }
         }
+        let dtDebris: Float = 1.0 / 60.0
+        for idx in debrisChunks.indices.reversed() {
+            debrisChunks[idx].age += 1
+            if debrisChunks[idx].age >= debrisChunks[idx].duration {
+                debrisChunks[idx].node.removeFromParentNode()
+                debrisChunks.remove(at: idx)
+                continue
+            }
+            debrisChunks[idx].velocity.y -= 13.5 * dtDebris
+            var p = debrisChunks[idx].node.position
+            p.x += debrisChunks[idx].velocity.x * dtDebris
+            p.y += debrisChunks[idx].velocity.y * dtDebris
+            p.z += debrisChunks[idx].velocity.z * dtDebris
+            if p.y < 0.03 {
+                p.y = 0.03
+                debrisChunks[idx].velocity.y = abs(debrisChunks[idx].velocity.y) * 0.36
+                debrisChunks[idx].velocity.x *= 0.72
+                debrisChunks[idx].velocity.z *= 0.72
+            }
+            debrisChunks[idx].node.position = p
+            let spin = debrisChunks[idx].spin
+            debrisChunks[idx].node.eulerAngles.x += spin.x
+            debrisChunks[idx].node.eulerAngles.y += spin.y
+            debrisChunks[idx].node.eulerAngles.z += spin.z
+            let fadeStart = debrisChunks[idx].duration - 10
+            if debrisChunks[idx].age > fadeStart {
+                let rem = Float(debrisChunks[idx].duration - debrisChunks[idx].age) / 10.0
+                debrisChunks[idx].node.opacity = CGFloat(max(0, rem))
+            }
+        }
         if flashTicks > 0 {
             flashTicks -= 1
             if flashTicks == 0 {
@@ -2467,7 +2607,7 @@ final class DuelOriginalVFX {
                 else if shogun.isInShadow { kind = .shogunShadow }
                 else { kind = .none }
             } else if let emp = game.emperorState(i) {
-                if emp.isBeastForm { kind = .midnightShadow }
+                if emp.isBeastForm { kind = .emperorBeast }
                 else { kind = .none }
             } else if let lk = game.legionKingState(i) {
                 if lk.isShadowEmpowered || lk.reviveAnimTicks > 0 { kind = .shogunShadow }

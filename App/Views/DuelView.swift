@@ -1919,10 +1919,10 @@ private struct DuelMatchContent: View {
             DuelWorld(session: session, preparation: preparation).ignoresSafeArea()
             if let flashColor = session.ultimateFlashColor, !session.setup.originalWeapons {
                 RadialGradient(
-                    colors: [Color.clear, flashColor.opacity(0.28), flashColor.opacity(0.56)],
+                    colors: [Color.clear, Color.clear, flashColor.opacity(0.06), flashColor.opacity(0.16)],
                     center: .center,
-                    startRadius: 90,
-                    endRadius: 520
+                    startRadius: 120,
+                    endRadius: 560
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -2193,9 +2193,9 @@ private struct DuelMatchContent: View {
                 }
             }
             if case .roundBreak(let winner, _) = session.game.phase {
-                Text(winner == nil ? "平局 · 准备重赛" : winner == session.localFighterIndex ? "回合胜利" : "回合失利")
-                    .font(.largeTitle.bold()).padding(24).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+                cinematicRoundBreakBanner(winner: winner)
                     .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 1.08)))
             }
             if showingMoveList {
                 moveListOverlay(for: session.localFighter.hero)
@@ -2887,34 +2887,59 @@ private struct DuelMatchContent: View {
         .frame(minHeight: 54, alignment: .top)
     }
     private func sf4DamageNumberView(_ popup: DuelDamagePopup) -> some View {
-        let color: Color
+        let gradient: LinearGradient
+        let glowColor: Color
         let size: CGFloat
         switch popup.kind {
         case .critical, .headshot:
-            color = Color(red: 1.0, green: 0.82, blue: 0.28)
-            size = 34
+            gradient = LinearGradient(
+                colors: [Color(red: 1.0, green: 0.96, blue: 0.72), Color(red: 1.0, green: 0.78, blue: 0.22), Color(red: 0.88, green: 0.44, blue: 0.08)],
+                startPoint: .top, endPoint: .bottom
+            )
+            glowColor = Color(red: 1.0, green: 0.56, blue: 0.12).opacity(0.65)
+            size = 36
         case .shadow:
-            color = Color(red: 0.56, green: 0.94, blue: 1.0)
-            size = 32
+            gradient = LinearGradient(
+                colors: [Color(red: 0.86, green: 0.98, blue: 1.0), Color(red: 0.42, green: 0.88, blue: 1.0), Color(red: 0.36, green: 0.46, blue: 0.96)],
+                startPoint: .top, endPoint: .bottom
+            )
+            glowColor = Color(red: 0.36, green: 0.78, blue: 1.0).opacity(0.60)
+            size = 33
         case .chip:
-            color = Color(red: 0.82, green: 0.88, blue: 0.94, opacity: 0.86)
+            gradient = LinearGradient(
+                colors: [Color(red: 0.90, green: 0.93, blue: 0.96), Color(red: 0.68, green: 0.74, blue: 0.82)],
+                startPoint: .top, endPoint: .bottom
+            )
+            glowColor = Color.clear
             size = 24
         case .normal:
-            color = Color(red: 0.98, green: 0.96, blue: 0.90)
-            size = 29
+            gradient = LinearGradient(
+                colors: [Color.white, Color(red: 0.95, green: 0.90, blue: 0.78)],
+                startPoint: .top, endPoint: .bottom
+            )
+            glowColor = Color.black.opacity(0.35)
+            size = 30
         }
         return Text("\(popup.amount)")
-            .font(.system(size: size, weight: .black, design: .rounded).italic().monospacedDigit())
-            .foregroundStyle(color)
-            .shadow(color: Color.black.opacity(0.92), radius: 2, x: 0, y: 2)
-            .shadow(color: Color.black.opacity(0.65), radius: 0.5, x: 1, y: 0)
+            .font(.system(size: size, weight: .black, design: .serif).italic().monospacedDigit())
+            .foregroundStyle(gradient)
+            .shadow(color: Color.black.opacity(0.95), radius: 1.2, x: 0, y: 2.2)
+            .shadow(color: glowColor, radius: 6, x: 0, y: 0)
+            .transition(.scale(scale: 1.42).combined(with: .opacity))
             .id(popup.id)
     }
     private func sf4ComboText(_ count: Int) -> some View {
         Text("x\(count) 连击")
-            .font(.system(size: 13, weight: .heavy, design: .rounded).italic())
-            .foregroundStyle(count >= 4 ? Color(red: 1.0, green: 0.72, blue: 0.28) : Color(red: 0.98, green: 0.90, blue: 0.56))
-            .shadow(color: Color.black.opacity(0.90), radius: 1.5, x: 0, y: 1)
+            .font(.system(size: 13.5, weight: .black, design: .serif).italic())
+            .foregroundStyle(
+                LinearGradient(
+                    colors: count >= 4
+                        ? [Color(red: 1.0, green: 0.94, blue: 0.66), Color(red: 1.0, green: 0.56, blue: 0.16)]
+                        : [Color(red: 1.0, green: 0.95, blue: 0.76), Color(red: 0.92, green: 0.76, blue: 0.38)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .shadow(color: Color.black.opacity(0.92), radius: 1.5, x: 0, y: 1.2)
     }
     private func comboBadge(_ count: Int) -> some View {
         let hot = count >= 4
@@ -2948,25 +2973,114 @@ private struct DuelMatchContent: View {
                 || trimmed.contains("破招") || trimmed.contains("撞墙")
                 || trimmed.contains("真身") || trimmed.contains("救赎")
                 || trimmed.contains("击落") || trimmed.contains("神柱")
-                || trimmed.contains("代死")
+                || trimmed.contains("代死") || trimmed.contains("弹反")
             let isShadowCallout = !isHeavyCallout && (trimmed.contains("暗影")
                 || trimmed.contains("虚化") || trimmed.contains("瞬闪")
                 || trimmed.contains("死士") || trimmed.contains("拼刀")
                 || trimmed.contains("夜曲") || trimmed.contains("锁链")
                 || trimmed.contains("化身") || trimmed.contains("腾云")
-                || trimmed.contains("凌空"))
-            let fg: Color = isHeavyCallout
-                ? Color(red: 1.0, green: 0.88, blue: 0.38)
+                || trimmed.contains("凌空") || trimmed.contains("闪避"))
+            let textGrad = LinearGradient(
+                colors: isHeavyCallout
+                    ? [Color(red: 1.0, green: 0.96, blue: 0.76), Color(red: 1.0, green: 0.76, blue: 0.24)]
+                    : isShadowCallout
+                        ? [Color(red: 0.86, green: 0.98, blue: 1.0), Color(red: 0.44, green: 0.86, blue: 1.0)]
+                        : [Color.white, Color(red: 0.92, green: 0.86, blue: 0.70)],
+                startPoint: .top, endPoint: .bottom
+            )
+            let slashAccent = isHeavyCallout
+                ? Color(red: 0.96, green: 0.68, blue: 0.22)
                 : isShadowCallout
-                    ? Color(red: 0.62, green: 0.94, blue: 1.0)
-                    : Color(red: 0.98, green: 0.94, blue: 0.78)
-            Text(trimmed)
-                .font(.system(size: isHeavyCallout ? 17 : 14.5, weight: .black, design: .rounded).italic())
-                .foregroundStyle(fg)
-                .shadow(color: Color.black.opacity(0.92), radius: 2.5, x: 0, y: 1.5)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 2)
+                    ? Color(red: 0.34, green: 0.80, blue: 1.0)
+                    : Color(red: 0.82, green: 0.72, blue: 0.50)
+            ZStack {
+                // Frameless tapered ink-brush backing ribbon (zero system rectangle pill!)
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(isHeavyCallout ? 0.64 : 0.46), Color.clear],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(height: isHeavyCallout ? 28 : 22)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [Color.clear, slashAccent.opacity(0.75), Color.clear],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                    .frame(height: 1.2)
+                }
+                Text(trimmed)
+                    .font(.system(size: isHeavyCallout ? 18 : 15, weight: .black, design: .serif).italic())
+                    .tracking(1.6)
+                    .foregroundStyle(textGrad)
+                    .shadow(color: Color.black.opacity(0.95), radius: 2.2, x: 0, y: 1.6)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 3)
+            }
+            .fixedSize(horizontal: true, vertical: false)
         }
+    }
+
+    /// Frameless full-width ink-brush calligraphy & forged-gold katana slash banner replacing the old grey Toast box.
+    private func cinematicRoundBreakBanner(winner: Int?) -> some View {
+        let localWon = winner == session.localFighterIndex
+        let isDraw = winner == nil
+        let isPerfect = localWon && session.localFighter.health >= session.game.maximumHealth(session.localFighterIndex)
+        let headline: String = isDraw ? "平 局" : (isPerfect ? "完 胜" : (localWon ? "回合胜" : "回合败"))
+        let subtitle: String = isDraw
+            ? "双方力竭 · 重整再战"
+            : (isPerfect ? "毫发无伤 · 宗师压制" : (localWon ? "一剑定音 · 再下一城" : "暂退半步 · 蓄势反击"))
+        let accentTop = isDraw
+            ? Color(red: 0.84, green: 0.88, blue: 0.94)
+            : (localWon ? Color(red: 1.0, green: 0.95, blue: 0.72) : Color(red: 0.98, green: 0.54, blue: 0.44))
+        let accentBot = isDraw
+            ? Color(red: 0.56, green: 0.62, blue: 0.70)
+            : (localWon ? Color(red: 0.94, green: 0.64, blue: 0.16) : Color(red: 0.74, green: 0.16, blue: 0.14))
+        let bladeTint = localWon ? Color(red: 1.0, green: 0.80, blue: 0.30) : Color(red: 0.94, green: 0.28, blue: 0.22)
+
+        return ZStack {
+            // Wide horizontal tapered ink-wash brushstroke band (NO rounded grey system box!)
+            LinearGradient(
+                colors: [
+                    Color.clear,
+                    Color.black.opacity(0.76),
+                    Color(red: 0.05, green: 0.04, blue: 0.05, opacity: 0.86),
+                    Color.black.opacity(0.76),
+                    Color.clear
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(maxWidth: .infinity, maxHeight: 112)
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [Color.clear, bladeTint.opacity(0.85), Color.white.opacity(0.95), bladeTint.opacity(0.85), Color.clear],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(height: 1.6)
+            }
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [Color.clear, bladeTint.opacity(0.65), bladeTint.opacity(0.90), bladeTint.opacity(0.65), Color.clear],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(height: 1.2)
+            }
+
+            VStack(spacing: 5) {
+                Text(headline)
+                    .font(.system(size: 46, weight: .black, design: .serif).italic())
+                    .tracking(6)
+                    .foregroundStyle(LinearGradient(colors: [accentTop, accentBot], startPoint: .top, endPoint: .bottom))
+                    .shadow(color: Color.black.opacity(0.96), radius: 4, x: 0, y: 3)
+                    .shadow(color: bladeTint.opacity(0.55), radius: 14, x: 0, y: 0)
+                Text(subtitle)
+                    .font(.system(size: 13, weight: .bold, design: .serif))
+                    .tracking(3.2)
+                    .foregroundStyle(Color(red: 0.96, green: 0.92, blue: 0.82).opacity(0.90))
+                    .shadow(color: Color.black.opacity(0.92), radius: 2, x: 0, y: 1)
+            }
+            .padding(.vertical, 10)
+        }
+        .frame(maxWidth: .infinity)
     }
     private func updateMusic() {
         if !session.setup.originalWeapons {

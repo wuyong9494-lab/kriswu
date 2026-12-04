@@ -315,6 +315,8 @@ targets:
       - path: App/Shaders
       - path: App/Resources/DuelCharacters
         buildPhase: resources
+      - path: App/Resources/DuelVFX
+        buildPhase: resources
       - path: Sources/ShiftCore
     entitlements:
       path: BladeRift/BladeRift.entitlements

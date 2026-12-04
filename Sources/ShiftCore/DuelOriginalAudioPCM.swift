@@ -148,105 +148,126 @@ public enum DuelOriginalAudioPCM {
         let sr = Double(sampleRate)
         var phase: Double = 0
         var subPhase: Double = 0
-        var lp: Double = 0
+        var lpLow: Double = 0
+        var lpMid: Double = 0
+        var lpCrack: Double = 0
         var hpPrev: Double = 0
         for i in 0..<n {
             let sec = Double(i) / sr
             let t = Double(i) / Double(n)
-            let freq = bodyEnd + (bodyStart - bodyEnd) * exp(-sec * 36.0)
+            // Deep damped leather/chest kinetic punch (no high sine pitch drop!)
+            let clampedStart = min(bodyStart, 118.0)
+            let clampedEnd = min(bodyEnd, 38.0)
+            let freq = clampedEnd + (clampedStart - clampedEnd) * exp(-sec * 44.0)
             phase += 2.0 * .pi * freq / sr
-            let bodyEnv = exp(-sec * 16.5)
-            let body = tanh(sin(phase) * 1.45) * bodyEnv * Double(bodyGain)
+            let body = tanh(sin(phase) * 1.85) * exp(-sec * 18.0) * Double(bodyGain) * 0.92
 
-            // Warm 52 Hz chest sub-thump layered beneath medium/heavy impacts for physical punch on phone speakers.
-            let subFreq = 44.0 + 34.0 * exp(-sec * 24.0)
+            // Sub-chest air thump (36-64 Hz) for physical weight on phone speakers
+            let subFreq = 36.0 + 28.0 * exp(-sec * 26.0)
             subPhase += 2.0 * .pi * subFreq / sr
-            let subPunch = sin(subPhase) * exp(-sec * 13.0) * Double(bodyGain) * 0.36
+            let subPunch = tanh(sin(subPhase) * 1.5) * exp(-sec * 14.0) * Double(bodyGain) * 0.48
 
-            let noise = Double(rng.nextFloat())
-            lp += 0.32 * (noise - lp)
-            let crispEdge = noise - hpPrev * 0.82
-            hpPrev = noise
-            let snapEnv = exp(-sec * 72.0)
-            let armorCrunch = (crispEdge * 0.45 + lp * 0.55) * exp(-sec * 28.0) * Double(snapGain) * 0.42
-            let snap = (noise * 0.55 + lp * 0.45) * snapEnv * Double(snapGain)
+            // Layered broadband flesh/leather slap + dry armor crunch (double-tap micro-reflection at 9ms)
+            let nv = Double(rng.nextFloat())
+            lpLow += 0.14 * (nv - lpLow)
+            lpMid += 0.34 * (nv - lpMid)
+            lpCrack += 0.62 * (nv - lpCrack)
+            let midBand = lpMid - lpLow
+            let highEdge = (nv - hpPrev * 0.78) * 0.55
+            hpPrev = nv
 
-            var ring: Double = 0
-            if !ringFreqs.isEmpty {
-                let ringEnv = exp(-sec * 22.0)
+            let slap1 = (midBand * 1.45 + highEdge * 0.65) * exp(-sec * 82.0) * Double(snapGain) * 1.15
+            let slap2 = sec > 0.009 ? (midBand * 0.95 + lpCrack * 0.45) * exp(-(sec - 0.009) * 52.0) * Double(snapGain) * 0.62 : 0.0
+            let clothCrunch = lpLow * 1.6 * exp(-sec * 24.0) * Double(snapGain) * 0.44
+
+            // Subtle gritty metallic texture (noise-modulated, ultra-fast decay — NEVER pure ringing sine tones!)
+            var grit: Double = 0
+            if !ringFreqs.isEmpty && ringGain > 0 {
+                let gritEnv = exp(-sec * 64.0)
+                let noiseMod = 0.55 + 0.95 * abs(nv)
                 for (idx, f) in ringFreqs.enumerated() {
-                    ring += sin(2.0 * .pi * f * sec) * (idx == 0 ? 1.0 : 0.72)
+                    grit += sin(2.0 * .pi * (f * 0.82) * sec + nv * 1.6) * (idx == 0 ? 0.55 : 0.35)
                 }
-                ring = (ring / Double(ringFreqs.count)) * ringEnv * Double(ringGain)
+                grit = (grit / Double(ringFreqs.count)) * gritEnv * noiseMod * Double(ringGain) * 0.45
             }
-            let attack = min(1.0, Double(i) / 30.0)
-            let fadeOut = t > 0.84 ? (1.0 - t) / 0.16 : 1.0
-            let mixed = tanh((body + subPunch + snap + armorCrunch + ring) * 1.15)
+            let attack = min(1.0, Double(i) / 14.0)
+            let fadeOut = t > 0.80 ? (1.0 - t) / 0.20 : 1.0
+            let mixed = tanh((body + subPunch + slap1 + slap2 + clothCrunch + grit) * 1.24)
             out[i] = Float(mixed * attack * fadeOut)
         }
-        return clampPeak(out, limit: 0.94)
+        return clampPeak(out, limit: 0.95)
     }
 
     private static func synthesizeCritical() -> [Float] {
-        let duration = 0.36
+        let duration = 0.34
         let n = Int(duration * Double(sampleRate))
         var out = [Float](repeating: 0, count: n)
         var rng = PRNG(state: 7777)
         let sr = Double(sampleRate)
         var phase: Double = 0
-        let modes: [(Double, Double)] = [(1640, 0.24), (2490, 0.18), (3710, 0.12), (5120, 0.08)]
+        var lp: Double = 0, hp: Double = 0, prevN: Double = 0
+        // Fast-decaying chaotic steel/bone impact clusters (zero singing bell tone!)
+        let modes: [(Double, Double, Double)] = [
+            (740, 0.14, 34.0), (1290, 0.12, 42.0), (2180, 0.10, 54.0), (3410, 0.07, 68.0)
+        ]
         for i in 0..<n {
             let sec = Double(i) / sr
-            let freq = 28.0 + 115.0 * exp(-sec * 16.0)
+            let freq = 26.0 + 96.0 * exp(-sec * 18.0)
             phase += 2.0 * .pi * freq / sr
-            let sub = tanh(sin(phase) * 2.0) * exp(-sec * 7.2) * 0.82
-            let crack = Double(rng.nextFloat()) * exp(-sec * 44.0) * 0.58
+            let sub = tanh(sin(phase) * 2.2) * exp(-sec * 7.8) * 0.88
+            let nv = Double(rng.nextFloat())
+            lp += 0.22 * (nv - lp)
+            hp = 0.72 * (hp + nv - prevN)
+            prevN = nv
+            let boneCrack = (hp * 0.75 + lp * 0.65) * exp(-sec * 52.0) * 0.82
+            let rumble = lp * exp(-sec * 14.0) * 0.56
             var metal = 0.0
-            for (f, g) in modes {
-                metal += sin(2.0 * .pi * f * sec) * g * exp(-sec * 12.5)
+            for (f, g, dec) in modes {
+                metal += sin(2.0 * .pi * f * sec + nv * 1.2) * g * exp(-sec * dec)
             }
-            let env = min(1.0, Double(i) / 28.0) * (sec > 0.30 ? max(0, (duration - sec) / 0.06) : 1.0)
-            out[i] = Float(tanh((sub + crack + metal) * 1.12) * env)
+            let env = min(1.0, Double(i) / 14.0) * (sec > 0.28 ? max(0, (duration - sec) / 0.06) : 1.0)
+            out[i] = Float(tanh((sub + boneCrack + rumble + metal) * 1.22) * env)
         }
         return clampPeak(out, limit: 0.96)
     }
 
     private static func synthesizeBlockClang() -> [Float] {
-        let duration = 0.28
+        let duration = 0.22
         let n = Int(duration * Double(sampleRate))
         var out = [Float](repeating: 0, count: n)
         var rng = PRNG(state: 8888)
         let sr = Double(sampleRate)
-        // 7-mode physical clamped-free Damascus steel bar resonance + initial edge-scrape transient + hilt thud.
+        // Dry, gritty cold-steel edge clash: 75% chaotic metallic scrape + heavy hilt impact + ultra-fast damped iron modes (zero toy bell!)
         let modes: [(Double, Double, Double)] = [
-            (1210, 0.24, 13.5),
-            (1685, 0.32, 16.0),
-            (2415, 0.28, 19.5),
-            (3490, 0.22, 24.0),
-            (4820, 0.16, 31.0),
-            (6240, 0.10, 42.0),
-            (7910, 0.06, 56.0)
+            (945, 0.16, 36.0),
+            (1430, 0.20, 42.0),
+            (2075, 0.18, 48.0),
+            (2890, 0.14, 58.0),
+            (3910, 0.10, 68.0),
+            (5340, 0.07, 82.0)
         ]
         var thudPhase = 0.0
-        var hp = 0.0, prevNoise = 0.0
+        var hp = 0.0, lp = 0.0, prevNoise = 0.0
         for i in 0..<n {
             let sec = Double(i) / sr
             let nv = Double(rng.nextFloat())
-            hp = 0.78 * (hp + nv - prevNoise)
+            hp = 0.82 * (hp + nv - prevNoise)
+            lp += 0.28 * (nv - lp)
             prevNoise = nv
-            // Crisp metallic scrape transient on first 18ms
-            let scrape = hp * exp(-sec * 130.0) * 0.56
+            // Razor steel-on-steel collision scrape + micro second-bounce at 16ms
+            let scrape1 = hp * exp(-sec * 95.0) * 0.88
+            let scrape2 = sec > 0.016 ? (hp * 0.72 + lp * 0.38) * exp(-(sec - 0.016) * 62.0) * 0.56 : 0.0
             var modal = 0.0
             for (f, g, decay) in modes {
-                let beat = 1.0 + 0.06 * sin(2.0 * .pi * 11.5 * sec)
-                modal += sin(2.0 * .pi * f * sec) * g * exp(-sec * decay) * beat
+                let jitter = nv * 0.95
+                modal += sin(2.0 * .pi * f * sec + jitter) * g * exp(-sec * decay)
             }
-            let thudFreq = 52.0 + 118.0 * exp(-sec * 34.0)
+            let thudFreq = 48.0 + 96.0 * exp(-sec * 42.0)
             thudPhase += 2.0 * .pi * thudFreq / sr
-            let thud = tanh(sin(thudPhase) * 1.65) * exp(-sec * 36.0) * 0.30
-            let attack = min(1.0, Double(i) / 14.0)
-            let tail = sec > 0.23 ? max(0.0, (duration - sec) / 0.05) : 1.0
-            out[i] = Float(tanh((scrape + modal + thud) * 1.12) * attack * tail)
+            let hiltKnock = tanh(sin(thudPhase) * 1.9) * exp(-sec * 40.0) * 0.46
+            let attack = min(1.0, Double(i) / 10.0)
+            let tail = sec > 0.18 ? max(0.0, (duration - sec) / 0.04) : 1.0
+            out[i] = Float(tanh((scrape1 + scrape2 + modal + hiltKnock) * 1.20) * attack * tail)
         }
         return clampPeak(out, limit: 0.92)
     }
@@ -258,16 +279,21 @@ public enum DuelOriginalAudioPCM {
         var rng = PRNG(state: 9999)
         let sr = Double(sampleRate)
         var phase = 0.0
+        var lp = 0.0, hp = 0.0, prev = 0.0
         for i in 0..<n {
             let sec = Double(i) / sr
-            let f = 420.0 * exp(-sec * 9.0) + 45.0
+            let f = 140.0 * exp(-sec * 13.0) + 34.0
             phase += 2.0 * .pi * f / sr
-            let boom = sin(phase) * exp(-sec * 10.0) * 0.65
-            let shatter = (sin(2.0 * .pi * 2850.0 * sec) + sin(2.0 * .pi * 3920.0 * sec) * 0.7) * exp(-sec * 22.0) * 0.28
-            let crunch = Double(rng.nextFloat()) * exp(-sec * 20.0) * 0.42
-            out[i] = Float((boom + shatter + crunch) * min(1.0, Double(i) / 24.0))
+            let boom = tanh(sin(phase) * 2.1) * exp(-sec * 10.5) * 0.78
+            let nv = Double(rng.nextFloat())
+            lp += 0.20 * (nv - lp)
+            hp = 0.78 * (hp + nv - prev)
+            prev = nv
+            let shieldCrack = (hp * 0.85 + lp * 0.75) * exp(-sec * 24.0) * 0.68
+            let rubble = lp * exp(-sec * 12.0) * 0.46
+            out[i] = Float(tanh((boom + shieldCrack + rubble) * 1.18) * min(1.0, Double(i) / 14.0))
         }
-        return clampPeak(out, limit: 0.92)
+        return clampPeak(out, limit: 0.94)
     }
 
     private static func synthesizeThrowSlam() -> [Float] {
@@ -653,66 +679,83 @@ public enum DuelOriginalAudioPCM {
         return clampPeak(out, limit: 0.74)
     }
 
-    /// Liu Quanwei (Emperor / Shadow Beast): feral shadow-claw rend with dual slash hiss & low growl.
+    /// Liu Quanwei (Emperor / Shadow Beast): triple staggered tearing leather/flesh claw rips + guttural sub-snarl (zero synth sweep).
     private static func synthesizeEmperorBeastClaw() -> [Float] {
         let duration = 0.24
         let n = Int(duration * Double(sampleRate))
         var out = [Float](repeating: 0, count: n)
         var rng = PRNG(state: 55_055)
         let sr = Double(sampleRate)
-        var phase = 0.0, hp = 0.0, prev = 0.0
+        var lpLow = 0.0, lpMid = 0.0, hp = 0.0, prev = 0.0
         for i in 0..<n {
             let sec = Double(i) / sr
             let nv = Double(rng.nextFloat())
-            hp = 0.80 * (hp + nv - prev)
+            lpLow += 0.08 * (nv - lpLow)
+            lpMid += 0.36 * (nv - lpMid)
+            hp = 0.78 * (hp + nv - prev)
             prev = nv
-            let rend1 = hp * exp(-sec * 34.0) * 0.58
-            let rend2 = sec > 0.045 ? hp * exp(-(sec - 0.045) * 40.0) * 0.46 : 0.0
-            let f = 130.0 - 65.0 * (sec / duration)
-            phase += 2.0 * .pi * f / sr
-            let growl = tanh(sin(phase) * 2.2) * exp(-sec * 11.0) * 0.48
-            out[i] = Float((rend1 + rend2 + growl) * min(1.0, Double(i) / 18.0))
+            let tearBand = (lpMid - lpLow) * 1.45 + hp * 0.75
+            let rip1 = tearBand * exp(-sec * 56.0) * 0.84
+            let rip2 = sec > 0.028 ? tearBand * exp(-(sec - 0.028) * 62.0) * 0.72 : 0.0
+            let rip3 = sec > 0.056 ? tearBand * exp(-(sec - 0.056) * 54.0) * 0.56 : 0.0
+            let snarl = tanh(lpLow * 4.2) * exp(-sec * 14.0) * 0.52
+            out[i] = Float(tanh((rip1 + rip2 + rip3 + snarl) * 1.24) * min(1.0, Double(i) / 12.0))
         }
-        return clampPeak(out, limit: 0.88)
+        return clampPeak(out, limit: 0.90)
     }
 
-    /// Xu Xiao (Legion King): rattling dark-iron chain links + taut metallic yank.
+    /// Xu Xiao (Legion King): heavy dry iron chain-link clanks + dull steel scrape (zero bright bells).
     private static func synthesizeLegionChainRattle() -> [Float] {
-        let duration = 0.30
+        let duration = 0.28
         let n = Int(duration * Double(sampleRate))
         var out = [Float](repeating: 0, count: n)
         var rng = PRNG(state: 56_056)
         let sr = Double(sampleRate)
-        let clinks: [(Double, Double)] = [(0.0, 2450), (0.048, 3120), (0.095, 2780), (0.145, 3490), (0.195, 2240)]
+        let clinks: [(Double, Double)] = [(0.0, 1180), (0.044, 1520), (0.092, 1340), (0.140, 1680), (0.188, 1090)]
+        var hp = 0.0, prev = 0.0
         for i in 0..<n {
             let sec = Double(i) / sr
+            let nv = Double(rng.nextFloat())
+            hp = 0.76 * (hp + nv - prev)
+            prev = nv
             var sum = 0.0
             for (start, freq) in clinks where sec >= start {
                 let dt = sec - start
-                let env = exp(-dt * 54.0)
-                sum += (sin(2.0 * .pi * freq * dt) * 0.30 + sin(2.0 * .pi * freq * 1.41 * dt) * 0.18 +
-                        Double(rng.nextFloat()) * 0.24) * env
+                let env = exp(-dt * 86.0)
+                sum += (hp * 0.55 + sin(2.0 * .pi * freq * dt + nv * 1.4) * 0.20 + nv * 0.25) * env
             }
-            out[i] = Float(sum * min(1.0, Double(i) / 16.0))
+            out[i] = Float(tanh(sum * 1.35) * min(1.0, Double(i) / 12.0))
         }
-        return clampPeak(out, limit: 0.84)
+        return clampPeak(out, limit: 0.86)
     }
 
-    /// Sun Deng (Monkey King): resonant hardwood Jingu Staff crack + imperial bronze ring.
+    /// Sun Deng (Monkey King): dry heavy oak/iron-shod hardwood staff crack + ground thud (ZERO xylophone sine chimes!).
     private static func synthesizeMonkeyStaffCrack() -> [Float] {
         let duration = 0.22
         let n = Int(duration * Double(sampleRate))
         var out = [Float](repeating: 0, count: n)
         var rng = PRNG(state: 57_057)
         let sr = Double(sampleRate)
+        var thudPhase = 0.0
+        var lpLow = 0.0, lpWood = 0.0, hp = 0.0, prev = 0.0
         for i in 0..<n {
             let sec = Double(i) / sr
-            let wood = (sin(2.0 * .pi * 430.0 * sec) * 0.44 + sin(2.0 * .pi * 890.0 * sec) * 0.28) * exp(-sec * 32.0)
-            let goldCap = (sin(2.0 * .pi * 1760.0 * sec) * 0.22 + sin(2.0 * .pi * 2640.0 * sec) * 0.14) * exp(-sec * 16.0)
-            let snap = Double(rng.nextFloat()) * exp(-sec * 75.0) * 0.48
-            out[i] = Float((wood + goldCap + snap) * min(1.0, Double(i) / 16.0))
+            let nv = Double(rng.nextFloat())
+            lpLow += 0.10 * (nv - lpLow)
+            lpWood += 0.26 * (nv - lpWood)
+            hp = 0.72 * (hp + nv - prev)
+            prev = nv
+            // Dense hardwood impact crack (broadband woody band 220-680Hz + dry high-snap decaying in 18ms)
+            let woodBody = (lpWood - lpLow) * 2.1 * exp(-sec * 42.0)
+            let woodSnap = hp * 0.88 * exp(-sec * 95.0)
+            let doubleTap = sec > 0.011 ? (lpWood - lpLow) * 1.15 * exp(-(sec - 0.011) * 58.0) : 0.0
+            // Heavy iron-ferrule staff thump (50-108Hz)
+            let thudFreq = 46.0 + 62.0 * exp(-sec * 38.0)
+            thudPhase += 2.0 * .pi * thudFreq / sr
+            let thud = tanh(sin(thudPhase) * 2.0) * exp(-sec * 22.0) * 0.68
+            out[i] = Float(tanh((woodBody + woodSnap + doubleTap + thud) * 1.28) * min(1.0, Double(i) / 10.0))
         }
-        return clampPeak(out, limit: 0.88)
+        return clampPeak(out, limit: 0.92)
     }
 
     private static func clampPeak(_ samples: [Float], limit: Float) -> [Float] {

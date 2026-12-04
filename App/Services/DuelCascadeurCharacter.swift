@@ -1055,16 +1055,32 @@ final class DuelCascadeurCharacterInstance {
 
                     let shaderSnippet: String
                     if isBeast {
+                        mat.metalness.contents = NSNumber(value: Float(0.0))
+                        mat.metalness.intensity = 0.0
                         shaderSnippet = """
                         \n\(sf4Marker)
                         {
                             if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
                             float invRough = saturate(1.0 - _surface.roughness);
                             float ao = saturate(_surface.ambientOcclusion);
-                            float beastRough = clamp(mix(0.36, 0.78, smoothstep(0.22, 0.74, invRough)), 0.34, 0.84);
-                            _surface.roughness = saturate(beastRough + (1.0 - ao) * 0.14);
-                            float cavity = mix(0.58, 1.0, smoothstep(0.06, 0.88, ao));
-                            _surface.diffuse.rgb = max(_surface.diffuse.rgb * cavity, float3(0.0));
+                            // Matte light-absorbing Shadow Matter obsidian (ZERO glossy black-latex plastic specular!).
+                            _surface.metalness = 0.0;
+                            float beastRough = clamp(mix(0.86, 0.96, invRough), 0.86, 0.97);
+                            _surface.roughness = saturate(beastRough + (1.0 - ao) * 0.06);
+                            float cavity = mix(0.28, 0.72, smoothstep(0.08, 0.88, ao));
+                            _surface.diffuse.rgb = max(_surface.diffuse.rgb * float3(0.32, 0.36, 0.54) * cavity, float3(0.01, 0.01, 0.025));
+
+                            // Internal pulsing cyan-violet shadow vein cracks + sharp grazing Fresnel edge energy!
+                            float ndv = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
+                            float fres = pow(1.0 - ndv, 3.1);
+                            float2 uv = _surface.diffuseTexcoord;
+                            float wave1 = abs(sin(uv.x * 26.0 + sin(uv.y * 19.0 + scn_frame.time * 1.8) * 1.4));
+                            float wave2 = abs(cos(uv.y * 29.0 - cos(uv.x * 21.0 - scn_frame.time * 1.4) * 1.3));
+                            float vein = smoothstep(0.06, 0.0, min(wave1, wave2)) * (0.45 + 0.55 * (1.0 - ao));
+                            float pulse = 0.72 + 0.28 * sin(scn_frame.time * 3.4 + uv.y * 5.0);
+                            float3 veinGlow = float3(0.38, 0.74, 1.0) * vein * pulse * 0.85;
+                            float3 rimGlow = mix(float3(0.36, 0.18, 0.82), float3(0.24, 0.82, 1.0), fres) * fres * 0.72;
+                            _surface.emission.rgb += veinGlow + rimGlow;
                         }
                         """
                     } else {

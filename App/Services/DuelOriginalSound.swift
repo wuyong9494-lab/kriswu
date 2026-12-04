@@ -27,7 +27,8 @@ final class DuelOriginalSound: NSObject {
         let varispeed: AVAudioUnitVarispeed
     }
     private var voices: [Voice] = []
-    private var buffers: [DuelOriginalAudioPCM.Cue: AVAudioPCMBuffer] = [:]
+    private var buffers: [DuelOriginalAudioPCM.Cue: [AVAudioPCMBuffer]] = [:]
+    private var cueRoundRobin: [DuelOriginalAudioPCM.Cue: Int] = [:]
     private var nextVoice = 0
     private var nextImpactVoice = 0
     private static let voiceCount = 14
@@ -75,22 +76,89 @@ final class DuelOriginalSound: NSObject {
         }
     }
 
-    /// Synthesizes all procedural combat PCM buffers on a background thread so entering
-    /// a match never stalls the main thread. Safe to call repeatedly from the lobby or match.
+    /// Loads bundled studio Foley WAV/CAF round-robin variations (`<cue>_01.wav..04.wav`) when present,
+    /// falling back cleanly to procedural `DuelOriginalAudioPCM` off the main thread.
     func prewarmAsync() {
         guard voices.isEmpty, prewarmTask == nil else { return }
         let cues = DuelOriginalAudioPCM.Cue.allCases
+        let targetRate = Double(DuelOriginalAudioPCM.sampleRate)
         prewarmTask = Task { [weak self] in
-            let synthesized: [(DuelOriginalAudioPCM.Cue, [Float])] = await Task.detached(priority: .utility) {
-                cues.map { ($0, DuelOriginalAudioPCM.samples(for: $0)) }
+            let prepared: [(DuelOriginalAudioPCM.Cue, [[Float]])] = await Task.detached(priority: .utility) {
+                cues.map { cue in
+                    let external = Self.loadBundledStudioVariations(for: cue, targetSampleRate: targetRate)
+                    if !external.isEmpty {
+                        return (cue, external)
+                    }
+                    return (cue, [DuelOriginalAudioPCM.samples(for: cue)])
+                }
             }.value
             guard let self, !Task.isCancelled else { return }
-            self.installBuffersIfNeeded(synthesized)
+            self.installBuffersIfNeeded(prepared)
             self.prewarmTask = nil
             if self.active && !self.interrupted && !self.running {
                 self.startEngine()
             }
         }
+    }
+
+    private nonisolated static func loadBundledStudioVariations(
+        for cue: DuelOriginalAudioPCM.Cue,
+        targetSampleRate: Double
+    ) -> [[Float]] {
+        let base = cue.rawValue
+        let exts = ["wav", "caf", "m4a"]
+        let subdirs: [String?] = ["DuelAudio/SFX", "SFX", nil]
+        var urls: [URL] = []
+        for idx in 1...4 {
+            let name = String(format: "%@_%02d", base, idx)
+            if let found = firstBundleURL(name: name, exts: exts, subdirs: subdirs) {
+                urls.append(found)
+            }
+        }
+        if urls.isEmpty, let single = firstBundleURL(name: base, exts: exts, subdirs: subdirs) {
+            urls.append(single)
+        }
+        return urls.compactMap { decodeMonoFloatSamples(from: $0, targetSampleRate: targetSampleRate) }
+    }
+
+    private nonisolated static func firstBundleURL(name: String, exts: [String], subdirs: [String?]) -> URL? {
+        for sub in subdirs {
+            for ext in exts {
+                if let url = Bundle.main.url(forResource: name, withExtension: ext, subdirectory: sub) {
+                    return url
+                }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func decodeMonoFloatSamples(from url: URL, targetSampleRate: Double) -> [Float]? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let srcFormat = file.processingFormat
+        let frameCount = AVAudioFrameCount(file.length)
+        guard frameCount > 0,
+              let srcBuf = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: frameCount) else { return nil }
+        do { try file.read(into: srcBuf) } catch { return nil }
+        guard let targetFmt = AVAudioFormat(standardFormatWithSampleRate: targetSampleRate, channels: 1) else {
+            return nil
+        }
+        let ratio = targetSampleRate / max(1.0, srcFormat.sampleRate)
+        let outFrames = AVAudioFrameCount(ceil(Double(srcBuf.frameLength) * ratio)) + 64
+        guard let converter = AVAudioConverter(from: srcFormat, to: targetFmt),
+              let dstBuf = AVAudioPCMBuffer(pcmFormat: targetFmt, frameCapacity: outFrames) else { return nil }
+        var consumed = false
+        var convError: NSError?
+        converter.convert(to: dstBuf, error: &convError) { _, outStatus in
+            if consumed {
+                outStatus.pointee = .endOfStream
+                return nil
+            }
+            consumed = true
+            outStatus.pointee = .haveData
+            return srcBuf
+        }
+        guard convError == nil, dstBuf.frameLength > 0, let ch = dstBuf.floatChannelData?[0] else { return nil }
+        return Array(UnsafeBufferPointer(start: ch, count: Int(dstBuf.frameLength)))
     }
 
     func setActive(_ isActive: Bool) {
@@ -103,7 +171,7 @@ final class DuelOriginalSound: NSObject {
         resume()
     }
 
-    private func installBuffersIfNeeded(_ synthesized: [(DuelOriginalAudioPCM.Cue, [Float])]) {
+    private func installBuffersIfNeeded(_ prepared: [(DuelOriginalAudioPCM.Cue, [[Float]])]) {
         guard voices.isEmpty else { return }
         if !busAttached {
             engine.attach(voiceBusMixer)
@@ -113,15 +181,21 @@ final class DuelOriginalSound: NSObject {
             engine.connect(stageReverb, to: engine.mainMixerNode, format: nil)
             busAttached = true
         }
-        for (cue, samples) in synthesized {
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
-                                                frameCapacity: AVAudioFrameCount(samples.count)),
-                  let channel = buffer.floatChannelData?[0] else { continue }
-            buffer.frameLength = AVAudioFrameCount(samples.count)
-            samples.withUnsafeBufferPointer { src in
-                channel.update(from: src.baseAddress!, count: src.count)
+        for (cue, variations) in prepared {
+            var cueBuffers: [AVAudioPCMBuffer] = []
+            for samples in variations {
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                                    frameCapacity: AVAudioFrameCount(samples.count)),
+                      let channel = buffer.floatChannelData?[0] else { continue }
+                buffer.frameLength = AVAudioFrameCount(samples.count)
+                samples.withUnsafeBufferPointer { src in
+                    channel.update(from: src.baseAddress!, count: src.count)
+                }
+                cueBuffers.append(buffer)
             }
-            buffers[cue] = buffer
+            if !cueBuffers.isEmpty {
+                buffers[cue] = cueBuffers
+            }
         }
         for _ in 0..<Self.voiceCount {
             let player = AVAudioPlayerNode()
@@ -142,7 +216,7 @@ final class DuelOriginalSound: NSObject {
 
     private func loadIfNeeded() {
         guard voices.isEmpty else { return }
-        let synthesized = DuelOriginalAudioPCM.Cue.allCases.map { ($0, DuelOriginalAudioPCM.samples(for: $0)) }
+        let synthesized = DuelOriginalAudioPCM.Cue.allCases.map { ($0, [DuelOriginalAudioPCM.samples(for: $0)]) }
         installBuffersIfNeeded(synthesized)
     }
 
@@ -215,7 +289,10 @@ final class DuelOriginalSound: NSObject {
 
     func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05) {
         guard active, !interrupted, running, engine.isRunning,
-              let buffer = buffers[cue], !voices.isEmpty else { return }
+              let variations = buffers[cue], !variations.isEmpty, !voices.isEmpty else { return }
+        let rrIndex = cueRoundRobin[cue, default: 0]
+        let buffer = variations[rrIndex % variations.count]
+        cueRoundRobin[cue] = (rrIndex + 1) % variations.count
         let voice: Voice
         if voices.count > Self.impactVoiceCount + 1 {
             let generalCount = voices.count - Self.impactVoiceCount

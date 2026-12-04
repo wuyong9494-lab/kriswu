@@ -1728,6 +1728,31 @@ final class DuelWorldView: SCNView {
                 attackNodes[i].isHidden = true
             }
         }
+        // Subtle anti-clipping Z-plane separation when fighters overlap tightly or one is knocked down.
+        if !session.setup.originalWeapons && actors.count >= 2 && session.game.fighters.count >= 2 {
+            let f0 = session.game.fighters[0]
+            let f1 = session.game.fighters[1]
+            let distMm = abs(f0.x - f1.x)
+            let overlapWeight: Float = (f0.knockdown > 0 || f1.knockdown > 0)
+                ? 1.0
+                : max(0.0, min(1.0, Float(720 - distMm) / 420.0))
+            if overlapWeight > 0.01 {
+                let zSep: Float = 0.14 * overlapWeight
+                if f0.knockdown > 0 && f1.knockdown == 0 {
+                    actors[0].root.position.z = -zSep
+                    actors[1].root.position.z = zSep * 0.45
+                } else if f1.knockdown > 0 && f0.knockdown == 0 {
+                    actors[0].root.position.z = zSep * 0.45
+                    actors[1].root.position.z = -zSep
+                } else {
+                    actors[0].root.position.z = zSep * 0.55
+                    actors[1].root.position.z = -zSep * 0.55
+                }
+            } else {
+                actors[0].root.position.z = 0
+                actors[1].root.position.z = 0
+            }
+        }
         if let hold = session.game.grapple {
             actors[hold.attacker].connectWrist(to: actors[1 - hold.attacker], hold: hold)
         }
@@ -1796,20 +1821,20 @@ final class DuelWorldView: SCNView {
             let fl = CGFloat(atmosphereFlameBlend)
             let formPeak = max(atmosphereShadowBlend, max(atmosphereLightBlend, atmosphereFlameBlend))
 
-            // Base active-stage sky -> deep SF4 midnight-indigo ink in Shadow World (preserving electric-blue VFX!)
+            // Keep atmospheric twilight-indigo mountain depth during Shadow Form (never crush to a dead-black void!).
             let baseSky = Self.stageBaseSkyRGB(for: session.setup.stageTheme)
-            let r = baseSky.r * (1 - s * 0.88) + l * 0.12 - fl * 0.14 + (anyCataclysm ? s * 0.12 : 0)
-            let g = baseSky.g * (1 - s * 0.84) + l * 0.04 - fl * 0.30
-            let b = baseSky.b * (1 - s * 0.68) - l * 0.14 - fl * 0.36
-            let skyColor = UIColor(red: max(0.04, min(0.88, r)),
-                                   green: max(0.07, min(0.88, g)),
-                                   blue: max(0.14, min(0.88, b)),
+            let r = baseSky.r * (1 - s * 0.62) + l * 0.12 - fl * 0.12 + (anyCataclysm ? s * 0.14 : 0)
+            let g = baseSky.g * (1 - s * 0.58) + l * 0.04 - fl * 0.26
+            let b = baseSky.b * (1 - s * 0.36) - l * 0.12 - fl * 0.30
+            let skyColor = UIColor(red: max(0.11, min(0.88, r)),
+                                   green: max(0.14, min(0.88, g)),
+                                   blue: max(0.24, min(0.88, b)),
                                    alpha: 1)
             backgroundColor = skyColor
             scene?.background.contents = skyColor
             scene?.fogColor = skyColor
-            scene?.fogStartDistance = CGFloat(14.0 - atmosphereShadowBlend * 8.0)
-            scene?.fogEndDistance = CGFloat(58.0 - atmosphereShadowBlend * 39.0)
+            scene?.fogStartDistance = CGFloat(15.0 - atmosphereShadowBlend * 5.0)
+            scene?.fogEndDistance = CGFloat(58.0 - atmosphereShadowBlend * 22.0)
 
             // Swap HDR equirectangular IBL seamlessly when entering/exiting Shadow World
             let wantShadowEnv = atmosphereShadowBlend > 0.35
@@ -2204,6 +2229,7 @@ final class DuelWorldView: SCNView {
                                          isUltimate: true, flashColor: Color(red: 0.22, green: 0.88, blue: 1.0))
                 case .monkeyAscensionPerch(let fighter):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[fighter].x)
+                    groundDecals.spawn(atX: Float(game.fighters[fighter].x) / 1000, kind: .stoneCrack, scale: 1.10)
                     sound.play(.monkeyStaffCrack, volume: 0.68, pan: pan)
                 case .monkeyPerchEvade(let fighter):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[fighter].x)
@@ -2213,6 +2239,7 @@ final class DuelWorldView: SCNView {
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
                     eventImpacts.append(.init(kind: .heavy, direction: game.fighters[attacker].facing))
                     triggerHitSpark(at: game.fighters[defender], color: .systemYellow)
+                    groundDecals.spawn(atX: Float(game.fighters[defender].x) / 1000, kind: .stoneCrack, scale: 1.42)
                     sound.play(.throwSlam, volume: 0.92, pan: pan)
                     sound.play(.monkeyStaffCrack, volume: 0.86, pan: pan)
                     triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 20, slowTicks: 7, slowScale: 0.50,
@@ -3706,13 +3733,41 @@ private final class DuelMonkeyPillarNode {
         root.addChildNode(baseEmitter)
     }
 
+    private var wasVisible = false
+    private var appearAge = 0
+
     func pose(_ mk: DuelMonkeyKingState, frame: Int) {
-        guard mk.pillarShowTicks > 0 else { root.isHidden = true; return }
+        guard mk.pillarShowTicks > 0 else {
+            root.isHidden = true
+            wasVisible = false
+            appearAge = 0
+            return
+        }
+        if !wasVisible {
+            wasVisible = true
+            appearAge = 0
+        } else {
+            appearAge = min(60, appearAge + 1)
+        }
         root.isHidden = false
+        // Explosive 6-frame ground slam emergence with elastic overshoot settle (zero stiff pop-in!).
+        let emergeScale: Float
+        if appearAge < 4 {
+            let t = Float(appearAge + 1) / 4.0
+            emergeScale = 0.25 + 0.85 * t // shoots up to 1.10x peak
+        } else if appearAge < 9 {
+            let t = Float(appearAge - 4) / 5.0
+            emergeScale = 1.10 - 0.10 * t // settles firmly to 1.00x
+        } else {
+            emergeScale = 1.0
+        }
         let fadeScale: Float = mk.pillarShowTicks < 10 ? max(0.15, Float(mk.pillarShowTicks) / 10.0) : 1.0
-        root.position = SCNVector3(Float(mk.pillarX) / 1000, 0, 0)
+        // Keep pillar on Z=0 while Monkey King perches atop it, and step cleanly behind (-0.24m)
+        // when fighters clash at ground level so characters NEVER clip straight through the shaft!
+        let pillarZ: Float = mk.isPerchedOnPillar ? 0.0 : -0.24
+        root.position = SCNVector3(Float(mk.pillarX) / 1000, 0, pillarZ)
         // 0.84x vertical calibration aligns 2.25m pillar top to 1.89m beneath Monkey King's 2.12m perch pelvis.
-        rig.scale = SCNVector3(1.0, fadeScale * 0.84, 1.0)
+        rig.scale = SCNVector3(1.0, fadeScale * emergeScale * 0.84, 1.0)
         rig.eulerAngles = SCNVector3(0, sin(Float(frame) * 0.04) * 0.05, 0)
     }
 }
