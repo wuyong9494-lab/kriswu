@@ -1,0 +1,267 @@
+import Foundation
+
+/// 12 mechanic-altering martial relics ("裂隙秘卷") drafted 1-of-3 between floors in
+/// 《裂隙九重天》 Roguelite Tower. Every relic drives live deterministic simulation rules
+/// inside `DuelGame` (zero empty cosmetic placeholders).
+public enum DuelRiftRelic: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case thunderParry
+    case crimsonEdge
+    case bloodMoon
+    case shadowSurge
+    case ironWill
+    case windStep
+    case executionBlade
+    case steelBastion
+    case lightningCombo
+    case vampiricGuard
+    case titanImpact
+    case phoenixAsh
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .thunderParry: return "雷鸣弹反"
+        case .crimsonEdge: return "破甲重锋"
+        case .bloodMoon: return "噬血狂潮"
+        case .shadowSurge: return "暗影涌流"
+        case .ironWill: return "不屈战意"
+        case .windStep: return "疾风残影"
+        case .executionBlade: return "绝命一闪"
+        case .steelBastion: return "不动如山"
+        case .lightningCombo: return "连环雷势"
+        case .vampiricGuard: return "以守代攻"
+        case .titanImpact: return "崩山重锤"
+        case .phoenixAsh: return "涅槃余烬"
+        }
+    }
+
+    public var rarityTag: String {
+        switch self {
+        case .thunderParry, .phoenixAsh, .executionBlade: return "绝世"
+        case .bloodMoon, .titanImpact, .lightningCombo, .ironWill: return "秘传"
+        case .crimsonEdge, .shadowSurge, .windStep, .steelBastion, .vampiricGuard: return "宗师"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .thunderParry: return "完美弹反召唤落雷反伤 220，并延长对手破绽 +10 帧"
+        case .crimsonEdge: return "每次击中防御额外削减 50% 架势槽，极速触发破防崩解"
+        case .bloodMoon: return "破招（Counter）或暴击命中回复 8% 最大生命"
+        case .shadowSurge: return "攻击与防御获取的暗影/形态能量 +35%"
+        case .ironWill: return "生命低于 35% 时伤害 +22%，且非格挡架势恢复翻倍"
+        case .windStep: return "翻滚、疾退与闪避获得额外 +4 帧无敌时间"
+        case .executionBlade: return "对生命低于 25% 的敌人造成 +30% 斩杀伤害"
+        case .steelBastion: return "最大生命 +450，且每层过关额外回复 15% 生命"
+        case .lightningCombo: return "3 连击起每段命中附加 +14% 雷电追击伤害"
+        case .vampiricGuard: return "成功格挡立刻回复 45 点生命并额外获得 +6 暗影能量"
+        case .titanImpact: return "重击与蓄力重击伤害 +18% 且强制附带高额击退"
+        case .phoenixAsh: return "每层限一次：承受致命伤时锁 1 血震退对手并回复 25% 生命"
+        }
+    }
+
+    public var sfSymbol: String {
+        switch self {
+        case .thunderParry: return "bolt.shield.fill"
+        case .crimsonEdge: return "flame.fill"
+        case .bloodMoon: return "drop.fill"
+        case .shadowSurge: return "sparkles"
+        case .ironWill: return "shield.lefthalf.filled"
+        case .windStep: return "wind"
+        case .executionBlade: return "burst.fill"
+        case .steelBastion: return "mountain.2.fill"
+        case .lightningCombo: return "bolt.fill"
+        case .vampiricGuard: return "heart.circle.fill"
+        case .titanImpact: return "hammer.fill"
+        case .phoenixAsh: return "sun.max.fill"
+        }
+    }
+}
+
+/// Complete encounter specification for a single floor of 《裂隙九重天》 (9 floors = 3 Acts × 3 Floors).
+public struct DuelRiftFloor: Equatable, Identifiable, Sendable {
+    public let floor: Int        // 1...9
+    public let act: Int          // 1...3
+    public let title: String
+    public let subtitle: String
+    public let opponentHero: DuelGame.Hero
+    public let difficulty: DuelGame.Difficulty
+    public let stageTheme: DuelStageTheme
+    public let isBoss: Bool
+    /// Opponent HP multiplier in basis points (10000 = 1.00x).
+    public let enemyHealthBps: Int
+    /// Opponent damage multiplier in basis points (10000 = 1.00x).
+    public let enemyDamageBps: Int
+    public let honorReward: Int
+
+    public var id: Int { floor }
+}
+
+/// Active deterministic run state inside 《裂隙九重天》.
+public struct DuelRiftRunState: Equatable, Codable, Sendable {
+    public let seed: UInt64
+    public let hero: DuelGame.Hero
+    public var currentFloor: Int
+    public var carriedHealthRatioBps: Int // 10000 = 100% HP carried into next floor
+    public var relics: [DuelRiftRelic]
+    public var pendingDraftChoices: [DuelRiftRelic]
+    public var totalParries: Int
+    public var totalGuardBreaks: Int
+    public var totalDamage: Int
+    public var isCompleted: Bool
+    public var isDefeated: Bool
+
+    public init(hero: DuelGame.Hero, seed: UInt64 = 0x5249_4654_0001) {
+        self.seed = seed
+        self.hero = hero
+        self.currentFloor = 1
+        self.carriedHealthRatioBps = 10000
+        self.relics = []
+        self.pendingDraftChoices = []
+        self.totalParries = 0
+        self.totalGuardBreaks = 0
+        self.totalDamage = 0
+        self.isCompleted = false
+        self.isDefeated = false
+    }
+
+    public var activeFloorSpec: DuelRiftFloor {
+        DuelRiftTower.floor(currentFloor, playerHero: hero, seed: seed)
+    }
+}
+
+/// Persistent progression record across 《裂隙九重天》 & standard matches.
+public struct DuelRiftTowerProgress: Equatable, Codable, Sendable {
+    public var highestFloorCleared: Int = 0
+    public var totalTowerClears: Int = 0
+    public var totalParries: Int = 0
+    public var totalMatchesWon: Int = 0
+    public var honorTokens: Int = 0
+    public var heroMasteryXP: [String: Int] = [:]
+    public var activeRun: DuelRiftRunState? = nil
+
+    public init() {}
+
+    public func masteryLevel(for hero: DuelGame.Hero) -> Int {
+        let xp = heroMasteryXP[hero.rawValue] ?? 0
+        return max(1, min(50, 1 + xp / 250))
+    }
+
+    public mutating func awardMastery(hero: DuelGame.Hero, xp: Int, honor: Int) {
+        heroMasteryXP[hero.rawValue, default: 0] += max(0, xp)
+        honorTokens += max(0, honor)
+    }
+}
+
+/// Deterministic generator and progression controller for 《裂隙九重天》 Roguelite Tower.
+public enum DuelRiftTower {
+    public static let totalFloors = 9
+
+    public static func floor(_ index: Int, playerHero: DuelGame.Hero, seed: UInt64) -> DuelRiftFloor {
+        let clamped = max(1, min(totalFloors, index))
+        let act = ((clamped - 1) / 3) + 1
+        let isBoss = clamped % 3 == 0
+        let pool = DuelGame.Hero.allCases.filter { $0 != playerHero }
+        let pickIdx = Int((seed &+ UInt64(clamped * 31)) % UInt64(max(1, pool.count)))
+        let opp: DuelGame.Hero
+        switch clamped {
+        case 3: opp = playerHero == .wuYong ? .gale : .wuYong
+        case 6: opp = playerHero == .liu ? .ember : .liu
+        case 9: opp = playerHero == .gale ? .wuYong : .gale
+        default: opp = pool.isEmpty ? playerHero : pool[pickIdx]
+        }
+
+        let stage: DuelStageTheme
+        switch clamped {
+        case 1, 2, 3: stage = .sanctuary
+        case 4, 5: stage = .bambooShrine
+        case 6, 7: stage = .crimsonCliff
+        default: stage = .frostBridge
+        }
+
+        let difficulty: DuelGame.Difficulty
+        switch clamped {
+        case 1, 2: difficulty = .learning
+        case 3, 4, 5, 6: difficulty = .challenging
+        default: difficulty = .master
+        }
+
+        let titles: [(String, String)] = [
+            ("第一重 · 古寺问剑", "残碑初试锋芒"),
+            ("第二重 · 檐下影袭", "疾锋连斩试炼"),
+            ("第三重 · 墨锋幻影", "一幕首领 · 居合断水"),
+            ("第四重 · 幽竹听风", "月下身法破阵"),
+            ("第五重 · 禁卫双刃", "强攻架势压制"),
+            ("第六重 · 蚀渊魔君", "二幕首领 · 暗影兽降临"),
+            ("第七重 · 赤崖熔铁", "烈焰绝壁死斗"),
+            ("第八重 · 霜桥铁骑", "寒霜绝境强敌"),
+            ("第九重 · 裂隙镇岳", "终幕首领 · 军团霸主")
+        ]
+        let (title, subtitle) = titles[clamped - 1]
+        let hpBps = isBoss ? (10200 + act * 1100) : (8200 + clamped * 450)
+        let dmgBps = isBoss ? (9600 + act * 550) : (8000 + clamped * 320)
+        let reward = isBoss ? (140 + act * 60) : (45 + clamped * 12)
+
+        return DuelRiftFloor(
+            floor: clamped,
+            act: act,
+            title: title,
+            subtitle: subtitle,
+            opponentHero: opp,
+            difficulty: difficulty,
+            stageTheme: stage,
+            isBoss: isBoss,
+            enemyHealthBps: hpBps,
+            enemyDamageBps: dmgBps,
+            honorReward: reward
+        )
+    }
+
+    /// Deterministically drafts 3 distinct unowned relics after clearing a floor.
+    public static func draftRelics(for run: DuelRiftRunState) -> [DuelRiftRelic] {
+        var remaining = DuelRiftRelic.allCases.filter { !run.relics.contains($0) }
+        if remaining.isEmpty { return [] }
+        var rng = run.seed ^ UInt64(run.currentFloor * 0x9E37_79B9)
+        var picked: [DuelRiftRelic] = []
+        while picked.count < 3 && !remaining.isEmpty {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            let idx = Int((rng >> 33) % UInt64(remaining.count))
+            picked.append(remaining.remove(at: idx))
+        }
+        return picked
+    }
+
+    /// Records a floor victory, heals carryover HP (25% baseline + 15% with Steel Bastion), and prepares 3 relic choices.
+    public static func completeCurrentFloor(
+        run: inout DuelRiftRunState,
+        remainingHealth: Int,
+        maxHealth: Int,
+        parries: Int,
+        guardBreaks: Int,
+        damage: Int
+    ) {
+        run.totalParries += max(0, parries)
+        run.totalGuardBreaks += max(0, guardBreaks)
+        run.totalDamage += max(0, damage)
+        let ratio = maxHealth > 0 ? (max(1, remainingHealth) * 10000) / maxHealth : 10000
+        let healBonus = run.relics.contains(.steelBastion) ? 4000 : 2500
+        run.carriedHealthRatioBps = min(10000, max(3500, ratio + healBonus))
+        if run.currentFloor >= totalFloors {
+            run.isCompleted = true
+            run.pendingDraftChoices = []
+        } else {
+            run.pendingDraftChoices = draftRelics(for: run)
+        }
+    }
+
+    /// Applies chosen relic and advances the run cleanly onto the next floor.
+    public static func chooseRelic(_ relic: DuelRiftRelic, in run: inout DuelRiftRunState) {
+        guard !run.isCompleted, !run.isDefeated else { return }
+        if !run.relics.contains(relic) {
+            run.relics.append(relic)
+        }
+        run.pendingDraftChoices = []
+        run.currentFloor = min(totalFloors, run.currentFloor + 1)
+    }
+}

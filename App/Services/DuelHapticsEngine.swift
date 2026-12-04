@@ -9,6 +9,7 @@ final class DuelHapticsEngine {
     enum Pattern: Sendable {
         case lightTap
         case blockParry
+        case perfectParry
         case heavyImpact
         case critClashDoublePulse
         case guardBreakShatter
@@ -126,6 +127,35 @@ final class DuelHapticsEngine {
                     ],
                     relativeTime: 0.015,
                     duration: 0.055
+                ),
+            ]
+        case .perfectParry:
+            // Crisp Sekiro-grade steel deflect: ultra-sharp double ring + shimmering resonance tail
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 1.0),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.86)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.96),
+                    ],
+                    relativeTime: 0.036
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.42)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.90),
+                    ],
+                    relativeTime: 0.042,
+                    duration: 0.085
                 ),
             ]
         case .heavyImpact:
@@ -254,6 +284,9 @@ final class DuelHapticsEngine {
             fallbackLight.impactOccurred(intensity: 0.56 * s)
         case .blockParry:
             fallbackRigid.impactOccurred(intensity: 0.72 * s)
+        case .perfectParry:
+            fallbackRigid.impactOccurred(intensity: 1.0 * s)
+            fallbackNotify.notificationOccurred(.success)
         case .heavyImpact:
             fallbackHeavy.impactOccurred(intensity: 0.92 * s)
         case .critClashDoublePulse:

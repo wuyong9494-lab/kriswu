@@ -7,7 +7,9 @@ struct DuelNetworkEntryView: View {
     var initialHero: DuelGame.Hero = .wuYong
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
+    #if !BLADERIFT_STANDALONE
     @EnvironmentObject private var store: AppStore
+    #endif
     @State private var nickname = GameProfile.nickname
     @State private var code = ""
     @State private var roomEntry: GameRoomEntry?
@@ -50,7 +52,13 @@ struct DuelNetworkEntryView: View {
             .toolbarColorScheme(.dark, for: .navigationBar)
         }
         .modifier(ArenaLandscape())
-        .onAppear { if nickname.isEmpty { nickname = store.settings.aliases.first ?? "" } }
+        .onAppear {
+            #if !BLADERIFT_STANDALONE
+            if nickname.isEmpty { nickname = store.settings.aliases.first ?? "" }
+            #else
+            if nickname.isEmpty { nickname = "裂隙武者" }
+            #endif
+        }
         .fullScreenCover(item: $roomEntry) { entry in
             if usesShadowArena {
                 DuelShadowArenaNetworkRoomView(room: entry.room, initialHero: initialHero)

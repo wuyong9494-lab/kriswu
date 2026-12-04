@@ -288,13 +288,15 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             cam.wantsHDR = true
             cam.wantsExposureAdaptation = false
             cam.exposureOffset = -0.04
-            cam.contrast = 0.16
-            cam.saturation = 0.95
+            cam.contrast = 0.10
+            cam.saturation = 0.96
             cam.bloomIntensity = 0.12
             cam.bloomThreshold = 1.45
             cam.bloomBlurRadius = 4.2
             cam.vignettingPower = 1.15
-            cam.vignettingIntensity = 0.36
+            cam.vignettingIntensity = 0.34
+            cam.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: stageTheme)
+            cam.colorGrading.intensity = 0.88
             if stage == nil {
                 cam.wantsDepthOfField = true
                 cam.focusDistance = 5.0
@@ -381,6 +383,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
             liveScene.lightingEnvironment.contents = envURL
         }
+        cameraNode?.camera?.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: theme)
         loadStageBackdrop(theme: theme, into: liveScene)
         setNeedsDisplay()
     }
@@ -407,15 +410,34 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         let inst = model.instantiate()
         inst.root.name = "duel.lobby.sanctuary"
         DuelEnvironmentAssetCache.applyStagePBRCalibration(to: inst.root, theme: activeStageTheme)
+        let isVolcanic = activeStageTheme == .crimsonCliff
+        var brazierNodes: [SCNNode] = []
         inst.root.enumerateHierarchy { node, _ in
             let nm = (node.name ?? "").lowercased()
             node.castsShadow = nm.contains("ruinsstone") || nm.contains("brazieriron") || nm.contains("toriigate")
-            if nm.contains("brazierembers") || nm.contains("lanternglow") {
+            if nm.contains("brazierembers") {
                 for mat in node.geometry?.materials ?? [] {
-                    mat.emission.intensity = 2.6
+                    mat.emission.intensity = isVolcanic ? 1.85 : 1.50
+                    mat.diffuse.contents = UIColor(red: 0.34, green: 0.12, blue: 0.04, alpha: 1.0)
+                }
+                brazierNodes.append(node)
+            } else if nm.contains("lanternglow") {
+                for mat in node.geometry?.materials ?? [] {
+                    mat.emission.intensity = 2.4
                 }
             }
         }
+        for bNode in brazierNodes {
+            let fireAnchor = SCNNode()
+            fireAnchor.position = SCNVector3(0, 0.06, 0)
+            fireAnchor.addParticleSystem(DuelCinematicPostProcess.makeBrazierFlameEmitter(isVolcanic: isVolcanic))
+            fireAnchor.addParticleSystem(DuelCinematicPostProcess.makeBrazierSparkEmitter(isVolcanic: isVolcanic))
+            bNode.addChildNode(fireAnchor)
+        }
+        let atmoNode = SCNNode()
+        atmoNode.position = SCNVector3(5.0, 2.2, -1.2)
+        atmoNode.addParticleSystem(DuelCinematicPostProcess.makeStageAtmosphereEmitter(theme: activeStageTheme))
+        inst.root.addChildNode(atmoNode)
         world.rootNode.addChildNode(inst.root)
         stageBackdropNode = inst.root
     }

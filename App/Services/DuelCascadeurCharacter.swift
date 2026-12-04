@@ -1095,9 +1095,13 @@ final class DuelCascadeurCharacterInstance {
                             float ndv = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
                             float fres = 1.0 - ndv;
                             float fres2 = fres * fres;
-                            float clothSheen = fres2 * fres2 * (1.0 - metal) * \(sheenAmt) * ao;
+                            float fres4 = fres2 * fres2;
+                            float clothSheen = fres4 * (1.0 - metal) * \(sheenAmt) * ao;
                             c += (c * 0.50 + float3(0.05, 0.05, 0.06)) * clothSheen;
                             _surface.diffuse.rgb = max(c, float3(0.0));
+                            // Subtle forged-steel edge bevel catchlight (strictly metal-only & AO-occluded).
+                            float steelEdge = smoothstep(0.68, 0.94, metal) * fres4 * ao * (1.0 - finalRough);
+                            _surface.emission.rgb += (c * 0.65 + float3(0.14, 0.13, 0.11)) * steelEdge * 0.24;
                         }
                         """
                     }
@@ -1159,6 +1163,10 @@ final class DuelCascadeurCharacterInstance {
                 {
                     if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
                     _surface.roughness = clamp(_surface.roughness, 0.64, 0.80);
+                    float ndvFace = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
+                    float rimFace = 1.0 - ndvFace;
+                    float sssWrap = rimFace * rimFace * (1.0 - rimFace);
+                    _surface.diffuse.rgb += _surface.diffuse.rgb * float3(0.14, 0.055, 0.032) * sssWrap;
                 }
                 """
                 for mat in geom.materials {

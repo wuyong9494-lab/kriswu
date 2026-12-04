@@ -157,6 +157,8 @@ public struct DuelGame: Equatable, Sendable {
         public var velocityX = 0
         public var juggleHits = 0
         public var frozenTicks = 0
+        public var parryWindowTicks = 0
+        public var parryCooldownTicks = 0
     }
     public struct Projectile: Equatable, Sendable {
         public enum Kind: UInt8, Codable, Equatable, Sendable {
@@ -219,6 +221,7 @@ public struct DuelGame: Equatable, Sendable {
         case monkeyPerchEvade(fighter: Int)
         case monkeyPillarSlam(attacker: Int, damage: Int)
         case squadTagIn(side: Int, hero: Hero)
+        case perfectParry(defender: Int, attacker: Int)
     }
     /// Presentation reads this timeline; no animation callback can extend a hold.
     public struct Grapple: Equatable, Sendable {
@@ -335,7 +338,19 @@ public struct DuelGame: Equatable, Sendable {
     public func maximumHealth(_ index: Int) -> Int {
         if let weaponFight { return weaponFight.maximumHealth(index) }
         guard fighters.indices.contains(index) else { return 1000 }
-        return Self.maximumHealth(for: fighters[index].hero, ruleset: ruleset, talent: talent(for: index))
+        var base = Self.maximumHealth(for: fighters[index].hero, ruleset: ruleset, talent: talent(for: index))
+        if ruleset == .shadowArena {
+            if index == 0 && playerRelics.contains(.steelBastion) {
+                base += 450
+            } else if index == 1 && enemyHealthBps != 10000 {
+                base = max(600, (base * enemyHealthBps) / 10000)
+            }
+        }
+        return base
+    }
+
+    public func hasRelic(_ relic: DuelRiftRelic, side: Int) -> Bool {
+        side == 0 && playerRelics.contains(relic)
     }
 
     /// Live frame advantage for Pro Training Room HUD (`+N` attacker advantage, `-N` punishable).
@@ -350,6 +365,8 @@ public struct DuelGame: Equatable, Sendable {
     }
 
     public static let inputBufferTicks = 8
+    public static let perfectParryWindowTicks = 6
+    public static let perfectParryCooldownTicks = 18
 
     public func moveData(_ move: Move, hero: Hero, chargeTicks: Int = 0) -> MoveData {
         Self.data(move, hero: hero, chargeTicks: chargeTicks, ruleset: ruleset)
@@ -370,6 +387,11 @@ public struct DuelGame: Equatable, Sendable {
     public let mode: Mode
     public let ruleset: CombatRuleset
     public let matchFormat: DuelMatchFormat
+    public let playerRelics: [DuelRiftRelic]
+    public let enemyHealthBps: Int
+    public let enemyDamageBps: Int
+    public let initialPlayerHealthRatioBps: Int
+    public let roundsToWin: Int
     public private(set) var talents: [DuelHeroTalentLoadout]
     public private(set) var squadRosters: [[Hero]]
     public private(set) var squadIndices: [Int]
@@ -390,6 +412,8 @@ public struct DuelGame: Equatable, Sendable {
     public private(set) var arenaKitStates: [DuelArenaKitState?]
     public private(set) var guardRecoveryTicks = [0, 0]
     public private(set) var comboCount = [0, 0]
+    private var previousDefendIntent = [false, false]
+    private var phoenixAshUsed = false
     private var random: UInt64
     private var nextProjectile = 0
     private var botHeld = Input.neutral
@@ -409,9 +433,19 @@ public struct DuelGame: Equatable, Sendable {
                 matchFormat: DuelMatchFormat = .solo1v1,
                 talents: [DuelHeroTalentLoadout] = [.standard, .standard],
                 squadRosters: [[Hero]] = [[], []],
-                practiceDummyMode: DuelPracticeDummyMode = .stand) {
+                practiceDummyMode: DuelPracticeDummyMode = .stand,
+                playerRelics: [DuelRiftRelic] = [],
+                enemyHealthBps: Int = 10000,
+                enemyDamageBps: Int = 10000,
+                initialPlayerHealthRatioBps: Int = 10000,
+                roundsToWin: Int = 2) {
         self.difficulty = difficulty; self.mode = mode; self.ruleset = ruleset; random = seed
         self.matchFormat = weaponCatalog == nil ? matchFormat : .solo1v1
+        self.playerRelics = playerRelics
+        self.enemyHealthBps = max(3000, enemyHealthBps)
+        self.enemyDamageBps = max(3000, enemyDamageBps)
+        self.initialPlayerHealthRatioBps = min(10000, max(1000, initialPlayerHealthRatioBps))
+        self.roundsToWin = max(1, roundsToWin)
         let normalizedTalents: [DuelHeroTalentLoadout] = [
             talents.indices.contains(0) ? talents[0] : .standard,
             talents.indices.contains(1) ? talents[1] : .standard
@@ -441,7 +475,19 @@ public struct DuelGame: Equatable, Sendable {
                                Fighter(hero: self.opponentHero, x: 6500, facing: -1)]
         if weaponCatalog == nil {
             for i in initialFighters.indices {
-                initialFighters[i].health = Self.maximumHealth(for: initialFighters[i].hero, ruleset: ruleset, talent: normalizedTalents[i])
+                var maxHP = Self.maximumHealth(for: initialFighters[i].hero, ruleset: ruleset, talent: normalizedTalents[i])
+                if ruleset == .shadowArena {
+                    if i == 0 && playerRelics.contains(.steelBastion) {
+                        maxHP += 450
+                    } else if i == 1 && self.enemyHealthBps != 10000 {
+                        maxHP = max(600, (maxHP * self.enemyHealthBps) / 10000)
+                    }
+                }
+                if i == 0 && ruleset == .shadowArena && self.initialPlayerHealthRatioBps < 10000 {
+                    initialFighters[i].health = max(1, (maxHP * self.initialPlayerHealthRatioBps) / 10000)
+                } else {
+                    initialFighters[i].health = maxHP
+                }
                 if initialFighters[i].hero == .wuYong || ruleset == .shadowArena {
                     initialFighters[i].energy = 0
                 }
@@ -1302,7 +1348,7 @@ public struct DuelGame: Equatable, Sendable {
                 } else {
                     phase = .roundBreak(winner: winner, remaining: 90)
                 }
-            } else if let winner, wins[winner] == 2 {
+            } else if let winner, wins[winner] >= roundsToWin {
                 phase = .matchOver(winner: winner)
             } else {
                 phase = .roundBreak(winner: winner, remaining: 120)
@@ -1334,9 +1380,43 @@ public struct DuelGame: Equatable, Sendable {
         arenaKitStates[nonnaIndex] = .nonna(nonna)
     }
 
+    private func energyWithRelicBonus(_ amount: Int, for side: Int) -> Int {
+        guard amount > 0 else { return 0 }
+        return hasRelic(.shadowSurge, side: side) ? max(amount + 1, (amount * 135) / 100) : amount
+    }
+
+    private mutating func awardArenaEnergy(to side: Int, amount: Int) {
+        guard amount > 0 else { return }
+        if shogunStates[side] != nil {
+            awardShogunShadow(to: side, amount: amount)
+            return
+        }
+        let boosted = energyWithRelicBonus(amount, for: side)
+        switch arenaKitStates[side] {
+        case .emperor(var emp):
+            emp.gainShadow(boosted); arenaKitStates[side] = .emperor(emp)
+            fighters[side].energy = emp.shadowEnergy
+        case .legionKing(var lk):
+            lk.gainShadow(boosted); arenaKitStates[side] = .legionKing(lk)
+            fighters[side].energy = lk.shadowEnergy
+        case .monkeyKing(var mk):
+            mk.gainShadow(boosted); arenaKitStates[side] = .monkeyKing(mk)
+            fighters[side].energy = mk.shadowEnergy
+        case .inquisitor(var inq):
+            inq.gainLight(boosted); arenaKitStates[side] = .inquisitor(inq)
+        case .nonna(var nonna):
+            nonna.gainFlame(boosted); arenaKitStates[side] = .nonna(nonna)
+        case .midnight(var mid):
+            mid.gainShadow(boosted); arenaKitStates[side] = .midnight(mid)
+        case .none:
+            fighters[side].energy = min(100, fighters[side].energy + boosted)
+        }
+    }
+
     private mutating func awardShogunShadow(to owner: Int, amount: Int) {
         guard var shogun = shogunStates[owner], amount > 0 else { return }
-        let bonusAmount = (talent(for: owner).tier2 == .left) ? (amount * 120) / 100 : amount
+        let talentBoost = (talent(for: owner).tier2 == .left) ? (amount * 120) / 100 : amount
+        let bonusAmount = energyWithRelicBonus(talentBoost, for: owner)
         let transitioned = shogun.gainShadowEnergy(bonusAmount)
         shogunStates[owner] = shogun
         fighters[owner].energy = shogun.shadowEnergy
@@ -1896,6 +1976,8 @@ public struct DuelGame: Equatable, Sendable {
                 }
             }
         }
+        if f.parryWindowTicks > 0 { f.parryWindowTicks -= 1 }
+        if f.parryCooldownTicks > 0 { f.parryCooldownTicks -= 1 }
         if f.attack == nil { f.facing = fighters[1 - i].x >= f.x ? 1 : -1 }
         let isChargingShogunHeavy = (shogunStates[i]?.heavyChargeTicks ?? 0) > 0
         if ruleset == .shadowArena {
@@ -1904,13 +1986,28 @@ public struct DuelGame: Equatable, Sendable {
             let autoBlockReady = standingOrBack && noActionIntent && guardRecoveryTicks[i] == 0
             // Maintain active block-stun guard even while buffering a frame-1 counter-attack!
             let maintainBlockStun = f.guarding && f.stun > 0 && standingOrBack
+            // Active Perfect Parry window opens on a crisp fresh Guard tap OR fresh Back-pull edge (6 ticks = 100ms).
+            let activeDefendIntent = input.guardHeld || (input.move == -f.facing && noActionIntent)
+            let freshDefendEdge = activeDefendIntent && !previousDefendIntent[i]
+            previousDefendIntent[i] = activeDefendIntent
+            if freshDefendEdge && f.parryCooldownTicks == 0 && f.y == 0 && f.attack == nil &&
+                f.stun == 0 && f.knockdown == 0 && f.frozenTicks == 0 {
+                f.parryWindowTicks = Self.perfectParryWindowTicks
+                f.parryCooldownTicks = Self.perfectParryCooldownTicks
+            }
             f.guarding = (input.guardHeld || autoBlockReady || maintainBlockStun) && f.y == 0 && f.attack == nil &&
                 (f.stun == 0 || f.guarding) && f.knockdown == 0 && f.frozenTicks == 0
+            // Guard Integrity / Posture recovery (faster when not in blockstun, doubled under Iron Will <35% HP).
+            if !(f.guarding && f.stun > 0) {
+                let ironWillBoost = hasRelic(.ironWill, side: i) && f.health * 100 <= maximumHealth(i) * 35
+                let baseRegen = f.guarding ? 2 : 4
+                f.guardMeter = min(1000, f.guardMeter + (ironWillBoost ? baseRegen * 2 : baseRegen))
+            }
         } else {
             f.guarding = input.guardHeld && f.y == 0 && f.attack == nil &&
                 (f.stun == 0 || f.guarding) && f.knockdown == 0
+            if !f.guarding { f.guardMeter = min(1000, f.guardMeter + 3) }
         }
-        if !f.guarding { f.guardMeter = min(1000, f.guardMeter + 3) }
         if let shogun = shogunStates[i] {
             f.energy = shogun.shadowEnergy
         } else if case .emperor(let emp) = arenaKitStates[i] {
@@ -1967,7 +2064,10 @@ public struct DuelGame: Equatable, Sendable {
                 }
                 let dashMove: Move = (input.dashDirection == f.facing) ? .dashForward : .dashBack
                 f.guarding = false
-                if dashMove == .dashBack { f.invulnerable = max(f.invulnerable, 10) }
+                if dashMove == .dashBack {
+                    let bonus = hasRelic(.windStep, side: i) ? 4 : 0
+                    f.invulnerable = max(f.invulnerable, 10 + bonus)
+                }
                 f.attack = Attack(move: dashMove)
                 let dir = dashMove == .dashForward ? f.facing : -f.facing
                 f.x = min(Self.rightWall, max(Self.leftWall, f.x + dir * (dashMove == .dashForward ? 88 : 84)))
@@ -1979,7 +2079,8 @@ public struct DuelGame: Equatable, Sendable {
                 !isChargingShogunHeavy && input.vertical < 0 && input.move != 0 && command == nil && taps.isEmpty {
                 let rollMove: Move = (input.move == f.facing) ? .rollForward : .rollBack
                 f.guarding = false
-                f.invulnerable = max(f.invulnerable, 16)
+                let bonus = hasRelic(.windStep, side: i) ? 4 : 0
+                f.invulnerable = max(f.invulnerable, 16 + bonus)
                 f.attack = Attack(move: rollMove)
                 let dir = rollMove == .rollForward ? f.facing : -f.facing
                 f.x = min(Self.rightWall, max(Self.leftWall, f.x + dir * 68))
@@ -2629,13 +2730,60 @@ public struct DuelGame: Equatable, Sendable {
         }()
 
         if !data.isThrow && target.guarding && front {
+            if ruleset == .shadowArena && !attackerBreaksBlock && target.parryWindowTicks > 0 {
+                // Perfect Parry ("完美弹反!"): zero chip, full posture recovery, staggered attacker!
+                target.parryWindowTicks = 0
+                target.guardMeter = min(1000, target.guardMeter + 220)
+                target.stun = 0
+                target.flash = 10
+                fighters[defender] = target
+                awardArenaEnergy(to: defender, amount: 18)
+                target = fighters[defender]
+
+                let thunderParry = hasRelic(.thunderParry, side: defender)
+                if !isCompanion {
+                    fighters[attacker].attack = nil
+                    fighters[attacker].guarding = false
+                    fighters[attacker].stun = thunderParry ? 34 : 24
+                    fighters[attacker].velocityX = -direction * 88
+                    fighters[attacker].flash = 10
+                    if thunderParry {
+                        let counterDmg = 220
+                        fighters[attacker].health = max(0, fighters[attacker].health - counterDmg)
+                        if fighters[attacker].health == 0 { fighters[attacker].knockdown = 43 }
+                        damageDealt[defender] += counterDmg
+                        events.append(.hit(attacker: defender, damage: counterDmg))
+                    }
+                }
+                hitStop = max(hitStop, 11)
+                events.append(.perfectParry(defender: defender, attacker: attacker))
+                fighters[defender] = target
+                return
+            }
             if attackerBreaksBlock {
                 target.guardMeter = 0
                 target.guarding = false
+                target.stun = max(target.stun, 24)
                 events.append(.guardBreak(defender: defender))
             } else if ruleset == .shadowArena {
+                // Active Guard Integrity / Posture drain: prevents infinite turtling & rewards Crimson Edge pressure!
+                let baseDrain = max(70, min(280, (data.damage * 145) / 100))
+                let guardDrain = hasRelic(.crimsonEdge, side: attacker) ? (baseDrain * 150) / 100 : baseDrain
+                target.guardMeter = max(0, target.guardMeter - guardDrain)
+                if target.guardMeter == 0 {
+                    target.guarding = false
+                    target.stun = 38
+                    target.guardMeter = 420
+                    target.flash = 10
+                    target.velocityX = direction * 95
+                    hitStop = max(hitStop, 10)
+                    events.append(.guardBreak(defender: defender))
+                    fighters[defender] = target
+                    return
+                }
                 let baseScaled = scaledDamage(data.damage)
-                let chip = max(12, (baseScaled * data.chipBps) / 10000)
+                let scaledEnemyChip = (attacker == 1 && enemyDamageBps != 10000) ? max(1, (baseScaled * enemyDamageBps) / 10000) : baseScaled
+                let chip = max(12, (scaledEnemyChip * data.chipBps) / 10000)
                 let actualChip = min(chip, target.health)
                 if target.health - actualChip <= 0,
                    case .legionKing(var defLK) = arenaKitStates[defender],
@@ -2671,13 +2819,13 @@ public struct DuelGame: Equatable, Sendable {
                     let atkTalent = talent(for: attacker)
                     switch arenaKitStates[attacker] {
                     case .inquisitor(var atkInq):
-                        atkInq.gainLight(8); arenaKitStates[attacker] = .inquisitor(atkInq)
+                        atkInq.gainLight(energyWithRelicBonus(8, for: attacker)); arenaKitStates[attacker] = .inquisitor(atkInq)
                     case .nonna(var atkNonna):
-                        atkNonna.gainFlame(8); arenaKitStates[attacker] = .nonna(atkNonna)
+                        atkNonna.gainFlame(energyWithRelicBonus(8, for: attacker)); arenaKitStates[attacker] = .nonna(atkNonna)
                     case .midnight(var atkMid):
-                        atkMid.gainShadow(8); arenaKitStates[attacker] = .midnight(atkMid)
+                        atkMid.gainShadow(energyWithRelicBonus(8, for: attacker)); arenaKitStates[attacker] = .midnight(atkMid)
                     case .emperor(var atkEmp):
-                        let gain = (!atkEmp.isBeastForm && atkTalent.tier1 == .left) ? 10 : 8
+                        let gain = energyWithRelicBonus((!atkEmp.isBeastForm && atkTalent.tier1 == .left) ? 10 : 8, for: attacker)
                         atkEmp.gainShadow(gain)
                         if atkEmp.isBeastForm && !data.isThrow && !move.isKick {
                             let baseHeal = DuelEmperorState.beastGuardLifestealHP
@@ -2689,33 +2837,38 @@ public struct DuelGame: Equatable, Sendable {
                         arenaKitStates[attacker] = .emperor(atkEmp)
                         fighters[attacker].energy = atkEmp.shadowEnergy
                     case .legionKing(var atkLK):
-                        let gain = atkTalent.tier2 == .right ? 10 : 8
+                        let gain = energyWithRelicBonus(atkTalent.tier2 == .right ? 10 : 8, for: attacker)
                         atkLK.gainShadow(gain); arenaKitStates[attacker] = .legionKing(atkLK)
                         fighters[attacker].energy = atkLK.shadowEnergy
                     case .monkeyKing(var atkMK):
-                        atkMK.gainShadow(8); arenaKitStates[attacker] = .monkeyKing(atkMK)
+                        atkMK.gainShadow(energyWithRelicBonus(8, for: attacker)); arenaKitStates[attacker] = .monkeyKing(atkMK)
                         fighters[attacker].energy = atkMK.shadowEnergy
                     case .none:
                         break
                     }
                 }
-                if shogunStates[defender] != nil { awardShogunShadow(to: defender, amount: 5) }
+                let defBlockEnergy = 5 + (hasRelic(.vampiricGuard, side: defender) ? 6 : 0)
+                if hasRelic(.vampiricGuard, side: defender) && target.health > 0 {
+                    target.health = min(defenderMaxHP, target.health + 45)
+                }
+                if shogunStates[defender] != nil { awardShogunShadow(to: defender, amount: defBlockEnergy) }
                 else {
+                    let boostedDef = energyWithRelicBonus(defBlockEnergy, for: defender)
                     switch arenaKitStates[defender] {
                     case .inquisitor(var defInq):
-                        defInq.gainLight(5); arenaKitStates[defender] = .inquisitor(defInq)
+                        defInq.gainLight(boostedDef); arenaKitStates[defender] = .inquisitor(defInq)
                     case .nonna(var defNonna):
-                        defNonna.gainFlame(5); arenaKitStates[defender] = .nonna(defNonna)
+                        defNonna.gainFlame(boostedDef); arenaKitStates[defender] = .nonna(defNonna)
                     case .midnight(var defMid):
-                        defMid.gainShadow(5); arenaKitStates[defender] = .midnight(defMid)
+                        defMid.gainShadow(boostedDef); arenaKitStates[defender] = .midnight(defMid)
                     case .emperor(var defEmp):
-                        defEmp.gainShadow(5); arenaKitStates[defender] = .emperor(defEmp)
+                        defEmp.gainShadow(boostedDef); arenaKitStates[defender] = .emperor(defEmp)
                         target.energy = defEmp.shadowEnergy
                     case .legionKing(var defLK):
-                        defLK.gainShadow(5); arenaKitStates[defender] = .legionKing(defLK)
+                        defLK.gainShadow(boostedDef); arenaKitStates[defender] = .legionKing(defLK)
                         target.energy = defLK.shadowEnergy
                     case .monkeyKing(var defMK):
-                        defMK.gainShadow(5); arenaKitStates[defender] = .monkeyKing(defMK)
+                        defMK.gainShadow(boostedDef); arenaKitStates[defender] = .monkeyKing(defMK)
                         target.energy = defMK.shadowEnergy
                     case .none:
                         break
@@ -2788,6 +2941,25 @@ public struct DuelGame: Equatable, Sendable {
             let comboScale = max(68, 100 - comboCount[attacker] * 8)
             damage = max(1, (damage * comboScale) / 100)
             comboCount[attacker] += 1
+        }
+
+        // Rift Tower enemy damage scaling & player offensive Rift Relics.
+        if ruleset == .shadowArena {
+            if attacker == 1 && enemyDamageBps != 10000 {
+                damage = max(1, (damage * enemyDamageBps) / 10000)
+            }
+            if hasRelic(.ironWill, side: attacker) && fighters[attacker].health * 100 <= attackerMaxHP * 35 {
+                damage = (damage * 122) / 100
+            }
+            if hasRelic(.executionBlade, side: attacker) && target.health * 100 <= defenderMaxHP * 25 {
+                damage = (damage * 130) / 100
+            }
+            if hasRelic(.lightningCombo, side: attacker) && comboCount[attacker] >= 3 {
+                damage = (damage * 114) / 100
+            }
+            if hasRelic(.titanImpact, side: attacker) && move == .heavy {
+                damage = (damage * 118) / 100
+            }
         }
 
         // Authentic Shadow Fight Head Hit (+25% bonus when the blade/kick physically intersects Head hurt capsule!).
@@ -3033,6 +3205,26 @@ public struct DuelGame: Equatable, Sendable {
             }
             effectiveHitStop = max(effectiveHitStop, 10)
             events.append(.legionDarkIncarnation(fighter: defender))
+        } else if target.health - damage <= 0,
+                  ruleset == .shadowArena,
+                  defender == 0,
+                  !phoenixAshUsed,
+                  hasRelic(.phoenixAsh, side: 0) {
+            phoenixAshUsed = true
+            legionRevived = true
+            target.health = max(1, (defenderMaxHP * 25) / 100)
+            target.invulnerable = 24
+            target.stun = 0
+            target.knockdown = 0
+            target.velocityX = 0
+            target.frozenTicks = 0
+            target.attack = nil
+            target.guarding = false
+            if abs(fighters[attacker].x - target.x) <= 2600 {
+                fighters[attacker].velocityX = -direction * 115
+            }
+            effectiveHitStop = max(effectiveHitStop, 10)
+            events.append(.shogunRevived(fighter: defender))
         } else {
             target.health = max(0, target.health - damage)
             if !armored {
@@ -3072,6 +3264,11 @@ public struct DuelGame: Equatable, Sendable {
                 target.guarding = false
                 shogunStates[defender]?.heavyChargeTicks = 0
             }
+        }
+
+        if ruleset == .shadowArena && (counterHitTriggered || criticalTriggered) && hasRelic(.bloodMoon, side: attacker) {
+            let heal = max(40, (attackerMaxHP * 8) / 100)
+            fighters[attacker].health = min(attackerMaxHP, fighters[attacker].health + heal)
         }
 
         landedHits[attacker] += 1; damageDealt[attacker] += damage
@@ -3142,7 +3339,7 @@ public struct DuelGame: Equatable, Sendable {
             case .emperor(var atkEmp):
                 if move != .emperorTransform && move != .emperorBeastShadowJump {
                     let baseGain = move == .heavy ? 24 : move == .skill1 ? 14 : 18
-                    let gain = (!atkEmp.isBeastForm && atkTalent.tier1 == .left) ? (baseGain * 125) / 100 : baseGain
+                    let gain = energyWithRelicBonus((!atkEmp.isBeastForm && atkTalent.tier1 == .left) ? (baseGain * 125) / 100 : baseGain, for: attacker)
                     atkEmp.gainShadow(gain)
                 }
                 if atkEmp.isBeastForm && move != .emperorTransform && !data.isThrow && !move.isKick {
@@ -3158,7 +3355,7 @@ public struct DuelGame: Equatable, Sendable {
             case .legionKing(var atkLK):
                 if !data.isShadow {
                     let baseGain = move == .heavy ? 22 : move == .legionShadowChain ? 16 : 14
-                    let gain = atkTalent.tier2 == .right ? (baseGain * 120) / 100 : baseGain
+                    let gain = energyWithRelicBonus(atkTalent.tier2 == .right ? (baseGain * 120) / 100 : baseGain, for: attacker)
                     atkLK.gainShadow(gain)
                 }
                 if move == .legionShadowChain && !legionRevived && target.health > 0 {
@@ -3185,7 +3382,8 @@ public struct DuelGame: Equatable, Sendable {
                     atkMK.heavenlyAuraTicks = DuelMonkeyKingState.heavenlyAuraDurationTicks
                     events.append(.monkeyPillarSlam(attacker: attacker, damage: damage))
                 } else {
-                    atkMK.gainShadow(move == .monkeyAscensionPlunge ? 24 : move == .heavy ? 20 : 15)
+                    let gain = energyWithRelicBonus(move == .monkeyAscensionPlunge ? 24 : move == .heavy ? 20 : 15, for: attacker)
+                    atkMK.gainShadow(gain)
                 }
                 arenaKitStates[attacker] = .monkeyKing(atkMK)
                 fighters[attacker].energy = atkMK.shadowEnergy
@@ -3360,7 +3558,10 @@ public struct DuelGame: Equatable, Sendable {
                 target.x = min(Self.rightWall, max(Self.leftWall, pulledX + direction * data.push))
             }
         } else if ruleset == .shadowArena {
-            let effectivePush = armored ? data.push / 4 : (criticalTriggered || counterHitTriggered ? (data.push * 125) / 100 : data.push)
+            var effectivePush = armored ? data.push / 4 : (criticalTriggered || counterHitTriggered ? (data.push * 125) / 100 : data.push)
+            if hasRelic(.titanImpact, side: attacker) && move == .heavy && !armored {
+                effectivePush = (effectivePush * 130) / 100
+            }
             // Compute crisp initial slide velocity (with friction=24/tick, v=135 slides ~420mm smoothly over 6 frames!)
             // Intermediate hits of a multi-hit string keep tight hit-glue so follow-up hits land cleanly.
             let rawSlide = min(230, max(60, (effectivePush * 45) / 100))

@@ -143,6 +143,7 @@ final class DuelWorldView: SCNView {
     private var rimLightNode: SCNNode?
     private var fillLightNode: SCNNode?
     private var sunbeamNodes: [SCNNode] = []
+    private let postProcess = DuelCinematicPostProcess()
     private var sunlitEnvURL: URL?
     private var shadowEnvURL: URL?
     private var activeShadowEnv = false
@@ -694,9 +695,11 @@ final class DuelWorldView: SCNView {
             camera.camera?.bloomThreshold = 1.45
             camera.camera?.bloomBlurRadius = 4.2
             camera.camera?.vignettingPower = 1.15
-            camera.camera?.vignettingIntensity = 0.30
+            camera.camera?.vignettingIntensity = 0.28
             camera.camera?.saturation = 0.96
-            camera.camera?.contrast = 0.18
+            camera.camera?.contrast = 0.12
+            camera.camera?.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: session.setup.stageTheme)
+            camera.camera?.colorGrading.intensity = 0.90
             // Tight-radius SSAO anchors armor seams & boots without painting dark bruises onto faces!
             camera.camera?.screenSpaceAmbientOcclusionIntensity = 0.20
             camera.camera?.screenSpaceAmbientOcclusionRadius = 0.14
@@ -1402,6 +1405,7 @@ final class DuelWorldView: SCNView {
         testingPrepare = nil; testingMusicPrepare = nil
         #endif
         stopClock()
+        postProcess.detach(from: self)
         if !session.setup.originalWeapons {
             DuelOriginalSound.shared.setActive(false)
             DuelAdaptiveBGM.shared.setMode(.stopped)
@@ -1831,11 +1835,12 @@ final class DuelWorldView: SCNView {
             if let cam = pointOfView?.camera, cam.wantsHDR {
                 // Keep saturation grounded (~0.96 daylight, ~0.50 Shadow World) so forged steel & electric cyan skills pop!
                 cam.saturation = CGFloat(0.96 - 0.46 * atmosphereShadowBlend + 0.08 * atmosphereLightBlend + 0.12 * atmosphereFlameBlend)
-                cam.contrast = CGFloat(0.18 + 0.18 * atmosphereShadowBlend + 0.05 * atmosphereLightBlend)
+                cam.contrast = CGFloat(0.12 + 0.16 * atmosphereShadowBlend + 0.05 * atmosphereLightBlend)
                 cam.exposureOffset = CGFloat(-0.05 - 0.14 * atmosphereShadowBlend + 0.04 * atmosphereLightBlend)
-                cam.vignettingIntensity = CGFloat(0.30 + 0.42 * formPeak)
+                cam.vignettingIntensity = CGFloat(0.28 + 0.40 * formPeak)
                 cam.bloomIntensity = isCastingDisplay ? 0.0 : CGFloat(0.12 + 0.22 * formPeak)
             }
+            postProcess.step(on: self, allowPostFX: !isCastingDisplay)
             let matchPoint = session.game.wins.contains(1) ||
                 session.game.fighters.enumerated().contains { idx, fighter in
                     fighter.health * 10 < session.game.maximumHealth(idx) * 3
@@ -2068,6 +2073,7 @@ final class DuelWorldView: SCNView {
                     eventImpacts.append(.init(kind: .heavy, direction: 0))
                     triggerHitSpark(at: game.fighters[0], color: .cyan)
                     triggerDramaticFocus(fighter: game.fighters[0], zoomTicks: 10, slowTicks: 0)
+                    postProcess.triggerImpact(chroma: 0.72, flash: 0.56, vignette: 0.45, tint: .gold)
                     sound.play(.blockClang, volume: 0.96, pan: pan)
                     sound.play(.odachiSlice, volume: 0.76, pan: pan)
                     playedPrimaryImpactAudio = true
@@ -2103,6 +2109,7 @@ final class DuelWorldView: SCNView {
                         sound.play(.vocalHurt, volume: 0.44, pan: pan)
                         playedHurtVocal = true
                     }
+                    postProcess.triggerImpact(chroma: 0.68, flash: 0.48, vignette: 0.48, tint: .gold)
                     triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 14, slowTicks: 6, slowScale: 0.50)
                 case .throwHit(let attacker, _, _):
                     let defender = 1 - attacker
@@ -2292,7 +2299,18 @@ final class DuelWorldView: SCNView {
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
                     eventImpacts.append(.init(kind: .heavy, direction: -game.fighters[defender].facing))
                     triggerHitSpark(at: game.fighters[defender], color: .systemRed)
+                    postProcess.triggerImpact(chroma: 0.78, flash: 0.58, vignette: 0.56, tint: .crimsonBreak)
                     sound.play(.guardBreak, volume: 0.92, pan: pan)
+                case .perfectParry(let defender, _):
+                    let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
+                    eventImpacts.append(.init(kind: .heavy, direction: game.fighters[defender].facing))
+                    triggerHitSpark(at: game.fighters[defender], color: .systemYellow)
+                    triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 11, slowTicks: 4, slowScale: 0.55)
+                    postProcess.triggerImpact(chroma: 0.84, flash: 0.68, vignette: 0.54, tint: .gold)
+                    sound.play(.blockClang, volume: 1.0, pan: pan, pitchJitter: 0.08)
+                    sound.play(.odachiSlice, volume: 0.72, pan: pan, pitchJitter: 0.06)
+                    playedPrimaryImpactAudio = true
+                    recordedPrimaryCameraImpact = true
                 case .squadTagIn(let side, _):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[side].x)
                     triggerHitSpark(at: game.fighters[side], color: .systemYellow)
@@ -2571,16 +2589,35 @@ final class DuelWorldView: SCNView {
             let stageInst = stageModel.instantiate()
             stageInst.root.name = "duel.stage.\(theme.rawValue)"
             DuelEnvironmentAssetCache.applyStagePBRCalibration(to: stageInst.root, theme: theme)
+            let isVolcanic = theme == .crimsonCliff
+            var brazierNodes: [SCNNode] = []
             stageInst.root.enumerateHierarchy { node, _ in
                 let nm = (node.name ?? "").lowercased()
                 let casts = nm.contains("ruinsstone") || nm.contains("brazieriron") || nm.contains("woodyvines") || nm.contains("toriigate")
                 node.castsShadow = casts
-                if nm.contains("brazierembers") || nm.contains("lanternglow") {
+                if nm.contains("brazierembers") {
                     for mat in node.geometry?.materials ?? [] {
-                        mat.emission.intensity = theme == .crimsonCliff ? 3.2 : 2.6
+                        mat.emission.intensity = isVolcanic ? 1.95 : 1.55
+                        mat.diffuse.contents = UIColor(red: 0.34, green: 0.12, blue: 0.04, alpha: 1.0)
+                    }
+                    brazierNodes.append(node)
+                } else if nm.contains("lanternglow") {
+                    for mat in node.geometry?.materials ?? [] {
+                        mat.emission.intensity = 2.6
                     }
                 }
             }
+            for bNode in brazierNodes {
+                let fireAnchor = SCNNode()
+                fireAnchor.position = SCNVector3(0, 0.06, 0)
+                fireAnchor.addParticleSystem(DuelCinematicPostProcess.makeBrazierFlameEmitter(isVolcanic: isVolcanic))
+                fireAnchor.addParticleSystem(DuelCinematicPostProcess.makeBrazierSparkEmitter(isVolcanic: isVolcanic))
+                bNode.addChildNode(fireAnchor)
+            }
+            let atmoNode = SCNNode()
+            atmoNode.position = SCNVector3(5.0, 2.2, -1.0)
+            atmoNode.addParticleSystem(DuelCinematicPostProcess.makeStageAtmosphereEmitter(theme: theme))
+            stageInst.root.addChildNode(atmoNode)
             root.addChildNode(stageInst.root)
 
             switch theme {

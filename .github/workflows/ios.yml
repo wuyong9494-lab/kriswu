@@ -94,6 +94,22 @@ jobs:
           echo "并发警告 $(wc -l < concurrency.log) 条"
           test ! -s concurrency.log || { echo "::error::并发警告必须清零，不能仅记录后放行"; exit 1; }
 
+      - name: 编译独立游戏 App Target（BladeRift · 裂隙武录，未签名）
+        shell: bash -eo pipefail {0}
+        run: |
+          xcodebuild build \
+            -project ShiftReminder.xcodeproj \
+            -scheme BladeRift \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee bladerift_build.log
+          grep -E "warning:.*(Sendable|concurrency|actor-isolated|nonisolated|data race|global actor|isolated|isolation)" bladerift_build.log \
+            | sort -u | tee bladerift_concurrency.log | head -60 | sed 's/^/::warning::/' || true
+          test ! -s bladerift_concurrency.log || { echo "::error::BladeRift 并发警告必须清零"; exit 1; }
+
       - name: 检查 App 名称（侧载工具注册 App ID 时只接受英文）
         run: |
           APP=build/Build/Products/Release-iphoneos/ShiftReminder.app

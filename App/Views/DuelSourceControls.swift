@@ -137,6 +137,7 @@ final class DuelSourceControlsView: UIView {
     private enum Contact { case joystick, action(Action) }
     private var contacts: [AnyHashable: Contact] = [:]
     private var joystickOwner: AnyHashable?
+    private var floatingJoystickOrigin: CGPoint?
     private var direction = (x: 0, y: 0)
     private var knobOffset = CGPoint.zero
     private let shadowStatus = UILabel()
@@ -367,10 +368,32 @@ final class DuelSourceControlsView: UIView {
         return (x > 0 ? 1 : -1, y > 0 ? 1 : -1)
     }
 
+    private func isFloatingJoystickCandidate(_ point: CGPoint) -> Bool {
+        guard bounds.width > 0, bounds.height > 0, layoutSnapshot.joystick.width > 0 else { return false }
+        let inLeftHalf = point.x >= safeAreaInsets.left && point.x <= bounds.width * 0.43 &&
+            point.y >= bounds.height * 0.36 && point.y <= bounds.height
+        guard inLeftHalf else { return false }
+        return !layoutSnapshot.actionTouch.values.contains { $0.contains(point) }
+    }
+
+    private func clampedFloatingAnchor(for point: CGPoint) -> CGPoint {
+        let halfW = layoutSnapshot.joystick.width * 0.5
+        let halfH = layoutSnapshot.joystick.height * 0.5
+        let minX = max(safeAreaInsets.left + halfW * 0.65, halfW * 0.65)
+        let maxX = max(minX, bounds.width * 0.40)
+        let minY = max(bounds.height * 0.42, halfH * 0.65)
+        let maxY = max(minY, bounds.height - safeAreaInsets.bottom - halfH * 0.65)
+        return CGPoint(
+            x: min(maxX, max(minX, point.x)),
+            y: min(maxY, max(minY, point.y))
+        )
+    }
+
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard inputEnabled, !isShutdown else { return false }
         return layoutSnapshot.joystickTouch.contains(point) ||
-            layoutSnapshot.actionTouch.values.contains { $0.contains(point) }
+            layoutSnapshot.actionTouch.values.contains { $0.contains(point) } ||
+            isFloatingJoystickCandidate(point)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -378,8 +401,9 @@ final class DuelSourceControlsView: UIView {
         // UIKit can dispatch the two fingers of a chord to different children.
         // Apply the simultaneous stick direction before the first weapon press.
         if joystickOwner == nil, let stickTouch = event?.allTouches?.first(where: {
-            $0.phase == .began && ($0.view === self || $0.view === stick) &&
-                layoutSnapshot.joystickTouch.contains($0.location(in: self))
+            let loc = $0.location(in: self)
+            return $0.phase == .began && ($0.view === self || $0.view === stick) &&
+                (layoutSnapshot.joystickTouch.contains(loc) || isFloatingJoystickCandidate(loc))
         }) {
             initial.insert(stickTouch)
         }
@@ -394,8 +418,21 @@ final class DuelSourceControlsView: UIView {
            let pointer = pointers.first(where: {
                contacts[$0.id] == nil && layoutSnapshot.joystickTouch.contains($0.location)
            }) {
+            floatingJoystickOrigin = nil
             joystickOwner = pointer.id
             contacts[pointer.id] = .joystick
+            moveJoystick(to: pointer.location)
+        } else if joystickOwner == nil,
+                  let pointer = pointers.first(where: {
+                      contacts[$0.id] == nil && isFloatingJoystickCandidate($0.location)
+                  }) {
+            let anchor = clampedFloatingAnchor(for: pointer.location)
+            floatingJoystickOrigin = anchor
+            joystickOwner = pointer.id
+            contacts[pointer.id] = .joystick
+            UIView.animate(withDuration: 0.08, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.stick.center = anchor
+            }
             moveJoystick(to: pointer.location)
         }
         for pointer in pointers {
@@ -528,7 +565,8 @@ final class DuelSourceControlsView: UIView {
 
     private func moveJoystick(to point: CGPoint) {
         let frame = layoutSnapshot.joystick
-        let delta = CGPoint(x: point.x - frame.midX, y: frame.midY - point.y)
+        let origin = floatingJoystickOrigin ?? CGPoint(x: frame.midX, y: frame.midY)
+        let delta = CGPoint(x: point.x - origin.x, y: origin.y - point.y)
         let next = Self.quantizedDirection(offset: delta, scale: layoutSnapshot.scale)
         let distance = hypot(delta.x, delta.y)
         let limit = 95 * layoutSnapshot.scale
@@ -620,8 +658,16 @@ final class DuelSourceControlsView: UIView {
     }
 
     private func resetStickVisuals() {
+        let wasFloating = floatingJoystickOrigin != nil
+        floatingJoystickOrigin = nil
         knobOffset = .zero
         stickKnob.center = CGPoint(x: stick.bounds.midX, y: stick.bounds.midY)
+        if wasFloating && layoutSnapshot.joystick.width > 0 {
+            let restingCenter = CGPoint(x: layoutSnapshot.joystick.midX, y: layoutSnapshot.joystick.midY)
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.stick.center = restingCenter
+            }
+        }
         refreshStickDirection()
     }
 

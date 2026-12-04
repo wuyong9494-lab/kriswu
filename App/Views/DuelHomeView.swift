@@ -99,6 +99,7 @@ struct DuelHomeView: View {
             onDismiss: { dismiss() },
             onCycleSquadReserve: { cycleSquadReserve(slot: $0) },
             onStart: { start($0) },
+            onStartRiftTower: { startRiftTower() },
             onOpenNetworkEntry: openNetworkEntry
         )
         .modifier(
@@ -134,7 +135,9 @@ struct DuelHomeView: View {
                 showingNetworkEntry: $showingNetworkEntry,
                 usesOriginalWeapons: usesOriginalWeapons,
                 hero: hero,
-                selectedOpponent: selectedOpponent
+                selectedOpponent: selectedOpponent,
+                onTowerAdvance: { advanceRiftTower(relic: $0) },
+                onTowerRestart: { restartRiftTower() }
             )
         )
     }
@@ -167,7 +170,7 @@ struct DuelHomeView: View {
         case .tertiary:
             openNetworkEntry()
         case .cancel:
-            dismiss()
+            if DuelBrandIdentity.showsDismissButton { dismiss() }
         case .menu:
             break
         }
@@ -199,6 +202,38 @@ struct DuelHomeView: View {
     private func releaseShowroomPreparation() {
         preparedLobbyStage = nil
         displayedHero = nil
+    }
+
+    private func startRiftTower() {
+        guard match == nil, !showingNetworkEntry, !usesOriginalWeapons else { return }
+        let store = DuelRiftTowerStore.shared
+        let run: DuelRiftRunState
+        if let existing = store.activeRun, !existing.isCompleted, !existing.isDefeated, existing.hero == hero {
+            run = existing
+        } else {
+            run = store.startNewRun(hero: hero)
+        }
+        let p0Talent = heroTalents[run.hero] ?? .standard
+        let setup = DuelSetup.riftTower(run: run, talents: [p0Talent, .standard])
+        releaseShowroomPreparation()
+        match = SelectedMatch(setup: setup, index: nil)
+    }
+
+    private func advanceRiftTower(relic: DuelRiftRelic) {
+        guard let nextRun = DuelRiftTowerStore.shared.chooseRelic(relic) else {
+            match = nil
+            return
+        }
+        let p0Talent = heroTalents[nextRun.hero] ?? .standard
+        let setup = DuelSetup.riftTower(run: nextRun, talents: [p0Talent, .standard])
+        match = SelectedMatch(setup: setup, index: nil)
+    }
+
+    private func restartRiftTower() {
+        let newRun = DuelRiftTowerStore.shared.startNewRun(hero: hero)
+        let p0Talent = heroTalents[newRun.hero] ?? .standard
+        let setup = DuelSetup.riftTower(run: newRun, talents: [p0Talent, .standard])
+        match = SelectedMatch(setup: setup, index: nil)
     }
 
     private func start(_ mode: DuelGame.Mode) {
@@ -290,6 +325,7 @@ private struct DuelLobbySurfaceHostView: View {
     let onDismiss: () -> Void
     let onCycleSquadReserve: (Int) -> Void
     let onStart: (DuelGame.Mode) -> Void
+    let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
 
     var body: some View {
@@ -324,6 +360,7 @@ private struct DuelLobbySurfaceHostView: View {
             onDismiss: onDismiss,
             onCycleSquadReserve: onCycleSquadReserve,
             onStart: onStart,
+            onStartRiftTower: onStartRiftTower,
             onOpenNetworkEntry: onOpenNetworkEntry
         )
         .coordinateSpace(name: "duel.lobby.layout")
@@ -407,6 +444,7 @@ private struct DuelLobbyViewportView: View {
     let onDismiss: () -> Void
     let onCycleSquadReserve: (Int) -> Void
     let onStart: (DuelGame.Mode) -> Void
+    let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
 
     var body: some View {
@@ -476,6 +514,7 @@ private struct DuelLobbyViewportView: View {
                         onDismiss: onDismiss,
                         onCycleSquadReserve: onCycleSquadReserve,
                         onStart: onStart,
+                        onStartRiftTower: onStartRiftTower,
                         onOpenNetworkEntry: onOpenNetworkEntry
                     )
                 } else {
@@ -508,6 +547,7 @@ private struct DuelLobbyViewportView: View {
                         onDismiss: onDismiss,
                         onCycleSquadReserve: onCycleSquadReserve,
                         onStart: onStart,
+                        onStartRiftTower: onStartRiftTower,
                         onOpenNetworkEntry: onOpenNetworkEntry
                     )
                 }
@@ -611,10 +651,11 @@ private struct DuelLobbyLandscapeView: View {
     let onDismiss: () -> Void
     let onCycleSquadReserve: (Int) -> Void
     let onStart: (DuelGame.Mode) -> Void
+    let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
 
     var body: some View {
-        let sideWidth = min(218, max(164, width * 0.235))
+        let sideWidth = min(198, max(154, width * 0.215))
         VStack(spacing: 10) {
             DuelLobbyLandscapeHeaderView(
                 sideWidth: sideWidth,
@@ -671,6 +712,7 @@ private struct DuelLobbyLandscapeView: View {
                         catalogIdentity: catalogIdentity,
                         bronze: bronze,
                         onCycleSquadReserve: onCycleSquadReserve,
+                        onStartRiftTower: onStartRiftTower,
                         onOpenNetworkEntry: onOpenNetworkEntry
                     )
                 }
@@ -702,26 +744,28 @@ private struct DuelLobbyLandscapeHeaderView: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .center) {
             HStack(spacing: 8) {
-                DuelLobbyCloseButton(onDismiss: onDismiss)
-                Text("裂隙对决").font(.title3.weight(.semibold)).tracking(2)
+                if DuelBrandIdentity.showsDismissButton {
+                    DuelLobbyCloseButton(onDismiss: onDismiss)
+                }
+                Text(DuelBrandIdentity.displayTitle).font(.title3.weight(.semibold)).tracking(2)
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
                 .frame(width: sideWidth, alignment: .leading)
             Spacer()
-            if hasGamepad {
-                Label("手柄已连接 · ↑↓武者 ←→对手 A开战 X练习 Y联机", systemImage: "gamecontroller.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .overlay(Capsule().stroke(bronze.opacity(0.45), lineWidth: 0.8))
-                    .accessibilityIdentifier("duel.lobby.gamepadBadge")
-                Spacer()
-            }
-            VStack(alignment: .trailing, spacing: 3) {
+            HStack(spacing: 8) {
+                if hasGamepad {
+                    Label("手柄", systemImage: "gamecontroller.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.42), in: Capsule())
+                        .overlay(Capsule().stroke(bronze.opacity(0.42), lineWidth: 0.8))
+                        .accessibilityLabel("手柄已连接 · ↑↓武者 ←→对手 A开战 X练习 Y联机")
+                        .accessibilityIdentifier("duel.lobby.gamepadBadge")
+                }
                 if usesOriginalWeapons || ProcessInfo.processInfo.arguments.contains("-duel-legacy-controls") {
                     Text(DuelSourceMusic.temporaryLobbyNotice).font(.caption2)
                         .accessibilityIdentifier("duel.lobby.musicProvenance")
@@ -729,12 +773,12 @@ private struct DuelLobbyLandscapeHeaderView: View {
                     Button {
                         bgmMuted.toggle()
                     } label: {
-                        Label(bgmMuted ? "战乐已静音" : "原创东方战乐",
+                        Label(bgmMuted ? "静音" : "战乐",
                               systemImage: bgmMuted ? "speaker.slash.fill" : "waveform")
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(.black.opacity(0.45), in: Capsule())
+                            .background(.black.opacity(0.42), in: Capsule())
                             .overlay(Capsule().stroke(bronze.opacity(0.40), lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
@@ -742,8 +786,8 @@ private struct DuelLobbyLandscapeHeaderView: View {
                     .accessibilityIdentifier("duel.lobby.bgmToggle")
                 }
             }
-                .foregroundStyle(bronze)
-                .frame(width: sideWidth, alignment: .trailing)
+            .foregroundStyle(bronze)
+            .frame(width: sideWidth, alignment: .trailing)
         }
     }
 }
@@ -764,10 +808,19 @@ private struct DuelLobbyActionsCardView: View {
     let catalogIdentity: DuelLobbyIdentitySnapshot?
     let bronze: Color
     let onCycleSquadReserve: (Int) -> Void
+    let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
+            if !usesOriginalWeapons {
+                DuelLobbyRiftTowerButtonView(
+                    hero: hero,
+                    canStart: canStart,
+                    bronze: bronze,
+                    onStartRiftTower: onStartRiftTower
+                )
+            }
             DuelLobbyDifficultyPickerView(difficulty: $difficulty, bronze: bronze)
             DuelLobbyOpponentPickerView(
                 hero: hero,
@@ -876,14 +929,17 @@ private struct DuelLobbyStackedScrollView: View {
     let onDismiss: () -> Void
     let onCycleSquadReserve: (Int) -> Void
     let onStart: (DuelGame.Mode) -> Void
+    let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                HStack {
-                    DuelLobbyCloseButton(onDismiss: onDismiss)
-                    Spacer()
+                if DuelBrandIdentity.showsDismissButton {
+                    HStack {
+                        DuelLobbyCloseButton(onDismiss: onDismiss)
+                        Spacer()
+                    }
                 }
                 let previewHeight = min(viewportHeight * 0.47, 380)
                 if !dynamicTypeSize.isAccessibilitySize {
@@ -927,6 +983,7 @@ private struct DuelLobbyStackedScrollView: View {
                     bronze: bronze,
                     onCycleSquadReserve: onCycleSquadReserve,
                     onStart: onStart,
+                    onStartRiftTower: onStartRiftTower,
                     onOpenNetworkEntry: onOpenNetworkEntry
                 )
             }
@@ -1011,11 +1068,20 @@ private struct DuelLobbyStackedActionsView: View {
     let bronze: Color
     let onCycleSquadReserve: (Int) -> Void
     let onStart: (DuelGame.Mode) -> Void
+    let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("裂隙对决").font(DS.Font.title).accessibilityAddTraits(.isHeader)
+            Text(DuelBrandIdentity.displayTitle).font(DS.Font.title).accessibilityAddTraits(.isHeader)
+            if !usesOriginalWeapons {
+                DuelLobbyRiftTowerButtonView(
+                    hero: hero,
+                    canStart: canStart,
+                    bronze: bronze,
+                    onStartRiftTower: onStartRiftTower
+                )
+            }
             DuelLobbySectionTitleView(title: "选择武者", bronze: bronze)
             ForEach(choices, id: \.self) { choice in
                 DuelLobbyHeroRowButton(
@@ -1726,17 +1792,78 @@ private struct DuelLobbyAudioGamepadModifier: ViewModifier {
     }
 }
 
+private struct DuelLobbyRiftTowerButtonView: View {
+    @ObservedObject private var towerStore = DuelRiftTowerStore.shared
+    let hero: DuelGame.Hero
+    let canStart: Bool
+    let bronze: Color
+    let onStartRiftTower: () -> Void
+
+    var body: some View {
+        let activeRun = towerStore.activeRun
+        let resumable = activeRun != nil && activeRun?.isCompleted == false && activeRun?.isDefeated == false && activeRun?.hero == hero
+        let mastery = towerStore.progress.masteryLevel(for: hero)
+        let highest = towerStore.progress.highestFloorCleared
+        Button(action: onStartRiftTower) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.30))
+                    Text("裂隙九重天")
+                        .font(.system(size: 12.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer(minLength: 0)
+                    Text("Lv.\(mastery)")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+                }
+                Text(resumable
+                     ? "继续第\(activeRun?.currentFloor ?? 1)重 · 已获\(activeRun?.relics.count ?? 0)卷秘卷"
+                     : (highest > 0 ? "肉鸽爬塔 · 最高第\(highest)重" : "9重肉鸽试炼 · 12卷秘卷三选一"))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(
+                LinearGradient(
+                    colors: [Color(red: 0.42, green: 0.24, blue: 0.08, opacity: 0.78),
+                             Color(red: 0.16, green: 0.10, blue: 0.06, opacity: 0.82)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                ),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(bronze.opacity(0.75), lineWidth: 1.1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!canStart)
+        .accessibilityIdentifier("duel.lobby.riftTower")
+    }
+}
+
 private struct DuelLobbyCoversModifier: ViewModifier {
     @Binding var match: DuelHomeView.SelectedMatch?
     @Binding var showingNetworkEntry: Bool
     let usesOriginalWeapons: Bool
     let hero: DuelGame.Hero
     let selectedOpponent: DuelGame.Hero
+    let onTowerAdvance: (DuelRiftRelic) -> Void
+    let onTowerRestart: () -> Void
 
     func body(content: Content) -> some View {
         content
             .fullScreenCover(item: $match) { selected in
-                DuelMatchView(setup: selected.setup, verifiedIndex: selected.index)
+                DuelMatchView(
+                    setup: selected.setup,
+                    verifiedIndex: selected.index,
+                    onTowerAdvance: onTowerAdvance,
+                    onTowerRestart: onTowerRestart
+                )
             }
             .fullScreenCover(isPresented: $showingNetworkEntry) {
                 DuelNetworkEntryView(

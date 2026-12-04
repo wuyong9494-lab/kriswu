@@ -232,3 +232,46 @@ struct DuelSlantedMeterBar: View {
     }
 }
 
+/// Sleek 3.5pt slanted Posture / Guard Integrity bar rendered below the health bar.
+/// Shifts from forged platinum-silver to blazing amber/crimson when nearing Guard Break (<32%).
+struct DuelGuardIntegrityBar: View {
+    let value: Int
+    let maximum: Int
+    let mirrored: Bool
+
+    private var fraction: Double {
+        guard maximum > 0 else { return 0 }
+        return min(1, max(0, Double(value) / Double(maximum)))
+    }
+
+    private var barColor: Color {
+        if fraction <= 0.30 {
+            return Color(red: 1.00, green: 0.34, blue: 0.18)
+        }
+        if fraction <= 0.58 {
+            return Color(red: 0.96, green: 0.76, blue: 0.28)
+        }
+        return Color(red: 0.84, green: 0.90, blue: 0.96)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let shape = DuelSlantedBarShape(slant: 3.5, mirrored: mirrored)
+            ZStack(alignment: mirrored ? .trailing : .leading) {
+                Color(red: 0.03, green: 0.04, blue: 0.06, opacity: 0.82)
+                LinearGradient(
+                    colors: [Color.white.opacity(0.55), barColor, barColor.opacity(0.75)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(width: w * fraction)
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(Color.black.opacity(0.72), lineWidth: 0.9))
+            .shadow(color: fraction <= 0.30 ? barColor.opacity(0.75) : .clear, radius: 3, x: 0, y: 0)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+

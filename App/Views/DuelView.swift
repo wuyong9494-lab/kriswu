@@ -15,12 +15,24 @@ struct DuelSetup: Identifiable {
     let talents: [DuelHeroTalentLoadout]
     let squadRosters: [[DuelGame.Hero]]
     let stageTheme: DuelStageTheme
+    let towerFloor: DuelRiftFloor?
+    let playerRelics: [DuelRiftRelic]
+    let enemyHealthBps: Int
+    let enemyDamageBps: Int
+    let initialPlayerHealthRatioBps: Int
+    let roundsToWin: Int
     init(hero: DuelGame.Hero, difficulty: DuelGame.Difficulty, mode: DuelGame.Mode,
          originalWeapons: Bool = false, opponentHero: DuelGame.Hero? = nil,
          matchFormat: DuelMatchFormat = .solo1v1,
          talents: [DuelHeroTalentLoadout] = [.standard, .standard],
          squadRosters: [[DuelGame.Hero]] = [[], []],
-         stageTheme: DuelStageTheme = .sanctuary) {
+         stageTheme: DuelStageTheme = .sanctuary,
+         towerFloor: DuelRiftFloor? = nil,
+         playerRelics: [DuelRiftRelic] = [],
+         enemyHealthBps: Int = 10000,
+         enemyDamageBps: Int = 10000,
+         initialPlayerHealthRatioBps: Int = 10000,
+         roundsToWin: Int = 2) {
         self.opponentHero = opponentHero ?? (hero == .liu ? .ember : .liu)
         self.hero = hero; self.difficulty = difficulty; self.mode = mode; self.originalWeapons = originalWeapons
         self.matchFormat = originalWeapons ? .solo1v1 : matchFormat
@@ -30,7 +42,35 @@ struct DuelSetup: Identifiable {
         ]
         self.squadRosters = squadRosters
         self.stageTheme = stageTheme
+        self.towerFloor = towerFloor
+        self.playerRelics = playerRelics
+        self.enemyHealthBps = enemyHealthBps
+        self.enemyDamageBps = enemyDamageBps
+        self.initialPlayerHealthRatioBps = initialPlayerHealthRatioBps
+        self.roundsToWin = max(1, roundsToWin)
     }
+
+    static func riftTower(run: DuelRiftRunState, talents: [DuelHeroTalentLoadout]) -> DuelSetup {
+        let floor = run.activeFloorSpec
+        return DuelSetup(
+            hero: run.hero,
+            difficulty: floor.difficulty,
+            mode: .versus,
+            originalWeapons: false,
+            opponentHero: floor.opponentHero,
+            matchFormat: .solo1v1,
+            talents: talents,
+            squadRosters: [[], []],
+            stageTheme: floor.stageTheme,
+            towerFloor: floor,
+            playerRelics: run.relics,
+            enemyHealthBps: floor.enemyHealthBps,
+            enemyDamageBps: floor.enemyDamageBps,
+            initialPlayerHealthRatioBps: run.carriedHealthRatioBps,
+            roundsToWin: floor.isBoss ? 2 : 1
+        )
+    }
+
     var allInvolvedHeroes: [DuelGame.Hero] {
         var set: [DuelGame.Hero] = []
         func appendUnique(_ h: DuelGame.Hero) { if !set.contains(h) { set.append(h) } }
@@ -59,6 +99,7 @@ struct DuelMatchStats: Equatable, Sendable {
     var maxCombo: [Int] = [0, 0]
     var criticalHits: [Int] = [0, 0]
     var guardBreaks: [Int] = [0, 0]
+    var perfectParries: [Int] = [0, 0]
     var bladeClashes: Int = 0
     var shadowDamage: [Int] = [0, 0]
     var activeComboDamage: Int = 0
@@ -323,7 +364,12 @@ final class DuelSession: ObservableObject {
         return DuelGame(hero: setup.hero, difficulty: setup.difficulty, mode: setup.mode, seed: seed,
                         opponentHero: setup.opponentHero, ruleset: .shadowArena,
                         matchFormat: setup.matchFormat, talents: setup.talents,
-                        squadRosters: setup.squadRosters, practiceDummyMode: practiceDummyMode)
+                        squadRosters: setup.squadRosters, practiceDummyMode: practiceDummyMode,
+                        playerRelics: setup.playerRelics,
+                        enemyHealthBps: setup.enemyHealthBps,
+                        enemyDamageBps: setup.enemyDamageBps,
+                        initialPlayerHealthRatioBps: setup.initialPlayerHealthRatioBps,
+                        roundsToWin: setup.roundsToWin)
     }
 
     private init(presentation game: DuelGame, localFighterIndex: Int,
@@ -1046,6 +1092,11 @@ final class DuelSession: ObservableObject {
                 feedback = defender == localFighterIndex ? "防御被击破" : "击破对手防御"
                 setMajorCallout("破防!")
                 if canPresentStep { haptics.play(.guardBreakShatter, intensity: 1.0) }
+            case .perfectParry(let defender, _):
+                matchStats.perfectParries[defender] += 1
+                feedback = defender == localFighterIndex ? "完美弹反 · 敌阵破绽！" : "遭对手完美弹反！"
+                setMajorCallout("完美弹反!")
+                if canPresentStep { haptics.play(.perfectParry, intensity: 1.0) }
             case .counterHit(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "破招反击 −\(damage)!" : "遭到破招反击 −\(damage)!"
                 recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
@@ -1494,15 +1545,21 @@ struct DuelMatchView: View {
     private let onNetworkReturnToLobby: (() -> Void)?
     private let onExit: (() -> Void)?
     private let verifiedIndex: DuelWeaponAssetIndex?
-    init(setup: DuelSetup, verifiedIndex: DuelWeaponAssetIndex? = nil) {
+    private let onTowerAdvance: ((DuelRiftRelic) -> Void)?
+    private let onTowerRestart: (() -> Void)?
+    init(setup: DuelSetup, verifiedIndex: DuelWeaponAssetIndex? = nil,
+         onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil,
+         onTowerRestart: (() -> Void)? = nil) {
         self.setup = setup; self.verifiedIndex = verifiedIndex; preparation = nil
         shadowArenaNetworkSession = nil; networkRematchVoted = false
         onNetworkRematch = nil; onNetworkReturnToLobby = nil; onExit = nil
+        self.onTowerAdvance = onTowerAdvance; self.onTowerRestart = onTowerRestart
     }
     init(external preparation: DuelNetworkMatchPreparation, onExit: @escaping () -> Void) {
         setup = nil; verifiedIndex = nil; self.preparation = preparation
         shadowArenaNetworkSession = nil; networkRematchVoted = false
         onNetworkRematch = nil; onNetworkReturnToLobby = nil; self.onExit = onExit
+        onTowerAdvance = nil; onTowerRestart = nil
     }
     init(shadowArenaNetwork session: DuelSession,
          rematchVoted: Bool = false,
@@ -1512,6 +1569,7 @@ struct DuelMatchView: View {
         setup = nil; verifiedIndex = nil; preparation = nil
         shadowArenaNetworkSession = session; networkRematchVoted = rematchVoted
         onNetworkRematch = onRematch; onNetworkReturnToLobby = onReturnToLobby; self.onExit = onExit
+        onTowerAdvance = nil; onTowerRestart = nil
     }
     @ViewBuilder var body: some View {
         if let preparation, let onExit {
@@ -1530,10 +1588,20 @@ struct DuelMatchView: View {
                 DuelPreparingLocalMatch(setup: setup, verifiedIndex: verifiedIndex).id(setup.id)
                     .modifier(ArenaLandscape())
             } else if !setup.originalWeapons {
-                DuelPreparingOriginalMatch(setup: setup, verifiedIndex: verifiedIndex).id(setup.id)
+                DuelPreparingOriginalMatch(
+                    setup: setup,
+                    verifiedIndex: verifiedIndex,
+                    onTowerAdvance: onTowerAdvance,
+                    onTowerRestart: onTowerRestart
+                ).id(setup.id)
                     .modifier(ArenaLandscape())
             } else {
-                DuelOfflineMatchContent(setup: setup, verifiedIndex: verifiedIndex)
+                DuelOfflineMatchContent(
+                    setup: setup,
+                    verifiedIndex: verifiedIndex,
+                    onTowerAdvance: onTowerAdvance,
+                    onTowerRestart: onTowerRestart
+                )
             }
         }
     }
@@ -1546,11 +1614,17 @@ struct DuelMatchView: View {
 private struct DuelPreparingOriginalMatch: View {
     let setup: DuelSetup
     let verifiedIndex: DuelWeaponAssetIndex?
+    var onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil
+    var onTowerRestart: (() -> Void)? = nil
     @State private var ready: Bool
 
-    init(setup: DuelSetup, verifiedIndex: DuelWeaponAssetIndex?) {
+    init(setup: DuelSetup, verifiedIndex: DuelWeaponAssetIndex?,
+         onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil,
+         onTowerRestart: (() -> Void)? = nil) {
         self.setup = setup
         self.verifiedIndex = verifiedIndex
+        self.onTowerAdvance = onTowerAdvance
+        self.onTowerRestart = onTowerRestart
         let heroes = setup.allInvolvedHeroes
         let allHeroesCached = heroes.allSatisfy {
             DuelCascadeurCharacterAsset.bundledURL(for: $0) == nil ||
@@ -1564,7 +1638,12 @@ private struct DuelPreparingOriginalMatch: View {
 
     var body: some View {
         if ready {
-            DuelOfflineMatchContent(setup: setup, verifiedIndex: verifiedIndex)
+            DuelOfflineMatchContent(
+                setup: setup,
+                verifiedIndex: verifiedIndex,
+                onTowerAdvance: onTowerAdvance,
+                onTowerRestart: onTowerRestart
+            )
         } else {
             VStack(spacing: 16) {
                 ProgressView("正在准备武者…")
@@ -1699,10 +1778,22 @@ private struct DuelPreparingLocalMatch: View {
 
 private struct DuelOfflineMatchContent: View {
     @StateObject private var session: DuelSession
-    init(setup: DuelSetup, verifiedIndex: DuelWeaponAssetIndex?) {
+    var onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil
+    var onTowerRestart: (() -> Void)? = nil
+    init(setup: DuelSetup, verifiedIndex: DuelWeaponAssetIndex?,
+         onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil,
+         onTowerRestart: (() -> Void)? = nil) {
         _session = StateObject(wrappedValue: DuelSession(setup, verifiedIndex: verifiedIndex))
+        self.onTowerAdvance = onTowerAdvance
+        self.onTowerRestart = onTowerRestart
     }
-    var body: some View { DuelMatchContent(session: session) }
+    var body: some View {
+        DuelMatchContent(
+            session: session,
+            onTowerAdvance: onTowerAdvance,
+            onTowerRestart: onTowerRestart
+        )
+    }
 }
 
 private struct DuelNetworkMatchContent: View {
@@ -1717,9 +1808,11 @@ private struct DuelNetworkMatchContent: View {
 private struct DuelMatchContent: View {
     @StateObject private var music = DuelMusicLease(scene: .battle)
     @StateObject private var gamepad = DuelGamepadMenuMonitor()
+    @ObservedObject private var towerStore = DuelRiftTowerStore.shared
     @State private var musicVisible = false
     @State private var networkMenuOpen = false
     @State private var showingMoveList = false
+    @State private var recordedOutcome = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var session: DuelSession
@@ -1729,6 +1822,8 @@ private struct DuelMatchContent: View {
     var networkRematchVoted: Bool = false
     var onNetworkRematch: (() -> Void)? = nil
     var onNetworkReturnToLobby: (() -> Void)? = nil
+    var onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil
+    var onTowerRestart: (() -> Void)? = nil
     var body: some View {
         ZStack {
             DuelWorld(session: session, preparation: preparation).ignoresSafeArea()
@@ -1813,6 +1908,25 @@ private struct DuelMatchContent: View {
                             .padding(6)
                     }
                     .accessibilityLabel("暂停").accessibilityIdentifier("duel.pause")
+                    if let floor = session.setup.towerFloor {
+                        HStack(spacing: 5) {
+                            Image(systemName: floor.isBoss ? "crown.fill" : "flame.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Color(red: 0.98, green: 0.80, blue: 0.36))
+                            Text("九重天 · 第\(floor.floor)重")
+                                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                            if !session.setup.playerRelics.isEmpty {
+                                Text("秘卷×\(session.setup.playerRelics.count)")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.52))
+                            }
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.black.opacity(0.56)))
+                        .overlay(Capsule().stroke(Color(red: 0.92, green: 0.74, blue: 0.38).opacity(0.60), lineWidth: 0.9))
+                        .accessibilityIdentifier("duel.tower.floorBadge")
+                    }
                     if session.isReplaying {
                         HStack(spacing: 8) {
                             Label("回放中 · \(Int(session.replayProgress * 100))%", systemImage: "play.circle.fill")
@@ -2313,6 +2427,8 @@ private struct DuelMatchContent: View {
                         DuelDrainHealthBar(health: f.health, maximum: maxHP, mirrored: i == 1,
                                            tint: Color(red: 0.18, green: 0.78, blue: 0.36), slanted: true)
                             .frame(height: 15)
+                        DuelGuardIntegrityBar(value: f.guardMeter, maximum: 1000, mirrored: i == 1)
+                            .frame(height: 3.5)
                         if let shogun = session.game.shogunState(i) {
                             DuelSlantedMeterBar(
                                 value: shogun.shadowEnergy, maximum: DuelShogunState.maxShadowEnergy, mirrored: i == 1,
@@ -2743,23 +2859,94 @@ private struct DuelMatchContent: View {
     private func resultPanel(_ winner: Int) -> some View {
         let local = session.localFighterIndex
         let stats = session.matchStats
+        let towerFloor = session.setup.towerFloor
+        let won = winner == local
+        let activeTowerRun = towerStore.activeRun
+        let draftRelics: [DuelRiftRelic] = (towerFloor != nil && won) ? (activeTowerRun?.pendingDraftChoices ?? []) : []
+        let towerCleared = towerFloor != nil && won && (activeTowerRun?.isCompleted == true)
         return panel {
-            Text(winner == local ? "对决胜利" : "这次惜败").font(.largeTitle.bold())
-            Text("\(session.game.wins[0]) : \(session.game.wins[1]) · 命中 \(session.localLandedHits) 次")
+            if let floor = towerFloor {
+                Text(towerCleared ? "九重天登顶 · 裂隙宗师" : (won ? "第\(floor.floor)重告捷 · \(floor.title)" : "止步第\(floor.floor)重"))
+                    .font(.title.bold())
+                    .foregroundStyle(won ? Color(red: 0.98, green: 0.86, blue: 0.48) : .white)
+            } else {
+                Text(won ? "对决胜利" : "这次惜败").font(.largeTitle.bold())
+            }
+            Text("\(session.game.wins[0]) : \(session.game.wins[1]) · 命中 \(session.localLandedHits) 次 · 弹反 \(stats.perfectParries[local]) 次")
+                .font(.subheadline)
             if !session.setup.originalWeapons {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     statCard(title: "最高连击", value: "\(stats.maxCombo[local])")
+                    statCard(title: "完美弹反", value: "\(stats.perfectParries[local])")
                     statCard(title: "暴击", value: "\(stats.criticalHits[local])")
                     statCard(title: "破防", value: "\(stats.guardBreaks[local])")
                     statCard(title: "拼刀", value: "\(stats.bladeClashes)")
-                    statCard(title: "暗影伤害", value: "\(stats.shadowDamage[local])")
                     statCard(title: "累计伤害", value: "\(session.localDamageDealt)")
                 }
                 .accessibilityIdentifier("duel.result.stats")
             }
-            if session.allowsLocalRestart {
+            if !draftRelics.isEmpty, let onTowerAdvance {
+                VStack(spacing: 8) {
+                    Text("择一裂隙秘卷 · 直赴第\((towerFloor?.floor ?? 1) + 1)重")
+                        .font(.subheadline.weight(.heavy))
+                        .foregroundStyle(Color(red: 0.98, green: 0.84, blue: 0.42))
+                    HStack(spacing: 8) {
+                        ForEach(draftRelics) { relic in
+                            Button {
+                                onTowerAdvance(relic)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: relic.sfSymbol)
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(Color(red: 0.98, green: 0.80, blue: 0.36))
+                                        Text(relic.title)
+                                            .font(.system(size: 12.5, weight: .heavy, design: .rounded))
+                                            .foregroundStyle(.white)
+                                        Spacer(minLength: 0)
+                                        Text(relic.rarityTag)
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(Color.black)
+                                            .padding(.horizontal, 5).padding(.vertical, 1)
+                                            .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+                                    }
+                                    Text(relic.summary)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.84))
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(9)
+                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.65), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("duel.tower.relic.\(relic.rawValue)")
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            } else if towerFloor != nil {
                 HStack(spacing: 10) {
-                    Button("重新挑战") { resumeMatch(restarting: true) }.accessibilityIdentifier("duel.rematch")
+                    if let onTowerRestart {
+                        Button(towerCleared ? "再登九重天" : "重登九重天") { onTowerRestart() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(red: 0.83, green: 0.66, blue: 0.39))
+                            .accessibilityIdentifier("duel.rematch")
+                    }
+                    if session.hasReplayData {
+                        Button("观看回放") { session.startReplay() }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("duel.replay.watch")
+                    }
+                }
+            } else if session.allowsLocalRestart {
+                HStack(spacing: 10) {
+                    Button("重新挑战") {
+                        recordedOutcome = false
+                        resumeMatch(restarting: true)
+                    }.accessibilityIdentifier("duel.rematch")
                     if session.hasReplayData {
                         Button("观看回放") { session.startReplay() }
                             .buttonStyle(.bordered)
@@ -2781,6 +2968,28 @@ private struct DuelMatchContent: View {
             if gamepad.hasController {
                 Text(onNetworkRematch != nil ? "手柄：A 再来一局 · Y 返回选角 · B 离开房间" : "手柄：A 重新挑战 · B 返回角色选择")
                     .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear {
+            guard !recordedOutcome else { return }
+            recordedOutcome = true
+            let localFighter = session.game.fighters[local]
+            let maxHP = session.game.maximumHealth(local)
+            if towerFloor != nil {
+                towerStore.recordFloorOutcome(
+                    won: won,
+                    remainingHealth: localFighter.health,
+                    maxHealth: maxHP,
+                    parries: stats.perfectParries[local],
+                    guardBreaks: stats.guardBreaks[local],
+                    damage: session.localDamageDealt
+                )
+            } else if !session.setup.originalWeapons && session.setup.mode == .versus {
+                towerStore.recordStandardMatch(
+                    hero: localFighter.hero,
+                    won: won,
+                    parries: stats.perfectParries[local]
+                )
             }
         }
     }

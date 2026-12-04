@@ -1172,4 +1172,101 @@ final class DuelShadowArenaTests: XCTestCase {
         XCTAssertEqual(tech.fighters[0].health, hp0)
         XCTAssertEqual(tech.fighters[1].health, hp1)
     }
+
+    func testPerfectParryWindowAndThunderParryCounter() {
+        var game = DuelGame(hero: .wuYong, seed: 801, opponentHero: .ember,
+                            ruleset: .shadowArena, playerRelics: [.thunderParry])
+        for _ in 0..<50 where abs(game.fighters[1].x - game.fighters[0].x) > 1050 {
+            game.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        // Let P0 release back-hold so next defend edge is fresh, then have P1 swing jab (startup 5..6).
+        game.step(.neutral, opponent: .init(weaponCommand: .weapon))
+        let hpBefore = game.fighters[0].health
+        let oppHpBefore = game.fighters[1].health
+        var sawParry = false
+        for tick in 0..<18 {
+            // Press crisp fresh Guard 2 ticks before impact so parryWindowTicks (6) is live at contact!
+            let p0Input: DuelGame.Input = tick == 3 ? .init(guardHeld: true) : (tick > 3 ? .init(guardHeld: true) : .neutral)
+            game.step(p0Input, opponent: .neutral)
+            if game.events.contains(.perfectParry(defender: 0, attacker: 1)) {
+                sawParry = true
+                break
+            }
+        }
+        XCTAssertTrue(sawParry, "Fresh defend edge within 6 ticks of contact must trigger Perfect Parry")
+        XCTAssertEqual(game.fighters[0].health, hpBefore, "Perfect Parry must take zero chip damage")
+        XCTAssertEqual(game.fighters[1].health, oppHpBefore - 220, "Thunder Parry relic must strike back for 220 lightning damage")
+        XCTAssertGreaterThanOrEqual(game.fighters[1].stun, 30, "Thunder Parry must heavily stagger attacker")
+        XCTAssertGreaterThan(game.shogunState(0)?.shadowEnergy ?? 0, 0, "Perfect Parry must award Shadow energy")
+    }
+
+    func testActiveShadowArenaGuardIntegrityDrainAndCrimsonEdgeBreak() {
+        var game = DuelGame(hero: .gale, seed: 802, opponentHero: .liu,
+                            ruleset: .shadowArena, playerRelics: [.crimsonEdge])
+        for _ in 0..<55 where abs(game.fighters[1].x - game.fighters[0].x) > 1100 {
+            game.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        var sawGuardBreak = false
+        var minGuard = 1000
+        for _ in 0..<450 {
+            let gap = abs(game.fighters[1].x - game.fighters[0].x)
+            let p0: DuelGame.Input = gap > 1250
+                ? .init(move: 1)
+                : (game.fighters[0].attack == nil ? .init(weaponCommand: .heavy) : .neutral)
+            // Opponent holds constant guard (not fresh edge) to test sustained Guard Integrity pressure.
+            game.step(p0, opponent: .init(guardHeld: true))
+            minGuard = min(minGuard, game.fighters[1].guardMeter)
+            if game.events.contains(.guardBreak(defender: 1)) {
+                sawGuardBreak = true
+                break
+            }
+        }
+        XCTAssertLessThan(minGuard, 1000, "Blocking strikes in Shadow Arena must actively drain Guard Integrity")
+        XCTAssertTrue(sawGuardBreak, "Sustained Crimson Edge heavy pressure must shatter Guard Integrity")
+    }
+
+    func testRiftTowerNineFloorsRelicDraftAndPhoenixAshSurvival() {
+        var run = DuelRiftRunState(hero: .wuYong, seed: 9001)
+        for expectedFloor in 1...DuelRiftTower.totalFloors {
+            XCTAssertEqual(run.currentFloor, expectedFloor)
+            let spec = run.activeFloorSpec
+            XCTAssertEqual(spec.isBoss, expectedFloor % 3 == 0)
+            DuelRiftTower.completeCurrentFloor(run: &run, remainingHealth: 1800, maxHealth: 2600, parries: 1, guardBreaks: 1, damage: 2600)
+            if expectedFloor < DuelRiftTower.totalFloors {
+                XCTAssertEqual(run.pendingDraftChoices.count, 3, "Each non-final floor must offer 3 distinct relics")
+                XCTAssertEqual(Set(run.pendingDraftChoices).count, 3)
+                DuelRiftTower.chooseRelic(run.pendingDraftChoices[0], in: &run)
+            } else {
+                XCTAssertTrue(run.isCompleted)
+                XCTAssertTrue(run.pendingDraftChoices.isEmpty)
+            }
+        }
+        XCTAssertEqual(run.relics.count, 8)
+
+        // Verify Steel Bastion (+450 max HP) and Phoenix Ash single-trigger lethal survival!
+        let bastionGame = DuelGame(hero: .ember, seed: 803, opponentHero: .gale,
+                                   ruleset: .shadowArena, playerRelics: [.steelBastion])
+        let baseGame = DuelGame(hero: .ember, seed: 803, opponentHero: .gale, ruleset: .shadowArena)
+        XCTAssertEqual(bastionGame.maximumHealth(0), baseGame.maximumHealth(0) + 450)
+
+        var phoenix = DuelGame(hero: .ember, seed: 804, opponentHero: .gale,
+                               ruleset: .shadowArena, playerRelics: [.phoenixAsh],
+                               enemyDamageBps: 25000,
+                               initialPlayerHealthRatioBps: 1000, roundsToWin: 1)
+        XCTAssertEqual(phoenix.fighters[0].health, (phoenix.maximumHealth(0) * 1000) / 10000)
+        for _ in 0..<50 where abs(phoenix.fighters[1].x - phoenix.fighters[0].x) > 1050 {
+            phoenix.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        phoenix.step(.init(move: 1), opponent: .init(weaponCommand: .heavy))
+        var revived = false
+        for _ in 0..<45 {
+            phoenix.step(.init(move: 1), opponent: .neutral)
+            if phoenix.events.contains(.shogunRevived(fighter: 0)) {
+                revived = true
+                break
+            }
+        }
+        XCTAssertTrue(revived, "Phoenix Ash must prevent lethal death once per floor")
+        XCTAssertGreaterThanOrEqual(phoenix.fighters[0].health, (phoenix.maximumHealth(0) * 20) / 100)
+    }
 }

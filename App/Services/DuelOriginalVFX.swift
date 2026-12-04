@@ -2052,6 +2052,17 @@ final class DuelOriginalVFX {
                 emitSparks(at: pos, color: shatter, count: 26, speed: 6.2, size: 0.08, spread: 160)
                 triggerAccentLight(at: pos, color: shatter, intensity: 420, ticks: 6)
 
+            case .perfectParry(let defender, _):
+                let def = game.fighters[defender]
+                let pos = impactPosition(defender: def, z: 0.42)
+                let goldCore = UIColor(red: 1.0, green: 0.94, blue: 0.64, alpha: 1)
+                let silverRim = UIColor(red: 0.86, green: 0.97, blue: 1.0, alpha: 1)
+                spawnImpactCross(at: pos, color: goldCore, peakScale: 1.44, duration: 10, roll: 0.0, hdrBoost: 2.05)
+                spawnImpactCross(at: pos, color: silverRim, peakScale: 1.18, duration: 9, roll: 0.785, hdrBoost: 1.85)
+                spawnRipple(at: pos, color: goldCore, startScale: 0.22, maxScale: 1.75, duration: 12, vertical: true, hdrBoost: 1.80)
+                emitSparks(at: pos, color: goldCore, count: 36, speed: 7.8, size: 0.085, spread: 180)
+                triggerAccentLight(at: pos, color: goldCore, intensity: 540, ticks: 7)
+
             case .throwHit(let attacker, _, _):
                 let def = game.fighters[1 - attacker]
                 let fx = Float(def.x) / 1000

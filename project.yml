@@ -287,6 +287,51 @@ targets:
         TEST_TARGET_NAME: ShiftReminder
         TARGETED_DEVICE_FAMILY: "1,2"
 
+  # 独立动作格斗游戏 App Target：《裂隙武录》(BladeRift, com.kriswu.bladerift)
+  # 与 ShiftReminder / WuMind 完全解耦，专攻 Apple App Store 游戏独立上架。
+  BladeRift:
+    type: application
+    platform: iOS
+    sources:
+      - path: BladeRift
+        excludes:
+          - Info.plist
+          - BladeRift.entitlements
+      - path: App/Views
+        includes:
+          - "Duel*.swift"
+      - path: App/Services
+        includes:
+          - "Duel*.swift"
+          - "GLTF*.swift"
+          - "Arena*.swift"
+          - "GameRoom.swift"
+          - "GameRoomDirectIdentity.swift"
+          - "ActivityShare.swift"
+        excludes:
+          - "ArenaPerfRecorder.swift"
+          - "ArenaImportedSkillAssets.swift"
+      - path: App/Shaders
+      - path: App/Resources/DuelCharacters
+        buildPhase: resources
+      - path: Sources/ShiftCore
+    entitlements:
+      path: BladeRift/BladeRift.entitlements
+      properties:
+        com.apple.developer.game-center: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kriswu.bladerift
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BLADERIFT_STANDALONE"
+        INFOPLIST_FILE: BladeRift/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        COMPRESS_PNG_FILES: NO
+        APPLY_RULES_IN_COPY_FILES: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_STRICT_CONCURRENCY: complete
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_PREVIEWS: YES
+
 schemes:
   ShiftReminder:
     build:
@@ -299,6 +344,18 @@ schemes:
       config: Debug
       targets:
         - SiteTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  BladeRift:
+    build:
+      targets:
+        BladeRift: all
+    run:
+      config: Debug
     profile:
       config: Release
     analyze:
