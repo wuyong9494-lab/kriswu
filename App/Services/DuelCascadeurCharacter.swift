@@ -1907,14 +1907,14 @@ final class DuelCascadeurCharacterInstance {
                 material.multiply.contents = bodyMultiply
             }
         } else {
-            let isHitFlash = fighter.flash > 0 && !fighter.guarding && fighter.frozenTicks == 0
+            let isBrightState = bodyMultiply == UIColor.white && fighter.frozenTicks == 0
             for (i, material) in instance.materials.enumerated() {
                 let mn = (material.name ?? "").lowercased()
                 let isFaceSkin = mn.contains("skin") || mn.contains("likeness") || mn.contains("material.001") || mn.contains("head") || mn.contains("neck")
-                if isHitFlash && isFaceSkin, let flashCol = overrideEmission {
+                if isBrightState && isFaceSkin, let flashCol = overrideEmission {
                     var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
                     flashCol.getRed(&r, green: &g, blue: &b, alpha: &a)
-                    material.emission.contents = UIColor(red: r * 0.22, green: g * 0.22, blue: b * 0.22, alpha: 1)
+                    material.emission.contents = UIColor(red: r * 0.04, green: g * 0.04, blue: b * 0.04, alpha: 1)
                 } else {
                     material.emission.contents = overrideEmission ?? originalEmission[i]
                 }

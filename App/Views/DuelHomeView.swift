@@ -669,7 +669,7 @@ private struct DuelLobbyLandscapeView: View {
             )
             HStack(alignment: .center, spacing: 12) {
                 ScrollView {
-                    VStack(alignment: usesOriginalWeapons ? .leading : .center, spacing: usesOriginalWeapons ? 8 : 7) {
+                    VStack(alignment: usesOriginalWeapons ? .leading : .center, spacing: usesOriginalWeapons ? 8 : 5) {
                         if usesOriginalWeapons {
                             DuelLobbySectionTitleView(title: "选择武者", bronze: bronze)
                         }
@@ -775,15 +775,20 @@ private struct DuelLobbyLandscapeHeaderView: View {
             Spacer()
             HStack(spacing: 6) {
                 if hasGamepad {
-                    Label("手柄", systemImage: "gamecontroller.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.42), in: Capsule())
-                        .overlay(Capsule().stroke(bronze.opacity(0.42), lineWidth: 0.8))
-                        .accessibilityLabel("手柄已连接 · ↑↓武者 ←→对手 A开战 X练习 Y联机")
-                        .accessibilityIdentifier("duel.lobby.gamepadBadge")
+                    HStack(spacing: 4) {
+                        Image(systemName: "gamecontroller.fill")
+                        Text("手柄").lineLimit(1)
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.42), in: Capsule())
+                    .overlay(Capsule().stroke(bronze.opacity(0.42), lineWidth: 0.8))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("手柄已连接 · ↑↓武者 ←→对手 A开战 X练习 Y联机")
+                    .accessibilityIdentifier("duel.lobby.gamepadBadge")
                 }
                 if usesOriginalWeapons || ProcessInfo.processInfo.arguments.contains("-duel-legacy-controls") {
                     Text(DuelSourceMusic.temporaryLobbyNotice).font(.caption2)
@@ -793,13 +798,16 @@ private struct DuelLobbyLandscapeHeaderView: View {
                         bgmMuted.toggle()
                         DuelHapticsEngine.shared.play(.uiTick)
                     } label: {
-                        Label(bgmMuted ? "静音" : "战乐",
-                              systemImage: bgmMuted ? "speaker.slash.fill" : "waveform")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(.black.opacity(0.42), in: Capsule())
-                            .overlay(Capsule().stroke(bronze.opacity(0.40), lineWidth: 0.8))
+                        HStack(spacing: 4) {
+                            Image(systemName: bgmMuted ? "speaker.slash.fill" : "waveform")
+                            Text(bgmMuted ? "静音" : "战乐").lineLimit(1)
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.42), in: Capsule())
+                        .overlay(Capsule().stroke(bronze.opacity(0.40), lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(bgmMuted ? "取消战乐静音" : "静音原创东方战乐")
@@ -822,7 +830,8 @@ private struct DuelLobbyLandscapeHeaderView: View {
                 }
             }
             .foregroundStyle(bronze)
-            .frame(minWidth: sideWidth, alignment: .trailing)
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
         }
         .sheet(isPresented: $showingSettingsSheet) {
             DuelSettingsAndStoreSheet(onDismiss: { showingSettingsSheet = false })
@@ -1473,7 +1482,7 @@ private struct DuelLobbyHeroMedallionButton: View {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(spacing: 4) {
+            VStack(spacing: 2) {
                 ZStack {
                     Circle()
                         .fill(
@@ -1483,27 +1492,27 @@ private struct DuelLobbyHeroMedallionButton: View {
                                     : [Color.white.opacity(0.08), Color.black.opacity(0.65)],
                                 center: .center,
                                 startRadius: 2,
-                                endRadius: 22
+                                endRadius: 18
                             )
                         )
-                        .frame(width: 40, height: 40)
+                        .frame(width: 32, height: 32)
                         .overlay(
                             Circle()
-                                .stroke(selected ? bronze : Color.white.opacity(0.22), lineWidth: selected ? 1.8 : 0.9)
+                                .stroke(selected ? bronze : Color.white.opacity(0.22), lineWidth: selected ? 1.6 : 0.9)
                         )
-                        .shadow(color: selected ? bronze.opacity(0.50) : .clear, radius: 6)
+                        .shadow(color: selected ? bronze.opacity(0.50) : .clear, radius: 5)
                     Image(systemName: crestSymbol)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(selected ? Color(red: 1.0, green: 0.92, blue: 0.72) : .white.opacity(0.75))
                 }
                 Text(choice.name)
-                    .font(.system(size: 11.5, weight: selected ? .heavy : .semibold))
+                    .font(.system(size: 11, weight: selected ? .heavy : .semibold))
                     .foregroundStyle(selected ? Color(red: 0.98, green: 0.88, blue: 0.66) : .white.opacity(0.84))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             }
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .padding(.vertical, 3)
             .padding(.horizontal, 6)
             .background(
                 selected ? bronze.opacity(0.18) : Color.black.opacity(0.30),

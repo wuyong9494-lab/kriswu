@@ -403,22 +403,26 @@ final class GLTFModel: @unchecked Sendable {
                 let vertices = GLTFModel.source(positions, .vertex, width: 3)
                 var sources = [vertices]
                 var normals: [Float] = []
+                var shadingNormals: [Float] = []
                 if let normalIndex = attributes["NORMAL"] {
                     normals = reader.floats(normalIndex)
                     if normals.count == count * 3 {
-                        let shading = smoothNormals ? GLTFModel.smoothed(normals, at: positions) : normals
-                        sources.append(GLTFModel.source(shading, .normal, width: 3))
+                        shadingNormals = smoothNormals ? GLTFModel.smoothed(normals, at: positions) : normals
+                        sources.append(GLTFModel.source(shadingNormals, .normal, width: 3))
                     }
                 }
+                var hasExplicitTangent = false
                 if let tangentIndex = attributes["TANGENT"] {
                     let tangents = reader.floats(tangentIndex)
                     if tangents.count == count * 4 {
                         sources.append(GLTFModel.source(tangents, .tangent, width: 4))
+                        hasExplicitTangent = true
                     }
                 }
+                var uv0: [Float] = []
                 if let uvIndex = attributes["TEXCOORD_0"] {
-                    let uvs = reader.floats(uvIndex)
-                    if uvs.count == count * 2 { sources.append(GLTFModel.source(uvs, .texcoord, width: 2)) }
+                    uv0 = reader.floats(uvIndex)
+                    if uv0.count == count * 2 { sources.append(GLTFModel.source(uv0, .texcoord, width: 2)) }
                 }
                 // Baked scenery uses a separate atlas UV set. Preserve its
                 // channel number instead of sampling it with the diffuse UVs.
@@ -466,6 +470,10 @@ final class GLTFModel: @unchecked Sendable {
                     ?? (0..<UInt32(count)).map { $0 }
                 guard !indices.isEmpty, indices.allSatisfy({ Int($0) < count }) else { return nil }
                 indices = Self.outwardTriangleIndices(indices, positions: positions, normals: normals)
+                if physicallyBased && !hasExplicitTangent && shadingNormals.count == count * 3 && uv0.count == count * 2 {
+                    let computed = Self.computedTangents(positions: positions, normals: shadingNormals, uvs: uv0, indices: indices)
+                    sources.append(GLTFModel.source(computed, .tangent, width: 4))
+                }
                 let element = SCNGeometryElement(indices: indices, primitiveType: .triangles)
                 let geometry = SCNGeometry(sources: sources, elements: [element])
                 let opaque = materialIndex.flatMap { materialDefinitions.indices.contains($0) ? materialDefinitions[$0]["alphaMode"] as? String : nil } ?? "OPAQUE"
@@ -986,6 +994,70 @@ final class GLTFModel: @unchecked Sendable {
             if simd_dot(face, normal) < 0 { result.swapAt(offset + 1, offset + 2) }
         }
         return result
+    }
+
+    /// Computes orthonormal Lengyel `VEC4` tangent frames `(tx, ty, tz, handedness)` for PBR
+    /// meshes that do not carry explicit glTF `TANGENT` attributes (such as our 4 hero GLBs),
+    /// eliminating SceneKit screen-space derivative (`dFdx`/`dFdy`) normal-map faceting on curved armor & faces.
+    static func computedTangents(
+        positions: [Float],
+        normals: [Float],
+        uvs: [Float],
+        indices: [UInt32]
+    ) -> [Float] {
+        let count = positions.count / 3
+        guard count > 0, normals.count == count * 3, uvs.count == count * 2 else {
+            return [Float](repeating: 0, count: count * 4)
+        }
+        var tan1 = [SIMD3<Float>](repeating: .zero, count: count)
+        var tan2 = [SIMD3<Float>](repeating: .zero, count: count)
+        let triCount = indices.count / 3
+        for tri in 0..<triCount {
+            let i0 = Int(indices[tri * 3])
+            let i1 = Int(indices[tri * 3 + 1])
+            let i2 = Int(indices[tri * 3 + 2])
+            guard i0 < count, i1 < count, i2 < count else { continue }
+            let p0 = SIMD3<Float>(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2])
+            let p1 = SIMD3<Float>(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2])
+            let p2 = SIMD3<Float>(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2])
+            let e1 = p1 - p0
+            let e2 = p2 - p0
+            let du1 = uvs[i1 * 2] - uvs[i0 * 2]
+            let dv1 = uvs[i1 * 2 + 1] - uvs[i0 * 2 + 1]
+            let du2 = uvs[i2 * 2] - uvs[i0 * 2]
+            let dv2 = uvs[i2 * 2 + 1] - uvs[i0 * 2 + 1]
+            let det = du1 * dv2 - du2 * dv1
+            guard det.isFinite, abs(det) > 1e-8 else { continue }
+            let invDet = 1.0 / det
+            let t = (e1 * dv2 - e2 * dv1) * invDet
+            let b = (e2 * du1 - e1 * du2) * invDet
+            guard t.x.isFinite && t.y.isFinite && t.z.isFinite && b.x.isFinite && b.y.isFinite && b.z.isFinite else {
+                continue
+            }
+            tan1[i0] += t; tan1[i1] += t; tan1[i2] += t
+            tan2[i0] += b; tan2[i1] += b; tan2[i2] += b
+        }
+        var out = [Float](repeating: 0, count: count * 4)
+        for v in 0..<count {
+            let rawN = SIMD3<Float>(normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2])
+            let n = simd_length_squared(rawN) > 1e-10 ? simd_normalize(rawN) : SIMD3<Float>(0, 1, 0)
+            let tAcc = tan1[v]
+            let tOrtho = tAcc - n * simd_dot(n, tAcc)
+            let t: SIMD3<Float>
+            if simd_length_squared(tOrtho) > 1e-10 {
+                t = simd_normalize(tOrtho)
+            } else {
+                let ref = abs(n.y) < 0.9 ? SIMD3<Float>(0, 1, 0) : SIMD3<Float>(1, 0, 0)
+                t = simd_normalize(simd_cross(ref, n))
+            }
+            let w: Float = simd_dot(simd_cross(n, t), tan2[v]) < 0 ? -1.0 : 1.0
+            let base = v * 4
+            out[base] = t.x
+            out[base + 1] = t.y
+            out[base + 2] = t.z
+            out[base + 3] = w
+        }
+        return out
     }
 
     /// 同一个位置上的几个顶点（硬边处拆开的，法线不同）法线取平均：描边沿这个方向撑开，硬边上不裂开
