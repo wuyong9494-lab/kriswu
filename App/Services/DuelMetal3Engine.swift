@@ -106,7 +106,7 @@ final class DuelMetal3Engine {
                     desc.binaryArchives = [binaryArchive]
                     try? binaryArchive.addRenderPipelineFunctions(descriptor: desc)
                 }
-                renderPSO = try? dev.makeRenderPipelineState(descriptor: desc)
+                renderPSO = try? await dev.makeRenderPipelineState(descriptor: desc)
             }
 
             let prepared = PreparedMetalPipelines(computePSO: computePSO, renderPSO: renderPSO)
