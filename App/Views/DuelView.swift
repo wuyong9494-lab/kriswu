@@ -2875,7 +2875,7 @@ private struct DuelMatchContent: View {
             if !session.shortCallout.isEmpty {
                 combatCalloutBadge(session.shortCallout)
                     .padding(.top, 2)
-            } else if showRoundStart {
+            } else if showRoundStart && session.cinematicBanner.isEmpty {
                 Text("第 \(roundNumber) 回合")
                     .font(.system(size: 16, weight: .heavy, design: .rounded))
                     .tracking(2.0)
@@ -3117,45 +3117,71 @@ private struct DuelMatchContent: View {
     }
     private var loadingPanel: some View {
         panel {
-            Text(loadingText ?? "正在准备联机画面").font(.headline)
+            Text(loadingText ?? "正在准备联机画面")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(Color(red: 0.98, green: 0.92, blue: 0.78))
                 .accessibilityIdentifier("duel.network.preparing")
-            if let error = session.loadError { Text(error).accessibilityIdentifier("duel.resourceError") }
-            Button("退出联机") { exitMatch() }.accessibilityIdentifier("duel.network.exit")
+            if let error = session.loadError {
+                Text(error)
+                    .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.40))
+                    .accessibilityIdentifier("duel.resourceError")
+            }
+            martialModalButton("退出联机", primary: false) { exitMatch() }
+                .accessibilityIdentifier("duel.network.exit")
         }
     }
     private var pausePanel: some View {
         panel {
-            Text(networkMenuOpen && !session.paused ? "联机菜单" : "已暂停").font(.title2.bold())
-            if let error = session.loadError { Text(error).accessibilityIdentifier("duel.resourceError") }
-            else if networkMenuOpen && !session.paused {
-                Button("继续对决") { networkMenuOpen = false }.accessibilityIdentifier("duel.resume")
+            Text(networkMenuOpen && !session.paused ? "联机菜单" : "暂 停")
+                .font(.system(size: 24, weight: .black, design: .serif))
+                .tracking(3)
+                .foregroundStyle(Color(red: 0.98, green: 0.92, blue: 0.78))
+            if let error = session.loadError {
+                Text(error)
+                    .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.40))
+                    .accessibilityIdentifier("duel.resourceError")
+            } else if networkMenuOpen && !session.paused {
+                martialModalButton("继续对决", primary: true) { networkMenuOpen = false }
+                    .accessibilityIdentifier("duel.resume")
                 if let onNetworkReturnToLobby {
-                    Button("返回房间选角") { networkMenuOpen = false; onNetworkReturnToLobby() }
+                    martialModalButton("返回房间选角", primary: false) { networkMenuOpen = false; onNetworkReturnToLobby() }
                         .accessibilityIdentifier("duel.network.returnLobby")
                 }
             } else if session.allowsLocalRestart {
-                Button("继续对决") { resumeMatch() }.accessibilityIdentifier("duel.resume")
-                Button("重新挑战") { resumeMatch(restarting: true) }.accessibilityIdentifier("duel.restart")
+                HStack(spacing: 10) {
+                    martialModalButton("继续对决", primary: true) { resumeMatch() }
+                        .accessibilityIdentifier("duel.resume")
+                    martialModalButton("重新挑战", primary: false) { resumeMatch(restarting: true) }
+                        .accessibilityIdentifier("duel.restart")
+                }
             } else if let onNetworkReturnToLobby {
-                Button("返回房间选角") { onNetworkReturnToLobby() }.accessibilityIdentifier("duel.network.returnLobby")
+                martialModalButton("返回房间选角", primary: false) { onNetworkReturnToLobby() }
+                    .accessibilityIdentifier("duel.network.returnLobby")
             }
             if !session.setup.originalWeapons {
-                Button("查看出招表") { showingMoveList = true }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("duel.pause.moveList")
-                Button("操控画质 · 典藏外观") { showingSettingsSheet = true }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("duel.pause.settings")
+                HStack(spacing: 10) {
+                    martialModalButton("查看出招表", primary: false) { showingMoveList = true }
+                        .accessibilityIdentifier("duel.pause.moveList")
+                    martialModalButton("操控画质 · 外观", primary: false) { showingSettingsSheet = true }
+                        .accessibilityIdentifier("duel.pause.settings")
+                }
             }
-            Button(onExit != nil ? "退出联机房间" : "返回角色选择") { exitMatch() }.accessibilityIdentifier("duel.exit")
+            martialModalButton(onExit != nil ? "退出联机房间" : "返回角色选择", primary: false) { exitMatch() }
+                .accessibilityIdentifier("duel.exit")
             if gamepad.hasController {
                 Text(networkMenuOpen && !session.paused
                      ? "手柄：A / B / Menu 继续 · Y 返回选角"
                      : "手柄：A / Menu 继续 · X 重新挑战 · B 返回")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(Color.white.opacity(0.62))
             }
-            Text(session.characterStatus).font(.caption).accessibilityIdentifier("duel.characterStatus")
-            Text(session.report).font(.caption2.monospaced()).foregroundStyle(.secondary)
+            Text(session.characterStatus)
+                .font(.caption)
+                .foregroundStyle(Color(red: 0.90, green: 0.84, blue: 0.72).opacity(0.84))
+                .accessibilityIdentifier("duel.characterStatus")
+            Text(session.report)
+                .font(.caption2.monospaced())
+                .foregroundStyle(Color.white.opacity(0.54))
+                .multilineTextAlignment(.center)
         }
     }
     private func resultPanel(_ winner: Int) -> some View {
@@ -3232,44 +3258,42 @@ private struct DuelMatchContent: View {
             } else if towerFloor != nil {
                 HStack(spacing: 10) {
                     if let onTowerRestart {
-                        Button(towerCleared ? "再登九重天" : "重登九重天") { onTowerRestart() }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color(red: 0.83, green: 0.66, blue: 0.39))
+                        martialModalButton(towerCleared ? "再登九重天" : "重登九重天", primary: true) { onTowerRestart() }
                             .accessibilityIdentifier("duel.rematch")
                     }
                     if session.hasReplayData {
-                        Button("观看回放") { session.startReplay() }
-                            .buttonStyle(.bordered)
+                        martialModalButton("观看回放", primary: false) { session.startReplay() }
                             .accessibilityIdentifier("duel.replay.watch")
                     }
                 }
             } else if session.allowsLocalRestart {
                 HStack(spacing: 10) {
-                    Button("重新挑战") {
+                    martialModalButton("重新挑战", primary: true) {
                         recordedOutcome = false
                         resumeMatch(restarting: true)
-                    }.accessibilityIdentifier("duel.rematch")
+                    }
+                    .accessibilityIdentifier("duel.rematch")
                     if session.hasReplayData {
-                        Button("观看回放") { session.startReplay() }
-                            .buttonStyle(.bordered)
+                        martialModalButton("观看回放", primary: false) { session.startReplay() }
                             .accessibilityIdentifier("duel.replay.watch")
                     }
                 }
             } else if let onNetworkRematch {
-                Button(networkRematchVoted ? "已发起再来一局，等待对方…" : "再来一局") {
+                martialModalButton(networkRematchVoted ? "已发起再来一局，等待对方…" : "再来一局", primary: true) {
                     onNetworkRematch()
                 }
                 .disabled(networkRematchVoted)
                 .accessibilityIdentifier("duel.rematch")
                 if let onNetworkReturnToLobby {
-                    Button("返回房间选角") { onNetworkReturnToLobby() }
+                    martialModalButton("返回房间选角", primary: false) { onNetworkReturnToLobby() }
                         .accessibilityIdentifier("duel.network.returnLobby")
                 }
             }
-            Button(onExit != nil ? "离开房间" : "返回角色选择") { exitMatch() }.accessibilityIdentifier("duel.resultExit")
+            martialModalButton(onExit != nil ? "离开房间" : "返回角色选择", primary: false) { exitMatch() }
+                .accessibilityIdentifier("duel.resultExit")
             if gamepad.hasController {
                 Text(onNetworkRematch != nil ? "手柄：A 再来一局 · Y 返回选角 · B 离开房间" : "手柄：A 重新挑战 · B 返回角色选择")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(Color.white.opacity(0.62))
             }
         }
         .onAppear {
@@ -3470,11 +3494,65 @@ private struct DuelMatchContent: View {
             .padding(.vertical, 1)
             .background(Capsule().fill(Color.white.opacity(0.10)))
     }
+    private func martialModalButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                .tracking(0.8)
+                .foregroundStyle(primary ? Color(red: 0.10, green: 0.07, blue: 0.03) : Color(red: 0.96, green: 0.91, blue: 0.80))
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    Group {
+                        if primary {
+                            LinearGradient(
+                                colors: [Color(red: 0.98, green: 0.86, blue: 0.50), Color(red: 0.84, green: 0.63, blue: 0.24)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        } else {
+                            LinearGradient(
+                                colors: [Color(red: 0.18, green: 0.19, blue: 0.23, opacity: 0.92), Color(red: 0.09, green: 0.10, blue: 0.13, opacity: 0.95)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        }
+                    },
+                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(
+                            primary ? Color(red: 1.0, green: 0.94, blue: 0.72).opacity(0.85) : Color(red: 0.84, green: 0.69, blue: 0.40).opacity(0.45),
+                            lineWidth: 1.1
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+    }
     private func panel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         ZStack {
-            Color.black.opacity(0.65).ignoresSafeArea()
-            VStack(spacing: 14, content: content).buttonStyle(.borderedProminent)
-                .padding(24).frame(maxWidth: 440).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+            Color.black.opacity(0.68).ignoresSafeArea()
+            VStack(spacing: 12, content: content)
+                .padding(22)
+                .frame(maxWidth: 430)
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 0.11, green: 0.12, blue: 0.15, opacity: 0.96), Color(red: 0.05, green: 0.06, blue: 0.08, opacity: 0.98)],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color(red: 0.94, green: 0.78, blue: 0.44).opacity(0.72), Color(red: 0.52, green: 0.42, blue: 0.24).opacity(0.32)],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.25
+                        )
+                )
+                .shadow(color: Color.black.opacity(0.75), radius: 22, y: 10)
         }
     }
 }
@@ -3642,23 +3720,34 @@ struct DuelWeaponControls: UIViewRepresentable {
         let canAct = fighter.stun == 0 && fighter.knockdown == 0
         let free = canAct && fighter.attack == nil
         let weaponTitle: String
+        let weaponBadge: String
         switch fighter.hero {
-        case .wuYong: weaponTitle = "野太刀"
-        case .gale: weaponTitle = session.game.legionKingState(index) != nil ? "军团巨剑" : "十字大剑"
+        case .wuYong: weaponTitle = "野太刀"; weaponBadge = "太刀"
+        case .gale:
+            let isLegion = session.game.legionKingState(index) != nil
+            weaponTitle = isLegion ? "军团巨剑" : "十字大剑"
+            weaponBadge = "巨剑"
         case .liu:
             if let emp = session.game.emperorState(index) {
                 weaponTitle = emp.isBeastForm ? "暗影利爪" : "王朝刀锋"
+                weaponBadge = emp.isBeastForm ? "利爪" : "拳刃"
             } else {
                 weaponTitle = "双手巨斧"
+                weaponBadge = "巨斧"
             }
-        case .ember: weaponTitle = session.game.monkeyKingState(index) != nil ? "如意金箍棒" : "双短忍刀"
+        case .ember:
+            let isMonkey = session.game.monkeyKingState(index) != nil
+            weaponTitle = isMonkey ? "如意金箍棒" : "双短忍刀"
+            weaponBadge = isMonkey ? "金箍" : "双刀"
         }
         view.setState(.init(
             enabled: true,
             ready: canAct && (fighter.attack == nil || fighter.attack?.move == .jab || fighter.attack?.move == .cross),
             description: free ? "可出招" : fighter.attack != nil ? "连招中" : "受击中",
             accessibilityLabel: weaponTitle + "攻击",
-            accentColor: nil
+            accentColor: nil,
+            progress: 1.0,
+            badgeText: weaponBadge
         ), for: .weapon)
 
         let kickLabel = fighter.hero == .wuYong ? "踢击 / 前+踢无情突踢" : "八方向踢击"
@@ -3667,7 +3756,9 @@ struct DuelWeaponControls: UIViewRepresentable {
             ready: free,
             description: free ? "可出招" : fighter.attack != nil ? "收招中" : "受击中",
             accessibilityLabel: kickLabel,
-            accentColor: nil
+            accentColor: nil,
+            progress: 1.0,
+            badgeText: "踢技"
         ), for: .kick)
 
         // Ranged button: hero signature tactical ability on dedicated SF4 Arena cooldowns
@@ -3676,128 +3767,195 @@ struct DuelWeaponControls: UIViewRepresentable {
         let monkeyGold = UIColor(red: 1.0, green: 0.78, blue: 0.22, alpha: 1)
         if let shogun = session.game.shogunState(index) {
             let ready = shogun.isCompanionAvailable && fighter.health > 0 && fighter.knockdown == 0
+            let maxCd = CGFloat(shogun.agonyRemainingTicks > 0 ? DuelShogunState.companionAgonyCooldownTicks : DuelShogunState.companionCooldownTicks)
+            let progress: CGFloat = shogun.companionPhase == .unconscious ? 0
+                : (shogun.companionCooldown > 0 ? max(0, 1 - CGFloat(shogun.companionCooldown) / maxCd) : 1)
             let desc = shogun.companionPhase == .unconscious ? "死士昏迷" :
                 shogun.companionCooldown > 0 ? "死士冷却 \((shogun.companionCooldown + 59) / 60)s" :
                 ready ? "死士突袭就绪" : "死士行动中"
+            let badge = shogun.companionPhase == .unconscious ? "昏迷" :
+                shogun.companionCooldown > 0 ? "\((shogun.companionCooldown + 59) / 60)s" :
+                ready ? "死士" : "突袭"
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: "死士突袭",
-                                accentColor: ready ? shadowIceCyan : nil), for: .ranged)
+                                accentColor: ready ? shadowIceCyan : nil,
+                                progress: progress,
+                                badgeText: badge), for: .ranged)
         } else if let emp = session.game.emperorState(index) {
             let ready = free && emp.canCastRanged
+            let maxCd = CGFloat(emp.isBeastForm ? 95 : DuelEmperorState.rangedCooldownTicks)
+            let progress: CGFloat = emp.rangedCooldown > 0 ? max(0, 1 - CGFloat(emp.rangedCooldown) / maxCd) : 1
             let desc = emp.rangedCooldown > 0 ? "飞镖冷却 \((emp.rangedCooldown + 59) / 60)s" :
                 ready ? (emp.isBeastForm ? "暗影毒刺就绪" : "暗影飞镖就绪") : "收招中"
+            let badge = emp.rangedCooldown > 0 ? "\((emp.rangedCooldown + 59) / 60)s" : (emp.isBeastForm ? "毒刺" : "飞镖")
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: emp.isBeastForm ? "暗影毒刺" : "暗影飞镖",
-                                accentColor: ready ? emperorViolet : nil), for: .ranged)
+                                accentColor: ready ? emperorViolet : nil,
+                                progress: progress,
+                                badgeText: badge), for: .ranged)
         } else if let lk = session.game.legionKingState(index) {
             let ready = free && lk.canCastChain
+            let progress: CGFloat = lk.chainCooldown > 0 ? max(0, 1 - CGFloat(lk.chainCooldown) / CGFloat(DuelLegionKingState.chainCooldownTicks)) : 1
             let desc = lk.chainActiveTicks > 0 ? "锁链拉扯中！" :
                 lk.chainCooldown > 0 ? "锁链冷却 \((lk.chainCooldown + 59) / 60)s" :
                 ready ? "暗影锁链就绪" : "收招中"
+            let badge = lk.chainCooldown > 0 ? "\((lk.chainCooldown + 59) / 60)s" : "锁链"
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: "暗影锁链",
-                                accentColor: ready ? shadowIceCyan : nil), for: .ranged)
+                                accentColor: ready ? shadowIceCyan : nil,
+                                progress: progress,
+                                badgeText: badge), for: .ranged)
         } else if let mk = session.game.monkeyKingState(index) {
             let ready = free && (mk.isPerchedOnPillar || mk.canEnterAscension)
+            let progress: CGFloat = mk.ascensionCooldown > 0 ? max(0, 1 - CGFloat(mk.ascensionCooldown) / CGFloat(DuelMonkeyKingState.ascensionCooldownTicks)) : 1
             let desc = mk.isPerchedOnPillar ? "攀棍高位！按武器/暗影下砸" :
                 mk.ascensionCooldown > 0 ? "攀棍冷却 \((mk.ascensionCooldown + 59) / 60)s" :
                 ready ? "腾云攀棍就绪" : "收招中"
+            let badge = mk.isPerchedOnPillar ? "凌空" : (mk.ascensionCooldown > 0 ? "\((mk.ascensionCooldown + 59) / 60)s" : "攀棍")
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: mk.isPerchedOnPillar ? "腾云前冲" : "腾云攀棍",
-                                accentColor: (mk.isPerchedOnPillar || ready) ? monkeyGold : nil), for: .ranged)
+                                accentColor: (mk.isPerchedOnPillar || ready) ? monkeyGold : nil,
+                                progress: progress,
+                                badgeText: badge), for: .ranged)
         } else if let nonna = session.game.nonnaState(index) {
             let recalling = nonna.owlPhase == .latched || nonna.owlPhase == .outbound
             let ready = recalling || (free && nonna.canLaunchOwl)
+            let progress: CGFloat = nonna.owlCooldown > 0 ? max(0, 1 - CGFloat(nonna.owlCooldown) / CGFloat(DuelNonnaState.owlCooldownTicks)) : 1
             let desc = recalling ? "再次点击召回定身！" :
                 nonna.owlCooldown > 0 ? "灵枭冷却 \((nonna.owlCooldown + 59) / 60)s" :
                 ready ? "灵枭扑击就绪" : "灵枭飞行中"
+            let badge = recalling ? "召回" : (nonna.owlCooldown > 0 ? "\((nonna.owlCooldown + 59) / 60)s" : "灵枭")
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: recalling ? "召回灵枭" : "灵枭扑击",
-                                accentColor: ready ? UIColor.systemOrange : nil), for: .ranged)
+                                accentColor: ready ? UIColor.systemOrange : nil,
+                                progress: progress,
+                                badgeText: badge), for: .ranged)
         } else if let inq = session.game.inquisitorState(index) {
             let ready = free && inq.canCastSalvation
+            let progress: CGFloat = inq.rangedCooldown > 0 ? max(0, 1 - CGFloat(inq.rangedCooldown) / CGFloat(DuelInquisitorState.rangedCooldownTicks)) : 1
             let desc = inq.rangedCooldown > 0 ? "圣光冷却 \((inq.rangedCooldown + 59) / 60)s" :
                 ready ? "救赎圣光就绪" : "收招中"
             view.setState(.init(enabled: true, ready: ready,
                                 description: desc,
                                 accessibilityLabel: "救赎圣光柱",
-                                accentColor: ready ? UIColor.systemYellow : nil), for: .ranged)
+                                accentColor: ready ? UIColor.systemYellow : nil,
+                                progress: progress,
+                                badgeText: inq.rangedCooldown > 0 ? "\((inq.rangedCooldown + 59) / 60)s" : "圣光"), for: .ranged)
         } else if let mid = session.game.midnightState(index) {
             let ready = free && mid.canCastKunai
+            let progress: CGFloat = mid.rangedCooldown > 0 ? max(0, 1 - CGFloat(mid.rangedCooldown) / CGFloat(DuelMidnightState.rangedCooldownTicks)) : 1
             let desc = mid.rangedCooldown > 0 ? "苦无冷却 \((mid.rangedCooldown + 59) / 60)s" :
                 ready ? "暗影苦无就绪" : "收招中"
             view.setState(.init(enabled: true, ready: ready,
                                 description: desc,
                                 accessibilityLabel: "暗影苦无",
-                                accentColor: ready ? shadowIceCyan : nil), for: .ranged)
+                                accentColor: ready ? shadowIceCyan : nil,
+                                progress: progress,
+                                badgeText: mid.rangedCooldown > 0 ? "\((mid.rangedCooldown + 59) / 60)s" : "苦无"), for: .ranged)
         }
 
-        // Shadow button: pure primary resource + directional 搓招 hints
+        // Shadow button: pure primary resource + directional 搓招 hints + live circular fill ring!
         if let shogun = session.game.shogunState(index) {
-            let ready = free && fighter.y == 0 && shogun.canUseShadowAbility
+            let ready = canAct && fighter.y == 0 && shogun.canUseShadowAbility
+            let progress: CGFloat = shogun.isCataclysm ? 1.0
+                : (shogun.shadowAbilityCooldown > 0
+                    ? max(0, 1 - CGFloat(shogun.shadowAbilityCooldown) / CGFloat(DuelShogunState.shadowAbilityCooldownTicks))
+                    : min(1.0, CGFloat(shogun.shadowEnergy) / CGFloat(DuelShogunState.shadowFormThreshold)))
             let desc = shogun.isCataclysm ? "灾变决杀！" :
                 shogun.shadowAbilityCooldown > 0 ? "暗影冷却 \((shogun.shadowAbilityCooldown + 59) / 60)s" :
                 shogun.isInShadow ? "前报复 / 后暴政" : "暗影 \(shogun.shadowEnergy)/100"
+            let badge = shogun.isCataclysm ? "灾变" :
+                shogun.shadowAbilityCooldown > 0 ? "\((shogun.shadowAbilityCooldown + 59) / 60)s" :
+                shogun.isInShadow ? "暗影技" : "\(min(99, shogun.shadowEnergy))%"
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: shogun.isCataclysm ? "暗影灾变决杀" : "幕府暗影技",
-                                accentColor: shogun.isCataclysm ? UIColor.systemRed : (ready ? shadowIceCyan : nil)), for: .shadow)
+                                accentColor: shogun.isCataclysm ? UIColor.systemRed : (ready ? shadowIceCyan : nil),
+                                progress: progress,
+                                badgeText: badge), for: .shadow)
         } else if let emp = session.game.emperorState(index) {
-            let ready = free && fighter.y == 0 && (emp.canTransformToBeast || emp.canCastBeastShadow)
+            let ready = canAct && fighter.y == 0 && (emp.canTransformToBeast || emp.canCastBeastShadow)
+            let progress = min(1.0, CGFloat(emp.shadowEnergy) / CGFloat(DuelEmperorState.maxShadowEnergy))
             let desc = emp.isBeastForm
                 ? (emp.canCastBeastShadow ? "暗影跃爆就绪！" : "暗影兽 · 能量 \(emp.shadowEnergy)/100")
                 : (emp.canTransformToBeast ? "满能化形暗影兽！" : "暗影 \(emp.shadowEnergy)/100")
+            let badge = ready ? (emp.isBeastForm ? "跃爆" : "化兽") : "\(emp.shadowEnergy)%"
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: emp.isBeastForm ? "暗影跃爆" : "化形暗影兽",
-                                accentColor: ready ? emperorViolet : (emp.isBeastForm ? shadowIceCyan : nil)), for: .shadow)
+                                accentColor: ready ? emperorViolet : (emp.isBeastForm ? shadowIceCyan : nil),
+                                progress: progress,
+                                badgeText: badge), for: .shadow)
         } else if let lk = session.game.legionKingState(index) {
-            let ready = free && fighter.y == 0 && lk.canCastShadowAbility
+            let ready = canAct && fighter.y == 0 && lk.canCastShadowAbility
+            let progress = min(1.0, CGFloat(lk.shadowEnergy) / CGFloat(DuelLegionKingState.maxShadowEnergy))
             let desc = lk.canCastShadowAbility ? "前哀恸祈祷 / 下裂地斩！" :
                 lk.isInDarkIncarnation ? "暗黑化身 · 暗影 \(lk.shadowEnergy)/100" :
                 "暗影 \(lk.shadowEnergy)/100"
+            let badge = ready ? "裂地" : "\(lk.shadowEnergy)%"
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: "军团暗影技",
-                                accentColor: ready ? shadowIceCyan : (lk.isInDarkIncarnation ? emperorViolet : nil)), for: .shadow)
+                                accentColor: ready ? shadowIceCyan : (lk.isInDarkIncarnation ? emperorViolet : nil),
+                                progress: progress,
+                                badgeText: badge), for: .shadow)
         } else if let mk = session.game.monkeyKingState(index) {
-            let ready = free && mk.canCastHeavenlyPillar
+            let ready = canAct && mk.canCastHeavenlyPillar
+            let progress: CGFloat = mk.isPerchedOnPillar ? 1.0 : min(1.0, CGFloat(mk.shadowEnergy) / CGFloat(DuelMonkeyKingState.maxShadowEnergy))
             let desc = mk.isPerchedOnPillar ? "棍顶天柱破防砸！" :
                 mk.canCastHeavenlyPillar ? "天柱破防砸就绪！" :
                 mk.hasHeavenlyAura ? "斗战神威 · 暗影 \(mk.shadowEnergy)/100" :
                 "暗影 \(mk.shadowEnergy)/100"
+            let badge = ready ? "神柱" : "\(mk.shadowEnergy)%"
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: "天柱破防砸",
-                                accentColor: ready ? monkeyGold : nil), for: .shadow)
+                                accentColor: ready ? monkeyGold : nil,
+                                progress: progress,
+                                badgeText: badge), for: .shadow)
         } else if let inq = session.game.inquisitorState(index) {
-            let ready = free && fighter.y == 0 && (inq.isInFormOfLight || inq.canEnterFormOfLight || inq.canCastDeliverance)
+            let ready = canAct && fighter.y == 0 && (inq.isInFormOfLight || inq.canEnterFormOfLight || inq.canCastDeliverance)
+            let progress = min(1.0, CGFloat(inq.lightPower) / CGFloat(DuelInquisitorState.maxLightPower))
             let desc = inq.isInFormOfLight ? "高塔教条旋斩！" :
                 inq.canEnterFormOfLight ? "开启圣光形态！" :
                 inq.canCastDeliverance ? "圣裁破防 · 圣光 \(inq.lightPower)/100" :
                 "圣裁冷却 \((inq.deliveranceCooldown + 59) / 60)s · 圣光 \(inq.lightPower)/100"
+            let badge = inq.isInFormOfLight ? "旋斩" : (inq.canEnterFormOfLight ? "圣光" : (inq.canCastDeliverance ? "圣裁" : "\(inq.lightPower)%"))
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: inq.isInFormOfLight ? "高塔教条" : inq.canEnterFormOfLight ? "圣光形态" : "圣裁破防斩",
-                                accentColor: (inq.isInFormOfLight || inq.canEnterFormOfLight) ? UIColor.systemYellow : (ready ? UIColor.systemOrange : nil)), for: .shadow)
+                                accentColor: (inq.isInFormOfLight || inq.canEnterFormOfLight) ? UIColor.systemYellow : (ready ? UIColor.systemOrange : nil),
+                                progress: progress,
+                                badgeText: badge), for: .shadow)
         } else if let nonna = session.game.nonnaState(index) {
             let canSummonWolf = nonna.isInFlameForm && !nonna.wolfActive
-            let ready = free && fighter.y == 0 && (nonna.canEnterFlameForm || canSummonWolf)
+            let ready = canAct && fighter.y == 0 && (nonna.canEnterFlameForm || canSummonWolf)
+            let progress = min(1.0, CGFloat(nonna.flamePower) / 30.0)
             let desc = canSummonWolf ? "烈焰召狼！" :
                 nonna.isInFlameForm ? "烈焰破防真身！" :
                 nonna.canEnterFlameForm ? "烈焰形态就绪 (\(nonna.flamePower))!" :
                 "怒火 \(nonna.flamePower)/30"
+            let badge = canSummonWolf ? "召狼" : (nonna.isInFlameForm ? "炎形态" : (nonna.canEnterFlameForm ? "燃炎" : "\(nonna.flamePower)"))
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: canSummonWolf ? "召唤花焰灵狼" : "烈焰形态",
-                                accentColor: (nonna.isInFlameForm || nonna.canEnterFlameForm) ? UIColor.systemOrange : nil), for: .shadow)
+                                accentColor: (nonna.isInFlameForm || nonna.canEnterFlameForm) ? UIColor.systemOrange : nil,
+                                progress: progress,
+                                badgeText: badge), for: .shadow)
         } else if let mid = session.game.midnightState(index) {
-            let ready = free && fighter.y == 0 && (mid.canUseRemoval || mid.canUseBlink)
+            let ready = canAct && fighter.y == 0 && (mid.canUseRemoval || mid.canUseBlink)
+            let progress = min(1.0, CGFloat(mid.shadowEnergy) / CGFloat(DuelMidnightState.maxShadowEnergy))
             let desc = mid.canUseRemoval ? "前抹除 / 后瞬闪" :
                 mid.canUseBlink ? "后+暗影 瞬闪防反" :
                 mid.blinkCooldown > 0 ? "瞬闪冷却 \((mid.blinkCooldown + 59) / 60)s · 影能 \(mid.shadowEnergy)/100" :
                 "影能 \(mid.shadowEnergy)/50"
+            let badge = mid.canUseRemoval ? "抹除" : (mid.canUseBlink ? "瞬闪" : "\(mid.shadowEnergy)%")
             view.setState(.init(enabled: true, ready: ready, description: desc,
                                 accessibilityLabel: mid.canUseRemoval ? "暗影抹除 / 瞬闪" : "瞬闪防反",
-                                accentColor: ready ? shadowIceCyan : nil), for: .shadow)
+                                accentColor: ready ? shadowIceCyan : nil,
+                                progress: progress,
+                                badgeText: badge), for: .shadow)
         } else {
+            let progress = min(1.0, CGFloat(fighter.energy) / 100.0)
             view.setState(.init(enabled: true, ready: free && fighter.energy == 100,
                                 description: "能量 \(fighter.energy)/100",
-                                accessibilityLabel: "暗影能力", accentColor: nil), for: .shadow)
+                                accessibilityLabel: "暗影能力", accentColor: nil,
+                                progress: progress,
+                                badgeText: fighter.energy == 100 ? "大招" : "\(fighter.energy)%"), for: .shadow)
         }
     }
     static func dismantleUIView(_ view: DuelSourceControlsView, coordinator: ()) { view.shutdown() }

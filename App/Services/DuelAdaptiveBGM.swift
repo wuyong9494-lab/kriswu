@@ -147,14 +147,14 @@ final class DuelAdaptiveBGM: NSObject {
             basePlayer.volume = 0
             intensePlayer.volume = 0
         case .lobby:
-            basePlayer.volume = 0.20
+            basePlayer.volume = 0.16
             intensePlayer.volume = 0.0
-            eq.bands.first?.frequency = 2_400
+            eq.bands.first?.frequency = 2_800
         case .battle:
-            basePlayer.volume = 0.25 - 0.06 * shadowWorldAmount
-            intensePlayer.volume = 0.26 * matchPointIntensity * (1.0 - 0.25 * shadowWorldAmount)
-            // Warm cinematic low-pass sweep: 3.4kHz rich Taiko/low-strings -> 680Hz deep Shadow World pulse!
-            let cutoff: Float = 3_400.0 * pow(680.0 / 3_400.0, shadowWorldAmount)
+            basePlayer.volume = 0.20 - 0.05 * shadowWorldAmount
+            intensePlayer.volume = 0.22 * matchPointIntensity * (1.0 - 0.25 * shadowWorldAmount)
+            // Warm cinematic low-pass sweep: 4.2kHz rich Guqin/O-Daiko -> 760Hz deep Shadow World pulse
+            let cutoff: Float = 4_200.0 * pow(760.0 / 4_200.0, shadowWorldAmount)
             eq.bands.first?.frequency = cutoff
         }
     }
@@ -247,174 +247,253 @@ final class DuelAdaptiveBGM: NSObject {
         let intenseR: [Float]
     }
 
-    /// Pure deterministic synthesis of an 8-second (4-bar @ 120 BPM) Eastern D-Hirajoshi martial loop.
+    /// Pure deterministic synthesis of a 16-second (4 slow bars @ 60 BPM) acoustic Eastern martial-arts
+    /// soundscape: autumn mountain wind, physical-modeling Karplus-Strong plucked Guqin/Koto with wood
+    /// body resonance, circular-membrane multi-modal O-Daiko war drums, dry Hyoshigi wooden clappers,
+    /// and sparse bronze temple bell — ZERO electronic synth oscillators or robotic arpeggios.
     nonisolated private static func synthesizeLoops(sampleRate sr: Double) -> RenderedLoops {
-        let bpm = 120.0
-        let beatSec = 60.0 / bpm
-        let totalBeats = 16 // 4 bars of 4/4 = exactly 8.0 seconds
-        let totalSamples = Int(Double(totalBeats) * beatSec * sr)
+        let durSec = 16.0
+        let totalSamples = Int(durSec * sr)
         var baseL = [Float](repeating: 0, count: totalSamples)
         var baseR = [Float](repeating: 0, count: totalSamples)
         var intenseL = [Float](repeating: 0, count: totalSamples)
         var intenseR = [Float](repeating: 0, count: totalSamples)
 
-        // D Hirajoshi / Eastern martial pentatonic scale frequencies (Hz)
-        let d2 = 73.42, a2 = 110.00, d3 = 146.83, e3 = 164.81, f3 = 174.61
-        let a3 = 220.00, bb3 = 233.08, d4 = 293.66, e4 = 329.63, f4 = 349.23, a4 = 440.00
-
-        var rng: UInt64 = 0x2026_0519
+        var rng: UInt64 = 0x2026_0911
         func nextNoise() -> Double {
             rng = rng &* 6364136223846793005 &+ 1442695040888963407
             let v = Int32(bitPattern: UInt32(truncatingIfNeeded: rng >> 32))
             return Double(v) / Double(Int32.max)
         }
 
-        // 1. Warm atmospheric D2+A2 temple drone pad (seamless phase across exact loop period)
-        let d2Cycles = (d2 * Double(totalSamples) / sr).rounded()
-        let a2Cycles = (a2 * Double(totalSamples) / sr).rounded()
+        // 1. Subtle autumn mountain courtyard wind (3-pole pink noise + slow dual bandpass, zero synth hum)
+        var b0 = 0.0, b1 = 0.0, b2 = 0.0
+        var lpL = 0.0, bpL = 0.0, lpR = 0.0, bpR = 0.0
         for i in 0..<totalSamples {
             let phaseT = Double(i) / Double(totalSamples)
-            let swell = 0.72 + 0.28 * sin(2.0 * .pi * phaseT * 2.0)
-            let p1 = sin(2.0 * .pi * d2Cycles * phaseT) * 0.14
-            let p2 = sin(2.0 * .pi * a2Cycles * phaseT + 0.4) * 0.08
-            let p3 = sin(2.0 * .pi * (d2Cycles * 2.0) * phaseT + 1.1) * 0.04
-            let v = Float((p1 + p2 + p3) * swell)
-            baseL[i] += v * 0.96
-            baseR[i] += v * 1.04
+            let w = nextNoise()
+            b0 = 0.997 * b0 + w * 0.029
+            b1 = 0.985 * b1 + w * 0.032
+            b2 = 0.950 * b2 + w * 0.048
+            let pink = (b0 + b1 + b2) * 0.35
+            let swell = 0.55 + 0.45 * sin(2.0 * .pi * phaseT * 2.0)
+            let fL = 260.0 + 110.0 * sin(2.0 * .pi * phaseT)
+            let fR = 310.0 + 95.0 * cos(2.0 * .pi * phaseT)
+            let aL = min(0.35, 2.0 * .pi * fL / sr)
+            let aR = min(0.35, 2.0 * .pi * fR / sr)
+            lpL += aL * (pink - lpL); bpL += (aL * 0.45) * (lpL - bpL)
+            lpR += aR * (pink - lpR); bpR += (aR * 0.45) * (lpR - bpR)
+            baseL[i] += Float((lpL - bpL) * 0.14 * swell)
+            baseR[i] += Float((lpR - bpR) * 0.14 * swell)
         }
 
-        // Helper: add Taiko drum hit wrapping cleanly around loop boundary!
-        func addTaiko(atBeat beat: Double, pitch: Double, gain: Double, pan: Double, toIntense: Bool) {
-            let startIdx = Int((beat * beatSec * sr).rounded()) % totalSamples
-            let hitLen = Int(0.42 * sr)
-            var phase = 0.0
-            let lg = Float(gain * (0.5 - pan * 0.45))
-            let rg = Float(gain * (0.5 + pan * 0.45))
-            for k in 0..<hitLen {
-                let sec = Double(k) / sr
-                let f = pitch * (0.56 + 0.75 * exp(-sec * 22.0))
-                phase += 2.0 * .pi * f / sr
-                let skin = tanh(sin(phase) * 1.7) * exp(-sec * 9.5)
-                let slap = nextNoise() * exp(-sec * 65.0) * 0.26
-                let sample = Float((skin + slap) * min(1.0, Double(k) / 18.0))
-                let idx = (startIdx + k) % totalSamples
-                if toIntense {
-                    intenseL[idx] += sample * lg
-                    intenseR[idx] += sample * rg
-                } else {
-                    baseL[idx] += sample * lg
-                    baseR[idx] += sample * rg
-                }
+        // 2. Physical-modeling Karplus-Strong Guqin / Koto silk string + wooden soundbox resonance
+        func addGuqin(atSec: Double, freq: Double, duration: Double, gain: Double, pan: Double, toIntense: Bool) {
+            let startIdx = Int((atSec * sr).rounded()) % totalSamples
+            let length = Int(duration * sr)
+            let pLen = max(12, Int((sr / freq).rounded()))
+            var ring = [Double](repeating: 0, count: pLen)
+            var plp = 0.0
+            for k in 0..<pLen {
+                plp += 0.32 * (nextNoise() - plp)
+                ring[k] = plp * sin(.pi * Double(k) / Double(pLen))
             }
-        }
-
-        // Helper: add plucked Guzheng / Shamisen string note with harmonic overtones & stereo width!
-        func addGuzheng(atBeat beat: Double, freq: Double, duration: Double, gain: Double, pan: Double, toIntense: Bool) {
-            let startIdx = Int((beat * beatSec * sr).rounded()) % totalSamples
-            let len = Int(duration * sr)
-            let lg = Float(gain * (0.55 - pan * 0.42))
-            let rg = Float(gain * (0.55 + pan * 0.42))
-            for k in 0..<len {
-                let sec = Double(k) / sr
-                let pluck = nextNoise() * exp(-sec * 85.0) * 0.22
-                let vib = 1.0 + 0.004 * sin(2.0 * .pi * 5.2 * sec)
-                let h1 = sin(2.0 * .pi * freq * vib * sec) * exp(-sec * 4.2) * 0.56
-                let h2 = sin(2.0 * .pi * freq * 2.0 * sec) * exp(-sec * 7.8) * 0.28
-                let h3 = sin(2.0 * .pi * freq * 3.0 * sec) * exp(-sec * 12.5) * 0.14
-                let env = min(1.0, Double(k) / 22.0) * (sec > duration - 0.04 ? max(0, (duration - sec) / 0.04) : 1.0)
-                let s = Float((pluck + h1 + h2 + h3) * env)
-                let idx = (startIdx + k) % totalSamples
-                if toIntense {
-                    intenseL[idx] += s * lg
-                    intenseR[idx] += s * rg
-                } else {
-                    baseL[idx] += s * lg
-                    baseR[idx] += s * rg
-                }
-            }
-        }
-
-        // Helper: breathy Shakuhachi flute phrase
-        func addFlute(atBeat beat: Double, freq: Double, duration: Double, gain: Double, pan: Double) {
-            let startIdx = Int((beat * beatSec * sr).rounded()) % totalSamples
-            let len = Int(duration * sr)
+            var prevS = 0.0
+            var bodyY1 = 0.0, bodyY2 = 0.0
+            let rb = exp(-.pi * 85.0 / sr)
+            let cb = -2.0 * rb * cos(2.0 * .pi * 215.0 / sr)
+            let a2b = rb * rb
             let lg = Float(gain * (0.55 - pan * 0.40))
             let rg = Float(gain * (0.55 + pan * 0.40))
-            var lp = 0.0
-            for k in 0..<len {
+            var dIdx = 0
+            for k in 0..<length {
                 let sec = Double(k) / sr
-                let t = sec / duration
-                let bend = 1.0 - 0.025 * exp(-sec * 14.0) + 0.006 * sin(2.0 * .pi * 5.4 * sec)
-                let tone = sin(2.0 * .pi * freq * bend * sec) * 0.52 + sin(2.0 * .pi * freq * 2.0 * sec) * 0.14
-                let nv = nextNoise()
-                lp += 0.18 * (nv - lp)
-                let breath = (nv - lp) * 0.22
-                let env = min(1.0, t / 0.14) * min(1.0, (1.0 - t) / 0.20)
-                let s = Float((tone + breath) * env)
-                let idx = (startIdx + k) % totalSamples
-                baseL[idx] += s * lg
-                baseR[idx] += s * rg
+                let cur = ring[dIdx]
+                let nxt = ring[(dIdx + 1) % pLen]
+                let avg = 0.5 * (cur + nxt)
+                let filt = (0.78 * avg + 0.22 * prevS) * 0.9945
+                prevS = filt
+                ring[dIdx] = filt
+                dIdx = (dIdx + 1) % pLen
+                let by = (1.0 - a2b) * 0.25 * filt - cb * bodyY1 - a2b * bodyY2
+                bodyY2 = bodyY1; bodyY1 = by
+                let fadeOut = sec > duration - 0.12 ? max(0.0, (duration - sec) / 0.12) : 1.0
+                let env = min(1.0, Double(k) / 55.0) * fadeOut
+                let s = Float((filt * 0.85 + by * 0.45) * env)
+                let wi = (startIdx + k) % totalSamples
+                if toIntense {
+                    intenseL[wi] += s * lg
+                    intenseR[wi] += s * rg
+                } else {
+                    baseL[wi] += s * lg
+                    baseR[wi] += s * rg
+                }
             }
         }
 
-        // 2. Base Layer Taiko War Rhythm (4 bars)
+        // 3. Acoustic O-Daiko war drum (circular membrane Bessel modes 1.0, 1.593, 2.136, 2.296 + leather mallet)
+        func addODaiko(atSec: Double, f0: Double, gain: Double, pan: Double, toIntense: Bool) {
+            let startIdx = Int((atSec * sr).rounded()) % totalSamples
+            let length = Int(0.85 * sr)
+            let modes: [(Double, Double, Double)] = [
+                (1.0, 0.72, 4.8), (1.593, 0.28, 9.5), (2.136, 0.14, 15.0), (2.296, 0.10, 19.0)
+            ]
+            var p0 = 0.0, p1 = 0.0, p2 = 0.0, p3 = 0.0
+            var lp = 0.0
+            let lg = Float(gain * (0.52 - pan * 0.36))
+            let rg = Float(gain * (0.52 + pan * 0.36))
+            for k in 0..<length {
+                let sec = Double(k) / sr
+                let pitchEnv = 1.0 + 0.34 * exp(-sec * 36.0)
+                let step = 2.0 * .pi * f0 * pitchEnv / sr
+                p0 += step * modes[0].0
+                p1 += step * modes[1].0
+                p2 += step * modes[2].0
+                p3 += step * modes[3].0
+                let s = sin(p0) * modes[0].1 * exp(-sec * modes[0].2)
+                    + sin(p1) * modes[1].1 * exp(-sec * modes[1].2)
+                    + sin(p2) * modes[2].1 * exp(-sec * modes[2].2)
+                    + sin(p3) * modes[3].1 * exp(-sec * modes[3].2)
+                let nv = nextNoise()
+                lp += 0.14 * (nv - lp)
+                let mallet = lp * exp(-sec * 52.0) * 0.55
+                let body = Float(tanh((s + mallet) * 1.35) * min(1.0, Double(k) / 28.0))
+                let wi = (startIdx + k) % totalSamples
+                if toIntense {
+                    intenseL[wi] += body * lg
+                    intenseR[wi] += body * rg
+                } else {
+                    baseL[wi] += body * lg
+                    baseR[wi] += body * rg
+                }
+            }
+        }
+
+        // 4. Dry wooden Hyoshigi / Shime-daiko rim clack
+        func addHyoshigi(atSec: Double, gain: Double, pan: Double, toIntense: Bool) {
+            let startIdx = Int((atSec * sr).rounded()) % totalSamples
+            let length = Int(0.08 * sr)
+            var lp = 0.0, bp = 0.0
+            let lg = Float(gain * (0.52 - pan * 0.42))
+            let rg = Float(gain * (0.52 + pan * 0.42))
+            for k in 0..<length {
+                let sec = Double(k) / sr
+                let nv = nextNoise()
+                lp += 0.32 * (nv - lp)
+                bp += 0.14 * (lp - bp)
+                let wood = (lp - bp) * 1.9 + sin(2.0 * .pi * 1680.0 * sec) * 0.22 + sin(2.0 * .pi * 2410.0 * sec) * 0.15
+                let s = Float(wood * exp(-sec * 72.0) * min(1.0, Double(k) / 8.0))
+                let wi = (startIdx + k) % totalSamples
+                if toIntense {
+                    intenseL[wi] += s * lg
+                    intenseR[wi] += s * rg
+                } else {
+                    baseL[wi] += s * lg
+                    baseR[wi] += s * rg
+                }
+            }
+        }
+
+        // 5. Distant bronze temple bell (inharmonic bronze ratios)
+        func addTempleBell(atSec: Double, f0: Double, gain: Double, pan: Double) {
+            let startIdx = Int((atSec * sr).rounded()) % totalSamples
+            let length = Int(3.8 * sr)
+            let partials: [(Double, Double, Double)] = [
+                (1.0, 0.45, 0.9), (2.01, 0.22, 1.5), (2.756, 0.16, 2.2), (4.07, 0.08, 3.6)
+            ]
+            var lp = 0.0
+            let lg = Float(gain * (0.52 - pan * 0.35))
+            let rg = Float(gain * (0.52 + pan * 0.35))
+            for k in 0..<length {
+                let sec = Double(k) / sr
+                let nv = nextNoise()
+                lp += 0.12 * (nv - lp)
+                let mallet = lp * exp(-sec * 42.0) * 0.25
+                var b = 0.0
+                for (r, g, dec) in partials {
+                    b += sin(2.0 * .pi * f0 * r * sec) * g * exp(-sec * dec)
+                }
+                let tail = sec > 3.5 ? max(0.0, (3.8 - sec) / 0.3) : 1.0
+                let s = Float((b + mallet) * min(1.0, Double(k) / 60.0) * tail)
+                let wi = (startIdx + k) % totalSamples
+                baseL[wi] += s * lg
+                baseR[wi] += s * rg
+            }
+        }
+
+        // Base Layer: spacious, cinematic martial temple pulse
+        let baseDrums: [(Double, Double, Double, Double)] = [
+            (0.0, 56, 0.62, -0.10), (1.75, 68, 0.28, 0.22), (2.5, 58, 0.44, -0.05),
+            (4.0, 54, 0.58, -0.12), (5.5, 74, 0.24, 0.25), (6.5, 60, 0.46, 0.08), (7.5, 72, 0.30, -0.20),
+            (8.0, 56, 0.64, -0.08), (9.75, 70, 0.28, 0.18), (10.5, 58, 0.46, -0.04),
+            (12.0, 54, 0.58, -0.10), (13.5, 76, 0.26, 0.22), (14.5, 62, 0.48, -0.06), (15.25, 68, 0.34, 0.15)
+        ]
+        for (t, f0, g, p) in baseDrums {
+            addODaiko(atSec: t, f0: f0, gain: g, pan: p, toIntense: false)
+        }
+        for (t, g, p) in [(3.5, 0.16, 0.35), (7.75, 0.18, -0.35), (11.5, 0.16, 0.32), (15.65, 0.20, -0.30)] {
+            addHyoshigi(atSec: t, gain: g, pan: p, toIntense: false)
+        }
+        let guqinPhrases: [(Double, Double, Double, Double, Double)] = [
+            (0.25, 146.83, 2.6, 0.52, -0.32),
+            (2.00, 220.00, 2.0, 0.44,  0.28),
+            (3.25, 174.61, 1.8, 0.38, -0.18),
+            (4.50, 164.81, 2.4, 0.46,  0.24),
+            (6.75, 146.83, 2.2, 0.44, -0.28),
+            (8.25, 293.66, 2.5, 0.46,  0.30),
+            (10.0, 233.08, 2.0, 0.42, -0.24),
+            (11.2, 220.00, 2.2, 0.40,  0.22),
+            (12.5, 174.61, 2.4, 0.46, -0.26),
+            (14.75, 164.81, 1.8, 0.38, 0.20)
+        ]
+        for (t, fq, d, g, p) in guqinPhrases {
+            addGuqin(atSec: t, freq: fq, duration: d, gain: g, pan: p, toIntense: false)
+        }
+        addTempleBell(atSec: 0.0, f0: 146.83, gain: 0.16, pan: 0.25)
+        addTempleBell(atSec: 8.0, f0: 110.00, gain: 0.15, pan: -0.25)
+
+        // Match-Point Intense Layer: driving acoustic Shime-daiko & Hyoshigi war percussion + bold Shamisen accents
         for bar in 0..<4 {
-            let b = Double(bar * 4)
-            addTaiko(atBeat: b + 0.0, pitch: 82, gain: 0.42, pan: -0.15, toIntense: false)
-            addTaiko(atBeat: b + 1.5, pitch: 112, gain: 0.26, pan: 0.20, toIntense: false)
-            addTaiko(atBeat: b + 2.0, pitch: 90, gain: 0.34, pan: -0.05, toIntense: false)
-            addTaiko(atBeat: b + 3.25, pitch: 126, gain: 0.22, pan: 0.28, toIntense: false)
+            let b = Double(bar) * 4.0
+            addODaiko(atSec: b + 0.5, f0: 84, gain: 0.34, pan: -0.28, toIntense: true)
+            addODaiko(atSec: b + 1.0, f0: 66, gain: 0.42, pan: 0.22, toIntense: true)
+            addODaiko(atSec: b + 2.0, f0: 92, gain: 0.32, pan: -0.24, toIntense: true)
+            addODaiko(atSec: b + 3.0, f0: 72, gain: 0.40, pan: 0.26, toIntense: true)
+            addODaiko(atSec: b + 3.5, f0: 88, gain: 0.30, pan: -0.18, toIntense: true)
+            addHyoshigi(atSec: b + 1.5, gain: 0.22, pan: 0.34, toIntense: true)
+            addHyoshigi(atSec: b + 3.25, gain: 0.24, pan: -0.34, toIntense: true)
+            addGuqin(atSec: b + 1.0, freq: bar % 2 == 0 ? 293.66 : 233.08, duration: 1.1, gain: 0.34, pan: 0.32, toIntense: true)
+            addGuqin(atSec: b + 2.75, freq: bar % 2 == 0 ? 220.00 : 174.61, duration: 1.0, gain: 0.32, pan: -0.32, toIntense: true)
         }
 
-        // 3. Base Layer Guzheng Pentatonic Ostinato
-        let guzhengNotes: [(Double, Double, Double)] = [
-            (0.0, d3, -0.35), (0.5, a3, 0.30), (1.0, f3, -0.25), (1.5, e3, 0.25),
-            (2.0, d3, -0.35), (2.5, a3, 0.35), (3.0, bb3, -0.20), (3.5, a3, 0.25),
-            (4.0, d3, -0.35), (4.5, d4, 0.32), (5.0, a3, -0.25), (5.5, f3, 0.20),
-            (6.0, e3, -0.30), (6.5, f3, 0.28), (7.0, a3, -0.25), (7.5, e3, 0.30),
-            (8.0, d3, -0.35), (8.5, a3, 0.30), (9.0, bb3, -0.25), (9.5, d4, 0.35),
-            (10.0, f4, -0.20), (10.5, e4, 0.25), (11.0, d4, -0.30), (11.5, a3, 0.25),
-            (12.0, bb3, -0.35), (12.5, a3, 0.30), (13.0, f3, -0.25), (13.5, e3, 0.25),
-            (14.0, d3, -0.35), (14.5, a3, 0.35), (15.0, f3, -0.20), (15.5, e3, 0.25),
-        ]
-        for (beat, freq, pan) in guzhengNotes {
-            addGuzheng(atBeat: beat, freq: freq, duration: 0.62, gain: 0.24, pan: pan, toIntense: false)
-        }
-
-        // 4. Base Layer Shakuhachi Haunted Mountain Motif
-        let flutePhrase: [(Double, Double, Double)] = [
-            (0.0, d4, 1.4), (2.0, f4, 0.9), (3.0, e4, 0.9),
-            (4.0, d4, 1.7), (6.5, a3, 1.2),
-            (8.0, bb3, 1.3), (10.0, d4, 0.9), (11.0, f4, 0.9),
-            (12.0, a4, 1.5), (14.0, e4, 1.7),
-        ]
-        for (beat, freq, dur) in flutePhrase {
-            addFlute(atBeat: beat, freq: freq, duration: dur * beatSec, gain: 0.16, pan: 0.18)
-        }
-
-        // 5. Intense Match-Point Layer (Double-time Taiko & driving Shamisen staccato)
-        for step in 0..<32 {
-            let beat = Double(step) * 0.5
-            let accented = step % 4 == 0 || step % 8 == 3
-            addTaiko(atBeat: beat, pitch: accented ? 148 : 196, gain: accented ? 0.32 : 0.16,
-                     pan: step % 2 == 0 ? -0.38 : 0.38, toIntense: true)
-            let riff = [d4, a3, d4, f4, e4, d4, bb3, a3][step % 8]
-            addGuzheng(atBeat: beat, freq: riff, duration: 0.28, gain: 0.20,
-                       pan: step % 2 == 0 ? 0.35 : -0.35, toIntense: true)
-        }
-
-        // Normalize safely to keep ample headroom beneath combat SFX
-        func limitPeak(_ arr: inout [Float], maxPeak: Float) {
+        // Natural temple courtyard early reflections (37ms & 71ms stereo cross-feed)
+        func applyStoneHall(_ L: inout [Float], _ R: inout [Float], maxPeak: Float) {
+            let d1 = Int(0.037 * sr)
+            let d2 = Int(0.071 * sr)
+            var outL = [Float](repeating: 0, count: totalSamples)
+            var outR = [Float](repeating: 0, count: totalSamples)
             var peak: Float = 0
-            for v in arr { peak = max(peak, abs(v)) }
-            guard peak > maxPeak, peak > 0 else { return }
-            let scale = maxPeak / peak
-            for i in arr.indices { arr[i] *= scale }
+            for i in 0..<totalSamples {
+                let i1 = (i + totalSamples - d1) % totalSamples
+                let i2 = (i + totalSamples - d2) % totalSamples
+                let lv = L[i] + R[i1] * 0.18 + L[i2] * 0.11
+                let rv = R[i] + L[i1] * 0.18 + R[i2] * 0.11
+                outL[i] = lv
+                outR[i] = rv
+                peak = max(peak, max(abs(lv), abs(rv)))
+            }
+            if peak > maxPeak && peak > 0 {
+                let scale = maxPeak / peak
+                for i in 0..<totalSamples {
+                    outL[i] *= scale
+                    outR[i] *= scale
+                }
+            }
+            L = outL
+            R = outR
         }
-        limitPeak(&baseL, maxPeak: 0.72)
-        limitPeak(&baseR, maxPeak: 0.72)
-        limitPeak(&intenseL, maxPeak: 0.68)
-        limitPeak(&intenseR, maxPeak: 0.68)
+        applyStoneHall(&baseL, &baseR, maxPeak: 0.72)
+        applyStoneHall(&intenseL, &intenseR, maxPeak: 0.66)
 
         return RenderedLoops(baseL: baseL, baseR: baseR, intenseL: intenseL, intenseR: intenseR)
     }

@@ -43,6 +43,10 @@ final class DuelSourceControlsView: UIView {
         var accessibilityLabel: String? = nil
         /// Optional hero-themed ring tint for original vector controls (unused when source sprites exist).
         var accentColor: UIColor? = nil
+        /// Live 0...1 charge/cooldown fill ratio rendered as a sleek circular arc around skill buttons.
+        var progress: CGFloat = 1.0
+        /// Optional crisp 2–3 character label tucked inside the bottom rim of original vector buttons.
+        var badgeText: String? = nil
     }
 
     struct Layout {
@@ -145,9 +149,13 @@ final class DuelSourceControlsView: UIView {
     private var cancellingInput = false
     private var inputEpoch: UInt64 = 0
     private var buttons: [Action: DuelSourceTouchControl] = [:]
+    private var buttonBackdrops: [Action: UIImageView] = [:]
+    private var progressTrackLayers: [Action: CAShapeLayer] = [:]
+    private var progressFillLayers: [Action: CAShapeLayer] = [:]
+    private var badgeLabels: [Action: UILabel] = [:]
     private var accessibilityGuardHeld = false
     private let stick = DuelSourceTouchControl(type: .custom)
-    private let stickBackground = UIView()
+    private let stickBackground = UIImageView()
     private let stickKnob = UIImageView()
     private var arrows: [UIImageView] = []
     private var lastLayoutBounds = CGRect.zero
@@ -187,12 +195,12 @@ final class DuelSourceControlsView: UIView {
         stick.accessibilityValue = "居中"
         addSubview(stick)
         stickBackground.isUserInteractionEnabled = false
+        stickBackground.contentMode = .scaleToFill
         if sprites["stick_circle"] != nil {
             stickBackground.backgroundColor = UIColor.white.withAlphaComponent(0.1019607857)
         } else {
-            stickBackground.backgroundColor = UIColor(white: 0.04, alpha: 0.16)
-            stickBackground.layer.borderWidth = 1.1
-            stickBackground.layer.borderColor = UIColor(white: 1.0, alpha: 0.34).cgColor
+            stickBackground.backgroundColor = .clear
+            stickBackground.image = Self.makeOriginalJoystickBaseImage()
         }
         stick.addSubview(stickBackground)
         let origLargeArrow = sprites["stick_arrow"] == nil ? Self.makeOriginalArrowImage(large: true) : nil
@@ -203,14 +211,15 @@ final class DuelSourceControlsView: UIView {
             let arrow = UIImageView(image: img)
             arrow.isUserInteractionEnabled = false
             arrow.contentMode = .scaleToFill
-            arrow.alpha = sprites["stick_arrow"] != nil ? (cardinal ? 0.65 : 0.44) : (cardinal ? 0.38 : 0.22)
+            arrow.alpha = sprites["stick_arrow"] != nil ? (cardinal ? 0.65 : 0.44) : (cardinal ? 0.48 : 0.28)
             stick.addSubview(arrow)
             arrows.append(arrow)
         }
         stickKnob.image = sprites["stick_circle"] ?? Self.makeOriginalKnobImage()
         stickKnob.contentMode = .scaleToFill
-        stickKnob.alpha = sprites["stick_circle"] != nil ? 0.572 : 0.54
+        stickKnob.alpha = sprites["stick_circle"] != nil ? 0.572 : 0.86
         stick.addSubview(stickKnob)
+        let sharedMedallionBackdrop = Self.makeOriginalMedallionBackdropImage()
         for action in Action.allCases {
             let button = DuelSourceTouchControl(type: .custom)
             button.isMultipleTouchEnabled = true
@@ -223,18 +232,57 @@ final class DuelSourceControlsView: UIView {
                 button.setImage(sprite.withRenderingMode(.alwaysOriginal), for: .normal)
                 button.imageView?.contentMode = .scaleToFill
             } else {
-                // Original vector martial iconography styled with SF4 whisper-thin translucency.
+                // Forged-obsidian & brushed-gold martial medallion with crisp Retina iconography
+                let backdrop = UIImageView(image: sharedMedallionBackdrop)
+                backdrop.isUserInteractionEnabled = false
+                backdrop.contentMode = .scaleToFill
+                button.insertSubview(backdrop, at: 0)
+                buttonBackdrops[action] = backdrop
+
                 let icon = Self.makeOriginalActionImage(action)
                 button.setImage(icon.withRenderingMode(.alwaysTemplate), for: .normal)
-                button.tintColor = UIColor(white: 0.96, alpha: 0.90)
+                button.tintColor = UIColor(red: 0.96, green: 0.91, blue: 0.80, alpha: 0.96)
                 button.imageView?.contentMode = .scaleAspectFit
-                button.backgroundColor = UIColor(white: 0.04, alpha: 0.24)
-                button.layer.borderWidth = 1.4
-                button.layer.borderColor = UIColor(white: 1.0, alpha: 0.44).cgColor
+                button.backgroundColor = .clear
+                button.layer.borderWidth = 1.35
+                button.layer.borderColor = UIColor(red: 0.82, green: 0.68, blue: 0.42, alpha: 0.62).cgColor
                 button.layer.shadowColor = UIColor.black.cgColor
-                button.layer.shadowOpacity = 0.32
-                button.layer.shadowRadius = 4
-                button.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+                button.layer.shadowOpacity = 0.58
+                button.layer.shadowRadius = 6
+                button.layer.shadowOffset = CGSize(width: 0, height: 2.5)
+
+                let track = CAShapeLayer()
+                track.fillColor = UIColor.clear.cgColor
+                track.strokeColor = UIColor.white.withAlphaComponent(0.14).cgColor
+                track.lineWidth = 2.6
+                track.isHidden = (action == .weapon || action == .kick)
+                button.layer.addSublayer(track)
+                progressTrackLayers[action] = track
+
+                let fill = CAShapeLayer()
+                fill.fillColor = UIColor.clear.cgColor
+                fill.strokeColor = UIColor(red: 0.36, green: 0.88, blue: 1.0, alpha: 0.95).cgColor
+                fill.lineWidth = 2.8
+                fill.lineCap = .round
+                fill.strokeStart = 0
+                fill.strokeEnd = 1
+                fill.isHidden = (action == .weapon || action == .kick)
+                button.layer.addSublayer(fill)
+                progressFillLayers[action] = fill
+
+                let badge = UILabel()
+                badge.font = .systemFont(ofSize: 8.5, weight: .heavy)
+                badge.textColor = UIColor(red: 0.96, green: 0.90, blue: 0.76, alpha: 0.94)
+                badge.textAlignment = .center
+                badge.adjustsFontSizeToFitWidth = true
+                badge.minimumScaleFactor = 0.68
+                badge.shadowColor = UIColor.black.withAlphaComponent(0.95)
+                badge.shadowOffset = CGSize(width: 0, height: 1)
+                badge.isUserInteractionEnabled = false
+                badge.isAccessibilityElement = false
+                badge.isHidden = true
+                button.addSubview(badge)
+                badgeLabels[action] = badge
             }
             button.activate = { [weak self] in
                 self?.activateAction(action) ?? false
@@ -316,8 +364,36 @@ final class DuelSourceControlsView: UIView {
                                                           bottom: 35 * s, right: 38 * s)
                 }
             } else {
-                let inset = frame.width * 0.22
-                button.imageEdgeInsets = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+                if let backdrop = buttonBackdrops[action] {
+                    backdrop.frame = button.bounds
+                    backdrop.layer.cornerRadius = frame.width / 2
+                    backdrop.clipsToBounds = true
+                    button.sendSubviewToBack(backdrop)
+                }
+                let insetH = frame.width * 0.23
+                let insetTop = frame.height * 0.16
+                let insetBot = frame.height * 0.30
+                button.imageEdgeInsets = UIEdgeInsets(top: insetTop, left: insetH, bottom: insetBot, right: insetH)
+                let ringRadius = max(2, frame.width * 0.5 - 2.2)
+                let ringPath = UIBezierPath(
+                    arcCenter: CGPoint(x: frame.width * 0.5, y: frame.height * 0.5),
+                    radius: ringRadius,
+                    startAngle: -.pi / 2,
+                    endAngle: .pi * 1.5,
+                    clockwise: true
+                ).cgPath
+                progressTrackLayers[action]?.path = ringPath
+                progressFillLayers[action]?.path = ringPath
+                let badgeH: CGFloat = max(11, frame.height * 0.21)
+                if let badge = badgeLabels[action] {
+                    badge.frame = CGRect(
+                        x: frame.width * 0.10,
+                        y: frame.height - badgeH - max(3, frame.height * 0.07),
+                        width: frame.width * 0.80,
+                        height: badgeH
+                    )
+                    button.bringSubviewToFront(badge)
+                }
             }
         }
     }
@@ -627,23 +703,58 @@ final class DuelSourceControlsView: UIView {
         let artworkFade: CGFloat = (opponentProne ? 0.35 : overlapFade) * gamepadFade
         button.alpha = (enabled ? (state.ready ? 2.0 / 3.0 : 0.38) * (isHeld(action) ? 0.7843137 : 1) : 0.22) * artworkFade
         if sprites[action.sprite] == nil {
-            let defaultTint = UIColor(white: 0.96, alpha: 0.56)
-            let accent = state.accentColor ?? defaultTint
+            let brushedGold = UIColor(red: 0.88, green: 0.74, blue: 0.44, alpha: 0.88)
+            let warmIvory = UIColor(red: 0.97, green: 0.93, blue: 0.84, alpha: 0.96)
+            let accent = state.accentColor ?? brushedGold
             let held = isHeld(action)
+            let isSkillSlot = (action == .ranged || action == .shadow)
             let highlighted = state.ready && state.accentColor != nil
-            button.layer.borderColor = (state.ready ? accent : UIColor(white: 0.85, alpha: 0.28)).cgColor
-            button.layer.borderWidth = held ? 2.2 : (highlighted ? 1.8 : 1.3)
-            button.tintColor = state.ready
-                ? (state.accentColor ?? UIColor(white: 0.98, alpha: 0.92))
-                : UIColor(white: 0.80, alpha: 0.62)
+            let clampedProgress = max(0, min(1, state.progress))
+
+            button.layer.borderColor = (held
+                ? warmIvory
+                : (highlighted ? accent : (state.ready ? brushedGold.withAlphaComponent(0.66) : UIColor(white: 0.78, alpha: 0.24)))).cgColor
+            button.layer.borderWidth = held ? 2.2 : (highlighted ? 1.8 : 1.25)
+            button.layer.shadowColor = (highlighted ? accent : UIColor.black).cgColor
+            button.layer.shadowOpacity = highlighted ? 0.78 : 0.56
+            button.layer.shadowRadius = highlighted ? 9 : 6
+
+            button.tintColor = held
+                ? UIColor.white
+                : (highlighted ? accent : (state.ready ? warmIvory : UIColor(white: 0.72, alpha: 0.58)))
             button.backgroundColor = held
-                ? accent.withAlphaComponent(0.30)
-                : (highlighted ? accent.withAlphaComponent(0.18) : UIColor(white: 0.04, alpha: 0.24))
+                ? accent.withAlphaComponent(0.28)
+                : (highlighted ? accent.withAlphaComponent(0.16) : .clear)
+
+            if let track = progressTrackLayers[action], let fill = progressFillLayers[action] {
+                let showRing = isSkillSlot && (clampedProgress < 0.999 || highlighted)
+                track.isHidden = !showRing
+                fill.isHidden = !showRing
+                if showRing {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    fill.strokeEnd = clampedProgress
+                    fill.strokeColor = (state.accentColor ?? UIColor(red: 0.40, green: 0.86, blue: 1.0, alpha: 0.82)).cgColor
+                    fill.lineWidth = highlighted ? 3.2 : 2.6
+                    CATransaction.commit()
+                }
+            }
+
+            if let badge = badgeLabels[action] {
+                let labelText = state.badgeText
+                badge.text = labelText
+                badge.isHidden = (labelText?.isEmpty != false)
+                badge.textColor = highlighted
+                    ? UIColor.white
+                    : (state.ready ? UIColor(red: 0.96, green: 0.89, blue: 0.72, alpha: 0.94) : UIColor(white: 0.82, alpha: 0.72))
+            }
+
             let prefs = DuelControlPreferences.shared
             let opacityScalar = CGFloat(max(0.45, min(1.0, prefs.hudOpacity)))
             let scalePref = CGFloat(max(0.85, min(1.25, prefs.buttonScale)))
-            button.alpha = (enabled ? (held ? 0.88 : (highlighted ? 0.78 : (state.ready ? 0.58 : 0.34))) : 0.22) * artworkFade * opacityScalar
-            let targetScale: CGFloat = ((enabled && held) ? 0.92 : 1.0) * scalePref
+            let readinessAlpha: CGFloat = held ? 0.98 : (highlighted ? 0.94 : (state.ready ? 0.84 : 0.56))
+            button.alpha = (enabled ? readinessAlpha : 0.28) * artworkFade * opacityScalar
+            let targetScale: CGFloat = ((enabled && held) ? 0.91 : 1.0) * scalePref
             let targetTransform = CGAffineTransform(scaleX: targetScale, y: targetScale)
             if button.transform != targetTransform {
                 button.transform = targetTransform
@@ -678,16 +789,17 @@ final class DuelSourceControlsView: UIView {
     private func refreshStickDirection() {
         let usesOriginalArrows = sprites["stick_arrow"] == nil
         let gamepadFade: CGFloat = gamepadConnected ? 0.38 : 1
-        stickKnob.alpha = (sprites["stick_circle"] != nil ? 0.572 : 0.54) * gamepadFade
+        let activeTilt = (direction.x != 0 || direction.y != 0)
+        stickKnob.alpha = (sprites["stick_circle"] != nil ? 0.572 : (activeTilt ? 0.96 : 0.84)) * gamepadFade
         for (index, arrow) in arrows.enumerated() {
             let point = Self.arrowCenters[index]
             let x = point.x == 0 ? 0 : point.x > 0 ? 1 : -1
             let y = point.y == 0 ? 0 : point.y > 0 ? 1 : -1
             let baseAlpha: CGFloat
             if direction.x == x && direction.y == y {
-                baseAlpha = usesOriginalArrows ? 0.90 : 1.0
+                baseAlpha = usesOriginalArrows ? 0.98 : 1.0
             } else if usesOriginalArrows {
-                baseAlpha = index.isMultiple(of: 2) ? 0.38 : 0.22
+                baseAlpha = index.isMultiple(of: 2) ? 0.46 : 0.24
             } else {
                 baseAlpha = index.isMultiple(of: 2) ? 0.572 : 0.403
             }
@@ -706,45 +818,170 @@ final class DuelSourceControlsView: UIView {
         CGPoint(x: 0, y: -180), CGPoint(x: -120, y: -120), CGPoint(x: -180, y: 0), CGPoint(x: -120, y: 120)
     ]
 
-    /// Original CoreGraphics vector chevron for the 8-way joystick (zero third-party sprites).
+    /// Forged-obsidian & brushed-gold circular medallion backdrop for the 4 combat buttons.
+    private static func makeOriginalMedallionBackdropImage() -> UIImage {
+        let size = CGSize(width: 144, height: 144)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(origin: .zero, size: size)
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let radius = size.width * 0.5 - 1
+
+            cg.saveGState()
+            UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).addClip()
+
+            // Deep translucent obsidian radial gradient (rich contrast over bright & dark arenas alike)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let gradColors = [
+                UIColor(red: 0.16, green: 0.17, blue: 0.20, alpha: 0.72).cgColor,
+                UIColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 0.80).cgColor,
+                UIColor(red: 0.03, green: 0.04, blue: 0.05, alpha: 0.88).cgColor
+            ] as CFArray
+            if let radial = CGGradient(colorsSpace: cs, colors: gradColors, locations: [0.0, 0.58, 1.0]) {
+                cg.drawRadialGradient(
+                    radial,
+                    startCenter: CGPoint(x: center.x, y: center.y - radius * 0.32),
+                    startRadius: 2,
+                    endCenter: center,
+                    endRadius: radius,
+                    options: [.drawsAfterEndLocation]
+                )
+            }
+
+            // Subtle upper-rim brushed-metal specular crescent
+            let sheen = UIBezierPath(ovalIn: CGRect(x: 14, y: 6, width: size.width - 28, height: size.height * 0.44))
+            UIColor(red: 0.96, green: 0.90, blue: 0.76, alpha: 0.09).setFill()
+            sheen.fill()
+
+            // Fine inner engraved bronze hairline ring
+            let innerRing = UIBezierPath(ovalIn: rect.insetBy(dx: 8.5, dy: 8.5))
+            innerRing.lineWidth = 1.1
+            UIColor(red: 0.86, green: 0.72, blue: 0.42, alpha: 0.34).setStroke()
+            innerRing.stroke()
+
+            cg.restoreGState()
+        }
+    }
+
+    /// Smoked-obsidian martial compass baseplate for the 8-way joystick.
+    private static func makeOriginalJoystickBaseImage() -> UIImage {
+        let size = CGSize(width: 240, height: 240)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(origin: .zero, size: size)
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let radius = size.width * 0.5 - 2
+
+            cg.saveGState()
+            UIBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).addClip()
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let colors = [
+                UIColor(red: 0.04, green: 0.05, blue: 0.07, alpha: 0.24).cgColor,
+                UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 0.46).cgColor,
+                UIColor(red: 0.12, green: 0.10, blue: 0.08, alpha: 0.56).cgColor
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 0.72, 1.0]) {
+                cg.drawRadialGradient(grad, startCenter: center, startRadius: 8,
+                                      endCenter: center, endRadius: radius, options: [])
+            }
+            cg.restoreGState()
+
+            let outerRim = UIBezierPath(ovalIn: rect.insetBy(dx: 3, dy: 3))
+            outerRim.lineWidth = 2.0
+            UIColor(red: 0.84, green: 0.70, blue: 0.42, alpha: 0.46).setStroke()
+            outerRim.stroke()
+
+            let innerRim = UIBezierPath(ovalIn: rect.insetBy(dx: 16, dy: 16))
+            innerRim.lineWidth = 1.0
+            UIColor(white: 1.0, alpha: 0.14).setStroke()
+            innerRim.stroke()
+
+            // Subtle crosshairs etched inside the compass plate
+            let cross = UIBezierPath()
+            cross.move(to: CGPoint(x: center.x, y: 30))
+            cross.addLine(to: CGPoint(x: center.x, y: size.height - 30))
+            cross.move(to: CGPoint(x: 30, y: center.y))
+            cross.addLine(to: CGPoint(x: size.width - 30, y: center.y))
+            cross.lineWidth = 1.0
+            UIColor(red: 0.86, green: 0.74, blue: 0.48, alpha: 0.12).setStroke()
+            cross.stroke()
+        }
+    }
+
+    /// Forged brushed-gold cardinal / diagonal chevron for the 8-way joystick.
     private static func makeOriginalArrowImage(large: Bool) -> UIImage {
-        let size = CGSize(width: large ? 48 : 28, height: large ? 30 : 18)
+        let size = CGSize(width: large ? 56 : 32, height: large ? 34 : 20)
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { _ in
             let w = size.width, h = size.height
             let path = UIBezierPath()
-            path.move(to: CGPoint(x: w * 0.5, y: h * 0.14))
-            path.addLine(to: CGPoint(x: w * 0.88, y: h * 0.84))
-            path.addLine(to: CGPoint(x: w * 0.5, y: h * 0.62))
-            path.addLine(to: CGPoint(x: w * 0.12, y: h * 0.84))
+            path.move(to: CGPoint(x: w * 0.5, y: h * 0.10))
+            path.addLine(to: CGPoint(x: w * 0.88, y: h * 0.86))
+            path.addLine(to: CGPoint(x: w * 0.5, y: h * 0.58))
+            path.addLine(to: CGPoint(x: w * 0.12, y: h * 0.86))
             path.close()
-            UIColor(white: 0.96, alpha: 0.92).setFill()
+            UIColor(red: 0.94, green: 0.82, blue: 0.54, alpha: 0.94).setFill()
             path.fill()
         }
     }
 
-    /// Original CoreGraphics translucent frosted-glass joystick thumb knob.
+    /// Sculpted beveled metallic-obsidian joystick thumb puck with brushed-gold center ring.
     private static func makeOriginalKnobImage() -> UIImage {
-        let size = CGSize(width: 96, height: 96)
+        let size = CGSize(width: 120, height: 120)
         let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { _ in
-            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 6, dy: 6)
-            UIColor(white: 0.96, alpha: 0.18).setFill()
-            UIBezierPath(ovalIn: rect).fill()
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8)
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let radius = rect.width * 0.5
+
+            cg.saveGState()
+            UIBezierPath(ovalIn: rect).addClip()
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let colors = [
+                UIColor(red: 0.34, green: 0.32, blue: 0.28, alpha: 0.84).cgColor,
+                UIColor(red: 0.14, green: 0.14, blue: 0.16, alpha: 0.88).cgColor,
+                UIColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 0.92).cgColor
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 0.55, 1.0]) {
+                cg.drawRadialGradient(
+                    grad,
+                    startCenter: CGPoint(x: center.x, y: center.y - radius * 0.30),
+                    startRadius: 3,
+                    endCenter: center,
+                    endRadius: radius,
+                    options: [.drawsAfterEndLocation]
+                )
+            }
+            cg.restoreGState()
+
             let ring = UIBezierPath(ovalIn: rect)
             ring.lineWidth = 2.6
-            UIColor(white: 1.0, alpha: 0.72).setStroke()
+            UIColor(red: 0.90, green: 0.76, blue: 0.46, alpha: 0.82).setStroke()
             ring.stroke()
+
             let inner = UIBezierPath(ovalIn: rect.insetBy(dx: 18, dy: 18))
             inner.lineWidth = 1.4
-            UIColor(white: 1.0, alpha: 0.36).setStroke()
+            UIColor(red: 0.96, green: 0.88, blue: 0.66, alpha: 0.44).setStroke()
             inner.stroke()
+
+            // Center brushed-gold compass diamond pip
+            let pip = UIBezierPath()
+            pip.move(to: CGPoint(x: center.x, y: center.y - 7))
+            pip.addLine(to: CGPoint(x: center.x + 7, y: center.y))
+            pip.addLine(to: CGPoint(x: center.x, y: center.y + 7))
+            pip.addLine(to: CGPoint(x: center.x - 7, y: center.y))
+            pip.close()
+            UIColor(red: 0.96, green: 0.84, blue: 0.52, alpha: 0.75).setFill()
+            pip.fill()
         }
     }
 
-    /// Original CoreGraphics martial vector icons for the 4 diamond combat buttons.
+    /// Crisp Retina 144×144 martial-arts vector silhouettes for the 4 forged-obsidian action medallions.
     private static func makeOriginalActionImage(_ action: Action) -> UIImage {
-        let size = CGSize(width: 96, height: 96)
+        let size = CGSize(width: 144, height: 144)
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { ctx in
             let cg = ctx.cgContext
@@ -754,81 +991,126 @@ final class DuelSourceControlsView: UIView {
             UIColor.white.setStroke()
             switch action {
             case .weapon:
-                // Slanted katana / broadblade silhouette
+                // Sculpted curved Odachi / Katana blade with kissaki tip, fuller line, oval tsuba, and wrapped tsuka
                 let blade = UIBezierPath()
-                blade.move(to: CGPoint(x: 24, y: 74))
-                blade.addLine(to: CGPoint(x: 34, y: 64))
-                blade.addLine(to: CGPoint(x: 78, y: 14))
-                blade.addLine(to: CGPoint(x: 82, y: 24))
-                blade.addLine(to: CGPoint(x: 42, y: 70))
+                blade.move(to: CGPoint(x: 46, y: 90))
+                blade.addQuadCurve(to: CGPoint(x: 118, y: 18), controlPoint: CGPoint(x: 78, y: 48))
+                blade.addLine(to: CGPoint(x: 122, y: 31))
+                blade.addQuadCurve(to: CGPoint(x: 56, y: 100), controlPoint: CGPoint(x: 92, y: 66))
                 blade.close()
                 blade.fill()
-                // Crossguard
-                let guardBar = UIBezierPath()
-                guardBar.move(to: CGPoint(x: 24, y: 54))
-                guardBar.addLine(to: CGPoint(x: 46, y: 76))
-                guardBar.lineWidth = 6
-                guardBar.stroke()
-                // Hilt
+
+                // Engraved fuller groove along blade spine
+                cg.setBlendMode(.clear)
+                let fuller = UIBezierPath()
+                fuller.move(to: CGPoint(x: 57, y: 86))
+                fuller.addQuadCurve(to: CGPoint(x: 106, y: 36), controlPoint: CGPoint(x: 80, y: 58))
+                fuller.lineWidth = 3.2
+                fuller.stroke()
+                cg.setBlendMode(.normal)
+
+                // Ornate tilted tsuba guard
+                let tsuba = UIBezierPath()
+                tsuba.move(to: CGPoint(x: 35, y: 79))
+                tsuba.addLine(to: CGPoint(x: 66, y: 110))
+                tsuba.lineWidth = 8.5
+                tsuba.stroke()
+
+                // Wrapped tsuka hilt + kashira pommel cap
                 let hilt = UIBezierPath()
-                hilt.move(to: CGPoint(x: 31, y: 67))
-                hilt.addLine(to: CGPoint(x: 16, y: 82))
-                hilt.lineWidth = 7
+                hilt.move(to: CGPoint(x: 47, y: 98))
+                hilt.addLine(to: CGPoint(x: 24, y: 121))
+                hilt.lineWidth = 10.5
                 hilt.stroke()
+
+                let pommel = UIBezierPath(ovalIn: CGRect(x: 18, y: 115, width: 12, height: 12))
+                pommel.fill()
+
             case .kick:
-                // Dynamic martial high-kick silhouette + motion arc
-                let arc = UIBezierPath(arcCenter: CGPoint(x: 46, y: 52), radius: 34,
-                                       startAngle: -.pi * 0.85, endAngle: -.pi * 0.10, clockwise: true)
-                arc.lineWidth = 4
-                arc.stroke()
+                // Sculpted tapered martial-arts sweeping shin & boot + razor wind-crescent (NO stick figure!)
+                let sweepArc = UIBezierPath()
+                sweepArc.move(to: CGPoint(x: 24, y: 48))
+                sweepArc.addQuadCurve(to: CGPoint(x: 112, y: 26), controlPoint: CGPoint(x: 64, y: 12))
+                sweepArc.addQuadCurve(to: CGPoint(x: 34, y: 56), controlPoint: CGPoint(x: 68, y: 24))
+                sweepArc.close()
+                sweepArc.fill()
+
+                // Sculpted muscular shin, ankle, heel, instep, and toe striking forward-high
                 let leg = UIBezierPath()
-                leg.move(to: CGPoint(x: 22, y: 76))
-                leg.addLine(to: CGPoint(x: 44, y: 50))
-                leg.addLine(to: CGPoint(x: 76, y: 34))
-                leg.lineWidth = 10
-                leg.stroke()
-                let foot = UIBezierPath()
-                foot.move(to: CGPoint(x: 72, y: 36))
-                foot.addLine(to: CGPoint(x: 84, y: 46))
-                foot.lineWidth = 9
-                foot.stroke()
+                leg.move(to: CGPoint(x: 22, y: 114))  // upper knee/thigh entry
+                leg.addQuadCurve(to: CGPoint(x: 68, y: 66), controlPoint: CGPoint(x: 40, y: 82))   // front shin line
+                leg.addLine(to: CGPoint(x: 96, y: 56))  // ankle top
+                leg.addQuadCurve(to: CGPoint(x: 124, y: 64), controlPoint: CGPoint(x: 116, y: 52)) // instep to striking toe
+                leg.addQuadCurve(to: CGPoint(x: 116, y: 78), controlPoint: CGPoint(x: 125, y: 74)) // ball of foot
+                leg.addLine(to: CGPoint(x: 96, y: 76))  // arch
+                leg.addQuadCurve(to: CGPoint(x: 84, y: 82), controlPoint: CGPoint(x: 88, y: 84))   // heel spur
+                leg.addQuadCurve(to: CGPoint(x: 38, y: 126), controlPoint: CGPoint(x: 64, y: 108)) // tapered calf muscle back
+                leg.close()
+                leg.fill()
+
+                // Secondary crisp speed slash under the heel
+                let dash = UIBezierPath()
+                dash.move(to: CGPoint(x: 82, y: 98))
+                dash.addQuadCurve(to: CGPoint(x: 122, y: 86), controlPoint: CGPoint(x: 104, y: 96))
+                dash.lineWidth = 4.5
+                dash.stroke()
+
             case .ranged:
-                // Four-point martial throwing crest / tactical star
+                // Ornate 4-petal Eastern retinue shuriken / tactical crest with bevel cutouts
+                let c = CGPoint(x: 72, y: 72)
                 let star = UIBezierPath()
-                let c = CGPoint(x: 48, y: 48)
                 for i in 0..<4 {
-                    let a = CGFloat(i) * .pi / 2
-                    let tip = CGPoint(x: c.x + cos(a) * 34, y: c.y + sin(a) * 34)
-                    let mid = CGPoint(x: c.x + cos(a + .pi / 4) * 12, y: c.y + sin(a + .pi / 4) * 12)
-                    if i == 0 { star.move(to: tip) } else { star.addLine(to: tip) }
-                    star.addLine(to: mid)
+                    let a = CGFloat(i) * .pi / 2 - .pi / 4
+                    let tip = CGPoint(x: c.x + cos(a) * 52, y: c.y + sin(a) * 52)
+                    let shoulderL = CGPoint(x: c.x + cos(a - 0.34) * 24, y: c.y + sin(a - 0.34) * 24)
+                    let valley = CGPoint(x: c.x + cos(a + .pi / 4) * 18, y: c.y + sin(a + .pi / 4) * 18)
+                    if i == 0 { star.move(to: shoulderL) } else { star.addLine(to: shoulderL) }
+                    star.addLine(to: tip)
+                    star.addLine(to: valley)
                 }
                 star.close()
                 star.fill()
-                let hole = UIBezierPath(ovalIn: CGRect(x: 41, y: 41, width: 14, height: 14))
+
+                // Clean concentric central ring cutout + inner jewel dot
                 cg.setBlendMode(.clear)
-                hole.fill()
+                UIBezierPath(ovalIn: CGRect(x: 56, y: 56, width: 32, height: 32)).fill()
                 cg.setBlendMode(.normal)
+                let ring = UIBezierPath(ovalIn: CGRect(x: 61, y: 61, width: 22, height: 22))
+                ring.lineWidth = 4.5
+                ring.stroke()
+                UIBezierPath(ovalIn: CGRect(x: 68, y: 68, width: 8, height: 8)).fill()
+
             case .shadow:
-                // Radiant twin-flame / shadow energy crest
-                let flame = UIBezierPath()
-                flame.move(to: CGPoint(x: 48, y: 12))
-                flame.addCurve(to: CGPoint(x: 74, y: 58), controlPoint1: CGPoint(x: 68, y: 28), controlPoint2: CGPoint(x: 78, y: 44))
-                flame.addCurve(to: CGPoint(x: 48, y: 84), controlPoint1: CGPoint(x: 70, y: 74), controlPoint2: CGPoint(x: 60, y: 84))
-                flame.addCurve(to: CGPoint(x: 22, y: 58), controlPoint1: CGPoint(x: 36, y: 84), controlPoint2: CGPoint(x: 26, y: 74))
-                flame.addCurve(to: CGPoint(x: 48, y: 12), controlPoint1: CGPoint(x: 18, y: 44), controlPoint2: CGPoint(x: 28, y: 28))
-                flame.close()
-                flame.fill()
-                let core = UIBezierPath()
-                core.move(to: CGPoint(x: 48, y: 38))
-                core.addCurve(to: CGPoint(x: 59, y: 60), controlPoint1: CGPoint(x: 58, y: 46), controlPoint2: CGPoint(x: 62, y: 54))
-                core.addCurve(to: CGPoint(x: 48, y: 73), controlPoint1: CGPoint(x: 56, y: 68), controlPoint2: CGPoint(x: 52, y: 73))
-                core.addCurve(to: CGPoint(x: 37, y: 60), controlPoint1: CGPoint(x: 44, y: 73), controlPoint2: CGPoint(x: 40, y: 68))
-                core.addCurve(to: CGPoint(x: 48, y: 38), controlPoint1: CGPoint(x: 34, y: 54), controlPoint2: CGPoint(x: 38, y: 46))
-                core.close()
+                // Iconic twin-crescent Void / Shadow Eclipse emblem (razor-sharp dark-fantasy martial crest)
+                let outer = UIBezierPath()
+                outer.move(to: CGPoint(x: 72, y: 16))
+                outer.addCurve(to: CGPoint(x: 118, y: 80), controlPoint1: CGPoint(x: 102, y: 34), controlPoint2: CGPoint(x: 126, y: 56))
+                outer.addCurve(to: CGPoint(x: 72, y: 126), controlPoint1: CGPoint(x: 112, y: 108), controlPoint2: CGPoint(x: 94, y: 126))
+                outer.addCurve(to: CGPoint(x: 26, y: 80), controlPoint1: CGPoint(x: 50, y: 126), controlPoint2: CGPoint(x: 32, y: 108))
+                outer.addCurve(to: CGPoint(x: 72, y: 16), controlPoint1: CGPoint(x: 18, y: 56), controlPoint2: CGPoint(x: 42, y: 34))
+                outer.close()
+                outer.fill()
+
+                // Inner eclipse cutout leaving sweeping crescent horns
                 cg.setBlendMode(.clear)
-                core.fill()
+                let cutout = UIBezierPath()
+                cutout.move(to: CGPoint(x: 72, y: 40))
+                cutout.addCurve(to: CGPoint(x: 100, y: 80), controlPoint1: CGPoint(x: 92, y: 52), controlPoint2: CGPoint(x: 104, y: 66))
+                cutout.addCurve(to: CGPoint(x: 72, y: 108), controlPoint1: CGPoint(x: 96, y: 98), controlPoint2: CGPoint(x: 86, y: 108))
+                cutout.addCurve(to: CGPoint(x: 44, y: 80), controlPoint1: CGPoint(x: 58, y: 108), controlPoint2: CGPoint(x: 48, y: 98))
+                cutout.addCurve(to: CGPoint(x: 72, y: 40), controlPoint1: CGPoint(x: 40, y: 66), controlPoint2: CGPoint(x: 52, y: 52))
+                cutout.close()
+                cutout.fill()
                 cg.setBlendMode(.normal)
+
+                // Razor-sharp inner Shadow Diamond core floating inside the eclipse
+                let core = UIBezierPath()
+                core.move(to: CGPoint(x: 72, y: 52))
+                core.addLine(to: CGPoint(x: 88, y: 78))
+                core.addLine(to: CGPoint(x: 72, y: 100))
+                core.addLine(to: CGPoint(x: 56, y: 78))
+                core.close()
+                core.fill()
             }
         }
     }

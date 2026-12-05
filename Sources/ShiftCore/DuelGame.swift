@@ -310,7 +310,7 @@ public struct DuelGame: Equatable, Sendable {
     public static let jumpVelocity = 235, gravity = 18
     public static let leftWall = 550, rightWall = 9450, bodyWidth = 620
     public static let shadowArenaBodyWidth = 900
-    public static let throwMaxDistance = 1080
+    public static let throwMaxDistance = 990
     public static let autoBlockRecoveryTicks = 10
     public static let shadowArenaRoundSeconds = 99
 
@@ -368,7 +368,7 @@ public struct DuelGame: Equatable, Sendable {
         return def.stun - remRecovery
     }
 
-    public static let inputBufferTicks = 8
+    public static let inputBufferTicks = 14
     public static let perfectParryWindowTicks = 6
     public static let perfectParryCooldownTicks = 18
     public static let perfectEvadeWindowTicks = 7
@@ -1557,6 +1557,12 @@ public struct DuelGame: Equatable, Sendable {
             let companionTriggered = taps.contains(.skill2) || command == .ranged
             // Absolute Power: Shogun can command his companion even while attacking or stunned.
             if companionTriggered && shogun.isCompanionAvailable && fighters[i].health > 0 && fighters[i].knockdown == 0 {
+                if abs(foe.x - shogun.companionX) > DuelShogunState.companionStrikeReach {
+                    // Shadow-blink the phantom retainer cleanly to flanking range behind/beside the foe.
+                    let ownerFacing = fighters[i].facing
+                    let flankX = foe.x - ownerFacing * 680
+                    shogun.companionX = min(Self.rightWall, max(Self.leftWall, flankX))
+                }
                 shogun.companionPhase = .windup
                 shogun.companionTimer = 0
                 shogun.companionHitApplied = false
@@ -1992,7 +1998,7 @@ public struct DuelGame: Equatable, Sendable {
                 hitStop = max(hitStop, 6)
                 events.append(.wallSplat(defender: i))
             } else {
-                let friction = f.y > 0 ? 8 : 24
+                let friction = f.y > 0 ? 10 : 34
                 if abs(f.velocityX) <= friction { f.velocityX = 0 }
                 else { f.velocityX += (f.velocityX > 0 ? -friction : friction) }
             }
@@ -2190,8 +2196,10 @@ public struct DuelGame: Equatable, Sendable {
                     ? (f.hero == .gale ? 42 : f.hero == .wuYong ? 44 : f.hero == .ember ? 48 : 46)
                     : (f.hero == .gale ? 66 : f.hero == .wuYong ? 70 : f.hero == .ember ? 76 : 74)
                 let baseSpeed = isMidPhased ? DuelMidnightState.preciseShiftSpeed : heroWalkSpeed
-                let speed = baseSpeed * (f.attack == nil ? 10 : 4) / 10
-                if f.attack?.move != .ultimate && !isChargingHeavy {
+                // Plant boots solidly during Shadow Arena weapon/kick swings (zero mid-swing ice-skating!);
+                // authored footwork lunges drive forward step-ins instead.
+                let speed = (ruleset == .shadowArena && f.attack != nil) ? 0 : (baseSpeed * (f.attack == nil ? 10 : 4) / 10)
+                if f.attack?.move != .ultimate && !isChargingHeavy && speed > 0 {
                     f.x += min(1, max(-1, input.move)) * speed; f.walking = input.move != 0
                     f.movementDirection = min(1, max(-1, input.move))
                 }
@@ -2209,14 +2217,14 @@ public struct DuelGame: Equatable, Sendable {
                 let foeInHitstun = foe.stun > 0 && !foe.guarding
                 var canCloseThrow = ruleset == .shadowArena && f.y == 0 && foe.y == 0 &&
                     foe.knockdown == 0 && foe.invulnerable == 0 && !foeInHitstun && absDist <= Self.throwMaxDistance
-                // SF4 Hit-Confirm Cancel Tree (never cancels on whiff!):
-                // 1) Confirmed normal/directional strike -> Shadow ability cancel right after active frames.
+                // SF4 Cancel Tree:
+                // 1) Shadow abilities cancel cleanly right after active frames (on hit, block, OR whiff) so ultimates always respond immediately!
                 // 2) Clean hit-confirmed jab/cross -> directional weapon or kick cancel for expressive SF4 strings.
-                if let attack = f.attack, ruleset == .shadowArena, f.y == 0, attack.connected {
+                if let attack = f.attack, ruleset == .shadowArena, f.y == 0 {
                     let data = moveData(forFighter: i, move: attack.move, chargeTicks: attack.chargeTicks)
-                    let inCancelWindow = attack.age >= data.startup + data.active &&
-                        attack.age < data.startup + data.active + max(6, data.recovery / 2)
-                    if inCancelWindow && !data.isShadow && !data.isThrow && !attack.move.isRoll && !attack.move.isDash {
+                    let inRecovery = attack.age >= data.startup + data.active
+                    let inLinkWindow = inRecovery && attack.age < data.startup + data.active + max(6, data.recovery / 2)
+                    if inRecovery && !data.isShadow && !data.isThrow && !attack.move.isRoll && !attack.move.isDash {
                         let wantsShadow = (taps.contains(.ultimate) || command == .shadow) && f.velocityY == 0
                         let canCancelShadow: Bool = {
                             guard wantsShadow else { return false }
@@ -2231,7 +2239,7 @@ public struct DuelGame: Equatable, Sendable {
                             case .none: return false
                             }
                         }()
-                        let isLightHitConfirm = (attack.move == .jab || attack.move == .cross) && !foe.guarding
+                        let isLightHitConfirm = attack.connected && inLinkWindow && (attack.move == .jab || attack.move == .cross) && !foe.guarding
                         let wantsLinkFollowup: Bool = {
                             guard isLightHitConfirm, let cmd = command else { return false }
                             switch cmd {
@@ -2266,7 +2274,14 @@ public struct DuelGame: Equatable, Sendable {
                     }
                 } else if var shogun = shogunStates[i] {
                     let t = talent(for: i)
-                    if shogun.heavyChargeTicks > 0 {
+                    let wantsShadowNow = (taps.contains(.ultimate) || command == .shadow) && shogun.canUseShadowAbility && f.y == 0 && f.velocityY == 0
+                    if wantsShadowNow {
+                        shogun.heavyChargeTicks = 0
+                        let shadowMove: Move = (input.move == -f.facing || input.vertical != 0) ? .shogunDespotism : .shogunFierceReprisal
+                        f.attack = Attack(move: shadowMove)
+                        shogun.shadowAbilityCooldown = DuelShogunState.shadowAbilityCooldownTicks
+                        f.walking = false
+                    } else if shogun.heavyChargeTicks > 0 {
                         if input.heavyHeld && shogun.heavyChargeTicks < DuelShogunState.heavyMaxChargeTicks {
                             shogun.heavyChargeTicks += 1
                             if t.tier1 == .left && shogun.heavyChargeTicks % 4 == 0 && shogun.heavyChargeTicks < DuelShogunState.heavyMaxChargeTicks {
@@ -2277,11 +2292,6 @@ public struct DuelGame: Equatable, Sendable {
                             f.attack = Attack(move: .heavy, chargeTicks: shogun.heavyChargeTicks)
                             shogun.heavyChargeTicks = 0
                         }
-                    } else if (taps.contains(.ultimate) || command == .shadow) && shogun.canUseShadowAbility && f.y == 0 && f.velocityY == 0 {
-                        let shadowMove: Move = (input.move == -f.facing || input.vertical != 0) ? .shogunDespotism : .shogunFierceReprisal
-                        f.attack = Attack(move: shadowMove)
-                        shogun.shadowAbilityCooldown = DuelShogunState.shadowAbilityCooldownTicks
-                        f.walking = false
                     } else if (taps.contains(.skill1) || command == .kickForward) && shogun.canUseRuthlessKick && f.y == 0 {
                         f.attack = Attack(move: command == .kickForward ? .kickForward : .skill1)
                         let baseCd = DuelShogunState.ruthlessKickCooldownTicks
@@ -3902,11 +3912,12 @@ public struct DuelGame: Equatable, Sendable {
             }()
             // Monkey King perched atop Ascension Pillar: dive forward or slam Heavenly Pillar!
             if case .monkeyKing(let mk) = arenaKitStates[1], mk.isPerchedOnPillar {
-                if mk.canCastHeavenlyPillar && distance < 2100 && choice < (difficulty == .master ? 75 : 60) {
+                let slamChance = difficulty == .master ? 68 : (difficulty == .learning ? 24 : 38)
+                if mk.canCastHeavenlyPillar && distance < 2100 && choice < slamChance {
                     input.weaponCommand = .shadow
-                } else if distance < 2400 && choice < (difficulty == .master ? 88 : 72) {
+                } else if distance < 2400 && choice < (difficulty == .master ? 84 : 64) {
                     input.weaponCommand = .weaponForward
-                } else if choice >= 85 {
+                } else if choice >= 82 {
                     input.move = -toward
                 }
                 botHeld = Input(move: input.move)
@@ -4038,9 +4049,9 @@ public struct DuelGame: Equatable, Sendable {
                 input.weaponCommand = .shadow
             } else if case .legionKing(let lk) = arenaKitStates[1], lk.canCastChain && distance >= 1400 && distance <= 4150 && choice < (difficulty == .master ? 68 : 50) {
                 input.weaponCommand = .ranged
-            } else if case .monkeyKing(let mk) = arenaKitStates[1], mk.canCastHeavenlyPillar && distance < 1900 && choice < (difficulty == .master ? 72 : 55) {
+            } else if case .monkeyKing(let mk) = arenaKitStates[1], mk.canCastHeavenlyPillar && distance < 1900 && choice < (difficulty == .master ? 64 : (difficulty == .learning ? 28 : 42)) {
                 input.weaponCommand = .shadow
-            } else if case .monkeyKing(let mk) = arenaKitStates[1], mk.canEnterAscension && distance >= 1200 && distance <= 2500 && choice < (difficulty == .master ? 56 : 40) {
+            } else if case .monkeyKing(let mk) = arenaKitStates[1], mk.canEnterAscension && distance >= 1200 && distance <= 2500 && choice < (difficulty == .master ? 48 : (difficulty == .learning ? 20 : 30)) {
                 input.weaponCommand = .ranged
             } else if case .inquisitor(let inq) = arenaKitStates[1], inq.canEnterFormOfLight && foe.y == 0 && choice < 55 {
                 input.weaponCommand = .shadow

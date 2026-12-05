@@ -567,7 +567,7 @@ final class DuelCascadeurCharacterAsset {
         let missing = heroes.filter { assetCache[$0] == nil }
         guard !missing.isEmpty else { return }
         prewarmChainTask?.cancel()
-        prewarmChainTask = Task(priority: .utility) {
+        prewarmChainTask = Task(priority: .userInitiated) {
             for hero in missing {
                 if Task.isCancelled { return }
                 _ = await loadBundledAsync(for: hero)
@@ -914,7 +914,7 @@ enum DuelEnvironmentAssetCache {
 
     static func prewarmAll() {
         prewarmAllTask?.cancel()
-        prewarmAllTask = Task(priority: .utility) {
+        prewarmAllTask = Task(priority: .userInitiated) {
             _ = await loadStageAsync(theme: .sanctuary)
             if Task.isCancelled { return }
             _ = await loadRetainerAsync()
@@ -1009,6 +1009,12 @@ final class DuelCascadeurCharacterInstance {
     private let baseScale: Float
     private let alternateBaseScale: Float
     private let facingYawOffsetRad: Float
+    private var hasAppliedMaterialTint = false
+    private var lastTintAlternateForm = false
+    private var lastTintFaceBrightState = false
+    private var lastTintBodyMultiply: UIColor?
+    private var lastTintOverrideEmission: UIColor?
+    private var lastTintWeaponEmission: UIColor?
 
     var root: SCNNode { modelContainer }
 
@@ -1901,14 +1907,14 @@ final class DuelCascadeurCharacterInstance {
                 weaponEmission = UIColor.black
             }
         } else if let shogun, shogun.isCataclysm {
-            bodyMultiply = UIColor(red: 0.42, green: 0.28, blue: 0.30, alpha: 1)
+            bodyMultiply = UIColor(red: 0.64, green: 0.44, blue: 0.46, alpha: 1)
             overrideEmission = UIColor(red: 0.24, green: 0.03, blue: 0.06, alpha: 1)
             weaponEmission = UIColor(red: 0.58, green: 0.08, blue: 0.14, alpha: 1)
         } else if let shogun, shogun.isInShadow {
-            // Authentic SF4 Shadow Form: jet-obsidian shadow silhouette with cool ice-cyan rim gleam!
-            bodyMultiply = UIColor(red: 0.22, green: 0.27, blue: 0.34, alpha: 1)
-            overrideEmission = UIColor(red: 0.05, green: 0.18, blue: 0.28, alpha: 1)
-            weaponEmission = UIColor(red: 0.18, green: 0.62, blue: 0.88, alpha: 1)
+            // Readable obsidian-steel Shadow Form silhouette with cool ice-cyan rim gleam (never a pitch-black smudge!).
+            bodyMultiply = UIColor(red: 0.54, green: 0.60, blue: 0.70, alpha: 1)
+            overrideEmission = UIColor(red: 0.06, green: 0.20, blue: 0.30, alpha: 1)
+            weaponEmission = UIColor(red: 0.20, green: 0.66, blue: 0.92, alpha: 1)
         } else if let shogun, shogun.heavyChargeTicks > 0 {
             let ratio = CGFloat(min(1, Float(shogun.heavyChargeTicks) / Float(DuelShogunState.heavyFullChargeTicks)))
             overrideEmission = UIColor(red: 0.24 * ratio, green: 0.16 * ratio, blue: 0.03, alpha: 1)
@@ -1919,7 +1925,7 @@ final class DuelCascadeurCharacterInstance {
             weaponEmission = UIColor(red: 0.45, green: 0.18, blue: 0.82, alpha: 1)
         } else if case .emperor(let emp) = arenaKit, emp.isBeastForm {
             if !useAlternateForm {
-                bodyMultiply = UIColor(red: 0.22, green: 0.20, blue: 0.32, alpha: 1)
+                bodyMultiply = UIColor(red: 0.42, green: 0.38, blue: 0.54, alpha: 1)
             }
             overrideEmission = UIColor(red: 0.05, green: 0.14, blue: 0.24, alpha: 1)
             weaponEmission = UIColor(red: 0.18, green: 0.46, blue: 0.76, alpha: 1)
@@ -1943,14 +1949,14 @@ final class DuelCascadeurCharacterInstance {
             overrideEmission = UIColor(red: 0.18, green: 0.07, blue: 0.02, alpha: 1)
             weaponEmission = UIColor(red: 0.48, green: 0.22, blue: 0.04, alpha: 1)
         } else if case .midnight(let mid) = arenaKit, mid.isPhasedOut {
-            bodyMultiply = UIColor(red: 0.28, green: 0.36, blue: 0.46, alpha: 1)
+            bodyMultiply = UIColor(red: 0.46, green: 0.56, blue: 0.68, alpha: 1)
             overrideEmission = UIColor(red: 0.08, green: 0.24, blue: 0.38, alpha: 1)
             weaponEmission = UIColor(red: 0.20, green: 0.56, blue: 0.78, alpha: 1)
         } else if case .midnight(let mid) = arenaKit, mid.isInBlinkStance {
             overrideEmission = UIColor(red: 0.08, green: 0.20, blue: 0.32, alpha: 1)
             weaponEmission = UIColor(red: 0.20, green: 0.52, blue: 0.74, alpha: 1)
         } else if case .midnight(let mid) = arenaKit, mid.isInShadowForm {
-            bodyMultiply = UIColor(red: 0.22, green: 0.27, blue: 0.34, alpha: 1)
+            bodyMultiply = UIColor(red: 0.52, green: 0.58, blue: 0.68, alpha: 1)
             overrideEmission = UIColor(red: 0.05, green: 0.20, blue: 0.32, alpha: 1)
             weaponEmission = UIColor(red: 0.22, green: 0.70, blue: 0.96, alpha: 1)
         } else if let attack = fighter.attack {
@@ -1967,13 +1973,29 @@ final class DuelCascadeurCharacterInstance {
             weaponEmission = UIColor.black
         }
 
+        let isBrightState = bodyMultiply == UIColor.white && fighter.frozenTicks == 0
+        let sameBody = (lastTintBodyMultiply == bodyMultiply)
+        let sameOverride = (lastTintOverrideEmission == overrideEmission)
+        let sameWeapon = (lastTintWeaponEmission == weaponEmission)
+        if hasAppliedMaterialTint &&
+            lastTintAlternateForm == useAlternateForm &&
+            lastTintFaceBrightState == isBrightState &&
+            sameBody && sameOverride && sameWeapon {
+            return
+        }
+        hasAppliedMaterialTint = true
+        lastTintAlternateForm = useAlternateForm
+        lastTintFaceBrightState = isBrightState
+        lastTintBodyMultiply = bodyMultiply
+        lastTintOverrideEmission = overrideEmission
+        lastTintWeaponEmission = weaponEmission
+
         if useAlternateForm, let altInst = alternateInstance {
             for (i, material) in altInst.materials.enumerated() {
                 material.emission.contents = overrideEmission ?? (i < alternateOriginalEmission.count ? alternateOriginalEmission[i] : UIColor.black)
                 material.multiply.contents = bodyMultiply
             }
         } else {
-            let isBrightState = bodyMultiply == UIColor.white && fighter.frozenTicks == 0
             for (i, material) in instance.materials.enumerated() {
                 let mn = (material.name ?? "").lowercased()
                 let isFaceSkin = mn.contains("skin") || mn.contains("likeness") || mn.contains("material.001") || mn.contains("head") || mn.contains("neck")

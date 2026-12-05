@@ -135,6 +135,13 @@ final class DuelWorldView: SCNView {
     private var atmosphereShadowBlend: Float = 0
     private var atmosphereLightBlend: Float = 0
     private var atmosphereFlameBlend: Float = 0
+    private var lastAppliedShadowBlend: Float = -1
+    private var lastAppliedLightBlend: Float = -1
+    private var lastAppliedFlameBlend: Float = -1
+    private var lastAppliedCataclysm = false
+    private var lastAppliedCasting = false
+    private var lastBGMShadowBlend: Float = -1
+    private var lastBGMMatchPoint = false
     private var ambientLightNode: SCNNode?
     private var headAmbientLightNode: SCNNode?
     private var keyLightNode: SCNNode?
@@ -146,8 +153,6 @@ final class DuelWorldView: SCNView {
     private let postProcess = DuelCinematicPostProcess()
     private let groundDecals = DuelGroundDecalPool()
     private var sunlitEnvURL: URL?
-    private var shadowEnvURL: URL?
-    private var activeShadowEnv = false
     private var isCastingDisplay = false
     private var isShadowArenaScene = false
     private var lastAudioAttackKeys: [String?] = [nil, nil]
@@ -673,7 +678,6 @@ final class DuelWorldView: SCNView {
             world.fogDensityExponent = 1.15
             sunlitEnvURL = DuelEnvironmentAssetCache.bundledHDRURL(named: session.setup.stageTheme.hdrResourceName)
                 ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit")
-            shadowEnvURL = DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Shadow")
             if let envURL = sunlitEnvURL {
                 world.lightingEnvironment.contents = envURL
                 world.lightingEnvironment.intensity = 1.28
@@ -850,6 +854,10 @@ final class DuelWorldView: SCNView {
                             weaponAssets[hero] = try assets.character(for: hero)
                         }
                     } catch { session.characterFailed() }
+                } else if cascadeurAssets[hero] != nil {
+                    // Cascadeur 3D asset is already loaded and takes priority in DuelActor;
+                    // skip decoding redundant legacy rig/character GLBs on the main thread!
+                    continue
                 } else if characterSource == .bundled, let identity = DuelOriginalRigAsset.identity(for: hero),
                    let url = DuelOriginalRigAsset.bundledURL(for: identity) {
                     // A present-but-invalid source asset must not be silently
@@ -1462,7 +1470,7 @@ final class DuelWorldView: SCNView {
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         let isShadowCinematic = !session.setup.originalWeapons && !usesSyntheticPresentationResources && !reduceMotion
 
-        // Stage 1: Round Intro 1.6s Weapon Showcase (skippable instantaneously on any player input!)
+        // Stage 1: Crisp 0.90s Round Intro (holds AI for first 0.45s so player is never hit during transition; skippable on input!)
         if isShadowCinematic && session.setup.mode == .versus {
             let roundNum = session.game.wins[0] + session.game.wins[1] + 1
             if (session.game.frame == 0 && !introActive && introElapsed == 0) || roundNum != lastRoundNumber {
@@ -1475,15 +1483,15 @@ final class DuelWorldView: SCNView {
             if introActive {
                 if session.hasLocalPhysicalInput {
                     introActive = false
-                    introElapsed = 1.6
+                    introElapsed = 0.90
                     session.cinematicBanner = ""
                 } else {
                     introElapsed += elapsed
-                    if introElapsed >= 1.15 && introElapsed < 1.58 {
+                    if introElapsed >= 0.50 && introElapsed < 0.88 {
                         if session.cinematicBanner != "交锋！" {
                             session.cinematicBanner = "交锋！"
                         }
-                    } else if introElapsed >= 1.60 {
+                    } else if introElapsed >= 0.90 {
                         introActive = false
                         session.cinematicBanner = ""
                     }
@@ -1556,12 +1564,20 @@ final class DuelWorldView: SCNView {
             }
         }
 
-        let scaledElapsed = elapsed * visualTimeScale
-        let steps = clock.consume(seconds: scaledElapsed)
-        if !session.setup.originalWeapons && !reduceMotion {
-            currentSubframeAlpha = Float(min(1.0, max(0.0, clock.accumulator * 60.0)))
-        } else {
+        let holdingOpeningIntro = introActive && introElapsed < 0.45 && session.game.frame < 2
+        let steps: Int
+        if holdingOpeningIntro {
+            clock.reset()
+            steps = 0
             currentSubframeAlpha = 1.0
+        } else {
+            let scaledElapsed = elapsed * visualTimeScale
+            steps = clock.consume(seconds: scaledElapsed)
+            if !session.setup.originalWeapons && !reduceMotion {
+                currentSubframeAlpha = Float(min(1.0, max(0.0, clock.accumulator * 60.0)))
+            } else {
+                currentSubframeAlpha = 1.0
+            }
         }
         if steps > 0, firstStepDelay == nil, let started = clockStartedAt {
             firstStepDelay = max(0, timestamp - started)
@@ -1816,62 +1832,73 @@ final class DuelWorldView: SCNView {
             atmosphereShadowBlend += (targetShadow - atmosphereShadowBlend) * 0.14
             atmosphereLightBlend += (targetLight - atmosphereLightBlend) * 0.14
             atmosphereFlameBlend += (targetFlame - atmosphereFlameBlend) * 0.14
-            let s = CGFloat(atmosphereShadowBlend)
-            let l = CGFloat(atmosphereLightBlend)
-            let fl = CGFloat(atmosphereFlameBlend)
-            let formPeak = max(atmosphereShadowBlend, max(atmosphereLightBlend, atmosphereFlameBlend))
+            if abs(targetShadow - atmosphereShadowBlend) < 0.002 { atmosphereShadowBlend = targetShadow }
+            if abs(targetLight - atmosphereLightBlend) < 0.002 { atmosphereLightBlend = targetLight }
+            if abs(targetFlame - atmosphereFlameBlend) < 0.002 { atmosphereFlameBlend = targetFlame }
 
-            // Keep atmospheric twilight-indigo mountain depth during Shadow Form (never crush to a dead-black void!).
-            let baseSky = Self.stageBaseSkyRGB(for: session.setup.stageTheme)
-            let r = baseSky.r * (1 - s * 0.62) + l * 0.12 - fl * 0.12 + (anyCataclysm ? s * 0.14 : 0)
-            let g = baseSky.g * (1 - s * 0.58) + l * 0.04 - fl * 0.26
-            let b = baseSky.b * (1 - s * 0.36) - l * 0.12 - fl * 0.30
-            let skyColor = UIColor(red: max(0.11, min(0.88, r)),
-                                   green: max(0.14, min(0.88, g)),
-                                   blue: max(0.24, min(0.88, b)),
-                                   alpha: 1)
-            backgroundColor = skyColor
-            scene?.background.contents = skyColor
-            scene?.fogColor = skyColor
-            scene?.fogStartDistance = CGFloat(15.0 - atmosphereShadowBlend * 5.0)
-            scene?.fogEndDistance = CGFloat(58.0 - atmosphereShadowBlend * 22.0)
+            let atmosphereDirty = abs(atmosphereShadowBlend - lastAppliedShadowBlend) > 0.001 ||
+                abs(atmosphereLightBlend - lastAppliedLightBlend) > 0.001 ||
+                abs(atmosphereFlameBlend - lastAppliedFlameBlend) > 0.001 ||
+                anyCataclysm != lastAppliedCataclysm ||
+                isCastingDisplay != lastAppliedCasting
+            if atmosphereDirty {
+                lastAppliedShadowBlend = atmosphereShadowBlend
+                lastAppliedLightBlend = atmosphereLightBlend
+                lastAppliedFlameBlend = atmosphereFlameBlend
+                lastAppliedCataclysm = anyCataclysm
+                lastAppliedCasting = isCastingDisplay
 
-            // Swap HDR equirectangular IBL seamlessly when entering/exiting Shadow World
-            let wantShadowEnv = atmosphereShadowBlend > 0.35
-            if wantShadowEnv != activeShadowEnv {
-                activeShadowEnv = wantShadowEnv
-                if let url = wantShadowEnv ? shadowEnvURL : sunlitEnvURL {
-                    scene?.lightingEnvironment.contents = url
+                let s = CGFloat(atmosphereShadowBlend)
+                let l = CGFloat(atmosphereLightBlend)
+                let fl = CGFloat(atmosphereFlameBlend)
+                let formPeak = max(atmosphereShadowBlend, max(atmosphereLightBlend, atmosphereFlameBlend))
+
+                // Keep atmospheric twilight-indigo mountain depth during Shadow Form (never crush to a dead-black void!).
+                let baseSky = Self.stageBaseSkyRGB(for: session.setup.stageTheme)
+                let r = baseSky.r * (1 - s * 0.62) + l * 0.12 - fl * 0.12 + (anyCataclysm ? s * 0.14 : 0)
+                let g = baseSky.g * (1 - s * 0.58) + l * 0.04 - fl * 0.26
+                let b = baseSky.b * (1 - s * 0.36) - l * 0.12 - fl * 0.30
+                let skyColor = UIColor(red: max(0.11, min(0.88, r)),
+                                       green: max(0.14, min(0.88, g)),
+                                       blue: max(0.24, min(0.88, b)),
+                                       alpha: 1)
+                backgroundColor = skyColor
+                scene?.background.contents = skyColor
+                scene?.fogColor = skyColor
+                scene?.fogStartDistance = CGFloat(15.0 - atmosphereShadowBlend * 5.0)
+                scene?.fogEndDistance = CGFloat(58.0 - atmosphereShadowBlend * 22.0)
+
+                // Never swap lightingEnvironment.contents mid-fight (triggers 580ms Metal IBL baking hitch!);
+                // smoothly modulate IBL intensity + twilight rim/key lights instead for zero-stutter Shadow World.
+                scene?.lightingEnvironment.intensity = CGFloat(1.28 - 0.54 * atmosphereShadowBlend + 0.16 * atmosphereLightBlend)
+
+                ambientLightNode?.light?.intensity = CGFloat(78 - atmosphereShadowBlend * 34 + atmosphereLightBlend * 24)
+                headAmbientLightNode?.light?.intensity = CGFloat(118 - atmosphereShadowBlend * 34 + atmosphereLightBlend * 20)
+                keyLightNode?.light?.intensity = CGFloat(2150 - atmosphereShadowBlend * 1150 + atmosphereLightBlend * 260)
+                headKeyLightNode?.light?.intensity = CGFloat(840 - atmosphereShadowBlend * 260 + atmosphereLightBlend * 120)
+                headFillLightNode?.light?.intensity = CGFloat(220 - atmosphereShadowBlend * 70 + atmosphereLightBlend * 40)
+                if let rim = rimLightNode?.light {
+                    rim.intensity = CGFloat(1450 + atmosphereShadowBlend * 1650 + atmosphereLightBlend * 340)
+                    rim.color = UIColor(
+                        red: 0.62 * (1 - s) + (anyCataclysm ? 0.95 : 0.16) * s,
+                        green: 0.84 * (1 - s) + (anyCataclysm ? 0.24 : 0.84) * s,
+                        blue: anyCataclysm ? (1.0 * (1 - s) + 0.22 * s) : 1.0,
+                        alpha: 1
+                    )
                 }
-            }
-            scene?.lightingEnvironment.intensity = CGFloat(1.28 - 0.26 * atmosphereShadowBlend + 0.16 * atmosphereLightBlend)
+                let beamOpacity = CGFloat(max(0, 1 - atmosphereShadowBlend * 1.35))
+                for beam in sunbeamNodes {
+                    beam.opacity = beamOpacity
+                }
 
-            ambientLightNode?.light?.intensity = CGFloat(78 - atmosphereShadowBlend * 34 + atmosphereLightBlend * 24)
-            headAmbientLightNode?.light?.intensity = CGFloat(118 - atmosphereShadowBlend * 42 + atmosphereLightBlend * 20)
-            keyLightNode?.light?.intensity = CGFloat(2150 - atmosphereShadowBlend * 1150 + atmosphereLightBlend * 260)
-            headKeyLightNode?.light?.intensity = CGFloat(840 - atmosphereShadowBlend * 320 + atmosphereLightBlend * 120)
-            headFillLightNode?.light?.intensity = CGFloat(220 - atmosphereShadowBlend * 90 + atmosphereLightBlend * 40)
-            if let rim = rimLightNode?.light {
-                rim.intensity = CGFloat(1450 + atmosphereShadowBlend * 1650 + atmosphereLightBlend * 340)
-                rim.color = UIColor(
-                    red: 0.62 * (1 - s) + (anyCataclysm ? 0.95 : 0.16) * s,
-                    green: 0.84 * (1 - s) + (anyCataclysm ? 0.24 : 0.84) * s,
-                    blue: anyCataclysm ? (1.0 * (1 - s) + 0.22 * s) : 1.0,
-                    alpha: 1
-                )
-            }
-            let beamOpacity = CGFloat(max(0, 1 - atmosphereShadowBlend * 1.35))
-            for beam in sunbeamNodes {
-                beam.opacity = beamOpacity
-            }
-
-            if let cam = pointOfView?.camera, cam.wantsHDR {
-                // Keep saturation grounded (~0.96 daylight, ~0.50 Shadow World) so forged steel & electric cyan skills pop!
-                cam.saturation = CGFloat(0.96 - 0.46 * atmosphereShadowBlend + 0.08 * atmosphereLightBlend + 0.12 * atmosphereFlameBlend)
-                cam.contrast = CGFloat(0.12 + 0.16 * atmosphereShadowBlend + 0.05 * atmosphereLightBlend)
-                cam.exposureOffset = CGFloat(-0.05 - 0.14 * atmosphereShadowBlend + 0.04 * atmosphereLightBlend)
-                cam.vignettingIntensity = CGFloat(0.28 + 0.40 * formPeak)
-                cam.bloomIntensity = isCastingDisplay ? 0.0 : CGFloat(0.12 + 0.22 * formPeak)
+                if let cam = pointOfView?.camera, cam.wantsHDR {
+                    // Keep saturation grounded (~0.96 daylight, ~0.52 Shadow World) so forged steel & electric cyan skills pop!
+                    cam.saturation = CGFloat(0.96 - 0.44 * atmosphereShadowBlend + 0.08 * atmosphereLightBlend + 0.12 * atmosphereFlameBlend)
+                    cam.contrast = CGFloat(0.12 + 0.14 * atmosphereShadowBlend + 0.05 * atmosphereLightBlend)
+                    cam.exposureOffset = CGFloat(-0.05 - 0.10 * atmosphereShadowBlend + 0.04 * atmosphereLightBlend)
+                    cam.vignettingIntensity = CGFloat(0.28 + 0.36 * formPeak)
+                    cam.bloomIntensity = isCastingDisplay ? 0.0 : CGFloat(0.12 + 0.20 * formPeak)
+                }
             }
             let perfProfile = DuelPerformanceGovernor.shared.profile
             postProcess.step(on: self, allowPostFX: !isCastingDisplay && perfProfile.allowsCinematicPostFX)
@@ -1883,7 +1910,11 @@ final class DuelWorldView: SCNView {
                 session.game.fighters.enumerated().contains { idx, fighter in
                     fighter.health * 10 < session.game.maximumHealth(idx) * 3
                 }
-            DuelAdaptiveBGM.shared.updateCombatMood(shadowBlend: atmosphereShadowBlend, intense: matchPoint ? 1.0 : 0.0)
+            if abs(atmosphereShadowBlend - lastBGMShadowBlend) > 0.03 || matchPoint != lastBGMMatchPoint {
+                lastBGMShadowBlend = atmosphereShadowBlend
+                lastBGMMatchPoint = matchPoint
+                DuelAdaptiveBGM.shared.updateCombatMood(shadowBlend: atmosphereShadowBlend, intense: matchPoint ? 1.0 : 0.0)
+            }
         }
         for i in 0..<session.game.fighters.count {
             let f = session.game.fighters[i]
@@ -3300,10 +3331,12 @@ private final class DuelShogunCompanionNode {
     private let smokeAnchor = SCNNode()
     private var armorMaterials: [SCNMaterial] = []
     private let inkSmoke = SCNParticleSystem()
-    private var currentZ: Float = -0.68
+    private var currentZ: Float = -0.58
+    private var lastArmorEmission: UIColor?
 
     init() {
-        root.opacity = 0.90
+        root.opacity = 0.0
+        root.isHidden = true
         root.addChildNode(rig)
 
         if let model = DuelEnvironmentAssetCache.cachedRetainer() {
@@ -3325,15 +3358,15 @@ private final class DuelShogunCompanionNode {
         smokeAnchor.position = SCNVector3(0, 0.95, 0)
         rig.addChildNode(smokeAnchor)
 
-        // Billowing obsidian ink-smoke wisps around the dark armored retainer
+        // Subtle ink-smoke wisps visible ONLY when the Retainer materializes for an attack!
         inkSmoke.particleImage = DuelProceduralVFXAssets.smokeWisp
-        inkSmoke.particleColor = UIColor(red: 0.04, green: 0.05, blue: 0.08, alpha: 0.62)
-        inkSmoke.birthRate = 16
-        inkSmoke.particleLifeSpan = 0.60
-        inkSmoke.particleSize = 0.34
-        inkSmoke.particleSizeVariation = 0.14
-        inkSmoke.particleVelocity = 0.42
-        inkSmoke.spreadingAngle = 32
+        inkSmoke.particleColor = UIColor(red: 0.05, green: 0.09, blue: 0.14, alpha: 0.34)
+        inkSmoke.birthRate = 0
+        inkSmoke.particleLifeSpan = 0.36
+        inkSmoke.particleSize = 0.18
+        inkSmoke.particleSizeVariation = 0.06
+        inkSmoke.particleVelocity = 0.38
+        inkSmoke.spreadingAngle = 28
         inkSmoke.emittingDirection = SCNVector3(0, 1, 0)
         inkSmoke.blendMode = .alpha
         inkSmoke.isLightingEnabled = false
@@ -3341,54 +3374,77 @@ private final class DuelShogunCompanionNode {
     }
 
     func pose(_ shogun: DuelShogunState, frame: Int) {
+        // Keep the arena crisp and uncluttered when idle: the Shadow Retainer stays dissolved in
+        // shadow during .follow/.unconscious and materializes dramatically ONLY on Ranged summon!
+        let isActionPhase = shogun.companionPhase == .windup ||
+            shogun.companionPhase == .strike ||
+            shogun.companionPhase == .recover
+        if !isActionPhase {
+            if !root.isHidden {
+                root.isHidden = true
+                root.opacity = 0.0
+                inkSmoke.birthRate = 0
+            }
+            return
+        }
+
+        if root.isHidden {
+            root.isHidden = false
+            currentZ = -0.46
+        }
+
         // DuelProp_ShogunRetainer.glb faces +X at yaw = 0 and -X at yaw = .pi.
         let yaw: Float = shogun.companionFacing > 0 ? 0 : .pi
-        let breath = sin(Float(frame) * 0.16) * 0.018
-        let unconscious = shogun.companionPhase == .unconscious
-        let targetZ: Float = shogun.companionPhase == .strike ? -0.24 : -0.68
-        currentZ += (targetZ - currentZ) * 0.25
+        let breath = sin(Float(frame) * 0.16) * 0.015
+        let targetZ: Float = shogun.companionPhase == .strike ? -0.18 : -0.36
+        currentZ += (targetZ - currentZ) * 0.32
 
         let lungeX: Float
         let leanForward: Float
+        let targetOpacity: CGFloat
+        let smokeRate: CGFloat
         let armorEmission: UIColor
         switch shogun.companionPhase {
-        case .follow:
-            lungeX = 0
-            leanForward = 0.04 + sin(Float(frame) * 0.16) * 0.02
-            armorEmission = shogun.agonyRemainingTicks > 0
-                ? UIColor(red: 0.32, green: 0.05, blue: 0.05, alpha: 1)
-                : UIColor.black
         case .windup:
-            lungeX = -Float(shogun.companionFacing) * 0.12
-            leanForward = -0.14
-            armorEmission = UIColor(red: 0.04, green: 0.14, blue: 0.22, alpha: 1)
+            let t = min(1.0, CGFloat(shogun.companionTimer) / CGFloat(max(1, DuelShogunState.companionWindupTicks)))
+            lungeX = -Float(shogun.companionFacing) * 0.14
+            leanForward = -0.16
+            targetOpacity = 0.35 + 0.57 * t
+            smokeRate = 8
+            armorEmission = UIColor(red: 0.06, green: 0.22, blue: 0.34, alpha: 1)
         case .strike:
-            lungeX = Float(shogun.companionFacing) * 0.26
-            leanForward = 0.28
-            armorEmission = UIColor(red: 0.08, green: 0.28, blue: 0.40, alpha: 1)
+            lungeX = Float(shogun.companionFacing) * 0.28
+            leanForward = 0.30
+            targetOpacity = 0.96
+            smokeRate = 10
+            armorEmission = UIColor(red: 0.10, green: 0.34, blue: 0.48, alpha: 1)
         case .recover:
-            lungeX = Float(shogun.companionFacing) * 0.08
+            let t = min(1.0, CGFloat(shogun.companionTimer) / CGFloat(max(1, DuelShogunState.companionRecoverTicks)))
+            lungeX = Float(shogun.companionFacing) * 0.10
             leanForward = 0.10
-            armorEmission = UIColor(red: 0.03, green: 0.10, blue: 0.16, alpha: 1)
-        case .unconscious:
-            lungeX = 0
-            leanForward = -.pi / 2
-            armorEmission = UIColor.black
+            targetOpacity = max(0.0, 0.90 * (1.0 - t))
+            smokeRate = t < 0.5 ? 5 : 0
+            armorEmission = UIColor(red: 0.04, green: 0.14, blue: 0.22, alpha: 1)
+        case .follow, .unconscious:
+            return
         }
 
         root.position = SCNVector3(
             Float(shogun.companionX) / 1000 + lungeX,
-            unconscious ? 0.14 : 0.01 + breath,
+            0.01 + breath,
             currentZ
         )
         root.simdOrientation = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
         // Negative local Z rotation tilts +Y forward toward local +X.
         rig.eulerAngles = SCNVector3(0, 0, -leanForward)
-        root.opacity = unconscious ? 0.55 : (shogun.companionPhase == .strike ? 0.96 : 0.88)
-        inkSmoke.birthRate = unconscious ? 0 : (shogun.companionPhase == .strike ? 28 : 14)
+        root.opacity = targetOpacity
+        inkSmoke.birthRate = smokeRate
 
-        for mat in armorMaterials {
-            mat.emission.contents = armorEmission
+        if lastArmorEmission != armorEmission {
+            lastArmorEmission = armorEmission
+            for mat in armorMaterials {
+                mat.emission.contents = armorEmission
+            }
         }
     }
 }
