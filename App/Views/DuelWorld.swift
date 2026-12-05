@@ -3498,6 +3498,21 @@ private final class DuelShogunCompanionNode {
         root.isHidden = true
         root.addChildNode(rig)
 
+        // Crisp ice-cyan horizontal katana slash arc that ignites right on .strike!
+        let slashPlane = SCNPlane(width: 1.55, height: 0.56)
+        slashPlane.materials = [DuelOriginalVFX.makeHDRGlowMaterial(
+            texture: DuelProceduralVFXAssets.slashCrescent,
+            color: UIColor(red: 0.36, green: 0.90, blue: 1.0, alpha: 0.96),
+            hdrBoost: 1.85
+        )]
+        strikeSlashNode = SCNNode(geometry: slashPlane)
+        strikeSlashNode.position = SCNVector3(0.68, 1.08, 0.14)
+        strikeSlashNode.eulerAngles = SCNVector3(0.18, 0, -0.08)
+        strikeSlashNode.castsShadow = false
+        strikeSlashNode.renderingOrder = 19
+        strikeSlashNode.isHidden = true
+        rig.addChildNode(strikeSlashNode)
+
         if let model = DuelEnvironmentAssetCache.cachedRetainer() {
             let inst = model.instantiate()
             inst.root.enumerateHierarchy { node, _ in
@@ -3516,21 +3531,6 @@ private final class DuelShogunCompanionNode {
             }
             rig.addChildNode(inst.root)
         }
-
-        // Crisp ice-cyan horizontal katana slash arc that ignites right on .strike!
-        let slashPlane = SCNPlane(width: 1.55, height: 0.56)
-        slashPlane.materials = [DuelOriginalVFX.makeHDRGlowMaterial(
-            texture: DuelProceduralVFXAssets.slashCrescent,
-            color: UIColor(red: 0.36, green: 0.90, blue: 1.0, alpha: 0.96),
-            hdrBoost: 1.85
-        )]
-        strikeSlashNode = SCNNode(geometry: slashPlane)
-        strikeSlashNode.position = SCNVector3(0.68, 1.08, 0.14)
-        strikeSlashNode.eulerAngles = SCNVector3(0.18, 0, -0.08)
-        strikeSlashNode.castsShadow = false
-        strikeSlashNode.renderingOrder = 19
-        strikeSlashNode.isHidden = true
-        rig.addChildNode(strikeSlashNode)
 
         smokeAnchor.position = SCNVector3(0, 0.95, 0)
         rig.addChildNode(smokeAnchor)

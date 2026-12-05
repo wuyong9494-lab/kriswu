@@ -1221,7 +1221,7 @@ final class DuelSession: ObservableObject {
                         lastMoveFrameProfile = (data.startup, data.active, data.recovery)
                         let shortTag: String = {
                             switch atk.move {
-                            case .jab, .cross: return "武"
+                            case .jab, .cross, .finisher: return "武"
                             case .weaponForward: return "前+武"
                             case .weaponUp: return "上+武"
                             case .weaponDown: return "下+武"
@@ -1238,7 +1238,7 @@ final class DuelSession: ObservableObject {
                             case .rollBack: return "后滚"
                             case .dashForward: return "前冲"
                             case .dashBack: return "后撤"
-                            case .ranged, .legionShadowChain: return "远程"
+                            case .skill1, .legionShadowChain: return "远程"
                             default: return "暗影"
                             }
                         }()
