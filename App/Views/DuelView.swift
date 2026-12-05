@@ -1228,7 +1228,8 @@ final class DuelSession: ObservableObject {
                 setMajorCallout("死士突袭")
                 if canPresentStep { haptics.play(.heavyImpact, intensity: 0.78) }
             case .shogunArmorAbsorbed(let defender):
-                feedback = defender == localFighterIndex ? "霸体吸收攻击" : "对手霸体硬抗"
+                feedback = defender == localFighterIndex ? "霸体硬抗攻击！" : "对手霸体硬抗！"
+                setMajorCallout("霸体!")
                 if canPresentStep { haptics.play(.blockParry, intensity: 0.86) }
             case .shogunRevived(let fighter):
                 feedback = fighter == localFighterIndex ? "压迫领主 · 死士代死重生！" : "对手死士代死重生！"
@@ -2974,6 +2975,7 @@ private struct DuelMatchContent: View {
                 || trimmed.contains("真身") || trimmed.contains("救赎")
                 || trimmed.contains("击落") || trimmed.contains("神柱")
                 || trimmed.contains("代死") || trimmed.contains("弹反")
+                || trimmed.contains("霸体")
             let isShadowCallout = !isHeavyCallout && (trimmed.contains("暗影")
                 || trimmed.contains("虚化") || trimmed.contains("瞬闪")
                 || trimmed.contains("死士") || trimmed.contains("拼刀")

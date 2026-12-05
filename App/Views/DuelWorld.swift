@@ -700,7 +700,7 @@ final class DuelWorldView: SCNView {
             camera.camera?.bloomThreshold = 1.45
             camera.camera?.bloomBlurRadius = 4.2
             camera.camera?.vignettingPower = 1.15
-            camera.camera?.vignettingIntensity = 0.28
+            camera.camera?.vignettingIntensity = 0.14
             camera.camera?.saturation = 0.96
             camera.camera?.contrast = 0.12
             camera.camera?.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: session.setup.stageTheme)
@@ -1226,18 +1226,18 @@ final class DuelWorldView: SCNView {
         var cinematicDoFFStop: CGFloat? = nil
 
         if isShadowArenaPerspective {
-            let fovDeg: Float = 34.0
+            let fovDeg: Float = 35.5
             let tanHalfFov = tan(fovDeg * .pi / 360.0)
             let sep = Float(combatCamera.separation)
-            let minVertZ: Float = 4.75 + max(0, sep - 1.3) * 0.30
-            let requiredHalfWidth = max(sep * 0.5 + 1.15, 2.35)
+            let minVertZ: Float = 5.38 + max(0, sep - 1.3) * 0.30
+            let requiredHalfWidth = max(sep * 0.5 + 1.20, 2.45)
             let minHorizZ = requiredHalfWidth / (max(Float(aspect), 0.55) * tanHalfFov)
-            // Keep camera rock-solid and grounded like Shadow Fight 4: gentle straight-on zoom only on crits/ults,
-            // NEVER wild horizon tilting, sweeping round-intro pans, or spinning victory orbits!
-            let zoomPull: Float = ultimateMicroCloseup ? 0.46 : 0.24
+            // Keep camera rock-solid and grounded like Shadow Fight 4: gentle straight-on zoom only on major hits,
+            // preserving full boot visibility and generous courtyard foreground at all ranges!
+            let zoomPull: Float = ultimateMicroCloseup ? 0.34 : 0.16
             // Track the highest airborne fighter so launches / juggles / jump-ins never crop heads.
             let airY: Float = min(2.2, max(0, session.game.fighters.map { Float($0.y) / 1000 }.max() ?? 0))
-            let targetZ = max(4.15, min(9.2, max(minVertZ, minHorizZ) + airY * 0.5) - dramaticWeight * zoomPull)
+            let targetZ = max(4.92, min(9.4, max(minVertZ, minHorizZ) + airY * 0.5) - dramaticWeight * zoomPull)
             if !shadowCameraInitialized {
                 smoothedShadowCameraZ = targetZ
                 smoothedShadowCameraAirY = airY
@@ -1248,29 +1248,29 @@ final class DuelWorldView: SCNView {
                 smoothedShadowCameraAirY += (airY - smoothedShadowCameraAirY) * (airY > smoothedShadowCameraAirY ? 0.16 : 0.09)
             }
             position.z = smoothedShadowCameraZ
-            let airLift: Float = smoothedShadowCameraAirY * 0.35
-            let dramaticDrop: Float = dramaticWeight * (ultimateMicroCloseup ? 0.08 : 0.05)
-            position.y = 1.46 + (smoothedShadowCameraZ - 5.2) * 0.08 + airLift - dramaticDrop
-            let baseLookY: Float = 1.03 + smoothedShadowCameraAirY * 0.45
-            trackedY = baseLookY * (1 - dramaticWeight * 0.18) + dramaticFocusY * (dramaticWeight * 0.18)
+            let airLift: Float = smoothedShadowCameraAirY * 0.34
+            let dramaticDrop: Float = dramaticWeight * (ultimateMicroCloseup ? 0.06 : 0.03)
+            position.y = 1.32 + (smoothedShadowCameraZ - 5.4) * 0.08 + airLift - dramaticDrop
+            let baseLookY: Float = 0.86 + smoothedShadowCameraAirY * 0.42
+            trackedY = baseLookY * (1 - dramaticWeight * 0.14) + dramaticFocusY * (dramaticWeight * 0.14)
 
             if ultimateMicroCloseup && dramaticWeight > 0.08 {
-                cinematicFovOverride = 34.0 - 2.8 * dramaticWeight
+                cinematicFovOverride = fovDeg - 1.8 * dramaticWeight
                 cinematicDoFFStop = CGFloat(2.8 - 0.35 * dramaticWeight)
             }
 
             if koCinematicActive && !reduceMotion && session.game.fighters.count == 2 {
-                // Grounded straight-on KO slow-mo focus (strictly side-on, zero orbiting or spinning!)
+                // Grounded straight-on KO slow-mo focus (strictly side-on, full boots visible!)
                 let winnerX = Float(session.game.fighters[koWinnerIndex].x) / 1000
                 let t = Float(koCinematicElapsed)
                 let u = min(1.0, t / 1.15)
                 let eased = u * u * (3 - 2 * u)
                 let focusX = trackedX * (1 - eased * 0.55) + winnerX * (eased * 0.55)
-                position = SCNVector3(focusX, 1.38, max(3.95, smoothedShadowCameraZ - 0.65 * eased))
-                trackedY = 1.06
+                position = SCNVector3(focusX, 1.28, max(4.70, smoothedShadowCameraZ - 0.55 * eased))
+                trackedY = 0.90
                 eye.position = position
                 eye.look(at: SCNVector3(focusX, trackedY, 0))
-                cinematicFovOverride = 34.0 - 2.6 * eased
+                cinematicFovOverride = fovDeg - 2.0 * eased
                 cinematicDoFFStop = 2.5
             } else {
                 // Strictly parallel side-on SF4 combat camera (position.x == trackedX => zero yaw rotation!)
@@ -1308,9 +1308,9 @@ final class DuelWorldView: SCNView {
             opticalFOV.reset()
             camera.usesOrthographicProjection = false
             camera.projectionDirection = .vertical
-            let fovPunch = reduceMotion ? 0.0 : min(1.1, combatCamera.fovPunchDegrees * 0.45)
-            let baseFov = Double(cinematicFovOverride ?? 34.0)
-            camera.fieldOfView = CGFloat(max(28.0, baseFov - fovPunch))
+            let fovPunch = reduceMotion ? 0.0 : min(1.0, combatCamera.fovPunchDegrees * 0.40)
+            let baseFov = Double(cinematicFovOverride ?? 35.5)
+            camera.fieldOfView = CGFloat(max(30.0, baseFov - fovPunch))
             camera.focusDistance = CGFloat(max(1.8, eye.position.z))
             if let fStop = cinematicDoFFStop {
                 camera.fStop = fStop
@@ -1896,7 +1896,7 @@ final class DuelWorldView: SCNView {
                     cam.saturation = CGFloat(0.96 - 0.44 * atmosphereShadowBlend + 0.08 * atmosphereLightBlend + 0.12 * atmosphereFlameBlend)
                     cam.contrast = CGFloat(0.12 + 0.14 * atmosphereShadowBlend + 0.05 * atmosphereLightBlend)
                     cam.exposureOffset = CGFloat(-0.05 - 0.10 * atmosphereShadowBlend + 0.04 * atmosphereLightBlend)
-                    cam.vignettingIntensity = CGFloat(0.28 + 0.36 * formPeak)
+                    cam.vignettingIntensity = CGFloat(0.14 + 0.22 * formPeak)
                     cam.bloomIntensity = isCastingDisplay ? 0.0 : CGFloat(0.12 + 0.20 * formPeak)
                 }
             }
@@ -1923,10 +1923,10 @@ final class DuelWorldView: SCNView {
                 let airFactor = max(0.32, 1.0 - Float(f.y) / 2400.0)
                 let widthScale: Float = f.knockdown > 0 ? 1.55 : (f.attack?.move.isRoll == true ? 1.18 : 1.0)
                 disc.isHidden = false
-                disc.position = SCNVector3(Float(f.x) / 1000, 0.025, 0.0)
+                disc.position = SCNVector3(Float(f.x) / 1000, 0.003, 0.0)
                 disc.scale = SCNVector3(airFactor * widthScale, 1.0, airFactor * 0.78)
                 let phased = session.game.midnightState(i)?.isPhasedOut == true
-                disc.opacity = CGFloat((phased ? 0.08 : 0.26) * airFactor)
+                disc.opacity = CGFloat((phased ? 0.08 : 0.24) * airFactor)
             }
             if originalVFX == nil, let shogun = session.game.shogunState(i), shogun.cataclysmPulseTicks > 0, let ring = slamRing {
                 let t = Float(18 - shogun.cataclysmPulseTicks) / 18
@@ -2000,7 +2000,7 @@ final class DuelWorldView: SCNView {
                                       slowScale: Double = 0.38, isUltimate: Bool = false, flashColor: Color? = nil) {
         guard !session.setup.originalWeapons, !UIAccessibility.isReduceMotionEnabled else { return }
         dramaticFocusX = Float(fighter.x) / 1000
-        dramaticFocusY = max(1.05, Float(fighter.y) / 1000 + 1.25)
+        dramaticFocusY = max(0.88, Float(fighter.y) / 1000 + 1.08)
         if zoomTicks >= dramaticZoomTicks || isUltimate {
             dramaticZoomDuration = max(1, zoomTicks)
             dramaticZoomTicks = max(dramaticZoomTicks, zoomTicks)
@@ -2009,11 +2009,13 @@ final class DuelWorldView: SCNView {
             ultimateMicroCloseup = true
             if let flashColor { session.ultimateFlashColor = flashColor }
         }
-        // SF4 keeps the combat clock honest: ordinary crits / counters / wall-splats sell weight through
-        // hit-stop + camera punch only. Simulation slow-mo is reserved for ultimate cinematics.
-        if slowTicks > 0 && isUltimate {
-            slowMoTargetScale = min(slowMoTargetScale, slowScale)
-            slowMoTicks = max(slowMoTicks, slowTicks)
+        // Crisp 4-6 tick SF4 tactical micro slow-mo for Counter-Hits / Perfect Parries / Guard Breaks / Crits,
+        // and fuller dramatic slow-mo for ultimates.
+        if slowTicks > 0 {
+            let cappedTicks = isUltimate ? slowTicks : min(slowTicks, 6)
+            let effectiveScale = isUltimate ? slowScale : max(0.38, slowScale)
+            slowMoTargetScale = min(slowMoTargetScale, effectiveScale)
+            slowMoTicks = max(slowMoTicks, cappedTicks)
         }
     }
 
@@ -2129,6 +2131,8 @@ final class DuelWorldView: SCNView {
                         recordedPrimaryCameraImpact = true
                     }
                     triggerHitSpark(at: game.fighters[defender], color: .systemOrange)
+                    postProcess.triggerImpact(chroma: 0.62, flash: 0.42, vignette: 0.42, tint: .gold)
+                    triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 11, slowTicks: 4, slowScale: 0.48)
                     if !playedPrimaryImpactAudio {
                         sound.play(.headHit, volume: 0.90, pan: pan)
                         playedPrimaryImpactAudio = true
@@ -2374,6 +2378,7 @@ final class DuelWorldView: SCNView {
                     triggerHitSpark(at: game.fighters[defender], color: .systemRed)
                     groundDecals.spawn(atX: Float(game.fighters[defender].x) / 1000, kind: .stoneCrack, scale: 1.18)
                     postProcess.triggerImpact(chroma: 0.78, flash: 0.58, vignette: 0.56, tint: .crimsonBreak)
+                    triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 12, slowTicks: 5, slowScale: 0.44)
                     sound.play(.guardBreak, volume: 0.92, pan: pan)
                 case .perfectParry(let defender, _):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[defender].x)
@@ -2787,8 +2792,8 @@ final class DuelWorldView: SCNView {
             disc.materials = [mat]
             let node = SCNNode(geometry: disc)
             node.eulerAngles.x = -.pi / 2
-            node.position = SCNVector3(5, 0.025, 0)
-            node.opacity = 0.26
+            node.position = SCNVector3(5, 0.003, 0)
+            node.opacity = 0.24
             node.castsShadow = false
             node.renderingOrder = 2
             root.addChildNode(node)

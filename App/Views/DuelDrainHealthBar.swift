@@ -258,17 +258,18 @@ struct DuelGuardIntegrityBar: View {
         GeometryReader { geo in
             let w = geo.size.width
             let shape = DuelSlantedBarShape(slant: 3.5, mirrored: mirrored)
+            let danger = fraction <= 0.32
             ZStack(alignment: mirrored ? .trailing : .leading) {
-                Color(red: 0.03, green: 0.04, blue: 0.06, opacity: 0.82)
+                Color(red: 0.03, green: 0.04, blue: 0.06, opacity: 0.84)
                 LinearGradient(
-                    colors: [Color.white.opacity(0.55), barColor, barColor.opacity(0.75)],
+                    colors: [Color.white.opacity(danger ? 0.72 : 0.55), barColor, barColor.opacity(0.78)],
                     startPoint: .top, endPoint: .bottom
                 )
                 .frame(width: w * fraction)
             }
             .clipShape(shape)
-            .overlay(shape.stroke(Color.black.opacity(0.72), lineWidth: 0.9))
-            .shadow(color: fraction <= 0.30 ? barColor.opacity(0.75) : .clear, radius: 3, x: 0, y: 0)
+            .overlay(shape.stroke(danger ? barColor.opacity(0.92) : Color.black.opacity(0.72), lineWidth: danger ? 1.2 : 0.9))
+            .shadow(color: danger ? barColor.opacity(0.90) : .clear, radius: 4.5, x: 0, y: 0)
         }
         .accessibilityHidden(true)
     }

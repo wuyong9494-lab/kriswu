@@ -33,10 +33,11 @@ public enum DuelShadowArenaCollision {
         let fy = Double(fighter.y) / 1000.0
         let dir = Double(fighter.facing)
 
-        let crouching = fighter.attack.map {
+        let manualCrouch = fighter.isCrouching
+        let lowSweepCrouch = fighter.attack.map {
             $0.move == .weaponDown || $0.move == .kickDown
         } ?? false
-        let duckOffset = crouching ? -0.34 : 0.0
+        let duckOffset = manualCrouch ? -0.44 : (lowSweepCrouch ? -0.34 : 0.0)
 
         let head = DuelWeaponCapsule(
             a: .init(x: fx + dir * 0.04, y: max(0.28, fy + 1.54 + duckOffset), z: 0),

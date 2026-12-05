@@ -8,7 +8,7 @@ import Foundation
 /// settings. They are not constants recovered from the original game's code.
 public struct DuelWeaponInput: Equatable, Sendable {
     public enum Action: String, CaseIterable, Sendable { case weapon, kick, ranged, shadow }
-    public static let longPressTicks = 18
+    public static let longPressTicks = 12
     public static let jumpChordGraceTicks = 1
     // Defense must not engage on the same tick as an attack release.
     public static let guardRecoveryTicks = 8
@@ -46,9 +46,9 @@ public struct DuelWeaponInput: Equatable, Sendable {
         let nextX = min(1, max(-1, x))
         let nextY = min(1, max(-1, y))
         if nextY > 0 && self.y <= 0 { pendingJumpTicks = Self.jumpChordGraceTicks }
-        // Authentic Shadow Fight 4 double-tap forward dash / back-hop (14-tick window, neutral stick between taps).
+        // Authentic Shadow Fight 4 double-tap forward dash / bypass / back-hop (16-tick touch window).
         if nextY == 0 && nextX != 0 && self.x == 0 {
-            if nextX == lastHorizontalTapDirection && lastHorizontalTapAge <= 14 {
+            if nextX == lastHorizontalTapDirection && lastHorizontalTapAge <= 16 {
                 queuedDashDirection = nextX
                 lastHorizontalTapDirection = 0
                 lastHorizontalTapAge = 99

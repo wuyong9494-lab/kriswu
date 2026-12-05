@@ -29,16 +29,18 @@ final class DuelFootIKSolver {
 
     /// Applies bounded analytical two-bone leg adjustment so grounded soles plant solidly on `groundY`
     /// without hyperextending knees or overriding airborne jumps / rolls / knockdowns.
-    func solveGroundContact(groundY: Float = -0.02, facingSign: Float, blendWeight: Float = 1.0) {
+    func solveGroundContact(groundY: Float = 0.004, facingSign: Float, blendWeight: Float = 1.0,
+                            crouchFlexionScale: Float = 1.0) {
         guard blendWeight > 0.01, !chains.isEmpty else { return }
         let bendAxis = SIMD3<Float>(0, 0, facingSign >= 0 ? 1.0 : -1.0)
+        let flex = max(1.0, min(2.0, crouchFlexionScale))
 
         for chain in chains {
             let soleY = chain.soleMarker.simdWorldPosition.y
             guard soleY.isFinite else { continue }
             let errorY = groundY - soleY
             // Only lock feet within the grounded contact band (never pull up mid-kick/high-step legs!).
-            guard abs(errorY) > 0.006, soleY < groundY + 0.11, soleY > groundY - 0.14 else { continue }
+            guard abs(errorY) > 0.004, soleY < groundY + 0.11, soleY > groundY - (0.14 * flex) else { continue }
 
             let hipPos = chain.hip.simdWorldPosition
             let kneePos = chain.knee.simdWorldPosition
@@ -58,8 +60,10 @@ final class DuelFootIKSolver {
             let cosKneeOld = max(-1.0, min(1.0, (upperLen * upperLen + lowerLen * lowerLen - curDist * curDist) / (2.0 * upperLen * lowerLen)))
             let cosKneeNew = max(-1.0, min(1.0, (upperLen * upperLen + lowerLen * lowerLen - newDist * newDist) / (2.0 * upperLen * lowerLen)))
 
-            let hipDelta = max(-0.22, min(0.22, (acos(cosHipNew) - acos(cosHipOld)) * blendWeight))
-            let kneeDelta = max(-0.26, min(0.26, (acos(cosKneeOld) - acos(cosKneeNew)) * blendWeight))
+            let maxHip = 0.22 * flex
+            let maxKnee = 0.26 * flex
+            let hipDelta = max(-maxHip, min(maxHip, (acos(cosHipNew) - acos(cosHipOld)) * blendWeight))
+            let kneeDelta = max(-maxKnee, min(maxKnee, (acos(cosKneeOld) - acos(cosKneeNew)) * blendWeight))
 
             Self.applyWorldDelta(node: chain.hip, angle: hipDelta, worldAxis: bendAxis)
             Self.applyWorldDelta(node: chain.knee, angle: -kneeDelta, worldAxis: bendAxis)

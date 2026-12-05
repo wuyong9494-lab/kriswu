@@ -159,9 +159,11 @@ final class DuelCascadeurCharacterAsset {
     let clipMap: [ClipRole: String]
     let clipStarts: [String: Float]
     let clipStrikePeaks: [String: Float]
+    let clipFollowThroughEnds: [String: Float]
     let alternateClipMap: [ClipRole: String]
     let alternateClipStarts: [String: Float]
     let alternateClipStrikePeaks: [String: Float]
+    let alternateClipFollowThroughEnds: [String: Float]
     let rightHandNodeIndex: Int?
     let leftHandNodeIndex: Int?
     let bladeNodeIndex: Int?
@@ -292,8 +294,14 @@ final class DuelCascadeurCharacterAsset {
         assetCache[hero]
     }
 
-    private static func buildClipLookup(for loadedModel: GLTFModel, isAlternate: Bool = false)
-        -> (map: [ClipRole: String], starts: [String: Float], strikePeaks: [String: Float]) {
+    private static func buildClipLookup(
+        for loadedModel: GLTFModel,
+        isAlternate: Bool = false,
+        bladeBoneIndex: Int? = nil,
+        bladeTipLocal: SIMD3<Float> = SIMD3<Float>(0, 0, 0.90),
+        leftFootIndex: Int? = nil,
+        rightFootIndex: Int? = nil
+    ) -> (map: [ClipRole: String], starts: [String: Float], strikePeaks: [String: Float], followThroughEnds: [String: Float]) {
         // Filter out empty placeholder clips (e.g. 0-channel / 0.0s Beast `ultimate` & `skill2`)
         // so lookup never binds a combat role to a frozen T-pose clip!
         let validClips = loadedModel.clips.filter { !$0.value.channels.isEmpty && $0.value.duration > 0.001 }
@@ -302,27 +310,130 @@ final class DuelCascadeurCharacterAsset {
             clip.channels.compactMap { $0.times.first }.min() ?? 0
         }
 
-        // Pre-identify limb/weapon nodes whose angular velocity peak marks physical impact apex.
-        let strikeNodeSet: Set<Int> = Set(loadedModel.names.enumerated().compactMap { idx, rawName in
+        // Fallback angular-velocity strike node set EXCLUDING unused dummy bone `weapon_l`!
+        let fallbackStrikeNodeSet: Set<Int> = Set(loadedModel.names.enumerated().compactMap { idx, rawName in
             let low = rawName.lowercased()
-            if low.contains("weapon") || low.contains("hand_r") || low.contains("forearm_r")
-                || low.contains("upperarm_r") || low.contains("foot_r") || low.contains("leg_r")
-                || low.contains("righthand") || low.contains("rightfoot") {
+            if low == "weapon_l" || low.contains("weapon_m_l") { return nil }
+            if low == "weapon_r" || low.contains("hand_r") || low.contains("righthand")
+                || low.contains("foot_r") || low.contains("foot_l")
+                || low.contains("rightfoot") || low.contains("leftfoot") {
                 return idx
             }
             return nil
         })
 
         var strikePeaks: [String: Float] = [:]
+        var followThroughEnds: [String: Float] = [:]
         strikePeaks.reserveCapacity(sourceClips.count)
+        followThroughEnds.reserveCapacity(sourceClips.count)
+
+        var scratchPose = loadedModel.restPose
+        let sampleDt: Float = 1.0 / 30.0
+
         for (clipName, clip) in sourceClips {
             let start = starts[clipName] ?? 0
             let span = max(0.05, clip.duration - start)
-            // Focus on the first 62% of the clip so return-to-idle sheathing motion never wins over the actual strike.
-            let searchCutoff = start + span * 0.62
+            let lowClip = clipName.lowercased()
+            let isNonCombatLoop = lowClip.contains("idle") || lowClip.contains("walk") || lowClip.contains("backstep")
+                || lowClip.contains("guard") || lowClip.contains("victory") || lowClip.contains("knockdown")
+                || lowClip.contains("get_up") || lowClip.contains("getup") || lowClip.contains("hit")
+                || lowClip.contains("roll") || lowClip.contains("dash") || lowClip.contains("jump")
+            if isNonCombatLoop { continue }
+
+            let isKickClip = lowClip.contains("kick") || (lowClip.contains("sweep") && !lowClip.contains("weapon"))
+            let hasTipTracker = isKickClip
+                ? (leftFootIndex != nil || rightFootIndex != nil)
+                : (bladeBoneIndex != nil)
+
+            if hasTipTracker {
+                let sampleCount = max(4, min(150, Int((span / sampleDt).rounded(.up)) + 1))
+                let stepSec = span / Float(sampleCount - 1)
+                var speeds = [Float](repeating: 0, count: sampleCount)
+                var prevBlade: SIMD3<Float>? = nil
+                var prevFootL: SIMD3<Float>? = nil
+                var prevFootR: SIMD3<Float>? = nil
+                var maxSpeed: Float = 0
+
+                for s in 0..<sampleCount {
+                    let t = start + Float(s) * stepSec
+                    scratchPose.reset(from: loadedModel.restPose)
+                    clip.sample(at: t, into: &scratchPose)
+                    var v: Float = 0
+                    if isKickClip {
+                        if let lf = leftFootIndex {
+                            let p = loadedModel.worldPosition(ofLocalPoint: .zero, onNode: lf, in: scratchPose)
+                            if let prev = prevFootL { v = max(v, simd_distance(p, prev) / stepSec) }
+                            prevFootL = p
+                        }
+                        if let rf = rightFootIndex {
+                            let p = loadedModel.worldPosition(ofLocalPoint: .zero, onNode: rf, in: scratchPose)
+                            if let prev = prevFootR { v = max(v, simd_distance(p, prev) / stepSec) }
+                            prevFootR = p
+                        }
+                    } else if let bladeIdx = bladeBoneIndex {
+                        let p = loadedModel.worldPosition(ofLocalPoint: bladeTipLocal, onNode: bladeIdx, in: scratchPose)
+                        if let prev = prevBlade { v = simd_distance(p, prev) / stepSec }
+                        prevBlade = p
+                    }
+                    speeds[s] = v
+                    if Float(s) * stepSec <= span * 0.78 && v > maxSpeed {
+                        maxSpeed = v
+                    }
+                }
+
+                if maxSpeed > 1.2 {
+                    // Anchor on the first decisive impact velocity peak (so multi-hit strings sync hit #1 cleanly!).
+                    let searchEnd = min(sampleCount - 1, max(2, Int((span * 0.76) / stepSec)))
+                    let peakThreshold = maxSpeed * 0.68
+                    var peakIdx = 1
+                    var peakVal: Float = 0
+                    var foundFirstCluster = false
+                    for s in 1...searchEnd {
+                        let v = speeds[s]
+                        if !foundFirstCluster {
+                            if v >= peakThreshold {
+                                foundFirstCluster = true
+                                peakVal = v
+                                peakIdx = s
+                            }
+                        } else {
+                            if v >= peakVal {
+                                peakVal = v
+                                peakIdx = s
+                            } else if v < peakThreshold * 0.65 {
+                                break
+                            }
+                        }
+                    }
+                    if !foundFirstCluster {
+                        for s in 1...searchEnd where speeds[s] > peakVal {
+                            peakVal = speeds[s]
+                            peakIdx = s
+                        }
+                    }
+                    let peakOffset = max(0.03, Float(peakIdx) * stepSec)
+                    strikePeaks[clipName] = peakOffset
+
+                    // Detect end of real follow-through motion so dead trailing idle holds don't steal playback budget!
+                    let motionFloor = max(0.55, maxSpeed * 0.14)
+                    var lastActiveIdx = peakIdx
+                    for s in stride(from: sampleCount - 1, through: peakIdx, by: -1) {
+                        if speeds[s] >= motionFloor {
+                            lastActiveIdx = s
+                            break
+                        }
+                    }
+                    let endOffset = min(span, max(peakOffset + 0.18, Float(lastActiveIdx) * stepSec + 0.14))
+                    followThroughEnds[clipName] = endOffset
+                    continue
+                }
+            }
+
+            // Angular velocity fallback when no tip tracker is available.
+            let searchCutoff = start + span * 0.68
             var bestVel: Float = 0
             var bestOffset: Float? = nil
-            for ch in clip.channels where ch.path == .rotation && strikeNodeSet.contains(ch.node) {
+            for ch in clip.channels where ch.path == .rotation && fallbackStrikeNodeSet.contains(ch.node) {
                 let times = ch.times
                 let vals = ch.values
                 guard times.count >= 3, vals.count >= times.count * 4 else { continue }
@@ -347,6 +458,7 @@ final class DuelCascadeurCharacterAsset {
             }
             if let peak = bestOffset, bestVel > 1.5 {
                 strikePeaks[clipName] = peak
+                followThroughEnds[clipName] = min(span, max(peak + 0.25, span * 0.88))
             }
         }
 
@@ -374,7 +486,7 @@ final class DuelCascadeurCharacterAsset {
             if let matched { resolved[role] = matched }
             else if let fallback = sortedKeys.first { resolved[role] = fallback }
         }
-        return (resolved, starts, strikePeaks)
+        return (resolved, starts, strikePeaks, followThroughEnds)
     }
 
     private static func findBone(in loadedModel: GLTFModel, customName: String?, defaults: [String]) -> Int? {
@@ -430,27 +542,76 @@ final class DuelCascadeurCharacterAsset {
             }
         }
 
-        let mainClips = Self.buildClipLookup(for: loadedModel, isAlternate: false)
+        // Resolve bones FIRST so buildClipLookup can track true 3D blade-tip & foot-tip velocity!
+        let rHandIdx = Self.findBone(in: loadedModel, customName: resolvedConfig.rightWeapon?.boneName, defaults: Self.rightHandCandidates)
+        let lHandIdx = Self.findBone(in: loadedModel, customName: resolvedConfig.leftWeapon?.boneName, defaults: Self.leftHandCandidates)
+        let bNodeIdx = Self.findBone(in: loadedModel, customName: resolvedConfig.bladeBone, defaults: Self.rightHandCandidates)
+        let lFootIdx = Self.findBone(in: loadedModel, customName: nil, defaults: Self.leftFootCandidates)
+        let rFootIdx = Self.findBone(in: loadedModel, customName: nil, defaults: Self.rightFootCandidates)
+        self.rightHandNodeIndex = rHandIdx
+        self.leftHandNodeIndex = lHandIdx
+        self.bladeNodeIndex = bNodeIdx
+        self.leftFootNodeIndex = lFootIdx
+        self.rightFootNodeIndex = rFootIdx
+        self.spineNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.spineCandidates)
+        self.chestNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.chestCandidates)
+        self.neckNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.neckCandidates)
+        self.headNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.headCandidates)
+
+        let tipLocal: SIMD3<Float> = {
+            if let to = resolvedConfig.bladeTipOffset, to.count == 3 {
+                let tv = SIMD3<Float>(to[0], to[1], to[2])
+                if let bo = resolvedConfig.bladeBaseOffset, bo.count == 3 {
+                    let bv = SIMD3<Float>(bo[0], bo[1], bo[2])
+                    return simd_length(bv) > simd_length(tv) + 0.15 ? bv : tv
+                }
+                return tv
+            }
+            return SIMD3<Float>(0, 0, 0.90)
+        }()
+
+        let mainClips = Self.buildClipLookup(
+            for: loadedModel,
+            isAlternate: false,
+            bladeBoneIndex: bNodeIdx ?? rHandIdx,
+            bladeTipLocal: tipLocal,
+            leftFootIndex: lFootIdx,
+            rightFootIndex: rFootIdx
+        )
         self.clipMap = mainClips.map
         self.clipStarts = mainClips.starts
         self.clipStrikePeaks = mainClips.strikePeaks
+        self.clipFollowThroughEnds = mainClips.followThroughEnds
 
         if let loadedAlt {
-            let altClips = Self.buildClipLookup(for: loadedAlt, isAlternate: true)
-            self.alternateClipMap = altClips.map
-            self.alternateClipStarts = altClips.starts
-            self.alternateClipStrikePeaks = altClips.strikePeaks
-            self.alternateLeftFootNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.leftFootCandidates)
-            self.alternateRightFootNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.rightFootCandidates)
-            self.alternateRightHandNodeIndex = Self.findBone(in: loadedAlt, customName: "hand_r", defaults: Self.rightHandCandidates)
-            self.alternateLeftHandNodeIndex = Self.findBone(in: loadedAlt, customName: "hand_l", defaults: Self.leftHandCandidates)
+            let altLFoot = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.leftFootCandidates)
+            let altRFoot = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.rightFootCandidates)
+            let altRHand = Self.findBone(in: loadedAlt, customName: "hand_r", defaults: Self.rightHandCandidates)
+            let altLHand = Self.findBone(in: loadedAlt, customName: "hand_l", defaults: Self.leftHandCandidates)
+            self.alternateLeftFootNodeIndex = altLFoot
+            self.alternateRightFootNodeIndex = altRFoot
+            self.alternateRightHandNodeIndex = altRHand
+            self.alternateLeftHandNodeIndex = altLHand
             self.alternateSpineNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.spineCandidates)
             self.alternateNeckNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.neckCandidates)
             self.alternateHeadNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.headCandidates)
+            let altClips = Self.buildClipLookup(
+                for: loadedAlt,
+                isAlternate: true,
+                bladeBoneIndex: altRHand,
+                bladeTipLocal: SIMD3<Float>(0, 0, 0.44),
+                leftFootIndex: altLFoot,
+                rightFootIndex: altRFoot
+            )
+            self.alternateClipMap = altClips.map
+            self.alternateClipStarts = altClips.starts
+            self.alternateClipStrikePeaks = altClips.strikePeaks
+            self.alternateClipFollowThroughEnds = altClips.followThroughEnds
         } else {
             self.alternateClipMap = [:]
             self.alternateClipStarts = [:]
             self.alternateClipStrikePeaks = [:]
+            self.alternateClipFollowThroughEnds = [:]
             self.alternateLeftFootNodeIndex = nil
             self.alternateRightFootNodeIndex = nil
             self.alternateRightHandNodeIndex = nil
@@ -459,16 +620,6 @@ final class DuelCascadeurCharacterAsset {
             self.alternateNeckNodeIndex = nil
             self.alternateHeadNodeIndex = nil
         }
-
-        self.rightHandNodeIndex = Self.findBone(in: loadedModel, customName: resolvedConfig.rightWeapon?.boneName, defaults: Self.rightHandCandidates)
-        self.leftHandNodeIndex = Self.findBone(in: loadedModel, customName: resolvedConfig.leftWeapon?.boneName, defaults: Self.leftHandCandidates)
-        self.bladeNodeIndex = Self.findBone(in: loadedModel, customName: resolvedConfig.bladeBone, defaults: Self.rightHandCandidates)
-        self.leftFootNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.leftFootCandidates)
-        self.rightFootNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.rightFootCandidates)
-        self.spineNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.spineCandidates)
-        self.chestNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.chestCandidates)
-        self.neckNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.neckCandidates)
-        self.headNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.headCandidates)
     }
 
     static func loadBundled(for hero: DuelGame.Hero, bundle: Bundle = .main) -> DuelCascadeurCharacterAsset? {
@@ -995,6 +1146,8 @@ final class DuelCascadeurCharacterInstance {
     private var lastRecoilImpulseStunTick: Int = -1
     /// Smoothed foot IK blend weight preventing single-frame knee/ankle pops on hitstun entry/exit.
     private var currentFootIKWeight: Float = 0.85
+    /// Smoothed manual-crouch blend (0 = upright, 1 = tucked low ducking under projectiles/highs).
+    private var crouchBlend: Float = 0
     /// Smoothed horizontal velocity (m/tick) driving subtle secondary cloth / hair sway on dashes & swings.
     private var smoothedVelocityX: Float = 0
     private var secondarySwayNodes: [SCNNode] = []
@@ -1327,10 +1480,7 @@ final class DuelCascadeurCharacterInstance {
             for idx in [asset.alternateLeftFootNodeIndex, asset.alternateRightFootNodeIndex].compactMap({ $0 })
                 where altInst.nodes.indices.contains(idx) {
                 let foot = altInst.nodes[idx]
-                let marker = SCNNode()
-                marker.name = "duel.cascadeur.alt.sole"
-                marker.position = SCNVector3(0, -0.04 / max(0.01, altScale), 0)
-                foot.addChildNode(marker)
+                let marker = Self.makeSoleMarker(for: foot, in: modelContainer, scale: altScale, name: "duel.cascadeur.alt.sole")
                 alternateSoles.append(marker)
                 altSolePairs.append((foot: foot, sole: marker))
             }
@@ -1384,19 +1534,39 @@ final class DuelCascadeurCharacterInstance {
             self.leftWeaponInstance = nil
         }
 
-        // Foot markers + 2-bone ground-lock IK chains.
+        // Exact world-downward physical boot sole markers + 2-bone ground-lock IK chains
+        // (automatically handles mirrored right-foot bones whose local +Y points downward).
         var primarySolePairs: [(foot: SCNNode, sole: SCNNode)] = []
         for idx in [asset.leftFootNodeIndex, asset.rightFootNodeIndex].compactMap({ $0 })
             where instance.nodes.indices.contains(idx) {
             let foot = instance.nodes[idx]
-            let marker = SCNNode()
-            marker.name = "duel.cascadeur.sole"
-            marker.position = SCNVector3(0, -0.04 / max(0.01, baseScale), 0)
-            foot.addChildNode(marker)
+            let marker = Self.makeSoleMarker(for: foot, in: modelContainer, scale: baseScale, name: "duel.cascadeur.sole")
             soles.append(marker)
             primarySolePairs.append((foot: foot, sole: marker))
         }
         self.footIKSolver = primarySolePairs.isEmpty ? nil : DuelFootIKSolver(footNodes: primarySolePairs)
+    }
+
+    /// Places a sole marker at the exact physical bottom of the boot beneath `foot` in bind pose,
+    /// converting world-downward into `foot`'s local axes so mirrored upside-down `foot_r` bones never invert!
+    private static func makeSoleMarker(for foot: SCNNode, in container: SCNNode, scale: Float, name: String) -> SCNNode {
+        let footPos = foot.simdConvertPosition(.zero, to: container)
+        let toeChild = foot.childNodes.first { ($0.name ?? "").lowercased().contains("toe") }
+        let soleYInContainer: Float
+        if let toeChild {
+            let toePos = toeChild.simdConvertPosition(.zero, to: container)
+            // Toe joint sits ~2.6cm above the physical boot sole bottom in standard 1.0-scale SF4 rigs.
+            soleYInContainer = max(0.0, toePos.y - 0.026 * max(0.25, scale))
+        } else {
+            soleYInContainer = max(0.0, footPos.y - min(0.13, max(0.04, footPos.y)))
+        }
+        let drop = max(0.03, min(0.16, footPos.y - soleYInContainer))
+        let soleInContainer = SIMD3<Float>(footPos.x, footPos.y - drop, footPos.z)
+        let marker = SCNNode()
+        marker.name = name
+        marker.simdPosition = foot.simdConvertPosition(soleInContainer, from: container)
+        foot.addChildNode(marker)
+        return marker
     }
 
     private static func applySocketTransform(_ cfg: DuelCascadeurCharacterConfig.SocketTransform?, to node: SCNNode) {
@@ -1471,11 +1641,11 @@ final class DuelCascadeurCharacterInstance {
         modelContainer.opacity = 1
     }
 
-    /// Ground-clamps the showroom rig's lowest foot sole cleanly onto the pedestal surface.
+    /// Ground-clamps the showroom rig's lowest boot sole cleanly ON TOP OF the pedestal stone (+4mm).
     func clampShowroomGround(targetY: Float = 0) {
         let activeSoles = showingAlternateForm ? alternateSoles : soles
         guard let low = activeSoles.map({ $0.worldPosition.y }).min(), low.isFinite else { return }
-        let delta = max(-0.35, min(0.45, (targetY - 0.02) - low))
+        let delta = max(-0.35, min(0.45, (targetY + 0.004) - low))
         modelContainer.position.y += delta
     }
 
@@ -1516,6 +1686,7 @@ final class DuelCascadeurCharacterInstance {
             blendElapsedTicks = 0
             lastRecoilImpulseStunTick = -1
             currentFootIKWeight = 0.85
+            crouchBlend = 0
             lastStunValue = 0
             lastKnockdownValue = 0
             headLookAt.reset()
@@ -1861,14 +2032,40 @@ final class DuelCascadeurCharacterInstance {
         let activeSoles = useAlternateForm ? alternateSoles : soles
         let targetIKWeight: Float = (fighter.attack == nil && fighter.stun == 0) ? 0.85 : 0.35
         currentFootIKWeight += (targetIKWeight - currentFootIKWeight) * min(1.0, wallDtSec * 14.0)
+        let targetCrouch: Float = fighter.isCrouching ? 1.0 : 0.0
+        crouchBlend += (targetCrouch - crouchBlend) * min(1.0, wallDtSec * 20.0)
+        if crouchBlend < 0.005 { crouchBlend = 0 }
+
+        // Procedural manual-crouch upper-body tuck so ducking under projectiles/highs is unmistakable.
+        if crouchBlend > 0.01 && fighter.frozenTicks == 0 {
+            let spineIdx = useAlternateForm ? asset.alternateSpineNodeIndex : asset.spineNodeIndex
+            let forwardDir = -Float(fighter.facing) // tilts upper torso forward toward opponent.
+            let pitchAxis = SIMD3<Float>(0, 0, 1)
+            if let idx = spineIdx, activeNodes.indices.contains(idx) {
+                Self.applyAdditiveWorldRotation(node: activeNodes[idx], angle: forwardDir * 0.34 * crouchBlend, worldAxis: pitchAxis)
+            }
+            if let idx = chestIdx, activeNodes.indices.contains(idx) {
+                Self.applyAdditiveWorldRotation(node: activeNodes[idx], angle: forwardDir * 0.18 * crouchBlend, worldAxis: pitchAxis)
+            }
+            if let headNode {
+                // Keep head eyes locked level forward on opponent while torso ducks low.
+                Self.applyAdditiveWorldRotation(node: headNode, angle: -forwardDir * 0.28 * crouchBlend, worldAxis: pitchAxis)
+            }
+        }
+
         if fighter.y == 0 && fighter.knockdown == 0 && !isRolling && !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation,
            let low = activeSoles.map({ $0.worldPosition.y }).min() {
-            root.position.y += max(-0.25, min(0.5, -0.03 - low))
+            // Keep physical boot soles flush ON TOP OF courtyard stone (+4mm) — never buried underground!
+            root.position.y += max(-0.25, min(0.5, 0.004 - low))
+            if crouchBlend > 0.01 {
+                root.position.y -= 0.11 * crouchBlend
+            }
             let activeIK = useAlternateForm ? alternateFootIKSolver : footIKSolver
             activeIK?.solveGroundContact(
-                groundY: -0.02 + lowHipDipY,
+                groundY: 0.004 + lowHipDipY,
                 facingSign: Float(fighter.facing),
-                blendWeight: currentFootIKWeight
+                blendWeight: max(currentFootIKWeight, crouchBlend),
+                crouchFlexionScale: 1.0 + crouchBlend * 0.80
             )
         }
 
@@ -1881,6 +2078,19 @@ final class DuelCascadeurCharacterInstance {
         }
         modelContainer.opacity = isMidnightPhased ? 0.24 : 1.0
 
+        // Unbreakable Legion hyper-armor state takes visual priority over generic hit amber so absorbing a blow
+        // visibly blazes bright SF4 steel-white!
+        let isUnbreakableArmor: Bool = {
+            guard let attack = fighter.attack else { return false }
+            let isBeast: Bool = {
+                if case .emperor(let emp) = arenaKit { return emp.isBeastForm }
+                return false
+            }()
+            let data = DuelGame.data(attack.move, hero: fighter.hero, chargeTicks: attack.chargeTicks,
+                                     ruleset: .shadowArena, isBeastForm: isBeast)
+            return data.armorStart >= 0 && attack.age >= data.armorStart && attack.age < data.armorEnd
+        }()
+
         // Dynamic combat feedback emission & SF4 dark-ink shadow silhouette multiply.
         let overrideEmission: UIColor?
         let weaponEmission: UIColor
@@ -1890,13 +2100,23 @@ final class DuelCascadeurCharacterInstance {
             bodyMultiply = UIColor(red: 0.68, green: 0.90, blue: 1.0, alpha: 1)
             overrideEmission = UIColor(red: 0.14, green: 0.42, blue: 0.62, alpha: 1)
             weaponEmission = UIColor(red: 0.20, green: 0.56, blue: 0.82, alpha: 1)
+        } else if isUnbreakableArmor {
+            // Unmistakable SF4 Legion Unbreakable steel-white hyper-armor flash (intensifies when absorbing a strike!).
+            bodyMultiply = UIColor.white
+            if fighter.flash > 0 {
+                overrideEmission = UIColor(red: 0.78, green: 0.88, blue: 1.0, alpha: 1)
+                weaponEmission = UIColor(red: 0.90, green: 0.96, blue: 1.0, alpha: 1)
+            } else {
+                overrideEmission = UIColor(red: 0.54, green: 0.64, blue: 0.80, alpha: 1)
+                weaponEmission = UIColor(red: 0.76, green: 0.86, blue: 1.0, alpha: 1)
+            }
         } else if fighter.flash > 0 {
             let decay = CGFloat(min(1.0, Float(fighter.flash) / 8.0))
             if fighter.guarding {
                 // Cool steel-blue parry gleam on guard contact — visually unmistakable from taking a clean hit.
                 let peak: CGFloat = hitStop > 0 ? 1.0 : decay
-                overrideEmission = UIColor(red: 0.14 * peak, green: 0.28 * peak, blue: 0.44 * peak, alpha: 1)
-                weaponEmission = UIColor(red: 0.36 * peak, green: 0.68 * peak, blue: 0.96 * peak, alpha: 1)
+                overrideEmission = UIColor(red: 0.16 * peak, green: 0.32 * peak, blue: 0.52 * peak, alpha: 1)
+                weaponEmission = UIColor(red: 0.42 * peak, green: 0.76 * peak, blue: 1.0 * peak, alpha: 1)
             } else {
                 // Crisp warm ivory-amber hit flash scaled by impact weight (brightest during hit-stop, smooth decay).
                 let peak: CGFloat = (hitStop > 0 ? 1.0 : decay) * CGFloat(min(1.25, max(0.75, impactWeight)))
@@ -1962,15 +2182,10 @@ final class DuelCascadeurCharacterInstance {
             bodyMultiply = UIColor(red: 0.52, green: 0.58, blue: 0.68, alpha: 1)
             overrideEmission = UIColor(red: 0.05, green: 0.20, blue: 0.32, alpha: 1)
             weaponEmission = UIColor(red: 0.22, green: 0.70, blue: 0.96, alpha: 1)
-        } else if let attack = fighter.attack {
-            let data = DuelGame.data(attack.move, hero: fighter.hero, chargeTicks: attack.chargeTicks, ruleset: .shadowArena)
-            if data.armorStart >= 0 && attack.age >= data.armorStart && attack.age < data.armorEnd {
-                overrideEmission = UIColor(red: 0.22, green: 0.18, blue: 0.09, alpha: 1)
-                weaponEmission = UIColor(red: 0.34, green: 0.26, blue: 0.10, alpha: 1)
-            } else {
-                overrideEmission = nil
-                weaponEmission = UIColor.black
-            }
+        } else if fighter.guarding && fighter.parryWindowTicks > 0 {
+            // Subtle crisp steel parry-window gleam along the guard blade.
+            overrideEmission = nil
+            weaponEmission = UIColor(red: 0.34, green: 0.64, blue: 0.88, alpha: 1)
         } else {
             overrideEmission = nil
             weaponEmission = UIColor.black
@@ -2044,8 +2259,14 @@ final class DuelCascadeurCharacterInstance {
             let bo = asset.config.bladeBaseOffset ?? [0, 0, -0.10]
             let to = asset.config.bladeTipOffset ?? [0, 0, 0.90]
             if bo.count == 3 && to.count == 3 {
-                let base4 = m * SIMD4<Float>(bo[0], bo[1], bo[2], 1)
-                let tip4 = m * SIMD4<Float>(to[0], to[1], to[2], 1)
+                var baseLocal = SIMD3<Float>(bo[0], bo[1], bo[2])
+                var tipLocal = SIMD3<Float>(to[0], to[1], to[2])
+                // Safety net: keep hilt closer to bone origin and outer sword tip as `tip` (never swap symmetric staves).
+                if simd_length(baseLocal) > simd_length(tipLocal) + 0.15 {
+                    swap(&baseLocal, &tipLocal)
+                }
+                let base4 = m * SIMD4<Float>(baseLocal.x, baseLocal.y, baseLocal.z, 1)
+                let tip4 = m * SIMD4<Float>(tipLocal.x, tipLocal.y, tipLocal.z, 1)
                 let base = SIMD3<Float>(base4.x, base4.y, base4.z)
                 let tip = SIMD3<Float>(tip4.x, tip4.y, tip4.z)
                 if base.x.isFinite && tip.x.isFinite && simd_distance(base, tip) > 0.08 {
@@ -2122,6 +2343,15 @@ final class DuelCascadeurCharacterInstance {
         return rawPeak / sourceFPSCorrection
     }
 
+    private func followThroughEndSeconds(for role: DuelCascadeurCharacterAsset.ClipRole, alternate: Bool = false) -> Float? {
+        if alternate, let name = asset.alternateClipMap[role],
+           let rawEnd = asset.alternateClipFollowThroughEnds[name] {
+            return rawEnd / sourceFPSCorrection
+        }
+        guard let name = asset.clipMap[role], let rawEnd = asset.clipFollowThroughEnds[name] else { return nil }
+        return rawEnd / sourceFPSCorrection
+    }
+
     /// Samples non-attack combat & reaction clips at authentic ~0.92x-1.08x Shadow Fight 4 speed.
     private func realTimeProgress(
         for role: DuelCascadeurCharacterAsset.ClipRole,
@@ -2138,9 +2368,9 @@ final class DuelCascadeurCharacterInstance {
         return min(1.0, (elapsedSec * effectiveRate) / naturalSec)
     }
 
-    /// Samples attack clips with a restrained martial-arts time-warp anchored on the measured GLB strike apex:
-    /// preserves >=88% of the authored anticipation/windup (max 12% dead lead-in trim) and bounds playback to
-    /// 0.80x-1.18x real-time so every stance shift, blade arc, and follow-through is clearly readable.
+    /// Locks every attack clip onto its true 3D blade-tip / foot-tip impact apex so hitboxes, sparks,
+    /// and steel audio fire ON visual blade contact (zero early phantom hits), and warps follow-through
+    /// cleanly to `followThroughEndSeconds` so full multi-hit & finisher arcs always play to completion.
     private func attackProgress(
         for role: DuelCascadeurCharacterAsset.ClipRole,
         elapsedTicks: Float,
@@ -2149,43 +2379,45 @@ final class DuelCascadeurCharacterInstance {
         totalTicks: Int,
         hitCount: Int,
         alternate: Bool,
-        maxRate: Float = 1.05
+        maxRate: Float = 1.68
     ) -> Float {
         let naturalSec = max(0.05, naturalDurationSeconds(for: role, alternate: alternate))
         let elapsedSec = max(0, elapsedTicks) / 60.0
-        let moveSec = max(0.28, Float(max(1, totalTicks)) / 60.0)
-        // Aim strike apex cleanly at the first active tick so contact, sparks, and audio land together.
-        let targetApexSec = max(0.10, (Float(max(1, startupTicks)) + 0.5) / 60.0)
+        let moveSec = max(0.24, Float(max(1, totalTicks)) / 60.0)
+        let targetEndSec = min(naturalSec, followThroughEndSeconds(for: role, alternate: alternate) ?? naturalSec)
+        // Aim physical blade-tip impact apex cleanly on the first active hitbox tick!
+        let targetApexSec = max(0.08, (Float(max(1, startupTicks)) + 0.5) / 60.0)
 
         guard let rawPeak = strikePeakSeconds(for: role, alternate: alternate),
               rawPeak > 0.02, rawPeak < naturalSec - 0.02 else {
-            let rate = min(maxRate, max(0.88, naturalSec / moveSec))
+            let rate = min(maxRate, max(0.86, targetEndSec / moveSec))
             return min(1.0, (elapsedSec * rate) / naturalSec)
         }
         let peakSec = rawPeak
-        let maxWindupRate: Float = min(1.18, maxRate + 0.12)
-        let minWindupRate: Float = 0.80
+        let maxWindupRate: Float = min(1.88, maxRate + 0.20)
+        let minWindupRate: Float = 0.82
 
-        // Phase 1 — windup: trim at most 12% dead pre-swing stillness so full weapon telegraph stays readable.
+        // Phase 1 — windup: sync blade-tip peak cleanly onto `targetApexSec` while keeping >=82% telegraph.
         var leadInSec: Float = 0
         var windupRate = peakSec / targetApexSec
         if windupRate > maxWindupRate {
-            leadInSec = min(peakSec * 0.12, peakSec - maxWindupRate * targetApexSec)
+            leadInSec = min(peakSec * 0.18, peakSec - maxWindupRate * targetApexSec)
             windupRate = min(maxWindupRate, (peakSec - leadInSec) / targetApexSec)
         } else if windupRate < minWindupRate {
             windupRate = minWindupRate
-            leadInSec = max(-0.08, peakSec - minWindupRate * targetApexSec)
+            leadInSec = max(-0.06, peakSec - minWindupRate * targetApexSec)
         }
         if elapsedSec <= targetApexSec {
             let sample = leadInSec + elapsedSec * windupRate
             return min(1.0, max(0, sample / naturalSec))
         }
 
-        // Phase 2 — follow-through/recovery: preserve deliberate martial-arts blade carry-through (0.82x-1.12x).
+        // Phase 2 — active & follow-through: play cleanly through true blade carry-through end without aborting mid-swing!
         let apexSample = min(naturalSec, leadInSec + targetApexSec * windupRate)
-        let tailClipSec = max(0.05, naturalSec - apexSample)
-        let tailSimSec = max(0.16, moveSec - targetApexSec)
-        let tailRate = min(1.12, max(0.82, tailClipSec / tailSimSec))
+        let tailClipSec = max(0.08, max(targetEndSec, apexSample + 0.14) - apexSample)
+        let tailSimSec = max(0.14, moveSec - targetApexSec)
+        let maxTailRate: Float = hitCount > 1 ? 1.78 : 1.65
+        let tailRate = min(maxTailRate, max(0.84, tailClipSec / tailSimSec))
         let sample = apexSample + (elapsedSec - targetApexSec) * tailRate
         return min(1.0, max(0, sample / naturalSec))
     }
@@ -2302,7 +2534,7 @@ final class DuelCascadeurCharacterInstance {
             if attack.move.isRoll || attack.move.isDash {
                 progress = realTimeProgress(for: role, elapsedTicks: elapsedTicks,
                                             totalTicks: max(1, data.duration),
-                                            alternate: alt, maxRate: 1.12)
+                                            alternate: alt, maxRate: 1.28)
             } else {
                 let isBigSpecial = attack.move.isShadowSkill || attack.move == .ultimate || attack.move.isInquisitorLightMove
                 progress = attackProgress(
@@ -2313,7 +2545,7 @@ final class DuelCascadeurCharacterInstance {
                     totalTicks: max(1, data.duration),
                     hitCount: data.hitCount,
                     alternate: alt,
-                    maxRate: isBigSpecial ? 1.08 : 1.04
+                    maxRate: isBigSpecial ? 1.72 : 1.65
                 )
             }
             // Smooth 4-tick cubic blend into every windup & combo transition (never hard-cuts to 0 mid-blend).
@@ -2328,6 +2560,9 @@ final class DuelCascadeurCharacterInstance {
             let progress = Float(DuelGame.jumpVelocity - fighter.velocityY) /
                 Float(2 * DuelGame.jumpVelocity + DuelGame.gravity)
             return ("jump", .jump, min(1, max(0, progress)), 4)
+        }
+        if fighter.isCrouching {
+            return ("crouch", .guardPose, 0.42, 4)
         }
         if fighter.walking {
             let forward = fighter.movementDirection * fighter.facing >= 0

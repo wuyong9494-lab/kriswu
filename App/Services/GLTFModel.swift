@@ -291,6 +291,22 @@ final class GLTFModel: @unchecked Sendable {
         Set(meshes.flatMap { $0 }.flatMap { $0.geometry.materials }.compactMap(\.name))
     }
 
+    /// Evaluates the exact model-space 3D position of a local point attached to `nodeIndex` in `pose`
+    /// without instantiating SceneKit nodes (used to measure true blade-tip & foot-tip strike peaks).
+    func worldPosition(ofLocalPoint localPoint: SIMD3<Float>, onNode nodeIndex: Int, in pose: Pose) -> SIMD3<Float> {
+        guard nodeIndex >= 0 && nodeIndex < parents.count else { return localPoint }
+        var p = SIMD4<Float>(localPoint.x, localPoint.y, localPoint.z, 1.0)
+        var cur: Int? = nodeIndex
+        var hops = 0
+        while let idx = cur, hops < 64 {
+            let mat = nodes[idx].matrix.map { simd_float4x4($0) } ?? pose.transform(idx)
+            p = mat * p
+            cur = parents[idx]
+            hops += 1
+        }
+        return SIMD3<Float>(p.x, p.y, p.z)
+    }
+
     /// Pure parsing shared by the original loader and the lobby's texture preparation.
     static func unpack(_ file: Data) throws -> ([String: Any], Data?) {
         let json: [String: Any]

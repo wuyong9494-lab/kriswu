@@ -661,7 +661,14 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                 return
             }
         } else if DuelCascadeurCharacterAsset.bundledURL(for: hero) != nil {
-            let initialYaw: Float = hero == .wuYong ? 0.48 : 0
+            let initialYaw: Float = {
+                switch hero {
+                case .wuYong: return 0.48
+                case .gale: return 0.44
+                case .ember: return 0.32
+                case .liu: return 0.26
+                }
+            }()
             cascadeurLoadTask?.cancel()
             cascadeurLoadTask = nil
             if let cached = DuelCascadeurCharacterAsset.cached(for: hero) {
@@ -750,7 +757,15 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         }
         if let previousHero { previousAssets?.releaseCharacter(for: previousHero) }
         selectedHero = hero
-        idleTick = 0; flourishRemainingTicks = 0; yaw = nextCascadeur != nil ? (hero == .wuYong ? 0.48 : 0) : .pi; zoom = Self.defaultZoom
+        let settledLobbyYaw: Float = {
+            switch hero {
+            case .wuYong: return 0.48
+            case .gale: return 0.44
+            case .ember: return 0.32
+            case .liu: return 0.26
+            }
+        }()
+        idleTick = 0; flourishRemainingTicks = 0; yaw = nextCascadeur != nil ? settledLobbyYaw : .pi; zoom = Self.defaultZoom
         updateCameraFraming()
         scene.rootNode.addChildNode(nextRoot)
         startIdle()

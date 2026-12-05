@@ -912,6 +912,7 @@ final class DuelOriginalVFX {
     private var telegraphGlints: [Int: (node: SCNNode, material: SCNMaterial)] = [:]
     private var bladeRibbons: [[BladeRibbon]] = []
     private var hasLiveBladeSegments: [Bool] = [false, false]
+    private var latestBladeFocusPoints: [SIMD3<Float>?] = [nil, nil]
     private var lastAttackKeys: [String?] = [nil, nil]
     private var lastTrailAttackKeys: [String?] = [nil, nil]
     private var lastBladeTrailTick = -1
@@ -1041,7 +1042,7 @@ final class DuelOriginalVFX {
 
         func push(base: SIMD3<Float>, tip: SIMD3<Float>, color: UIColor, hdrBoost: Float) {
             material.setValue(NSValue(scnVector4: DuelOriginalVFX.rgbaVector(color)), forKey: "vfxTint")
-            material.setValue(NSNumber(value: min(hdrBoost, 1.12)), forKey: "vfxHdrBoost")
+            material.setValue(NSNumber(value: min(hdrBoost, 1.42)), forKey: "vfxHdrBoost")
 
             // Tightly hug the honed outer edge of the blade (minimalist SF4 steel smear)
             let shiftedBase = simd_mix(base, tip, SIMD3<Float>(repeating: 0.36))
@@ -1487,6 +1488,7 @@ final class DuelOriginalVFX {
         lastTrailAttackKeys = [nil, nil]
         lastBladeTrailTick = -1
         hasLiveBladeSegments = [false, false]
+        latestBladeFocusPoints = [nil, nil]
         previousKnockdown = [0, 0]
         previousAirborne = [false, false]
         previousCompanionPhase = [.follow, .follow]
@@ -1539,14 +1541,14 @@ final class DuelOriginalVFX {
         sys.reset()
         sys.particleImage = DuelProceduralVFXAssets.sparkNeedle
         sys.particleColor = color
-        sys.particleSize = min(0.036, max(0.020, size * 0.44))
-        sys.particleVelocity = min(4.8, speed * 0.72)
-        sys.stretchFactor = 0.018
-        sys.spreadingAngle = min(spread, 95)
+        sys.particleSize = min(0.048, max(0.024, size * 0.56))
+        sys.particleVelocity = min(6.0, speed * 0.85)
+        sys.stretchFactor = 0.024
+        sys.spreadingAngle = min(spread, 105)
         sys.emittingDirection = direction
         sys.idleDuration = 0
         sys.emissionDuration = 0.045
-        sys.birthRate = min(max(4, count * 0.42), 11) / 0.045
+        sys.birthRate = min(max(6, count * 0.65), 22) / 0.045
         sys.loops = false
         entry.node.addParticleSystem(sys)
     }
@@ -1652,14 +1654,14 @@ final class DuelOriginalVFX {
         let subtleColor = UIColor(red: r, green: g, blue: b, alpha: min(0.62, a * 0.68))
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(subtleColor)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
-        mat.setValue(NSNumber(value: min(hdrBoost, 0.96)), forKey: "vfxHdrBoost")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.45)), forKey: "vfxHdrBoost")
         plane.materials = [mat]
 
         let node = SCNNode(geometry: plane)
         node.position = position
         node.castsShadow = false
         node.renderingOrder = 17
-        let cappedMax = min(maxScale * 0.76, 1.65)
+        let cappedMax = min(maxScale * 0.78, 1.70)
         node.scale = SCNVector3(startScale, startScale, 1)
         if !vertical {
             node.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
@@ -1674,7 +1676,7 @@ final class DuelOriginalVFX {
         let mat = (hdrGlowTemplateMat.copy() as? SCNMaterial) ?? Self.makeHDRGlowMaterial(texture: texture, color: color, hdrBoost: hdrBoost)
         mat.diffuse.contents = texture
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
-        mat.setValue(NSNumber(value: min(hdrBoost, 1.12)), forKey: "vfxHdrBoost")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.72)), forKey: "vfxHdrBoost")
         return mat
     }
 
@@ -1850,6 +1852,14 @@ final class DuelOriginalVFX {
     /// Freezes the glowing arc in mid-air during hit-stop so the slash frames the impact sparks!
     func sampleBladeTrails(game: DuelGame, tick: Int, bladeSegments: [[(base: SIMD3<Float>, tip: SIMD3<Float>)]]) {
         guard game.fighters.count == 2 else { return }
+        for i in 0..<2 {
+            let segs = bladeSegments.indices.contains(i) ? bladeSegments[i] : []
+            if let first = segs.first {
+                latestBladeFocusPoints[i] = simd_mix(first.base, first.tip, SIMD3<Float>(repeating: 0.72))
+            } else {
+                latestBladeFocusPoints[i] = nil
+            }
+        }
         // During hit-stop freeze frames, hold the blade ribbon intact instead of clearing or collapsing it!
         if game.hitStop > 0 { return }
         // Deduplicate 120Hz ProMotion redraws that share the same animation tick so arc length stays constant.
@@ -1975,20 +1985,28 @@ final class DuelOriginalVFX {
                     emitGroundDust(atX: fx, isShadow: shadowWorld, count: 13, size: 0.34, speed: 1.65,
                                    direction: SCNVector3(dashSign * 0.75, 0.72, 0))
                 } else if attack.age == 1 && !data.isThrow {
-                    // High-readability 150ms martial telegraph: Crimson glint = Unblockable/Guard-Break, Gold pulse = Super-Armor.
+                    // High-readability martial telegraph: Crimson/Cyan glint = Unblockable/Shadow.
                     let facing = Float(f.facing)
                     let fy = Float(f.y) / 1000
-                    let hiltPos = SCNVector3(fx + facing * 0.24, fy + 1.24, 0.34)
+                    let glintPos: SCNVector3
+                    if let focus = latestBladeFocusPoints[i] {
+                        glintPos = SCNVector3(focus.x, focus.y, max(0.32, focus.z + 0.14))
+                    } else {
+                        glintPos = SCNVector3(fx + facing * 0.24, fy + 1.24, 0.34)
+                    }
                     if data.breaksBlock || data.isShadow {
                         let crimson = data.isShadow
                             ? UIColor(red: 0.42, green: 0.88, blue: 1.0, alpha: 0.96)
                             : UIColor(red: 1.0, green: 0.24, blue: 0.16, alpha: 0.96)
-                        spawnImpactCross(at: hiltPos, color: crimson, peakScale: 0.82, duration: 9, roll: 0.39, hdrBoost: 1.95)
-                        spawnRipple(at: hiltPos, color: crimson, startScale: 0.14, maxScale: 1.05, duration: 10, vertical: true, hdrBoost: 1.65)
-                    } else if data.armorEnd > data.armorStart {
-                        let gold = UIColor(red: 1.0, green: 0.76, blue: 0.22, alpha: 0.92)
-                        spawnRipple(at: SCNVector3(fx, fy + 1.12, 0.28), color: gold, startScale: 0.22, maxScale: 1.18, duration: 9, vertical: true, hdrBoost: 1.60)
+                        spawnImpactCross(at: glintPos, color: crimson, peakScale: 0.82, duration: 9, roll: 0.39, hdrBoost: 1.95)
+                        spawnRipple(at: glintPos, color: crimson, startScale: 0.14, maxScale: 1.05, duration: 10, vertical: true, hdrBoost: 1.65)
                     }
+                }
+                if !data.isThrow && data.armorEnd > data.armorStart && attack.age == max(1, data.armorStart) {
+                    // Authentic SF4 Legion Unbreakable steel-white hyper-armor onset ring!
+                    let fy = Float(f.y) / 1000
+                    let silverSteel = UIColor(red: 0.86, green: 0.93, blue: 1.0, alpha: 0.96)
+                    spawnRipple(at: SCNVector3(fx, fy + 1.12, 0.30), color: silverSteel, startScale: 0.24, maxScale: 1.28, duration: 9, vertical: true, hdrBoost: 1.68)
                 }
                 if attack.age >= data.startup && lastAttackKeys[i] != key {
                     lastAttackKeys[i] = key
@@ -2721,7 +2739,11 @@ final class DuelOriginalVFX {
         let scale = 0.55 + 0.55 * envelope
         let facing = Float(f.facing)
         glint.node.isHidden = false
-        glint.node.position = SCNVector3(Float(f.x) / 1000 + facing * 0.32, Float(f.y) / 1000 + 1.32, 0.35)
+        if let focus = latestBladeFocusPoints[i] {
+            glint.node.position = SCNVector3(focus.x, focus.y, max(0.32, focus.z + 0.14))
+        } else {
+            glint.node.position = SCNVector3(Float(f.x) / 1000 + facing * 0.32, Float(f.y) / 1000 + 1.32, 0.35)
+        }
         glint.node.scale = SCNVector3(scale, scale, 1)
         let alpha = min(1, 0.35 + 0.65 * envelope)
         glint.material.setValue(NSValue(scnVector4: SCNVector4(1.0, 0.16, 0.10, alpha)), forKey: "vfxTint")

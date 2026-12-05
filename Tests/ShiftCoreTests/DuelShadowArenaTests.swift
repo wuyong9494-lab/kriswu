@@ -1271,4 +1271,106 @@ final class DuelShadowArenaTests: XCTestCase {
         XCTAssertTrue(revived, "Phoenix Ash must prevent lethal death once per floor")
         XCTAssertGreaterThanOrEqual(phoenix.fighters[0].health, (phoenix.maximumHealth(0) * 20) / 100)
     }
+
+    func testSF4TacticalDepthCrouchDuckForwardHopBypassWallJumpAndFrameAdvantage() throws {
+        // 1. Directional strikes must be POSITIVE on hit across all 4 heroes; heavy must stay clearly punishable on block.
+        XCTAssertEqual(DuelWeaponInput.longPressTicks, 12, "Heavy long-press threshold must be crisp 200ms (12 ticks)")
+        let directionalMoves: [DuelGame.Move] = [.weaponForward, .weaponUp, .weaponDown, .weaponBack, .kickForward, .kickBack]
+        for hero in DuelGame.Hero.allCases {
+            for move in directionalMoves {
+                let d = DuelGame.data(move, hero: hero, ruleset: .shadowArena)
+                XCTAssertGreaterThan(d.stunTicks, d.recovery,
+                                     "\(hero).\(move) must be plus on hit (stun=\(d.stunTicks), rec=\(d.recovery))")
+            }
+            let heavy = DuelGame.data(.heavy, hero: hero, ruleset: .shadowArena)
+            XCTAssertLessThanOrEqual(heavy.blockStunTicks, heavy.recovery - 12,
+                                     "\(hero).heavy must remain strongly punishable on block")
+        }
+        // Faction kick differentiation & Xu Xiao weaponBack hyper-armor
+        XCTAssertGreaterThan(DuelGame.data(.kickForward, hero: .gale, ruleset: .shadowArena).armorEnd, 0,
+                             "Legion Xu Xiao kickForward must have Unbreakable hyper-armor")
+        XCTAssertGreaterThan(DuelGame.data(.weaponBack, hero: .gale, ruleset: .shadowArena).armorEnd, 0,
+                             "Legion Xu Xiao weaponBack must have Unbreakable hyper-armor")
+        XCTAssertEqual(DuelGame.data(.kick, hero: .liu, ruleset: .shadowArena).hitCount, 2,
+                       "Dynasty Emperor neutral kick must be a 2-hit martial combo")
+
+        // 2. Manual crouch ducks cleanly under Emperor Shadow Dart, awards Perfect Evade, and round-trips replay state!
+        var duckGame = DuelGame(hero: .wuYong, seed: 901, opponentHero: .liu, ruleset: .shadowArena)
+        duckGame.step(.init(move: 0, vertical: -1), opponent: .init(weaponCommand: .ranged))
+        XCTAssertTrue(duckGame.fighters[0].isCrouching, "Neutral down must enter manual crouch")
+        var standCompare = DuelGame(hero: .wuYong, seed: 901, opponentHero: .liu, ruleset: .shadowArena)
+        standCompare.step(.neutral, opponent: .init(weaponCommand: .ranged))
+        XCTAssertFalse(standCompare.fighters[0].isCrouching)
+        XCTAssertNotEqual(try DuelReplayStateEncoding.encode(duckGame),
+                          try DuelReplayStateEncoding.encode(standCompare),
+                          "Manual crouch state must be captured deterministically in replay encoding without schema change")
+        let hpBeforeDart = duckGame.fighters[0].health
+        var sawDartEvade = false
+        for _ in 0..<55 {
+            duckGame.step(.init(move: 0, vertical: -1), opponent: .neutral)
+            if duckGame.events.contains(where: { if case .perfectEvade(defender: 0, _) = $0 { return true }; return false }) {
+                sawDartEvade = true
+            }
+        }
+        XCTAssertEqual(duckGame.fighters[0].health, hpBeforeDart, "Crouching fighter must take zero damage from ducked Shadow Dart")
+        XCTAssertTrue(sawDartEvade, "Ducking an incoming ranged dart must award Perfect Evade")
+
+        // 3. Crouch-blocking a low sweep takes 0 chip & 0 posture drain; standing auto-block takes heavy posture drain!
+        var crouchBlock = closeArena(.gale, opponent: .wuYong, seed: 902)
+        var standBlock = closeArena(.gale, opponent: .wuYong, seed: 902)
+        let hpC0 = crouchBlock.fighters[0].health
+        crouchBlock.step(.init(move: 0, vertical: -1), opponent: .init(weaponCommand: .weaponDown))
+        standBlock.step(.neutral, opponent: .init(weaponCommand: .weaponDown))
+        var crouchSawBlock = false
+        var standSawBlock = false
+        for _ in 0..<35 {
+            crouchBlock.step(.init(move: 0, vertical: -1), opponent: .neutral)
+            standBlock.step(.neutral, opponent: .neutral)
+            if crouchBlock.events.contains(.blocked(defender: 0)) { crouchSawBlock = true }
+            if standBlock.events.contains(.blocked(defender: 0)) { standSawBlock = true }
+        }
+        XCTAssertTrue(crouchSawBlock && standSawBlock)
+        XCTAssertEqual(crouchBlock.fighters[0].health, hpC0, "Crouch-blocking a low sweep must take 0 chip")
+        XCTAssertEqual(crouchBlock.fighters[0].guardMeter, 1000, "Crouch-blocking a low sweep must drain 0 guard posture")
+        XCTAssertLessThan(standBlock.fighters[0].guardMeter, 850, "Standing auto-guard against a low sweep must take heavy posture drain")
+
+        // 4. Close Forward-Hop Bypass crosses cleanly behind the opponent!
+        var hopGame = closeArena(.wuYong, opponent: .gale, seed: 903)
+        XCTAssertLessThan(hopGame.fighters[0].x, hopGame.fighters[1].x)
+        hopGame.step(.init(move: 1, dashDirection: 1), opponent: .neutral)
+        XCTAssertEqual(hopGame.fighters[0].attack?.move, .dashForward)
+        XCTAssertGreaterThan(hopGame.fighters[0].invulnerable, 0, "Close forward-hop must grant bypass invulnerability")
+        for _ in 0..<24 { hopGame.step(.neutral, opponent: .neutral) }
+        XCTAssertGreaterThan(hopGame.fighters[0].x, hopGame.fighters[1].x,
+                             "Close forward-hop bypass must cross behind the opponent cleanly")
+
+        // 5. Close weaponForward against an attacking opponent must NOT be hijacked into a throw!
+        var noHijack = DuelGame(hero: .wuYong, seed: 904, opponentHero: .ember, ruleset: .shadowArena)
+        for _ in 0..<90 where abs(noHijack.fighters[1].x - noHijack.fighters[0].x) > DuelGame.throwMaxDistance - 90 {
+            noHijack.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        noHijack.step(.neutral, opponent: .init(weaponCommand: .heavy))
+        XCTAssertEqual(noHijack.fighters[1].attack?.move, .heavy)
+        noHijack.step(.init(weaponCommand: .weaponForward), opponent: .neutral)
+        XCTAssertEqual(noHijack.fighters[0].attack?.move, .weaponForward,
+                       "Close weaponForward against an actively attacking opponent must execute weaponForward instead of throw")
+
+        // 6. Agile corner Wall-Jump: Wu Yong leaps off leftWall; Legion Xu Xiao does not.
+        var agileCorner = DuelGame(hero: .wuYong, seed: 905, opponentHero: .gale, ruleset: .shadowArena)
+        for _ in 0..<110 { agileCorner.step(.init(move: -1), opponent: .neutral) }
+        let startCornerX = agileCorner.fighters[0].x
+        XCTAssertLessThanOrEqual(startCornerX, DuelGame.leftWall + 360)
+        agileCorner.step(.init(move: -1, taps: .jump), opponent: .neutral)
+        agileCorner.step(.neutral, opponent: .neutral)
+        XCTAssertGreaterThan(agileCorner.fighters[0].y, 0)
+        XCTAssertGreaterThan(agileCorner.fighters[0].x, startCornerX + 100,
+                             "Cornered agile hero jumping toward wall must spring forward off the wall")
+
+        var legionCorner = DuelGame(hero: .gale, seed: 906, opponentHero: .wuYong, ruleset: .shadowArena)
+        for _ in 0..<110 { legionCorner.step(.init(move: -1), opponent: .neutral) }
+        legionCorner.step(.init(move: -1, taps: .jump), opponent: .neutral)
+        legionCorner.step(.neutral, opponent: .neutral)
+        XCTAssertLessThanOrEqual(legionCorner.fighters[0].velocityX, 0,
+                                 "Legion hero must stay grounded in identity and not acrobatically wall-jump")
+    }
 }
