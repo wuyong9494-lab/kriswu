@@ -664,7 +664,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             let initialYaw: Float = {
                 switch hero {
                 case .wuYong: return 0.48
-                case .gale: return 0.44
+                case .gale: return 0.94
                 case .ember: return 0.32
                 case .liu: return 0.26
                 }
@@ -760,7 +760,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         let settledLobbyYaw: Float = {
             switch hero {
             case .wuYong: return 0.48
-            case .gale: return 0.44
+            case .gale: return 0.94
             case .ember: return 0.32
             case .liu: return 0.26
             }
