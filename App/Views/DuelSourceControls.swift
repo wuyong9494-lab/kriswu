@@ -699,12 +699,12 @@ final class DuelSourceControlsView: UIView {
         // Keep the existing prone treatment, but never multiply two fades.
         // A held overlapping button remains legible as immediate touch feedback.
         let overlapFade: CGFloat = obscuredActions.contains(action) ? (isHeld(action) ? 0.75 : 0.45) : 1
-        let gamepadFade: CGFloat = gamepadConnected ? 0.38 : 1
+        let gamepadFade: CGFloat = gamepadConnected ? 0.72 : 1
         let artworkFade: CGFloat = (opponentProne ? 0.35 : overlapFade) * gamepadFade
         button.alpha = (enabled ? (state.ready ? 2.0 / 3.0 : 0.38) * (isHeld(action) ? 0.7843137 : 1) : 0.22) * artworkFade
         if sprites[action.sprite] == nil {
-            let brushedGold = UIColor(red: 0.88, green: 0.74, blue: 0.44, alpha: 0.88)
-            let warmIvory = UIColor(red: 0.97, green: 0.93, blue: 0.84, alpha: 0.96)
+            let brushedGold = UIColor(red: 0.92, green: 0.78, blue: 0.46, alpha: 0.92)
+            let warmIvory = UIColor(red: 0.98, green: 0.94, blue: 0.86, alpha: 0.98)
             let accent = state.accentColor ?? brushedGold
             let held = isHeld(action)
             let isSkillSlot = (action == .ranged || action == .shadow)
@@ -713,18 +713,18 @@ final class DuelSourceControlsView: UIView {
 
             button.layer.borderColor = (held
                 ? warmIvory
-                : (highlighted ? accent : (state.ready ? brushedGold.withAlphaComponent(0.66) : UIColor(white: 0.78, alpha: 0.24)))).cgColor
-            button.layer.borderWidth = held ? 2.2 : (highlighted ? 1.8 : 1.25)
+                : (highlighted ? accent : (isSkillSlot ? (state.ready ? brushedGold : UIColor(red: 0.76, green: 0.68, blue: 0.52, alpha: 0.48)) : brushedGold.withAlphaComponent(0.84)))).cgColor
+            button.layer.borderWidth = held ? 2.4 : (highlighted ? 2.0 : 1.55)
             button.layer.shadowColor = (highlighted ? accent : UIColor.black).cgColor
-            button.layer.shadowOpacity = highlighted ? 0.78 : 0.56
-            button.layer.shadowRadius = highlighted ? 9 : 6
+            button.layer.shadowOpacity = highlighted ? 0.82 : 0.65
+            button.layer.shadowRadius = highlighted ? 10 : 7
 
             button.tintColor = held
                 ? UIColor.white
-                : (highlighted ? accent : (state.ready ? warmIvory : UIColor(white: 0.72, alpha: 0.58)))
+                : (highlighted ? accent : (isSkillSlot ? (state.ready ? warmIvory : UIColor(white: 0.82, alpha: 0.76)) : warmIvory))
             button.backgroundColor = held
-                ? accent.withAlphaComponent(0.28)
-                : (highlighted ? accent.withAlphaComponent(0.16) : .clear)
+                ? accent.withAlphaComponent(0.30)
+                : (highlighted ? accent.withAlphaComponent(0.18) : .clear)
 
             if let track = progressTrackLayers[action], let fill = progressFillLayers[action] {
                 let showRing = isSkillSlot && (clampedProgress < 0.999 || highlighted)
@@ -734,8 +734,8 @@ final class DuelSourceControlsView: UIView {
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
                     fill.strokeEnd = clampedProgress
-                    fill.strokeColor = (state.accentColor ?? UIColor(red: 0.40, green: 0.86, blue: 1.0, alpha: 0.82)).cgColor
-                    fill.lineWidth = highlighted ? 3.2 : 2.6
+                    fill.strokeColor = (state.accentColor ?? UIColor(red: 0.44, green: 0.88, blue: 1.0, alpha: 0.88)).cgColor
+                    fill.lineWidth = highlighted ? 3.4 : 2.8
                     CATransaction.commit()
                 }
             }
@@ -746,14 +746,16 @@ final class DuelSourceControlsView: UIView {
                 badge.isHidden = (labelText?.isEmpty != false)
                 badge.textColor = highlighted
                     ? UIColor.white
-                    : (state.ready ? UIColor(red: 0.96, green: 0.89, blue: 0.72, alpha: 0.94) : UIColor(white: 0.82, alpha: 0.72))
+                    : (isSkillSlot ? (state.ready ? warmIvory : UIColor(red: 0.90, green: 0.86, blue: 0.76, alpha: 0.88)) : UIColor(red: 0.96, green: 0.88, blue: 0.68, alpha: 0.96))
             }
 
             let prefs = DuelControlPreferences.shared
             let opacityScalar = CGFloat(max(0.45, min(1.0, prefs.hudOpacity)))
             let scalePref = CGFloat(max(0.85, min(1.25, prefs.buttonScale)))
-            let readinessAlpha: CGFloat = held ? 0.98 : (highlighted ? 0.94 : (state.ready ? 0.84 : 0.56))
-            button.alpha = (enabled ? readinessAlpha : 0.28) * artworkFade * opacityScalar
+            let readinessAlpha: CGFloat = held
+                ? 1.0
+                : (highlighted ? 0.96 : (isSkillSlot ? (state.ready ? 0.92 : 0.76) : (state.ready ? 0.94 : 0.84)))
+            button.alpha = (enabled ? readinessAlpha : 0.34) * artworkFade * opacityScalar
             let targetScale: CGFloat = ((enabled && held) ? 0.91 : 1.0) * scalePref
             let targetTransform = CGAffineTransform(scaleX: targetScale, y: targetScale)
             if button.transform != targetTransform {
@@ -788,9 +790,9 @@ final class DuelSourceControlsView: UIView {
 
     private func refreshStickDirection() {
         let usesOriginalArrows = sprites["stick_arrow"] == nil
-        let gamepadFade: CGFloat = gamepadConnected ? 0.38 : 1
+        let gamepadFade: CGFloat = gamepadConnected ? 0.72 : 1
         let activeTilt = (direction.x != 0 || direction.y != 0)
-        stickKnob.alpha = (sprites["stick_circle"] != nil ? 0.572 : (activeTilt ? 0.96 : 0.84)) * gamepadFade
+        stickKnob.alpha = (sprites["stick_circle"] != nil ? 0.572 : (activeTilt ? 0.98 : 0.90)) * gamepadFade
         for (index, arrow) in arrows.enumerated() {
             let point = Self.arrowCenters[index]
             let x = point.x == 0 ? 0 : point.x > 0 ? 1 : -1
@@ -834,11 +836,11 @@ final class DuelSourceControlsView: UIView {
             // Deep translucent obsidian radial gradient (rich contrast over bright & dark arenas alike)
             let cs = CGColorSpaceCreateDeviceRGB()
             let gradColors = [
-                UIColor(red: 0.16, green: 0.17, blue: 0.20, alpha: 0.72).cgColor,
-                UIColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 0.80).cgColor,
-                UIColor(red: 0.03, green: 0.04, blue: 0.05, alpha: 0.88).cgColor
+                UIColor(red: 0.17, green: 0.18, blue: 0.22, alpha: 0.80).cgColor,
+                UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.88).cgColor,
+                UIColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 0.94).cgColor
             ] as CFArray
-            if let radial = CGGradient(colorsSpace: cs, colors: gradColors, locations: [0.0, 0.58, 1.0]) {
+            if let radial = CGGradient(colorsSpace: cs, colors: gradColors, locations: [0.0, 0.56, 1.0]) {
                 cg.drawRadialGradient(
                     radial,
                     startCenter: CGPoint(x: center.x, y: center.y - radius * 0.32),
@@ -851,13 +853,13 @@ final class DuelSourceControlsView: UIView {
 
             // Subtle upper-rim brushed-metal specular crescent
             let sheen = UIBezierPath(ovalIn: CGRect(x: 14, y: 6, width: size.width - 28, height: size.height * 0.44))
-            UIColor(red: 0.96, green: 0.90, blue: 0.76, alpha: 0.09).setFill()
+            UIColor(red: 0.98, green: 0.92, blue: 0.78, alpha: 0.12).setFill()
             sheen.fill()
 
             // Fine inner engraved bronze hairline ring
             let innerRing = UIBezierPath(ovalIn: rect.insetBy(dx: 8.5, dy: 8.5))
-            innerRing.lineWidth = 1.1
-            UIColor(red: 0.86, green: 0.72, blue: 0.42, alpha: 0.34).setStroke()
+            innerRing.lineWidth = 1.4
+            UIColor(red: 0.90, green: 0.76, blue: 0.44, alpha: 0.48).setStroke()
             innerRing.stroke()
 
             cg.restoreGState()

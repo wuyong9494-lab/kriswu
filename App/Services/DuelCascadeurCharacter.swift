@@ -567,7 +567,8 @@ final class DuelCascadeurCharacterAsset {
         let missing = heroes.filter { assetCache[$0] == nil }
         guard !missing.isEmpty else { return }
         prewarmChainTask?.cancel()
-        prewarmChainTask = Task(priority: .userInitiated) {
+        prewarmChainTask = Task(priority: .medium) {
+            try? await Task.sleep(nanoseconds: 250_000_000)
             for hero in missing {
                 if Task.isCancelled { return }
                 _ = await loadBundledAsync(for: hero)
@@ -914,7 +915,9 @@ enum DuelEnvironmentAssetCache {
 
     static func prewarmAll() {
         prewarmAllTask?.cancel()
-        prewarmAllTask = Task(priority: .userInitiated) {
+        prewarmAllTask = Task(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            if Task.isCancelled { return }
             _ = await loadStageAsync(theme: .sanctuary)
             if Task.isCancelled { return }
             _ = await loadRetainerAsync()

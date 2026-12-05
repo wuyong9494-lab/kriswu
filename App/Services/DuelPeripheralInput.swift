@@ -11,7 +11,10 @@ final class DuelPeripheralInput {
     var onControllersChanged: (([String]) -> Void)?
     var canAccept: (() -> Bool)?
     var connectedControllerNames: [String] {
-        pads.values.map { $0.vendorName ?? "游戏手柄" }.sorted()
+        pads.values
+            .filter { $0.extendedGamepad != nil }
+            .map { $0.vendorName ?? "游戏手柄" }
+            .sorted()
     }
     private var observers: [NSObjectProtocol] = []
     private var pads: [ObjectIdentifier: GCController] = [:]

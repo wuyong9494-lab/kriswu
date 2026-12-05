@@ -3775,81 +3775,81 @@ struct DuelWeaponControls: UIViewRepresentable {
                                 progress: progress,
                                 badgeText: badge), for: .ranged)
         } else if let emp = session.game.emperorState(index) {
-            let ready = free && emp.canCastRanged
+            let skillReady = emp.canCastRanged
             let maxCd = CGFloat(emp.isBeastForm ? 95 : DuelEmperorState.rangedCooldownTicks)
             let progress: CGFloat = emp.rangedCooldown > 0 ? max(0, 1 - CGFloat(emp.rangedCooldown) / maxCd) : 1
             let desc = emp.rangedCooldown > 0 ? "飞镖冷却 \((emp.rangedCooldown + 59) / 60)s" :
-                ready ? (emp.isBeastForm ? "暗影毒刺就绪" : "暗影飞镖就绪") : "收招中"
+                skillReady ? (emp.isBeastForm ? "暗影毒刺就绪" : "暗影飞镖就绪") : "收招中"
             let badge = emp.rangedCooldown > 0 ? "\((emp.rangedCooldown + 59) / 60)s" : (emp.isBeastForm ? "毒刺" : "飞镖")
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: emp.isBeastForm ? "暗影毒刺" : "暗影飞镖",
-                                accentColor: ready ? emperorViolet : nil,
+                                accentColor: skillReady ? emperorViolet : nil,
                                 progress: progress,
                                 badgeText: badge), for: .ranged)
         } else if let lk = session.game.legionKingState(index) {
-            let ready = free && lk.canCastChain
+            let skillReady = lk.canCastChain
             let progress: CGFloat = lk.chainCooldown > 0 ? max(0, 1 - CGFloat(lk.chainCooldown) / CGFloat(DuelLegionKingState.chainCooldownTicks)) : 1
             let desc = lk.chainActiveTicks > 0 ? "锁链拉扯中！" :
                 lk.chainCooldown > 0 ? "锁链冷却 \((lk.chainCooldown + 59) / 60)s" :
-                ready ? "暗影锁链就绪" : "收招中"
+                skillReady ? "暗影锁链就绪" : "收招中"
             let badge = lk.chainCooldown > 0 ? "\((lk.chainCooldown + 59) / 60)s" : "锁链"
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: "暗影锁链",
-                                accentColor: ready ? shadowIceCyan : nil,
+                                accentColor: skillReady ? shadowIceCyan : nil,
                                 progress: progress,
                                 badgeText: badge), for: .ranged)
         } else if let mk = session.game.monkeyKingState(index) {
-            let ready = free && (mk.isPerchedOnPillar || mk.canEnterAscension)
+            let skillReady = mk.isPerchedOnPillar || mk.canEnterAscension
             let progress: CGFloat = mk.ascensionCooldown > 0 ? max(0, 1 - CGFloat(mk.ascensionCooldown) / CGFloat(DuelMonkeyKingState.ascensionCooldownTicks)) : 1
             let desc = mk.isPerchedOnPillar ? "攀棍高位！按武器/暗影下砸" :
                 mk.ascensionCooldown > 0 ? "攀棍冷却 \((mk.ascensionCooldown + 59) / 60)s" :
-                ready ? "腾云攀棍就绪" : "收招中"
+                skillReady ? "腾云攀棍就绪" : "收招中"
             let badge = mk.isPerchedOnPillar ? "凌空" : (mk.ascensionCooldown > 0 ? "\((mk.ascensionCooldown + 59) / 60)s" : "攀棍")
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: mk.isPerchedOnPillar ? "腾云前冲" : "腾云攀棍",
-                                accentColor: (mk.isPerchedOnPillar || ready) ? monkeyGold : nil,
+                                accentColor: skillReady ? monkeyGold : nil,
                                 progress: progress,
                                 badgeText: badge), for: .ranged)
         } else if let nonna = session.game.nonnaState(index) {
             let recalling = nonna.owlPhase == .latched || nonna.owlPhase == .outbound
-            let ready = recalling || (free && nonna.canLaunchOwl)
+            let skillReady = recalling || nonna.canLaunchOwl
             let progress: CGFloat = nonna.owlCooldown > 0 ? max(0, 1 - CGFloat(nonna.owlCooldown) / CGFloat(DuelNonnaState.owlCooldownTicks)) : 1
             let desc = recalling ? "再次点击召回定身！" :
                 nonna.owlCooldown > 0 ? "灵枭冷却 \((nonna.owlCooldown + 59) / 60)s" :
-                ready ? "灵枭扑击就绪" : "灵枭飞行中"
+                skillReady ? "灵枭扑击就绪" : "灵枭飞行中"
             let badge = recalling ? "召回" : (nonna.owlCooldown > 0 ? "\((nonna.owlCooldown + 59) / 60)s" : "灵枭")
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: recalling ? "召回灵枭" : "灵枭扑击",
-                                accentColor: ready ? UIColor.systemOrange : nil,
+                                accentColor: skillReady ? UIColor.systemOrange : nil,
                                 progress: progress,
                                 badgeText: badge), for: .ranged)
         } else if let inq = session.game.inquisitorState(index) {
-            let ready = free && inq.canCastSalvation
+            let skillReady = inq.canCastSalvation
             let progress: CGFloat = inq.rangedCooldown > 0 ? max(0, 1 - CGFloat(inq.rangedCooldown) / CGFloat(DuelInquisitorState.rangedCooldownTicks)) : 1
             let desc = inq.rangedCooldown > 0 ? "圣光冷却 \((inq.rangedCooldown + 59) / 60)s" :
-                ready ? "救赎圣光就绪" : "收招中"
-            view.setState(.init(enabled: true, ready: ready,
+                skillReady ? "救赎圣光就绪" : "收招中"
+            view.setState(.init(enabled: true, ready: skillReady,
                                 description: desc,
                                 accessibilityLabel: "救赎圣光柱",
-                                accentColor: ready ? UIColor.systemYellow : nil,
+                                accentColor: skillReady ? UIColor.systemYellow : nil,
                                 progress: progress,
                                 badgeText: inq.rangedCooldown > 0 ? "\((inq.rangedCooldown + 59) / 60)s" : "圣光"), for: .ranged)
         } else if let mid = session.game.midnightState(index) {
-            let ready = free && mid.canCastKunai
+            let skillReady = mid.canCastKunai
             let progress: CGFloat = mid.rangedCooldown > 0 ? max(0, 1 - CGFloat(mid.rangedCooldown) / CGFloat(DuelMidnightState.rangedCooldownTicks)) : 1
             let desc = mid.rangedCooldown > 0 ? "苦无冷却 \((mid.rangedCooldown + 59) / 60)s" :
-                ready ? "暗影苦无就绪" : "收招中"
-            view.setState(.init(enabled: true, ready: ready,
+                skillReady ? "暗影苦无就绪" : "收招中"
+            view.setState(.init(enabled: true, ready: skillReady,
                                 description: desc,
                                 accessibilityLabel: "暗影苦无",
-                                accentColor: ready ? shadowIceCyan : nil,
+                                accentColor: skillReady ? shadowIceCyan : nil,
                                 progress: progress,
                                 badgeText: mid.rangedCooldown > 0 ? "\((mid.rangedCooldown + 59) / 60)s" : "苦无"), for: .ranged)
         }
 
         // Shadow button: pure primary resource + directional 搓招 hints + live circular fill ring!
         if let shogun = session.game.shogunState(index) {
-            let ready = canAct && fighter.y == 0 && shogun.canUseShadowAbility
+            let skillReady = shogun.canUseShadowAbility
             let progress: CGFloat = shogun.isCataclysm ? 1.0
                 : (shogun.shadowAbilityCooldown > 0
                     ? max(0, 1 - CGFloat(shogun.shadowAbilityCooldown) / CGFloat(DuelShogunState.shadowAbilityCooldownTicks))
@@ -3860,93 +3860,93 @@ struct DuelWeaponControls: UIViewRepresentable {
             let badge = shogun.isCataclysm ? "灾变" :
                 shogun.shadowAbilityCooldown > 0 ? "\((shogun.shadowAbilityCooldown + 59) / 60)s" :
                 shogun.isInShadow ? "暗影技" : "\(min(99, shogun.shadowEnergy))%"
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: shogun.isCataclysm ? "暗影灾变决杀" : "幕府暗影技",
-                                accentColor: shogun.isCataclysm ? UIColor.systemRed : (ready ? shadowIceCyan : nil),
+                                accentColor: shogun.isCataclysm ? UIColor.systemRed : (skillReady ? shadowIceCyan : nil),
                                 progress: progress,
                                 badgeText: badge), for: .shadow)
         } else if let emp = session.game.emperorState(index) {
-            let ready = canAct && fighter.y == 0 && (emp.canTransformToBeast || emp.canCastBeastShadow)
+            let skillReady = emp.canTransformToBeast || emp.canCastBeastShadow
             let progress = min(1.0, CGFloat(emp.shadowEnergy) / CGFloat(DuelEmperorState.maxShadowEnergy))
             let desc = emp.isBeastForm
                 ? (emp.canCastBeastShadow ? "暗影跃爆就绪！" : "暗影兽 · 能量 \(emp.shadowEnergy)/100")
                 : (emp.canTransformToBeast ? "满能化形暗影兽！" : "暗影 \(emp.shadowEnergy)/100")
-            let badge = ready ? (emp.isBeastForm ? "跃爆" : "化兽") : "\(emp.shadowEnergy)%"
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            let badge = skillReady ? (emp.isBeastForm ? "跃爆" : "化兽") : "\(emp.shadowEnergy)%"
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: emp.isBeastForm ? "暗影跃爆" : "化形暗影兽",
-                                accentColor: ready ? emperorViolet : (emp.isBeastForm ? shadowIceCyan : nil),
+                                accentColor: skillReady ? emperorViolet : (emp.isBeastForm ? shadowIceCyan : nil),
                                 progress: progress,
                                 badgeText: badge), for: .shadow)
         } else if let lk = session.game.legionKingState(index) {
-            let ready = canAct && fighter.y == 0 && lk.canCastShadowAbility
+            let skillReady = lk.canCastShadowAbility
             let progress = min(1.0, CGFloat(lk.shadowEnergy) / CGFloat(DuelLegionKingState.maxShadowEnergy))
             let desc = lk.canCastShadowAbility ? "前哀恸祈祷 / 下裂地斩！" :
                 lk.isInDarkIncarnation ? "暗黑化身 · 暗影 \(lk.shadowEnergy)/100" :
                 "暗影 \(lk.shadowEnergy)/100"
-            let badge = ready ? "裂地" : "\(lk.shadowEnergy)%"
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            let badge = skillReady ? "裂地" : "\(lk.shadowEnergy)%"
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: "军团暗影技",
-                                accentColor: ready ? shadowIceCyan : (lk.isInDarkIncarnation ? emperorViolet : nil),
+                                accentColor: skillReady ? shadowIceCyan : (lk.isInDarkIncarnation ? emperorViolet : nil),
                                 progress: progress,
                                 badgeText: badge), for: .shadow)
         } else if let mk = session.game.monkeyKingState(index) {
-            let ready = canAct && mk.canCastHeavenlyPillar
+            let skillReady = mk.canCastHeavenlyPillar
             let progress: CGFloat = mk.isPerchedOnPillar ? 1.0 : min(1.0, CGFloat(mk.shadowEnergy) / CGFloat(DuelMonkeyKingState.maxShadowEnergy))
             let desc = mk.isPerchedOnPillar ? "棍顶天柱破防砸！" :
                 mk.canCastHeavenlyPillar ? "天柱破防砸就绪！" :
                 mk.hasHeavenlyAura ? "斗战神威 · 暗影 \(mk.shadowEnergy)/100" :
                 "暗影 \(mk.shadowEnergy)/100"
-            let badge = ready ? "神柱" : "\(mk.shadowEnergy)%"
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            let badge = skillReady ? "神柱" : "\(mk.shadowEnergy)%"
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: "天柱破防砸",
-                                accentColor: ready ? monkeyGold : nil,
+                                accentColor: skillReady ? monkeyGold : nil,
                                 progress: progress,
                                 badgeText: badge), for: .shadow)
         } else if let inq = session.game.inquisitorState(index) {
-            let ready = canAct && fighter.y == 0 && (inq.isInFormOfLight || inq.canEnterFormOfLight || inq.canCastDeliverance)
+            let skillReady = inq.isInFormOfLight || inq.canEnterFormOfLight || inq.canCastDeliverance
             let progress = min(1.0, CGFloat(inq.lightPower) / CGFloat(DuelInquisitorState.maxLightPower))
             let desc = inq.isInFormOfLight ? "高塔教条旋斩！" :
                 inq.canEnterFormOfLight ? "开启圣光形态！" :
                 inq.canCastDeliverance ? "圣裁破防 · 圣光 \(inq.lightPower)/100" :
                 "圣裁冷却 \((inq.deliveranceCooldown + 59) / 60)s · 圣光 \(inq.lightPower)/100"
             let badge = inq.isInFormOfLight ? "旋斩" : (inq.canEnterFormOfLight ? "圣光" : (inq.canCastDeliverance ? "圣裁" : "\(inq.lightPower)%"))
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: inq.isInFormOfLight ? "高塔教条" : inq.canEnterFormOfLight ? "圣光形态" : "圣裁破防斩",
-                                accentColor: (inq.isInFormOfLight || inq.canEnterFormOfLight) ? UIColor.systemYellow : (ready ? UIColor.systemOrange : nil),
+                                accentColor: (inq.isInFormOfLight || inq.canEnterFormOfLight) ? UIColor.systemYellow : (skillReady ? UIColor.systemOrange : nil),
                                 progress: progress,
                                 badgeText: badge), for: .shadow)
         } else if let nonna = session.game.nonnaState(index) {
             let canSummonWolf = nonna.isInFlameForm && !nonna.wolfActive
-            let ready = canAct && fighter.y == 0 && (nonna.canEnterFlameForm || canSummonWolf)
+            let skillReady = nonna.canEnterFlameForm || canSummonWolf
             let progress = min(1.0, CGFloat(nonna.flamePower) / 30.0)
             let desc = canSummonWolf ? "烈焰召狼！" :
                 nonna.isInFlameForm ? "烈焰破防真身！" :
                 nonna.canEnterFlameForm ? "烈焰形态就绪 (\(nonna.flamePower))!" :
                 "怒火 \(nonna.flamePower)/30"
             let badge = canSummonWolf ? "召狼" : (nonna.isInFlameForm ? "炎形态" : (nonna.canEnterFlameForm ? "燃炎" : "\(nonna.flamePower)"))
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: canSummonWolf ? "召唤花焰灵狼" : "烈焰形态",
                                 accentColor: (nonna.isInFlameForm || nonna.canEnterFlameForm) ? UIColor.systemOrange : nil,
                                 progress: progress,
                                 badgeText: badge), for: .shadow)
         } else if let mid = session.game.midnightState(index) {
-            let ready = canAct && fighter.y == 0 && (mid.canUseRemoval || mid.canUseBlink)
+            let skillReady = mid.canUseRemoval || mid.canUseBlink
             let progress = min(1.0, CGFloat(mid.shadowEnergy) / CGFloat(DuelMidnightState.maxShadowEnergy))
             let desc = mid.canUseRemoval ? "前抹除 / 后瞬闪" :
                 mid.canUseBlink ? "后+暗影 瞬闪防反" :
                 mid.blinkCooldown > 0 ? "瞬闪冷却 \((mid.blinkCooldown + 59) / 60)s · 影能 \(mid.shadowEnergy)/100" :
                 "影能 \(mid.shadowEnergy)/50"
             let badge = mid.canUseRemoval ? "抹除" : (mid.canUseBlink ? "瞬闪" : "\(mid.shadowEnergy)%")
-            view.setState(.init(enabled: true, ready: ready, description: desc,
+            view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: mid.canUseRemoval ? "暗影抹除 / 瞬闪" : "瞬闪防反",
-                                accentColor: ready ? shadowIceCyan : nil,
+                                accentColor: skillReady ? shadowIceCyan : nil,
                                 progress: progress,
                                 badgeText: badge), for: .shadow)
         } else {
             let progress = min(1.0, CGFloat(fighter.energy) / 100.0)
-            view.setState(.init(enabled: true, ready: free && fighter.energy == 100,
+            view.setState(.init(enabled: true, ready: fighter.energy == 100,
                                 description: "能量 \(fighter.energy)/100",
-                                accessibilityLabel: "暗影能力", accentColor: nil,
+                                accessibilityLabel: "暗影能力", accentColor: fighter.energy == 100 ? shadowIceCyan : nil,
                                 progress: progress,
                                 badgeText: fighter.energy == 100 ? "大招" : "\(fighter.energy)%"), for: .shadow)
         }
