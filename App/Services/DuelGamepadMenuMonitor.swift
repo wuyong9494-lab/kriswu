@@ -57,10 +57,18 @@ final class DuelGamepadMenuMonitor: ObservableObject {
     }
 
     private func refreshConnected() {
+        #if targetEnvironment(simulator)
+        let names: [String] = []
+        #else
         let names = GCController.controllers()
-            .filter { $0.extendedGamepad != nil }
+            .filter { pad in
+                guard pad.extendedGamepad != nil else { return false }
+                let vendor = (pad.vendorName ?? "").lowercased()
+                return !vendor.contains("virtual") && !vendor.contains("simulator")
+            }
             .map { $0.vendorName ?? "游戏手柄" }
             .sorted()
+        #endif
         if connectedNames != names {
             connectedNames = names
         }

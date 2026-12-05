@@ -198,8 +198,8 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
         }
         XCTAssertTrue(parried, "Wu Yong Tier 1 Left Perfect Parry must grant parryEmpowerTicks")
 
-        // Let opponent recover into active guard, then swing Wu Yong's light weapon: it must SHATTER guard!
-        for _ in 0..<28 { game.step(.neutral, opponent: .init(guardHeld: true)) }
+        // Let opponent recover from 8f hitStop + 32f Perfect Parry stagger into active guard, then swing Wu Yong's light weapon: it must SHATTER guard!
+        for _ in 0..<44 { game.step(.neutral, opponent: .init(guardHeld: true)) }
         XCTAssertGreaterThan(game.fighters[0].parryEmpowerTicks, 0)
         var counterSlash = DuelGame.Input.neutral
         counterSlash.taps = .light
@@ -326,7 +326,7 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
     }
 
     func testDamascusModalAndFormantAudioSynthesisPreservesContract() {
-        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 29, "Audio PCM cue contract must stay pinned at 29 cues")
+        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 32, "Audio PCM cue contract must stay pinned at 32 cues")
         for cue: DuelOriginalAudioPCM.Cue in [.blockClang, .vocalEffortLight, .vocalHurt, .hitHeavy, .criticalHit] {
             let pcm = DuelOriginalAudioPCM.samples(for: cue)
             XCTAssertGreaterThan(pcm.count, 1000)

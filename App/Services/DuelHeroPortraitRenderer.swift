@@ -64,66 +64,78 @@ final class DuelHeroPortraitRenderer {
         let headAmbient = SCNNode()
         headAmbient.light = SCNLight()
         headAmbient.light?.type = .ambient
-        headAmbient.light?.intensity = 120
-        headAmbient.light?.color = UIColor(red: 0.84, green: 0.84, blue: 0.88, alpha: 1)
+        headAmbient.light?.intensity = 42
+        headAmbient.light?.color = UIColor(red: 0.72, green: 0.76, blue: 0.86, alpha: 1)
         headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
         scene.rootNode.addChildNode(headAmbient)
 
         let headKey = SCNNode()
         headKey.light = SCNLight()
         headKey.light?.type = .directional
-        headKey.light?.intensity = 880
+        headKey.light?.intensity = 680
         headKey.light?.color = alternateForm
             ? UIColor(red: 0.80, green: 0.66, blue: 1.0, alpha: 1)
-            : UIColor(red: 1.0, green: 0.93, blue: 0.84, alpha: 1)
+            : UIColor(red: 1.0, green: 0.92, blue: 0.82, alpha: 1)
         headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
-        headKey.eulerAngles = SCNVector3(-0.30, -0.25, 0)
+        headKey.eulerAngles = SCNVector3(-0.48, -0.60, 0)
         scene.rootNode.addChildNode(headKey)
 
         let headFill = SCNNode()
         headFill.light = SCNLight()
         headFill.light?.type = .directional
-        headFill.light?.intensity = 240
-        headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.88, alpha: 1)
+        headFill.light?.intensity = 68
+        headFill.light?.color = UIColor(red: 0.64, green: 0.76, blue: 0.94, alpha: 1)
         headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
-        headFill.eulerAngles = SCNVector3(-0.08, 0.30, 0)
+        headFill.eulerAngles = SCNVector3(-0.12, 0.54, 0)
         scene.rootNode.addChildNode(headFill)
 
         let rim = SCNNode()
         rim.light = SCNLight()
         rim.light?.type = .directional
-        rim.light?.intensity = 1450
+        rim.light?.intensity = 1350
         rim.light?.color = alternateForm
             ? UIColor(red: 0.56, green: 0.28, blue: 1.0, alpha: 1)
-            : UIColor(red: 0.62, green: 0.86, blue: 1.0, alpha: 1)
-        rim.light?.categoryBitMask = DuelLightingCategory.all
+            : UIColor(red: 0.66, green: 0.88, blue: 1.0, alpha: 1)
+        rim.light?.categoryBitMask = DuelLightingCategory.world
         rim.eulerAngles = SCNVector3(-0.25, 2.55, 0)
         scene.rootNode.addChildNode(rim)
 
         let fill = SCNNode()
         fill.light = SCNLight()
         fill.light?.type = .directional
-        fill.light?.intensity = 140
-        fill.light?.color = UIColor(red: 0.86, green: 0.80, blue: 0.72, alpha: 1)
+        fill.light?.intensity = 160
+        fill.light?.color = UIColor(red: 0.66, green: 0.78, blue: 0.94, alpha: 1)
         fill.light?.categoryBitMask = DuelLightingCategory.world
-        fill.eulerAngles = SCNVector3(0.35, 0.35, 0)
+        fill.eulerAngles = SCNVector3(0.30, 0.45, 0)
         scene.rootNode.addChildNode(fill)
 
-        // Frame upper chest & head bust cleanly across all 4 hero heights
+        // Frame bold, dead-center SF4 close-up head & upper-shoulder bust tracked directly from the live head bone!
         let camNode = SCNNode()
         let cam = SCNCamera()
-        cam.fieldOfView = 26
+        cam.fieldOfView = 24
         cam.zNear = 0.05
         cam.zFar = 20
         cam.wantsHDR = true
         cam.wantsExposureAdaptation = false
-        cam.exposureOffset = -0.04
-        cam.contrast = 0.15
-        cam.saturation = 0.96
+        cam.exposureOffset = -0.02
+        cam.contrast = 0.14
+        cam.saturation = 0.98
         camNode.camera = cam
-        let targetY: Float = alternateForm ? 1.56 : 1.48
-        camNode.position = SCNVector3(0.02, targetY + 0.08, 1.55)
-        camNode.look(at: SCNVector3(0, targetY, 0))
+        var focus = SIMD3<Float>(0, alternateForm ? 1.62 : 1.56, 0)
+        actor.root.enumerateHierarchy { node, stop in
+            if (node.name ?? "").lowercased() == "head" {
+                let p = node.simdWorldPosition
+                if p.y > 0.8 {
+                    focus = SIMD3<Float>(p.x, p.y + (alternateForm ? 0.04 : 0.03), p.z)
+                    stop.pointee = true
+                }
+            }
+        }
+        let camDist: Float = alternateForm ? 0.92 : 0.80
+        camNode.position = SCNVector3(focus.x + 0.04, focus.y + 0.03, focus.z + camDist)
+        camNode.look(at: SCNVector3(focus.x, focus.y - 0.02, focus.z),
+                     up: SCNVector3(0, 1, 0),
+                     localFront: SCNVector3(0, 0, -1))
         scene.rootNode.addChildNode(camNode)
 
         let renderer = SCNRenderer(device: nil, options: nil)

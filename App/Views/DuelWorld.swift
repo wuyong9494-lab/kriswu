@@ -748,20 +748,24 @@ final class DuelWorldView: SCNView {
             key.light?.shadowMapSize = CGSize(width: shadowDim, height: shadowDim)
             key.light?.shadowSampleCount = 6
             key.light?.shadowRadius = 2.2
-            key.light?.shadowBias = 0.55
-            key.light?.shadowColor = UIColor(red: 0.03, green: 0.05, blue: 0.10, alpha: 0.56)
+            key.light?.shadowBias = 0.35
+            key.light?.shadowColor = UIColor(red: 0.02, green: 0.04, blue: 0.09, alpha: 0.62)
             key.light?.automaticallyAdjustsShadowProjection = false
-            key.light?.orthographicScale = 4.0
+            key.light?.orthographicScale = 4.6
             key.light?.zNear = 1.0
-            key.light?.zFar = 24.0
+            key.light?.zFar = 22.0
             // Restrict directional shadow maps to world/body so heads/faces NEVER receive jagged shadow blocks!
             key.light?.categoryBitMask = DuelLightingCategory.world
-            key.position = SCNVector3(1.6, 8.8, 6.2)
+            // Aim directional shadow frustum dead-center at combat Z=0 so both fighters cast razor-sharp ground shadows!
+            key.position = SCNVector3(5.0 - 3.6, 8.4, 5.0)
+            key.look(at: SCNVector3(5.0, 0.8, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
         } else if session.setup.originalWeapons {
             key.light?.shadowMapSize = CGSize(width: 1024, height: 1024)
             key.light?.shadowColor = UIColor.black.withAlphaComponent(0.36)
+            key.eulerAngles = SCNVector3(-0.68, -0.38, 0)
+        } else {
+            key.eulerAngles = SCNVector3(-0.68, -0.38, 0)
         }
-        key.eulerAngles = isShadowArena ? SCNVector3(-0.62, -0.48, 0) : SCNVector3(-0.68, -0.38, 0)
         world.rootNode.addChildNode(key); keyLightNode = key
         if isShadowArena {
             // Sculpted Rembrandt 3/4 portrait trio for hero heads/faces so BOTH fighters keep crisp cheek/nose
@@ -1245,17 +1249,17 @@ final class DuelWorldView: SCNView {
             // Keep camera rock-solid and grounded like Shadow Fight 4: gentle straight-on zoom only on major hits,
             // preserving full boot visibility and generous courtyard foreground at all ranges!
             let zoomPull: Float = ultimateMicroCloseup ? 0.34 : 0.16
-            // Track the highest airborne fighter so launches / juggles / jump-ins never crop heads.
-            let airY: Float = min(2.2, max(0, session.game.fighters.map { Float($0.y) / 1000 }.max() ?? 0))
-            let targetZ = max(4.92, min(9.4, max(minVertZ, minHorizZ) + airY * 0.5) - dramaticWeight * zoomPull)
+            // Track the highest airborne fighter (including Sun Deng perched on 2.12m Monkey Pillar) so heads NEVER clip under HUD!
+            let airY: Float = min(2.3, max(0, session.game.fighters.map { Float($0.y) / 1000 }.max() ?? 0))
+            let targetZ = max(4.92, min(9.8, max(minVertZ, minHorizZ) + airY * 0.92) - dramaticWeight * zoomPull)
             if !shadowCameraInitialized {
                 smoothedShadowCameraZ = targetZ
                 smoothedShadowCameraAirY = airY
                 shadowCameraInitialized = true
             } else {
-                smoothedShadowCameraZ += (targetZ - smoothedShadowCameraZ) * 0.14
-                // Rise a little quicker than we settle, so the frame leads the launch and lands softly.
-                smoothedShadowCameraAirY += (airY - smoothedShadowCameraAirY) * (airY > smoothedShadowCameraAirY ? 0.16 : 0.09)
+                smoothedShadowCameraZ += (targetZ - smoothedShadowCameraZ) * 0.16
+                // Rise briskly with Monkey Pillar ascents/juggles so the perched silhouette stays cleanly below the health bars.
+                smoothedShadowCameraAirY += (airY - smoothedShadowCameraAirY) * (airY > smoothedShadowCameraAirY ? 0.24 : 0.10)
             }
             // Subtle Round 1 Intro dolly-in (+0.85m -> battleZ) for cinematic SF4 arena reveal!
             let introDollyZ: Float = {
@@ -1265,10 +1269,10 @@ final class DuelWorldView: SCNView {
                 return 0.85 * (1.0 - ease)
             }()
             position.z = smoothedShadowCameraZ + introDollyZ
-            let airLift: Float = smoothedShadowCameraAirY * 0.34
+            let airLift: Float = smoothedShadowCameraAirY * 0.48
             let dramaticDrop: Float = dramaticWeight * (ultimateMicroCloseup ? 0.06 : 0.03)
             position.y = 1.32 + (smoothedShadowCameraZ - 5.4) * 0.08 + airLift - dramaticDrop + introDollyZ * 0.12
-            let baseLookY: Float = 0.86 + smoothedShadowCameraAirY * 0.42
+            let baseLookY: Float = 0.88 + smoothedShadowCameraAirY * 0.52
             trackedY = baseLookY * (1 - dramaticWeight * 0.14) + dramaticFocusY * (dramaticWeight * 0.14)
 
             if ultimateMicroCloseup && dramaticWeight > 0.08 {
@@ -1301,17 +1305,18 @@ final class DuelWorldView: SCNView {
 
                 position = SCNVector3(camX, camY, camZ)
                 eye.position = position
-                eye.look(at: SCNVector3(finalFocusX, trackedY, 0))
+                eye.look(at: SCNVector3(finalFocusX, trackedY, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
                 cinematicFovOverride = fovDeg - 1.6 * pushEase - 2.6 * orbitEase
                 cinematicDoFFStop = CGFloat(2.5 - 0.5 * orbitEase)
             } else {
-                // Strictly parallel side-on SF4 combat camera (position.x == trackedX => zero yaw rotation!)
+                // Strictly level, parallel side-on SF4 combat camera (explicit world-up locks horizon to 0.0°!)
                 eye.position = position
-                eye.look(at: SCNVector3(trackedX, trackedY, 0))
+                eye.look(at: SCNVector3(trackedX, trackedY, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
             }
-            // Track tight 4.0m shadow projection frustum with the live fight midpoint so shadows stay 2048-crisp!
-            keyLightNode?.position = SCNVector3(eye.position.x - 3.4, 8.8, 6.2)
-            fillLightNode?.position = SCNVector3(eye.position.x, 2.8, 4.8)
+            // Track tight 4.6m directional shadow frustum aimed dead-center at combat Z=0 so boots cast razor-sharp ground shadows!
+            keyLightNode?.position = SCNVector3(trackedX - 3.6, 8.4, 5.0)
+            keyLightNode?.look(at: SCNVector3(trackedX, 0.8, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+            fillLightNode?.position = SCNVector3(trackedX, 2.8, 4.8)
         } else {
             trackedY = (stageAsset != nil ? 1.2 : 1.0) * (1 - dramaticWeight * 0.45) + dramaticFocusY * (dramaticWeight * 0.45)
             if stageAsset != nil {
@@ -1321,16 +1326,17 @@ final class DuelWorldView: SCNView {
                 position.y = cameraBasePosition.y * (1 - dramaticWeight * 0.25) + (dramaticFocusY + 0.65) * (dramaticWeight * 0.25)
             }
             eye.position = position
-            eye.look(at: SCNVector3(trackedX, trackedY, 0))
+            eye.look(at: SCNVector3(trackedX, trackedY, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
         }
         if !reduceMotion && !koCinematicActive {
-            // Crisp, restrained impact jolt + micro rotational roll punch on heavy counters/clashes/throws!
+            // Crisp, restrained impact jolt + momentary micro roll punch (SET, never accumulate so horizon stays 100% level!)
             let shakeBoost: Float = isShadowArenaPerspective ? 1.15 : 1.0
             eye.position.x += Float(combatCamera.impactOffsetX) * shakeBoost
             eye.position.y += Float(combatCamera.impactOffsetY) * shakeBoost * (isShadowArenaPerspective ? 0.85 : 1.0)
             if abs(cameraRollKick) > 0.0005 {
-                eye.eulerAngles.z += cameraRollKick
-                cameraRollKick *= 0.80
+                let clampedRoll = max(-0.014, min(0.014, cameraRollKick * 0.55))
+                eye.eulerAngles.z = clampedRoll
+                cameraRollKick *= 0.78
                 if abs(cameraRollKick) < 0.0005 { cameraRollKick = 0 }
             }
             if let hold = session.game.grapple {
@@ -2845,6 +2851,7 @@ final class DuelWorldView: SCNView {
                 let nm = (node.name ?? "").lowercased()
                 let casts = nm.contains("ruinsstone") || nm.contains("brazieriron") || nm.contains("woodyvines") || nm.contains("toriigate")
                 node.castsShadow = casts
+                node.categoryBitMask = DuelLightingCategory.world
             }
             DuelCinematicPostProcess.attachBrazierFires(to: stageInst.root, theme: theme)
             root.addChildNode(stageInst.root)

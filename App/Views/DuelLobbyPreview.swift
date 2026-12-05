@@ -394,16 +394,20 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             key.light?.shadowMapSize = CGSize(width: shadowDim, height: shadowDim)
             key.light?.shadowSampleCount = 6
             key.light?.shadowRadius = 2.4
-            key.light?.shadowBias = 0.55
-            key.light?.shadowColor = UIColor(red: 0.03, green: 0.05, blue: 0.10, alpha: 0.54)
+            key.light?.shadowBias = 0.35
+            key.light?.shadowColor = UIColor(red: 0.02, green: 0.04, blue: 0.09, alpha: 0.62)
             key.light?.automaticallyAdjustsShadowProjection = false
-            key.light?.orthographicScale = 4.0
+            key.light?.orthographicScale = 3.6
             key.light?.zNear = 1.0
             key.light?.zFar = 22.0
             key.light?.categoryBitMask = DuelLightingCategory.world
-            key.position = SCNVector3(2.2, 7.6, 5.2)
+            // Aim directional shadow frustum dead-center on the hero pedestal so shadows land right behind the boots!
+            key.position = SCNVector3(4.7 - 3.6, 8.2, -0.35 + 4.8)
+            key.look(at: SCNVector3(4.7, 0.8, -0.35), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+        } else {
+            key.eulerAngles = SCNVector3(-0.58, -0.52, 0)
         }
-        key.eulerAngles = SCNVector3(-0.58, -0.52, 0); world.rootNode.addChildNode(key); keyLightNode = key
+        world.rootNode.addChildNode(key); keyLightNode = key
         if stage == nil {
             // Sculpted Rembrandt 3/4 portrait trio for hero heads/faces: crisp cheekbone & brow shading
             // with zero washed-out frontal flash and zero jagged directional shadow blocks!
@@ -500,6 +504,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         inst.root.enumerateHierarchy { node, _ in
             let nm = (node.name ?? "").lowercased()
             node.castsShadow = nm.contains("ruinsstone") || nm.contains("brazieriron") || nm.contains("toriigate")
+            node.categoryBitMask = DuelLightingCategory.world
         }
         DuelCinematicPostProcess.attachBrazierFires(to: inst.root, theme: activeStageTheme)
         // Practical stage accent lights in the lobby matching combat braziers/lanterns!

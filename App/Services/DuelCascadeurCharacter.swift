@@ -1342,35 +1342,17 @@ final class DuelCascadeurCharacterInstance {
     }
 
     /// Partitions head/face/neck meshes onto `DuelLightingCategory.characterHead` with `castsShadow = false`,
-    /// calibrates sculpted SF4 dielectric skin PBR (albedo highlight normalization, natural 0.44-0.60 specular
-    /// roll-off, energy-conserving hemoglobin terminator warmth, and depth-only head shadow caster for floor shadows).
+    /// and calibrates sculpted SF4 dielectric skin PBR (albedo highlight normalization, natural 0.44-0.60 specular
+    /// roll-off, and energy-conserving hemoglobin terminator warmth).
     private static func configureHeadAndShadowIsolation(root: SCNNode) {
         let headKeywords = ["head", "face", "neck", "likeness", "donor"]
         let skinMatKeywords = ["skin", "likeness", "material.001", "head", "neck"]
-        var attachedHeadShadow = false
         root.enumerateHierarchy { node, _ in
             let nodeName = (node.name ?? "").lowercased()
-            // Attach a single invisible depth-only sphere to the `head` bone so the 2048 directional shadow map
-            // casts a complete head silhouette on the stone floor while keeping the face 100% free of shadow acne!
-            if !attachedHeadShadow && nodeName == "head" && node.childNode(withName: "duel.head.shadowCaster", recursively: false) == nil {
-                attachedHeadShadow = true
-                let sphere = SCNSphere(radius: 0.115)
-                let shadowMat = SCNMaterial()
-                shadowMat.colorBufferWriteMask = []
-                shadowMat.writesToDepthBuffer = true
-                sphere.materials = [shadowMat]
-                let caster = SCNNode(geometry: sphere)
-                caster.name = "duel.head.shadowCaster"
-                caster.position = SCNVector3(0, 0.09, 0.01)
-                caster.castsShadow = true
-                caster.categoryBitMask = DuelLightingCategory.world
-                node.addChildNode(caster)
-            }
             guard let geom = node.geometry else {
                 node.castsShadow = false
                 return
             }
-            if nodeName == "duel.head.shadowcaster" { return }
             let geomName = (geom.name ?? "").lowercased()
             let hasSkinMat = geom.materials.contains { mat in
                 let mn = (mat.name ?? "").lowercased()
@@ -2124,30 +2106,30 @@ final class DuelCascadeurCharacterInstance {
             overrideEmission = UIColor(red: 0.14, green: 0.42, blue: 0.62, alpha: 1)
             weaponEmission = UIColor(red: 0.20, green: 0.56, blue: 0.82, alpha: 1)
         } else if isUnbreakableArmor {
-            // Unmistakable SF4 Legion Unbreakable steel-white hyper-armor flash (intensifies when absorbing a strike!).
-            bodyMultiply = UIColor.white
+            // Refined SF4 forged-steel hyper-armor gleam (preserves armor/muscle sculpting, never turns models flat white!).
+            bodyMultiply = useAlternateForm ? UIColor.white : UIColor(red: 0.92, green: 0.95, blue: 1.0, alpha: 1)
             if fighter.flash > 0 {
-                overrideEmission = UIColor(red: 0.78, green: 0.88, blue: 1.0, alpha: 1)
-                weaponEmission = UIColor(red: 0.90, green: 0.96, blue: 1.0, alpha: 1)
+                overrideEmission = UIColor(red: 0.30, green: 0.38, blue: 0.50, alpha: 1)
+                weaponEmission = UIColor(red: 0.62, green: 0.78, blue: 0.96, alpha: 1)
             } else {
-                overrideEmission = UIColor(red: 0.54, green: 0.64, blue: 0.80, alpha: 1)
-                weaponEmission = UIColor(red: 0.76, green: 0.86, blue: 1.0, alpha: 1)
+                overrideEmission = UIColor(red: 0.16, green: 0.22, blue: 0.32, alpha: 1)
+                weaponEmission = UIColor(red: 0.46, green: 0.62, blue: 0.86, alpha: 1)
             }
         } else if fighter.flash > 0 {
             let decay = CGFloat(min(1.0, Float(fighter.flash) / 8.0))
             if fighter.guarding {
                 // Cool steel-blue parry gleam on guard contact — visually unmistakable from taking a clean hit.
                 let peak: CGFloat = hitStop > 0 ? 1.0 : decay
-                overrideEmission = UIColor(red: 0.16 * peak, green: 0.32 * peak, blue: 0.52 * peak, alpha: 1)
-                weaponEmission = UIColor(red: 0.42 * peak, green: 0.76 * peak, blue: 1.0 * peak, alpha: 1)
+                overrideEmission = UIColor(red: 0.12 * peak, green: 0.24 * peak, blue: 0.40 * peak, alpha: 1)
+                weaponEmission = UIColor(red: 0.38 * peak, green: 0.72 * peak, blue: 0.98 * peak, alpha: 1)
             } else {
-                // Crisp warm ivory-amber hit flash scaled by impact weight (brightest during hit-stop, smooth decay).
-                let peak: CGFloat = (hitStop > 0 ? 1.0 : decay) * CGFloat(min(1.25, max(0.75, impactWeight)))
-                let scale: CGFloat = fighter.hero == .gale ? 0.65 : 1.0
+                // Restrained warm amber impact gleam (keeps sculpted armor plates, cloth & Beast veins crisp!).
+                let peak: CGFloat = (hitStop > 0 ? 1.0 : decay) * CGFloat(min(1.15, max(0.70, impactWeight)))
+                let scale: CGFloat = fighter.hero == .gale ? 0.60 : 0.82
                 overrideEmission = UIColor(
-                    red: min(0.55, 0.42 * peak * scale),
-                    green: min(0.42, 0.30 * peak * scale),
-                    blue: min(0.24, 0.16 * peak * scale),
+                    red: min(0.32, 0.26 * peak * scale),
+                    green: min(0.22, 0.17 * peak * scale),
+                    blue: min(0.12, 0.09 * peak * scale),
                     alpha: 1
                 )
                 weaponEmission = UIColor.black
@@ -2232,8 +2214,15 @@ final class DuelCascadeurCharacterInstance {
         lastTintWeaponEmission = weaponEmission
 
         if useAlternateForm, let altInst = alternateInstance {
+            // Shadow Beast already renders animated 3D violet/cyan energy veins in its shader modifier;
+            // attenuate combat override emission so impacts pulse crisply without blowing out to solid white!
+            let beastEmission: UIColor? = overrideEmission.map { col in
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                col.getRed(&r, green: &g, blue: &b, alpha: &a)
+                return UIColor(red: r * 0.22, green: g * 0.16, blue: min(0.30, b * 0.32 + 0.06), alpha: 1)
+            }
             for (i, material) in altInst.materials.enumerated() {
-                material.emission.contents = overrideEmission ?? (i < alternateOriginalEmission.count ? alternateOriginalEmission[i] : UIColor.black)
+                material.emission.contents = beastEmission ?? (i < alternateOriginalEmission.count ? alternateOriginalEmission[i] : UIColor.black)
                 material.multiply.contents = bodyMultiply
             }
         } else {

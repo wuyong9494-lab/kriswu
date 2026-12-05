@@ -1155,8 +1155,8 @@ final class DuelSession: ObservableObject {
         func recordDamage(defender: Int, amount: Int, kind: DuelDamagePopup.Kind) {
             guard amount > 0, (0..<2).contains(defender) else { return }
             let attacker = 1 - defender
-            // Suppress tiny detached <30 chip popups so top-left HUD stays ultra-clean (health bar still drains!).
-            if kind != .chip || amount >= 30 {
+            // Suppress tiny detached <45 chip popups so top-left HUD stays ultra-clean (health bar still drains!).
+            if kind != .chip || amount >= 45 {
                 popupSerial &+= 1
                 sideDamagePopups[defender] = DuelDamagePopup(id: popupSerial, amount: amount, kind: kind)
                 popupUntil[defender] = presentedGame.frame + 54
