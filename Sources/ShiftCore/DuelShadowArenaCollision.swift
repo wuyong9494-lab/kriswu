@@ -34,24 +34,25 @@ public enum DuelShadowArenaCollision {
         let dir = Double(fighter.facing)
 
         let manualCrouch = fighter.isCrouching
-        let lowSweepCrouch = fighter.attack.map {
-            $0.move == .weaponDown || $0.move == .kickDown
+        let lowActionCrouch = fighter.attack.map {
+            $0.move == .weaponDown || $0.move == .kickDown || $0.move == .wakeupKick || $0.move.isRoll
         } ?? false
-        let duckOffset = manualCrouch ? -0.44 : (lowSweepCrouch ? -0.34 : 0.0)
+        let groundedDown = fighter.knockdown > 0 && fighter.y == 0
+        let duckOffset = groundedDown ? -0.96 : (manualCrouch ? -0.44 : (lowActionCrouch ? -0.38 : 0.0))
 
         let head = DuelWeaponCapsule(
-            a: .init(x: fx + dir * 0.04, y: max(0.28, fy + 1.54 + duckOffset), z: 0),
-            b: .init(x: fx + dir * 0.04, y: max(0.46, fy + 1.78 + duckOffset), z: 0),
+            a: .init(x: fx + dir * 0.04, y: max(0.24, fy + 1.54 + duckOffset), z: 0),
+            b: .init(x: fx + dir * 0.04, y: max(0.40, fy + 1.78 + duckOffset), z: 0),
             radius: 0.14
         )
         let torso = DuelWeaponCapsule(
-            a: .init(x: fx, y: max(0.22, fy + 0.86 + duckOffset * 0.65), z: 0),
-            b: .init(x: fx, y: max(0.45, fy + 1.46 + duckOffset * 0.85), z: 0),
+            a: .init(x: fx, y: max(0.20, fy + 0.86 + duckOffset * 0.68), z: 0),
+            b: .init(x: fx, y: max(0.38, fy + 1.46 + duckOffset * 0.86), z: 0),
             radius: 0.21
         )
         let legs = DuelWeaponCapsule(
             a: .init(x: fx - dir * 0.06, y: fy + 0.08, z: 0),
-            b: .init(x: fx + dir * 0.08, y: max(0.32, fy + 0.80 + duckOffset * 0.35), z: 0),
+            b: .init(x: fx + dir * 0.08, y: max(0.28, fy + 0.80 + duckOffset * 0.42), z: 0),
             radius: 0.18
         )
         return [(.high, head), (.mid, torso), (.low, legs)]
@@ -65,6 +66,7 @@ public enum DuelShadowArenaCollision {
         let dir = Double(attacker.facing)
         let u = min(1.0, max(0.0, t))
         let baseLen = weaponLengthMeters(for: attacker.hero)
+        let isAirborne = attacker.y > 0
 
         // Determine shoulder/hip origin, reach length, arc elevation sweep (rad), and capsule thickness
         let originY: Double
@@ -83,11 +85,19 @@ public enum DuelShadowArenaCollision {
             radius = 0.11
 
         case .weaponDown:
-            // Low sweeping crouch slash — hugs floor (y ~ 0.14..0.38m) so jumping opponents vault cleanly over!
-            originY = 0.32; originFwd = 0.18
-            length = baseLen * 0.94
-            startAngle = -0.14; endAngle = 0.06
-            radius = 0.10
+            if isAirborne {
+                // Airborne diving overhead slash — arcs cleanly downward onto standing & crouching heads!
+                originY = 0.92; originFwd = 0.18
+                length = baseLen * 0.96
+                startAngle = 0.10; endAngle = -0.82
+                radius = 0.14
+            } else {
+                // Low sweeping crouch slash — hugs floor (y ~ 0.14..0.38m) so jumping opponents vault cleanly over!
+                originY = 0.32; originFwd = 0.18
+                length = baseLen * 0.94
+                startAngle = -0.14; endAngle = 0.06
+                radius = 0.10
+            }
 
         case .kickDown:
             // Low sweeping leg trip — strictly low height (y ~ 0.12..0.32m), jumpable!
@@ -97,11 +107,19 @@ public enum DuelShadowArenaCollision {
             radius = 0.10
 
         case .kickUp:
-            // High roundhouse head kick — arcs upward into Head hurt capsule!
-            originY = 1.12; originFwd = 0.12
-            length = 0.88
-            startAngle = 0.18; endAngle = 0.66
-            radius = 0.12
+            if isAirborne {
+                // Jumping diving air-kick — angles downward into standing/crouching opponent instead of whiffing overhead!
+                originY = 0.68; originFwd = 0.14
+                length = 0.96
+                startAngle = -0.22; endAngle = -0.64
+                radius = 0.15
+            } else {
+                // High roundhouse head kick — arcs upward into Head hurt capsule!
+                originY = 1.12; originFwd = 0.12
+                length = 0.88
+                startAngle = 0.18; endAngle = 0.66
+                radius = 0.12
+            }
 
         case .kick:
             originY = 0.98; originFwd = 0.14
@@ -122,7 +140,14 @@ public enum DuelShadowArenaCollision {
             radius = 0.12
 
         case .heavy:
-            let chargedBonus = (attacker.hero == .wuYong && chargeTicks >= DuelShogunState.heavyFullChargeTicks) ? 0.28 : 0.10
+            let chargedBonus: Double
+            if attacker.hero == .wuYong && chargeTicks >= DuelShogunState.heavyFullChargeTicks {
+                chargedBonus = 0.52   // Synced to MoveData.reach (2.10m) Iaido full-charge extension
+            } else if attacker.hero == .ember {
+                chargedBonus = 0.36   // Synced to Monkey King extendable Jingu Staff (1.78m)
+            } else {
+                chargedBonus = 0.14
+            }
             originY = 1.24; originFwd = 0.18
             length = baseLen + chargedBonus
             startAngle = 0.58; endAngle = -0.26
@@ -147,10 +172,11 @@ public enum DuelShadowArenaCollision {
             radius = 0.15
 
         case .shogunDespotism:
-            originY = 1.18; originFwd = 0.22
-            length = baseLen + 0.42
-            startAngle = -0.20; endAngle = 0.48
-            radius = 0.15
+            // Synced with MoveData.reach (2.60m) telekinetic Odachi surge!
+            originY = 1.18; originFwd = 0.24
+            length = baseLen + 0.88
+            startAngle = -0.18; endAngle = 0.44
+            radius = 0.16
 
         case .inquisitorLightSpin:
             originY = 1.48; originFwd = 0.18
@@ -186,10 +212,10 @@ public enum DuelShadowArenaCollision {
             radius = 0.11
 
         case .skill2, .ultimate:
-            originY = 1.12; originFwd = 0.18
-            length = baseLen + 0.06
-            startAngle = 0.28; endAngle = -0.18
-            radius = 0.13
+            originY = 1.12; originFwd = 0.20
+            length = baseLen + 0.24
+            startAngle = 0.28; endAngle = -0.22
+            radius = 0.16
 
         case .throwForward, .throwBack:
             // Close grapple grab reach
@@ -201,7 +227,7 @@ public enum DuelShadowArenaCollision {
         case .wakeupKick:
             // Low rising ankle sweep from knockdown recovery
             originY = 0.24; originFwd = 0.14
-            length = 0.96
+            length = 0.98
             startAngle = -0.18; endAngle = 0.14
             radius = 0.14
 
@@ -213,11 +239,11 @@ public enum DuelShadowArenaCollision {
             radius = 0.01
 
         case .emperorTransform:
-            // Radial 2.65m Shadow Beast transformation shockwave centered on Emperor
-            originY = 1.05; originFwd = -0.35
-            length = 2.65
+            // Symmetric radial 2.60m Shadow Beast transformation shockwave centered on Emperor (±1.30m + 0.45m cap)
+            originY = 1.05; originFwd = -1.30
+            length = 2.60
             startAngle = 0.0; endAngle = 0.0
-            radius = 0.42
+            radius = 0.45
 
         case .emperorBeastShadowJump:
             originY = 1.38; originFwd = 0.20

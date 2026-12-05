@@ -1,11 +1,12 @@
 import Foundation
 
-/// 100% original procedural martial-arts combat audio synthesizer (22.05 kHz mono Float32 PCM).
-/// Generates crisp blade whooshes, metallic parry clangs, flesh/armor impacts, head-hit cracks,
+/// 100% original procedural martial-arts combat audio synthesizer (44.1 kHz mono Float32 PCM).
+/// Generates crisp blade whooshes, metallic parry clangs, Sekiro-grade perfect-parry steel rings,
+/// blade-clash metallic grinds, predatory beast roars, flesh/armor impacts, head-hit cracks,
 /// critical thunder booms, judo throw slams, and hero Shadow/Light/Flame/Phase activation cues
 /// with zero third-party or copyrighted audio files.
 public enum DuelOriginalAudioPCM {
-    public static let sampleRate: Int = 22_050
+    public static let sampleRate: Int = 44_100
 
     public enum Cue: String, CaseIterable, Sendable {
         case bladeWhooshLight
@@ -40,6 +41,10 @@ public enum DuelOriginalAudioPCM {
         case emperorBeastClaw
         case legionChainRattle
         case monkeyStaffCrack
+        // SF4 signature combat acoustics (44.1 kHz studio crispness).
+        case perfectParryRing
+        case bladeClashGrind
+        case beastRoar
     }
 
     public static func samples(for cue: Cue) -> [Float] {
@@ -105,6 +110,12 @@ public enum DuelOriginalAudioPCM {
             return synthesizeLegionChainRattle()
         case .monkeyStaffCrack:
             return synthesizeMonkeyStaffCrack()
+        case .perfectParryRing:
+            return synthesizePerfectParryRing()
+        case .bladeClashGrind:
+            return synthesizeBladeClashGrind()
+        case .beastRoar:
+            return synthesizeBeastRoar()
         }
     }
 
@@ -783,6 +794,104 @@ public enum DuelOriginalAudioPCM {
             out[i] = Float(tanh((woodBody + woodSnap + doubleTap + thud) * 1.28) * min(1.0, Double(i) / 10.0))
         }
         return clampPeak(out, limit: 0.92)
+    }
+
+    /// Crisp Sekiro/SF4 Perfect Parry steel deflect: razor metallic transient + singing tempered-steel overtones (up to 11.4 kHz).
+    private static func synthesizePerfectParryRing() -> [Float] {
+        let duration = 0.36
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 71_071)
+        let sr = Double(sampleRate)
+        let partials: [(Double, Double, Double)] = [
+            (1840.0, 0.42, 10.5), (2960.0, 0.34, 12.8), (4410.0, 0.28, 15.0),
+            (6320.0, 0.20, 19.5), (8940.0, 0.14, 26.0), (11420.0, 0.08, 34.0)
+        ]
+        var hp = 0.0, prev = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let nv = Double(rng.nextFloat())
+            hp = 0.86 * (hp + nv - prev)
+            prev = nv
+            let sparkCrack = hp * 1.15 * exp(-sec * 165.0)
+            let secondPing = sec > 0.022 ? hp * 0.62 * exp(-(sec - 0.022) * 140.0) : 0.0
+            var ring = 0.0
+            for (freq, amp, decay) in partials {
+                ring += sin(2.0 * .pi * freq * sec) * amp * exp(-sec * decay)
+            }
+            let punch = sin(2.0 * .pi * (210.0 * exp(-sec * 42.0) + 68.0) * sec) * 0.42 * exp(-sec * 36.0)
+            let env = min(1.0, Double(i) / 14.0)
+            out[i] = Float(tanh((sparkCrack + secondPing + ring + punch) * 1.25) * env)
+        }
+        return clampPeak(out, limit: 0.94)
+    }
+
+    /// Fierce Blade Clash metallic grind: dual steel impact + scraping edge friction + bright steel shimmer.
+    private static func synthesizeBladeClashGrind() -> [Float] {
+        let duration = 0.34
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 72_072)
+        let sr = Double(sampleRate)
+        let modes: [(Double, Double, Double)] = [
+            (1260.0, 0.36, 14.0), (2180.0, 0.30, 16.5), (3490.0, 0.26, 20.0),
+            (5180.0, 0.22, 24.0), (7620.0, 0.16, 30.0)
+        ]
+        var hp = 0.0, prev = 0.0, bp = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let nv = Double(rng.nextFloat())
+            hp = 0.84 * (hp + nv - prev)
+            prev = nv
+            bp += 0.28 * (hp - bp)
+            let impact1 = hp * 1.10 * exp(-sec * 120.0)
+            let grindEnv = sec > 0.015 ? exp(-(sec - 0.015) * 13.5) * (0.55 + 0.45 * sin(2.0 * .pi * 68.0 * sec)) : 0.0
+            let scrape = (hp - bp) * 0.72 * grindEnv
+            var steel = 0.0
+            for (freq, amp, dec) in modes {
+                steel += sin(2.0 * .pi * freq * sec + nv * 0.35 * grindEnv) * amp * exp(-sec * dec)
+            }
+            let thump = sin(2.0 * .pi * (145.0 * exp(-sec * 30.0) + 52.0) * sec) * 0.50 * exp(-sec * 26.0)
+            let env = min(1.0, Double(i) / 16.0)
+            out[i] = Float(tanh((impact1 + scrape + steel + thump) * 1.30) * env)
+        }
+        return clampPeak(out, limit: 0.94)
+    }
+
+    /// Liu Quanwei Shadow Beast transformation roar: primal guttural sub-harmonic growl + resonant vocal formants + shadow shock.
+    private static func synthesizeBeastRoar() -> [Float] {
+        let duration = 0.56
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 73_073)
+        let sr = Double(sampleRate)
+        var phase = 0.0
+        var subPhase = 0.0
+        var f1Y1 = 0.0, f1Y2 = 0.0
+        var f2Y1 = 0.0, f2Y2 = 0.0
+        let r1 = exp(-.pi * 110.0 / sr), r2 = exp(-.pi * 190.0 / sr)
+        let c1 = -2.0 * r1 * cos(2.0 * .pi * 340.0 / sr)
+        let c2 = -2.0 * r2 * cos(2.0 * .pi * 920.0 / sr)
+        let a1 = r1 * r1, a2 = r2 * r2
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let u = sec / duration
+            let f0 = 118.0 - 52.0 * u + 14.0 * sin(2.0 * .pi * 24.0 * sec)
+            phase += 2.0 * .pi * f0 / sr
+            subPhase += 2.0 * .pi * (f0 * 0.5) / sr
+            let nv = Double(rng.nextFloat())
+            // Raspy glottal saw + sub-octave growl + breath turbulence
+            let glottal = tanh(sin(phase) * 2.6 + sin(phase * 2.0) * 1.2 + sin(subPhase) * 1.4) + nv * 0.55
+            let y1 = (1.0 - a1) * 0.45 * glottal - c1 * f1Y1 - a1 * f1Y2
+            f1Y2 = f1Y1; f1Y1 = y1
+            let y2 = (1.0 - a2) * 0.35 * glottal - c2 * f2Y1 - a2 * f2Y2
+            f2Y2 = f2Y1; f2Y1 = y2
+            let attack = min(1.0, sec / 0.045)
+            let release = sec > 0.34 ? max(0.0, (duration - sec) / 0.22) : 1.0
+            let shockSub = sin(subPhase) * 0.55 * exp(-sec * 6.5)
+            out[i] = Float(tanh((y1 * 0.85 + y2 * 0.65 + shockSub) * 1.45) * attack * release)
+        }
+        return clampPeak(out, limit: 0.94)
     }
 
     private static func clampPeak(_ samples: [Float], limit: Float) -> [Float] {

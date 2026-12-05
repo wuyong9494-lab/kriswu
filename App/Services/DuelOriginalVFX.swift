@@ -1016,7 +1016,7 @@ final class DuelOriginalVFX {
         let node = SCNNode()
         private let material = SCNMaterial()
         private var samples: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
-        private let maxSamples = 10
+        private let maxSamples = 14
 
         init() {
             node.name = "duel.blade.ribbon"
@@ -1031,7 +1031,7 @@ final class DuelOriginalVFX {
             material.readsFromDepthBuffer = true
             material.shaderModifiers = [.fragment: DuelVFXShaders.bladeRibbonFragment]
             material.setValue(NSValue(scnVector4: SCNVector4(1, 1, 1, 1)), forKey: "vfxTint")
-            material.setValue(NSNumber(value: Float(0.95)), forKey: "vfxHdrBoost")
+            material.setValue(NSNumber(value: Float(1.05)), forKey: "vfxHdrBoost")
         }
 
         func clear() {
@@ -1042,14 +1042,14 @@ final class DuelOriginalVFX {
 
         func push(base: SIMD3<Float>, tip: SIMD3<Float>, color: UIColor, hdrBoost: Float) {
             material.setValue(NSValue(scnVector4: DuelOriginalVFX.rgbaVector(color)), forKey: "vfxTint")
-            material.setValue(NSNumber(value: min(hdrBoost, 1.42)), forKey: "vfxHdrBoost")
+            material.setValue(NSNumber(value: min(hdrBoost, 1.85)), forKey: "vfxHdrBoost")
 
-            // Tightly hug the honed outer edge of the blade (minimalist SF4 steel smear)
-            let shiftedBase = simd_mix(base, tip, SIMD3<Float>(repeating: 0.36))
-            let lift = SIMD3<Float>(0, 0, 0.03)
+            // Crisp SF4 full-blade sweeping arc from outer 78% of blade edge
+            let shiftedBase = simd_mix(base, tip, SIMD3<Float>(repeating: 0.22))
+            let lift = SIMD3<Float>(0, 0, 0.045)
             if let last = samples.last {
                 let dist = simd_distance(last.tip, tip + lift)
-                if dist < 0.015 {
+                if dist < 0.014 {
                     // Skip stationary micro-jitter frames so the blade ribbon stays sweeping & sleek
                     return
                 }
@@ -1097,8 +1097,8 @@ final class DuelOriginalVFX {
                 node.isHidden = true
                 return
             }
-            // Sub-sample every segment 3x via Catmull-Rom spline for buttery curved arcs
-            let subdivisions = 3
+            // Sub-sample every segment 4x via Catmull-Rom spline for buttery curved SF4 weapon arcs
+            let subdivisions = 4
             var curve: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
             curve.reserveCapacity((rawCount - 1) * subdivisions + 1)
             for i in 0..<(rawCount - 1) {
@@ -1541,14 +1541,14 @@ final class DuelOriginalVFX {
         sys.reset()
         sys.particleImage = DuelProceduralVFXAssets.sparkNeedle
         sys.particleColor = color
-        sys.particleSize = min(0.048, max(0.024, size * 0.56))
-        sys.particleVelocity = min(6.0, speed * 0.85)
-        sys.stretchFactor = 0.024
-        sys.spreadingAngle = min(spread, 105)
+        sys.particleSize = min(0.068, max(0.026, size * 0.78))
+        sys.particleVelocity = min(7.4, speed * 0.96)
+        sys.stretchFactor = 0.030
+        sys.spreadingAngle = min(spread, 118)
         sys.emittingDirection = direction
         sys.idleDuration = 0
-        sys.emissionDuration = 0.045
-        sys.birthRate = min(max(6, count * 0.65), 22) / 0.045
+        sys.emissionDuration = 0.048
+        sys.birthRate = min(max(8, count * 0.85), 34) / 0.048
         sys.loops = false
         entry.node.addParticleSystem(sys)
     }
@@ -1641,33 +1641,33 @@ final class DuelOriginalVFX {
         }
     }
 
-    /// Spawn a restrained expanding air-pressure ring (low opacity, no glowing neon mandala).
+    /// Spawn a crisp expanding shockwave ring (focused, clean silhouette with no muddy smear).
     private func spawnRipple(at position: SCNVector3, color: UIColor, texture: UIImage? = nil,
                              startScale: Float = 0.24, maxScale: Float = 1.15,
                              duration: Int = 9, vertical: Bool = true,
-                             hdrBoost: Float = 0.85, spinSpeed: Float = 0) {
+                             hdrBoost: Float = 0.95, spinSpeed: Float = 0) {
         let plane = SCNPlane(width: 1.0, height: 1.0)
         let mat = (rippleTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
         if let texture { mat.diffuse.contents = texture }
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let subtleColor = UIColor(red: r, green: g, blue: b, alpha: min(0.62, a * 0.68))
+        let subtleColor = UIColor(red: r, green: g, blue: b, alpha: min(0.76, a * 0.80))
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(subtleColor)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
-        mat.setValue(NSNumber(value: min(hdrBoost, 1.45)), forKey: "vfxHdrBoost")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.75)), forKey: "vfxHdrBoost")
         plane.materials = [mat]
 
         let node = SCNNode(geometry: plane)
         node.position = position
         node.castsShadow = false
         node.renderingOrder = 17
-        let cappedMax = min(maxScale * 0.78, 1.70)
+        let cappedMax = min(maxScale * 0.92, 2.25)
         node.scale = SCNVector3(startScale, startScale, 1)
         if !vertical {
             node.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
         }
         root.addChildNode(node)
-        ripples.append(RippleFX(node: node, material: mat, age: 0, duration: min(duration, 11),
+        ripples.append(RippleFX(node: node, material: mat, age: 0, duration: min(duration, 14),
                                 startScale: startScale, maxScale: cappedMax,
                                 vertical: vertical, spinSpeed: spinSpeed))
     }
@@ -1676,25 +1676,25 @@ final class DuelOriginalVFX {
         let mat = (hdrGlowTemplateMat.copy() as? SCNMaterial) ?? Self.makeHDRGlowMaterial(texture: texture, color: color, hdrBoost: hdrBoost)
         mat.diffuse.contents = texture
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
-        mat.setValue(NSNumber(value: min(hdrBoost, 1.72)), forKey: "vfxHdrBoost")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.95)), forKey: "vfxHdrBoost")
         return mat
     }
 
     /// Spawn a punchy, tightly focused SF4 metallic / shadow impact spark flash.
     private func spawnImpactCross(at position: SCNVector3, color: UIColor, peakScale: Float = 0.64,
-                                  duration: Int = 7, roll: Float = 0, hdrBoost: Float = 1.25) {
+                                  duration: Int = 7, roll: Float = 0, hdrBoost: Float = 1.35) {
         let plane = SCNPlane(width: 1.0, height: 1.0)
-        let mat = clonedHDRGlowMaterial(texture: DuelProceduralVFXAssets.impactCross, color: color, hdrBoost: min(hdrBoost, 1.35))
+        let mat = clonedHDRGlowMaterial(texture: DuelProceduralVFXAssets.impactCross, color: color, hdrBoost: min(hdrBoost, 1.75))
         plane.materials = [mat]
         let node = SCNNode(geometry: plane)
         node.position = position
         node.eulerAngles = SCNVector3(0, 0, roll)
-        node.scale = SCNVector3(0.22, 0.22, 1)
+        node.scale = SCNVector3(0.24, 0.24, 1)
         node.castsShadow = false
         node.renderingOrder = 20
         root.addChildNode(node)
         impactFlashes.append(ImpactFlashFX(node: node, material: mat, tintRGB: Self.rgbSIMD(color),
-                                           age: 0, duration: min(duration, 8), peakScale: min(peakScale * 0.74, 0.88)))
+                                           age: 0, duration: min(duration, 10), peakScale: min(peakScale * 0.92, 1.15)))
     }
 
     /// Spawn a sharp, high-contrast SF4 cleave slash streak.
@@ -1880,7 +1880,8 @@ final class DuelOriginalVFX {
                     lastTrailAttackKeys[i] = trailKey
                     for ribbon in bladeRibbons[i] { ribbon.clear() }
                 }
-                let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset)
+                let isBeast = game.emperorState(i)?.isBeastForm == true
+                let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset, isBeastForm: isBeast)
                 let startWin = max(0, data.startup - 2)
                 let endWin = data.startup + data.active + 6
                 if attack.age >= startWin && attack.age <= endWin {
@@ -1978,7 +1979,8 @@ final class DuelOriginalVFX {
             }
 
             if let attack = f.attack {
-                let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset)
+                let isBeast = game.emperorState(i)?.isBeastForm == true
+                let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset, isBeastForm: isBeast)
                 let key = "\(attack.move.rawValue):\(tick - attack.age)"
                 if (attack.move.isRoll || attack.move == .dashForward || attack.move == .dashBack) && attack.age == 1 {
                     let dashSign: Float = (attack.move == .dashBack || attack.move == .rollBack) ? Float(f.facing) : -Float(f.facing)
@@ -2714,8 +2716,10 @@ final class DuelOriginalVFX {
     static func unblockableStartupProgress(_ game: DuelGame, fighter i: Int) -> Float? {
         let f = game.fighters[i]
         guard let attack = f.attack else { return nil }
-        let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset)
-        var unblockable = data.breaksBlock || data.isShadow || game.shogunState(i)?.isCataclysm == true
+        let isBeast = game.emperorState(i)?.isBeastForm == true
+        let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset, isBeastForm: isBeast)
+        var unblockable = data.breaksBlock || data.isShadow || game.shogunState(i)?.isCataclysm == true ||
+            (f.parryEmpowerTicks > 0 && !attack.move.isKick)
         if let lk = game.legionKingState(i), lk.isShadowEmpowered && attack.move == .heavy { unblockable = true }
         if let inq = game.inquisitorState(i), inq.isInFormOfLight { unblockable = true }
         if let nonna = game.nonnaState(i), nonna.isInFlameForm { unblockable = true }
@@ -2963,7 +2967,7 @@ final class DuelGroundDecalPool {
             oldest.removeFromParentNode()
         }
 
-        let size = CGFloat(max(0.65, min(2.2, 1.15 * scale)))
+        let size = CGFloat(max(0.58, min(1.85, 0.96 * scale)))
         let plane = SCNPlane(width: size, height: size)
         let mat = SCNMaterial()
         mat.diffuse.contents = (kind == .stoneCrack) ? Self.crackTexture() : Self.scorchTexture()
@@ -2975,16 +2979,16 @@ final class DuelGroundDecalPool {
 
         let node = SCNNode(geometry: plane)
         node.eulerAngles = SCNVector3(-Float.pi / 2, Float(decals.count) * 1.17, 0)
-        node.position = SCNVector3(xMeters, 0.018, 0.04)
+        node.position = SCNVector3(xMeters, 0.003, 0.04)
         node.opacity = 0.0
         node.castsShadow = false
         node.renderingOrder = 1
         root.addChildNode(node)
         decals.append(node)
 
-        let appear = SCNAction.fadeOpacity(to: kind == .stoneCrack ? 0.68 : 0.56, duration: 0.06)
-        let hold = SCNAction.wait(duration: 4.5)
-        let fade = SCNAction.fadeOut(duration: 2.0)
+        let appear = SCNAction.fadeOpacity(to: kind == .stoneCrack ? 0.42 : 0.36, duration: 0.06)
+        let hold = SCNAction.wait(duration: 3.6)
+        let fade = SCNAction.fadeOut(duration: 1.6)
         node.runAction(.sequence([appear, hold, fade, .removeFromParentNode()]))
     }
 
@@ -2996,32 +3000,44 @@ final class DuelGroundDecalPool {
             let cg = ctx.cgContext
             let cx = CGFloat(dim) * 0.5
             let cy = CGFloat(dim) * 0.5
-            // Subtle darkened impact dust crater
+            // Subtle weathered limestone dust halo (zero pitch-black ink puddle!)
             let cs = CGColorSpaceCreateDeviceRGB()
             if let grad = CGGradient(
                 colorsSpace: cs,
                 colors: [
-                    UIColor(red: 0.06, green: 0.05, blue: 0.04, alpha: 0.72).cgColor,
-                    UIColor(red: 0.12, green: 0.10, blue: 0.08, alpha: 0.28).cgColor,
-                    UIColor(red: 0.12, green: 0.10, blue: 0.08, alpha: 0.0).cgColor,
+                    UIColor(red: 0.24, green: 0.22, blue: 0.19, alpha: 0.24).cgColor,
+                    UIColor(red: 0.30, green: 0.27, blue: 0.23, alpha: 0.10).cgColor,
+                    UIColor(red: 0.30, green: 0.27, blue: 0.23, alpha: 0.0).cgColor,
                 ] as CFArray,
-                locations: [0.0, 0.48, 1.0]
+                locations: [0.0, 0.46, 1.0]
             ) {
-                cg.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 4,
-                                      endCenter: CGPoint(x: cx, y: cy), endRadius: cx * 0.92, options: [])
+                cg.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 6,
+                                      endCenter: CGPoint(x: cx, y: cy), endRadius: cx * 0.86, options: [])
             }
-            // Jagged radial fissure cracks
+            // Crisp hairline stone-chiseled fissures with pale stone bevel edge
             cg.setLineCap(.round)
-            for ray in 0..<11 {
-                let baseAngle = (CGFloat(ray) / 11.0) * .pi * 2.0 + 0.21
-                let len = cx * (0.46 + 0.36 * CGFloat((ray * 37) % 10) / 10.0)
-                cg.setStrokeColor(UIColor(red: 0.03, green: 0.03, blue: 0.03, alpha: 0.90).cgColor)
-                cg.setLineWidth(ray.isMultiple(of: 2) ? 2.6 : 1.6)
-                cg.move(to: CGPoint(x: cx, y: cy))
-                let midR = len * 0.48
-                let bend = baseAngle + (ray.isMultiple(of: 2) ? 0.16 : -0.14)
+            for ray in 0..<9 {
+                let baseAngle = (CGFloat(ray) / 9.0) * .pi * 2.0 + 0.21
+                let len = cx * (0.42 + 0.34 * CGFloat((ray * 37) % 10) / 10.0)
+                let startR: CGFloat = 5.0
+                let startPt = CGPoint(x: cx + cos(baseAngle) * startR, y: cy + sin(baseAngle) * startR)
+                let midR = len * 0.50
+                let bend = baseAngle + (ray.isMultiple(of: 2) ? 0.18 : -0.15)
                 let midPt = CGPoint(x: cx + cos(bend) * midR, y: cy + sin(bend) * midR)
                 let endPt = CGPoint(x: cx + cos(baseAngle) * len, y: cy + sin(baseAngle) * len)
+
+                // Sunlit pale limestone micro-bevel beside each hairline crack
+                cg.setStrokeColor(UIColor(red: 0.82, green: 0.78, blue: 0.70, alpha: 0.32).cgColor)
+                cg.setLineWidth(ray.isMultiple(of: 2) ? 2.2 : 1.4)
+                cg.move(to: CGPoint(x: startPt.x + 1.0, y: startPt.y + 1.0))
+                cg.addLine(to: CGPoint(x: midPt.x + 1.0, y: midPt.y + 1.0))
+                cg.addLine(to: CGPoint(x: endPt.x + 1.0, y: endPt.y + 1.0))
+                cg.strokePath()
+
+                // Weathered slate fissure core
+                cg.setStrokeColor(UIColor(red: 0.18, green: 0.17, blue: 0.15, alpha: 0.62).cgColor)
+                cg.setLineWidth(ray.isMultiple(of: 2) ? 1.5 : 1.0)
+                cg.move(to: startPt)
                 cg.addLine(to: midPt)
                 cg.addLine(to: endPt)
                 cg.strokePath()
@@ -3043,14 +3059,14 @@ final class DuelGroundDecalPool {
             if let grad = CGGradient(
                 colorsSpace: cs,
                 colors: [
-                    UIColor(red: 0.04, green: 0.03, blue: 0.03, alpha: 0.78).cgColor,
-                    UIColor(red: 0.28, green: 0.10, blue: 0.04, alpha: 0.42).cgColor,
-                    UIColor(red: 0.08, green: 0.05, blue: 0.04, alpha: 0.0).cgColor,
+                    UIColor(red: 0.16, green: 0.14, blue: 0.15, alpha: 0.36).cgColor,
+                    UIColor(red: 0.34, green: 0.15, blue: 0.08, alpha: 0.24).cgColor,
+                    UIColor(red: 0.16, green: 0.12, blue: 0.10, alpha: 0.0).cgColor,
                 ] as CFArray,
                 locations: [0.0, 0.52, 1.0]
             ) {
                 cg.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 6,
-                                      endCenter: CGPoint(x: cx, y: cy), endRadius: cx * 0.95, options: [])
+                                      endCenter: CGPoint(x: cx, y: cy), endRadius: cx * 0.90, options: [])
             }
         }
         cachedScorchTex = img

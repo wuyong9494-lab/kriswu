@@ -35,7 +35,8 @@ final class DuelOriginalSound: NSObject {
     private static let impactVoiceCount = 5
     private static let impactCues: Set<DuelOriginalAudioPCM.Cue> = [
         .hitLight, .hitHeavy, .headHit, .criticalHit, .blockClang, .guardBreak, .throwSlam, .koFinishBoom,
-        .odachiSlice, .axeCleave, .greatswordChime, .ninjatoTwinSlice
+        .odachiSlice, .axeCleave, .greatswordChime, .ninjatoTwinSlice,
+        .perfectParryRing, .bladeClashGrind, .beastRoar
     ]
     private var pitchSeed: UInt64 = 0x5A17_BEEF
     private var active = false

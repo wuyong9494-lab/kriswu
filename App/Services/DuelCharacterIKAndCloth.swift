@@ -29,7 +29,7 @@ final class DuelFootIKSolver {
 
     /// Applies bounded analytical two-bone leg adjustment so grounded soles plant solidly on `groundY`
     /// without hyperextending knees or overriding airborne jumps / rolls / knockdowns.
-    func solveGroundContact(groundY: Float = 0.004, facingSign: Float, blendWeight: Float = 1.0,
+    func solveGroundContact(groundY: Float = 0.002, facingSign: Float, blendWeight: Float = 1.0,
                             crouchFlexionScale: Float = 1.0) {
         guard blendWeight > 0.01, !chains.isEmpty else { return }
         let bendAxis = SIMD3<Float>(0, 0, facingSign >= 0 ? 1.0 : -1.0)

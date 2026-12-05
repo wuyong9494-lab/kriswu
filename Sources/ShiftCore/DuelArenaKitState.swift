@@ -402,7 +402,7 @@ public struct DuelLegionKingState: Equatable, Sendable {
         hasRevivedThisRound = true
         reviveAnimTicks = Self.darkIncarnationInvulnerableTicks
         shadowEmpoweredTicks = Self.shadowEmpoweredDurationTicks
-        gainShadow(50)
+        gainShadow(Self.maxShadowEnergy)
     }
 
     func appendReplayState(to writer: inout DuelReplayStateWriter) throws {

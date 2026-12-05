@@ -154,7 +154,10 @@ final class DuelSession: ObservableObject {
     @Published var showBoxes = false
     @Published private(set) var feedback = "保持距离，观察出手"
     @Published private(set) var shortCallout = ""
+    @Published private(set) var activeMoveCallout = ""
     @Published private(set) var sideDamagePopups: [DuelDamagePopup?] = [nil, nil]
+    @Published private(set) var displayedCombo: [Int] = [0, 0]
+    @Published private(set) var displayedComboDamage: [Int] = [0, 0]
     @Published private(set) var tutorialStep = 0
     @Published private(set) var prologueState = DuelPrologueState()
     @Published private(set) var report = ""
@@ -163,8 +166,11 @@ final class DuelSession: ObservableObject {
     @Published var koResultReady = true
     @Published private(set) var matchStats = DuelMatchStats()
     @Published private(set) var practiceDummyMode: DuelPracticeDummyMode = .stand
+    @Published private(set) var practiceAutoShadow = false
+    @Published private(set) var practiceInputHistory: [String] = []
     @Published private(set) var activeComboTrial: DuelComboTrialTracker? = nil
     @Published private(set) var lastFrameAdvantage: Int? = nil
+    @Published private(set) var lastMoveFrameProfile: (startup: Int, active: Int, recovery: Int)? = nil
     @Published private(set) var isReplaying = false
     @Published var networkPingMilliseconds: Int? = nil
     @Published var networkReconnectCountdown: Int? = nil
@@ -172,6 +178,9 @@ final class DuelSession: ObservableObject {
     private var recordedInputs: [DuelGame.Input] = []
     private var replayCursor = 0
     private var frameAdvantageUntil = 0
+    private var comboLingerUntil: [Int] = [0, 0]
+    private var activeMoveCalloutUntil = 0
+    private var lastTrackedMoveKeys: [String?] = [nil, nil]
     var hasReplayData: Bool { driver == .offline && !setup.originalWeapons && !recordedInputs.isEmpty }
     var replayProgress: Double {
         guard !recordedInputs.isEmpty else { return 0 }
@@ -180,6 +189,10 @@ final class DuelSession: ObservableObject {
     var hasLocalPhysicalInput: Bool {
         let c = physicalInput.combined
         return c.x != 0 || c.y != 0 || !c.actions.isEmpty || c.guardHeld || !held.isEmpty || !taps.isEmpty
+    }
+    var currentDirectionalInput: (x: Int, y: Int) {
+        let c = physicalInput.combined
+        return (c.x, c.y)
     }
     var renderPause: ((Bool) -> Void)?
     var inputReset: (() -> Void)?
@@ -807,6 +820,44 @@ final class DuelSession: ObservableObject {
         game.practiceDummyMode = mode
         objectWillChange.send()
     }
+    func practiceFillShadow() {
+        guard driver == .offline, setup.mode == .practice, !ended else { return }
+        game.grantPracticeShadowEnergy(side: localFighterIndex, resetCooldowns: true)
+        feedback = "道场补给 · 满暗影能量 & 冷却清零"
+        DuelHapticsEngine.shared.play(.uiTick)
+        objectWillChange.send()
+    }
+    func practiceToggleAutoShadow() {
+        guard driver == .offline, setup.mode == .practice, !ended else { return }
+        practiceAutoShadow.toggle()
+        if practiceAutoShadow {
+            game.grantPracticeShadowEnergy(side: localFighterIndex, resetCooldowns: true)
+        }
+        DuelHapticsEngine.shared.play(.uiTick)
+        objectWillChange.send()
+    }
+    func practiceResetPositions() {
+        guard driver == .offline, setup.mode == .practice, !ended else { return }
+        game.resetPracticePositions()
+        displayedCombo = [0, 0]
+        displayedComboDamage = [0, 0]
+        comboLingerUntil = [0, 0]
+        sideDamagePopups = [nil, nil]
+        lastFrameAdvantage = nil
+        lastMoveFrameProfile = nil
+        practiceInputHistory.removeAll(keepingCapacity: true)
+        feedback = "已重置双方站位与生命"
+        DuelHapticsEngine.shared.play(.uiTick)
+        objectWillChange.send()
+    }
+    func practiceTriggerBeast() {
+        guard driver == .offline, setup.mode == .practice, !ended, localFighter.hero == .liu else { return }
+        game.grantPracticeShadowEnergy(side: localFighterIndex, resetCooldowns: true)
+        input("ultimate", down: true)
+        input("ultimate", down: false)
+        DuelHapticsEngine.shared.play(.shadowSurge, intensity: 0.9)
+        objectWillChange.send()
+    }
     func startReplay() {
         guard hasReplayData, !ended, !isReplaying, !pausingOffline, !resumingOffline, !restartingOffline else { return }
         let epoch = offlinePauseEpoch
@@ -818,9 +869,16 @@ final class DuelSession: ObservableObject {
         koResultReady = false
         feedback = "正在回放本局对决"
         shortCallout = ""
+        activeMoveCallout = ""
         sideDamagePopups = [nil, nil]
+        displayedCombo = [0, 0]
+        displayedComboDamage = [0, 0]
+        comboLingerUntil = [0, 0]
+        activeMoveCalloutUntil = 0
+        lastTrackedMoveKeys = [nil, nil]
         matchStats = DuelMatchStats()
         lastFrameAdvantage = nil
+        lastMoveFrameProfile = nil
         game = replayGame
         serial = 0; animationTick = 0; feedbackUntil = 75; shortCalloutUntil = 0; popupUntil = [0, 0]
         didReset?()
@@ -860,10 +918,18 @@ final class DuelSession: ObservableObject {
         recordedInputs.removeAll(keepingCapacity: true)
         matchStats = DuelMatchStats()
         lastFrameAdvantage = nil
+        lastMoveFrameProfile = nil
         frameAdvantageUntil = 0
         feedback = "保持距离，观察出手"
         shortCallout = ""
+        activeMoveCallout = ""
         sideDamagePopups = [nil, nil]
+        displayedCombo = [0, 0]
+        displayedComboDamage = [0, 0]
+        comboLingerUntil = [0, 0]
+        activeMoveCalloutUntil = 0
+        lastTrackedMoveKeys = [nil, nil]
+        practiceInputHistory.removeAll(keepingCapacity: true)
         guard canCompleteOfflineTransition(epoch) else { return }
         tutorialStep = 0
         guard canCompleteOfflineTransition(epoch) else { return }
@@ -1089,27 +1155,108 @@ final class DuelSession: ObservableObject {
         func recordDamage(defender: Int, amount: Int, kind: DuelDamagePopup.Kind) {
             guard amount > 0, (0..<2).contains(defender) else { return }
             let attacker = 1 - defender
-            popupSerial &+= 1
-            sideDamagePopups[defender] = DuelDamagePopup(id: popupSerial, amount: amount, kind: kind)
-            popupUntil[defender] = presentedGame.frame + 54
+            // Suppress tiny detached <30 chip popups so top-left HUD stays ultra-clean (health bar still drains!).
+            if kind != .chip || amount >= 30 {
+                popupSerial &+= 1
+                sideDamagePopups[defender] = DuelDamagePopup(id: popupSerial, amount: amount, kind: kind)
+                popupUntil[defender] = presentedGame.frame + 54
+            }
             if kind == .shadow {
                 matchStats.shadowDamage[attacker] += amount
             }
-            if attacker == localFighterIndex && kind != .chip {
+            if kind != .chip {
                 let liveCombo = presentedGame.comboCount.indices.contains(attacker) ? presentedGame.comboCount[attacker] : 0
                 if liveCombo <= 1 {
-                    matchStats.activeComboDamage = amount
+                    displayedComboDamage[attacker] = amount
+                    if attacker == localFighterIndex { matchStats.activeComboDamage = amount }
                 } else {
-                    matchStats.activeComboDamage += amount
+                    displayedComboDamage[attacker] += amount
+                    if attacker == localFighterIndex { matchStats.activeComboDamage += amount }
                 }
-                matchStats.lastComboDamage = matchStats.activeComboDamage
+                if liveCombo >= 2 {
+                    displayedCombo[attacker] = liveCombo
+                    comboLingerUntil[attacker] = presentedGame.frame + 90 // 1.5s SF4 combo linger!
+                }
+                if attacker == localFighterIndex {
+                    matchStats.lastComboDamage = matchStats.activeComboDamage
+                }
             }
         }
         func setMajorCallout(_ text: String) {
             shortCallout = text
             shortCalloutUntil = presentedGame.frame + 48
         }
+        // Detect newly launched signature Shadow/Special moves for authentic SF4 stylized Chinese move callouts + Practice Lab telemetry!
+        for side in 0..<2 where presentedGame.fighters.indices.contains(side) {
+            let f = presentedGame.fighters[side]
+            if let atk = f.attack {
+                let moveKey = "\(atk.move.rawValue):\(presentedGame.frame - atk.age)"
+                if lastTrackedMoveKeys[side] != moveKey {
+                    lastTrackedMoveKeys[side] = moveKey
+                    let isBeast = presentedGame.emperorState(side)?.isBeastForm == true
+                    if !setup.originalWeapons {
+                        let sigName: String? = {
+                            switch atk.move {
+                            case .shogunFierceReprisal: return "狂澜报复"
+                            case .shogunDespotism: return "霸王暴政"
+                            case .legionShadowForward: return "哀恸祈祷"
+                            case .legionShadowDown: return "裂地暗影斩"
+                            case .legionShadowChain: return "暗影锁链"
+                            case .emperorTransform: return "暗影化兽"
+                            case .emperorBeastShadowJump: return "暗影跃爆"
+                            case .skill2 where f.hero == .liu && isBeast: return "暗影裂爪"
+                            case .monkeyHeavenlyPillar: return "天柱破防砸"
+                            case .monkeyAscensionPlunge: return "腾云破空"
+                            default: return nil
+                            }
+                        }()
+                        if let sigName, canPresentStep {
+                            activeMoveCallout = sigName
+                            activeMoveCalloutUntil = presentedGame.frame + 56
+                        }
+                    }
+                    if setup.mode == .practice && side == localFighterIndex {
+                        let data = DuelGame.data(atk.move, hero: f.hero, chargeTicks: atk.chargeTicks,
+                                                 ruleset: presentedGame.ruleset, isBeastForm: isBeast)
+                        lastMoveFrameProfile = (data.startup, data.active, data.recovery)
+                        let shortTag: String = {
+                            switch atk.move {
+                            case .jab, .cross: return "武"
+                            case .weaponForward: return "前+武"
+                            case .weaponUp: return "上+武"
+                            case .weaponDown: return "下+武"
+                            case .weaponBack: return "后+武"
+                            case .heavy: return "重击"
+                            case .kick: return "踢"
+                            case .kickForward: return "前+踢"
+                            case .kickUp: return "上+踢"
+                            case .kickDown: return "下+踢"
+                            case .kickBack: return "后+踢"
+                            case .wakeupKick: return "起身踢"
+                            case .throwForward, .throwBack: return "摔投"
+                            case .rollForward: return "前滚"
+                            case .rollBack: return "后滚"
+                            case .dashForward: return "前冲"
+                            case .dashBack: return "后撤"
+                            case .ranged, .legionShadowChain: return "远程"
+                            default: return "暗影"
+                            }
+                        }()
+                        practiceInputHistory.append(shortTag)
+                        if practiceInputHistory.count > 6 {
+                            practiceInputHistory.removeFirst(practiceInputHistory.count - 6)
+                        }
+                    }
+                }
+            } else {
+                lastTrackedMoveKeys[side] = nil
+            }
+        }
         for side in 0..<2 where presentedGame.comboCount.indices.contains(side) {
+            if presentedGame.comboCount[side] >= 2 {
+                displayedCombo[side] = max(displayedCombo[side], presentedGame.comboCount[side])
+                comboLingerUntil[side] = presentedGame.frame + 90
+            }
             if presentedGame.comboCount[side] > matchStats.maxCombo[side] {
                 matchStats.maxCombo[side] = presentedGame.comboCount[side]
                 if side == localFighterIndex && matchStats.maxCombo[side] >= 5 {
@@ -1118,6 +1265,9 @@ final class DuelSession: ObservableObject {
             }
         }
         if setup.mode == .practice && !setup.originalWeapons {
+            if practiceAutoShadow && presentedGame.frame % 18 == 0 && driver == .offline {
+                game.grantPracticeShadowEnergy(side: localFighterIndex, resetCooldowns: true)
+            }
             if let adv = presentedGame.frameAdvantage(attacker: localFighterIndex) {
                 lastFrameAdvantage = adv
                 frameAdvantageUntil = presentedGame.frame + 90
@@ -1378,7 +1528,10 @@ final class DuelSession: ObservableObject {
             case .roundEnded(let winner):
                 feedback = winner == nil ? "平局 · 重赛" : winner == localFighterIndex ? "拿下一局" : "对手拿下一局"
                 shortCallout = ""
+                activeMoveCallout = ""
                 sideDamagePopups = [nil, nil]
+                displayedCombo = [0, 0]
+                displayedComboDamage = [0, 0]
             }
             guard canPresentStep else { return }
             feedbackUntil = presentedGame.frame + 75
@@ -1386,8 +1539,16 @@ final class DuelSession: ObservableObject {
         guard canPresentStep else { return }
         if presentedGame.frame > feedbackUntil && !feedback.isEmpty { feedback = "" }
         if presentedGame.frame > shortCalloutUntil && !shortCallout.isEmpty { shortCallout = "" }
-        for side in 0..<2 where presentedGame.frame > popupUntil[side] && sideDamagePopups[side] != nil {
-            sideDamagePopups[side] = nil
+        if presentedGame.frame > activeMoveCalloutUntil && !activeMoveCallout.isEmpty { activeMoveCallout = "" }
+        for side in 0..<2 {
+            if presentedGame.frame > popupUntil[side] && sideDamagePopups[side] != nil {
+                sideDamagePopups[side] = nil
+            }
+            let liveCombo = presentedGame.comboCount.indices.contains(side) ? presentedGame.comboCount[side] : 0
+            if liveCombo < 2 && presentedGame.frame > comboLingerUntil[side] && displayedCombo[side] > 0 {
+                displayedCombo[side] = 0
+                displayedComboDamage[side] = 0
+            }
         }
         if serial % 6 == 0 || !presentedGame.events.isEmpty { objectWillChange.send() }
     }
@@ -1902,6 +2063,7 @@ private struct DuelMatchContent: View {
     @State private var musicVisible = false
     @State private var networkMenuOpen = false
     @State private var showingMoveList = false
+    @State private var showingPracticeDrawer = false
     @State private var showingSettingsSheet = false
     @State private var recordedOutcome = false
     @Environment(\.dismiss) private var dismiss
@@ -2082,68 +2244,6 @@ private struct DuelMatchContent: View {
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Capsule().fill(Color.black.opacity(0.68)))
                         .overlay(Capsule().stroke(Color(red: 0.96, green: 0.82, blue: 0.40).opacity(0.65), lineWidth: 0.9))
-                    } else if !session.setup.originalWeapons && session.setup.mode == .practice {
-                        Button { showingMoveList = true } label: {
-                            Label("出招表", systemImage: "list.bullet.rectangle")
-                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(Color(red: 0.98, green: 0.88, blue: 0.62))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(Color.black.opacity(0.42)))
-                                .overlay(Capsule().stroke(Color(red: 0.88, green: 0.72, blue: 0.40).opacity(0.65), lineWidth: 0.9))
-                        }
-                        .accessibilityLabel("查看出招表")
-                        .accessibilityIdentifier("duel.practice.moveList")
-                        HStack(spacing: 3) {
-                            ForEach(DuelPracticeDummyMode.allCases, id: \.self) { dummy in
-                                let active = session.practiceDummyMode == dummy
-                                Button {
-                                    session.setPracticeDummyMode(dummy)
-                                } label: {
-                                    Text(dummy.title)
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
-                                        .padding(.horizontal, 7).padding(.vertical, 4)
-                                        .background(
-                                            Capsule().fill(active ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color.black.opacity(0.40))
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("假人模式：\(dummy.title)")
-                                .accessibilityIdentifier("duel.practice.dummy.\(dummy.rawValue)")
-                            }
-                        }
-                        .padding(2)
-                        .background(Capsule().fill(Color.black.opacity(0.32)))
-
-                        if let tracker = session.activeComboTrial {
-                            Button {
-                                session.advanceComboTrial()
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: tracker.completed ? "checkmark.seal.fill" : "scroll.fill")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                        .foregroundStyle(tracker.completed ? Color(red: 0.50, green: 0.96, blue: 0.66) : Color(red: 0.98, green: 0.84, blue: 0.42))
-                                    Text("\(tracker.trial.title) · \(tracker.progressText)")
-                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    Text("下一试")
-                                        .font(.system(size: 9.5, weight: .heavy))
-                                        .foregroundStyle(Color.black)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(Color.black.opacity(0.56)))
-                                .overlay(Capsule().stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.58), lineWidth: 0.9))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("宗师道场：\(tracker.trial.title)，\(tracker.trial.instruction)，当前进度 \(tracker.progressText)")
-                            .accessibilityIdentifier("duel.practice.comboTrial")
-                        }
                     }
                     Spacer()
                     Button { session.showBoxes.toggle() } label: {
@@ -2157,6 +2257,160 @@ private struct DuelMatchContent: View {
                     }
                     .accessibilityLabel("显示判定框").accessibilityIdentifier("duel.boxes")
                 }.padding(.horizontal, 10).padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 10 : 0)
+
+                if !session.isReplaying && !session.setup.originalWeapons && session.setup.mode == .practice {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Button { showingMoveList = true } label: {
+                                Label("出招表", systemImage: "list.bullet.rectangle")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .foregroundStyle(Color(red: 0.98, green: 0.88, blue: 0.62))
+                                    .padding(.horizontal, 9).padding(.vertical, 5)
+                                    .background(Capsule().fill(Color(red: 0.07, green: 0.08, blue: 0.11, opacity: 0.80)))
+                                    .overlay(Capsule().stroke(Color(red: 0.88, green: 0.72, blue: 0.40).opacity(0.62), lineWidth: 0.9))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("查看出招表")
+                            .accessibilityIdentifier("duel.practice.moveList")
+
+                            Button {
+                                withAnimation(.easeOut(duration: 0.18)) { showingPracticeDrawer.toggle() }
+                            } label: {
+                                Label(showingPracticeDrawer ? "收起道场" : "道场设置", systemImage: showingPracticeDrawer ? "chevron.up" : "slider.horizontal.3")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .foregroundStyle(showingPracticeDrawer ? Color.black : Color(red: 0.94, green: 0.86, blue: 0.68))
+                                    .padding(.horizontal, 9).padding(.vertical, 5)
+                                    .background(Capsule().fill(showingPracticeDrawer ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color(red: 0.07, green: 0.08, blue: 0.11, opacity: 0.80)))
+                                    .overlay(Capsule().stroke(Color(red: 0.88, green: 0.72, blue: 0.40).opacity(0.55), lineWidth: 0.9))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("展开或收起练习道场设置")
+                            .accessibilityIdentifier("duel.practice.drawerToggle")
+
+                            if let tracker = session.activeComboTrial {
+                                Button {
+                                    session.advanceComboTrial()
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: tracker.completed ? "checkmark.seal.fill" : "scroll.fill")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(tracker.completed ? Color(red: 0.50, green: 0.96, blue: 0.66) : Color(red: 0.98, green: 0.84, blue: 0.42))
+                                        Text("\(tracker.trial.title) · \(tracker.progressText)")
+                                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Text("下一试")
+                                            .font(.system(size: 9.5, weight: .heavy))
+                                            .foregroundStyle(Color.black)
+                                            .padding(.horizontal, 5).padding(.vertical, 2)
+                                            .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+                                    }
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(Capsule().fill(Color(red: 0.07, green: 0.08, blue: 0.11, opacity: 0.80)))
+                                    .overlay(Capsule().stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.56), lineWidth: 0.9))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("宗师道场：\(tracker.trial.title)，\(tracker.trial.instruction)，当前进度 \(tracker.progressText)")
+                                .accessibilityIdentifier("duel.practice.comboTrial")
+                            }
+                            Spacer(minLength: 0)
+                        }
+
+                        if showingPracticeDrawer {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 4) {
+                                    Text("假人")
+                                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(Color(red: 0.92, green: 0.80, blue: 0.54))
+                                    ForEach(DuelPracticeDummyMode.allCases, id: \.self) { dummy in
+                                        let active = session.practiceDummyMode == dummy
+                                        Button {
+                                            session.setPracticeDummyMode(dummy)
+                                        } label: {
+                                            Text(dummy.title)
+                                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                                .foregroundStyle(active ? Color.black : Color.white.opacity(0.86))
+                                                .padding(.horizontal, 7).padding(.vertical, 4)
+                                                .background(Capsule().fill(active ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color.white.opacity(0.08)))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("假人模式：\(dummy.title)")
+                                        .accessibilityIdentifier("duel.practice.dummy.\(dummy.rawValue)")
+                                    }
+                                }
+                                HStack(spacing: 5) {
+                                    Button { session.practiceFillShadow() } label: {
+                                        Label("满暗影", systemImage: "bolt.fill")
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .foregroundStyle(Color(red: 0.46, green: 0.92, blue: 1.0))
+                                            .padding(.horizontal, 8).padding(.vertical, 4)
+                                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                                            .overlay(Capsule().stroke(Color(red: 0.36, green: 0.84, blue: 1.0).opacity(0.45), lineWidth: 0.8))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("补满暗影能量并重置冷却")
+                                    .accessibilityIdentifier("duel.practice.fillShadow")
+
+                                    Button { session.practiceToggleAutoShadow() } label: {
+                                        Label("自动回能", systemImage: session.practiceAutoShadow ? "infinity.circle.fill" : "infinity.circle")
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .foregroundStyle(session.practiceAutoShadow ? Color.black : Color.white.opacity(0.86))
+                                            .padding(.horizontal, 8).padding(.vertical, 4)
+                                            .background(Capsule().fill(session.practiceAutoShadow ? Color(red: 0.44, green: 0.90, blue: 1.0) : Color.white.opacity(0.08)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("切换自动恢复暗影能量")
+                                    .accessibilityIdentifier("duel.practice.autoShadow")
+
+                                    Button { session.practiceResetPositions() } label: {
+                                        Label("重置站位", systemImage: "arrow.counterclockwise")
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .foregroundStyle(Color(red: 0.98, green: 0.88, blue: 0.62))
+                                            .padding(.horizontal, 8).padding(.vertical, 4)
+                                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("重置双方站位与生命")
+                                    .accessibilityIdentifier("duel.practice.resetPos")
+
+                                    if session.localFighter.hero == .liu {
+                                        Button { session.practiceTriggerBeast() } label: {
+                                            Label("一键化兽", systemImage: "pawprint.fill")
+                                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                                .foregroundStyle(Color(red: 0.86, green: 0.64, blue: 1.0))
+                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                .background(Capsule().fill(Color.white.opacity(0.08)))
+                                                .overlay(Capsule().stroke(Color(red: 0.72, green: 0.42, blue: 1.0).opacity(0.48), lineWidth: 0.8))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("一键切换暗影兽形态")
+                                        .accessibilityIdentifier("duel.practice.beastForm")
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(red: 0.06, green: 0.07, blue: 0.10, opacity: 0.88)))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color(red: 0.86, green: 0.72, blue: 0.42).opacity(0.42), lineWidth: 0.9))
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+
+                        if !session.practiceInputHistory.isEmpty {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(session.practiceInputHistory.suffix(6).enumerated()), id: \.offset) { _, token in
+                                    Text(token)
+                                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                                        .foregroundStyle(Color(red: 0.96, green: 0.90, blue: 0.72))
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black.opacity(0.48)))
+                                }
+                            }
+                            .allowsHitTesting(false)
+                            .accessibilityIdentifier("duel.practice.inputHistory")
+                        }
+                    }
+                    .padding(.leading, 14)
+                    .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 30 : 20)
+                }
                 Spacer()
             }
             if !session.cinematicBanner.isEmpty && !session.setup.originalWeapons {
@@ -2334,15 +2588,6 @@ private struct DuelMatchContent: View {
                             .padding(.horizontal, 6).padding(.vertical, 1.5)
                             .background(.black.opacity(0.55), in: Capsule())
                             .accessibilityIdentifier("duel.hud.ping")
-                    }
-                    if gamepad.hasController {
-                        Label("手柄", systemImage: "gamecontroller.fill")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.60))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(.black.opacity(0.55), in: Capsule())
-                            .accessibilityIdentifier("duel.hud.gamepad")
                     }
                 }.frame(width: 74)
             } else {
@@ -2838,15 +3083,14 @@ private struct DuelMatchContent: View {
         .frame(height: 11)
         .shadow(color: Color.black.opacity(0.85), radius: 1, x: 0, y: 0.8)
     }
-    /// SF4-style side-floating large slanted damage popups (`495`, `764`) + clean `xN 连击` + concise center major callout.
+    /// SF4-style side-floating large slanted damage popups (`495`, `764`) + lingering combo counter with style tier + concise center major/move callout.
     private var shadowArenaOverlayCallouts: some View {
-        let roundNumber = session.game.wins[0] + session.game.wins[1] + 1
-        let startThreshold = session.game.ruleset == .shadowArena
-            ? (DuelGame.shadowArenaRoundSeconds * DuelGame.ticksPerSecond - 55)
-            : 3545
-        let showRoundStart = session.setup.mode == .versus && session.game.remainingTicks > startThreshold && session.shortCallout.isEmpty
-        let leftAttackerCombo = session.game.comboCount.indices.contains(0) ? session.game.comboCount[0] : 0
-        let rightAttackerCombo = session.game.comboCount.indices.contains(1) ? session.game.comboCount[1] : 0
+        let leftLiveCombo = session.game.comboCount.indices.contains(0) ? session.game.comboCount[0] : 0
+        let rightLiveCombo = session.game.comboCount.indices.contains(1) ? session.game.comboCount[1] : 0
+        let leftDisplayed = max(leftLiveCombo, session.displayedCombo.indices.contains(0) ? session.displayedCombo[0] : 0)
+        let rightDisplayed = max(rightLiveCombo, session.displayedCombo.indices.contains(1) ? session.displayedCombo[1] : 0)
+        let leftComboDmg = session.displayedComboDamage.indices.contains(0) ? session.displayedComboDamage[0] : 0
+        let rightComboDmg = session.displayedComboDamage.indices.contains(1) ? session.displayedComboDamage[1] : 0
         return ZStack(alignment: .top) {
             HStack(alignment: .top) {
                 // Left side: damage received by left fighter (0) + combo landed by right fighter (1)
@@ -2854,8 +3098,8 @@ private struct DuelMatchContent: View {
                     if let popup = session.sideDamagePopups[0] {
                         sf4DamageNumberView(popup)
                     }
-                    if rightAttackerCombo >= 2 {
-                        sf4ComboText(rightAttackerCombo)
+                    if rightDisplayed >= 2 {
+                        sf4ComboBadge(count: rightDisplayed, damage: rightComboDmg, trailing: false)
                     }
                 }
                 .padding(.leading, 48)
@@ -2865,8 +3109,8 @@ private struct DuelMatchContent: View {
                     if let popup = session.sideDamagePopups[1] {
                         sf4DamageNumberView(popup)
                     }
-                    if leftAttackerCombo >= 2 {
-                        sf4ComboText(leftAttackerCombo)
+                    if leftDisplayed >= 2 {
+                        sf4ComboBadge(count: leftDisplayed, damage: leftComboDmg, trailing: true)
                     }
                 }
                 .padding(.trailing, 48)
@@ -2876,16 +3120,40 @@ private struct DuelMatchContent: View {
             if !session.shortCallout.isEmpty {
                 combatCalloutBadge(session.shortCallout)
                     .padding(.top, 2)
-            } else if showRoundStart && session.cinematicBanner.isEmpty {
-                Text("第 \(roundNumber) 回合")
-                    .font(.system(size: 16, weight: .heavy, design: .rounded))
-                    .tracking(2.0)
-                    .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.80))
-                    .shadow(color: Color.black.opacity(0.85), radius: 3, x: 0, y: 1.5)
-                    .padding(.top, 6)
+            } else if !session.activeMoveCallout.isEmpty && session.cinematicBanner.isEmpty {
+                sf4MoveCalloutRibbon(session.activeMoveCallout)
+                    .padding(.top, 4)
             }
         }
         .frame(minHeight: 54, alignment: .top)
+    }
+    private func sf4MoveCalloutRibbon(_ moveName: String) -> some View {
+        let isShadow = moveName.contains("暗影") || moveName.contains("裂") || moveName.contains("暴政") || moveName.contains("报复") || moveName.contains("祈祷") || moveName.contains("化兽")
+        let topColor = isShadow ? Color(red: 0.88, green: 0.98, blue: 1.0) : Color(red: 1.0, green: 0.95, blue: 0.74)
+        let botColor = isShadow ? Color(red: 0.36, green: 0.82, blue: 1.0) : Color(red: 0.96, green: 0.70, blue: 0.24)
+        return ZStack {
+            LinearGradient(
+                colors: [Color.clear, Color.black.opacity(0.56), Color.clear],
+                startPoint: .leading, endPoint: .trailing
+            )
+            .frame(height: 22)
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [Color.clear, botColor.opacity(0.70), Color.clear],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(height: 1.0)
+            }
+            Text(moveName)
+                .font(.system(size: 13.5, weight: .black, design: .serif).italic())
+                .tracking(1.8)
+                .foregroundStyle(LinearGradient(colors: [topColor, botColor], startPoint: .top, endPoint: .bottom))
+                .shadow(color: Color.black.opacity(0.92), radius: 2, x: 0, y: 1.4)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 2)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .transition(.opacity.combined(with: .scale(scale: 1.08)))
     }
     private func sf4DamageNumberView(_ popup: DuelDamagePopup) -> some View {
         let gradient: LinearGradient
@@ -2929,18 +3197,31 @@ private struct DuelMatchContent: View {
             .transition(.scale(scale: 1.42).combined(with: .opacity))
             .id(popup.id)
     }
-    private func sf4ComboText(_ count: Int) -> some View {
-        Text("x\(count) 连击")
-            .font(.system(size: 13.5, weight: .black, design: .serif).italic())
-            .foregroundStyle(
-                LinearGradient(
-                    colors: count >= 4
-                        ? [Color(red: 1.0, green: 0.94, blue: 0.66), Color(red: 1.0, green: 0.56, blue: 0.16)]
-                        : [Color(red: 1.0, green: 0.95, blue: 0.76), Color(red: 0.92, green: 0.76, blue: 0.38)],
-                    startPoint: .top, endPoint: .bottom
-                )
-            )
-            .shadow(color: Color.black.opacity(0.92), radius: 1.5, x: 0, y: 1.2)
+    private func sf4ComboBadge(count: Int, damage: Int, trailing: Bool) -> some View {
+        let tier: String = count >= 5 ? "宗师" : (count >= 4 ? "压制" : (count >= 3 ? "猛攻" : "精准"))
+        let colors: [Color] = count >= 5
+            ? [Color(red: 1.0, green: 0.95, blue: 0.72), Color(red: 1.0, green: 0.36, blue: 0.16)]
+            : count >= 4
+                ? [Color(red: 1.0, green: 0.94, blue: 0.66), Color(red: 1.0, green: 0.56, blue: 0.16)]
+                : [Color(red: 1.0, green: 0.95, blue: 0.76), Color(red: 0.92, green: 0.76, blue: 0.38)]
+        return VStack(alignment: trailing ? .trailing : .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Text("x\(count) 连击")
+                    .font(.system(size: count >= 4 ? 16 : 14, weight: .black, design: .serif).italic().monospacedDigit())
+                    .foregroundStyle(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+                Text(tier)
+                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)))
+            }
+            if damage > 0 {
+                Text("累计 \(damage)")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.84))
+            }
+        }
+        .shadow(color: Color.black.opacity(0.92), radius: 1.6, x: 0, y: 1.2)
     }
     private func comboBadge(_ count: Int) -> some View {
         let hot = count >= 4
@@ -3472,12 +3753,19 @@ private struct DuelMatchContent: View {
             advText = "帧差 --"
             advColor = .white.opacity(0.75)
         }
-        return Text("连段 \(session.matchStats.lastComboDamage) · \(advText)")
+        let sarText: String
+        if let prof = session.lastMoveFrameProfile {
+            sarText = " · \(prof.startup)f/\(prof.active)f/\(prof.recovery)f"
+        } else {
+            sarText = ""
+        }
+        return Text("连段 \(session.matchStats.lastComboDamage)\(sarText) · \(advText)")
             .font(.system(size: 11, weight: .heavy, design: .rounded).monospacedDigit())
             .foregroundStyle(advColor)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(Capsule().fill(Color.black.opacity(0.55)))
+            .background(Capsule().fill(Color.black.opacity(0.58)))
+            .overlay(Capsule().stroke(advColor.opacity(0.32), lineWidth: 0.8))
             .accessibilityIdentifier("duel.practice.frameData")
     }
     private func moveListTagBadge(_ tag: String) -> some View {
@@ -3735,31 +4023,46 @@ struct DuelWeaponControls: UIViewRepresentable {
             weaponTitle = isMonkey ? "如意金箍棒" : "双短忍刀"
             weaponBadge = isMonkey ? "金箍" : "双刀"
         }
-        view.setState(.init(
-            enabled: true,
-            ready: canAct && (fighter.attack == nil || fighter.attack?.move == .jab || fighter.attack?.move == .cross),
-            description: free ? "可出招" : fighter.attack != nil ? "连招中" : "受击中",
-            accessibilityLabel: weaponTitle + "攻击",
-            accentColor: nil,
-            progress: 1.0,
-            badgeText: weaponBadge
-        ), for: .weapon)
-
-        let kickLabel = fighter.hero == .wuYong ? "踢击 / 前+踢无情突踢" : "八方向踢击"
-        view.setState(.init(
-            enabled: true,
-            ready: free,
-            description: free ? "可出招" : fighter.attack != nil ? "收招中" : "受击中",
-            accessibilityLabel: kickLabel,
-            accentColor: nil,
-            progress: 1.0,
-            badgeText: "踢技"
-        ), for: .kick)
-
-        // Ranged button: hero signature tactical ability on dedicated SF4 Arena cooldowns
+        let dir = session.currentDirectionalInput
+        let relDir = dir.x * fighter.facing
+        let vert = dir.y
         let shadowIceCyan = UIColor(red: 0.34, green: 0.88, blue: 1.0, alpha: 1)
         let emperorViolet = UIColor(red: 0.72, green: 0.42, blue: 1.0, alpha: 1)
         let monkeyGold = UIColor(red: 1.0, green: 0.78, blue: 0.22, alpha: 1)
+
+        var weaponProgress: CGFloat = 1.0
+        var weaponAccent: UIColor? = nil
+        var weaponDynamicBadge = weaponBadge
+        var weaponDesc = free ? "可出招" : fighter.attack != nil ? "连招中" : "受击中"
+        if let shogun = session.game.shogunState(index), shogun.heavyChargeTicks > 0 {
+            weaponProgress = min(1.0, CGFloat(shogun.heavyChargeTicks) / CGFloat(DuelShogunState.heavyFullChargeTicks))
+            weaponAccent = shogun.isHeavyFullyCharged ? UIColor(red: 1.0, green: 0.36, blue: 0.24, alpha: 1) : monkeyGold
+            weaponDynamicBadge = shogun.isHeavyFullyCharged ? "居合" : "蓄力"
+            weaponDesc = shogun.isHeavyFullyCharged ? "满蓄力居合斩！" : "居合蓄力中..."
+        }
+        view.setState(.init(
+            enabled: true,
+            ready: canAct && (fighter.attack == nil || fighter.attack?.move == .jab || fighter.attack?.move == .cross),
+            description: weaponDesc,
+            accessibilityLabel: weaponTitle + "攻击",
+            accentColor: weaponAccent,
+            progress: weaponProgress,
+            badgeText: weaponDynamicBadge
+        ), for: .weapon)
+
+        let inWakeupWindow = fighter.knockdown > 0 && fighter.knockdown <= 24
+        let kickLabel = inWakeupWindow ? "起身低扫反击" : (fighter.hero == .wuYong ? "踢击 / 前+踢无情突踢" : "八方向踢击")
+        view.setState(.init(
+            enabled: true,
+            ready: free || inWakeupWindow,
+            description: inWakeupWindow ? "倒地起身踢！" : (free ? "可出招" : fighter.attack != nil ? "收招中" : "受击中"),
+            accessibilityLabel: kickLabel,
+            accentColor: inWakeupWindow ? monkeyGold : nil,
+            progress: 1.0,
+            badgeText: inWakeupWindow ? "起身踢" : "踢技"
+        ), for: .kick)
+
+        // Ranged button: hero signature tactical ability on dedicated SF4 Arena cooldowns
         if let shogun = session.game.shogunState(index) {
             let ready = shogun.isCompanionAvailable && fighter.health > 0 && fighter.knockdown == 0
             let maxCd = CGFloat(shogun.agonyRemainingTicks > 0 ? DuelShogunState.companionAgonyCooldownTicks : DuelShogunState.companionCooldownTicks)
@@ -3849,7 +4152,7 @@ struct DuelWeaponControls: UIViewRepresentable {
                                 badgeText: mid.rangedCooldown > 0 ? "\((mid.rangedCooldown + 59) / 60)s" : "苦无"), for: .ranged)
         }
 
-        // Shadow button: pure primary resource + directional 搓招 hints + live circular fill ring!
+        // Shadow button: pure primary resource + live directional 搓招 hints + circular fill ring!
         if let shogun = session.game.shogunState(index) {
             let skillReady = shogun.canUseShadowAbility
             let progress: CGFloat = shogun.isCataclysm ? 1.0
@@ -3859,9 +4162,10 @@ struct DuelWeaponControls: UIViewRepresentable {
             let desc = shogun.isCataclysm ? "灾变决杀！" :
                 shogun.shadowAbilityCooldown > 0 ? "暗影冷却 \((shogun.shadowAbilityCooldown + 59) / 60)s" :
                 shogun.isInShadow ? "前报复 / 后暴政" : "暗影 \(shogun.shadowEnergy)/100"
+            let dirBadge = relDir < 0 ? "暴政" : (relDir > 0 ? "报复" : "暗影技")
             let badge = shogun.isCataclysm ? "灾变" :
                 shogun.shadowAbilityCooldown > 0 ? "\((shogun.shadowAbilityCooldown + 59) / 60)s" :
-                shogun.isInShadow ? "暗影技" : "\(min(99, shogun.shadowEnergy))%"
+                shogun.isInShadow ? dirBadge : "\(min(99, shogun.shadowEnergy))%"
             view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: shogun.isCataclysm ? "暗影灾变决杀" : "幕府暗影技",
                                 accentColor: shogun.isCataclysm ? UIColor.systemRed : (skillReady ? shadowIceCyan : nil),
@@ -3871,11 +4175,12 @@ struct DuelWeaponControls: UIViewRepresentable {
             let skillReady = emp.canTransformToBeast || emp.canCastBeastShadow
             let progress = min(1.0, CGFloat(emp.shadowEnergy) / CGFloat(DuelEmperorState.maxShadowEnergy))
             let desc = emp.isBeastForm
-                ? (emp.canCastBeastShadow ? "暗影跃爆就绪！" : "暗影兽 · 能量 \(emp.shadowEnergy)/100")
+                ? (emp.canCastBeastShadow ? "前裂爪 / 中跃爆！" : "暗影兽 · 能量 \(emp.shadowEnergy)/100")
                 : (emp.canTransformToBeast ? "满能化形暗影兽！" : "暗影 \(emp.shadowEnergy)/100")
-            let badge = skillReady ? (emp.isBeastForm ? "跃爆" : "化兽") : "\(emp.shadowEnergy)%"
+            let beastDirBadge = relDir > 0 ? "裂爪" : "跃爆"
+            let badge = skillReady ? (emp.isBeastForm ? beastDirBadge : "化兽") : "\(emp.shadowEnergy)%"
             view.setState(.init(enabled: true, ready: skillReady, description: desc,
-                                accessibilityLabel: emp.isBeastForm ? "暗影跃爆" : "化形暗影兽",
+                                accessibilityLabel: emp.isBeastForm ? (relDir > 0 ? "暗影裂爪" : "暗影跃爆") : "化形暗影兽",
                                 accentColor: skillReady ? emperorViolet : (emp.isBeastForm ? shadowIceCyan : nil),
                                 progress: progress,
                                 badgeText: badge), for: .shadow)
@@ -3885,7 +4190,8 @@ struct DuelWeaponControls: UIViewRepresentable {
             let desc = lk.canCastShadowAbility ? "前哀恸祈祷 / 下裂地斩！" :
                 lk.isInDarkIncarnation ? "暗黑化身 · 暗影 \(lk.shadowEnergy)/100" :
                 "暗影 \(lk.shadowEnergy)/100"
-            let badge = skillReady ? "裂地" : "\(lk.shadowEnergy)%"
+            let legionDirBadge = vert < 0 ? "裂地" : (relDir > 0 ? "祈祷" : "裂地")
+            let badge = skillReady ? legionDirBadge : "\(lk.shadowEnergy)%"
             view.setState(.init(enabled: true, ready: skillReady, description: desc,
                                 accessibilityLabel: "军团暗影技",
                                 accentColor: skillReady ? shadowIceCyan : (lk.isInDarkIncarnation ? emperorViolet : nil),

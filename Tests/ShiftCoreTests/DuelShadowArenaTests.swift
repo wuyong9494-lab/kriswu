@@ -226,7 +226,7 @@ final class DuelShadowArenaTests: XCTestCase {
     }
 
     func testOriginalAudioPCMSynthesizesAllCombatAndHeroWeaponCuesDeterministically() {
-        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 29)
+        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 32)
         for cue in DuelOriginalAudioPCM.Cue.allCases {
             let a = DuelOriginalAudioPCM.samples(for: cue)
             let b = DuelOriginalAudioPCM.samples(for: cue)
@@ -1372,5 +1372,91 @@ final class DuelShadowArenaTests: XCTestCase {
         legionCorner.step(.neutral, opponent: .neutral)
         XCTAssertLessThanOrEqual(legionCorner.fighters[0].velocityX, 0,
                                  "Legion hero must stay grounded in identity and not acrobatically wall-jump")
+    }
+
+    func testWave2SF4CombatParityUpgrades() {
+        // 1. True SF4 Okizeme: standup invulnerability is 2f (not 20f god-mode), and Down+Dir/Double-Tap rolls out of knockdown!
+        var oki = closeArena(.wuYong, opponent: .liu, seed: 951)
+        oki.step(.init(move: 1), opponent: .init(weaponCommand: .kickDown))
+        var sawKnockdown = false
+        for _ in 0..<60 {
+            oki.step(.init(move: 1), opponent: .neutral)
+            if oki.fighters[0].knockdown > 0 { sawKnockdown = true; break }
+        }
+        XCTAssertTrue(sawKnockdown, "Low sweep must knock Wu Yong down")
+        var rollBranch = oki
+        while rollBranch.fighters[0].knockdown > 24 {
+            rollBranch.step(.neutral, opponent: .neutral)
+        }
+        rollBranch.step(.init(move: 1, vertical: -1), opponent: .neutral)
+        XCTAssertEqual(rollBranch.fighters[0].attack?.move, .rollForward, "Down+Forward during knockdown window must trigger wake-up roll")
+        XCTAssertEqual(rollBranch.fighters[0].knockdown, 0)
+
+        var standBranch = oki
+        while standBranch.fighters[0].knockdown > 0 {
+            standBranch.step(.neutral, opponent: .neutral)
+        }
+        XCTAssertLessThanOrEqual(standBranch.fighters[0].invulnerable, 2,
+                                 "Natural SF4 standup must grant only 2f transition invulnerability, never 20f god-mode")
+        XCTAssertTrue(DuelGame.data(.wakeupKick, hero: .wuYong, ruleset: .shadowArena).knockdown,
+                      "Wake-up low kick must reward knockdown on clean counter")
+
+        // 2. Blockstun Perfect Parry: pressing Guard during active blockstun opens the parry window and staggers attacker 32f!
+        var parryGame = closeArena(.wuYong, opponent: .ember, seed: 952)
+        // Ember attacks with multi-hit weaponForward while Wu Yong blocks Hit 1, then taps Guard during blockstun for Hit 2!
+        for _ in 0..<6 { parryGame.step(.init(move: -1), opponent: .neutral) }
+        parryGame.step(.neutral, opponent: .init(weaponCommand: .weaponForward))
+        var sawBlockStunParryWindow = false
+        for _ in 0..<35 {
+            let inBlockStun = parryGame.fighters[0].guarding && parryGame.fighters[0].stun > 0
+            parryGame.step(.init(guardHeld: inBlockStun), opponent: .neutral)
+            if inBlockStun && parryGame.fighters[0].parryWindowTicks > 0 {
+                sawBlockStunParryWindow = true
+                break
+            }
+        }
+        XCTAssertTrue(sawBlockStunParryWindow, "Fresh Guard tap during active blockstun must open the Perfect Parry window")
+
+        // 3. Xu Xiao Shadow Chain pulls snagged foe into Greatsword sweet spot (~chainPullDistance from caster)
+        var chainGame = DuelGame(hero: .gale, seed: 953, opponentHero: .wuYong, ruleset: .shadowArena)
+        for _ in 0..<35 where abs(chainGame.fighters[1].x - chainGame.fighters[0].x) > 2200 {
+            chainGame.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        let startGap = abs(chainGame.fighters[1].x - chainGame.fighters[0].x)
+        chainGame.step(.init(weaponCommand: .ranged), opponent: .init(move: -1))
+        var snagged = false
+        for _ in 0..<30 {
+            chainGame.step(.neutral, opponent: .init(move: -1))
+            if chainGame.events.contains(where: { if case .legionChainSnag(attacker: 0, _) = $0 { return true }; return false }) {
+                snagged = true
+                break
+            }
+        }
+        XCTAssertTrue(snagged, "Xu Xiao ranged chain must snag advancing opponent")
+        let endGap = abs(chainGame.fighters[1].x - chainGame.fighters[0].x)
+        XCTAssertLessThan(endGap, startGap, "Chain snag must pull opponent closer")
+        XCTAssertLessThanOrEqual(endGap, DuelLegionKingState.chainPullDistance + 220,
+                                 "Chain snag must pull victim right into Greatsword juggle sweet spot")
+
+        // 4. Shadow Beast Forward + Shadow executes 2-hit advancing Shadow Rift-Claw Lunge (.skill2)
+        let beastSkill2 = DuelGame.data(.skill2, hero: .liu, ruleset: .shadowArena, isBeastForm: true)
+        XCTAssertTrue(beastSkill2.isShadow && beastSkill2.breaksBlock && beastSkill2.hitCount == 2,
+                      "Shadow Beast .skill2 must be a 2-hit unblockable Shadow Rift-Claw Lunge")
+
+        // 5. Airborne diving .weaponDown resolves as overhead (.high) and breaks crouching block!
+        var overheadGame = closeArena(.wuYong, opponent: .gale, seed: 954)
+        overheadGame.step(.init(move: 1, taps: .jump), opponent: .init(move: 0, vertical: -1))
+        for _ in 0..<5 { overheadGame.step(.neutral, opponent: .init(move: 0, vertical: -1)) }
+        overheadGame.step(.init(weaponCommand: .weaponDown), opponent: .init(move: 0, vertical: -1))
+        var landedCleanOnCrouch = false
+        let hpBefore = overheadGame.fighters[1].health
+        for _ in 0..<24 {
+            overheadGame.step(.neutral, opponent: .init(move: 0, vertical: -1))
+            if overheadGame.fighters[1].health < hpBefore && !overheadGame.events.contains(.blocked(defender: 1)) {
+                landedCleanOnCrouch = true
+                break
+            }
+        }
+        XCTAssertTrue(landedCleanOnCrouch, "Airborne diving .weaponDown must act as an overhead and open up crouching guard")
     }
 }

@@ -1242,14 +1242,14 @@ final class DuelCascadeurCharacterInstance {
                             _surface.diffuse.rgb = max(_surface.diffuse.rgb * float3(0.56, 0.62, 0.88) * cavity, float3(0.028, 0.032, 0.064))
                                 + float3(0.024, 0.026, 0.052) * topSculpt;
 
-                            // Bold pulsing cyan-violet shadow vein fissures + crisp grazing Fresnel rim energy!
+                            // Bold pulsing cyan-violet shadow vein fissures in seamless 3D position space (zero UV island seams!) + grazing Fresnel rim!
                             float ndv = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
                             float fres = pow(1.0 - ndv, 2.7);
-                            float2 uv = _surface.diffuseTexcoord;
-                            float wave1 = abs(sin(uv.x * 12.5 + sin(uv.y * 9.5 + scn_frame.time * 1.6) * 1.45));
-                            float wave2 = abs(cos(uv.y * 14.0 - cos(uv.x * 11.0 - scn_frame.time * 1.2) * 1.35));
+                            float3 sp = _surface.position.xyz * 6.5;
+                            float wave1 = abs(sin(sp.x + sin(sp.y * 1.4 + sp.z * 0.9 + scn_frame.time * 1.6) * 1.45));
+                            float wave2 = abs(cos(sp.y * 1.6 - cos(sp.x * 1.2 - sp.z * 1.1 - scn_frame.time * 1.2) * 1.35));
                             float vein = smoothstep(0.11, 0.0, min(wave1, wave2)) * (0.55 + 0.45 * (1.0 - ao));
-                            float pulse = 0.55 + 0.45 * sin(scn_frame.time * 3.2 + uv.y * 4.5);
+                            float pulse = 0.55 + 0.45 * sin(scn_frame.time * 3.2 + sp.y * 0.8);
                             float3 veinColor = mix(float3(0.48, 0.24, 1.0), float3(0.24, 0.88, 1.0), pulse);
                             float3 veinGlow = veinColor * vein * 1.55;
                             float3 rimGlow = mix(float3(0.42, 0.20, 0.92), float3(0.24, 0.86, 1.0), fres) * fres * 0.98;
@@ -1342,17 +1342,35 @@ final class DuelCascadeurCharacterInstance {
     }
 
     /// Partitions head/face/neck meshes onto `DuelLightingCategory.characterHead` with `castsShadow = false`,
-    /// cleans dielectric skin PBR parameters so coarse directional shadow maps and mixed-winding triangles
-    /// NEVER create dark black blotches or waxy sheen on faces, and applies SF4 PBR calibration to body/armor/weapons.
+    /// calibrates sculpted SF4 dielectric skin PBR (albedo highlight normalization, natural 0.44-0.60 specular
+    /// roll-off, energy-conserving hemoglobin terminator warmth, and depth-only head shadow caster for floor shadows).
     private static func configureHeadAndShadowIsolation(root: SCNNode) {
         let headKeywords = ["head", "face", "neck", "likeness", "donor"]
         let skinMatKeywords = ["skin", "likeness", "material.001", "head", "neck"]
+        var attachedHeadShadow = false
         root.enumerateHierarchy { node, _ in
+            let nodeName = (node.name ?? "").lowercased()
+            // Attach a single invisible depth-only sphere to the `head` bone so the 2048 directional shadow map
+            // casts a complete head silhouette on the stone floor while keeping the face 100% free of shadow acne!
+            if !attachedHeadShadow && nodeName == "head" && node.childNode(withName: "duel.head.shadowCaster", recursively: false) == nil {
+                attachedHeadShadow = true
+                let sphere = SCNSphere(radius: 0.115)
+                let shadowMat = SCNMaterial()
+                shadowMat.colorBufferWriteMask = []
+                shadowMat.writesToDepthBuffer = true
+                sphere.materials = [shadowMat]
+                let caster = SCNNode(geometry: sphere)
+                caster.name = "duel.head.shadowCaster"
+                caster.position = SCNVector3(0, 0.09, 0.01)
+                caster.castsShadow = true
+                caster.categoryBitMask = DuelLightingCategory.world
+                node.addChildNode(caster)
+            }
             guard let geom = node.geometry else {
                 node.castsShadow = false
                 return
             }
-            let nodeName = (node.name ?? "").lowercased()
+            if nodeName == "duel.head.shadowcaster" { return }
             let geomName = (geom.name ?? "").lowercased()
             let hasSkinMat = geom.materials.contains { mat in
                 let mn = (mat.name ?? "").lowercased()
@@ -1367,18 +1385,25 @@ final class DuelCascadeurCharacterInstance {
                 \n\(faceMarker)
                 {
                     if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
-                    _surface.roughness = clamp(_surface.roughness, 0.64, 0.80);
+                    // Normalize over-exposed photo-scanned skin highlights so faces match forged armor dynamic range!
+                    float3 skinC = _surface.diffuse.rgb;
+                    float skinLuma = dot(skinC, float3(0.2126, 0.7152, 0.0722));
+                    float skinDamp = mix(0.92, 0.74, smoothstep(0.28, 0.72, skinLuma));
+                    // Subtle downward under-chin/brow ambient occlusion sculpting
+                    float chinShade = mix(0.84, 1.0, smoothstep(-0.65, 0.15, _surface.normal.y));
+                    skinC *= skinDamp * chinShade;
+                    // Energy-conserving hemoglobin warmth along grazing jaw/cheek terminator (no peak blow-out!)
                     float ndvFace = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
                     float rimFace = 1.0 - ndvFace;
-                    // Pre-Integrated Hemoglobin Subsurface Scattering (SSS) wrap across cheeks/jaw terminator
-                    float sssTerminator = pow(rimFace, 1.8) * (1.0 - rimFace * 0.72);
-                    _surface.diffuse.rgb += _surface.diffuse.rgb * float3(0.18, 0.068, 0.036) * sssTerminator;
+                    float sssBand = pow(rimFace, 1.7) * (1.0 - rimFace * 0.78);
+                    skinC *= mix(float3(1.0), float3(1.06, 0.96, 0.91), sssBand);
+                    _surface.diffuse.rgb = max(skinC, float3(0.0));
+                    // Natural SF4 dielectric skin micro-specular (0.44 cheekbones/nose -> 0.60 matte temple)
+                    _surface.roughness = clamp(_surface.roughness, 0.44, 0.60);
                 }
                 """
+                let hasExplicitTangents = geom.sources(for: .tangent).isEmpty == false
                 for mat in geom.materials {
-                    // Donor head meshes contain mixed-winding sculpted triangles (11%-22% inverted); keep
-                    // double-sided rendering (zero holes) and flip any viewer-away normal back to the front
-                    // hemisphere so double-sided back-face normal flips NEVER create black shadow blotches!
                     mat.isDoubleSided = true
                     var mods = mat.shaderModifiers ?? [:]
                     let existing = mods[.surface] ?? ""
@@ -1388,20 +1413,18 @@ final class DuelCascadeurCharacterInstance {
                             : "#pragma body\n" + existing + faceNormalFix
                         mat.shaderModifiers = mods
                     }
-                    // Skin is dielectric; kill stray metallic texture channels (e.g., B=255) that crush faces to black.
+                    // Skin is strictly dielectric; kill stray metallic texture channels.
                     mat.metalness.contents = NSNumber(value: Float(0.0))
                     mat.metalness.intensity = 0.0
-                    // Cap normal intensity when GLTF omits explicit TANGENT vectors so screen-space derivatives
-                    // cannot invert normals into dark polygonal blotches on cheeks/nose.
+                    // Unlock realistic micro-pore & brow normal detail when explicit VEC4 TANGENTs are baked!
                     if mat.normal.contents != nil {
-                        mat.normal.intensity = min(mat.normal.intensity, 0.22)
+                        let maxCap: CGFloat = hasExplicitTangents ? 0.58 : 0.22
+                        mat.normal.intensity = min(mat.normal.intensity, maxCap)
                     }
                     if let roughNum = mat.roughness.contents as? NSNumber {
-                        if roughNum.floatValue < 0.64 {
-                            mat.roughness.contents = NSNumber(value: Float(0.66))
-                        }
+                        mat.roughness.contents = NSNumber(value: max(0.46, min(0.60, roughNum.floatValue)))
                     } else if mat.roughness.contents != nil {
-                        mat.roughness.intensity = max(mat.roughness.intensity, 0.78)
+                        mat.roughness.intensity = max(0.52, min(0.68, mat.roughness.intensity))
                     }
                 }
             } else {
@@ -2055,14 +2078,14 @@ final class DuelCascadeurCharacterInstance {
 
         if fighter.y == 0 && fighter.knockdown == 0 && !isRolling && !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation,
            let low = activeSoles.map({ $0.worldPosition.y }).min() {
-            // Keep physical boot soles flush ON TOP OF courtyard stone (+4mm) — never buried underground!
-            root.position.y += max(-0.25, min(0.5, 0.004 - low))
+            // Keep physical boot soles flush ON TOP OF courtyard stone (+2mm) — never buried or visibly hovering!
+            root.position.y += max(-0.25, min(0.5, 0.002 - low))
             if crouchBlend > 0.01 {
                 root.position.y -= 0.11 * crouchBlend
             }
             let activeIK = useAlternateForm ? alternateFootIKSolver : footIKSolver
             activeIK?.solveGroundContact(
-                groundY: 0.004 + lowHipDipY,
+                groundY: 0.002 + lowHipDipY,
                 facingSign: Float(fighter.facing),
                 blendWeight: max(currentFootIKWeight, crouchBlend),
                 crouchFlexionScale: 1.0 + crouchBlend * 0.80

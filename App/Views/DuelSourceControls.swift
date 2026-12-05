@@ -156,8 +156,10 @@ final class DuelSourceControlsView: UIView {
     private var accessibilityGuardHeld = false
     private let stick = DuelSourceTouchControl(type: .custom)
     private let stickBackground = UIImageView()
+    private let stickSectorLayer = CAShapeLayer()
     private let stickKnob = UIImageView()
     private var arrows: [UIImageView] = []
+    private var lastInputWasTouch = true
     private var lastLayoutBounds = CGRect.zero
     private var lastSafeArea = UIEdgeInsets.zero
     private let sprites: [String: UIImage]
@@ -202,6 +204,11 @@ final class DuelSourceControlsView: UIView {
             stickBackground.backgroundColor = .clear
             stickBackground.image = Self.makeOriginalJoystickBaseImage()
         }
+        stickSectorLayer.fillColor = UIColor(red: 0.96, green: 0.80, blue: 0.40, alpha: 0.28).cgColor
+        stickSectorLayer.strokeColor = UIColor(red: 1.0, green: 0.88, blue: 0.56, alpha: 0.55).cgColor
+        stickSectorLayer.lineWidth = 1.2
+        stickSectorLayer.isHidden = true
+        stickBackground.layer.addSublayer(stickSectorLayer)
         stick.addSubview(stickBackground)
         let origLargeArrow = sprites["stick_arrow"] == nil ? Self.makeOriginalArrowImage(large: true) : nil
         let origSmallArrow = sprites["stick_arrow_small"] == nil ? Self.makeOriginalArrowImage(large: false) : nil
@@ -653,6 +660,9 @@ final class DuelSourceControlsView: UIView {
                                    y: stick.bounds.midY + knobOffset.y)
         if next.x != direction.x || next.y != direction.y {
             direction = next
+            if next.x != 0 || next.y != 0 {
+                DuelHapticsEngine.shared.play(.uiTick, intensity: 0.28)
+            }
             refreshStickDirection()
             onDirection?(next.x, next.y)
         }
@@ -697,9 +707,9 @@ final class DuelSourceControlsView: UIView {
         let enabled = inputEnabled && state.enabled
         button.isEnabled = enabled
         // Keep the existing prone treatment, but never multiply two fades.
-        // A held overlapping button remains legible as immediate touch feedback.
+        // Never dim touch medallions falsely when playing by touch or on Simulator!
         let overlapFade: CGFloat = obscuredActions.contains(action) ? (isHeld(action) ? 0.75 : 0.45) : 1
-        let gamepadFade: CGFloat = gamepadConnected ? 0.72 : 1
+        let gamepadFade: CGFloat = (gamepadConnected && !lastInputWasTouch) ? 0.78 : 1.0
         let artworkFade: CGFloat = (opponentProne ? 0.35 : overlapFade) * gamepadFade
         button.alpha = (enabled ? (state.ready ? 2.0 / 3.0 : 0.38) * (isHeld(action) ? 0.7843137 : 1) : 0.22) * artworkFade
         if sprites[action.sprite] == nil {
@@ -710,6 +720,7 @@ final class DuelSourceControlsView: UIView {
             let isSkillSlot = (action == .ranged || action == .shadow)
             let highlighted = state.ready && state.accentColor != nil
             let clampedProgress = max(0, min(1, state.progress))
+            let showWeaponCharge = (action == .weapon) && (clampedProgress > 0.01 && clampedProgress < 0.999 || highlighted)
 
             button.layer.borderColor = (held
                 ? warmIvory
@@ -727,7 +738,7 @@ final class DuelSourceControlsView: UIView {
                 : (highlighted ? accent.withAlphaComponent(0.18) : .clear)
 
             if let track = progressTrackLayers[action], let fill = progressFillLayers[action] {
-                let showRing = isSkillSlot && (clampedProgress < 0.999 || highlighted)
+                let showRing = (isSkillSlot && (clampedProgress < 0.999 || highlighted)) || showWeaponCharge
                 track.isHidden = !showRing
                 fill.isHidden = !showRing
                 if showRing {
@@ -790,9 +801,32 @@ final class DuelSourceControlsView: UIView {
 
     private func refreshStickDirection() {
         let usesOriginalArrows = sprites["stick_arrow"] == nil
-        let gamepadFade: CGFloat = gamepadConnected ? 0.72 : 1
+        let gamepadFade: CGFloat = (gamepadConnected && !lastInputWasTouch) ? 0.78 : 1.0
         let activeTilt = (direction.x != 0 || direction.y != 0)
         stickKnob.alpha = (sprites["stick_circle"] != nil ? 0.572 : (activeTilt ? 0.98 : 0.90)) * gamepadFade
+
+        // Glowing brushed-gold octant sector wedge highlights exact active SF4 directional gate!
+        if usesOriginalArrows && activeTilt && stickBackground.bounds.width > 8 {
+            let center = CGPoint(x: stickBackground.bounds.midX, y: stickBackground.bounds.midY)
+            let outerR = stickBackground.bounds.width * 0.48
+            let innerR = stickBackground.bounds.width * 0.18
+            // UIKit Y increases downward while direction.y > 0 means Up!
+            let angle = atan2(CGFloat(-direction.y), CGFloat(direction.x))
+            let halfSpan: CGFloat = .pi / 8.0
+            let wedge = UIBezierPath()
+            wedge.addArc(withCenter: center, radius: outerR, startAngle: angle - halfSpan, endAngle: angle + halfSpan, clockwise: true)
+            wedge.addArc(withCenter: center, radius: innerR, startAngle: angle + halfSpan, endAngle: angle - halfSpan, clockwise: false)
+            wedge.close()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            stickSectorLayer.frame = stickBackground.bounds
+            stickSectorLayer.path = wedge.cgPath
+            stickSectorLayer.isHidden = false
+            CATransaction.commit()
+        } else {
+            stickSectorLayer.isHidden = true
+        }
+
         for (index, arrow) in arrows.enumerated() {
             let point = Self.arrowCenters[index]
             let x = point.x == 0 ? 0 : point.x > 0 ? 1 : -1

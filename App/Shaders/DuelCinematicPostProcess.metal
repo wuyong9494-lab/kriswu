@@ -27,8 +27,8 @@ fragment half4 duelBloomExtractFragment(
 ) {
     float3 c = colorSampler.sample(duelCinemaSampler, in.uv).rgb;
     float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
-    float threshold = 0.88;
-    float knee = 0.24;
+    float threshold = 1.18;
+    float knee = 0.22;
     float soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
     soft = (soft * soft) / max(4.0 * knee, 1e-4);
     float contrib = max(soft, luma - threshold) / max(luma, 1e-4);

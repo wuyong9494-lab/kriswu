@@ -27,8 +27,12 @@ final class DuelAdaptiveBGM: NSObject {
 
     private var baseBuffer: AVAudioPCMBuffer?
     private var intenseBuffer: AVAudioPCMBuffer?
+    private var cachedStageBuffers: [DuelStageTheme: (base: AVAudioPCMBuffer, intense: AVAudioPCMBuffer)] = [:]
+    private var activeStageTheme: DuelStageTheme = .sanctuary
     private var graphInstalled = false
     private var synthesisTask: Task<Void, Never>?
+    private var duckingTask: Task<Void, Never>?
+    private var duckingMultiplier: Float = 1.0
     private var mode: Mode = .stopped
     private var isPaused = false
     private var interrupted = false
@@ -49,16 +53,53 @@ final class DuelAdaptiveBGM: NSObject {
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
+    func setStageTheme(_ theme: DuelStageTheme) {
+        guard theme != activeStageTheme || baseBuffer == nil else { return }
+        activeStageTheme = theme
+        if let cached = cachedStageBuffers[theme] {
+            let wasRunning = running
+            if wasRunning { stopPlayback() }
+            baseBuffer = cached.base
+            intenseBuffer = cached.intense
+            if mode != .stopped && !isPaused && !interrupted {
+                startPlayback()
+            }
+            return
+        }
+        synthesisTask?.cancel()
+        synthesisTask = nil
+        baseBuffer = nil
+        intenseBuffer = nil
+        if running { stopPlayback() }
+        prewarmAsync()
+    }
+
+    func triggerDucking(duration: TimeInterval) {
+        duckingTask?.cancel()
+        duckingMultiplier = 0.30
+        applyMixParameters()
+        let waitNanos = UInt64(max(0.15, min(3.0, duration)) * 1_000_000_000)
+        duckingTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: waitNanos)
+            guard let self, !Task.isCancelled else { return }
+            self.duckingMultiplier = 1.0
+            self.applyMixParameters()
+            self.duckingTask = nil
+        }
+    }
+
     func prewarmAsync() {
         guard baseBuffer == nil, synthesisTask == nil else { return }
         let sr = sampleRate
+        let theme = activeStageTheme
         synthesisTask = Task { [weak self] in
             let rendered = await Task.detached(priority: .utility) {
-                Self.synthesizeLoops(sampleRate: sr)
+                Self.synthesizeLoops(sampleRate: sr, theme: theme)
             }.value
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, self.activeStageTheme == theme else { return }
             self.installBuffers(baseL: rendered.baseL, baseR: rendered.baseR,
-                                intenseL: rendered.intenseL, intenseR: rendered.intenseR)
+                                intenseL: rendered.intenseL, intenseR: rendered.intenseR,
+                                theme: theme)
             self.synthesisTask = nil
             if self.mode != .stopped && !self.isPaused && !self.interrupted {
                 self.startPlayback()
@@ -97,12 +138,17 @@ final class DuelAdaptiveBGM: NSObject {
         applyMixParameters()
     }
 
-    private func installBuffers(baseL: [Float], baseR: [Float], intenseL: [Float], intenseR: [Float]) {
-        guard baseBuffer == nil else { return }
+    private func installBuffers(baseL: [Float], baseR: [Float], intenseL: [Float], intenseR: [Float], theme: DuelStageTheme) {
         let fmt = format
-        baseBuffer = makeStereoBuffer(left: baseL, right: baseR, format: fmt)
-        intenseBuffer = makeStereoBuffer(left: intenseL, right: intenseR, format: fmt)
-        guard !graphInstalled else { return }
+        guard let bBuf = makeStereoBuffer(left: baseL, right: baseR, format: fmt),
+              let iBuf = makeStereoBuffer(left: intenseL, right: intenseR, format: fmt) else { return }
+        cachedStageBuffers[theme] = (bBuf, iBuf)
+        baseBuffer = bBuf
+        intenseBuffer = iBuf
+        guard !graphInstalled else {
+            applyMixParameters()
+            return
+        }
         graphInstalled = true
 
         engine.attach(basePlayer)
@@ -147,12 +193,12 @@ final class DuelAdaptiveBGM: NSObject {
             basePlayer.volume = 0
             intensePlayer.volume = 0
         case .lobby:
-            basePlayer.volume = 0.16
+            basePlayer.volume = 0.16 * duckingMultiplier
             intensePlayer.volume = 0.0
             eq.bands.first?.frequency = 2_800
         case .battle:
-            basePlayer.volume = 0.20 - 0.05 * shadowWorldAmount
-            intensePlayer.volume = 0.22 * matchPointIntensity * (1.0 - 0.25 * shadowWorldAmount)
+            basePlayer.volume = (0.20 - 0.05 * shadowWorldAmount) * duckingMultiplier
+            intensePlayer.volume = (0.22 * matchPointIntensity * (1.0 - 0.25 * shadowWorldAmount)) * duckingMultiplier
             // Warm cinematic low-pass sweep: 4.2kHz rich Guqin/O-Daiko -> 760Hz deep Shadow World pulse
             let cutoff: Float = 4_200.0 * pow(760.0 / 4_200.0, shadowWorldAmount)
             eq.bands.first?.frequency = cutoff
@@ -251,7 +297,7 @@ final class DuelAdaptiveBGM: NSObject {
     /// soundscape: autumn mountain wind, physical-modeling Karplus-Strong plucked Guqin/Koto with wood
     /// body resonance, circular-membrane multi-modal O-Daiko war drums, dry Hyoshigi wooden clappers,
     /// and sparse bronze temple bell — ZERO electronic synth oscillators or robotic arpeggios.
-    nonisolated private static func synthesizeLoops(sampleRate sr: Double) -> RenderedLoops {
+    nonisolated private static func synthesizeLoops(sampleRate sr: Double, theme: DuelStageTheme) -> RenderedLoops {
         let durSec = 16.0
         let totalSamples = Int(durSec * sr)
         var baseL = [Float](repeating: 0, count: totalSamples)
@@ -259,14 +305,25 @@ final class DuelAdaptiveBGM: NSObject {
         var intenseL = [Float](repeating: 0, count: totalSamples)
         var intenseR = [Float](repeating: 0, count: totalSamples)
 
-        var rng: UInt64 = 0x2026_0911
+        let seedOffset: UInt64 = {
+            switch theme {
+            case .sanctuary: return 0
+            case .bambooShrine: return 0x1011
+            case .crimsonCliff: return 0x2022
+            case .frostBridge: return 0x3033
+            }
+        }()
+        var rng: UInt64 = 0x2026_0911 ^ seedOffset
         func nextNoise() -> Double {
             rng = rng &* 6364136223846793005 &+ 1442695040888963407
             let v = Int32(bitPattern: UInt32(truncatingIfNeeded: rng >> 32))
             return Double(v) / Double(Int32.max)
         }
 
-        // 1. Subtle autumn mountain courtyard wind (3-pole pink noise + slow dual bandpass, zero synth hum)
+        // 1. Stage-tuned atmospheric wind (3-pole pink noise + dual resonant bandpass, zero synth hum)
+        let windCenterL: Double = theme == .frostBridge ? 420.0 : (theme == .crimsonCliff ? 185.0 : 260.0)
+        let windCenterR: Double = theme == .frostBridge ? 490.0 : (theme == .crimsonCliff ? 225.0 : 310.0)
+        let windGain: Double = theme == .frostBridge ? 0.17 : (theme == .bambooShrine ? 0.12 : 0.14)
         var b0 = 0.0, b1 = 0.0, b2 = 0.0
         var lpL = 0.0, bpL = 0.0, lpR = 0.0, bpR = 0.0
         for i in 0..<totalSamples {
@@ -277,14 +334,14 @@ final class DuelAdaptiveBGM: NSObject {
             b2 = 0.950 * b2 + w * 0.048
             let pink = (b0 + b1 + b2) * 0.35
             let swell = 0.55 + 0.45 * sin(2.0 * .pi * phaseT * 2.0)
-            let fL = 260.0 + 110.0 * sin(2.0 * .pi * phaseT)
-            let fR = 310.0 + 95.0 * cos(2.0 * .pi * phaseT)
+            let fL = windCenterL + 110.0 * sin(2.0 * .pi * phaseT)
+            let fR = windCenterR + 95.0 * cos(2.0 * .pi * phaseT)
             let aL = min(0.35, 2.0 * .pi * fL / sr)
             let aR = min(0.35, 2.0 * .pi * fR / sr)
             lpL += aL * (pink - lpL); bpL += (aL * 0.45) * (lpL - bpL)
             lpR += aR * (pink - lpR); bpR += (aR * 0.45) * (lpR - bpR)
-            baseL[i] += Float((lpL - bpL) * 0.14 * swell)
-            baseR[i] += Float((lpR - bpR) * 0.14 * swell)
+            baseL[i] += Float((lpL - bpL) * windGain * swell)
+            baseR[i] += Float((lpR - bpR) * windGain * swell)
         }
 
         // 2. Physical-modeling Karplus-Strong Guqin / Koto silk string + wooden soundbox resonance
@@ -421,6 +478,17 @@ final class DuelAdaptiveBGM: NSObject {
             }
         }
 
+        // Per-stage modal scale & drum tuning for distinct Eastern courtyard atmosphere!
+        let drumScale: Double = {
+            switch theme {
+            case .sanctuary: return 1.00
+            case .bambooShrine: return 1.10
+            case .crimsonCliff: return 0.86
+            case .frostBridge: return 0.94
+            }
+        }()
+        let drumGainScale: Double = theme == .crimsonCliff ? 1.18 : (theme == .bambooShrine ? 0.86 : 1.0)
+
         // Base Layer: spacious, cinematic martial temple pulse
         let baseDrums: [(Double, Double, Double, Double)] = [
             (0.0, 56, 0.62, -0.10), (1.75, 68, 0.28, 0.22), (2.5, 58, 0.44, -0.05),
@@ -429,41 +497,78 @@ final class DuelAdaptiveBGM: NSObject {
             (12.0, 54, 0.58, -0.10), (13.5, 76, 0.26, 0.22), (14.5, 62, 0.48, -0.06), (15.25, 68, 0.34, 0.15)
         ]
         for (t, f0, g, p) in baseDrums {
-            addODaiko(atSec: t, f0: f0, gain: g, pan: p, toIntense: false)
+            addODaiko(atSec: t, f0: f0 * drumScale, gain: g * drumGainScale, pan: p, toIntense: false)
         }
-        for (t, g, p) in [(3.5, 0.16, 0.35), (7.75, 0.18, -0.35), (11.5, 0.16, 0.32), (15.65, 0.20, -0.30)] {
+        let clackGain = theme == .bambooShrine ? 0.22 : 0.16
+        for (t, g, p) in [(3.5, clackGain, 0.35), (7.75, clackGain + 0.02, -0.35), (11.5, clackGain, 0.32), (15.65, clackGain + 0.03, -0.30)] {
             addHyoshigi(atSec: t, gain: g, pan: p, toIntense: false)
         }
-        let guqinPhrases: [(Double, Double, Double, Double, Double)] = [
-            (0.25, 146.83, 2.6, 0.52, -0.32),
-            (2.00, 220.00, 2.0, 0.44,  0.28),
-            (3.25, 174.61, 1.8, 0.38, -0.18),
-            (4.50, 164.81, 2.4, 0.46,  0.24),
-            (6.75, 146.83, 2.2, 0.44, -0.28),
-            (8.25, 293.66, 2.5, 0.46,  0.30),
-            (10.0, 233.08, 2.0, 0.42, -0.24),
-            (11.2, 220.00, 2.2, 0.40,  0.22),
-            (12.5, 174.61, 2.4, 0.46, -0.26),
-            (14.75, 164.81, 1.8, 0.38, 0.20)
-        ]
+        let guqinPhrases: [(Double, Double, Double, Double, Double)]
+        let intenseHiFreq: Double
+        let intenseMidFreq: Double
+        let intenseAltHi: Double
+        let intenseAltMid: Double
+        let bellRoot: Double
+        switch theme {
+        case .sanctuary:
+            // D Hirajoshi golden-hour temple scale
+            guqinPhrases = [
+                (0.25, 146.83, 2.6, 0.52, -0.32), (2.00, 220.00, 2.0, 0.44,  0.28),
+                (3.25, 174.61, 1.8, 0.38, -0.18), (4.50, 164.81, 2.4, 0.46,  0.24),
+                (6.75, 146.83, 2.2, 0.44, -0.28), (8.25, 293.66, 2.5, 0.46,  0.30),
+                (10.0, 233.08, 2.0, 0.42, -0.24), (11.2, 220.00, 2.2, 0.40,  0.22),
+                (12.5, 174.61, 2.4, 0.46, -0.26), (14.75, 164.81, 1.8, 0.38, 0.20)
+            ]
+            intenseHiFreq = 293.66; intenseMidFreq = 220.00; intenseAltHi = 233.08; intenseAltMid = 174.61; bellRoot = 146.83
+        case .bambooShrine:
+            // E Yo moonlit nocturnal bamboo pentatonic
+            guqinPhrases = [
+                (0.25, 164.81, 2.8, 0.50, -0.34), (2.25, 246.94, 2.2, 0.44,  0.30),
+                (3.75, 220.00, 1.9, 0.40, -0.22), (5.00, 196.00, 2.4, 0.46,  0.26),
+                (7.00, 164.81, 2.4, 0.44, -0.28), (8.50, 329.63, 2.6, 0.48,  0.32),
+                (10.25, 293.66, 2.0, 0.42, -0.24), (11.5, 246.94, 2.2, 0.40,  0.24),
+                (13.0, 196.00, 2.4, 0.45, -0.26), (14.75, 185.00, 1.9, 0.38, 0.22)
+            ]
+            intenseHiFreq = 329.63; intenseMidFreq = 246.94; intenseAltHi = 293.66; intenseAltMid = 220.00; bellRoot = 164.81
+        case .crimsonCliff:
+            // C Phrygian fierce war-drum tension scale
+            guqinPhrases = [
+                (0.25, 130.81, 2.4, 0.54, -0.30), (1.75, 196.00, 1.8, 0.46,  0.28),
+                (3.00, 138.59, 2.0, 0.44, -0.22), (4.25, 155.56, 2.2, 0.48,  0.24),
+                (6.50, 130.81, 2.0, 0.46, -0.28), (8.25, 261.63, 2.2, 0.50,  0.30),
+                (9.75, 207.65, 1.9, 0.44, -0.24), (11.0, 196.00, 2.0, 0.44,  0.22),
+                (12.25, 138.59, 2.4, 0.48, -0.26), (14.5, 130.81, 2.0, 0.44, 0.20)
+            ]
+            intenseHiFreq = 261.63; intenseMidFreq = 196.00; intenseAltHi = 207.65; intenseAltMid = 138.59; bellRoot = 130.81
+        case .frostBridge:
+            // A minor crystalline glacial koto harmonics
+            guqinPhrases = [
+                (0.25, 220.00, 2.8, 0.46, -0.35), (2.00, 329.63, 2.4, 0.44,  0.32),
+                (3.50, 261.63, 2.0, 0.40, -0.20), (4.75, 246.94, 2.4, 0.44,  0.26),
+                (6.75, 220.00, 2.4, 0.42, -0.30), (8.25, 440.00, 2.6, 0.42,  0.34),
+                (10.0, 392.00, 2.2, 0.40, -0.26), (11.5, 329.63, 2.2, 0.40,  0.24),
+                (13.0, 261.63, 2.4, 0.44, -0.28), (14.75, 246.94, 2.0, 0.38, 0.22)
+            ]
+            intenseHiFreq = 440.00; intenseMidFreq = 329.63; intenseAltHi = 392.00; intenseAltMid = 261.63; bellRoot = 220.00
+        }
         for (t, fq, d, g, p) in guqinPhrases {
             addGuqin(atSec: t, freq: fq, duration: d, gain: g, pan: p, toIntense: false)
         }
-        addTempleBell(atSec: 0.0, f0: 146.83, gain: 0.16, pan: 0.25)
-        addTempleBell(atSec: 8.0, f0: 110.00, gain: 0.15, pan: -0.25)
+        addTempleBell(atSec: 0.0, f0: bellRoot, gain: 0.16, pan: 0.25)
+        addTempleBell(atSec: 8.0, f0: bellRoot * 0.75, gain: 0.15, pan: -0.25)
 
         // Match-Point Intense Layer: driving acoustic Shime-daiko & Hyoshigi war percussion + bold Shamisen accents
         for bar in 0..<4 {
             let b = Double(bar) * 4.0
-            addODaiko(atSec: b + 0.5, f0: 84, gain: 0.34, pan: -0.28, toIntense: true)
-            addODaiko(atSec: b + 1.0, f0: 66, gain: 0.42, pan: 0.22, toIntense: true)
-            addODaiko(atSec: b + 2.0, f0: 92, gain: 0.32, pan: -0.24, toIntense: true)
-            addODaiko(atSec: b + 3.0, f0: 72, gain: 0.40, pan: 0.26, toIntense: true)
-            addODaiko(atSec: b + 3.5, f0: 88, gain: 0.30, pan: -0.18, toIntense: true)
+            addODaiko(atSec: b + 0.5, f0: 84 * drumScale, gain: 0.34 * drumGainScale, pan: -0.28, toIntense: true)
+            addODaiko(atSec: b + 1.0, f0: 66 * drumScale, gain: 0.42 * drumGainScale, pan: 0.22, toIntense: true)
+            addODaiko(atSec: b + 2.0, f0: 92 * drumScale, gain: 0.32 * drumGainScale, pan: -0.24, toIntense: true)
+            addODaiko(atSec: b + 3.0, f0: 72 * drumScale, gain: 0.40 * drumGainScale, pan: 0.26, toIntense: true)
+            addODaiko(atSec: b + 3.5, f0: 88 * drumScale, gain: 0.30 * drumGainScale, pan: -0.18, toIntense: true)
             addHyoshigi(atSec: b + 1.5, gain: 0.22, pan: 0.34, toIntense: true)
             addHyoshigi(atSec: b + 3.25, gain: 0.24, pan: -0.34, toIntense: true)
-            addGuqin(atSec: b + 1.0, freq: bar % 2 == 0 ? 293.66 : 233.08, duration: 1.1, gain: 0.34, pan: 0.32, toIntense: true)
-            addGuqin(atSec: b + 2.75, freq: bar % 2 == 0 ? 220.00 : 174.61, duration: 1.0, gain: 0.32, pan: -0.32, toIntense: true)
+            addGuqin(atSec: b + 1.0, freq: bar % 2 == 0 ? intenseHiFreq : intenseAltHi, duration: 1.1, gain: 0.34, pan: 0.32, toIntense: true)
+            addGuqin(atSec: b + 2.75, freq: bar % 2 == 0 ? intenseMidFreq : intenseAltMid, duration: 1.0, gain: 0.32, pan: -0.32, toIntense: true)
         }
 
         // Natural temple courtyard early reflections (37ms & 71ms stereo cross-feed)

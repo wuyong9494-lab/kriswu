@@ -15,42 +15,64 @@ struct DuelNetworkEntryView: View {
     @State private var roomEntry: GameRoomEntry?
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                Group {
-                    if textSize.isAccessibilitySize {
-                        VStack(spacing: DS.Space.m) { nearby; remote }
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: DS.Space.m) {
-                                nearby.frame(width: 310)
-                                remote.frame(width: 310)
+        ZStack {
+            DuelNetworkBackdrop()
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                entryHeader
+                ScrollView {
+                    VStack(spacing: 16) {
+                        Group {
+                            if textSize.isAccessibilitySize {
+                                VStack(spacing: DS.Space.m) { nearby; remote }
+                            } else {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(alignment: .top, spacing: 18) {
+                                        nearby.frame(maxWidth: 340)
+                                        remote.frame(maxWidth: 340)
+                                    }
+                                    VStack(spacing: DS.Space.m) { nearby; remote }
+                                }
                             }
-                            VStack(spacing: DS.Space.m) { nearby; remote }
                         }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 14)
+
+                        VStack(spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("本局可选：")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.92, green: 0.80, blue: 0.48))
+                                ForEach(heroes, id: \.self) { hero in
+                                    Text(hero.name)
+                                        .font(.system(size: 11.5, weight: .heavy))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 9).padding(.vertical, 3)
+                                        .background(Color.white.opacity(0.08), in: Capsule())
+                                        .overlay(Capsule().stroke(Color(red: 0.90, green: 0.74, blue: 0.38).opacity(0.42), lineWidth: 0.8))
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("本局可选：" + heroes.map(\.name).joined(separator: "、"))
+                            .accessibilityIdentifier("duel.network.selectedPair")
+
+                            Text(usesShadowArena
+                                 ? "面对面连接附近玩家，远程使用 Game Center 房间号。"
+                                 : "连接前将校验本机资源，双方选角并就绪后开始。")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.72))
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 20)
+                                .accessibilityIdentifier("duel.network.scope")
+                        }
+                        .padding(.bottom, 18)
                     }
-                }
-                .padding(20)
-                Text("本局可选：" + heroes.map(\.name).joined(separator: "、"))
-                    .font(.callout).accessibilityIdentifier("duel.network.selectedPair")
-                Text(usesShadowArena
-                     ? "面对面连接附近玩家，远程使用 Game Center 房间号。"
-                     : "连接前将校验本机资源，双方选角并就绪后开始。")
-                    .font(.callout).foregroundStyle(.white.opacity(0.8))
-                    .padding([.horizontal, .bottom], 20)
-                    .accessibilityIdentifier("duel.network.scope")
-            }
-            .background(DuelNetworkBackdrop())
-            .foregroundStyle(.white)
-            .navigationTitle("双人格斗 · 联机测试")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { dismiss() }.accessibilityIdentifier("duel.network.entry.close")
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .toolbarColorScheme(.dark, for: .navigationBar)
         }
+        .foregroundStyle(.white)
+        .preferredColorScheme(.dark)
         .modifier(ArenaLandscape())
         .onAppear {
             #if !BLADERIFT_STANDALONE
@@ -68,45 +90,166 @@ struct DuelNetworkEntryView: View {
         }
     }
 
+    private var entryHeader: some View {
+        ZStack {
+            HStack {
+                Button { dismiss() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("返回")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundStyle(Color(red: 0.96, green: 0.88, blue: 0.68))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Color.black.opacity(0.50), in: Capsule())
+                    .overlay(Capsule().stroke(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.55), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("duel.network.entry.close")
+                Spacer()
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "bolt.shield.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color(red: 0.95, green: 0.80, blue: 0.44))
+                Text("裂隙对决 · 联机大厅")
+                    .font(.system(size: 16, weight: .black, design: .serif))
+                    .tracking(1.2)
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.96, blue: 0.84), Color(red: 0.90, green: 0.74, blue: 0.38)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(
+            Color.black.opacity(0.45)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [.clear, Color(red: 0.90, green: 0.74, blue: 0.38).opacity(0.55), .clear],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                    .frame(height: 1)
+                }
+        )
+    }
+
     private var nearby: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("面对面 · 两位玩家", systemImage: "person.2.fill").font(.title3.bold())
-            TextField("对方看到的名字", text: $nickname)
-                .textFieldStyle(.roundedBorder).foregroundStyle(.primary)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.82, blue: 0.44))
+                Text("面对面 · 同屏切磋")
+                    .font(.system(size: 16, weight: .heavy, design: .serif))
+                    .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.84))
+            }
+            TextField("", text: $nickname, prompt: Text("对方看到的武者名号").foregroundColor(Color.white.opacity(0.42)))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Color.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(red: 0.88, green: 0.74, blue: 0.42).opacity(0.42), lineWidth: 1))
                 .onChange(of: nickname) { GameProfile.nickname = $0 }
                 .accessibilityIdentifier("duel.network.nickname")
-            Button("创建双人房间") { open(.nearbyHost) }
-                .buttonStyle(.borderedProminent).tint(.orange)
+            HStack(spacing: 10) {
+                Button { open(.nearbyHost) } label: {
+                    Text("创建双人房间")
+                        .font(.system(size: 13.5, weight: .black, design: .rounded))
+                        .foregroundStyle(Color(red: 0.08, green: 0.06, blue: 0.03))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            LinearGradient(
+                                colors: [Color(red: 0.98, green: 0.86, blue: 0.48), Color(red: 0.84, green: 0.62, blue: 0.24)],
+                                startPoint: .top, endPoint: .bottom
+                            ),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.45), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("duel.network.create")
-            Button("寻找附近房间") { open(.nearbyGuest) }
-                .buttonStyle(.bordered)
+
+                Button { open(.nearbyGuest) } label: {
+                    Text("寻找附近房间")
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.96, green: 0.88, blue: 0.66))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.55), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("duel.network.browse")
-            Text("两台手机打开 Wi-Fi 和蓝牙；首次连接需允许本地网络访问。无需 Game Center。")
-                .font(.caption).foregroundStyle(.white.opacity(0.7))
+            }
+            Text("两台设备开启 Wi-Fi 与蓝牙即可零延迟直连；无需 Game Center。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.66))
         }
         .duelNetworkPanel()
     }
 
     private var remote: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("远程 · Game Center 对战", systemImage: "globe.asia.australia").font(.title3.bold())
-            HStack {
-                TextField("2 开头的 4 位房间号", text: $code)
-                    .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
-                    .foregroundStyle(.primary)
-                    .accessibilityIdentifier("duel.network.code")
-                Button("随机") { code = String(RoomCode.make(players: 2)) }
-                    .buttonStyle(.bordered)
+        let codeValid = DuelNetworkSelectionModel.roomCode(code) != nil
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "globe.asia.australia.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Color(red: 0.42, green: 0.88, blue: 1.0))
+                Text("远程 · 跨区约战")
+                    .font(.system(size: 16, weight: .heavy, design: .serif))
+                    .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.84))
             }
-            Button("进入远程对战") {
+            HStack(spacing: 8) {
+                TextField("", text: $code, prompt: Text("2 开头的 4 位房间号").foregroundColor(Color.white.opacity(0.42)))
+                    .keyboardType(.numberPad)
+                    .font(.system(size: 14, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .background(Color.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(red: 0.42, green: 0.82, blue: 0.98).opacity(0.42), lineWidth: 1))
+                    .accessibilityIdentifier("duel.network.code")
+                Button { code = String(RoomCode.make(players: 2)) } label: {
+                    Text("随机")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.96, green: 0.88, blue: 0.66))
+                        .padding(.horizontal, 13).padding(.vertical, 9)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.55), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+            Button {
                 guard let parsed = DuelNetworkSelectionModel.roomCode(code) else { return }
                 open(.remote(code: parsed))
+            } label: {
+                Text("进入远程对战")
+                    .font(.system(size: 13.5, weight: .black, design: .rounded))
+                    .foregroundStyle(codeValid ? Color(red: 0.08, green: 0.06, blue: 0.03) : Color.white.opacity(0.42))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        LinearGradient(
+                            colors: codeValid
+                                ? [Color(red: 0.46, green: 0.90, blue: 1.0), Color(red: 0.16, green: 0.62, blue: 0.88)]
+                                : [Color.white.opacity(0.10), Color.white.opacity(0.06)],
+                            startPoint: .top, endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(codeValid ? Color.white.opacity(0.45) : Color.white.opacity(0.16), lineWidth: 0.8))
             }
-            .buttonStyle(.borderedProminent).tint(.orange)
-            .disabled(DuelNetworkSelectionModel.roomCode(code) == nil)
+            .buttonStyle(.plain)
+            .disabled(!codeValid)
             .accessibilityIdentifier("duel.network.remote")
-            Text("请先在系统设置登录各自的 Game Center，再输入相同房间号。完整资源校验通过后才连接；若首次系统登录中断房间，登录完成后重新进入。")
-                .font(.caption).foregroundStyle(.white.opacity(0.7))
+            Text("双方登录 Game Center 并输入相同 4 位房间号即可联机切磋。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.66))
         }
         .duelNetworkPanel()
     }
