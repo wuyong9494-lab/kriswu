@@ -1179,14 +1179,16 @@ final class DuelShadowArenaTests: XCTestCase {
         for _ in 0..<50 where abs(game.fighters[1].x - game.fighters[0].x) > 1050 {
             game.step(.init(move: 1), opponent: .init(move: -1))
         }
-        // Let P0 release back-hold so next defend edge is fresh, then have P1 swing jab (startup 5..6).
+        // Let P0 release back-hold so next defend edge is fresh, then have P1 swing jab.
+        let jabStartup = DuelGame.data(.jab, hero: .ember, ruleset: .shadowArena).startup
+        let parryEdgeTick = max(1, jabStartup - 3)
         game.step(.neutral, opponent: .init(weaponCommand: .weapon))
         let hpBefore = game.fighters[0].health
         let oppHpBefore = game.fighters[1].health
         var sawParry = false
-        for tick in 0..<18 {
-            // Press crisp fresh Guard 2 ticks before impact so parryWindowTicks (6) is live at contact!
-            let p0Input: DuelGame.Input = tick == 3 ? .init(guardHeld: true) : (tick > 3 ? .init(guardHeld: true) : .neutral)
+        for tick in 0..<(jabStartup + 8) {
+            // Press crisp fresh Guard 3 ticks before impact so parryWindowTicks (6) is live at contact!
+            let p0Input: DuelGame.Input = tick >= parryEdgeTick ? .init(guardHeld: true) : .neutral
             game.step(p0Input, opponent: .neutral)
             if game.events.contains(.perfectParry(defender: 0, attacker: 1)) {
                 sawParry = true

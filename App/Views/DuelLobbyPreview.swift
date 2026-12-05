@@ -661,6 +661,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                 return
             }
         } else if DuelCascadeurCharacterAsset.bundledURL(for: hero) != nil {
+            let initialYaw: Float = hero == .wuYong ? 0.48 : 0
             cascadeurLoadTask?.cancel()
             cascadeurLoadTask = nil
             if let cached = DuelCascadeurCharacterAsset.cached(for: hero) {
@@ -668,7 +669,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                 let actor = DuelCascadeurCharacterInstance(cached)
                 actor.applyShowroomIdle(progress: 0)
                 actor.root.position = SCNVector3(4.7, 0.015, -0.35)
-                actor.root.eulerAngles.y = 0
+                actor.root.eulerAngles.y = initialYaw
                 actor.clampShowroomGround(targetY: 0)
                 nextRoot = actor.root
                 nextCascadeur = actor
@@ -681,7 +682,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                     let actor = DuelCascadeurCharacterInstance(asset)
                     actor.applyShowroomIdle(progress: 0)
                     actor.root.position = SCNVector3(4.7, 0.015, -0.35)
-                    actor.root.eulerAngles.y = 0
+                    actor.root.eulerAngles.y = initialYaw
                     actor.root.name = "duel.lobby.character.\(hero.rawValue)"
                     self.stopIdle()
                     self.characterRoot?.removeFromParentNode()
@@ -693,7 +694,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                     self.equippedIdle = nil
                     self.selectedHero = hero
                     self.idleTick = 0
-                    self.yaw = 0
+                    self.yaw = initialYaw
                     self.zoom = Self.defaultZoom
                     self.updateCameraFraming()
                     liveScene.rootNode.addChildNode(actor.root)
@@ -749,7 +750,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         }
         if let previousHero { previousAssets?.releaseCharacter(for: previousHero) }
         selectedHero = hero
-        idleTick = 0; flourishRemainingTicks = 0; yaw = nextCascadeur != nil ? 0 : .pi; zoom = Self.defaultZoom
+        idleTick = 0; flourishRemainingTicks = 0; yaw = nextCascadeur != nil ? (hero == .wuYong ? 0.48 : 0) : .pi; zoom = Self.defaultZoom
         updateCameraFraming()
         scene.rootNode.addChildNode(nextRoot)
         startIdle()

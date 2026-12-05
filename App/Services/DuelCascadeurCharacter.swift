@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import SceneKit
 import UIKit
 import simd
@@ -968,6 +969,8 @@ final class DuelCascadeurCharacterInstance {
     private var showingAlternateForm = false
     private var lastKey: String?
     private var changedAt = 0
+    private var blendElapsedTicks: Float = 0
+    private var lastPoseWallTime: CFTimeInterval = 0
     private var lastTick = -1
     private var lastContinuousTick: Float = 0
     private var wasInHitStop = false
@@ -986,6 +989,9 @@ final class DuelCascadeurCharacterInstance {
     private var recoilSpringPos: Float = 0
     private var recoilSpringVel: Float = 0
     private var lastRecoilTick: Int = -1
+    private var lastRecoilImpulseStunTick: Int = -1
+    /// Smoothed foot IK blend weight preventing single-frame knee/ankle pops on hitstun entry/exit.
+    private var currentFootIKWeight: Float = 0.85
     /// Smoothed horizontal velocity (m/tick) driving subtle secondary cloth / hair sway on dashes & swings.
     private var smoothedVelocityX: Float = 0
     private var secondarySwayNodes: [SCNNode] = []
@@ -1487,11 +1493,20 @@ final class DuelCascadeurCharacterInstance {
               phase: DuelGame.Phase, shogun: DuelShogunState?, arenaKit: DuelArenaKitState? = nil,
               hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0,
               opponentWorldPos: SIMD3<Float>? = nil, root: SCNNode) {
+        let nowWall = CACurrentMediaTime()
+        let wallDtSec: Float = lastPoseWallTime > 0
+            ? Float(min(0.033, max(0.0, nowWall - lastPoseWallTime)))
+            : (1.0 / 60.0)
+        lastPoseWallTime = nowWall
+
         if tick < lastTick {
             lastKey = nil
             hasSimPos = false
             lastContinuousTick = 0
             wasInHitStop = false
+            blendElapsedTicks = 0
+            lastRecoilImpulseStunTick = -1
+            currentFootIKWeight = 0.85
             lastStunValue = 0
             lastKnockdownValue = 0
             headLookAt.reset()
@@ -1501,7 +1516,7 @@ final class DuelCascadeurCharacterInstance {
         let targetX = Float(fighter.x) / 1000
         let targetY = Float(fighter.y) / 1000
         if tick != lastTick || !hasSimPos {
-            if !hasSimPos || wasInHitStop || abs(targetX - currSimX) > 1.4 || abs(targetY - currSimY) > 1.2 {
+            if !hasSimPos || abs(targetX - currSimX) > 1.4 || abs(targetY - currSimY) > 1.2 {
                 prevSimX = targetX
                 prevSimY = targetY
             } else {
@@ -1575,6 +1590,19 @@ final class DuelCascadeurCharacterInstance {
         )
 
         let hadPose = lastKey != nil
+        let isReactiveHitBlend = fighter.stun > 0 || fighter.knockdown > 0
+        if lastKey != key {
+            blendElapsedTicks = 0
+        }
+        let simBlendElapsed = max(0, Float(tick - changedAt) + subframeOffset)
+        if hitStop > 0 && isReactiveHitBlend {
+            // Let the defender ease smoothly into hit/guard recoil during hit-stop instead of
+            // staying 100% frozen in their pre-hit idle pose until hit-stop ends!
+            blendElapsedTicks = min(Float(max(1, blendTicks)), blendElapsedTicks + wallDtSec * 60.0 * 0.65)
+        } else if lastKey == key {
+            blendElapsedTicks = max(blendElapsedTicks, simBlendElapsed)
+        }
+
         if useAlternateForm, let altModel = asset.alternateModel, let altInst = alternateInstance,
            var curAltPose = alternatePose, var curAltTrans = alternateTransition {
             if lastKey != key {
@@ -1583,8 +1611,7 @@ final class DuelCascadeurCharacterInstance {
             }
             sample(role, progress: progress, into: &curAltPose, alternate: true)
             if hadPose && blendTicks > 0 {
-                let elapsed = max(0, Float(tick - changedAt) + subframeOffset)
-                let u = min(1.0, max(0.0, elapsed / Float(blendTicks)))
+                let u = min(1.0, max(0.0, blendElapsedTicks / Float(blendTicks)))
                 let smooth = u * u * (3.0 - 2.0 * u)
                 let weight = 1.0 - smooth
                 if weight > 0.001 {
@@ -1603,8 +1630,7 @@ final class DuelCascadeurCharacterInstance {
             }
             sample(role, progress: progress, into: &pose, alternate: false)
             if hadPose && blendTicks > 0 {
-                let elapsed = max(0, Float(tick - changedAt) + subframeOffset)
-                let u = min(1.0, max(0.0, elapsed / Float(blendTicks)))
+                let u = min(1.0, max(0.0, blendElapsedTicks / Float(blendTicks)))
                 let smooth = u * u * (3.0 - 2.0 * u)
                 let weight = 1.0 - smooth
                 if weight > 0.001 {
@@ -1667,49 +1693,44 @@ final class DuelCascadeurCharacterInstance {
             }
         }
 
-        // Second-order impulse-spring hit recoil: smooth kinetic whip-back over 2–3 frames + elastic settle
-        // (replaces the jarring 1-frame 0.92 snap that read as animation stutter).
+        // C1-continuous second-order impulse-spring hit recoil: smoothly whips back during hit-stop
+        // at 0.45x impact slow-mo and settles elastically at 1.0x after release (zero 0.72->0.26 snap!).
         let isGuardingRecoil = fighter.stun > 0 && fighter.guarding
+        if tick < lastRecoilTick {
+            recoilSpringPos = 0
+            recoilSpringVel = 0
+            smoothedVelocityX = 0
+            lastRecoilImpulseStunTick = -1
+        }
         if tick != lastRecoilTick {
-            let dtSteps = max(1, min(4, lastRecoilTick < 0 ? 1 : (tick - lastRecoilTick)))
-            if tick < lastRecoilTick {
-                recoilSpringPos = 0
-                recoilSpringVel = 0
-                smoothedVelocityX = 0
-            }
             lastRecoilTick = tick
             let deltaX = currSimX - prevSimX
             smoothedVelocityX += (deltaX - smoothedVelocityX) * 0.28
-
-            if fighter.stun > 0 && tick == stunStartTick && fighter.flash > 0 {
-                let weightScale = isGuardingRecoil ? min(1.05, 0.65 + 0.30 * impactWeight) : min(1.15, impactWeight)
-                recoilSpringPos = min(1.10, max(recoilSpringPos, 0.26 * weightScale))
-                recoilSpringVel = max(recoilSpringVel, 0.34 * weightScale)
-            } else if hitStop == 0 {
-                let k: Float = 0.16
-                let c: Float = 0.42
-                for _ in 0..<dtSteps {
-                    let accel = -k * recoilSpringPos - c * recoilSpringVel
-                    recoilSpringVel += accel
-                    recoilSpringPos += recoilSpringVel
-                }
-                if abs(recoilSpringPos) < 0.008 && abs(recoilSpringVel) < 0.008 {
-                    recoilSpringPos = 0
-                    recoilSpringVel = 0
-                }
+        }
+        let freshImpactOnset = fighter.flash > 0 && (
+            (fighter.stun > 0 && stunStartTick != lastRecoilImpulseStunTick) ||
+            (fighter.knockdown > 24 && knockdownStartTick != lastRecoilImpulseStunTick)
+        )
+        if freshImpactOnset {
+            lastRecoilImpulseStunTick = fighter.stun > 0 ? stunStartTick : knockdownStartTick
+            let weightScale = isGuardingRecoil ? min(0.95, 0.58 + 0.26 * impactWeight) : min(1.08, 0.88 * impactWeight)
+            recoilSpringPos = min(1.05, max(recoilSpringPos, 0.24 * weightScale))
+            recoilSpringVel = max(recoilSpringVel, 0.34 * weightScale)
+        } else if abs(recoilSpringPos) > 0.0001 || abs(recoilSpringVel) > 0.0001 {
+            let dtTicks = wallDtSec * 60.0 * (hitStop > 0 ? 0.45 : 1.0)
+            let k: Float = 0.16
+            let c: Float = 0.42
+            let accel = -k * recoilSpringPos - c * recoilSpringVel
+            recoilSpringVel += accel * dtTicks
+            recoilSpringPos += recoilSpringVel * dtTicks
+            if abs(recoilSpringPos) < 0.008 && abs(recoilSpringVel) < 0.008 {
+                recoilSpringPos = 0
+                recoilSpringVel = 0
             }
         }
-        var hitReactStrength: Float = recoilSpringPos
-        if hitStop > 0 && fighter.flash > 0 {
-            if fighter.stun > 0 {
-                let weightScale = isGuardingRecoil ? min(1.0, 0.58 + 0.25 * impactWeight) : min(1.05, 0.72 * impactWeight)
-                hitReactStrength = max(hitReactStrength, weightScale)
-            } else if fighter.knockdown > 0 {
-                hitReactStrength = max(hitReactStrength, 0.72 * max(0.85, impactWeight))
-            }
-        }
+        let hitReactStrength: Float = recoilSpringPos
         let lowHipDipY: Float = (!isGuardingRecoil && fighter.lastHitZone == .low && fighter.y == 0)
-            ? (-0.075 * max(0, hitReactStrength))
+            ? (-0.065 * max(0, hitReactStrength))
             : 0
 
         let posY: Float = isMonkeyBakedElevation ? 0 : (interpY + soarOffsetY + kdBounceY + lowHipDipY)
@@ -1829,15 +1850,16 @@ final class DuelCascadeurCharacterInstance {
         )
 
         let activeSoles = useAlternateForm ? alternateSoles : soles
+        let targetIKWeight: Float = (fighter.attack == nil && fighter.stun == 0) ? 0.85 : 0.35
+        currentFootIKWeight += (targetIKWeight - currentFootIKWeight) * min(1.0, wallDtSec * 14.0)
         if fighter.y == 0 && fighter.knockdown == 0 && !isRolling && !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation,
            let low = activeSoles.map({ $0.worldPosition.y }).min() {
-            root.position.y += max(-0.25, min(0.5, -0.03 - low)) + lowHipDipY
+            root.position.y += max(-0.25, min(0.5, -0.03 - low))
             let activeIK = useAlternateForm ? alternateFootIKSolver : footIKSolver
-            let ikWeight: Float = (fighter.attack == nil && fighter.stun == 0) ? 0.85 : 0.35
             activeIK?.solveGroundContact(
                 groundY: -0.02 + lowHipDipY,
                 facingSign: Float(fighter.facing),
-                blendWeight: ikWeight
+                blendWeight: currentFootIKWeight
             )
         }
 
@@ -2178,7 +2200,7 @@ final class DuelCascadeurCharacterInstance {
             if fighter.guarding {
                 let guardElapsed = max(0, Float(tick - stunStartTick) + subframeOffset)
                 let guardP = min(0.72, 0.28 + 0.22 * sin(min(1.0, guardElapsed / 10.0) * .pi))
-                return ("guard", .guardPose, guardP, 3)
+                return ("guard.\(stunStartTick)", .guardPose, guardP, 3)
             }
             let hitRole: DuelCascadeurCharacterAsset.ClipRole
             switch fighter.lastHitZone {
