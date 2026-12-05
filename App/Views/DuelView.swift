@@ -3504,19 +3504,12 @@ private struct DuelMatchContent: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(
-                    Group {
-                        if primary {
-                            LinearGradient(
-                                colors: [Color(red: 0.98, green: 0.86, blue: 0.50), Color(red: 0.84, green: 0.63, blue: 0.24)],
-                                startPoint: .top, endPoint: .bottom
-                            )
-                        } else {
-                            LinearGradient(
-                                colors: [Color(red: 0.18, green: 0.19, blue: 0.23, opacity: 0.92), Color(red: 0.09, green: 0.10, blue: 0.13, opacity: 0.95)],
-                                startPoint: .top, endPoint: .bottom
-                            )
-                        }
-                    },
+                    LinearGradient(
+                        colors: primary
+                            ? [Color(red: 0.98, green: 0.86, blue: 0.50), Color(red: 0.84, green: 0.63, blue: 0.24)]
+                            : [Color(red: 0.18, green: 0.19, blue: 0.23, opacity: 0.92), Color(red: 0.09, green: 0.10, blue: 0.13, opacity: 0.95)],
+                        startPoint: .top, endPoint: .bottom
+                    ),
                     in: RoundedRectangle(cornerRadius: 11, style: .continuous)
                 )
                 .overlay(
