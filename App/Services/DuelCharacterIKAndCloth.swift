@@ -105,11 +105,11 @@ final class DuelHeadLookAtController {
         if activeWeight > 0.01, let opp = opponentWorldPos {
             let headPos = headNode?.simdWorldPosition ?? SIMD3<Float>(fighterWorldPos.x, fighterWorldPos.y + 1.56, fighterWorldPos.z)
             let toOpp = opp - headPos
-            let horizDist = max(0.35, abs(toOpp.x))
-            let desiredPitch = max(-0.14, min(0.14, atan2(toOpp.y, horizDist))) * activeWeight
-            let desiredYaw = max(-0.28, min(0.28, atan2(toOpp.z, horizDist) * facingSign)) * activeWeight
-            smoothedPitch += (desiredPitch - smoothedPitch) * 0.18
-            smoothedYaw += (desiredYaw - smoothedYaw) * 0.18
+            let horizDist = max(0.45, abs(toOpp.x))
+            let desiredPitch = max(-0.09, min(0.09, atan2(toOpp.y, horizDist))) * activeWeight
+            let desiredYaw = max(-0.17, min(0.17, atan2(toOpp.z, horizDist) * facingSign)) * activeWeight
+            smoothedPitch += (desiredPitch - smoothedPitch) * 0.14
+            smoothedYaw += (desiredYaw - smoothedYaw) * 0.14
 
             let pitchAxis = SIMD3<Float>(0, 0, facingSign >= 0 ? 1.0 : -1.0)
             let yawAxis = SIMD3<Float>(0, 1, 0)
@@ -118,8 +118,8 @@ final class DuelHeadLookAtController {
                 Self.applyWorldDelta(node: neckNode, angle: smoothedYaw * 0.35, worldAxis: yawAxis)
             }
             if let headNode {
-                Self.applyWorldDelta(node: headNode, angle: smoothedPitch * 0.65, worldAxis: pitchAxis)
-                Self.applyWorldDelta(node: headNode, angle: smoothedYaw * 0.65, worldAxis: yawAxis)
+                Self.applyWorldDelta(node: headNode, angle: smoothedPitch * 0.55, worldAxis: pitchAxis)
+                Self.applyWorldDelta(node: headNode, angle: smoothedYaw * 0.55, worldAxis: yawAxis)
             }
         }
 

@@ -917,6 +917,14 @@ final class DuelOriginalVFX {
     private var lastBladeTrailTick = -1
     private var previousKnockdown: [Int] = [0, 0]
     private var previousAirborne: [Bool] = [false, false]
+    // Pre-compiled template materials warmed at scene load so impact frames NEVER trigger Metal PSO hitches!
+    private let debrisLightMat = SCNMaterial()
+    private let debrisShadowMat = SCNMaterial()
+    private let rippleTemplateMat = SCNMaterial()
+    private let crescentTemplateMat = SCNMaterial()
+    private let hdrGlowTemplateMat = SCNMaterial()
+    private let skyBeamTemplateMat = SCNMaterial()
+    private let shaderPrewarmNode = SCNNode()
 
     private struct CrescentFX {
         let node: SCNNode
@@ -1421,6 +1429,48 @@ final class DuelOriginalVFX {
             root.addChildNode(glintNode)
             telegraphGlints[i] = (glintNode, glintMat)
         }
+
+        // Configure shared debris & pre-compiled Metal shader template materials once at load time.
+        debrisLightMat.lightingModel = .physicallyBased
+        debrisLightMat.diffuse.contents = UIColor(red: 0.25, green: 0.23, blue: 0.21, alpha: 1)
+        debrisLightMat.roughness.contents = NSNumber(value: Float(0.94))
+        debrisLightMat.metalness.contents = NSNumber(value: Float(0.0))
+
+        debrisShadowMat.lightingModel = .physicallyBased
+        debrisShadowMat.diffuse.contents = UIColor(red: 0.12, green: 0.11, blue: 0.20, alpha: 1)
+        debrisShadowMat.roughness.contents = NSNumber(value: Float(0.94))
+        debrisShadowMat.metalness.contents = NSNumber(value: Float(0.0))
+
+        func configureShaderTemplate(_ mat: SCNMaterial, texture: UIImage, fragment: String) {
+            mat.diffuse.contents = texture
+            mat.lightingModel = .constant
+            mat.isDoubleSided = true
+            mat.transparencyMode = .aOne
+            mat.blendMode = .add
+            mat.writesToDepthBuffer = false
+            mat.shaderModifiers = [.fragment: fragment]
+            mat.setValue(NSValue(scnVector4: SCNVector4(1, 1, 1, 0.01)), forKey: "vfxTint")
+            mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
+            mat.setValue(NSNumber(value: Float(1.0)), forKey: "vfxHdrBoost")
+            mat.setValue(NSNumber(value: Float(0.01)), forKey: "vfxOpacity")
+        }
+        configureShaderTemplate(rippleTemplateMat, texture: DuelProceduralVFXAssets.shockRipple, fragment: DuelVFXShaders.shockRippleFragment)
+        configureShaderTemplate(crescentTemplateMat, texture: DuelProceduralVFXAssets.slashCrescent, fragment: DuelVFXShaders.crescentSlashFragment)
+        configureShaderTemplate(hdrGlowTemplateMat, texture: DuelProceduralVFXAssets.impactCross, fragment: DuelVFXShaders.hdrGlowFragment)
+        configureShaderTemplate(skyBeamTemplateMat, texture: DuelProceduralVFXAssets.energyBeam, fragment: DuelVFXShaders.godRayBeamFragment)
+
+        // Sub-pixel invisible prewarm proxy forces Metal PSO compilation on frame 0 before any strike lands!
+        shaderPrewarmNode.name = "duel.vfx.shaderPrewarm"
+        shaderPrewarmNode.position = SCNVector3(5.0, 0.02, 0.0)
+        shaderPrewarmNode.opacity = 0.002
+        for mat in [rippleTemplateMat, crescentTemplateMat, hdrGlowTemplateMat, skyBeamTemplateMat, debrisLightMat, debrisShadowMat] {
+            let p = SCNPlane(width: 0.004, height: 0.004)
+            p.materials = [mat]
+            let n = SCNNode(geometry: p)
+            n.castsShadow = false
+            shaderPrewarmNode.addChildNode(n)
+        }
+        root.addChildNode(shaderPrewarmNode)
     }
 
     func reset() {
@@ -1555,13 +1605,7 @@ final class DuelOriginalVFX {
         while debrisChunks.count + clamped > 24, !debrisChunks.isEmpty {
             debrisChunks.removeFirst().node.removeFromParentNode()
         }
-        let mat = SCNMaterial()
-        mat.lightingModel = .physicallyBased
-        mat.diffuse.contents = isShadow
-            ? UIColor(red: 0.12, green: 0.11, blue: 0.20, alpha: 1)
-            : UIColor(red: 0.25, green: 0.23, blue: 0.21, alpha: 1)
-        mat.roughness.contents = NSNumber(value: Float(0.94))
-        mat.metalness.contents = NSNumber(value: Float(0.0))
+        let mat = isShadow ? debrisShadowMat : debrisLightMat
 
         for k in 0..<clamped {
             let phase = Float(k) * 1.37 + fx * 3.1
@@ -1597,14 +1641,8 @@ final class DuelOriginalVFX {
                              duration: Int = 10, vertical: Bool = true,
                              hdrBoost: Float = 0.92, spinSpeed: Float = 0) {
         let plane = SCNPlane(width: 1.0, height: 1.0)
-        let mat = SCNMaterial()
-        mat.diffuse.contents = texture ?? DuelProceduralVFXAssets.shockRipple
-        mat.lightingModel = .constant
-        mat.isDoubleSided = true
-        mat.transparencyMode = .aOne
-        mat.blendMode = .add
-        mat.writesToDepthBuffer = false
-        mat.shaderModifiers = [.fragment: DuelVFXShaders.shockRippleFragment]
+        let mat = (rippleTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
+        if let texture { mat.diffuse.contents = texture }
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
         mat.setValue(NSNumber(value: min(hdrBoost, 1.08)), forKey: "vfxHdrBoost")
@@ -1624,11 +1662,19 @@ final class DuelOriginalVFX {
                                 vertical: vertical, spinSpeed: spinSpeed))
     }
 
+    private func clonedHDRGlowMaterial(texture: UIImage, color: UIColor, hdrBoost: Float) -> SCNMaterial {
+        let mat = (hdrGlowTemplateMat.copy() as? SCNMaterial) ?? Self.makeHDRGlowMaterial(texture: texture, color: color, hdrBoost: hdrBoost)
+        mat.diffuse.contents = texture
+        mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.18)), forKey: "vfxHdrBoost")
+        return mat
+    }
+
     /// Spawn a punchy SF4 metallic / shadow impact spark flash.
     private func spawnImpactCross(at position: SCNVector3, color: UIColor, peakScale: Float = 0.78,
                                   duration: Int = 8, roll: Float = 0, hdrBoost: Float = 1.45) {
         let plane = SCNPlane(width: 1.0, height: 1.0)
-        let mat = Self.makeHDRGlowMaterial(texture: DuelProceduralVFXAssets.impactCross, color: color, hdrBoost: min(hdrBoost, 1.85))
+        let mat = clonedHDRGlowMaterial(texture: DuelProceduralVFXAssets.impactCross, color: color, hdrBoost: min(hdrBoost, 1.85))
         plane.materials = [mat]
         let node = SCNNode(geometry: plane)
         node.position = position
@@ -1646,7 +1692,7 @@ final class DuelOriginalVFX {
                                   thickness: Float = 0.18, roll: Float = 0.72,
                                   duration: Int = 10, hdrBoost: Float = 1.50) {
         let plane = SCNPlane(width: CGFloat(length * 1.0), height: CGFloat(thickness * 0.88))
-        let mat = Self.makeHDRGlowMaterial(texture: DuelProceduralVFXAssets.slashStreak, color: color, hdrBoost: min(hdrBoost, 1.80))
+        let mat = clonedHDRGlowMaterial(texture: DuelProceduralVFXAssets.slashStreak, color: color, hdrBoost: min(hdrBoost, 1.80))
         plane.materials = [mat]
         let node = SCNNode(geometry: plane)
         node.position = position
@@ -1665,14 +1711,7 @@ final class DuelOriginalVFX {
                                startScale: Float = 0.92, endScale: Float = 1.26,
                                duration: Int = 10, hdrBoost: Float = 1.45) {
         let plane = SCNPlane(width: 1.24, height: 1.24)
-        let mat = SCNMaterial()
-        mat.diffuse.contents = DuelProceduralVFXAssets.slashCrescent
-        mat.lightingModel = .constant
-        mat.isDoubleSided = true
-        mat.transparencyMode = .aOne
-        mat.blendMode = .add
-        mat.writesToDepthBuffer = false
-        mat.shaderModifiers = [.fragment: DuelVFXShaders.crescentSlashFragment]
+        let mat = (crescentTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
         mat.setValue(NSNumber(value: min(hdrBoost, 1.65)), forKey: "vfxHdrBoost")
@@ -1694,7 +1733,7 @@ final class DuelOriginalVFX {
     private func spawnLightning(at position: SCNVector3, color: UIColor, height: Float = 1.25,
                                 roll: Float = 0, duration: Int = 8, hdrBoost: Float = 1.50) {
         let plane = SCNPlane(width: CGFloat(height * 0.28), height: CGFloat(height * 0.92))
-        let mat = Self.makeHDRGlowMaterial(texture: DuelProceduralVFXAssets.lightningArc, color: color, hdrBoost: min(hdrBoost, 1.70))
+        let mat = clonedHDRGlowMaterial(texture: DuelProceduralVFXAssets.lightningArc, color: color, hdrBoost: min(hdrBoost, 1.70))
         plane.materials = [mat]
         let node = SCNNode(geometry: plane)
         node.position = position
@@ -1714,14 +1753,7 @@ final class DuelOriginalVFX {
         let tint = Self.rgbaVector(color, alphaOverride: 0.72)
         for angle in [Float(0), Float.pi * 0.35] {
             let plane = SCNPlane(width: width * 0.85, height: 4.0)
-            let mat = SCNMaterial()
-            mat.diffuse.contents = DuelProceduralVFXAssets.energyBeam
-            mat.lightingModel = .constant
-            mat.isDoubleSided = true
-            mat.transparencyMode = .aOne
-            mat.blendMode = .add
-            mat.writesToDepthBuffer = false
-            mat.shaderModifiers = [.fragment: DuelVFXShaders.godRayBeamFragment]
+            let mat = (skyBeamTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
             mat.setValue(NSValue(scnVector4: tint), forKey: "vfxTint")
             mat.setValue(NSNumber(value: Float(1.45)), forKey: "vfxHdrBoost")
             mat.setValue(NSNumber(value: Float(0.88)), forKey: "vfxOpacity")

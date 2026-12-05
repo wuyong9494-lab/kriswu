@@ -1665,15 +1665,15 @@ final class DuelWorldView: SCNView {
         let activeFrame = koCinematicActive ? koVisualTick : session.animationTick
         for i in 0..<actors.count {
             let fighter = session.game.fighters[i]
-            // Victim shiver during hit-stop, scaled by remaining freeze (heavier hits shake harder and settle as
-            // the freeze runs out). Attackers get only a faint tremor on heavy impacts to sell the contact.
+            // Refined high-frequency damped micro-tremor during hit-stop (smooth at 120Hz ProMotion,
+            // never a jarring ±4.4cm square-wave left/right teleport).
             let isVictimInImpact = fighter.flash > 0 && (fighter.stun > 0 || fighter.knockdown > 0)
-            let isAttackerInHeavyImpact = !isVictimInImpact && fighter.attack != nil && hitStop >= 9
+            let isAttackerInHeavyImpact = !isVictimInImpact && fighter.attack != nil && hitStop >= 7
             let shiverAmp: Float = isVictimInImpact
-                ? min(0.044, 0.010 + 0.0024 * Float(hitStop))
-                : (isAttackerInHeavyImpact ? 0.006 : 0)
+                ? min(0.018, 0.005 + 0.0018 * Float(hitStop))
+                : (isAttackerInHeavyImpact ? 0.003 : 0)
             let shiver: Float = (!reduceMotion && hitStop > 0 && shiverAmp > 0)
-                ? (hitStop % 2 == 0 ? shiverAmp : -shiverAmp)
+                ? Float(sin(CACurrentMediaTime() * 145.0)) * shiverAmp
                 : 0
             let opp = session.game.fighters[1 - i]
             let oppWorldPos = SIMD3<Float>(Float(opp.x) / 1000.0, Float(opp.y) / 1000.0 + 1.38, 0)

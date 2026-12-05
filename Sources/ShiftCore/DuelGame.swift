@@ -620,16 +620,23 @@ public struct DuelGame: Equatable, Sendable {
             return .init(startup: 2, active: 0, recovery: 20, reach: 0, damage: 0, push: 0,
                          knockdown: false, hitStop: 0, shadowGain: 0)
         }
-        let startup = max(7, (raw.startup * 145) / 100)
-        let active = raw.active > 0 ? max(4, (raw.active * 135) / 100) : 0
-        let recovery = max(14, (raw.recovery * 145) / 100)
-        let armorStart = raw.armorStart >= 0 ? (raw.armorStart * 145) / 100 : -1
-        let armorEnd = raw.armorEnd >= 0 ? (raw.armorEnd * 140) / 100 : -1
-        // SF4-style hit-stop weight tiers: light jabs freeze briefly (5-6 ticks) so strings stay snappy,
-        // while heavies / throws / shadow finishers get a pronounced crunch (8-15 ticks).
+        let startup = max(10, (raw.startup * 175) / 100)
+        let active = raw.active > 0 ? max(5, (raw.active * 150) / 100) : 0
+        let recovery = max(18, (raw.recovery * 175) / 100)
+        let armorStart = raw.armorStart >= 0 ? (raw.armorStart * 170) / 100 : -1
+        let armorEnd = raw.armorEnd >= 0 ? (raw.armorEnd * 160) / 100 : -1
+        // Crisp martial-arts hit-stop weight tiers (3-4f lights, 5-7f directional/finishers, 8-9f heavies):
+        // tactile steel crunch without the jarring 15-frame (250ms) full-scene freeze stutter.
         let hitStop: Int = {
             guard raw.hitStop > 0 else { return 0 }
-            return raw.hitStop <= 5 ? raw.hitStop + 1 : min(15, raw.hitStop * 2 - 4)
+            switch raw.hitStop {
+            case ...4: return 3
+            case 5: return 4
+            case 6: return 5
+            case 7: return 6
+            case 8: return 7
+            default: return min(9, raw.hitStop - 1)
+            }
         }()
         // Startup/active/recovery are stretched for readable animation; stun must absorb the same stretch,
         // otherwise every light becomes punishable on block (jab was -8). Preserve the authored advantage.
@@ -638,7 +645,7 @@ public struct DuelGame: Equatable, Sendable {
             ? max((raw.stunTicks * 125) / 100, raw.stunTicks + timingStretch)
             : raw.stunTicks
         let blockStunTicks = raw.blockStunTicks > 0
-            ? max((raw.blockStunTicks * 120) / 100, raw.blockStunTicks + (timingStretch * 85) / 100)
+            ? max((raw.blockStunTicks * 125) / 100, raw.blockStunTicks + (timingStretch * 88) / 100)
             : raw.blockStunTicks
         let chipBps = raw.isShadow ? min(raw.chipBps, 2400) : min(raw.chipBps, 1200)
         return .init(
@@ -1333,10 +1340,10 @@ public struct DuelGame: Equatable, Sendable {
             if var attack = fighters[i].attack {
                 attack.age += 1
                 let data = moveData(forFighter: i, move: attack.move, chargeTicks: attack.chargeTicks)
-                // Snappy SF4 combo cancel: jab -> cross -> finisher chains right as active frames complete!
+                // Readable SF4 combo chain: allow 4 frames of visible blade follow-through after active frames before chaining!
                 if ruleset == .shadowArena && attack.comboQueued && attack.connected &&
                     data.cancelAfterActive && attack.move != .finisher &&
-                    attack.age >= data.startup + data.active {
+                    attack.age >= data.startup + data.active + 4 {
                     fighters[i].attack = Attack(move: attack.move == .jab ? .cross : .finisher)
                 } else if attack.age >= data.duration {
                     let isNonStrike = attack.move.isRoll || attack.move.isDash
@@ -2839,7 +2846,7 @@ public struct DuelGame: Equatable, Sendable {
                         events.append(.hit(attacker: defender, damage: counterDmg))
                     }
                 }
-                hitStop = max(hitStop, 11)
+                hitStop = max(hitStop, 8)
                 events.append(.perfectParry(defender: defender, attacker: attacker))
                 fighters[defender] = target
                 return
@@ -2860,7 +2867,7 @@ public struct DuelGame: Equatable, Sendable {
                     target.guardMeter = 420
                     target.flash = 10
                     target.velocityX = direction * 95
-                    hitStop = max(hitStop, 10)
+                    hitStop = max(hitStop, 8)
                     events.append(.guardBreak(defender: defender))
                     fighters[defender] = target
                     return
@@ -2895,7 +2902,7 @@ public struct DuelGame: Equatable, Sendable {
                 if target.health == 0 { target.knockdown = 43 }
                 events.append(.blocked(defender: defender))
                 if actualChip > 0 { events.append(.chipDamage(attacker: attacker, damage: actualChip)) }
-                hitStop = max(hitStop, ruleset == .shadowArena ? min(9, max(3, (data.hitStop * 55) / 100)) : 4)
+                hitStop = max(hitStop, ruleset == .shadowArena ? min(5, max(2, (data.hitStop * 45) / 100)) : 4)
                 if shogunStates[attacker] != nil && !isCompanion {
                     awardShogunShadow(to: attacker, amount: max(6, data.shadowGain / 2))
                 }
@@ -3694,10 +3701,10 @@ public struct DuelGame: Equatable, Sendable {
             target.x = min(Self.rightWall, max(Self.leftWall, target.x + direction * push))
         }
         if ruleset == .shadowArena && !isCompanion {
-            // Intermediate hits of a string only get a short "tick" freeze so the rhythm stays fluid;
-            // the final hit carries the full weighted crunch. Stacked counter/head/crit bonuses are capped.
-            if isMultiHitIntermediate { effectiveHitStop = min(effectiveHitStop, 4) }
-            effectiveHitStop = min(16, effectiveHitStop)
+            // Intermediate hits of a string get a razor-short 2-tick impulse so multi-hit combos stay buttery smooth;
+            // the final hit carries the weighted crunch (capped at 10 ticks = 166ms, never a 250ms freeze stutter).
+            if isMultiHitIntermediate { effectiveHitStop = min(effectiveHitStop, 2) }
+            effectiveHitStop = min(10, effectiveHitStop)
         }
         hitStop = max(hitStop, effectiveHitStop)
         target.flash = 8; fighters[defender] = target
@@ -3867,7 +3874,7 @@ public struct DuelGame: Equatable, Sendable {
 
     private mutating func botInput() -> Input {
         let interval = ruleset == .shadowArena
-            ? (difficulty == .learning ? 30 : (difficulty == .master ? 9 : 15))
+            ? (difficulty == .learning ? 32 : (difficulty == .master ? 12 : 19))
             : (difficulty == .learning ? 24 : (difficulty == .master ? 7 : 10))
         var input = botHeld; input.taps = []; input.weaponCommand = nil; input.vertical = 0; input.dashDirection = 0
         guard frame % interval == 0 else { return input }
