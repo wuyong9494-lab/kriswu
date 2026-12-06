@@ -110,40 +110,42 @@ final class DuelPerformanceGovernor: NSObject, ObservableObject {
     private static func makeProfile(for tier: Tier) -> ActiveProfile {
         switch tier {
         case .ultra120:
+            // Lock SceneKit strictly to 60Hz matching the 60Hz combat clock so ProMotion never wastes
+            // 50% GPU rendering duplicate poses or drifting into 80/48Hz beat-frequency judder!
             return ActiveProfile(
                 tier: .ultra120,
-                preferredFramesPerSecond: 120,
-                scaleMultiplier: 1.0,
-                shadowMapDimension: 2048,
+                preferredFramesPerSecond: 60,
+                scaleMultiplier: 0.78,
+                shadowMapDimension: 1024,
                 allowsCinematicPostFX: true,
-                allowsAmbientOcclusion: true,
-                particleBirthMultiplier: 1.0
+                allowsAmbientOcclusion: false,
+                particleBirthMultiplier: 0.90
             )
         case .high60:
             return ActiveProfile(
                 tier: .high60,
                 preferredFramesPerSecond: 60,
-                scaleMultiplier: 0.95,
+                scaleMultiplier: 0.74,
                 shadowMapDimension: 1024,
                 allowsCinematicPostFX: true,
-                allowsAmbientOcclusion: true,
-                particleBirthMultiplier: 0.85
+                allowsAmbientOcclusion: false,
+                particleBirthMultiplier: 0.80
             )
         case .balanced60:
             return ActiveProfile(
                 tier: .balanced60,
                 preferredFramesPerSecond: 60,
-                scaleMultiplier: 0.85,
+                scaleMultiplier: 0.68,
                 shadowMapDimension: 1024,
-                allowsCinematicPostFX: true,
+                allowsCinematicPostFX: false,
                 allowsAmbientOcclusion: false,
-                particleBirthMultiplier: 0.65
+                particleBirthMultiplier: 0.60
             )
         case .thermalSafe60:
             return ActiveProfile(
                 tier: .thermalSafe60,
                 preferredFramesPerSecond: 60,
-                scaleMultiplier: 0.72,
+                scaleMultiplier: 0.60,
                 shadowMapDimension: 512,
                 allowsCinematicPostFX: false,
                 allowsAmbientOcclusion: false,

@@ -1919,26 +1919,20 @@ private struct DuelPreparingOriginalMatch: View {
                         }
                     }
                 }()
-                _ = await (vfxReady, stageReady, heroesReady)
+                let needsRetainer = heroes.contains(.wuYong)
+                let needsChain = heroes.contains(.gale)
+                let needsPillar = heroes.contains(.ember)
+                async let propsReady: Void = {
+                    if needsRetainer { _ = await DuelEnvironmentAssetCache.loadRetainerAsync() }
+                    if needsChain { _ = await DuelEnvironmentAssetCache.loadLegionChainAsync() }
+                    if needsPillar { _ = await DuelEnvironmentAssetCache.loadMonkeyPillarAsync() }
+                }()
+                _ = await (vfxReady, stageReady, heroesReady, propsReady)
                 if !Task.isCancelled {
+                    // Pre-cache 3D HUD portraits (including Liu Quanwei Shadow Beast) & ground decals BEFORE Frame 0!
+                    DuelHeroPortraitRenderer.shared.prewarm(heroes: Array(heroes))
+                    DuelGroundDecalPool.prewarmTextures()
                     ready = true
-                    // Prewarm hero 3D props asynchronously after battle starts (never needed on frame 0).
-                    let needsRetainer = heroes.contains(.wuYong)
-                    let needsChain = heroes.contains(.gale)
-                    let needsPillar = heroes.contains(.ember)
-                    if needsRetainer || needsChain || needsPillar {
-                        Task(priority: .utility) {
-                            if needsRetainer {
-                                _ = await DuelEnvironmentAssetCache.loadRetainerAsync()
-                            }
-                            if needsChain {
-                                _ = await DuelEnvironmentAssetCache.loadLegionChainAsync()
-                            }
-                            if needsPillar {
-                                _ = await DuelEnvironmentAssetCache.loadMonkeyPillarAsync()
-                            }
-                        }
-                    }
                 }
             }
         }

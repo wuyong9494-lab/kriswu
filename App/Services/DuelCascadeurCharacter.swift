@@ -177,10 +177,15 @@ final class DuelCascadeurCharacterAsset {
     let alternateRightFootNodeIndex: Int?
     let alternateRightHandNodeIndex: Int?
     let alternateLeftHandNodeIndex: Int?
+    let pelvisNodeIndex: Int?
+    let alternatePelvisNodeIndex: Int?
     let alternateSpineNodeIndex: Int?
     let alternateNeckNodeIndex: Int?
     let alternateHeadNodeIndex: Int?
 
+    static let pelvisCandidates = [
+        "pelvis", "Pelvis", "hips", "Hips", "mixamorig:Hips", "Bip001 Pelvis", "J_Bip_C_Hips"
+    ]
     static let rightHandCandidates = [
         "weapon_socket_r", "weapon_r", "Weapon_R", "RightHand", "mixamorig:RightHand",
         "hand_r", "hand.R", "Hand_R", "R_Hand", "Bip001 R Hand", "J_Bip_R_Hand", "wrist_r", "Wrist_R"
@@ -299,6 +304,9 @@ final class DuelCascadeurCharacterAsset {
         isAlternate: Bool = false,
         bladeBoneIndex: Int? = nil,
         bladeTipLocal: SIMD3<Float> = SIMD3<Float>(0, 0, 0.90),
+        bladeSecondaryBoneIndex: Int? = nil,
+        bladeSecondaryTipLocal: SIMD3<Float>? = nil,
+        pelvisNodeIndex: Int? = nil,
         leftFootIndex: Int? = nil,
         rightFootIndex: Int? = nil
     ) -> (map: [ClipRole: String], starts: [String: Float], strikePeaks: [String: Float], followThroughEnds: [String: Float]) {
@@ -349,69 +357,109 @@ final class DuelCascadeurCharacterAsset {
                 let sampleCount = max(4, min(150, Int((span / sampleDt).rounded(.up)) + 1))
                 let stepSec = span / Float(sampleCount - 1)
                 var speeds = [Float](repeating: 0, count: sampleCount)
-                var prevBlade: SIMD3<Float>? = nil
+                var strikeScore = [Float](repeating: 0, count: sampleCount)
+                var prevBladeA: SIMD3<Float>? = nil
+                var prevBladeB: SIMD3<Float>? = nil
                 var prevFootL: SIMD3<Float>? = nil
                 var prevFootR: SIMD3<Float>? = nil
                 var maxSpeed: Float = 0
+                var maxScore: Float = 0
 
                 for s in 0..<sampleCount {
                     let t = start + Float(s) * stepSec
                     scratchPose.reset(from: loadedModel.restPose)
                     clip.sample(at: t, into: &scratchPose)
+                    let pelvisZ: Float = pelvisNodeIndex.map {
+                        loadedModel.worldPosition(ofLocalPoint: .zero, onNode: $0, in: scratchPose).z
+                    } ?? 0
                     var v: Float = 0
+                    var fwdZ: Float = -10
+                    var fwdVel: Float = 0
                     if isKickClip {
                         if let lf = leftFootIndex {
                             let p = loadedModel.worldPosition(ofLocalPoint: .zero, onNode: lf, in: scratchPose)
-                            if let prev = prevFootL { v = max(v, simd_distance(p, prev) / stepSec) }
+                            fwdZ = max(fwdZ, p.z - pelvisZ)
+                            if let prev = prevFootL {
+                                v = max(v, simd_distance(p, prev) / stepSec)
+                                fwdVel = max(fwdVel, (p.z - prev.z) / stepSec)
+                            }
                             prevFootL = p
                         }
                         if let rf = rightFootIndex {
                             let p = loadedModel.worldPosition(ofLocalPoint: .zero, onNode: rf, in: scratchPose)
-                            if let prev = prevFootR { v = max(v, simd_distance(p, prev) / stepSec) }
+                            fwdZ = max(fwdZ, p.z - pelvisZ)
+                            if let prev = prevFootR {
+                                v = max(v, simd_distance(p, prev) / stepSec)
+                                fwdVel = max(fwdVel, (p.z - prev.z) / stepSec)
+                            }
                             prevFootR = p
                         }
                     } else if let bladeIdx = bladeBoneIndex {
-                        let p = loadedModel.worldPosition(ofLocalPoint: bladeTipLocal, onNode: bladeIdx, in: scratchPose)
-                        if let prev = prevBlade { v = simd_distance(p, prev) / stepSec }
-                        prevBlade = p
+                        let pA = loadedModel.worldPosition(ofLocalPoint: bladeTipLocal, onNode: bladeIdx, in: scratchPose)
+                        fwdZ = max(fwdZ, pA.z - pelvisZ)
+                        if let prev = prevBladeA {
+                            v = max(v, simd_distance(pA, prev) / stepSec)
+                            fwdVel = max(fwdVel, (pA.z - prev.z) / stepSec)
+                        }
+                        prevBladeA = pA
+                        if let tipB = bladeSecondaryTipLocal, let secIdx = bladeSecondaryBoneIndex ?? bladeBoneIndex {
+                            let pB = loadedModel.worldPosition(ofLocalPoint: tipB, onNode: secIdx, in: scratchPose)
+                            fwdZ = max(fwdZ, pB.z - pelvisZ)
+                            if let prev = prevBladeB {
+                                v = max(v, simd_distance(pB, prev) / stepSec)
+                                fwdVel = max(fwdVel, (pB.z - prev.z) / stepSec)
+                            }
+                            prevBladeB = pB
+                        }
                     }
                     speeds[s] = v
-                    if Float(s) * stepSec <= span * 0.78 && v > maxSpeed {
-                        maxSpeed = v
+                    // Reward genuine forward strike extension & forward velocity (rejects backward windup cock-backs!).
+                    let reachGate: Float = fwdZ > 0.25 ? (0.45 + min(2.4, fwdZ)) : 0.15
+                    let score = (v * 0.55 + max(0, fwdVel) * 0.90) * reachGate
+                    strikeScore[s] = score
+                    let offsetSec = Float(s) * stepSec
+                    if offsetSec <= span * 0.78 {
+                        if v > maxSpeed { maxSpeed = v }
+                        if offsetSec >= min(0.16, span * 0.22) && score > maxScore {
+                            maxScore = score
+                        }
                     }
                 }
 
-                if maxSpeed > 1.2 {
-                    // Anchor on the first decisive impact velocity peak (so multi-hit strings sync hit #1 cleanly!).
-                    let searchEnd = min(sampleCount - 1, max(2, Int((span * 0.76) / stepSec)))
-                    let peakThreshold = maxSpeed * 0.68
-                    var peakIdx = 1
+                if maxSpeed > 1.0 && maxScore > 0.1 {
+                    // Ignore early stance-entry / backswing frames (< 0.16s on normal clips) and anchor cleanly
+                    // on the first decisive FORWARD strike cluster!
+                    let minStartSec = min(0.16, span * 0.22)
+                    let searchStart = max(1, Int((minStartSec / stepSec).rounded(.up)))
+                    let searchEnd = min(sampleCount - 1, max(searchStart, Int((span * 0.76) / stepSec)))
+                    let peakThreshold = maxScore * 0.62
+                    var peakIdx = searchStart
                     var peakVal: Float = 0
                     var foundFirstCluster = false
-                    for s in 1...searchEnd {
-                        let v = speeds[s]
+                    for s in searchStart...searchEnd {
+                        let sc = strikeScore[s]
                         if !foundFirstCluster {
-                            if v >= peakThreshold {
+                            if sc >= peakThreshold {
                                 foundFirstCluster = true
-                                peakVal = v
+                                peakVal = sc
                                 peakIdx = s
                             }
                         } else {
-                            if v >= peakVal {
-                                peakVal = v
+                            if sc >= peakVal {
+                                peakVal = sc
                                 peakIdx = s
-                            } else if v < peakThreshold * 0.65 {
+                            } else if sc < peakThreshold * 0.65 {
                                 break
                             }
                         }
                     }
                     if !foundFirstCluster {
-                        for s in 1...searchEnd where speeds[s] > peakVal {
-                            peakVal = speeds[s]
+                        for s in searchStart...searchEnd where strikeScore[s] > peakVal {
+                            peakVal = strikeScore[s]
                             peakIdx = s
                         }
                     }
-                    let peakOffset = max(0.03, Float(peakIdx) * stepSec)
+                    let peakOffset = max(0.06, Float(peakIdx) * stepSec)
                     strikePeaks[clipName] = peakOffset
 
                     // Detect end of real follow-through motion so dead trailing idle holds don't steal playback budget!
@@ -423,7 +471,7 @@ final class DuelCascadeurCharacterAsset {
                             break
                         }
                     }
-                    let endOffset = min(span, max(peakOffset + 0.18, Float(lastActiveIdx) * stepSec + 0.14))
+                    let endOffset = min(span, max(peakOffset + 0.22, Float(lastActiveIdx) * stepSec + 0.14))
                     followThroughEnds[clipName] = endOffset
                     continue
                 }
@@ -440,7 +488,7 @@ final class DuelCascadeurCharacterAsset {
                 for k in 0..<(times.count - 1) {
                     let t0 = times[k]
                     let t1 = times[k + 1]
-                    guard t0 >= start + 0.02, t0 <= searchCutoff else { continue }
+                    guard t0 >= start + 0.08, t0 <= searchCutoff else { continue }
                     let dt = max(0.001, t1 - t0)
                     let i0 = k * 4, i1 = (k + 1) * 4
                     let dot = min(1.0, abs(
@@ -466,11 +514,7 @@ final class DuelCascadeurCharacterAsset {
         let sortedKeys = sourceClips.keys.sorted()
         var resolved: [ClipRole: String] = [:]
         for role in ClipRole.allCases {
-            var aliases = role.aliases
-            if isAlternate && role == .emperorBeastShadowJump {
-                // Shadow Beast's real 6.9s leaping shadow slam clip is stored at `skill1`.
-                aliases = ["skill1"] + aliases
-            }
+            let aliases = role.aliases
             var matched: String?
             for alias in aliases {
                 if let exact = lowerToActual[alias] { matched = exact; break }
@@ -542,17 +586,19 @@ final class DuelCascadeurCharacterAsset {
             }
         }
 
-        // Resolve bones FIRST so buildClipLookup can track true 3D blade-tip & foot-tip velocity!
+        // Resolve bones FIRST so buildClipLookup can track true 3D blade-tip & foot-tip forward velocity!
         let rHandIdx = Self.findBone(in: loadedModel, customName: resolvedConfig.rightWeapon?.boneName, defaults: Self.rightHandCandidates)
         let lHandIdx = Self.findBone(in: loadedModel, customName: resolvedConfig.leftWeapon?.boneName, defaults: Self.leftHandCandidates)
         let bNodeIdx = Self.findBone(in: loadedModel, customName: resolvedConfig.bladeBone, defaults: Self.rightHandCandidates)
         let lFootIdx = Self.findBone(in: loadedModel, customName: nil, defaults: Self.leftFootCandidates)
         let rFootIdx = Self.findBone(in: loadedModel, customName: nil, defaults: Self.rightFootCandidates)
+        let pelvisIdx = Self.findBone(in: loadedModel, customName: nil, defaults: Self.pelvisCandidates)
         self.rightHandNodeIndex = rHandIdx
         self.leftHandNodeIndex = lHandIdx
         self.bladeNodeIndex = bNodeIdx
         self.leftFootNodeIndex = lFootIdx
         self.rightFootNodeIndex = rFootIdx
+        self.pelvisNodeIndex = pelvisIdx
         self.spineNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.spineCandidates)
         self.chestNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.chestCandidates)
         self.neckNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.neckCandidates)
@@ -560,21 +606,38 @@ final class DuelCascadeurCharacterAsset {
 
         let tipLocal: SIMD3<Float> = {
             if let to = resolvedConfig.bladeTipOffset, to.count == 3 {
-                let tv = SIMD3<Float>(to[0], to[1], to[2])
-                if let bo = resolvedConfig.bladeBaseOffset, bo.count == 3 {
-                    let bv = SIMD3<Float>(bo[0], bo[1], bo[2])
-                    return simd_length(bv) > simd_length(tv) + 0.15 ? bv : tv
-                }
-                return tv
+                return SIMD3<Float>(to[0], to[1], to[2])
             }
             return SIMD3<Float>(0, 0, 0.90)
         }()
+        // For double-ended weapons like Sun Deng's Jingu Staff, track BOTH ends; for dual-handed Liu Quanwei, track BOTH hands!
+        let secondaryBoneIdx: Int?
+        let secondaryTipLocal: SIMD3<Float>?
+        if hero == .liu, let lHandIdx {
+            secondaryBoneIdx = lHandIdx
+            secondaryTipLocal = SIMD3<Float>(0, 0.262, 0)
+        } else if let bo = resolvedConfig.bladeBaseOffset, bo.count == 3 {
+            let bv = SIMD3<Float>(bo[0], bo[1], bo[2])
+            if simd_length(bv) > 0.45 {
+                secondaryBoneIdx = bNodeIdx ?? rHandIdx
+                secondaryTipLocal = bv
+            } else {
+                secondaryBoneIdx = nil
+                secondaryTipLocal = nil
+            }
+        } else {
+            secondaryBoneIdx = nil
+            secondaryTipLocal = nil
+        }
 
         let mainClips = Self.buildClipLookup(
             for: loadedModel,
             isAlternate: false,
             bladeBoneIndex: bNodeIdx ?? rHandIdx,
             bladeTipLocal: tipLocal,
+            bladeSecondaryBoneIndex: secondaryBoneIdx,
+            bladeSecondaryTipLocal: secondaryTipLocal,
+            pelvisNodeIndex: pelvisIdx,
             leftFootIndex: lFootIdx,
             rightFootIndex: rFootIdx
         )
@@ -586,12 +649,14 @@ final class DuelCascadeurCharacterAsset {
         if let loadedAlt {
             let altLFoot = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.leftFootCandidates)
             let altRFoot = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.rightFootCandidates)
-            let altRHand = Self.findBone(in: loadedAlt, customName: "hand_r", defaults: Self.rightHandCandidates)
-            let altLHand = Self.findBone(in: loadedAlt, customName: "hand_l", defaults: Self.leftHandCandidates)
+            let altRHand = Self.findBone(in: loadedAlt, customName: "f_main4_m_r", defaults: Self.rightHandCandidates)
+            let altLHand = Self.findBone(in: loadedAlt, customName: "f_main4_m_l", defaults: Self.leftHandCandidates)
+            let altPelvis = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.pelvisCandidates)
             self.alternateLeftFootNodeIndex = altLFoot
             self.alternateRightFootNodeIndex = altRFoot
             self.alternateRightHandNodeIndex = altRHand
             self.alternateLeftHandNodeIndex = altLHand
+            self.alternatePelvisNodeIndex = altPelvis
             self.alternateSpineNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.spineCandidates)
             self.alternateNeckNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.neckCandidates)
             self.alternateHeadNodeIndex = Self.findBone(in: loadedAlt, customName: nil, defaults: Self.headCandidates)
@@ -599,7 +664,10 @@ final class DuelCascadeurCharacterAsset {
                 for: loadedAlt,
                 isAlternate: true,
                 bladeBoneIndex: altRHand,
-                bladeTipLocal: SIMD3<Float>(0, 0, 0.44),
+                bladeTipLocal: SIMD3<Float>(0, -0.35, 0),
+                bladeSecondaryBoneIndex: altLHand,
+                bladeSecondaryTipLocal: altLHand != nil ? SIMD3<Float>(0, 0.35, 0) : nil,
+                pelvisNodeIndex: altPelvis,
                 leftFootIndex: altLFoot,
                 rightFootIndex: altRFoot
             )
@@ -616,6 +684,7 @@ final class DuelCascadeurCharacterAsset {
             self.alternateRightFootNodeIndex = nil
             self.alternateRightHandNodeIndex = nil
             self.alternateLeftHandNodeIndex = nil
+            self.alternatePelvisNodeIndex = nil
             self.alternateSpineNodeIndex = nil
             self.alternateNeckNodeIndex = nil
             self.alternateHeadNodeIndex = nil
@@ -1366,25 +1435,16 @@ final class DuelCascadeurCharacterInstance {
                 let faceNormalFix = """
                 \n\(faceMarker)
                 {
+                    // Smooth outward vertex normals + front-hemisphere guard eliminate any dark back-face blotches.
                     if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
-                    // Normalize over-exposed photo-scanned skin highlights so faces match forged armor dynamic range!
-                    float3 skinC = _surface.diffuse.rgb;
-                    float skinLuma = dot(skinC, float3(0.2126, 0.7152, 0.0722));
-                    float skinDamp = mix(0.92, 0.74, smoothstep(0.28, 0.72, skinLuma));
-                    // Subtle downward under-chin/brow ambient occlusion sculpting
-                    float chinShade = mix(0.84, 1.0, smoothstep(-0.65, 0.15, _surface.normal.y));
-                    skinC *= skinDamp * chinShade;
-                    // Energy-conserving hemoglobin warmth along grazing jaw/cheek terminator (no peak blow-out!)
                     float ndvFace = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
                     float rimFace = 1.0 - ndvFace;
-                    float sssBand = pow(rimFace, 1.7) * (1.0 - rimFace * 0.78);
-                    skinC *= mix(float3(1.0), float3(1.06, 0.96, 0.91), sssBand);
-                    _surface.diffuse.rgb = max(skinC, float3(0.0));
-                    // Natural SF4 dielectric skin micro-specular (0.44 cheekbones/nose -> 0.60 matte temple)
-                    _surface.roughness = clamp(_surface.roughness, 0.44, 0.60);
+                    // Gentle warm hemoglobin subsurface wrap across cheek/jaw terminator (never darkens faces!).
+                    float sssTerminator = pow(rimFace, 1.8) * (1.0 - rimFace * 0.72);
+                    _surface.diffuse.rgb += _surface.diffuse.rgb * float3(0.14, 0.055, 0.030) * sssTerminator;
+                    _surface.roughness = clamp(_surface.roughness, 0.64, 0.80);
                 }
                 """
-                let hasExplicitTangents = geom.sources(for: .tangent).isEmpty == false
                 for mat in geom.materials {
                     mat.isDoubleSided = true
                     var mods = mat.shaderModifiers ?? [:]
@@ -1395,18 +1455,20 @@ final class DuelCascadeurCharacterInstance {
                             : "#pragma body\n" + existing + faceNormalFix
                         mat.shaderModifiers = mods
                     }
-                    // Skin is strictly dielectric; kill stray metallic texture channels.
+                    // Skin is strictly dielectric; kill stray metallic texture channels that crush faces to black.
                     mat.metalness.contents = NSNumber(value: Float(0.0))
                     mat.metalness.intensity = 0.0
-                    // Unlock realistic micro-pore & brow normal detail when explicit VEC4 TANGENTs are baked!
-                    if mat.normal.contents != nil {
-                        let maxCap: CGFloat = hasExplicitTangents ? 0.58 : 0.22
-                        mat.normal.intensity = min(mat.normal.intensity, maxCap)
-                    }
+                    // Disable normal maps & AO on donor heads so mixed-UV seams can NEVER create black triangles on faces!
+                    mat.normal.contents = nil
+                    mat.normal.intensity = 0.0
+                    mat.ambientOcclusion.contents = nil
+                    mat.ambientOcclusion.intensity = 0.0
                     if let roughNum = mat.roughness.contents as? NSNumber {
-                        mat.roughness.contents = NSNumber(value: max(0.46, min(0.60, roughNum.floatValue)))
+                        if roughNum.floatValue < 0.64 {
+                            mat.roughness.contents = NSNumber(value: Float(0.68))
+                        }
                     } else if mat.roughness.contents != nil {
-                        mat.roughness.intensity = max(0.52, min(0.68, mat.roughness.intensity))
+                        mat.roughness.intensity = max(mat.roughness.intensity, 0.76)
                     }
                 }
             } else {
@@ -1788,6 +1850,10 @@ final class DuelCascadeurCharacterInstance {
             blendElapsedTicks = max(blendElapsedTicks, simBlendElapsed)
         }
 
+        let clampPelvisForward = fighter.attack != nil &&
+            !(fighter.attack?.move.isRoll == true || fighter.attack?.move.isDash == true) &&
+            !(role == .monkeyAscensionPerch || role == .monkeyAscensionPlunge || role == .monkeyHeavenlyPillar)
+
         if useAlternateForm, let altModel = asset.alternateModel, let altInst = alternateInstance,
            var curAltPose = alternatePose, var curAltTrans = alternateTransition {
             if lastKey != key {
@@ -1802,6 +1868,12 @@ final class DuelCascadeurCharacterInstance {
                 if weight > 0.001 {
                     curAltPose.blend(toward: curAltTrans, weight: weight, nodes: altModel.animated)
                 }
+            }
+            if clampPelvisForward, let pIdx = asset.alternatePelvisNodeIndex,
+               pIdx < curAltPose.translation.count, pIdx < altModel.restPose.translation.count {
+                let restZ = altModel.restPose.translation[pIdx].z
+                let dz = curAltPose.translation[pIdx].z - restZ
+                curAltPose.translation[pIdx].z = restZ + max(-0.08, min(0.08, dz))
             }
             for nodeIndex in altModel.animated {
                 altInst.nodes[nodeIndex].simdTransform = curAltPose.transform(nodeIndex)
@@ -1821,6 +1893,12 @@ final class DuelCascadeurCharacterInstance {
                 if weight > 0.001 {
                     pose.blend(toward: transition, weight: weight, nodes: asset.model.animated)
                 }
+            }
+            if clampPelvisForward, let pIdx = asset.pelvisNodeIndex,
+               pIdx < pose.translation.count, pIdx < asset.model.restPose.translation.count {
+                let restZ = asset.model.restPose.translation[pIdx].z
+                let dz = pose.translation[pIdx].z - restZ
+                pose.translation[pIdx].z = restZ + max(-0.08, min(0.08, dz))
             }
             for nodeIndex in asset.model.animated {
                 instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
@@ -2251,11 +2329,15 @@ final class DuelCascadeurCharacterInstance {
     func weaponBladeWorldSegments() -> [(base: SIMD3<Float>, tip: SIMD3<Float>)] {
         if showingAlternateForm, let altInst = alternateInstance {
             var beastClaws: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
-            for handIdx in [asset.alternateRightHandNodeIndex, asset.alternateLeftHandNodeIndex].compactMap({ $0 })
-                where altInst.nodes.indices.contains(handIdx) {
+            let clawSpecs: [(idx: Int?, dirY: Float)] = [
+                (asset.alternateRightHandNodeIndex, -0.36),
+                (asset.alternateLeftHandNodeIndex, 0.36)
+            ]
+            for (handIdxOpt, dirY) in clawSpecs {
+                guard let handIdx = handIdxOpt, altInst.nodes.indices.contains(handIdx) else { continue }
                 let m = altInst.nodes[handIdx].simdWorldTransform
-                let base4 = m * SIMD4<Float>(0, 0, -0.05, 1)
-                let tip4 = m * SIMD4<Float>(0, 0, 0.44, 1)
+                let base4 = m * SIMD4<Float>(0, -dirY * 0.14, 0, 1)
+                let tip4 = m * SIMD4<Float>(0, dirY, 0, 1)
                 let base = SIMD3<Float>(base4.x, base4.y, base4.z)
                 let tip = SIMD3<Float>(tip4.x, tip4.y, tip4.z)
                 if base.x.isFinite && tip.x.isFinite && simd_distance(base, tip) > 0.08 {
@@ -2281,8 +2363,24 @@ final class DuelCascadeurCharacterInstance {
                 let tip4 = m * SIMD4<Float>(tipLocal.x, tipLocal.y, tipLocal.z, 1)
                 let base = SIMD3<Float>(base4.x, base4.y, base4.z)
                 let tip = SIMD3<Float>(tip4.x, tip4.y, tip4.z)
+                var segments: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
                 if base.x.isFinite && tip.x.isFinite && simd_distance(base, tip) > 0.08 {
-                    return [(base, tip)]
+                    segments.append((base, tip))
+                }
+                if asset.hero == .liu,
+                   let lIdx = asset.leftHandNodeIndex,
+                   instance.nodes.indices.contains(lIdx) {
+                    let lm = instance.nodes[lIdx].simdWorldTransform
+                    let lBase4 = lm * SIMD4<Float>(0, 0.04, 0, 1)
+                    let lTip4 = lm * SIMD4<Float>(0, 0.262, 0, 1)
+                    let lBase = SIMD3<Float>(lBase4.x, lBase4.y, lBase4.z)
+                    let lTip = SIMD3<Float>(lTip4.x, lTip4.y, lTip4.z)
+                    if lBase.x.isFinite && lTip.x.isFinite && simd_distance(lBase, lTip) > 0.08 {
+                        segments.append((lBase, lTip))
+                    }
+                }
+                if !segments.isEmpty {
+                    return segments
                 }
             }
         }
@@ -2317,11 +2415,8 @@ final class DuelCascadeurCharacterInstance {
         return out
     }
 
-    /// Private SF4 Shogun GLB clips were exported at Blender's 24fps timeline. Applying a gentle 1.12x
-    /// tempo alignment keeps Wu Yong's heavy Odachi swings deliberate, weighty, and readable.
-    private var sourceFPSCorrection: Float {
-        (asset.hero == .wuYong && asset.config.embeddedWeapons == true) ? 1.12 : 1.0
-    }
+    /// All 5 private hero GLBs are normalized to uniform 30.0fps native SF4 timeline in Wave 6A.
+    private var sourceFPSCorrection: Float { 1.0 }
 
     private func naturalDurationSeconds(for role: DuelCascadeurCharacterAsset.ClipRole, alternate: Bool = false) -> Float {
         if alternate, let altModel = asset.alternateModel,
@@ -2380,9 +2475,9 @@ final class DuelCascadeurCharacterInstance {
         return min(1.0, (elapsedSec * effectiveRate) / naturalSec)
     }
 
-    /// Locks every attack clip onto its true 3D blade-tip / foot-tip impact apex so hitboxes, sparks,
-    /// and steel audio fire ON visual blade contact (zero early phantom hits), and warps follow-through
-    /// cleanly to `followThroughEndSeconds` so full multi-hit & finisher arcs always play to completion.
+    /// Locks every attack clip onto its true 3D blade-tip / foot-tip impact apex at authentic ~1.0x SF4
+    /// tempo (NEVER 2x fast-forward!) so windup, blade contact, hitboxes, sparks, and follow-through stay
+    /// 100% locked together.
     private func attackProgress(
         for role: DuelCascadeurCharacterAsset.ClipRole,
         elapsedTicks: Float,
@@ -2391,45 +2486,45 @@ final class DuelCascadeurCharacterInstance {
         totalTicks: Int,
         hitCount: Int,
         alternate: Bool,
-        maxRate: Float = 1.68
+        maxRate: Float = 1.18
     ) -> Float {
         let naturalSec = max(0.05, naturalDurationSeconds(for: role, alternate: alternate))
         let elapsedSec = max(0, elapsedTicks) / 60.0
         let moveSec = max(0.24, Float(max(1, totalTicks)) / 60.0)
         let targetEndSec = min(naturalSec, followThroughEndSeconds(for: role, alternate: alternate) ?? naturalSec)
-        // Aim physical blade-tip impact apex cleanly on the first active hitbox tick!
-        let targetApexSec = max(0.08, (Float(max(1, startupTicks)) + 0.5) / 60.0)
+        // Aim physical blade-tip impact apex cleanly inside the opening active window!
+        let targetApexSec = max(0.12, (Float(max(1, startupTicks)) + 1.5) / 60.0)
 
         guard let rawPeak = strikePeakSeconds(for: role, alternate: alternate),
-              rawPeak > 0.02, rawPeak < naturalSec - 0.02 else {
-            let rate = min(maxRate, max(0.86, targetEndSec / moveSec))
+              rawPeak > 0.04, rawPeak < naturalSec - 0.02 else {
+            let rate = min(maxRate, max(0.88, targetEndSec / moveSec))
             return min(1.0, (elapsedSec * rate) / naturalSec)
         }
         let peakSec = rawPeak
-        let maxWindupRate: Float = min(1.88, maxRate + 0.20)
-        let minWindupRate: Float = 0.82
+        let maxWindupRate: Float = min(1.24, maxRate + 0.06)
+        let minWindupRate: Float = 0.86
 
-        // Phase 1 — windup: sync blade-tip peak cleanly onto `targetApexSec` while keeping >=82% telegraph.
+        // Phase 1 — windup: align blade-tip peak cleanly onto `targetApexSec` at authentic ~1.0x speed (<=8% lead-in trim).
         var leadInSec: Float = 0
         var windupRate = peakSec / targetApexSec
         if windupRate > maxWindupRate {
-            leadInSec = min(peakSec * 0.18, peakSec - maxWindupRate * targetApexSec)
+            leadInSec = min(peakSec * 0.08, peakSec - maxWindupRate * targetApexSec)
             windupRate = min(maxWindupRate, (peakSec - leadInSec) / targetApexSec)
         } else if windupRate < minWindupRate {
             windupRate = minWindupRate
-            leadInSec = max(-0.06, peakSec - minWindupRate * targetApexSec)
+            leadInSec = max(-0.04, peakSec - minWindupRate * targetApexSec)
         }
         if elapsedSec <= targetApexSec {
             let sample = leadInSec + elapsedSec * windupRate
             return min(1.0, max(0, sample / naturalSec))
         }
 
-        // Phase 2 — active & follow-through: play cleanly through true blade carry-through end without aborting mid-swing!
+        // Phase 2 — active & follow-through: play weighty SF4 follow-through at ~0.90x-1.16x natural speed!
         let apexSample = min(naturalSec, leadInSec + targetApexSec * windupRate)
-        let tailClipSec = max(0.08, max(targetEndSec, apexSample + 0.14) - apexSample)
-        let tailSimSec = max(0.14, moveSec - targetApexSec)
-        let maxTailRate: Float = hitCount > 1 ? 1.78 : 1.65
-        let tailRate = min(maxTailRate, max(0.84, tailClipSec / tailSimSec))
+        let tailClipSec = max(0.10, max(targetEndSec, apexSample + 0.16) - apexSample)
+        let tailSimSec = max(0.18, moveSec - targetApexSec)
+        let maxTailRate: Float = hitCount > 1 ? 1.18 : 1.14
+        let tailRate = min(maxTailRate, max(0.86, tailClipSec / tailSimSec))
         let sample = apexSample + (elapsedSec - targetApexSec) * tailRate
         return min(1.0, max(0, sample / naturalSec))
     }
@@ -2443,11 +2538,11 @@ final class DuelCascadeurCharacterInstance {
         if fighter.knockdown > 0 {
             if fighter.knockdown <= 24 {
                 let elapsed = max(0, Float(24 - fighter.knockdown) + subframeOffset)
-                let p = realTimeProgress(for: .getUp, elapsedTicks: elapsed, totalTicks: 24, alternate: alt, maxRate: 1.15)
+                let p = realTimeProgress(for: .getUp, elapsedTicks: elapsed, totalTicks: 24, alternate: alt, maxRate: 1.12)
                 return ("getUp", .getUp, p, 6)
             }
             let elapsed = max(0, Float(tick - knockdownStartTick) + subframeOffset)
-            let p = realTimeProgress(for: .knockdown, elapsedTicks: elapsed, totalTicks: 30, alternate: alt, maxRate: 1.08)
+            let p = realTimeProgress(for: .knockdown, elapsedTicks: elapsed, totalTicks: 30, alternate: alt, maxRate: 1.06)
             return ("knockdown", .knockdown, p, 4)
         }
         if case .matchOver(let winner) = phase {
@@ -2459,7 +2554,7 @@ final class DuelCascadeurCharacterInstance {
             let elapsed = max(0, Float(DuelLegionKingState.darkIncarnationInvulnerableTicks - lk.reviveAnimTicks) + subframeOffset)
             let p = realTimeProgress(for: .legionRevive, elapsedTicks: elapsed,
                                      totalTicks: DuelLegionKingState.darkIncarnationInvulnerableTicks,
-                                     alternate: alt, maxRate: 1.12)
+                                     alternate: alt, maxRate: 1.10)
             return ("legionRevive", .legionRevive, p, 4)
         }
         if fighter.frozenTicks > 0 {
@@ -2480,7 +2575,7 @@ final class DuelCascadeurCharacterInstance {
             // Start cleanly near the impact onset (0.6 ticks) with a silky 3-tick cubic crossfade so the
             // defender flows organically into hit recoil without jarring 0-frame pose snapping or multi-hit teleports!
             let elapsed = max(0, Float(tick - stunStartTick) + subframeOffset) + 0.6
-            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(14, stunTotalTicks + 1), alternate: alt, maxRate: 1.12)
+            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(14, stunTotalTicks + 1), alternate: alt, maxRate: 1.10)
             return ("hit.\(hitRole.rawValue).\(stunStartTick)", hitRole, p, 3)
         }
         if case .monkeyKing(let mk) = arenaKit, mk.isPerchedOnPillar, fighter.attack == nil {
@@ -2546,7 +2641,7 @@ final class DuelCascadeurCharacterInstance {
             if attack.move.isRoll || attack.move.isDash {
                 progress = realTimeProgress(for: role, elapsedTicks: elapsedTicks,
                                             totalTicks: max(1, data.duration),
-                                            alternate: alt, maxRate: 1.28)
+                                            alternate: alt, maxRate: 1.12)
             } else {
                 let isBigSpecial = attack.move.isShadowSkill || attack.move == .ultimate || attack.move.isInquisitorLightMove
                 progress = attackProgress(
@@ -2557,7 +2652,7 @@ final class DuelCascadeurCharacterInstance {
                     totalTicks: max(1, data.duration),
                     hitCount: data.hitCount,
                     alternate: alt,
-                    maxRate: isBigSpecial ? 1.72 : 1.65
+                    maxRate: isBigSpecial ? 1.22 : 1.18
                 )
             }
             // Smooth 4-tick cubic blend into every windup & combo transition (never hard-cuts to 0 mid-blend).

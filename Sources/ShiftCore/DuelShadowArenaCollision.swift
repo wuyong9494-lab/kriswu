@@ -16,13 +16,14 @@ public enum DuelShadowArenaCollision {
         public let time: Double
     }
 
-    /// Physical blade / weapon reach in metres measured directly from the 4 new rigged hero GLBs.
-    public static func weaponLengthMeters(for hero: DuelGame.Hero) -> Double {
+    /// Physical blade / weapon reach in metres calibrated directly to the stripped-pelvis 3D hero GLBs
+    /// (including arm extension + weapon length so every visible blade contact registers cleanly!).
+    public static func weaponLengthMeters(for hero: DuelGame.Hero, isBeastForm: Bool = false) -> Double {
         switch hero {
-        case .wuYong: return 1.18   // Shogun Odachi (1.18m)
-        case .liu: return 0.96      // Emperor Martial Gauntlets / Shadow Beast Claws
-        case .gale: return 1.26     // King of the Legion Two-Handed Greatsword (1.26m)
-        case .ember: return 1.15    // Monkey King Extendable Jingu Staff (1.15m)
+        case .wuYong: return 1.62   // Shogun Odachi (1.545m blade + grip/arm reach)
+        case .liu: return isBeastForm ? 1.38 : 1.06  // Emperor Gauntlets vs 1.08x Shadow Beast Claws
+        case .gale: return 1.64     // King of the Legion Two-Handed Greatsword (1.331m blade + arm reach)
+        case .ember: return 1.66    // Monkey King Extendable Jingu Staff (1.869m double-ended staff)
         }
     }
 
@@ -60,12 +61,13 @@ public enum DuelShadowArenaCollision {
 
     /// Swept 3D weapon or kick capsule at normalized active-window progress `t ∈ [0, 1]`.
     static func attackCapsule(for attacker: DuelGame.Fighter, move: DuelGame.Move,
-                              chargeTicks: Int, progress t: Double) -> DuelWeaponCapsule {
+                              chargeTicks: Int, progress t: Double,
+                              isBeastForm: Bool = false) -> DuelWeaponCapsule {
         let fx = Double(attacker.x) / 1000.0
         let fy = Double(attacker.y) / 1000.0
         let dir = Double(attacker.facing)
         let u = min(1.0, max(0.0, t))
-        let baseLen = weaponLengthMeters(for: attacker.hero)
+        let baseLen = weaponLengthMeters(for: attacker.hero, isBeastForm: isBeastForm)
         let isAirborne = attacker.y > 0
 
         // Determine shoulder/hip origin, reach length, arc elevation sweep (rad), and capsule thickness
@@ -79,104 +81,107 @@ public enum DuelShadowArenaCollision {
         switch move {
         case .weaponUp:
             // Rising diagonal uppercut slash — sweeps low-mid straight through opponent's HEAD!
-            originY = 1.18; originFwd = 0.16
-            length = baseLen * 0.96
+            originY = 1.18; originFwd = 0.20
+            length = baseLen * 0.98
             startAngle = -0.35; endAngle = 0.68
-            radius = 0.11
+            radius = 0.13
 
         case .weaponDown:
             if isAirborne {
                 // Airborne diving overhead slash — arcs cleanly downward onto standing & crouching heads!
-                originY = 0.92; originFwd = 0.18
-                length = baseLen * 0.96
+                originY = 0.92; originFwd = 0.20
+                length = baseLen * 0.98
                 startAngle = 0.10; endAngle = -0.82
-                radius = 0.14
+                radius = 0.15
             } else {
                 // Low sweeping crouch slash — hugs floor (y ~ 0.14..0.38m) so jumping opponents vault cleanly over!
-                originY = 0.32; originFwd = 0.18
-                length = baseLen * 0.94
+                originY = 0.32; originFwd = 0.20
+                length = baseLen * 0.96
                 startAngle = -0.14; endAngle = 0.06
-                radius = 0.10
+                radius = 0.12
             }
 
         case .kickDown:
             // Low sweeping leg trip — strictly low height (y ~ 0.12..0.32m), jumpable!
-            originY = 0.24; originFwd = 0.14
-            length = 0.82
+            originY = 0.24; originFwd = 0.16
+            length = isBeastForm ? 1.12 : 0.96
             startAngle = -0.10; endAngle = 0.04
-            radius = 0.10
+            radius = 0.12
 
         case .kickUp:
             if isAirborne {
                 // Jumping diving air-kick — angles downward into standing/crouching opponent instead of whiffing overhead!
-                originY = 0.68; originFwd = 0.14
-                length = 0.96
+                originY = 0.68; originFwd = 0.16
+                length = isBeastForm ? 1.14 : 1.04
                 startAngle = -0.22; endAngle = -0.64
-                radius = 0.15
+                radius = 0.16
             } else {
                 // High roundhouse head kick — arcs upward into Head hurt capsule!
-                originY = 1.12; originFwd = 0.12
-                length = 0.88
+                originY = 1.12; originFwd = 0.14
+                length = isBeastForm ? 1.12 : 0.98
                 startAngle = 0.18; endAngle = 0.66
-                radius = 0.12
+                radius = 0.13
             }
 
         case .kick:
-            originY = 0.98; originFwd = 0.14
-            length = 0.80
+            originY = 0.98; originFwd = 0.16
+            length = isBeastForm ? 1.08 : 0.96
             startAngle = -0.05; endAngle = 0.12
-            radius = 0.12
+            radius = 0.13
 
         case .kickForward:
             originY = 1.04; originFwd = 0.20
-            length = attacker.hero == .wuYong ? 1.08 : 0.92
+            length = attacker.hero == .wuYong ? 1.14 : (isBeastForm ? 1.16 : 1.04)
             startAngle = -0.06; endAngle = 0.14
-            radius = 0.13
+            radius = 0.14
 
         case .kickBack:
-            originY = 1.06; originFwd = 0.14
-            length = 0.90
+            originY = 1.06; originFwd = 0.16
+            length = isBeastForm ? 1.12 : 1.00
             startAngle = 0.02; endAngle = 0.20
-            radius = 0.12
+            radius = 0.13
 
         case .heavy:
             let chargedBonus: Double
-            if attacker.hero == .wuYong && chargeTicks >= DuelShogunState.heavyFullChargeTicks {
-                chargedBonus = 0.52   // Synced to MoveData.reach (2.10m) Iaido full-charge extension
+            if attacker.hero == .wuYong {
+                let chargeRatio = min(1.0, Double(max(0, chargeTicks)) / Double(DuelShogunState.heavyFullChargeTicks))
+                chargedBonus = 0.18 + 0.42 * chargeRatio
             } else if attacker.hero == .ember {
-                chargedBonus = 0.36   // Synced to Monkey King extendable Jingu Staff (1.78m)
+                chargedBonus = 0.42   // Monkey King extendable Jingu Staff heavy slam
+            } else if attacker.hero == .gale {
+                chargedBonus = 0.28   // King of the Legion heavy greatsword thrust
             } else {
-                chargedBonus = 0.14
+                chargedBonus = 0.22
             }
-            originY = 1.24; originFwd = 0.18
+            originY = 1.24; originFwd = 0.20
             length = baseLen + chargedBonus
-            startAngle = 0.58; endAngle = -0.26
-            radius = 0.13
+            startAngle = 0.56; endAngle = -0.26
+            radius = 0.14
 
         case .weaponForward:
-            originY = 1.16; originFwd = 0.20
-            length = baseLen + 0.08
+            originY = 1.16; originFwd = 0.22
+            length = baseLen + (attacker.hero == .ember ? 0.48 : 0.14)
             startAngle = 0.10; endAngle = -0.08
-            radius = 0.11
+            radius = 0.13
 
         case .weaponBack:
-            originY = 1.14; originFwd = 0.14
-            length = baseLen * 0.94
+            originY = 1.14; originFwd = 0.20
+            length = baseLen * 1.02
             startAngle = 0.22; endAngle = -0.15
-            radius = 0.11
+            radius = 0.13
 
         case .shogunFierceReprisal, .midnightRemoval:
             originY = 1.15; originFwd = 0.22
             length = baseLen + 0.34
             startAngle = 0.28; endAngle = -0.22
-            radius = 0.15
+            radius = 0.16
 
         case .shogunDespotism:
             // Synced with MoveData.reach (2.60m) telekinetic Odachi surge!
             originY = 1.18; originFwd = 0.24
-            length = baseLen + 0.88
+            length = baseLen + 0.72
             startAngle = -0.18; endAngle = 0.44
-            radius = 0.16
+            radius = 0.17
 
         case .inquisitorLightSpin:
             originY = 1.48; originFwd = 0.18
@@ -206,16 +211,24 @@ public enum DuelShadowArenaCollision {
             radius = 0.16
 
         case .skill1:
-            originY = 1.12; originFwd = 0.14
-            length = min(baseLen * 0.74, 0.78)
-            startAngle = 0.22; endAngle = -0.14
-            radius = 0.11
+            if attacker.hero == .wuYong {
+                // Wu Yong Ruthless Kick (.skill1) matches .kickForward reach 1:1!
+                originY = 1.04; originFwd = 0.20
+                length = 1.14
+                startAngle = -0.06; endAngle = 0.14
+                radius = 0.14
+            } else {
+                originY = 1.12; originFwd = 0.18
+                length = max(0.96, baseLen * 0.85)
+                startAngle = 0.22; endAngle = -0.14
+                radius = 0.13
+            }
 
         case .skill2, .ultimate:
-            originY = 1.12; originFwd = 0.20
-            length = baseLen + 0.24
+            originY = 1.12; originFwd = 0.22
+            length = baseLen + 0.26
             startAngle = 0.28; endAngle = -0.22
-            radius = 0.16
+            radius = 0.17
 
         case .throwForward, .throwBack:
             // Close grapple grab reach
@@ -226,8 +239,8 @@ public enum DuelShadowArenaCollision {
 
         case .wakeupKick:
             // Low rising ankle sweep from knockdown recovery
-            originY = 0.24; originFwd = 0.14
-            length = 0.98
+            originY = 0.24; originFwd = 0.16
+            length = 1.06
             startAngle = -0.18; endAngle = 0.14
             radius = 0.14
 
@@ -246,17 +259,18 @@ public enum DuelShadowArenaCollision {
             radius = 0.45
 
         case .emperorBeastShadowJump:
-            originY = 1.38; originFwd = 0.20
-            length = 1.55
+            originY = 1.38; originFwd = 0.22
+            length = 1.65
             startAngle = 0.25; endAngle = -0.75
             radius = 0.24
 
         case .legionShadowChain:
-            // 28-link articulated 3D Shadow Chain extending linearly from 0.45m to 4.35m!
+            // 8-link forged-iron 3D Shadow Chain extending in 1:1 lockstep with visual chain!
             originY = 1.15; originFwd = 0.35
-            length = 0.65 + 3.65 * u
+            let extendU = min(1.0, u / 0.55)
+            length = 0.65 + 3.65 * extendU
             startAngle = 0.0; endAngle = 0.0
-            radius = 0.16
+            radius = 0.18
 
         case .legionShadowForward:
             originY = 1.18; originFwd = 0.24
@@ -285,11 +299,11 @@ public enum DuelShadowArenaCollision {
             radius = 0.24
 
         case .jab, .cross, .finisher:
-            originY = 1.16; originFwd = 0.16
-            length = baseLen * (move == .finisher ? 1.04 : move == .cross ? 0.98 : 0.92)
+            originY = 1.16; originFwd = 0.20
+            length = baseLen * (move == .finisher ? 1.06 : move == .cross ? 1.00 : 0.96)
             startAngle = move == .finisher ? 0.38 : 0.16
             endAngle = move == .finisher ? -0.24 : -0.10
-            radius = 0.11
+            radius = 0.13
         }
 
         let angle = startAngle + (endAngle - startAngle) * u
@@ -313,14 +327,15 @@ public enum DuelShadowArenaCollision {
         move: DuelGame.Move,
         chargeTicks: Int,
         activeAge: Int,
-        activeDuration: Int
+        activeDuration: Int,
+        isBeastForm: Bool = false
     ) -> Contact? {
         let span = Double(max(1, activeDuration))
         let t0 = Double(max(0, activeAge)) / span
         let t1 = Double(min(activeDuration, activeAge + 1)) / span
 
-        let attackBefore = attackCapsule(for: attacker, move: move, chargeTicks: chargeTicks, progress: t0)
-        let attackAfter = attackCapsule(for: attacker, move: move, chargeTicks: chargeTicks, progress: t1)
+        let attackBefore = attackCapsule(for: attacker, move: move, chargeTicks: chargeTicks, progress: t0, isBeastForm: isBeastForm)
+        let attackAfter = attackCapsule(for: attacker, move: move, chargeTicks: chargeTicks, progress: t1, isBeastForm: isBeastForm)
         let hurtZones = hurtCapsules(for: defender)
 
         var best: Contact?
@@ -354,14 +369,14 @@ public enum DuelShadowArenaCollision {
     /// Detect authentic SF4 weapon-vs-weapon blade clash when both fighters swing active melee weapons
     /// through the same 3D space on the same tick.
     public static func evaluateBladeClash(
-        first: DuelGame.Fighter, firstMove: DuelGame.Move, firstCharge: Int, firstAge: Int, firstActive: Int,
-        second: DuelGame.Fighter, secondMove: DuelGame.Move, secondCharge: Int, secondAge: Int, secondActive: Int
+        first: DuelGame.Fighter, firstMove: DuelGame.Move, firstCharge: Int, firstAge: Int, firstActive: Int, firstIsBeast: Bool = false,
+        second: DuelGame.Fighter, secondMove: DuelGame.Move, secondCharge: Int, secondAge: Int, secondActive: Int, secondIsBeast: Bool = false
     ) -> (pointX: Int, pointY: Int)? {
         let s1 = Double(max(1, firstActive)), s2 = Double(max(1, secondActive))
-        let a0 = attackCapsule(for: first, move: firstMove, chargeTicks: firstCharge, progress: Double(max(0, firstAge)) / s1)
-        let a1 = attackCapsule(for: first, move: firstMove, chargeTicks: firstCharge, progress: Double(min(firstActive, firstAge + 1)) / s1)
-        let b0 = attackCapsule(for: second, move: secondMove, chargeTicks: secondCharge, progress: Double(max(0, secondAge)) / s2)
-        let b1 = attackCapsule(for: second, move: secondMove, chargeTicks: secondCharge, progress: Double(min(secondActive, secondAge + 1)) / s2)
+        let a0 = attackCapsule(for: first, move: firstMove, chargeTicks: firstCharge, progress: Double(max(0, firstAge)) / s1, isBeastForm: firstIsBeast)
+        let a1 = attackCapsule(for: first, move: firstMove, chargeTicks: firstCharge, progress: Double(min(firstActive, firstAge + 1)) / s1, isBeastForm: firstIsBeast)
+        let b0 = attackCapsule(for: second, move: secondMove, chargeTicks: secondCharge, progress: Double(max(0, secondAge)) / s2, isBeastForm: secondIsBeast)
+        let b1 = attackCapsule(for: second, move: secondMove, chargeTicks: secondCharge, progress: Double(min(secondActive, secondAge + 1)) / s2, isBeastForm: secondIsBeast)
         guard let hit = DuelWeaponCapsule.swept(attackBefore: a0, attackAfter: a1, hurtBefore: b0, hurtAfter: b1) else {
             return nil
         }

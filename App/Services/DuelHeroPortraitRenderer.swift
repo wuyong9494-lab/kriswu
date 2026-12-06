@@ -23,6 +23,17 @@ final class DuelHeroPortraitRenderer {
         return rendered
     }
 
+    /// Pre-renders match portraits (including Liu Quanwei's Shadow Beast form) before combat begins
+    /// so Frame 0 and mid-match transformations never stall `@MainActor`.
+    func prewarm(heroes: [DuelGame.Hero]) {
+        for hero in heroes {
+            _ = portrait(for: hero, alternateForm: false)
+            if hero == .liu {
+                _ = portrait(for: hero, alternateForm: true)
+            }
+        }
+    }
+
     func evictMemoryCaches() {
         cache.removeAll()
     }
@@ -30,10 +41,6 @@ final class DuelHeroPortraitRenderer {
     private func renderOffscreen(asset: DuelCascadeurCharacterAsset, alternateForm: Bool) -> UIImage? {
         let scene = SCNScene()
         scene.background.contents = UIColor.clear
-        if let envURL = DuelEnvironmentAssetCache.bundledHDRURL(named: alternateForm ? "DuelEnv_Shadow" : "DuelEnv_Sunlit") {
-            scene.lightingEnvironment.contents = envURL
-            scene.lightingEnvironment.intensity = 1.25
-        }
 
         let actor = DuelCascadeurCharacterInstance(asset)
         actor.applyShowroomIdle(progress: 0.05, alternateForm: alternateForm)
@@ -45,8 +52,8 @@ final class DuelHeroPortraitRenderer {
         let ambient = SCNNode()
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
-        ambient.light?.intensity = 90
-        ambient.light?.color = UIColor(red: 0.64, green: 0.70, blue: 0.82, alpha: 1)
+        ambient.light?.intensity = 240
+        ambient.light?.color = UIColor(red: 0.74, green: 0.78, blue: 0.88, alpha: 1)
         ambient.light?.categoryBitMask = DuelLightingCategory.world
         scene.rootNode.addChildNode(ambient)
 
@@ -55,38 +62,41 @@ final class DuelHeroPortraitRenderer {
         key.light?.type = .directional
         key.light?.intensity = 2150
         key.light?.color = alternateForm
-            ? UIColor(red: 0.78, green: 0.62, blue: 1.0, alpha: 1)
-            : UIColor(red: 1.0, green: 0.90, blue: 0.74, alpha: 1)
+            ? UIColor(red: 0.84, green: 0.68, blue: 1.0, alpha: 1)
+            : UIColor(red: 1.0, green: 0.92, blue: 0.78, alpha: 1)
         key.light?.categoryBitMask = DuelLightingCategory.world
-        key.eulerAngles = SCNVector3(-0.42, -0.45, 0)
+        key.eulerAngles = SCNVector3(-0.38, -0.40, 0)
         scene.rootNode.addChildNode(key)
 
+        // Balanced portrait head trio: smooth natural skin illumination with zero dark cheek blotches!
         let headAmbient = SCNNode()
         headAmbient.light = SCNLight()
         headAmbient.light?.type = .ambient
-        headAmbient.light?.intensity = 42
-        headAmbient.light?.color = UIColor(red: 0.72, green: 0.76, blue: 0.86, alpha: 1)
+        headAmbient.light?.intensity = 140
+        headAmbient.light?.color = UIColor(red: 0.88, green: 0.88, blue: 0.92, alpha: 1)
         headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
         scene.rootNode.addChildNode(headAmbient)
 
         let headKey = SCNNode()
         headKey.light = SCNLight()
         headKey.light?.type = .directional
-        headKey.light?.intensity = 680
+        headKey.light?.castsShadow = false
+        headKey.light?.intensity = 780
         headKey.light?.color = alternateForm
-            ? UIColor(red: 0.80, green: 0.66, blue: 1.0, alpha: 1)
-            : UIColor(red: 1.0, green: 0.92, blue: 0.82, alpha: 1)
+            ? UIColor(red: 0.86, green: 0.72, blue: 1.0, alpha: 1)
+            : UIColor(red: 1.0, green: 0.93, blue: 0.84, alpha: 1)
         headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
-        headKey.eulerAngles = SCNVector3(-0.48, -0.60, 0)
+        headKey.eulerAngles = SCNVector3(-0.34, -0.32, 0)
         scene.rootNode.addChildNode(headKey)
 
         let headFill = SCNNode()
         headFill.light = SCNLight()
         headFill.light?.type = .directional
-        headFill.light?.intensity = 68
-        headFill.light?.color = UIColor(red: 0.64, green: 0.76, blue: 0.94, alpha: 1)
+        headFill.light?.castsShadow = false
+        headFill.light?.intensity = 240
+        headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.90, alpha: 1)
         headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
-        headFill.eulerAngles = SCNVector3(-0.12, 0.54, 0)
+        headFill.eulerAngles = SCNVector3(-0.10, 0.36, 0)
         scene.rootNode.addChildNode(headFill)
 
         let rim = SCNNode()

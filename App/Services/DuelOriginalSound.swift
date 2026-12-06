@@ -249,6 +249,8 @@ final class DuelOriginalSound: NSObject {
         startEngine()
     }
 
+    private var voicesVerifiedConnected = false
+
     private func isVoiceConnected(_ voice: Voice) -> Bool {
         !engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty
             && !engine.outputConnectionPoints(for: voice.mixer, outputBus: 0).isEmpty
@@ -262,25 +264,34 @@ final class DuelOriginalSound: NSObject {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.ambient, mode: .default)
-            // Short IO buffer keeps impact audio within ~5 ms of the hit-stop frame.
-            try? session.setPreferredIOBufferDuration(0.005)
+            // 12ms IO buffer cuts real-time audio interrupts by 2.4x while staying sub-frame responsive (<16.7ms).
+            try? session.setPreferredIOBufferDuration(0.012)
             try session.setActive(true)
             guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else {
                 running = false
+                voicesVerifiedConnected = false
                 return
             }
             engine.prepare()
             try engine.start()
             guard engine.isRunning else {
                 running = false
+                voicesVerifiedConnected = false
                 return
             }
-            for voice in voices where isVoiceConnected(voice) {
-                voice.player.play()
+            var allConnected = true
+            for voice in voices {
+                if isVoiceConnected(voice) {
+                    voice.player.play()
+                } else {
+                    allConnected = false
+                }
             }
+            voicesVerifiedConnected = allConnected
             running = true
         } catch {
             running = false
+            voicesVerifiedConnected = false
         }
     }
 
@@ -288,6 +299,7 @@ final class DuelOriginalSound: NSObject {
         voices.forEach { $0.player.stop() }
         engine.pause()
         running = false
+        voicesVerifiedConnected = false
         nextVoice = 0
         nextImpactVoice = 0
     }
@@ -306,7 +318,7 @@ final class DuelOriginalSound: NSObject {
     }
 
     func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05) {
-        guard active, !interrupted, running, engine.isRunning,
+        guard active, !interrupted, running, voicesVerifiedConnected, engine.isRunning,
               let variations = buffers[cue], !variations.isEmpty, !voices.isEmpty else { return }
         let rrIndex = cueRoundRobin[cue, default: 0]
         let buffer = variations[rrIndex % variations.count]
@@ -325,7 +337,6 @@ final class DuelOriginalSound: NSObject {
             voice = voices[nextVoice % voices.count]
             nextVoice = (nextVoice + 1) % voices.count
         }
-        guard isVoiceConnected(voice) else { return }
         voice.player.volume = min(1.0, max(0.0, volume))
         voice.player.pan = max(-1.0, min(1.0, pan))
         voice.varispeed.rate = nextPitchRate(jitter: pitchJitter)

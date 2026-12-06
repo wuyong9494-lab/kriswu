@@ -660,9 +660,6 @@ final class DuelSourceControlsView: UIView {
                                    y: stick.bounds.midY + knobOffset.y)
         if next.x != direction.x || next.y != direction.y {
             direction = next
-            if next.x != 0 || next.y != 0 {
-                DuelHapticsEngine.shared.play(.uiTick, intensity: 0.28)
-            }
             refreshStickDirection()
             onDirection?(next.x, next.y)
         }
@@ -727,8 +724,11 @@ final class DuelSourceControlsView: UIView {
                 : (highlighted ? accent : (isSkillSlot ? (state.ready ? brushedGold : UIColor(red: 0.76, green: 0.68, blue: 0.52, alpha: 0.48)) : brushedGold.withAlphaComponent(0.84)))).cgColor
             button.layer.borderWidth = held ? 2.4 : (highlighted ? 2.0 : 1.55)
             button.layer.shadowColor = (highlighted ? accent : UIColor.black).cgColor
-            button.layer.shadowOpacity = highlighted ? 0.82 : 0.65
-            button.layer.shadowRadius = highlighted ? 10 : 7
+            button.layer.shadowOpacity = highlighted ? 0.78 : 0.58
+            button.layer.shadowRadius = highlighted ? 8 : 6
+            if button.bounds.width > 1 {
+                button.layer.shadowPath = UIBezierPath(ovalIn: button.bounds).cgPath
+            }
 
             button.tintColor = held
                 ? UIColor.white

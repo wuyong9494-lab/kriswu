@@ -113,14 +113,16 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
         let startEnergy = game.fighters[0].energy
 
         // Enemy starts a light slash; player rolls forward right as the blade sweeps through!
+        let galeJabStartup = DuelGame.data(.jab, hero: .gale, ruleset: .shadowArena).startup
+        let rollTriggerTick = max(1, galeJabStartup - 4)
         var attackIn = DuelGame.Input.neutral
         attackIn.taps = .light
         game.step(.neutral, opponent: attackIn)
 
         var sawPerfectEvade = false
-        for tick in 1..<28 {
+        for tick in 1..<(galeJabStartup + 14) {
             var p1In = DuelGame.Input.neutral
-            if tick == 4 {
+            if tick == rollTriggerTick {
                 p1In.move = 1
                 p1In.vertical = -1
             }
@@ -152,15 +154,17 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
             if abs(game.fighters[1].x - game.fighters[0].x) <= 1150 { break }
             game.step(.init(move: 1), opponent: .init(move: -1))
         }
+        let galeJabStartup = DuelGame.data(.jab, hero: .gale, ruleset: .shadowArena).startup
+        let parryTriggerTick = max(1, galeJabStartup - 3)
         var atk = DuelGame.Input.neutral
         atk.taps = .light
         game.step(.init(move: 1), opponent: atk)
         XCTAssertFalse(tracker.observe(game: game))
 
         var triggeredCompletion = false
-        for tick in 1..<26 {
+        for tick in 1..<(galeJabStartup + 12) {
             var def = DuelGame.Input.neutral
-            if tick >= 6 { def.guardHeld = true } else { def.move = 1 }
+            if tick >= parryTriggerTick { def.guardHeld = true } else { def.move = 1 }
             game.step(def, opponent: .neutral)
             if tracker.observe(game: game) {
                 triggeredCompletion = true
@@ -182,14 +186,16 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
             if abs(game.fighters[1].x - game.fighters[0].x) <= 1150 { break }
             game.step(.init(move: 1), opponent: .init(move: -1))
         }
+        let galeJabStartup = DuelGame.data(.jab, hero: .gale, ruleset: .shadowArena).startup
+        let parryTriggerTick = max(1, galeJabStartup - 3)
         var atk = DuelGame.Input.neutral
         atk.taps = .light
         game.step(.init(move: 1), opponent: atk)
 
         var parried = false
-        for tick in 1..<28 {
+        for tick in 1..<(galeJabStartup + 12) {
             var def = DuelGame.Input.neutral
-            if tick >= 6 { def.guardHeld = true } else { def.move = 1 }
+            if tick >= parryTriggerTick { def.guardHeld = true } else { def.move = 1 }
             game.step(def, opponent: .neutral)
             if game.fighters[0].parryEmpowerTicks > 0 {
                 parried = true
@@ -205,7 +211,7 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
         counterSlash.taps = .light
         game.step(counterSlash, opponent: .init(guardHeld: true))
         var brokeGuard = false
-        for _ in 0..<22 {
+        for _ in 0..<28 {
             game.step(.neutral, opponent: .init(guardHeld: true))
             if game.events.contains(where: { if case .guardBreak(let d) = $0 { return d == 1 }; return false }) {
                 brokeGuard = true

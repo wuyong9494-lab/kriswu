@@ -106,11 +106,11 @@ final class DuelCinematicPostProcess {
         tintMode = tint.rawValue
     }
 
-    /// Advances smooth exponential decay and keeps the 4-pass Metal cinema pipeline
-    /// (CAS micro-sharpening + Dual-Kawase optical bloom + combat impact pulse) live
-    /// whenever thermal/display budgets allow, cleanly detaching on AirPlay or ThermalSafe.
+    /// Advances smooth exponential decay and ONLY attaches the 4-pass Metal impact pipeline during
+    /// active hit/KO/shadow bursts — detaching completely on neutral frames to save 4 fullscreen GPU passes!
     func step(on view: SCNView, allowPostFX: Bool) {
-        guard allowPostFX, let technique else {
+        let activeBurst = chromaLevel > 0.008 || flashLevel > 0.008 || vignetteLevel > 0.008
+        guard allowPostFX, activeBurst, let technique else {
             if attached {
                 view.technique = nil
                 attached = false
@@ -126,15 +126,9 @@ final class DuelCinematicPostProcess {
         }
         let params = SCNVector4(chromaLevel, flashLevel, vignetteLevel, tintMode)
         technique.setObject(NSValue(scnVector4: params), forKeyedSubscript: "cinemaParamsSymbol" as NSCopying)
-        if chromaLevel > 0.004 || flashLevel > 0.004 || vignetteLevel > 0.004 {
-            chromaLevel *= 0.80
-            flashLevel *= 0.72
-            vignetteLevel *= 0.84
-        } else {
-            chromaLevel = 0
-            flashLevel = 0
-            vignetteLevel = 0
-        }
+        chromaLevel *= 0.78
+        flashLevel *= 0.70
+        vignetteLevel *= 0.82
     }
 
     func detach(from view: SCNView) {

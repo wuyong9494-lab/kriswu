@@ -143,8 +143,8 @@ struct DuelDrainHealthBar: View {
                         )
                     }
                 )
-                .shadow(color: isCritical ? Color(red: 1.0, green: 0.22, blue: 0.16, opacity: criticalPulse ? 0.88 : 0.34) : Color.black.opacity(0.75),
-                        radius: isCritical ? 7.0 : 3.5, x: 0, y: isCritical ? 0 : 1.8)
+                .shadow(color: isCritical ? Color(red: 1.0, green: 0.22, blue: 0.16, opacity: 0.65) : Color.black.opacity(0.75),
+                        radius: isCritical ? 4.5 : 2.5, x: 0, y: isCritical ? 0 : 1.5)
             } else {
                 ZStack(alignment: mirrored ? .trailing : .leading) {
                     RoundedRectangle(cornerRadius: 2)
@@ -168,22 +168,10 @@ struct DuelDrainHealthBar: View {
         .onAppear {
             lagged = fraction
             previousFraction = fraction
-            if isCritical {
-                withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
-                    criticalPulse = true
-                }
-            }
+            criticalPulse = isCritical
         }
         .onChange(of: isCritical) { nowCritical in
-            if nowCritical {
-                withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
-                    criticalPulse = true
-                }
-            } else {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    criticalPulse = false
-                }
-            }
+            criticalPulse = nowCritical
         }
         .onChange(of: health) { _ in
             let target = fraction
@@ -208,7 +196,7 @@ struct DuelDrainHealthBar: View {
     }
 }
 
-/// Bold slanted SF4 Shadow / Energy gauge flush beneath the health bar with electric ready pulse.
+/// Bold slanted SF4 Shadow / Energy gauge flush beneath the health bar with crisp ready glow.
 struct DuelSlantedMeterBar: View {
     let value: Int
     let maximum: Int
@@ -230,7 +218,7 @@ struct DuelSlantedMeterBar: View {
                 Color(red: 0.03, green: 0.05, blue: 0.09, opacity: 0.90)
                 LinearGradient(
                     colors: [
-                        Color.white.opacity(readyGlow ? (pulse ? 0.88 : 0.58) : 0.34),
+                        Color.white.opacity(readyGlow ? 0.78 : 0.34),
                         fillColor.opacity(1.0),
                         fillColor.opacity(0.76),
                     ],
@@ -247,28 +235,18 @@ struct DuelSlantedMeterBar: View {
             .overlay(
                 ZStack {
                     shape.stroke(Color.black.opacity(0.82), lineWidth: 1.8)
-                    shape.stroke(readyGlow ? fillColor.opacity(pulse ? 1.0 : 0.72) : Color(red: 0.70, green: 0.76, blue: 0.84, opacity: 0.48),
-                                 lineWidth: readyGlow ? 1.45 : 0.85)
+                    shape.stroke(readyGlow ? fillColor.opacity(0.95) : Color(red: 0.70, green: 0.76, blue: 0.84, opacity: 0.48),
+                                 lineWidth: readyGlow ? 1.55 : 0.85)
                 }
             )
-            .shadow(color: readyGlow ? fillColor.opacity(pulse ? 0.95 : 0.55) : Color.black.opacity(0.60),
-                    radius: readyGlow ? (pulse ? 7.5 : 4.0) : 1.5, x: 0, y: 1)
+            .shadow(color: readyGlow ? fillColor.opacity(0.82) : Color.black.opacity(0.55),
+                    radius: readyGlow ? 5.0 : 1.5, x: 0, y: 1)
         }
         .onAppear {
-            if readyGlow {
-                withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
-                    pulse = true
-                }
-            }
+            pulse = readyGlow
         }
         .onChange(of: readyGlow) { ready in
-            if ready {
-                withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) {
-                    pulse = true
-                }
-            } else {
-                withAnimation(.easeOut(duration: 0.16)) { pulse = false }
-            }
+            pulse = ready
         }
         .accessibilityHidden(true)
     }

@@ -27,26 +27,26 @@ enum DuelProceduralVFXAssets {
 
     private static var prewarmTask: Task<Void, Never>?
 
-    static var isPrepared: Bool { cache.count >= 15 }
+    static var isPrepared: Bool { cache.count >= 16 }
 
     static func prepare() {
         _ = razorRibbon; _ = slashCrescent; _ = slashStreak; _ = impactCross; _ = shockRipple
-        _ = crusaderSigil; _ = shogunSeal; _ = sparkNeedle; _ = smokeWisp
+        _ = crusaderSigil; _ = shogunSeal; _ = sparkNeedle; _ = smokeWisp; _ = dustCloud
         _ = lightningArc; _ = energyBeam; _ = dojoStone
         _ = weatheredStone; _ = foliageCard; _ = sanctuaryBackdrop
     }
 
     static func startPrewarm() {
-        guard cache.count < 15, prewarmTask == nil else { return }
+        guard cache.count < 16, prewarmTask == nil else { return }
         Task {
             await prepareAsync()
         }
     }
 
-    /// Generates all 15 procedural CoreGraphics VFX & environment textures on a background thread once,
+    /// Generates all 16 procedural CoreGraphics VFX & environment textures on a background thread once,
     /// then installs them into the MainActor cache so combat & lobby frames never stall.
     static func prepareAsync() async {
-        guard cache.count < 15 else { return }
+        guard cache.count < 16 else { return }
         if let existing = prewarmTask {
             await existing.value
             return
@@ -2957,6 +2957,11 @@ final class DuelGroundDecalPool {
     func clear() {
         for node in decals { node.removeFromParentNode() }
         decals.removeAll()
+    }
+
+    static func prewarmTextures() {
+        _ = crackTexture()
+        _ = scorchTexture()
     }
 
     func spawn(atX xMeters: Float, kind: Kind, scale: Float = 1.0) {

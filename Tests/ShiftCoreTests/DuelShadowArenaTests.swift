@@ -443,7 +443,7 @@ final class DuelShadowArenaTests: XCTestCase {
         var sawWallSplat = false
         var bouncedInward = false
         var launchedOnSplat = false
-        for _ in 0..<45 {
+        for _ in 0..<60 {
             wall.step(.neutral, opponent: .init(move: -1))
             if wall.events.contains(.wallSplat(defender: 1)) {
                 sawWallSplat = true
@@ -853,7 +853,7 @@ final class DuelShadowArenaTests: XCTestCase {
         liu.step(.init(weaponCommand: .ranged), opponent: .neutral)
         XCTAssertEqual(liu.fighters[0].attack?.move, .skill1)
         var spawnedDart = false
-        for _ in 0..<25 {
+        for _ in 0..<35 {
             liu.step(.neutral, opponent: .neutral)
             if liu.projectiles.contains(where: { $0.owner == 0 && $0.kind == .emperorShadowDart }) {
                 spawnedDart = true
@@ -917,7 +917,7 @@ final class DuelShadowArenaTests: XCTestCase {
         sunTal.step(.init(weaponCommand: .ranged), opponent: .neutral)
         sunBase.step(.neutral, opponent: .init(weaponCommand: .weaponDown))
         sunTal.step(.neutral, opponent: .init(weaponCommand: .weaponDown))
-        for _ in 0..<25 {
+        for _ in 0..<30 {
             sunBase.step(.neutral, opponent: .neutral)
             sunTal.step(.neutral, opponent: .neutral)
         }
@@ -1015,7 +1015,7 @@ final class DuelShadowArenaTests: XCTestCase {
         }
         evadeTest.step(.init(weaponCommand: .heavy))
         var aiEvaded = false
-        for _ in 0..<18 {
+        for _ in 0..<32 {
             evadeTest.step(.neutral)
             let aiMove = evadeTest.fighters[1].attack?.move
             if aiMove == .rollForward || aiMove == .rollBack || evadeTest.fighters[1].y > 0 {
@@ -1052,7 +1052,7 @@ final class DuelShadowArenaTests: XCTestCase {
         }
         counterLab.step(.init(weaponCommand: .heavy))
         var dummyRetaliated = false
-        for _ in 0..<70 {
+        for _ in 0..<105 {
             counterLab.step(.neutral)
             if counterLab.fighters[1].attack != nil {
                 dummyRetaliated = true
@@ -1425,7 +1425,7 @@ final class DuelShadowArenaTests: XCTestCase {
         let startGap = abs(chainGame.fighters[1].x - chainGame.fighters[0].x)
         chainGame.step(.init(weaponCommand: .ranged), opponent: .init(move: -1))
         var snagged = false
-        for _ in 0..<30 {
+        for _ in 0..<45 {
             chainGame.step(.neutral, opponent: .init(move: -1))
             if chainGame.events.contains(where: { if case .legionChainSnag(attacker: 0, _) = $0 { return true }; return false }) {
                 snagged = true

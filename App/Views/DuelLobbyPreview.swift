@@ -373,10 +373,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             cam.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: stageTheme)
             cam.colorGrading.intensity = 0.88
             if stage == nil {
-                cam.wantsDepthOfField = true
-                cam.focusDistance = 5.0
-                cam.fStop = 2.8
-                cam.apertureBladeCount = 6
+                cam.wantsDepthOfField = false
             }
         }
         let palette = Self.stageLightPalette(for: stageTheme)
@@ -390,12 +387,11 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         if stage == nil {
             key.light?.castsShadow = true
             key.light?.shadowMode = .forward
-            let shadowDim = CGFloat(max(1024, DuelPerformanceGovernor.shared.profile.shadowMapDimension))
-            key.light?.shadowMapSize = CGSize(width: shadowDim, height: shadowDim)
-            key.light?.shadowSampleCount = 6
-            key.light?.shadowRadius = 2.4
-            key.light?.shadowBias = 0.35
-            key.light?.shadowColor = UIColor(red: 0.02, green: 0.04, blue: 0.09, alpha: 0.62)
+            key.light?.shadowMapSize = CGSize(width: 1024, height: 1024)
+            key.light?.shadowSampleCount = 2
+            key.light?.shadowRadius = 2.6
+            key.light?.shadowBias = 0.45
+            key.light?.shadowColor = UIColor(red: 0.02, green: 0.04, blue: 0.09, alpha: 0.58)
             key.light?.automaticallyAdjustsShadowProjection = false
             key.light?.orthographicScale = 3.6
             key.light?.zNear = 1.0
@@ -409,28 +405,27 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         }
         world.rootNode.addChildNode(key); keyLightNode = key
         if stage == nil {
-            // Sculpted Rembrandt 3/4 portrait trio for hero heads/faces: crisp cheekbone & brow shading
-            // with zero washed-out frontal flash and zero jagged directional shadow blocks!
+            // Balanced 3/4 portrait trio for hero heads/faces: natural cheek/nose modeling with zero dark patches!
             let headAmbient = SCNNode(); headAmbient.light = SCNLight(); headAmbient.light?.type = .ambient
-            headAmbient.light?.intensity = 42
-            headAmbient.light?.color = UIColor(red: 0.72, green: 0.76, blue: 0.86, alpha: 1)
+            headAmbient.light?.intensity = 128
+            headAmbient.light?.color = UIColor(red: 0.88, green: 0.88, blue: 0.92, alpha: 1)
             headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
             world.rootNode.addChildNode(headAmbient)
 
             let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
             headKey.light?.castsShadow = false
-            headKey.light?.intensity = 680
+            headKey.light?.intensity = 780
             headKey.light?.color = palette.headKeyColor
             headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
-            headKey.eulerAngles = SCNVector3(-0.52, -0.66, 0)
+            headKey.eulerAngles = SCNVector3(-0.34, -0.32, 0)
             world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
 
             let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
             headFill.light?.castsShadow = false
-            headFill.light?.intensity = 68
-            headFill.light?.color = UIColor(red: 0.64, green: 0.76, blue: 0.94, alpha: 1)
+            headFill.light?.intensity = 240
+            headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.90, alpha: 1)
             headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
-            headFill.eulerAngles = SCNVector3(-0.12, 0.54, 0)
+            headFill.eulerAngles = SCNVector3(-0.10, 0.36, 0)
             world.rootNode.addChildNode(headFill)
         }
         let rim = SCNNode(); rim.light = SCNLight(); rim.light?.type = .directional
@@ -613,14 +608,14 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         let aa: SCNAntialiasingMode = budget.samples == 1 ? .none : .multisampling2X
         if antialiasingMode != aa { antialiasingMode = aa }
         if let cam = cameraNode?.camera {
-            cam.wantsDepthOfField = budget.allowsDepthOfField && stage == nil
+            cam.wantsDepthOfField = false
             cam.bloomIntensity = budget.allowsBloom ? 0.10 : 0.0
         }
         if stage == nil, let keyLight = keyLightNode?.light {
-            let dim = CGFloat(casting ? budget.shadowMapDimension : max(budget.shadowMapDimension, DuelPerformanceGovernor.shared.profile.shadowMapDimension))
+            let dim = CGFloat(casting ? budget.shadowMapDimension : min(budget.shadowMapDimension, DuelPerformanceGovernor.shared.profile.shadowMapDimension))
             let target = CGSize(width: dim, height: dim)
             if keyLight.shadowMapSize != target { keyLight.shadowMapSize = target }
-            let samples = casting ? budget.shadowSampleCount : max(budget.shadowSampleCount, 6)
+            let samples = min(budget.shadowSampleCount, 2)
             if keyLight.shadowSampleCount != samples {
                 keyLight.shadowSampleCount = samples
             }
