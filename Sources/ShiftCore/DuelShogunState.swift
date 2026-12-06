@@ -28,7 +28,7 @@ public struct DuelShogunState: Equatable, Sendable {
     public static let cataclysmEruptionPush = 520
     public static let shadowAbilityCooldownTicks = 180
     public static let ruthlessKickCooldownTicks = 90
-    public static let heavyFullChargeTicks = 42
+    public static let heavyFullChargeTicks = 34
     public static let heavyMaxChargeTicks = 96
     public static let companionFollowSpeed = 46
     public static let companionAgonyFollowSpeed = 84

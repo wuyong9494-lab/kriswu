@@ -810,10 +810,13 @@ enum DuelVFXShaders {
     #pragma body
     float2 uv = _surface.diffuseTexcoord;
     float edgeMask = _surface.diffuse.a;
-    float wave = 0.92 + 0.08 * sin(uv.x * 8.0 - scn_frame.time * 12.0 + uv.y * 4.0);
-    float hotCore = pow(saturate(uv.y), 4.2);
-    float alpha = saturate(edgeMask * wave * vfxTint.a);
-    float3 col = mix(vfxTint.rgb, float3(0.96, 0.97, 0.98), hotCore * 0.34) * vfxHdrBoost * (0.76 + 0.28 * hotCore);
+    // Smooth radial feather along local X removes per-segment card seams while preserving razor cutting edge along uv.y -> 1.
+    float horizSmooth = smoothstep(0.0, 0.22, uv.x) * (1.0 - smoothstep(0.78, 1.0, uv.x));
+    float wave = 0.94 + 0.06 * sin(uv.x * 6.28318 - scn_frame.time * 10.0 + uv.y * 3.0);
+    float hotCore = pow(saturate(uv.y), 3.4);
+    float tipRim = smoothstep(0.55, 0.96, uv.y);
+    float alpha = saturate((edgeMask * 0.72 + tipRim * 0.42) * horizSmooth * wave * vfxTint.a);
+    float3 col = mix(vfxTint.rgb, float3(1.0, 0.99, 0.96), hotCore * 0.56) * vfxHdrBoost * (0.88 + 0.46 * hotCore);
     _output.color = float4(col * alpha, 1.0);
     """
 
@@ -922,6 +925,7 @@ final class DuelOriginalVFX {
     private var lastAttackKeys: [String?] = [nil, nil]
     private var lastTrailAttackKeys: [String?] = [nil, nil]
     private var lastBladeTrailTick = -1
+    private var lastHitStopForTrails = 0
     private var previousKnockdown: [Int] = [0, 0]
     private var previousAirborne: [Bool] = [false, false]
     private var previousCompanionPhase: [DuelShogunState.CompanionPhase] = [.follow, .follow]
@@ -1059,7 +1063,7 @@ final class DuelOriginalVFX {
     /// Uses 16 pre-allocated pooled unit-plane segment nodes (ZERO SCNGeometry / MTLBuffer allocations per frame!),
     /// tip-velocity gating, and silk opacity decay after swing release.
     @MainActor
-    private final class BladeRibbon {
+    final class BladeRibbon {
         let node = SCNNode()
         private let segments: [(node: SCNNode, material: SCNMaterial)]
         private var samples: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
@@ -1114,13 +1118,16 @@ final class DuelOriginalVFX {
         }
 
         func push(base: SIMD3<Float>, tip: SIMD3<Float>, color: UIColor, hdrBoost: Float) {
-            // Crisp SF4 full-blade sweeping arc from outer 78% of blade edge
-            let shiftedBase = simd_mix(base, tip, SIMD3<Float>(repeating: 0.22))
+            // Double-ended weapons (e.g., Sun Deng 1.87m Jingu Staff) span both sides of the hands:
+            // anchor the ribbon onto the leading tip half so fast spins never twist into a collapsed bowtie!
+            let bladeSpan = simd_distance(base, tip)
+            let baseFrac: Float = bladeSpan > 1.55 ? 0.54 : 0.24
+            let shiftedBase = simd_mix(base, tip, SIMD3<Float>(repeating: baseFrac))
             let lift = SIMD3<Float>(0, 0, 0.045)
             let liftedTip = tip + lift
             if let last = samples.last {
                 let dist = simd_distance(last.tip, liftedTip)
-                if dist < 0.032 {
+                if dist < 0.028 {
                     // Velocity gate: suppress stagnant jitter trails during slow windup holds
                     return
                 }
@@ -1130,7 +1137,7 @@ final class DuelOriginalVFX {
                 }
             }
             lastTintRGBA = DuelOriginalVFX.rgbaVector(color)
-            lastHdrBoost = min(hdrBoost, 1.85)
+            lastHdrBoost = min(hdrBoost, 1.95)
             fadeAlpha = 1.0
             samples.append((shiftedBase + lift, liftedTip))
             if samples.count > maxSamples {
@@ -1144,7 +1151,7 @@ final class DuelOriginalVFX {
                 if !node.isHidden { clear() }
                 return
             }
-            fadeAlpha *= 0.78
+            fadeAlpha *= 0.80
             if fadeAlpha <= 0.04 {
                 clear()
                 return
@@ -1221,9 +1228,10 @@ final class DuelOriginalVFX {
                 let s1 = curveBuffer[i + 1]
                 let b0 = simd_mix(s0.tip, s0.base, SIMD3<Float>(repeating: taper0))
                 let b1 = simd_mix(s1.tip, s1.base, SIMD3<Float>(repeating: taper1))
-                // Slightly extend vU by 1.06x so curved ribbon segments bridge seamlessly with zero hairline cracks!
-                let vU = (((b1 + s1.tip) - (b0 + s0.tip)) * 0.5) * 1.06
-                let vV = ((s0.tip + s1.tip) - (b0 + b1)) * 0.5
+                // Overlap adjacent quads (1.28x) alongside radial X feathering for a seamless continuous silk ribbon!
+                let vU = (((b1 + s1.tip) - (b0 + s0.tip)) * 0.5) * 1.28
+                // Point local +Y (SceneKit uv.y = 0) toward hilt and local -Y (uv.y = 1, razor hot-core!) onto BLADE TIP!
+                let vV = ((b0 + b1) - (s0.tip + s1.tip)) * 0.5
                 let center = (b0 + s0.tip + b1 + s1.tip) * 0.25
                 let crossN = simd_cross(vU, vV)
                 let vN = simd_length_squared(crossN) > 1e-8 ? simd_normalize(crossN) : SIMD3<Float>(0, 0, 1)
@@ -1402,9 +1410,9 @@ final class DuelOriginalVFX {
         configureShaderTemplate(hdrGlowTemplateMat, texture: DuelProceduralVFXAssets.impactCross, fragment: DuelVFXShaders.hdrGlowFragment)
         configureShaderTemplate(skyBeamTemplateMat, texture: DuelProceduralVFXAssets.energyBeam, fragment: DuelVFXShaders.godRayBeamFragment)
 
-        // Pool 1: 40 pre-allocated billboard spark needles (ZERO SCNParticleSystem attach/detach stalls!)
-        sparkPool.reserveCapacity(40)
-        for _ in 0..<40 {
+        // Pool 1: 64 pre-allocated billboard spark needles (ZERO SCNParticleSystem attach/detach stalls!)
+        sparkPool.reserveCapacity(64)
+        for _ in 0..<64 {
             let mat = SCNMaterial()
             mat.diffuse.contents = DuelProceduralVFXAssets.sparkNeedle
             mat.multiply.contents = UIColor.white
@@ -1413,7 +1421,7 @@ final class DuelOriginalVFX {
             mat.transparencyMode = .aOne
             mat.blendMode = .add
             mat.writesToDepthBuffer = false
-            let plane = SCNPlane(width: 0.038, height: 0.24)
+            let plane = SCNPlane(width: 0.044, height: 0.28)
             plane.materials = [mat]
             let node = SCNNode(geometry: plane)
             node.castsShadow = false
@@ -1641,6 +1649,7 @@ final class DuelOriginalVFX {
         lastAttackKeys = [nil, nil]
         lastTrailAttackKeys = [nil, nil]
         lastBladeTrailTick = -1
+        lastHitStopForTrails = 0
         hasLiveBladeSegments = [false, false]
         latestBladeFocusPoints = [nil, nil]
         previousKnockdown = [0, 0]
@@ -1693,12 +1702,12 @@ final class DuelOriginalVFX {
                             speed: CGFloat = 5.4, size: CGFloat = 0.08,
                             spread: CGFloat = 110, direction: SCNVector3 = SCNVector3(0, 1, 0)) {
         guard !sparkPool.isEmpty else { return }
-        let spawnCount = min(10, max(4, Int((count * 0.38).rounded())))
+        let spawnCount = min(22, max(6, Int((count * 0.68).rounded())))
         let baseDir = SIMD3<Float>(direction.x, direction.y, direction.z)
         let baseAngle = atan2(baseDir.y, abs(baseDir.x) > 0.01 ? baseDir.x : 0.001)
         let spreadRad = Float(min(spread, 155)) * .pi / 180.0
-        let sizeScale = max(0.55, min(1.55, Float(size) / 0.068))
-        let baseSpeed = min(7.2, Float(speed) * 0.88)
+        let sizeScale = max(0.65, min(1.65, Float(size) / 0.064))
+        let baseSpeed = min(7.8, Float(speed) * 0.94)
         for _ in 0..<spawnCount {
             let idx = sparkCursor
             sparkCursor = (sparkCursor + 1) % sparkPool.count
@@ -1707,14 +1716,14 @@ final class DuelOriginalVFX {
             let vx = cos(angle) * spd
             let vy = sin(angle) * spd
             let vz = (nextUnitFloat() - 0.5) * 1.4
-            let sx = sizeScale * (0.75 + nextUnitFloat() * 0.45)
-            let sy = sizeScale * (0.85 + nextUnitFloat() * 0.65)
+            let sx = sizeScale * (0.78 + nextUnitFloat() * 0.45)
+            let sy = sizeScale * (0.90 + nextUnitFloat() * 0.70)
             sparkPool[idx].active = true
             sparkPool[idx].velocity = SIMD3<Float>(vx, vy, vz)
             sparkPool[idx].baseScaleX = sx
             sparkPool[idx].baseScaleY = sy
             sparkPool[idx].age = 0
-            sparkPool[idx].duration = 8 + Int(nextUnitFloat() * 5.0)
+            sparkPool[idx].duration = 10 + Int(nextUnitFloat() * 6.0)
             sparkPool[idx].material.multiply.contents = color
             let node = sparkPool[idx].node
             node.position = position
@@ -2083,10 +2092,13 @@ final class DuelOriginalVFX {
                 latestBladeFocusPoints[i] = nil
             }
         }
-        // During hit-stop freeze frames, hold the blade ribbon intact instead of clearing or collapsing it!
-        if game.hitStop > 0 { return }
+        // Capture the exact impact-frame blade position on the tick hit-stop starts so the glowing
+        // ribbon bites ALL THE WAY into the enemy before freezing through the remaining hit-stop frames!
+        let hitStopJustStarted = game.hitStop > 0 && lastHitStopForTrails == 0
+        lastHitStopForTrails = game.hitStop
+        if game.hitStop > 0 && !hitStopJustStarted { return }
         // Deduplicate 120Hz ProMotion redraws that share the same animation tick so arc length stays constant.
-        if tick == lastBladeTrailTick { return }
+        if tick == lastBladeTrailTick && !hitStopJustStarted { return }
         lastBladeTrailTick = tick
         for i in 0..<2 {
             let segs = bladeSegments.indices.contains(i) ? bladeSegments[i] : []
@@ -2096,7 +2108,7 @@ final class DuelOriginalVFX {
             var activeBladeSwing = false
             let enhanced = isHeroEnhanced(game, index: i)
             var color = heroEnergyColor(f.hero, enhanced: enhanced)
-            var hdrBoost: Float = enhanced ? 1.68 : 1.28
+            var hdrBoost: Float = enhanced ? 1.72 : 1.38
             if let attack = f.attack, !Self.isKickOrThrow(attack.move) {
                 let trailKey = "\(attack.move.rawValue):\(tick - attack.age)"
                 if lastTrailAttackKeys[i] != trailKey {
@@ -2105,9 +2117,11 @@ final class DuelOriginalVFX {
                 }
                 let isBeast = game.emperorState(i)?.isBeastForm == true
                 let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset, isBeastForm: isBeast)
+                let isImpaleFling = f.hero == .wuYong && attack.spawned &&
+                    (attack.move == .weaponForward || attack.move == .shogunFierceReprisal)
                 let startWin = max(0, data.startup - 4)
                 let endWin = data.startup + data.active + 6
-                if attack.age >= startWin && attack.age <= endWin {
+                if (attack.age >= startWin && attack.age <= endWin) || isImpaleFling {
                     activeBladeSwing = true
                     let signature = attack.move == .shogunFierceReprisal ||
                         attack.move == .shogunDespotism || attack.move == .inquisitorLightSpin ||
@@ -2117,7 +2131,10 @@ final class DuelOriginalVFX {
                         attack.move == .legionShadowForward || attack.move == .legionShadowDown ||
                         attack.move == .monkeyAscensionPlunge || attack.move == .monkeyHeavenlyPillar ||
                         attack.move == .skill2
-                    if game.shogunState(i)?.isCataclysm == true {
+                    if isImpaleFling {
+                        color = UIColor(red: 1.0, green: 0.28, blue: 0.22, alpha: 0.98)
+                        hdrBoost = 1.95
+                    } else if game.shogunState(i)?.isCataclysm == true {
                         color = UIColor(red: 1.0, green: 0.24, blue: 0.22, alpha: 0.98)
                         hdrBoost = 1.95
                     } else if data.breaksBlock || (f.parryEmpowerTicks > 0 && !attack.move.isKick) {
@@ -2381,18 +2398,29 @@ final class DuelOriginalVFX {
             case .hit(let attacker, let damage):
                 let def = game.fighters[1 - attacker]
                 let dir = Float(game.fighters[attacker].facing)
-                let pos = impactPosition(defender: def, z: 0.32)
-                let heavy = (game.ruleset == .shadowArena && (game.hitStop >= 7 || damage >= 300)) || (game.ruleset == .laboratory && damage >= 145)
-                let sparkCol = shadowWorld
-                    ? UIColor(red: 0.56, green: 0.94, blue: 1.0, alpha: 1)
-                    : (heavy ? UIColor(red: 1.0, green: 0.82, blue: 0.38, alpha: 1) : UIColor(red: 1.0, green: 0.92, blue: 0.68, alpha: 1))
-                emitSparks(at: pos, color: sparkCol, count: heavy ? 24 : 13, speed: heavy ? 6.0 : 4.4,
-                           size: heavy ? 0.082 : 0.065, spread: 95, direction: SCNVector3(dir, 0.35, 0))
+                let pos = impactPosition(defender: def, z: 0.34)
+                let isImpalePierce = def.isImpaled
+                let heavy = isImpalePierce || (game.ruleset == .shadowArena && (game.hitStop >= 7 || damage >= 290)) || (game.ruleset == .laboratory && damage >= 145)
+                let sparkCol: UIColor = isImpalePierce
+                    ? UIColor(red: 1.0, green: 0.26, blue: 0.18, alpha: 1)
+                    : (shadowWorld
+                        ? UIColor(red: 0.56, green: 0.94, blue: 1.0, alpha: 1)
+                        : (heavy ? UIColor(red: 1.0, green: 0.80, blue: 0.34, alpha: 1) : UIColor(red: 1.0, green: 0.92, blue: 0.66, alpha: 1)))
+                emitSparks(at: pos, color: sparkCol, count: isImpalePierce ? 32 : (heavy ? 28 : 16), speed: heavy ? 6.6 : 5.0,
+                           size: heavy ? 0.088 : 0.070, spread: isImpalePierce ? 140 : 105, direction: SCNVector3(dir, 0.35, 0))
                 spawnImpactCross(at: pos, color: sparkCol,
-                                 peakScale: heavy ? 0.94 : 0.58, duration: heavy ? 8 : 5,
-                                 roll: Float(tick % 7) * 0.14 - 0.35, hdrBoost: heavy ? 1.62 : 1.34)
+                                 peakScale: isImpalePierce ? 1.24 : (heavy ? 1.04 : 0.68), duration: heavy ? 8 : 6,
+                                 roll: Float(tick % 7) * 0.14 - 0.35, hdrBoost: heavy ? 1.78 : 1.48)
+                // Crisp directional slash gash aligned to blade direction so every steel strike reads visibly!
+                let gashRoll: Float = isImpalePierce ? (-0.12 * dir) : ((heavy ? -0.42 : 0.34) * dir)
+                spawnSlashStreak(at: pos, color: sparkCol,
+                                 length: isImpalePierce ? 1.85 : (heavy ? 1.52 : 1.04),
+                                 thickness: isImpalePierce ? 0.22 : (heavy ? 0.17 : 0.12),
+                                 roll: gashRoll, duration: heavy ? 7 : 5, hdrBoost: heavy ? 1.72 : 1.45)
                 if heavy {
-                    triggerAccentLight(at: pos, color: sparkCol, intensity: 380, ticks: 5)
+                    spawnRipple(at: pos, color: sparkCol, startScale: 0.18, maxScale: isImpalePierce ? 1.55 : 1.18,
+                                duration: isImpalePierce ? 10 : 8, vertical: true, hdrBoost: 1.55)
+                    triggerAccentLight(at: pos, color: sparkCol, intensity: isImpalePierce ? 480 : 400, ticks: 6)
                 }
 
             case .counterHit(let attacker, _):
@@ -2432,7 +2460,8 @@ final class DuelOriginalVFX {
             case .headHit(let attacker, _):
                 let def = game.fighters[1 - attacker]
                 let raw = impactPosition(defender: def, z: 0.36)
-                let pos = SCNVector3(raw.x, max(raw.y, Float(def.y) / 1000 + 1.54), 0.36)
+                // Anchor head hit sparks at real combat-stance face height (~1.38m) instead of 25cm above hair!
+                let pos = SCNVector3(raw.x, max(raw.y, Float(def.y) / 1000 + 1.38), 0.36)
                 let gold = UIColor(red: 1.0, green: 0.88, blue: 0.38, alpha: 1)
                 spawnImpactCross(at: pos, color: gold, peakScale: 1.06, duration: 8, roll: 0.12, hdrBoost: 1.72)
                 spawnRipple(at: pos, color: gold, startScale: 0.20, maxScale: 1.25, duration: 9, vertical: true, hdrBoost: 1.45)
@@ -2499,13 +2528,29 @@ final class DuelOriginalVFX {
                 emitGroundDust(atX: Float(def.x) / 1000, isShadow: true, count: 14, size: 0.36, speed: 2.0)
                 triggerAccentLight(at: pos, color: slipCyan, intensity: 380, ticks: 6)
 
-            case .throwHit(let attacker, _, _):
+            case .throwHit(let attacker, _, let backThrow):
                 let def = game.fighters[1 - attacker]
                 let fx = Float(def.x) / 1000
-                let slamDust = UIColor(red: 0.92, green: 0.84, blue: 0.66, alpha: 0.85)
-                spawnRipple(at: SCNVector3(fx, 0.08, 0.12), color: slamDust, startScale: 0.20, maxScale: 1.25, duration: 10, vertical: false, hdrBoost: 1.05)
-                emitGroundDust(atX: fx, isShadow: shadowWorld, count: 10, size: 0.28, speed: 1.5)
-                spawnDebrisBurst(atX: fx, count: 5, isShadow: shadowWorld)
+                let fy = max(0.08, Float(def.y) / 1000)
+                let isWuYongFling = backThrow && game.fighters[attacker].hero == .wuYong &&
+                    (game.fighters[attacker].attack?.move == .weaponForward || game.fighters[attacker].attack?.move == .shogunFierceReprisal)
+                if isWuYongFling {
+                    let crimsonGold = UIColor(red: 1.0, green: 0.34, blue: 0.20, alpha: 0.96)
+                    let pos = SCNVector3(fx, max(0.85, fy), 0.38)
+                    spawnSlashStreak(at: pos, color: crimsonGold, length: 2.10, thickness: 0.24,
+                                     roll: -0.58 * Float(game.fighters[attacker].facing), duration: 10, hdrBoost: 1.88)
+                    spawnImpactCross(at: pos, color: crimsonGold, peakScale: 1.28, duration: 9, roll: 0.25, hdrBoost: 1.85)
+                    spawnRipple(at: pos, color: crimsonGold, startScale: 0.26, maxScale: 1.85, duration: 12, vertical: true, hdrBoost: 1.65)
+                    emitSparks(at: pos, color: crimsonGold, count: 32, speed: 7.4, size: 0.088, spread: 150)
+                    emitGroundDust(atX: fx, isShadow: shadowWorld, count: 16, size: 0.38, speed: 2.2)
+                    spawnDebrisBurst(atX: fx, count: 7, isShadow: shadowWorld)
+                    triggerAccentLight(at: pos, color: crimsonGold, intensity: 500, ticks: 7)
+                } else {
+                    let slamDust = UIColor(red: 0.92, green: 0.84, blue: 0.66, alpha: 0.85)
+                    spawnRipple(at: SCNVector3(fx, 0.08, 0.12), color: slamDust, startScale: 0.20, maxScale: 1.35, duration: 10, vertical: false, hdrBoost: 1.15)
+                    emitGroundDust(atX: fx, isShadow: shadowWorld, count: 14, size: 0.32, speed: 1.8)
+                    spawnDebrisBurst(atX: fx, count: 6, isShadow: shadowWorld)
+                }
 
             case .shogunShadowForm(let fighter), .shogunCataclysm(let fighter):
                 let f = game.fighters[fighter]
@@ -2555,11 +2600,16 @@ final class DuelOriginalVFX {
 
             case .shogunCompanionHit(let owner, _):
                 let def = game.fighters[1 - owner]
-                let pos = SCNVector3(Float(def.x) / 1000, 1.12, 0.32)
-                let steel = UIColor(red: 0.56, green: 0.86, blue: 0.98, alpha: 0.82)
-                spawnSlashStreak(at: pos, color: steel, length: 1.25, thickness: 0.13, roll: -0.45 * Float(game.fighters[owner].facing), duration: 7, hdrBoost: 1.12)
-                spawnImpactCross(at: pos, color: steel, peakScale: 0.66, duration: 6, hdrBoost: 1.15)
-                emitSparks(at: pos, color: steel, count: 10, speed: 4.8, size: 0.038)
+                let pos = SCNVector3(Float(def.x) / 1000, 1.12, 0.36)
+                let isCrimson = game.shogunState(owner)?.isCataclysm == true || (game.shogunState(owner)?.agonyRemainingTicks ?? 0) > 0
+                let steel = isCrimson
+                    ? UIColor(red: 1.0, green: 0.32, blue: 0.24, alpha: 0.96)
+                    : UIColor(red: 0.44, green: 0.92, blue: 1.0, alpha: 0.96)
+                spawnSlashStreak(at: pos, color: steel, length: 1.85, thickness: 0.22, roll: -0.42 * Float(game.fighters[owner].facing), duration: 9, hdrBoost: 1.78)
+                spawnImpactCross(at: pos, color: steel, peakScale: 1.12, duration: 8, hdrBoost: 1.80)
+                spawnRipple(at: pos, color: steel, startScale: 0.22, maxScale: 1.48, duration: 10, vertical: true, hdrBoost: 1.55)
+                emitSparks(at: pos, color: steel, count: 26, speed: 6.4, size: 0.082, spread: 135)
+                triggerAccentLight(at: pos, color: steel, intensity: 420, ticks: 6)
 
             case .inquisitorFormOfLight(let fighter):
                 let f = game.fighters[fighter]
@@ -2754,8 +2804,12 @@ final class DuelOriginalVFX {
         }
 
         // 3. Advance all pooled billboard bursts & shader-driven effects smoothly at 60 Hz (ZERO allocations)!
+        // During hit-stop, let brand-new bursts bloom for 2 ticks into peak silhouette and then HOLD frozen
+        // until hit-stop releases so impact flashes & steel sparks explode WITH the knockback instead of dying early!
         let dtStep: Float = 1.0 / 60.0
+        let hitStopFrozen = game.hitStop > 0
         for idx in sparkPool.indices where sparkPool[idx].active {
+            if hitStopFrozen && sparkPool[idx].age >= 2 { continue }
             sparkPool[idx].age += 1
             let age = sparkPool[idx].age
             let dur = sparkPool[idx].duration
@@ -2825,6 +2879,7 @@ final class DuelOriginalVFX {
             }
         }
         for idx in crescentPool.indices where crescentPool[idx].active {
+            if hitStopFrozen && crescentPool[idx].age >= 2 { continue }
             crescentPool[idx].age += 1
             let c = crescentPool[idx]
             if c.age >= c.duration {
@@ -2839,6 +2894,7 @@ final class DuelOriginalVFX {
             }
         }
         for idx in ripplePool.indices where ripplePool[idx].active {
+            if hitStopFrozen && ripplePool[idx].age >= 2 { continue }
             ripplePool[idx].age += 1
             let r = ripplePool[idx]
             if r.age >= r.duration {
@@ -2860,6 +2916,7 @@ final class DuelOriginalVFX {
             }
         }
         for idx in impactFlashPool.indices where impactFlashPool[idx].active {
+            if hitStopFrozen && impactFlashPool[idx].age >= 2 { continue }
             impactFlashPool[idx].age += 1
             let f = impactFlashPool[idx]
             if f.age >= f.duration {

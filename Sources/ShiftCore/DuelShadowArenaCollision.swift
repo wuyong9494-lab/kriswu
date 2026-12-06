@@ -41,19 +41,20 @@ public enum DuelShadowArenaCollision {
         let groundedDown = fighter.knockdown > 0 && fighter.y == 0
         let duckOffset = groundedDown ? -0.96 : (manualCrouch ? -0.44 : (lowActionCrouch ? -0.38 : 0.0))
 
+        // Calibrated directly to all 5 rigged GLBs' real combat-stance posture (face ~1.40-1.46m, crown ~1.55-1.64m).
         let head = DuelWeaponCapsule(
-            a: .init(x: fx + dir * 0.04, y: max(0.24, fy + 1.60 + duckOffset), z: 0),
-            b: .init(x: fx + dir * 0.04, y: max(0.40, fy + 1.80 + duckOffset), z: 0),
+            a: .init(x: fx + dir * 0.04, y: max(0.24, fy + 1.40 + duckOffset), z: 0),
+            b: .init(x: fx + dir * 0.04, y: max(0.40, fy + 1.62 + duckOffset), z: 0),
             radius: 0.11
         )
         let torso = DuelWeaponCapsule(
-            a: .init(x: fx, y: max(0.20, fy + 0.86 + duckOffset * 0.68), z: 0),
-            b: .init(x: fx, y: max(0.38, fy + 1.50 + duckOffset * 0.86), z: 0),
+            a: .init(x: fx, y: max(0.20, fy + 0.78 + duckOffset * 0.68), z: 0),
+            b: .init(x: fx, y: max(0.38, fy + 1.32 + duckOffset * 0.86), z: 0),
             radius: 0.21
         )
         let legs = DuelWeaponCapsule(
             a: .init(x: fx - dir * 0.06, y: fy + 0.08, z: 0),
-            b: .init(x: fx + dir * 0.08, y: max(0.28, fy + 0.80 + duckOffset * 0.42), z: 0),
+            b: .init(x: fx + dir * 0.08, y: max(0.28, fy + 0.74 + duckOffset * 0.42), z: 0),
             radius: 0.18
         )
         return [(.high, head), (.mid, torso), (.low, legs)]
@@ -81,9 +82,9 @@ public enum DuelShadowArenaCollision {
         switch move {
         case .weaponUp:
             // Rising diagonal uppercut slash — sweeps low-mid straight through opponent's HEAD!
-            originY = 1.18; originFwd = 0.20
-            length = baseLen * 0.98
-            startAngle = -0.35; endAngle = 0.68
+            originY = 1.06; originFwd = 0.18
+            length = attacker.hero == .wuYong ? baseLen * 0.82 : baseLen * 0.96
+            startAngle = -0.32; endAngle = 0.62
             radius = 0.13
 
         case .weaponDown:
@@ -299,10 +300,10 @@ public enum DuelShadowArenaCollision {
             radius = 0.24
 
         case .jab, .cross, .finisher:
-            originY = move == .finisher ? 1.14 : 1.12; originFwd = 0.20
+            originY = move == .finisher ? 1.04 : 1.02; originFwd = 0.20
             length = baseLen * (move == .finisher ? 1.06 : move == .cross ? 1.00 : 0.96)
-            startAngle = move == .finisher ? 0.12 : 0.06
-            endAngle = move == .finisher ? -0.22 : -0.12
+            startAngle = move == .finisher ? 0.08 : 0.02
+            endAngle = move == .finisher ? -0.22 : -0.14
             radius = 0.13
         }
 
@@ -344,9 +345,11 @@ public enum DuelShadowArenaCollision {
                 attackBefore: attackBefore, attackAfter: attackAfter,
                 hurtBefore: hurt, hurtAfter: hurt
             ) else { continue }
+            // Anchor impact contact on the blade-facing armor surface instead of buried at defender's spine center.
+            let surfaceShiftX = -Double(attacker.facing) * hurt.radius * 0.72
             let candidate = Contact(
                 zone: zone,
-                pointX: Int((hit.point.x * 1000.0).rounded()),
+                pointX: Int(((hit.point.x + surfaceShiftX) * 1000.0).rounded()),
                 pointY: Int((hit.point.y * 1000.0).rounded()),
                 pointZ: Int((hit.point.z * 1000.0).rounded()),
                 time: hit.time

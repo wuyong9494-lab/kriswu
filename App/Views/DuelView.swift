@@ -1424,10 +1424,10 @@ final class DuelSession: ObservableObject {
                 setMajorCallout("暗影决杀!")
                 queueHaptic(.critClashDoublePulse, intensity: 1.0, priority: 7)
             case .shogunCompanionHit(let owner, let damage):
-                feedback = owner == localFighterIndex ? "死士突袭眩晕 −\(damage)" : "被死士突袭眩晕 −\(damage)"
+                feedback = owner == localFighterIndex ? "死士破防重斩 −\(damage)!" : "遭死士破防重斩 −\(damage)!"
                 queueDamage(defender: 1 - owner, amount: damage, kind: .shadow)
-                setMajorCallout("死士突袭")
-                queueHaptic(.heavyImpact, intensity: 0.78, priority: 4)
+                setMajorCallout("死士斩!")
+                queueHaptic(.heavyImpact, intensity: 0.90, priority: 5)
             case .shogunArmorAbsorbed(let defender):
                 feedback = defender == localFighterIndex ? "霸体硬抗攻击！" : "对手霸体硬抗！"
                 setMajorCallout("霸体!")
@@ -1528,11 +1528,20 @@ final class DuelSession: ObservableObject {
                 queueDamage(defender: 1 - attacker, amount: damage, kind: .chip)
                 queueHaptic(.blockParry, intensity: 0.50, priority: 1)
             case .throwHit(let attacker, let damage, let backThrow):
-                let kind = backThrow ? "过肩背投" : "近身前投"
-                feedback = attacker == localFighterIndex ? "\(kind)破防 −\(damage)!" : "遭到\(kind) −\(damage)!"
-                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
-                setMajorCallout(backThrow ? "背投!" : "破防投!")
-                queueHaptic(.groundBounce, intensity: 0.92, priority: 5)
+                let isWuYongImpaleFling = presentedGame.fighters.indices.contains(attacker)
+                    && presentedGame.fighters[attacker].hero == .wuYong && backThrow
+                if isWuYongImpaleFling {
+                    feedback = attacker == localFighterIndex ? "太刀贯刺甩飞 −\(damage)!" : "遭太刀贯刺甩飞 −\(damage)!"
+                    queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                    setMajorCallout("贯刺甩飞!")
+                    queueHaptic(.groundBounce, intensity: 1.0, priority: 6)
+                } else {
+                    let kind = backThrow ? "过肩背投" : "近身前投"
+                    feedback = attacker == localFighterIndex ? "\(kind)破防 −\(damage)!" : "遭到\(kind) −\(damage)!"
+                    queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                    setMajorCallout(backThrow ? "背投!" : "破防投!")
+                    queueHaptic(.groundBounce, intensity: 0.92, priority: 5)
+                }
             case .inquisitorSalvationEcho(let attacker, _, let damage):
                 if damage > 0 {
                     feedback = attacker == localFighterIndex ? "圣光意志二段天罚 −\(damage)!" : "遭到圣光二段天罚 −\(damage)!"
