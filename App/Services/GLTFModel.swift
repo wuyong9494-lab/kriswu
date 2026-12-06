@@ -260,6 +260,9 @@ final class GLTFModel: @unchecked Sendable {
         let geometry: SCNGeometry
         let boneIndices: SCNGeometrySource?
         let boneWeights: SCNGeometrySource?
+        /// Compact active-joint subset & remapped indices when a primitive uses far fewer bones than an oversized (>64-bone) skin.
+        let compactJoints: [Int]?
+        let compactBoneIndices: SCNGeometrySource?
         /// 描边用的：顶点一样，法线换成同一位置上的平均
         let hull: SCNGeometry?
     }
@@ -503,6 +506,8 @@ final class GLTFModel: @unchecked Sendable {
                 }
                 var boneIndices: SCNGeometrySource?
                 var boneWeights: SCNGeometrySource?
+                var compactJoints: [Int]?
+                var compactBoneIndices: SCNGeometrySource?
                 if let jointIndex = attributes["JOINTS_0"], let weightIndex = attributes["WEIGHTS_0"] {
                     let joints = reader.integers(jointIndex).map { UInt16(clamping: $0) }
                     let weights = reader.floats(weightIndex)
@@ -511,9 +516,38 @@ final class GLTFModel: @unchecked Sendable {
                                                         vectorCount: count, usesFloatComponents: false, componentsPerVector: 4,
                                                         bytesPerComponent: 2, dataOffset: 0, dataStride: 8)
                         boneWeights = GLTFModel.source(weights, .boneWeights, width: 4)
+                        var usedSet = Set<Int>()
+                        usedSet.reserveCapacity(64)
+                        for idx in 0..<joints.count where weights[idx] > 0.0005 {
+                            usedSet.insert(Int(joints[idx]))
+                        }
+                        let sortedUsed = usedSet.sorted()
+                        if !sortedUsed.isEmpty {
+                            var remap: [Int: UInt16] = [:]
+                            remap.reserveCapacity(sortedUsed.count)
+                            for (localIdx, origJoint) in sortedUsed.enumerated() {
+                                remap[origJoint] = UInt16(localIdx)
+                            }
+                            var remapped = [UInt16](repeating: 0, count: joints.count)
+                            for idx in 0..<joints.count where weights[idx] > 0.0005 {
+                                remapped[idx] = remap[Int(joints[idx])] ?? 0
+                            }
+                            compactJoints = sortedUsed
+                            compactBoneIndices = SCNGeometrySource(
+                                data: remapped.withUnsafeBufferPointer { Data(buffer: $0) },
+                                semantic: .boneIndices,
+                                vectorCount: count,
+                                usesFloatComponents: false,
+                                componentsPerVector: 4,
+                                bytesPerComponent: 2,
+                                dataOffset: 0,
+                                dataStride: 8
+                            )
+                        }
                     }
                 }
-                return Primitive(geometry: geometry, boneIndices: boneIndices, boneWeights: boneWeights, hull: hull)
+                return Primitive(geometry: geometry, boneIndices: boneIndices, boneWeights: boneWeights,
+                                 compactJoints: compactJoints, compactBoneIndices: compactBoneIndices, hull: hull)
             }
         }
 
@@ -923,7 +957,7 @@ final class GLTFModel: @unchecked Sendable {
 
     /// 做一套新的节点（骨骼、蒙皮、自己的材质）。shareMaterials：大家共用一份材质（树、箱子这种不会闪的摆设）；
     /// outline：给每块网格套一层描边，用这个材质（ArenaArt.outline：沿法线撑开、只画背面）
-    func instantiate(shareMaterials: Bool = false, outline: SCNMaterial? = nil) -> Instance {
+    func instantiate(shareMaterials: Bool = false, outline: SCNMaterial? = nil, pruneUnusedSkinJoints: Bool = false) -> Instance {
         let made = nodes.indices.map { index -> SCNNode in
             let node = SCNNode()
             node.name = nodes[index].name
@@ -977,9 +1011,21 @@ final class GLTFModel: @unchecked Sendable {
                        let indices = primitive.boneIndices, let weights = primitive.boneWeights {
                         // SceneKit expects the root of the bone hierarchy, not
                         // the mesh node (which may be a sibling of every bone).
-                        Self.installSkinner(on: part, geometry: partGeometry,
-                            bones: skin.joints.map { made[$0] }, inverseBinds: skin.inverseBinds,
-                            weights: weights, indices: indices, skeleton: made[skin.skeleton])
+                        if pruneUnusedSkinJoints,
+                           let subset = primitive.compactJoints,
+                           let compactIndices = primitive.compactBoneIndices,
+                           subset.count < skin.joints.count,
+                           subset.allSatisfy({ skin.joints.indices.contains($0) }) {
+                            let compactBones = subset.map { made[skin.joints[$0]] }
+                            let compactInverseBinds = subset.map { skin.inverseBinds[$0] }
+                            Self.installSkinner(on: part, geometry: partGeometry,
+                                bones: compactBones, inverseBinds: compactInverseBinds,
+                                weights: weights, indices: compactIndices, skeleton: made[skin.skeleton])
+                        } else {
+                            Self.installSkinner(on: part, geometry: partGeometry,
+                                bones: skin.joints.map { made[$0] }, inverseBinds: skin.inverseBinds,
+                                weights: weights, indices: indices, skeleton: made[skin.skeleton])
+                        }
                     }
                     made[index].addChildNode(part)
                 }

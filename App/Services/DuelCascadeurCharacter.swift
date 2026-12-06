@@ -1481,7 +1481,7 @@ final class DuelCascadeurCharacterInstance {
 
     init(_ asset: DuelCascadeurCharacterAsset) {
         self.asset = asset
-        self.instance = asset.model.instantiate()
+        self.instance = asset.model.instantiate(pruneUnusedSkinJoints: true)
         self.pose = asset.model.restPose
         self.transition = asset.model.restPose
         self.originalEmission = instance.materials.map { $0.emission.contents }
@@ -1528,7 +1528,7 @@ final class DuelCascadeurCharacterInstance {
         // Pre-instantiate optional alternate form (Emperor -> Shadow Beast) hidden in container so
         // mid-round form swap is instantaneous with zero shader/buffer hitch!
         if let altModel = asset.alternateModel {
-            let altInst = altModel.instantiate()
+            let altInst = altModel.instantiate(pruneUnusedSkinJoints: true)
             altInst.root.name = "duel.\(asset.hero.rawValue).alternate"
             altInst.root.isHidden = true
             Self.configureHeadAndShadowIsolation(root: altInst.root)
@@ -1738,7 +1738,7 @@ final class DuelCascadeurCharacterInstance {
     func pose(_ fighter: DuelGame.Fighter, tick: Int, grapple: DuelGame.Grapple?, index: Int,
               phase: DuelGame.Phase, shogun: DuelShogunState?, arenaKit: DuelArenaKitState? = nil,
               hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0,
-              opponentWorldPos: SIMD3<Float>? = nil, root: SCNNode) {
+              opponentWorldPos: SIMD3<Float>? = nil, maxHealth: Int = 5000, root: SCNNode) {
         let nowWall = CACurrentMediaTime()
         let wallDtSec: Float = lastPoseWallTime > 0
             ? Float(min(0.033, max(0.0, nowWall - lastPoseWallTime)))
@@ -1981,8 +1981,8 @@ final class DuelCascadeurCharacterInstance {
             recoilSpringVel = max(recoilSpringVel, 0.34 * weightScale)
         } else if abs(recoilSpringPos) > 0.0001 || abs(recoilSpringVel) > 0.0001 {
             let dtTicks = wallDtSec * 60.0 * (hitStop > 0 ? 0.45 : 1.0)
-            let k: Float = 0.16
-            let c: Float = 0.42
+            let k: Float = isGuardingRecoil ? 0.24 : 0.14
+            let c: Float = isGuardingRecoil ? 0.52 : 0.38
             let accel = -k * recoilSpringPos - c * recoilSpringVel
             recoilSpringVel += accel * dtTicks
             recoilSpringPos += recoilSpringVel * dtTicks
@@ -2108,7 +2108,7 @@ final class DuelCascadeurCharacterInstance {
             opponentWorldPos: opponentWorldPos,
             facingSign: Float(fighter.facing),
             canTrackGaze: canTrackGaze,
-            hpRatio: max(0, min(1, Float(fighter.health) / 1000.0)),
+            hpRatio: max(0, min(1, Float(fighter.health) / Float(max(1, maxHealth)))),
             continuousTick: continuousTick
         )
 
@@ -2194,20 +2194,20 @@ final class DuelCascadeurCharacterInstance {
                 weaponEmission = UIColor(red: 0.46, green: 0.62, blue: 0.86, alpha: 1)
             }
         } else if fighter.flash > 0 {
-            let decay = CGFloat(min(1.0, Float(fighter.flash) / 8.0))
+            // Quantize hit-flash into 2 discrete steps (peak vs tail) so we avoid 8 consecutive full-material loops per hit!
+            let tier: CGFloat = (fighter.flash >= 5 || hitStop > 0) ? 1.0 : 0.45
             if fighter.guarding {
                 // Cool steel-blue parry gleam on guard contact — visually unmistakable from taking a clean hit.
-                let peak: CGFloat = hitStop > 0 ? 1.0 : decay
-                overrideEmission = UIColor(red: 0.12 * peak, green: 0.24 * peak, blue: 0.40 * peak, alpha: 1)
-                weaponEmission = UIColor(red: 0.38 * peak, green: 0.72 * peak, blue: 0.98 * peak, alpha: 1)
+                overrideEmission = UIColor(red: 0.12 * tier, green: 0.24 * tier, blue: 0.40 * tier, alpha: 1)
+                weaponEmission = UIColor(red: 0.38 * tier, green: 0.72 * tier, blue: 0.98 * tier, alpha: 1)
             } else {
                 // Restrained warm amber impact gleam (keeps sculpted armor plates, cloth & Beast veins crisp!).
-                let peak: CGFloat = (hitStop > 0 ? 1.0 : decay) * CGFloat(min(1.15, max(0.70, impactWeight)))
+                let weightTier: CGFloat = impactWeight >= 1.15 ? 1.12 : (impactWeight <= 0.85 ? 0.78 : 0.96)
                 let scale: CGFloat = fighter.hero == .gale ? 0.60 : 0.82
                 overrideEmission = UIColor(
-                    red: min(0.32, 0.26 * peak * scale),
-                    green: min(0.22, 0.17 * peak * scale),
-                    blue: min(0.12, 0.09 * peak * scale),
+                    red: min(0.32, 0.26 * tier * weightTier * scale),
+                    green: min(0.22, 0.17 * tier * weightTier * scale),
+                    blue: min(0.12, 0.09 * tier * weightTier * scale),
                     alpha: 1
                 )
                 weaponEmission = UIColor.black
@@ -2222,9 +2222,10 @@ final class DuelCascadeurCharacterInstance {
             overrideEmission = UIColor(red: 0.06, green: 0.20, blue: 0.30, alpha: 1)
             weaponEmission = UIColor(red: 0.20, green: 0.66, blue: 0.92, alpha: 1)
         } else if let shogun, shogun.heavyChargeTicks > 0 {
-            let ratio = CGFloat(min(1, Float(shogun.heavyChargeTicks) / Float(DuelShogunState.heavyFullChargeTicks)))
+            let step = min(4, (shogun.heavyChargeTicks * 4) / max(1, DuelShogunState.heavyFullChargeTicks))
+            let ratio = CGFloat(step) * 0.25
             overrideEmission = UIColor(red: 0.24 * ratio, green: 0.16 * ratio, blue: 0.03, alpha: 1)
-            weaponEmission = UIColor(red: 0.42, green: 0.26, blue: 0.05, alpha: 1)
+            weaponEmission = UIColor(red: 0.42 * max(0.35, ratio), green: 0.26 * max(0.35, ratio), blue: 0.05, alpha: 1)
         } else if case .emperor(let emp) = arenaKit, emp.transformBurstTicks > 0 {
             bodyMultiply = UIColor(red: 0.54, green: 0.34, blue: 0.78, alpha: 1)
             overrideEmission = UIColor(red: 0.24, green: 0.08, blue: 0.46, alpha: 1)
@@ -2265,10 +2266,19 @@ final class DuelCascadeurCharacterInstance {
             bodyMultiply = UIColor(red: 0.52, green: 0.58, blue: 0.68, alpha: 1)
             overrideEmission = UIColor(red: 0.05, green: 0.20, blue: 0.32, alpha: 1)
             weaponEmission = UIColor(red: 0.22, green: 0.70, blue: 0.96, alpha: 1)
-        } else if fighter.guarding && fighter.parryWindowTicks > 0 {
-            // Subtle crisp steel parry-window gleam along the guard blade.
-            overrideEmission = nil
-            weaponEmission = UIColor(red: 0.34, green: 0.64, blue: 0.88, alpha: 1)
+        } else if fighter.parryWindowTicks > 0 {
+            // Crisp cold-silver Parry Window blade flash so active perfect-parry timing reads on-character.
+            overrideEmission = UIColor(red: 0.07, green: 0.14, blue: 0.22, alpha: 1)
+            weaponEmission = UIColor(red: 0.50, green: 0.80, blue: 1.0, alpha: 1)
+        } else if fighter.guarding && fighter.guardMeter <= 320 {
+            // On-character SF4 Guard-Break Stress Warning: pulsing amber-crimson posture rim!
+            let pulseHi = (tick / 6) % 2 == 0
+            overrideEmission = pulseHi
+                ? UIColor(red: 0.24, green: 0.09, blue: 0.04, alpha: 1)
+                : UIColor(red: 0.12, green: 0.04, blue: 0.02, alpha: 1)
+            weaponEmission = pulseHi
+                ? UIColor(red: 0.52, green: 0.18, blue: 0.06, alpha: 1)
+                : UIColor(red: 0.26, green: 0.09, blue: 0.03, alpha: 1)
         } else {
             overrideEmission = nil
             weaponEmission = UIColor.black
@@ -2434,9 +2444,9 @@ final class DuelCascadeurCharacterInstance {
         max(60, Int((naturalDurationSeconds(for: .idle, alternate: showingAlternateForm) * 60.0).rounded()))
     }
 
-    private func loopProgress(for role: DuelCascadeurCharacterAsset.ClipRole, continuousTick: Float, alternate: Bool) -> Float {
+    private func loopProgress(for role: DuelCascadeurCharacterAsset.ClipRole, continuousTick: Float, alternate: Bool, speedScale: Float = 1.0) -> Float {
         let naturalSec = naturalDurationSeconds(for: role, alternate: alternate)
-        let periodTicks = max(24.0, naturalSec * 60.0)
+        let periodTicks = max(20.0, (naturalSec * 60.0) / max(0.5, speedScale))
         let wrapped = max(0, continuousTick).truncatingRemainder(dividingBy: periodTicks)
         return wrapped / periodTicks
     }
@@ -2459,25 +2469,25 @@ final class DuelCascadeurCharacterInstance {
         return rawEnd / sourceFPSCorrection
     }
 
-    /// Samples non-attack combat & reaction clips at authentic ~0.92x-1.08x Shadow Fight 4 speed.
+    /// Samples non-attack combat & reaction clips at crisp ~0.96x-1.24x Shadow Fight 4 speed.
     private func realTimeProgress(
         for role: DuelCascadeurCharacterAsset.ClipRole,
         elapsedTicks: Float,
         totalTicks: Int,
         alternate: Bool,
-        maxRate: Float = 1.08
+        maxRate: Float = 1.24
     ) -> Float {
         let naturalSec = naturalDurationSeconds(for: role, alternate: alternate)
-        let moveSec = max(0.22, Float(max(1, totalTicks)) / 60.0)
+        let moveSec = max(0.20, Float(max(1, totalTicks)) / 60.0)
         let desiredRate = naturalSec / moveSec
-        let effectiveRate = min(maxRate, max(0.88, desiredRate))
+        let effectiveRate = min(maxRate, max(0.96, desiredRate))
         let elapsedSec = max(0, elapsedTicks) / 60.0
         return min(1.0, (elapsedSec * effectiveRate) / naturalSec)
     }
 
-    /// Locks every attack clip onto its true 3D blade-tip / foot-tip impact apex at authentic ~1.0x SF4
-    /// tempo (NEVER 2x fast-forward!) so windup, blade contact, hitboxes, sparks, and follow-through stay
-    /// 100% locked together.
+    /// Locks every attack clip onto its true 3D blade-tip / foot-tip impact apex inside the crisp
+    /// 0.95x-1.30x SF4 tempo band (never 2x fast-forward and never underwater <0.95x slow-mo!) so
+    /// windup, blade contact, hitboxes, sparks, and follow-through stay 100% locked together.
     private func attackProgress(
         for role: DuelCascadeurCharacterAsset.ClipRole,
         elapsedTicks: Float,
@@ -2485,46 +2495,49 @@ final class DuelCascadeurCharacterInstance {
         activeTicks: Int,
         totalTicks: Int,
         hitCount: Int,
+        isKick: Bool = false,
         alternate: Bool,
-        maxRate: Float = 1.18
+        maxRate: Float = 1.22
     ) -> Float {
         let naturalSec = max(0.05, naturalDurationSeconds(for: role, alternate: alternate))
         let elapsedSec = max(0, elapsedTicks) / 60.0
-        let moveSec = max(0.24, Float(max(1, totalTicks)) / 60.0)
+        let moveSec = max(0.22, Float(max(1, totalTicks)) / 60.0)
         let targetEndSec = min(naturalSec, followThroughEndSeconds(for: role, alternate: alternate) ?? naturalSec)
-        // Aim physical blade-tip impact apex cleanly inside the opening active window!
-        let targetApexSec = max(0.12, (Float(max(1, startupTicks)) + 1.5) / 60.0)
+        // Aim physical blade-tip / foot-tip impact apex cleanly inside the opening active hit slice!
+        let firstSlice = max(1, activeTicks / max(1, hitCount))
+        let targetApexSec = max(0.11, (Float(max(1, startupTicks)) + min(2.0, Float(firstSlice) * 0.45)) / 60.0)
 
         guard let rawPeak = strikePeakSeconds(for: role, alternate: alternate),
               rawPeak > 0.04, rawPeak < naturalSec - 0.02 else {
-            let rate = min(maxRate, max(0.88, targetEndSec / moveSec))
+            let rate = min(maxRate, max(0.95, targetEndSec / moveSec))
             return min(1.0, (elapsedSec * rate) / naturalSec)
         }
         let peakSec = rawPeak
-        let maxWindupRate: Float = min(1.24, maxRate + 0.06)
-        let minWindupRate: Float = 0.86
+        let maxWindupRate: Float = min(1.30, maxRate + 0.08)
+        let minWindupRate: Float = 0.95
+        let maxTrimFrac: Float = isKick ? 0.60 : 0.26
 
-        // Phase 1 — windup: align blade-tip peak cleanly onto `targetApexSec` at authentic ~1.0x speed (<=8% lead-in trim).
+        // Phase 1 — windup: align physical strike apex onto `targetApexSec` at crisp 0.95x-1.30x speed with bounded preamble trim.
         var leadInSec: Float = 0
         var windupRate = peakSec / targetApexSec
         if windupRate > maxWindupRate {
-            leadInSec = min(peakSec * 0.08, peakSec - maxWindupRate * targetApexSec)
+            leadInSec = min(peakSec * maxTrimFrac, peakSec - maxWindupRate * targetApexSec)
             windupRate = min(maxWindupRate, (peakSec - leadInSec) / targetApexSec)
         } else if windupRate < minWindupRate {
             windupRate = minWindupRate
-            leadInSec = max(-0.04, peakSec - minWindupRate * targetApexSec)
+            leadInSec = max(-0.03, peakSec - minWindupRate * targetApexSec)
         }
         if elapsedSec <= targetApexSec {
             let sample = leadInSec + elapsedSec * windupRate
             return min(1.0, max(0, sample / naturalSec))
         }
 
-        // Phase 2 — active & follow-through: play weighty SF4 follow-through at ~0.90x-1.16x natural speed!
+        // Phase 2 — active & follow-through: crisp weighty follow-through at 0.95x-1.26x natural speed!
         let apexSample = min(naturalSec, leadInSec + targetApexSec * windupRate)
         let tailClipSec = max(0.10, max(targetEndSec, apexSample + 0.16) - apexSample)
-        let tailSimSec = max(0.18, moveSec - targetApexSec)
-        let maxTailRate: Float = hitCount > 1 ? 1.18 : 1.14
-        let tailRate = min(maxTailRate, max(0.86, tailClipSec / tailSimSec))
+        let tailSimSec = max(0.16, moveSec - targetApexSec)
+        let maxTailRate: Float = hitCount > 1 ? 1.26 : 1.22
+        let tailRate = min(maxTailRate, max(0.95, tailClipSec / tailSimSec))
         let sample = apexSample + (elapsedSec - targetApexSec) * tailRate
         return min(1.0, max(0, sample / naturalSec))
     }
@@ -2538,24 +2551,24 @@ final class DuelCascadeurCharacterInstance {
         if fighter.knockdown > 0 {
             if fighter.knockdown <= 24 {
                 let elapsed = max(0, Float(24 - fighter.knockdown) + subframeOffset)
-                let p = realTimeProgress(for: .getUp, elapsedTicks: elapsed, totalTicks: 24, alternate: alt, maxRate: 1.12)
-                return ("getUp", .getUp, p, 6)
+                let p = realTimeProgress(for: .getUp, elapsedTicks: elapsed, totalTicks: 24, alternate: alt, maxRate: 1.22)
+                return ("getUp", .getUp, p, 4)
             }
             let elapsed = max(0, Float(tick - knockdownStartTick) + subframeOffset)
-            let p = realTimeProgress(for: .knockdown, elapsedTicks: elapsed, totalTicks: 30, alternate: alt, maxRate: 1.06)
-            return ("knockdown", .knockdown, p, 4)
+            let p = realTimeProgress(for: .knockdown, elapsedTicks: elapsed, totalTicks: 30, alternate: alt, maxRate: 1.16)
+            return ("knockdown", .knockdown, p, 3)
         }
         if case .matchOver(let winner) = phase {
             let role: DuelCascadeurCharacterAsset.ClipRole = winner == index ? .victory : .knockdown
             let p: Float = winner == index ? loopProgress(for: .victory, continuousTick: continuousTick, alternate: alt) : 1.0
-            return ("result", role, p, 8)
+            return ("result", role, p, 6)
         }
         if case .legionKing(let lk) = arenaKit, lk.reviveAnimTicks > 0 {
             let elapsed = max(0, Float(DuelLegionKingState.darkIncarnationInvulnerableTicks - lk.reviveAnimTicks) + subframeOffset)
             let p = realTimeProgress(for: .legionRevive, elapsedTicks: elapsed,
                                      totalTicks: DuelLegionKingState.darkIncarnationInvulnerableTicks,
-                                     alternate: alt, maxRate: 1.10)
-            return ("legionRevive", .legionRevive, p, 4)
+                                     alternate: alt, maxRate: 1.18)
+            return ("legionRevive", .legionRevive, p, 3)
         }
         if fighter.frozenTicks > 0 {
             return ("frozen", .hit, 0.24, 2)
@@ -2564,7 +2577,7 @@ final class DuelCascadeurCharacterInstance {
             if fighter.guarding {
                 let guardElapsed = max(0, Float(tick - stunStartTick) + subframeOffset)
                 let guardP = min(0.72, 0.28 + 0.22 * sin(min(1.0, guardElapsed / 10.0) * .pi))
-                return ("guard.\(stunStartTick)", .guardPose, guardP, 3)
+                return ("guard.\(stunStartTick)", .guardPose, guardP, 2)
             }
             let hitRole: DuelCascadeurCharacterAsset.ClipRole
             switch fighter.lastHitZone {
@@ -2572,11 +2585,11 @@ final class DuelCascadeurCharacterInstance {
             case .low: hitRole = .hitLow
             case .mid: hitRole = .hit
             }
-            // Start cleanly near the impact onset (0.6 ticks) with a silky 3-tick cubic crossfade so the
-            // defender flows organically into hit recoil without jarring 0-frame pose snapping or multi-hit teleports!
+            // Start cleanly near the impact onset (0.6 ticks) with a crisp 2-tick cubic crossfade so the
+            // defender snaps organically into hit recoil without jarring 0-frame pose popping or sluggish drag!
             let elapsed = max(0, Float(tick - stunStartTick) + subframeOffset) + 0.6
-            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(14, stunTotalTicks + 1), alternate: alt, maxRate: 1.10)
-            return ("hit.\(hitRole.rawValue).\(stunStartTick)", hitRole, p, 3)
+            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(14, stunTotalTicks + 1), alternate: alt, maxRate: 1.20)
+            return ("hit.\(hitRole.rawValue).\(stunStartTick)", hitRole, p, 2)
         }
         if case .monkeyKing(let mk) = arenaKit, mk.isPerchedOnPillar, fighter.attack == nil {
             let elapsed = max(0, Float(DuelMonkeyKingState.ascensionMaxTicks - mk.ascensionTicks) + subframeOffset)
@@ -2588,7 +2601,7 @@ final class DuelCascadeurCharacterInstance {
             } else {
                 perchProgress = 0.49 + 0.09 * sin((elapsed - 16.0) * 0.085)
             }
-            return ("monkeyPerch", .monkeyAscensionPerch, perchProgress, 4)
+            return ("monkeyPerch", .monkeyAscensionPerch, perchProgress, 3)
         }
         if let attack = fighter.attack {
             let isBeast: Bool = {
@@ -2641,7 +2654,7 @@ final class DuelCascadeurCharacterInstance {
             if attack.move.isRoll || attack.move.isDash {
                 progress = realTimeProgress(for: role, elapsedTicks: elapsedTicks,
                                             totalTicks: max(1, data.duration),
-                                            alternate: alt, maxRate: 1.12)
+                                            alternate: alt, maxRate: 1.24)
             } else {
                 let isBigSpecial = attack.move.isShadowSkill || attack.move == .ultimate || attack.move.isInquisitorLightMove
                 progress = attackProgress(
@@ -2651,36 +2664,38 @@ final class DuelCascadeurCharacterInstance {
                     activeTicks: data.active,
                     totalTicks: max(1, data.duration),
                     hitCount: data.hitCount,
+                    isKick: attack.move.isKick,
                     alternate: alt,
-                    maxRate: isBigSpecial ? 1.22 : 1.18
+                    maxRate: isBigSpecial ? 1.26 : 1.22
                 )
             }
-            // Smooth 4-tick cubic blend into every windup & combo transition (never hard-cuts to 0 mid-blend).
-            return ("atk.\(attack.move.rawValue).\(tick - attack.age)", role, progress, 4)
+            // Crisp 3-tick cubic blend into every windup & combo transition (responsive SF4 cancel feel!).
+            return ("atk.\(attack.move.rawValue).\(tick - attack.age)", role, progress, 3)
         }
         if let shogun, shogun.heavyChargeTicks > 0 {
             let p = realTimeProgress(for: .heavyCharge, elapsedTicks: max(0, Float(shogun.heavyChargeTicks) + subframeOffset),
-                                     totalTicks: DuelShogunState.heavyFullChargeTicks, alternate: alt, maxRate: 1.04)
-            return ("heavyCharge", .heavyCharge, p, 5)
+                                     totalTicks: DuelShogunState.heavyFullChargeTicks, alternate: alt, maxRate: 1.12)
+            return ("heavyCharge", .heavyCharge, p, 4)
         }
         if fighter.y > 0 || fighter.velocityY > 0 {
             let progress = Float(DuelGame.jumpVelocity - fighter.velocityY) /
                 Float(2 * DuelGame.jumpVelocity + DuelGame.gravity)
-            return ("jump", .jump, min(1, max(0, progress)), 4)
+            return ("jump", .jump, min(1, max(0, progress)), 3)
         }
         if fighter.isCrouching {
-            return ("crouch", .guardPose, 0.42, 4)
+            return ("crouch", .guardPose, 0.42, 3)
         }
         if fighter.walking {
             let forward = fighter.movementDirection * fighter.facing >= 0
             let role: DuelCascadeurCharacterAsset.ClipRole = forward ? .walk : .backstep
-            return (role.rawValue, role, loopProgress(for: role, continuousTick: continuousTick, alternate: alt), 6)
+            let walkScale: Float = forward ? 1.08 : 1.15
+            return (role.rawValue, role, loopProgress(for: role, continuousTick: continuousTick, alternate: alt, speedScale: walkScale), 4)
         }
         // In Shadow Fight 4, standing still auto-blocks from natural combat stance and blends into
         // the guard parry clip when actively blocking an incoming strike (stun > 0 && guarding).
         if fighter.guarding && fighter.stun > 0 {
-            return ("guard", .guardPose, 0.42, 3)
+            return ("guard", .guardPose, 0.42, 2)
         }
-        return ("idle", .idle, loopProgress(for: .idle, continuousTick: continuousTick, alternate: alt), 8)
+        return ("idle", .idle, loopProgress(for: .idle, continuousTick: continuousTick, alternate: alt), 6)
     }
 }

@@ -810,11 +810,10 @@ enum DuelVFXShaders {
     #pragma body
     float2 uv = _surface.diffuseTexcoord;
     float edgeMask = _surface.diffuse.a;
-    float headTail = smoothstep(0.0, 0.30, uv.x) * (1.0 - smoothstep(0.95, 1.0, uv.x));
-    float wave = 0.90 + 0.10 * sin(uv.x * 12.0 - scn_frame.time * 14.0 + uv.y * 4.0);
-    float hotCore = pow(saturate(uv.y), 5.0) * smoothstep(0.28, 0.94, uv.x);
-    float alpha = saturate(edgeMask * headTail * wave * vfxTint.a);
-    float3 col = mix(vfxTint.rgb, float3(0.96, 0.97, 0.98), hotCore * 0.32) * vfxHdrBoost * (0.74 + 0.28 * hotCore);
+    float wave = 0.92 + 0.08 * sin(uv.x * 8.0 - scn_frame.time * 12.0 + uv.y * 4.0);
+    float hotCore = pow(saturate(uv.y), 4.2);
+    float alpha = saturate(edgeMask * wave * vfxTint.a);
+    float3 col = mix(vfxTint.rgb, float3(0.96, 0.97, 0.98), hotCore * 0.34) * vfxHdrBoost * (0.76 + 0.28 * hotCore);
     _output.color = float4(col * alpha, 1.0);
     """
 
@@ -892,18 +891,25 @@ enum DuelVFXShaders {
 @MainActor
 final class DuelOriginalVFX {
     private let root = SCNNode()
-    private var sparkPool: [(node: SCNNode, system: SCNParticleSystem)] = []
+    private var sparkPool: [SparkBurstSlot] = []
     private var sparkCursor = 0
-    private var wispPool: [(node: SCNNode, system: SCNParticleSystem)] = []
+    private var wispPool: [PuffBurstSlot] = []
     private var wispCursor = 0
-    private var dustPool: [(node: SCNNode, system: SCNParticleSystem)] = []
+    private var dustPool: [PuffBurstSlot] = []
     private var dustCursor = 0
-    private var crescents: [CrescentFX] = []
-    private var ripples: [RippleFX] = []
-    private var impactFlashes: [ImpactFlashFX] = []
-    private var lightnings: [LightningFX] = []
-    private var skyBeams: [SkyBeamFX] = []
-    private var debrisChunks: [DebrisChunkFX] = []
+    private var crescentPool: [CrescentSlot] = []
+    private var crescentCursor = 0
+    private var ripplePool: [RippleSlot] = []
+    private var rippleCursor = 0
+    private var impactFlashPool: [ImpactFlashSlot] = []
+    private var impactFlashCursor = 0
+    private var lightningPool: [LightningSlot] = []
+    private var lightningCursor = 0
+    private var skyBeamPool: [SkyBeamSlot] = []
+    private var skyBeamCursor = 0
+    private var debrisPool: [DebrisSlot] = []
+    private var debrisCursor = 0
+    private var rngState: UInt64 = 0x5F4A_7351_9C2D_E103
     private let flashLightNode = SCNNode()
     private var flashTicks = 0
     private var flashPeakIntensity: CGFloat = 650
@@ -928,59 +934,98 @@ final class DuelOriginalVFX {
     private let skyBeamTemplateMat = SCNMaterial()
     private let shaderPrewarmNode = SCNNode()
 
-    private struct CrescentFX {
-        let node: SCNNode
-        let material: SCNMaterial
-        var age: Int
-        let duration: Int
-        let basePitch: Float
-        let sweepPitch: Float
-        let facing: Float
-        let startScale: Float
-        let endScale: Float
+    private func nextUnitFloat() -> Float {
+        rngState = rngState &* 6364136223846793005 &+ 1442695040888963407
+        return Float((rngState >> 33) & 0xFFFF) / 65535.0
     }
 
-    private struct RippleFX {
+    private struct SparkBurstSlot {
         let node: SCNNode
         let material: SCNMaterial
-        var age: Int
-        let duration: Int
-        let startScale: Float
-        let maxScale: Float
-        let vertical: Bool
-        let spinSpeed: Float
+        var active = false
+        var velocity = SIMD3<Float>.zero
+        var baseScaleX: Float = 1
+        var baseScaleY: Float = 1
+        var age = 0
+        var duration = 10
     }
 
-    private struct ImpactFlashFX {
+    private struct PuffBurstSlot {
         let node: SCNNode
         let material: SCNMaterial
-        let tintRGB: SIMD3<Float>
-        var age: Int
-        let duration: Int
-        let peakScale: Float
+        var active = false
+        var velocity = SIMD3<Float>.zero
+        var gravity: Float = 0
+        var startScale: Float = 0.25
+        var endScale: Float = 0.60
+        var maxAlpha: Float = 0.28
+        var age = 0
+        var duration = 18
     }
 
-    private struct LightningFX {
+    private struct CrescentSlot {
         let node: SCNNode
         let material: SCNMaterial
-        let tintRGB: SIMD3<Float>
-        var age: Int
-        let duration: Int
+        var active = false
+        var age = 0
+        var duration = 10
+        var basePitch: Float = 0
+        var sweepPitch: Float = 0
+        var facing: Float = 1
+        var startScale: Float = 1
+        var endScale: Float = 1
     }
 
-    private struct SkyBeamFX {
+    private struct RippleSlot {
+        let node: SCNNode
+        let material: SCNMaterial
+        var active = false
+        var age = 0
+        var duration = 9
+        var startScale: Float = 0.24
+        var maxScale: Float = 1.15
+        var vertical = true
+        var spinSpeed: Float = 0
+    }
+
+    private struct ImpactFlashSlot {
+        let node: SCNNode
+        let material: SCNMaterial
+        var active = false
+        var tintRGB = SIMD3<Float>(1, 1, 1)
+        var baseWidth: Float = 1
+        var baseHeight: Float = 1
+        var age = 0
+        var duration = 7
+        var peakScale: Float = 0.64
+    }
+
+    private struct LightningSlot {
+        let node: SCNNode
+        let material: SCNMaterial
+        var active = false
+        var tintRGB = SIMD3<Float>(1, 1, 1)
+        var age = 0
+        var duration = 8
+    }
+
+    private struct SkyBeamSlot {
         let node: SCNNode
         let materials: [SCNMaterial]
-        var age: Int
-        let duration: Int
+        var active = false
+        var baseWidthScale: Float = 1
+        var age = 0
+        var duration = 14
     }
 
-    private struct DebrisChunkFX {
+    private struct DebrisSlot {
         let node: SCNNode
-        var velocity: SIMD3<Float>
-        let spin: SIMD3<Float>
-        var age: Int
-        let duration: Int
+        let box: SCNBox
+        var active = false
+        var velocity = SIMD3<Float>.zero
+        var spin = SIMD3<Float>.zero
+        var age = 0
+        var duration = 26
     }
 
     private static func rgbaVector(_ color: UIColor, alphaOverride: Float? = nil) -> SCNVector4 {
@@ -1010,55 +1055,84 @@ final class DuelOriginalVFX {
         return mat
     }
 
-    /// Catmull-Rom curved 3D blade motion-smear ribbon hugging live animated weapon edges.
+    /// Zero-allocation Catmull-Rom 3D blade motion-smear ribbon hugging live weapon sockets.
+    /// Uses 16 pre-allocated pooled unit-plane segment nodes (ZERO SCNGeometry / MTLBuffer allocations per frame!),
+    /// tip-velocity gating, and silk opacity decay after swing release.
     @MainActor
     private final class BladeRibbon {
         let node = SCNNode()
-        private let material = SCNMaterial()
+        private let segments: [(node: SCNNode, material: SCNMaterial)]
         private var samples: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
-        private let maxSamples = 14
+        private var curveBuffer: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
+        private let maxSamples = 6
+        private let maxSegments = 16
+        private var activeSegmentCount = 0
+        private var fadeAlpha: Float = 0
+        private var lastTintRGBA = SCNVector4(1, 1, 1, 1)
+        private var lastHdrBoost: Float = 1.05
 
         init() {
             node.name = "duel.blade.ribbon"
             node.castsShadow = false
-            node.renderingOrder = 16
-            material.diffuse.contents = DuelProceduralVFXAssets.razorRibbon
-            material.lightingModel = .constant
-            material.isDoubleSided = true
-            material.transparencyMode = .aOne
-            material.blendMode = .add
-            material.writesToDepthBuffer = false
-            material.readsFromDepthBuffer = true
-            material.shaderModifiers = [.fragment: DuelVFXShaders.bladeRibbonFragment]
-            material.setValue(NSValue(scnVector4: SCNVector4(1, 1, 1, 1)), forKey: "vfxTint")
-            material.setValue(NSNumber(value: Float(1.05)), forKey: "vfxHdrBoost")
+            node.isHidden = true
+            var built: [(SCNNode, SCNMaterial)] = []
+            built.reserveCapacity(16)
+            for _ in 0..<16 {
+                let mat = SCNMaterial()
+                mat.diffuse.contents = DuelProceduralVFXAssets.razorRibbon
+                mat.lightingModel = .constant
+                mat.isDoubleSided = true
+                mat.transparencyMode = .aOne
+                mat.blendMode = .add
+                mat.writesToDepthBuffer = false
+                mat.readsFromDepthBuffer = true
+                mat.shaderModifiers = [.fragment: DuelVFXShaders.bladeRibbonFragment]
+                mat.setValue(NSValue(scnVector4: SCNVector4(1, 1, 1, 0)), forKey: "vfxTint")
+                mat.setValue(NSNumber(value: Float(1.05)), forKey: "vfxHdrBoost")
+                let plane = SCNPlane(width: 1.0, height: 1.0)
+                plane.materials = [mat]
+                let segNode = SCNNode(geometry: plane)
+                segNode.castsShadow = false
+                segNode.renderingOrder = 16
+                segNode.isHidden = true
+                node.addChildNode(segNode)
+                built.append((segNode, mat))
+            }
+            self.segments = built
+            self.samples.reserveCapacity(6)
+            self.curveBuffer.reserveCapacity(17)
         }
 
         func clear() {
             samples.removeAll(keepingCapacity: true)
-            node.geometry = nil
+            activeSegmentCount = 0
+            fadeAlpha = 0
+            for seg in segments {
+                seg.node.isHidden = true
+            }
             node.isHidden = true
         }
 
         func push(base: SIMD3<Float>, tip: SIMD3<Float>, color: UIColor, hdrBoost: Float) {
-            material.setValue(NSValue(scnVector4: DuelOriginalVFX.rgbaVector(color)), forKey: "vfxTint")
-            material.setValue(NSNumber(value: min(hdrBoost, 1.85)), forKey: "vfxHdrBoost")
-
             // Crisp SF4 full-blade sweeping arc from outer 78% of blade edge
             let shiftedBase = simd_mix(base, tip, SIMD3<Float>(repeating: 0.22))
             let lift = SIMD3<Float>(0, 0, 0.045)
+            let liftedTip = tip + lift
             if let last = samples.last {
-                let dist = simd_distance(last.tip, tip + lift)
-                if dist < 0.014 {
-                    // Skip stationary micro-jitter frames so the blade ribbon stays sweeping & sleek
+                let dist = simd_distance(last.tip, liftedTip)
+                if dist < 0.032 {
+                    // Velocity gate: suppress stagnant jitter trails during slow windup holds
                     return
                 }
                 if dist > 1.85 {
-                    // Guard against teleport / blink discontinuity stretching a straight ribbon across the stage
+                    // Guard against teleport / blink discontinuity stretching a ribbon across the stage
                     samples.removeAll(keepingCapacity: true)
                 }
             }
-            samples.append((shiftedBase + lift, tip + lift))
+            lastTintRGBA = DuelOriginalVFX.rgbaVector(color)
+            lastHdrBoost = min(hdrBoost, 1.85)
+            fadeAlpha = 1.0
+            samples.append((shiftedBase + lift, liftedTip))
             if samples.count > maxSamples {
                 samples.removeFirst(samples.count - maxSamples)
             }
@@ -1066,16 +1140,28 @@ final class DuelOriginalVFX {
         }
 
         func fadeTail() {
-            guard !samples.isEmpty else {
-                node.isHidden = true
+            guard activeSegmentCount > 0, fadeAlpha > 0.04 else {
+                if !node.isHidden { clear() }
                 return
             }
-            samples.removeFirst()
-            if samples.count < 2 {
+            fadeAlpha *= 0.78
+            if fadeAlpha <= 0.04 {
                 clear()
-            } else {
-                rebuild()
+                return
             }
+            let count = activeSegmentCount
+            for i in 0..<count {
+                let uMid = (Float(i) + 0.5) / Float(count)
+                let env = Self.smoothstep(0.0, 0.34, uMid) * (1.0 - Self.smoothstep(0.95, 1.0, uMid))
+                let alpha = lastTintRGBA.w * env * fadeAlpha
+                let tint = SCNVector4(lastTintRGBA.x, lastTintRGBA.y, lastTintRGBA.z, alpha)
+                segments[i].material.setValue(NSValue(scnVector4: tint), forKey: "vfxTint")
+            }
+        }
+
+        private static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+            let t = max(0, min(1, (x - edge0) / max(1e-5, edge1 - edge0)))
+            return t * t * (3.0 - 2.0 * t)
         }
 
         private static func catmullRom(_ p0: SIMD3<Float>, _ p1: SIMD3<Float>, _ p2: SIMD3<Float>, _ p3: SIMD3<Float>, t: Float) -> SIMD3<Float> {
@@ -1093,14 +1179,12 @@ final class DuelOriginalVFX {
         private func rebuild() {
             let rawCount = samples.count
             guard rawCount >= 2 else {
-                node.geometry = nil
+                activeSegmentCount = 0
                 node.isHidden = true
                 return
             }
-            // Sub-sample every segment 4x via Catmull-Rom spline for buttery curved SF4 weapon arcs
-            let subdivisions = 4
-            var curve: [(base: SIMD3<Float>, tip: SIMD3<Float>)] = []
-            curve.reserveCapacity((rawCount - 1) * subdivisions + 1)
+            curveBuffer.removeAll(keepingCapacity: true)
+            let subdivisions = min(3, max(1, maxSegments / max(1, rawCount - 1)))
             for i in 0..<(rawCount - 1) {
                 let p0 = samples[max(0, i - 1)]
                 let p1 = samples[i]
@@ -1110,49 +1194,58 @@ final class DuelOriginalVFX {
                     let t = Float(s) / Float(subdivisions)
                     let b = Self.catmullRom(p0.base, p1.base, p2.base, p3.base, t: t)
                     let tip = Self.catmullRom(p0.tip, p1.tip, p2.tip, p3.tip, t: t)
-                    curve.append((b, tip))
+                    curveBuffer.append((b, tip))
                 }
             }
-            curve.append(samples[rawCount - 1])
+            curveBuffer.append(samples[rawCount - 1])
 
-            let count = curve.count
-            var vertices: [SCNVector3] = []
-            var texcoords: [CGPoint] = []
-            var indices: [UInt16] = []
-            vertices.reserveCapacity(count * 2)
-            texcoords.reserveCapacity(count * 2)
-            indices.reserveCapacity((count - 1) * 6)
-
-            for i in 0..<count {
-                let u = Float(i) / Float(count - 1)
-                let s = curve[i]
-                // Smoothly taper tail width toward the tip so the ribbon finishes in a razor point!
-                let taper = pow(u, 0.55)
-                let taperedBase = simd_mix(s.tip, s.base, SIMD3<Float>(repeating: max(0.14, taper)))
-                vertices.append(SCNVector3(taperedBase.x, taperedBase.y, taperedBase.z))
-                vertices.append(SCNVector3(s.tip.x, s.tip.y, s.tip.z))
-                texcoords.append(CGPoint(x: CGFloat(u), y: 0.0))
-                texcoords.append(CGPoint(x: CGFloat(u), y: 1.0))
-                if i + 1 < count {
-                    let v0 = UInt16(i * 2)
-                    let v1 = v0 + 1
-                    let v2 = v0 + 2
-                    let v3 = v0 + 3
-                    indices.append(contentsOf: [v0, v1, v2, v2, v1, v3])
-                }
+            let segCount = min(maxSegments, curveBuffer.count - 1)
+            activeSegmentCount = segCount
+            guard segCount > 0 else {
+                node.isHidden = true
+                return
             }
-
-            let vSource = SCNGeometrySource(vertices: vertices)
-            let uvSource = SCNGeometrySource(textureCoordinates: texcoords)
-            let element = SCNGeometryElement(indices: indices, primitiveType: .triangles)
-            let geom = SCNGeometry(sources: [vSource, uvSource], elements: [element])
-            geom.materials = [material]
-            node.geometry = geom
             node.isHidden = false
+            for i in 0..<maxSegments {
+                let seg = segments[i]
+                guard i < segCount else {
+                    seg.node.isHidden = true
+                    continue
+                }
+                let u0 = Float(i) / Float(segCount)
+                let u1 = Float(i + 1) / Float(segCount)
+                let uMid = 0.5 * (u0 + u1)
+                let taper0 = max(0.18, pow(u0, 0.55))
+                let taper1 = max(0.18, pow(u1, 0.55))
+                let s0 = curveBuffer[i]
+                let s1 = curveBuffer[i + 1]
+                let b0 = simd_mix(s0.tip, s0.base, SIMD3<Float>(repeating: taper0))
+                let b1 = simd_mix(s1.tip, s1.base, SIMD3<Float>(repeating: taper1))
+                // Slightly extend vU by 1.06x so curved ribbon segments bridge seamlessly with zero hairline cracks!
+                let vU = (((b1 + s1.tip) - (b0 + s0.tip)) * 0.5) * 1.06
+                let vV = ((s0.tip + s1.tip) - (b0 + b1)) * 0.5
+                let center = (b0 + s0.tip + b1 + s1.tip) * 0.25
+                let crossN = simd_cross(vU, vV)
+                let vN = simd_length_squared(crossN) > 1e-8 ? simd_normalize(crossN) : SIMD3<Float>(0, 0, 1)
+                seg.node.simdTransform = simd_float4x4(
+                    columns: (
+                        SIMD4<Float>(vU, 0),
+                        SIMD4<Float>(vV, 0),
+                        SIMD4<Float>(vN, 0),
+                        SIMD4<Float>(center, 1)
+                    )
+                )
+                let env = Self.smoothstep(0.0, 0.34, uMid) * (1.0 - Self.smoothstep(0.95, 1.0, uMid))
+                let alpha = lastTintRGBA.w * env * fadeAlpha
+                seg.material.setValue(NSValue(scnVector4: SCNVector4(lastTintRGBA.x, lastTintRGBA.y, lastTintRGBA.z, alpha)), forKey: "vfxTint")
+                seg.material.setValue(NSNumber(value: lastHdrBoost), forKey: "vfxHdrBoost")
+                seg.node.isHidden = false
+            }
         }
     }
 
-    /// Restrained atmospheric hero aura: quiet dark ink-wisps and sparse embers (no neon clouds).
+    /// Restrained atmospheric hero aura: permanently attached particle emitters updated in-place
+    /// (ZERO removeAllParticleSystems/addParticleSystem pipeline rebuilds during combat!).
     @MainActor
     private final class AuraEmitter {
         let node = SCNNode()
@@ -1201,99 +1294,77 @@ final class DuelOriginalVFX {
             emberSystem.isLightingEnabled = false
             emberSystem.isAffectedByGravity = false
             emberSystem.loops = true
+
+            // Attach once at load time so form swaps never stall SceneKit's particle renderer.
+            node.addParticleSystem(wispSystem)
+            node.addParticleSystem(emberSystem)
         }
 
         func update(kind: AuraKind, position: SCNVector3) {
             node.position = position
             guard kind != currentKind else { return }
             currentKind = kind
-            node.removeAllParticleSystems()
             guard kind != .none else {
-                node.isHidden = true
                 wispSystem.birthRate = 0
                 emberSystem.birthRate = 0
+                node.isHidden = true
                 return
             }
             node.isHidden = false
-            wispSystem.reset()
-            emberSystem.reset()
             switch kind {
             case .none:
                 break
             case .shogunShadow:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.06, green: 0.12, blue: 0.20, alpha: 0.26)
                 wispSystem.birthRate = 7; wispSystem.particleSize = 0.16
-                emberSystem.stretchFactor = 0.015
                 emberSystem.particleColor = UIColor(red: 0.42, green: 0.82, blue: 1.0, alpha: 0.68)
                 emberSystem.birthRate = 6; emberSystem.particleSize = 0.024
             case .emperorBeast:
-                // Disciplined dark-violet wisps + sparse cyan-violet embers (never obscures the beast silhouette).
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.10, green: 0.05, blue: 0.22, alpha: 0.28)
                 wispSystem.birthRate = 9; wispSystem.particleSize = 0.18
-                emberSystem.stretchFactor = 0.015
                 emberSystem.particleColor = UIColor(red: 0.58, green: 0.38, blue: 1.0, alpha: 0.72)
                 emberSystem.birthRate = 7; emberSystem.particleSize = 0.026
             case .shogunCataclysm:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.18, green: 0.04, blue: 0.06, alpha: 0.28)
                 wispSystem.birthRate = 8; wispSystem.particleSize = 0.17
-                emberSystem.stretchFactor = 0.016
                 emberSystem.particleColor = UIColor(red: 0.96, green: 0.32, blue: 0.22, alpha: 0.72)
                 emberSystem.birthRate = 7; emberSystem.particleSize = 0.026
             case .shogunCharge:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.22, green: 0.18, blue: 0.14, alpha: 0.16)
                 wispSystem.birthRate = 5; wispSystem.particleSize = 0.14
-                emberSystem.stretchFactor = 0.014
                 emberSystem.particleColor = UIColor(red: 0.96, green: 0.80, blue: 0.46, alpha: 0.62)
                 emberSystem.birthRate = 6; emberSystem.particleSize = 0.022
             case .inquisitorLight:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.96, green: 0.88, blue: 0.62, alpha: 0.14)
                 wispSystem.birthRate = 6; wispSystem.particleSize = 0.15
-                emberSystem.stretchFactor = 0.014
                 emberSystem.particleColor = UIColor(red: 1.0, green: 0.88, blue: 0.44, alpha: 0.64)
                 emberSystem.birthRate = 6; emberSystem.particleSize = 0.024
             case .nonnaFlame:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.16, green: 0.09, blue: 0.05, alpha: 0.24)
                 wispSystem.birthRate = 7; wispSystem.particleSize = 0.16
-                emberSystem.stretchFactor = 0.015
                 emberSystem.particleColor = UIColor(red: 0.96, green: 0.48, blue: 0.16, alpha: 0.70)
                 emberSystem.birthRate = 7; emberSystem.particleSize = 0.024
             case .nonnaEmber:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.16, green: 0.11, blue: 0.08, alpha: 0.16)
                 wispSystem.birthRate = 5; wispSystem.particleSize = 0.13
-                emberSystem.stretchFactor = 0.014
                 emberSystem.particleColor = UIColor(red: 0.92, green: 0.56, blue: 0.24, alpha: 0.58)
                 emberSystem.birthRate = 5; emberSystem.particleSize = 0.022
             case .midnightShift:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.04, green: 0.07, blue: 0.14, alpha: 0.26)
                 wispSystem.birthRate = 7; wispSystem.particleSize = 0.16
-                emberSystem.stretchFactor = 0.014
                 emberSystem.particleColor = UIColor(red: 0.48, green: 0.78, blue: 0.94, alpha: 0.58)
                 emberSystem.birthRate = 5; emberSystem.particleSize = 0.022
             case .midnightBlink:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.08, green: 0.12, blue: 0.18, alpha: 0.20)
                 wispSystem.birthRate = 5; wispSystem.particleSize = 0.14
-                emberSystem.stretchFactor = 0.014
                 emberSystem.particleColor = UIColor(red: 0.64, green: 0.84, blue: 0.96, alpha: 0.62)
                 emberSystem.birthRate = 5; emberSystem.particleSize = 0.022
             case .midnightShadow:
-                wispSystem.blendMode = .alpha
                 wispSystem.particleColor = UIColor(red: 0.04, green: 0.06, blue: 0.14, alpha: 0.26)
                 wispSystem.birthRate = 7; wispSystem.particleSize = 0.16
-                emberSystem.stretchFactor = 0.015
                 emberSystem.particleColor = UIColor(red: 0.44, green: 0.76, blue: 0.94, alpha: 0.64)
                 emberSystem.birthRate = 6; emberSystem.particleSize = 0.024
             }
-            node.addParticleSystem(wispSystem)
-            node.addParticleSystem(emberSystem)
         }
     }
 
@@ -1302,77 +1373,186 @@ final class DuelOriginalVFX {
         root.name = "duel.original.vfx"
         parent.addChildNode(root)
 
-        // Pool 1: Tight, razor-sharp forged-steel impact spark needles (short life, zero broom clutter)
-        for _ in 0..<8 {
-            let node = SCNNode()
-            let sys = SCNParticleSystem()
-            sys.birthRate = 0
-            sys.emissionDuration = 0.045
-            sys.loops = false
-            sys.particleImage = DuelProceduralVFXAssets.sparkNeedle
-            sys.particleLifeSpan = 0.16
-            sys.particleLifeSpanVariation = 0.05
-            sys.particleSize = 0.030
-            sys.particleSizeVariation = 0.010
-            sys.particleVelocity = 4.2
-            sys.particleVelocityVariation = 1.4
-            sys.spreadingAngle = 78
-            sys.stretchFactor = 0.018
-            sys.blendMode = .additive
-            sys.isLightingEnabled = false
-            sys.isAffectedByGravity = true
-            sys.acceleration = SCNVector3(0, -9.8, 0)
-            node.addParticleSystem(sys)
+        // Configure shared debris & pre-compiled Metal shader template materials FIRST so all pools clone once at load.
+        debrisLightMat.lightingModel = .physicallyBased
+        debrisLightMat.diffuse.contents = UIColor(red: 0.25, green: 0.23, blue: 0.21, alpha: 1)
+        debrisLightMat.roughness.contents = NSNumber(value: Float(0.94))
+        debrisLightMat.metalness.contents = NSNumber(value: Float(0.0))
+
+        debrisShadowMat.lightingModel = .physicallyBased
+        debrisShadowMat.diffuse.contents = UIColor(red: 0.12, green: 0.11, blue: 0.20, alpha: 1)
+        debrisShadowMat.roughness.contents = NSNumber(value: Float(0.94))
+        debrisShadowMat.metalness.contents = NSNumber(value: Float(0.0))
+
+        func configureShaderTemplate(_ mat: SCNMaterial, texture: UIImage, fragment: String) {
+            mat.diffuse.contents = texture
+            mat.lightingModel = .constant
+            mat.isDoubleSided = true
+            mat.transparencyMode = .aOne
+            mat.blendMode = .add
+            mat.writesToDepthBuffer = false
+            mat.shaderModifiers = [.fragment: fragment]
+            mat.setValue(NSValue(scnVector4: SCNVector4(1, 1, 1, 0.01)), forKey: "vfxTint")
+            mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
+            mat.setValue(NSNumber(value: Float(1.0)), forKey: "vfxHdrBoost")
+            mat.setValue(NSNumber(value: Float(0.01)), forKey: "vfxOpacity")
+        }
+        configureShaderTemplate(rippleTemplateMat, texture: DuelProceduralVFXAssets.shockRipple, fragment: DuelVFXShaders.shockRippleFragment)
+        configureShaderTemplate(crescentTemplateMat, texture: DuelProceduralVFXAssets.slashCrescent, fragment: DuelVFXShaders.crescentSlashFragment)
+        configureShaderTemplate(hdrGlowTemplateMat, texture: DuelProceduralVFXAssets.impactCross, fragment: DuelVFXShaders.hdrGlowFragment)
+        configureShaderTemplate(skyBeamTemplateMat, texture: DuelProceduralVFXAssets.energyBeam, fragment: DuelVFXShaders.godRayBeamFragment)
+
+        // Pool 1: 40 pre-allocated billboard spark needles (ZERO SCNParticleSystem attach/detach stalls!)
+        sparkPool.reserveCapacity(40)
+        for _ in 0..<40 {
+            let mat = SCNMaterial()
+            mat.diffuse.contents = DuelProceduralVFXAssets.sparkNeedle
+            mat.multiply.contents = UIColor.white
+            mat.lightingModel = .constant
+            mat.isDoubleSided = true
+            mat.transparencyMode = .aOne
+            mat.blendMode = .add
+            mat.writesToDepthBuffer = false
+            let plane = SCNPlane(width: 0.038, height: 0.24)
+            plane.materials = [mat]
+            let node = SCNNode(geometry: plane)
+            node.castsShadow = false
+            node.renderingOrder = 21
+            node.isHidden = true
             root.addChildNode(node)
-            sparkPool.append((node, sys))
+            sparkPool.append(SparkBurstSlot(node: node, material: mat))
         }
 
-        // Pool 2: Restrained subtle energy/smoke wisps
+        // Pool 2: 16 pre-allocated soft smoke/energy wisps
+        wispPool.reserveCapacity(16)
+        for _ in 0..<16 {
+            let mat = SCNMaterial()
+            mat.diffuse.contents = DuelProceduralVFXAssets.smokeWisp
+            mat.multiply.contents = UIColor.white
+            mat.lightingModel = .constant
+            mat.isDoubleSided = true
+            mat.transparencyMode = .aOne
+            mat.blendMode = .alpha
+            mat.writesToDepthBuffer = false
+            let plane = SCNPlane(width: 1.0, height: 1.0)
+            plane.materials = [mat]
+            let node = SCNNode(geometry: plane)
+            node.castsShadow = false
+            node.renderingOrder = 15
+            node.isHidden = true
+            root.addChildNode(node)
+            wispPool.append(PuffBurstSlot(node: node, material: mat))
+        }
+
+        // Pool 3: 16 pre-allocated courtyard stone dust puffs
+        dustPool.reserveCapacity(16)
+        for _ in 0..<16 {
+            let mat = SCNMaterial()
+            mat.diffuse.contents = DuelProceduralVFXAssets.dustCloud
+            mat.multiply.contents = UIColor.white
+            mat.lightingModel = .constant
+            mat.isDoubleSided = true
+            mat.transparencyMode = .aOne
+            mat.blendMode = .alpha
+            mat.writesToDepthBuffer = false
+            let plane = SCNPlane(width: 1.0, height: 1.0)
+            plane.materials = [mat]
+            let node = SCNNode(geometry: plane)
+            node.castsShadow = false
+            node.renderingOrder = 14
+            node.isHidden = true
+            root.addChildNode(node)
+            dustPool.append(PuffBurstSlot(node: node, material: mat))
+        }
+
+        // Pool 4: 6 pre-allocated crescent slash arcs
+        crescentPool.reserveCapacity(6)
         for _ in 0..<6 {
-            let node = SCNNode()
-            let sys = SCNParticleSystem()
-            sys.birthRate = 0
-            sys.emissionDuration = 0.06
-            sys.loops = false
-            sys.particleImage = DuelProceduralVFXAssets.smokeWisp
-            sys.particleLifeSpan = 0.30
-            sys.particleLifeSpanVariation = 0.10
-            sys.particleSize = 0.18
-            sys.particleSizeVariation = 0.06
-            sys.particleVelocity = 1.35
-            sys.particleVelocityVariation = 0.55
-            sys.spreadingAngle = 95
-            sys.blendMode = .alpha
-            sys.isLightingEnabled = false
-            sys.isAffectedByGravity = false
-            node.addParticleSystem(sys)
+            let plane = SCNPlane(width: 1.24, height: 1.24)
+            let mat = (crescentTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
+            plane.materials = [mat]
+            let node = SCNNode(geometry: plane)
+            node.castsShadow = false
+            node.renderingOrder = 18
+            node.isHidden = true
             root.addChildNode(node)
-            wispPool.append((node, sys))
+            crescentPool.append(CrescentSlot(node: node, material: mat))
         }
 
-        // Pool 3: Low, wispy stone-courtyard footwork dust (stays hugging the floor, never blinds combat)
-        for _ in 0..<5 {
-            let node = SCNNode()
-            let sys = SCNParticleSystem()
-            sys.birthRate = 0
-            sys.emissionDuration = 0.06
-            sys.loops = false
-            sys.particleImage = DuelProceduralVFXAssets.dustCloud
-            sys.particleLifeSpan = 0.34
-            sys.particleLifeSpanVariation = 0.10
-            sys.particleSize = 0.20
-            sys.particleSizeVariation = 0.07
-            sys.particleVelocity = 0.95
-            sys.particleVelocityVariation = 0.42
-            sys.spreadingAngle = 82
-            sys.emittingDirection = SCNVector3(0, 0.32, 0)
-            sys.blendMode = .alpha
-            sys.isLightingEnabled = false
-            sys.isAffectedByGravity = true
-            sys.acceleration = SCNVector3(0, -2.4, 0)
-            node.addParticleSystem(sys)
+        // Pool 5: 10 pre-allocated shockwave ripples
+        ripplePool.reserveCapacity(10)
+        for _ in 0..<10 {
+            let plane = SCNPlane(width: 1.0, height: 1.0)
+            let mat = (rippleTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
+            plane.materials = [mat]
+            let node = SCNNode(geometry: plane)
+            node.castsShadow = false
+            node.renderingOrder = 17
+            node.isHidden = true
             root.addChildNode(node)
-            dustPool.append((node, sys))
+            ripplePool.append(RippleSlot(node: node, material: mat))
+        }
+
+        // Pool 6: 14 pre-allocated impact crosses & slash streaks (unit plane scaled per spawn)
+        impactFlashPool.reserveCapacity(14)
+        for _ in 0..<14 {
+            let plane = SCNPlane(width: 1.0, height: 1.0)
+            let mat = (hdrGlowTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
+            plane.materials = [mat]
+            let node = SCNNode(geometry: plane)
+            node.castsShadow = false
+            node.renderingOrder = 20
+            node.isHidden = true
+            root.addChildNode(node)
+            impactFlashPool.append(ImpactFlashSlot(node: node, material: mat))
+        }
+
+        // Pool 7: 4 pre-allocated shadow-fissure lightning arcs
+        lightningPool.reserveCapacity(4)
+        for _ in 0..<4 {
+            let plane = SCNPlane(width: 0.36, height: 1.25)
+            let mat = (hdrGlowTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
+            mat.diffuse.contents = DuelProceduralVFXAssets.lightningArc
+            plane.materials = [mat]
+            let node = SCNNode(geometry: plane)
+            node.castsShadow = false
+            node.renderingOrder = 19
+            node.isHidden = true
+            root.addChildNode(node)
+            lightningPool.append(LightningSlot(node: node, material: mat))
+        }
+
+        // Pool 8: 3 pre-allocated volumetric sky pillars
+        skyBeamPool.reserveCapacity(3)
+        for _ in 0..<3 {
+            let container = SCNNode()
+            container.isHidden = true
+            var mats: [SCNMaterial] = []
+            for angle in [Float(0), Float.pi * 0.35] {
+                let plane = SCNPlane(width: 0.68, height: 4.0)
+                let mat = (skyBeamTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
+                plane.materials = [mat]
+                mats.append(mat)
+                let n = SCNNode(geometry: plane)
+                n.eulerAngles = SCNVector3(0, angle, 0)
+                n.castsShadow = false
+                n.renderingOrder = 17
+                container.addChildNode(n)
+            }
+            root.addChildNode(container)
+            skyBeamPool.append(SkyBeamSlot(node: container, materials: mats))
+        }
+
+        // Pool 9: 18 pre-allocated zero-chamfer stone debris chips (12 tris each, ZERO combat allocation)
+        debrisPool.reserveCapacity(18)
+        for _ in 0..<18 {
+            let box = SCNBox(width: 0.024, height: 0.016, length: 0.022, chamferRadius: 0)
+            box.materials = [debrisLightMat]
+            let node = SCNNode(geometry: box)
+            node.castsShadow = false
+            node.isHidden = true
+            root.addChildNode(node)
+            debrisPool.append(DebrisSlot(node: node, box: box))
         }
 
         // Tasteful localized rim accent light (NEVER bleaches the stage floor!)
@@ -1432,35 +1612,6 @@ final class DuelOriginalVFX {
             telegraphGlints[i] = (glintNode, glintMat)
         }
 
-        // Configure shared debris & pre-compiled Metal shader template materials once at load time.
-        debrisLightMat.lightingModel = .physicallyBased
-        debrisLightMat.diffuse.contents = UIColor(red: 0.25, green: 0.23, blue: 0.21, alpha: 1)
-        debrisLightMat.roughness.contents = NSNumber(value: Float(0.94))
-        debrisLightMat.metalness.contents = NSNumber(value: Float(0.0))
-
-        debrisShadowMat.lightingModel = .physicallyBased
-        debrisShadowMat.diffuse.contents = UIColor(red: 0.12, green: 0.11, blue: 0.20, alpha: 1)
-        debrisShadowMat.roughness.contents = NSNumber(value: Float(0.94))
-        debrisShadowMat.metalness.contents = NSNumber(value: Float(0.0))
-
-        func configureShaderTemplate(_ mat: SCNMaterial, texture: UIImage, fragment: String) {
-            mat.diffuse.contents = texture
-            mat.lightingModel = .constant
-            mat.isDoubleSided = true
-            mat.transparencyMode = .aOne
-            mat.blendMode = .add
-            mat.writesToDepthBuffer = false
-            mat.shaderModifiers = [.fragment: fragment]
-            mat.setValue(NSValue(scnVector4: SCNVector4(1, 1, 1, 0.01)), forKey: "vfxTint")
-            mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
-            mat.setValue(NSNumber(value: Float(1.0)), forKey: "vfxHdrBoost")
-            mat.setValue(NSNumber(value: Float(0.01)), forKey: "vfxOpacity")
-        }
-        configureShaderTemplate(rippleTemplateMat, texture: DuelProceduralVFXAssets.shockRipple, fragment: DuelVFXShaders.shockRippleFragment)
-        configureShaderTemplate(crescentTemplateMat, texture: DuelProceduralVFXAssets.slashCrescent, fragment: DuelVFXShaders.crescentSlashFragment)
-        configureShaderTemplate(hdrGlowTemplateMat, texture: DuelProceduralVFXAssets.impactCross, fragment: DuelVFXShaders.hdrGlowFragment)
-        configureShaderTemplate(skyBeamTemplateMat, texture: DuelProceduralVFXAssets.energyBeam, fragment: DuelVFXShaders.godRayBeamFragment)
-
         // Sub-pixel invisible prewarm proxy forces Metal PSO compilation on frame 0 before any strike lands!
         shaderPrewarmNode.name = "duel.vfx.shaderPrewarm"
         shaderPrewarmNode.position = SCNVector3(5.0, 0.02, 0.0)
@@ -1476,12 +1627,15 @@ final class DuelOriginalVFX {
     }
 
     func reset() {
-        for c in crescents { c.node.removeFromParentNode() }; crescents.removeAll()
-        for r in ripples { r.node.removeFromParentNode() }; ripples.removeAll()
-        for f in impactFlashes { f.node.removeFromParentNode() }; impactFlashes.removeAll()
-        for l in lightnings { l.node.removeFromParentNode() }; lightnings.removeAll()
-        for b in skyBeams { b.node.removeFromParentNode() }; skyBeams.removeAll()
-        for d in debrisChunks { d.node.removeFromParentNode() }; debrisChunks.removeAll()
+        for idx in sparkPool.indices { sparkPool[idx].active = false; sparkPool[idx].node.isHidden = true }
+        for idx in wispPool.indices { wispPool[idx].active = false; wispPool[idx].node.isHidden = true }
+        for idx in dustPool.indices { dustPool[idx].active = false; dustPool[idx].node.isHidden = true }
+        for idx in crescentPool.indices { crescentPool[idx].active = false; crescentPool[idx].node.isHidden = true }
+        for idx in ripplePool.indices { ripplePool[idx].active = false; ripplePool[idx].node.isHidden = true }
+        for idx in impactFlashPool.indices { impactFlashPool[idx].active = false; impactFlashPool[idx].node.isHidden = true }
+        for idx in lightningPool.indices { lightningPool[idx].active = false; lightningPool[idx].node.isHidden = true }
+        for idx in skyBeamPool.indices { skyBeamPool[idx].active = false; skyBeamPool[idx].node.isHidden = true }
+        for idx in debrisPool.indices { debrisPool[idx].active = false; debrisPool[idx].node.isHidden = true }
         flashTicks = 0
         flashLightNode.light?.intensity = 0
         lastAttackKeys = [nil, nil]
@@ -1504,6 +1658,12 @@ final class DuelOriginalVFX {
         sparkPool.removeAll()
         wispPool.removeAll()
         dustPool.removeAll()
+        crescentPool.removeAll()
+        ripplePool.removeAll()
+        impactFlashPool.removeAll()
+        lightningPool.removeAll()
+        skyBeamPool.removeAll()
+        debrisPool.removeAll()
         bladeRibbons.removeAll()
         fighterAuras.removeAll()
         salvationEchoMarkers.removeAll()
@@ -1528,255 +1688,318 @@ final class DuelOriginalVFX {
         }
     }
 
+    /// Zero-allocation ballistic spark needle burst from pre-warmed billboard pool.
     private func emitSparks(at position: SCNVector3, color: UIColor, count: CGFloat,
                             speed: CGFloat = 5.4, size: CGFloat = 0.08,
                             spread: CGFloat = 110, direction: SCNVector3 = SCNVector3(0, 1, 0)) {
         guard !sparkPool.isEmpty else { return }
-        let entry = sparkPool[sparkCursor]
-        sparkCursor = (sparkCursor + 1) % sparkPool.count
-        entry.node.position = position
-        let sys = entry.system
-        // Re-attaching guarantees iOS Metal SceneKit restarts non-looping burst emitters every time.
-        entry.node.removeAllParticleSystems()
-        sys.reset()
-        sys.particleImage = DuelProceduralVFXAssets.sparkNeedle
-        sys.particleColor = color
-        sys.particleSize = min(0.068, max(0.026, size * 0.78))
-        sys.particleVelocity = min(7.4, speed * 0.96)
-        sys.stretchFactor = 0.030
-        sys.spreadingAngle = min(spread, 118)
-        sys.emittingDirection = direction
-        sys.idleDuration = 0
-        sys.emissionDuration = 0.048
-        sys.birthRate = min(max(8, count * 0.85), 34) / 0.048
-        sys.loops = false
-        entry.node.addParticleSystem(sys)
+        let spawnCount = min(10, max(4, Int((count * 0.38).rounded())))
+        let baseDir = SIMD3<Float>(direction.x, direction.y, direction.z)
+        let baseAngle = atan2(baseDir.y, abs(baseDir.x) > 0.01 ? baseDir.x : 0.001)
+        let spreadRad = Float(min(spread, 155)) * .pi / 180.0
+        let sizeScale = max(0.55, min(1.55, Float(size) / 0.068))
+        let baseSpeed = min(7.2, Float(speed) * 0.88)
+        for _ in 0..<spawnCount {
+            let idx = sparkCursor
+            sparkCursor = (sparkCursor + 1) % sparkPool.count
+            let angle = baseAngle + (nextUnitFloat() - 0.5) * spreadRad
+            let spd = baseSpeed * (0.62 + nextUnitFloat() * 0.68)
+            let vx = cos(angle) * spd
+            let vy = sin(angle) * spd
+            let vz = (nextUnitFloat() - 0.5) * 1.4
+            let sx = sizeScale * (0.75 + nextUnitFloat() * 0.45)
+            let sy = sizeScale * (0.85 + nextUnitFloat() * 0.65)
+            sparkPool[idx].active = true
+            sparkPool[idx].velocity = SIMD3<Float>(vx, vy, vz)
+            sparkPool[idx].baseScaleX = sx
+            sparkPool[idx].baseScaleY = sy
+            sparkPool[idx].age = 0
+            sparkPool[idx].duration = 8 + Int(nextUnitFloat() * 5.0)
+            sparkPool[idx].material.multiply.contents = color
+            let node = sparkPool[idx].node
+            node.position = position
+            node.eulerAngles = SCNVector3(0, 0, atan2(vy, vx) - .pi * 0.5)
+            node.scale = SCNVector3(sx, sy, 1)
+            node.opacity = 1.0
+            node.isHidden = false
+        }
     }
 
+    /// Zero-allocation soft smoke/energy wisp burst from pre-warmed billboard pool.
     private func emitWisps(at position: SCNVector3, color: UIColor, count: CGFloat,
                            size: CGFloat = 0.30, speed: CGFloat = 1.9, life: CGFloat = 0.40,
                            spread: CGFloat = 135, direction: SCNVector3 = SCNVector3(0, 1, 0)) {
         guard !wispPool.isEmpty else { return }
-        let entry = wispPool[wispCursor]
-        wispCursor = (wispCursor + 1) % wispPool.count
-        entry.node.position = position
-        let sys = entry.system
-        entry.node.removeAllParticleSystems()
-        sys.reset()
-        sys.particleImage = DuelProceduralVFXAssets.smokeWisp
+        let spawnCount = min(4, max(2, Int((count * 0.22).rounded())))
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        sys.particleColor = UIColor(red: r, green: g, blue: b, alpha: min(0.32, a * 0.48))
-        sys.particleSize = min(0.24, size * 0.56)
-        sys.particleVelocity = min(1.45, speed * 0.62)
-        sys.particleLifeSpan = min(0.32, life * 0.72)
-        sys.spreadingAngle = min(spread, 105)
-        sys.emittingDirection = direction
-        sys.idleDuration = 0
-        sys.emissionDuration = 0.06
-        sys.birthRate = min(max(4, count * 0.42), 9) / 0.06
-        sys.loops = false
-        entry.node.addParticleSystem(sys)
+        let tint = UIColor(red: r, green: g, blue: b, alpha: 1.0)
+        let maxAlpha = Float(min(0.30, max(0.14, a * 0.48)))
+        let startSc = max(0.14, min(0.28, Float(size) * 0.56))
+        let baseSpd = min(1.45, Float(speed) * 0.60)
+        let dur = max(12, min(22, Int((Double(life) * 44.0).rounded())))
+        let baseAngle = atan2(direction.y, direction.x)
+        let spreadRad = Float(min(spread, 130)) * .pi / 180.0
+        for _ in 0..<spawnCount {
+            let idx = wispCursor
+            wispCursor = (wispCursor + 1) % wispPool.count
+            let angle = baseAngle + (nextUnitFloat() - 0.5) * spreadRad
+            let spd = baseSpd * (0.65 + nextUnitFloat() * 0.60)
+            wispPool[idx].active = true
+            wispPool[idx].velocity = SIMD3<Float>(cos(angle) * spd, max(0.25, sin(angle) * spd), (nextUnitFloat() - 0.5) * 0.45)
+            wispPool[idx].gravity = 0
+            wispPool[idx].startScale = startSc
+            wispPool[idx].endScale = startSc * (1.75 + nextUnitFloat() * 0.45)
+            wispPool[idx].maxAlpha = maxAlpha
+            wispPool[idx].age = 0
+            wispPool[idx].duration = dur
+            wispPool[idx].material.multiply.contents = tint
+            let node = wispPool[idx].node
+            node.position = SCNVector3(position.x + (nextUnitFloat() - 0.5) * 0.16,
+                                       position.y + (nextUnitFloat() - 0.5) * 0.14,
+                                       position.z)
+            node.eulerAngles = SCNVector3(0, 0, nextUnitFloat() * .pi * 2)
+            node.scale = SCNVector3(startSc, startSc, 1)
+            node.opacity = CGFloat(maxAlpha)
+            node.isHidden = false
+        }
     }
 
-    /// Subtle, floor-hugging stone courtyard dust puff (never obscures fighters' bodies or faces).
+    /// Subtle, floor-hugging stone courtyard dust puff from pre-warmed billboard pool (ZERO particle stalls).
     private func emitGroundDust(atX fx: Float, isShadow: Bool, count: CGFloat = 14,
                                 size: CGFloat = 0.38, speed: CGFloat = 1.65,
                                 direction: SCNVector3 = SCNVector3(0, 1, 0)) {
         guard !dustPool.isEmpty else { return }
-        let entry = dustPool[dustCursor]
-        dustCursor = (dustCursor + 1) % dustPool.count
-        entry.node.position = SCNVector3(fx, 0.06, 0.14)
-        let sys = entry.system
-        entry.node.removeAllParticleSystems()
-        sys.reset()
-        sys.particleImage = isShadow ? DuelProceduralVFXAssets.smokeWisp : DuelProceduralVFXAssets.dustCloud
-        sys.particleColor = isShadow
-            ? UIColor(red: 0.08, green: 0.07, blue: 0.16, alpha: 0.28)
-            : UIColor(red: 0.76, green: 0.70, blue: 0.60, alpha: 0.24)
-        sys.particleSize = min(0.24, max(0.13, size * 0.46))
-        sys.particleVelocity = min(1.05, speed * 0.50)
-        sys.emittingDirection = SCNVector3(direction.x, min(direction.y, 0.36), direction.z)
-        sys.idleDuration = 0
-        sys.emissionDuration = 0.06
-        sys.birthRate = min(max(3, count * 0.35), 8) / 0.06
-        sys.loops = false
-        entry.node.addParticleSystem(sys)
+        let spawnCount = min(4, max(2, Int((count * 0.24).rounded())))
+        let tint = isShadow
+            ? UIColor(red: 0.10, green: 0.09, blue: 0.20, alpha: 1.0)
+            : UIColor(red: 0.78, green: 0.72, blue: 0.62, alpha: 1.0)
+        let maxAlpha: Float = isShadow ? 0.26 : 0.22
+        let startSc = max(0.14, min(0.28, Float(size) * 0.50))
+        let baseSpd = min(1.25, Float(speed) * 0.56)
+        let dirX = direction.x
+        for _ in 0..<spawnCount {
+            let idx = dustCursor
+            dustCursor = (dustCursor + 1) % dustPool.count
+            let vx = (abs(dirX) > 0.1 ? dirX * baseSpd : (nextUnitFloat() - 0.5) * 2.0 * baseSpd) * (0.7 + nextUnitFloat() * 0.5)
+            let vy = (0.35 + nextUnitFloat() * 0.42) * baseSpd
+            let vz = (nextUnitFloat() - 0.5) * 0.38
+            dustPool[idx].active = true
+            dustPool[idx].velocity = SIMD3<Float>(vx, vy, vz)
+            dustPool[idx].gravity = -2.0
+            dustPool[idx].startScale = startSc
+            dustPool[idx].endScale = startSc * (1.85 + nextUnitFloat() * 0.45)
+            dustPool[idx].maxAlpha = maxAlpha
+            dustPool[idx].age = 0
+            dustPool[idx].duration = 16 + Int(nextUnitFloat() * 6.0)
+            dustPool[idx].material.diffuse.contents = isShadow ? DuelProceduralVFXAssets.smokeWisp : DuelProceduralVFXAssets.dustCloud
+            dustPool[idx].material.multiply.contents = tint
+            let node = dustPool[idx].node
+            node.position = SCNVector3(fx + (nextUnitFloat() - 0.5) * 0.18, 0.08, 0.14 + (nextUnitFloat() - 0.5) * 0.10)
+            node.eulerAngles = SCNVector3(0, 0, nextUnitFloat() * .pi * 2)
+            node.scale = SCNVector3(startSc, startSc, 1)
+            node.opacity = CGFloat(maxAlpha)
+            node.isHidden = false
+        }
     }
 
-    /// Spawns tumbling 3D weathered basalt stone chips erupting from heavy pillar slams, throws, and wall splats.
+    /// Spawns tumbling 3D weathered basalt stone chips from pre-warmed zero-chamfer debris pool.
     private func spawnDebrisBurst(atX fx: Float, count: Int = 8, isShadow: Bool = false) {
+        guard !debrisPool.isEmpty else { return }
         let clamped = min(count, 6)
-        // Bound active debris count to keep GPU draw calls ultra-light.
-        while debrisChunks.count + clamped > 18, !debrisChunks.isEmpty {
-            debrisChunks.removeFirst().node.removeFromParentNode()
-        }
         let mat = isShadow ? debrisShadowMat : debrisLightMat
-
         for k in 0..<clamped {
+            let idx = debrisCursor
+            debrisCursor = (debrisCursor + 1) % debrisPool.count
             let phase = Float(k) * 1.37 + fx * 3.1
-            let sx = CGFloat(0.016 + 0.018 * abs(sin(phase * 1.9)))
-            let sy = CGFloat(0.011 + 0.014 * abs(cos(phase * 2.3)))
-            let sz = CGFloat(0.015 + 0.018 * abs(sin(phase * 3.1)))
-            let box = SCNBox(width: sx, height: sy, length: sz, chamferRadius: 0.004)
-            box.materials = [mat]
-            let node = SCNNode(geometry: box)
-            node.castsShadow = false
+            let sx = 0.72 + 0.65 * abs(sin(phase * 1.9))
+            let sy = 0.68 + 0.65 * abs(cos(phase * 2.3))
+            let sz = 0.72 + 0.65 * abs(sin(phase * 3.1))
             let spreadAngle = (Float(k) / Float(max(1, clamped - 1)) - 0.5) * 2.2
             let offsetX = spreadAngle * 0.18
             let offsetZ = sin(phase * 2.7) * 0.20
-            node.position = SCNVector3(fx + offsetX, 0.06, offsetZ)
             let vx = spreadAngle * (1.4 + 1.0 * abs(cos(phase)))
             let vy: Float = 1.8 + 1.4 * abs(sin(phase * 1.7))
             let vz = sin(phase * 2.1) * 0.9
             let spin = SIMD3<Float>(sin(phase) * 0.28, cos(phase * 1.4) * 0.30, sin(phase * 2.1) * 0.26)
-            root.addChildNode(node)
-            debrisChunks.append(DebrisChunkFX(
-                node: node,
-                velocity: SIMD3<Float>(vx, vy, vz),
-                spin: spin,
-                age: 0,
-                duration: 28
-            ))
+            if debrisPool[idx].box.firstMaterial !== mat {
+                debrisPool[idx].box.materials = [mat]
+            }
+            debrisPool[idx].active = true
+            debrisPool[idx].velocity = SIMD3<Float>(vx, vy, vz)
+            debrisPool[idx].spin = spin
+            debrisPool[idx].age = 0
+            debrisPool[idx].duration = 26
+            let node = debrisPool[idx].node
+            node.position = SCNVector3(fx + offsetX, 0.06, offsetZ)
+            node.scale = SCNVector3(sx, sy, sz)
+            node.eulerAngles = SCNVector3(phase, phase * 0.7, phase * 1.3)
+            node.opacity = 1.0
+            node.isHidden = false
         }
     }
 
-    /// Spawn a crisp expanding shockwave ring (focused, clean silhouette with no muddy smear).
+    /// Spawn a crisp expanding shockwave ring from pre-warmed ripple pool (ZERO allocations).
     private func spawnRipple(at position: SCNVector3, color: UIColor, texture: UIImage? = nil,
                              startScale: Float = 0.24, maxScale: Float = 1.15,
                              duration: Int = 9, vertical: Bool = true,
                              hdrBoost: Float = 0.95, spinSpeed: Float = 0) {
-        let plane = SCNPlane(width: 1.0, height: 1.0)
-        let mat = (rippleTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
-        if let texture { mat.diffuse.contents = texture }
+        guard !ripplePool.isEmpty else { return }
+        let idx = rippleCursor
+        rippleCursor = (rippleCursor + 1) % ripplePool.count
+        let mat = ripplePool[idx].material
+        mat.diffuse.contents = texture ?? DuelProceduralVFXAssets.shockRipple
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         let subtleColor = UIColor(red: r, green: g, blue: b, alpha: min(0.76, a * 0.80))
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(subtleColor)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
         mat.setValue(NSNumber(value: min(hdrBoost, 1.75)), forKey: "vfxHdrBoost")
-        plane.materials = [mat]
 
-        let node = SCNNode(geometry: plane)
+        let node = ripplePool[idx].node
         node.position = position
-        node.castsShadow = false
-        node.renderingOrder = 17
         let cappedMax = min(maxScale * 0.92, 2.25)
         node.scale = SCNVector3(startScale, startScale, 1)
-        if !vertical {
-            node.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
-        }
-        root.addChildNode(node)
-        ripples.append(RippleFX(node: node, material: mat, age: 0, duration: min(duration, 14),
-                                startScale: startScale, maxScale: cappedMax,
-                                vertical: vertical, spinSpeed: spinSpeed))
+        node.eulerAngles = vertical ? SCNVector3Zero : SCNVector3(-Float.pi / 2, 0, 0)
+        node.isHidden = false
+
+        ripplePool[idx].active = true
+        ripplePool[idx].age = 0
+        ripplePool[idx].duration = min(duration, 14)
+        ripplePool[idx].startScale = startScale
+        ripplePool[idx].maxScale = cappedMax
+        ripplePool[idx].vertical = vertical
+        ripplePool[idx].spinSpeed = spinSpeed
     }
 
-    private func clonedHDRGlowMaterial(texture: UIImage, color: UIColor, hdrBoost: Float) -> SCNMaterial {
-        let mat = (hdrGlowTemplateMat.copy() as? SCNMaterial) ?? Self.makeHDRGlowMaterial(texture: texture, color: color, hdrBoost: hdrBoost)
-        mat.diffuse.contents = texture
-        mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
-        mat.setValue(NSNumber(value: min(hdrBoost, 1.95)), forKey: "vfxHdrBoost")
-        return mat
-    }
-
-    /// Spawn a punchy, tightly focused SF4 metallic / shadow impact spark flash.
+    /// Spawn a punchy, tightly focused SF4 metallic / shadow impact spark flash from pre-warmed pool.
     private func spawnImpactCross(at position: SCNVector3, color: UIColor, peakScale: Float = 0.64,
                                   duration: Int = 7, roll: Float = 0, hdrBoost: Float = 1.35) {
-        let plane = SCNPlane(width: 1.0, height: 1.0)
-        let mat = clonedHDRGlowMaterial(texture: DuelProceduralVFXAssets.impactCross, color: color, hdrBoost: min(hdrBoost, 1.75))
-        plane.materials = [mat]
-        let node = SCNNode(geometry: plane)
+        guard !impactFlashPool.isEmpty else { return }
+        let idx = impactFlashCursor
+        impactFlashCursor = (impactFlashCursor + 1) % impactFlashPool.count
+        let mat = impactFlashPool[idx].material
+        mat.diffuse.contents = DuelProceduralVFXAssets.impactCross
+        mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.75)), forKey: "vfxHdrBoost")
+
+        let node = impactFlashPool[idx].node
         node.position = position
         node.eulerAngles = SCNVector3(0, 0, roll)
         node.scale = SCNVector3(0.24, 0.24, 1)
-        node.castsShadow = false
-        node.renderingOrder = 20
-        root.addChildNode(node)
-        impactFlashes.append(ImpactFlashFX(node: node, material: mat, tintRGB: Self.rgbSIMD(color),
-                                           age: 0, duration: min(duration, 10), peakScale: min(peakScale * 0.92, 1.15)))
+        node.isHidden = false
+
+        impactFlashPool[idx].active = true
+        impactFlashPool[idx].tintRGB = Self.rgbSIMD(color)
+        impactFlashPool[idx].baseWidth = 1.0
+        impactFlashPool[idx].baseHeight = 1.0
+        impactFlashPool[idx].age = 0
+        impactFlashPool[idx].duration = min(duration, 10)
+        impactFlashPool[idx].peakScale = min(peakScale * 0.92, 1.15)
     }
 
-    /// Spawn a sharp, high-contrast SF4 cleave slash streak.
+    /// Spawn a sharp, high-contrast SF4 cleave slash streak from pre-warmed pool.
     private func spawnSlashStreak(at position: SCNVector3, color: UIColor, length: Float = 1.55,
                                   thickness: Float = 0.18, roll: Float = 0.72,
                                   duration: Int = 10, hdrBoost: Float = 1.50) {
-        let plane = SCNPlane(width: CGFloat(length * 1.0), height: CGFloat(thickness * 0.88))
-        let mat = clonedHDRGlowMaterial(texture: DuelProceduralVFXAssets.slashStreak, color: color, hdrBoost: min(hdrBoost, 1.80))
-        plane.materials = [mat]
-        let node = SCNNode(geometry: plane)
+        guard !impactFlashPool.isEmpty else { return }
+        let idx = impactFlashCursor
+        impactFlashCursor = (impactFlashCursor + 1) % impactFlashPool.count
+        let mat = impactFlashPool[idx].material
+        mat.diffuse.contents = DuelProceduralVFXAssets.slashStreak
+        mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.80)), forKey: "vfxHdrBoost")
+
+        let w = length
+        let h = thickness * 0.88
+        let node = impactFlashPool[idx].node
         node.position = position
         node.eulerAngles = SCNVector3(0, 0, roll)
-        node.scale = SCNVector3(0.36, 0.36, 1)
-        node.castsShadow = false
-        node.renderingOrder = 20
-        root.addChildNode(node)
-        impactFlashes.append(ImpactFlashFX(node: node, material: mat, tintRGB: Self.rgbSIMD(color),
-                                           age: 0, duration: min(duration, 12), peakScale: 1.08))
+        node.scale = SCNVector3(w * 0.36, h * 0.36, 1)
+        node.isHidden = false
+
+        impactFlashPool[idx].active = true
+        impactFlashPool[idx].tintRGB = Self.rgbSIMD(color)
+        impactFlashPool[idx].baseWidth = w
+        impactFlashPool[idx].baseHeight = h
+        impactFlashPool[idx].age = 0
+        impactFlashPool[idx].duration = min(duration, 12)
+        impactFlashPool[idx].peakScale = 1.08
     }
 
-    /// Spawn a crisp steel or electric-shadow swing crescent arc.
+    /// Spawn a crisp steel or electric-shadow swing crescent arc from pre-warmed pool.
     private func spawnCrescent(at position: SCNVector3, color: UIColor, facing: Float,
                                basePitch: Float, sweepPitch: Float,
                                startScale: Float = 0.92, endScale: Float = 1.26,
                                duration: Int = 10, hdrBoost: Float = 1.45) {
-        let plane = SCNPlane(width: 1.24, height: 1.24)
-        let mat = (crescentTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
+        guard !crescentPool.isEmpty else { return }
+        let idx = crescentCursor
+        crescentCursor = (crescentCursor + 1) % crescentPool.count
+        let mat = crescentPool[idx].material
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
         mat.setValue(NSNumber(value: min(hdrBoost, 1.65)), forKey: "vfxHdrBoost")
-        plane.materials = [mat]
 
-        let node = SCNNode(geometry: plane)
+        let node = crescentPool[idx].node
         node.position = position
         node.eulerAngles = SCNVector3(0, facing > 0 ? 0 : .pi, basePitch * facing)
         node.scale = SCNVector3(startScale, startScale, 1)
-        node.castsShadow = false
-        node.renderingOrder = 18
-        root.addChildNode(node)
-        crescents.append(CrescentFX(node: node, material: mat, age: 0, duration: min(duration, 13),
-                                    basePitch: basePitch, sweepPitch: sweepPitch, facing: facing,
-                                    startScale: startScale, endScale: endScale))
+        node.isHidden = false
+
+        crescentPool[idx].active = true
+        crescentPool[idx].age = 0
+        crescentPool[idx].duration = min(duration, 13)
+        crescentPool[idx].basePitch = basePitch
+        crescentPool[idx].sweepPitch = sweepPitch
+        crescentPool[idx].facing = facing
+        crescentPool[idx].startScale = startScale
+        crescentPool[idx].endScale = endScale
     }
 
-    /// Spawn a sharp shadow-fissure lightning bolt.
+    /// Spawn a sharp shadow-fissure lightning bolt from pre-warmed pool.
     private func spawnLightning(at position: SCNVector3, color: UIColor, height: Float = 1.25,
                                 roll: Float = 0, duration: Int = 8, hdrBoost: Float = 1.50) {
-        let plane = SCNPlane(width: CGFloat(height * 0.28), height: CGFloat(height * 0.92))
-        let mat = clonedHDRGlowMaterial(texture: DuelProceduralVFXAssets.lightningArc, color: color, hdrBoost: min(hdrBoost, 1.70))
-        plane.materials = [mat]
-        let node = SCNNode(geometry: plane)
+        guard !lightningPool.isEmpty else { return }
+        let idx = lightningCursor
+        lightningCursor = (lightningCursor + 1) % lightningPool.count
+        let mat = lightningPool[idx].material
+        mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.70)), forKey: "vfxHdrBoost")
+
+        let sc = max(0.4, height / 1.25)
+        let node = lightningPool[idx].node
         node.position = position
         node.eulerAngles = SCNVector3(0, 0, roll)
-        node.castsShadow = false
-        node.renderingOrder = 19
-        root.addChildNode(node)
-        lightnings.append(LightningFX(node: node, material: mat, tintRGB: Self.rgbSIMD(color),
-                                      age: 0, duration: min(duration, 9)))
+        node.scale = SCNVector3(sc, sc, 1)
+        node.isHidden = false
+
+        lightningPool[idx].active = true
+        lightningPool[idx].tintRGB = Self.rgbSIMD(color)
+        lightningPool[idx].age = 0
+        lightningPool[idx].duration = min(duration, 9)
     }
 
-    /// Spawn a dramatic vertical energy pillar for Dark Incarnation, Heavenly Pillar & Salvation.
+    /// Spawn a dramatic vertical energy pillar from pre-warmed pool.
     private func spawnSkyBeam(atX fx: Float, color: UIColor, width: CGFloat = 0.68, duration: Int = 14) {
-        let container = SCNNode()
-        container.position = SCNVector3(fx, 1.90, 0.18)
-        var mats: [SCNMaterial] = []
+        guard !skyBeamPool.isEmpty else { return }
+        let idx = skyBeamCursor
+        skyBeamCursor = (skyBeamCursor + 1) % skyBeamPool.count
         let tint = Self.rgbaVector(color, alphaOverride: 0.72)
-        for angle in [Float(0), Float.pi * 0.35] {
-            let plane = SCNPlane(width: width * 0.85, height: 4.0)
-            let mat = (skyBeamTemplateMat.copy() as? SCNMaterial) ?? SCNMaterial()
+        for mat in skyBeamPool[idx].materials {
             mat.setValue(NSValue(scnVector4: tint), forKey: "vfxTint")
             mat.setValue(NSNumber(value: Float(1.45)), forKey: "vfxHdrBoost")
             mat.setValue(NSNumber(value: Float(0.88)), forKey: "vfxOpacity")
-            plane.materials = [mat]
-            mats.append(mat)
-            let n = SCNNode(geometry: plane)
-            n.eulerAngles = SCNVector3(0, angle, 0)
-            n.castsShadow = false
-            n.renderingOrder = 17
-            container.addChildNode(n)
         }
-        root.addChildNode(container)
-        skyBeams.append(SkyBeamFX(node: container, materials: mats, age: 0, duration: min(duration, 16)))
+        let widthScale = max(0.35, Float(width * 0.85) / 0.68)
+        let container = skyBeamPool[idx].node
+        container.position = SCNVector3(fx, 1.90, 0.18)
+        container.scale = SCNVector3(widthScale * 0.45, 1, widthScale * 0.45)
+        container.isHidden = false
+
+        skyBeamPool[idx].active = true
+        skyBeamPool[idx].baseWidthScale = widthScale
+        skyBeamPool[idx].age = 0
+        skyBeamPool[idx].duration = min(duration, 16)
     }
 
     private func triggerAccentLight(at position: SCNVector3, color: UIColor, intensity: CGFloat = 340, ticks: Int = 6) {
@@ -1882,7 +2105,7 @@ final class DuelOriginalVFX {
                 }
                 let isBeast = game.emperorState(i)?.isBeastForm == true
                 let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset, isBeastForm: isBeast)
-                let startWin = max(0, data.startup - 2)
+                let startWin = max(0, data.startup - 4)
                 let endWin = data.startup + data.active + 6
                 if attack.age >= startWin && attack.age <= endWin {
                     activeBladeSwing = true
@@ -1897,6 +2120,9 @@ final class DuelOriginalVFX {
                     if game.shogunState(i)?.isCataclysm == true {
                         color = UIColor(red: 1.0, green: 0.24, blue: 0.22, alpha: 0.98)
                         hdrBoost = 1.95
+                    } else if data.breaksBlock || (f.parryEmpowerTicks > 0 && !attack.move.isKick) {
+                        color = UIColor(red: 1.0, green: 0.34, blue: 0.16, alpha: 0.96)
+                        hdrBoost = 1.92
                     } else if game.midnightState(i)?.isNocturneReady == true {
                         color = UIColor(red: 0.62, green: 0.44, blue: 1.0, alpha: 0.96)
                         hdrBoost = 1.85
@@ -2156,7 +2382,7 @@ final class DuelOriginalVFX {
                 let def = game.fighters[1 - attacker]
                 let dir = Float(game.fighters[attacker].facing)
                 let pos = impactPosition(defender: def, z: 0.32)
-                let heavy = (game.ruleset == .shadowArena && (game.hitStop >= 9 || damage >= 420)) || (game.ruleset == .laboratory && damage >= 145)
+                let heavy = (game.ruleset == .shadowArena && (game.hitStop >= 7 || damage >= 300)) || (game.ruleset == .laboratory && damage >= 145)
                 let sparkCol = shadowWorld
                     ? UIColor(red: 0.56, green: 0.94, blue: 1.0, alpha: 1)
                     : (heavy ? UIColor(red: 1.0, green: 0.82, blue: 0.38, alpha: 1) : UIColor(red: 1.0, green: 0.92, blue: 0.68, alpha: 1))
@@ -2527,13 +2753,83 @@ final class DuelOriginalVFX {
             }
         }
 
-        // 3. Advance all shader-driven effects smoothly at 60 Hz!
-        for idx in crescents.indices.reversed() {
-            crescents[idx].age += 1
-            let c = crescents[idx]
+        // 3. Advance all pooled billboard bursts & shader-driven effects smoothly at 60 Hz (ZERO allocations)!
+        let dtStep: Float = 1.0 / 60.0
+        for idx in sparkPool.indices where sparkPool[idx].active {
+            sparkPool[idx].age += 1
+            let age = sparkPool[idx].age
+            let dur = sparkPool[idx].duration
+            if age >= dur {
+                sparkPool[idx].active = false
+                sparkPool[idx].node.isHidden = true
+            } else {
+                sparkPool[idx].velocity.y -= 9.8 * dtStep
+                let v = sparkPool[idx].velocity
+                var p = sparkPool[idx].node.position
+                p.x += v.x * dtStep
+                p.y += v.y * dtStep
+                p.z += v.z * dtStep
+                let node = sparkPool[idx].node
+                node.position = p
+                node.eulerAngles = SCNVector3(0, 0, atan2(v.y, v.x) - .pi * 0.5)
+                let t = Float(age) / Float(dur)
+                let fade = max(0, 1.0 - t * t)
+                node.opacity = CGFloat(fade)
+                node.scale = SCNVector3(sparkPool[idx].baseScaleX * (1.0 - t * 0.35),
+                                        sparkPool[idx].baseScaleY * (1.0 - t * 0.25), 1)
+            }
+        }
+        for idx in wispPool.indices where wispPool[idx].active {
+            wispPool[idx].age += 1
+            let age = wispPool[idx].age
+            let dur = wispPool[idx].duration
+            if age >= dur {
+                wispPool[idx].active = false
+                wispPool[idx].node.isHidden = true
+            } else {
+                let v = wispPool[idx].velocity
+                var p = wispPool[idx].node.position
+                p.x += v.x * dtStep
+                p.y += v.y * dtStep
+                p.z += v.z * dtStep
+                wispPool[idx].velocity *= 0.94
+                let t = Float(age) / Float(dur)
+                let sc = wispPool[idx].startScale + (wispPool[idx].endScale - wispPool[idx].startScale) * t
+                let node = wispPool[idx].node
+                node.position = p
+                node.scale = SCNVector3(sc, sc, 1)
+                node.opacity = CGFloat(wispPool[idx].maxAlpha * (1.0 - t))
+            }
+        }
+        for idx in dustPool.indices where dustPool[idx].active {
+            dustPool[idx].age += 1
+            let age = dustPool[idx].age
+            let dur = dustPool[idx].duration
+            if age >= dur {
+                dustPool[idx].active = false
+                dustPool[idx].node.isHidden = true
+            } else {
+                dustPool[idx].velocity.y += dustPool[idx].gravity * dtStep
+                let v = dustPool[idx].velocity
+                var p = dustPool[idx].node.position
+                p.x += v.x * dtStep
+                p.y = max(0.05, p.y + v.y * dtStep)
+                p.z += v.z * dtStep
+                dustPool[idx].velocity.x *= 0.93
+                let t = Float(age) / Float(dur)
+                let sc = dustPool[idx].startScale + (dustPool[idx].endScale - dustPool[idx].startScale) * t
+                let node = dustPool[idx].node
+                node.position = p
+                node.scale = SCNVector3(sc, sc, 1)
+                node.opacity = CGFloat(dustPool[idx].maxAlpha * (1.0 - t))
+            }
+        }
+        for idx in crescentPool.indices where crescentPool[idx].active {
+            crescentPool[idx].age += 1
+            let c = crescentPool[idx]
             if c.age >= c.duration {
-                c.node.removeFromParentNode()
-                crescents.remove(at: idx)
+                crescentPool[idx].active = false
+                c.node.isHidden = true
             } else {
                 let t = Float(c.age) / Float(c.duration)
                 c.material.setValue(NSNumber(value: t), forKey: "vfxProgress")
@@ -2542,12 +2838,12 @@ final class DuelOriginalVFX {
                 c.node.scale = SCNVector3(sc, sc, 1)
             }
         }
-        for idx in ripples.indices.reversed() {
-            ripples[idx].age += 1
-            let r = ripples[idx]
+        for idx in ripplePool.indices where ripplePool[idx].active {
+            ripplePool[idx].age += 1
+            let r = ripplePool[idx]
             if r.age >= r.duration {
-                r.node.removeFromParentNode()
-                ripples.remove(at: idx)
+                ripplePool[idx].active = false
+                r.node.isHidden = true
             } else {
                 let t = Float(r.age) / Float(r.duration)
                 let eased = 1 - pow(1 - t, 2.4)
@@ -2563,27 +2859,27 @@ final class DuelOriginalVFX {
                 r.material.setValue(NSNumber(value: t), forKey: "vfxProgress")
             }
         }
-        for idx in impactFlashes.indices.reversed() {
-            impactFlashes[idx].age += 1
-            let f = impactFlashes[idx]
+        for idx in impactFlashPool.indices where impactFlashPool[idx].active {
+            impactFlashPool[idx].age += 1
+            let f = impactFlashPool[idx]
             if f.age >= f.duration {
-                f.node.removeFromParentNode()
-                impactFlashes.remove(at: idx)
+                impactFlashPool[idx].active = false
+                f.node.isHidden = true
             } else {
                 let t = Float(f.age) / Float(f.duration)
                 let punch = t < 0.25 ? (0.35 + (t / 0.25) * 0.65) : (1.0 + (t - 0.25) * 0.35)
                 let sc = f.peakScale * punch
-                f.node.scale = SCNVector3(sc, sc, 1)
+                f.node.scale = SCNVector3(f.baseWidth * sc, f.baseHeight * sc, 1)
                 let alpha = pow(max(0, 1 - t), 1.5)
                 f.material.setValue(NSValue(scnVector4: SCNVector4(f.tintRGB.x, f.tintRGB.y, f.tintRGB.z, alpha)), forKey: "vfxTint")
             }
         }
-        for idx in lightnings.indices.reversed() {
-            lightnings[idx].age += 1
-            let l = lightnings[idx]
+        for idx in lightningPool.indices where lightningPool[idx].active {
+            lightningPool[idx].age += 1
+            let l = lightningPool[idx]
             if l.age >= l.duration {
-                l.node.removeFromParentNode()
-                lightnings.remove(at: idx)
+                lightningPool[idx].active = false
+                l.node.isHidden = true
             } else {
                 let t = Float(l.age) / Float(l.duration)
                 let flicker: Float = (l.age % 2 == 0) ? 1.0 : 0.55
@@ -2591,15 +2887,15 @@ final class DuelOriginalVFX {
                 l.material.setValue(NSValue(scnVector4: SCNVector4(l.tintRGB.x, l.tintRGB.y, l.tintRGB.z, alpha)), forKey: "vfxTint")
             }
         }
-        for idx in skyBeams.indices.reversed() {
-            skyBeams[idx].age += 1
-            let b = skyBeams[idx]
+        for idx in skyBeamPool.indices where skyBeamPool[idx].active {
+            skyBeamPool[idx].age += 1
+            let b = skyBeamPool[idx]
             if b.age >= b.duration {
-                b.node.removeFromParentNode()
-                skyBeams.remove(at: idx)
+                skyBeamPool[idx].active = false
+                b.node.isHidden = true
             } else {
                 let t = Float(b.age) / Float(b.duration)
-                let sx = t < 0.20 ? (0.45 + 0.75 * (t / 0.20)) : (1.20 * (1.0 - (t - 0.20) * 0.65))
+                let sx = (t < 0.20 ? (0.45 + 0.75 * (t / 0.20)) : (1.20 * (1.0 - (t - 0.20) * 0.65))) * b.baseWidthScale
                 b.node.scale = SCNVector3(max(0.15, sx), 1, max(0.15, sx))
                 let alpha = max(0, 1 - t * t)
                 for mat in b.materials {
@@ -2607,34 +2903,33 @@ final class DuelOriginalVFX {
                 }
             }
         }
-        let dtDebris: Float = 1.0 / 60.0
-        for idx in debrisChunks.indices.reversed() {
-            debrisChunks[idx].age += 1
-            if debrisChunks[idx].age >= debrisChunks[idx].duration {
-                debrisChunks[idx].node.removeFromParentNode()
-                debrisChunks.remove(at: idx)
+        for idx in debrisPool.indices where debrisPool[idx].active {
+            debrisPool[idx].age += 1
+            if debrisPool[idx].age >= debrisPool[idx].duration {
+                debrisPool[idx].active = false
+                debrisPool[idx].node.isHidden = true
                 continue
             }
-            debrisChunks[idx].velocity.y -= 13.5 * dtDebris
-            var p = debrisChunks[idx].node.position
-            p.x += debrisChunks[idx].velocity.x * dtDebris
-            p.y += debrisChunks[idx].velocity.y * dtDebris
-            p.z += debrisChunks[idx].velocity.z * dtDebris
+            debrisPool[idx].velocity.y -= 13.5 * dtStep
+            var p = debrisPool[idx].node.position
+            p.x += debrisPool[idx].velocity.x * dtStep
+            p.y += debrisPool[idx].velocity.y * dtStep
+            p.z += debrisPool[idx].velocity.z * dtStep
             if p.y < 0.03 {
                 p.y = 0.03
-                debrisChunks[idx].velocity.y = abs(debrisChunks[idx].velocity.y) * 0.36
-                debrisChunks[idx].velocity.x *= 0.72
-                debrisChunks[idx].velocity.z *= 0.72
+                debrisPool[idx].velocity.y = abs(debrisPool[idx].velocity.y) * 0.36
+                debrisPool[idx].velocity.x *= 0.72
+                debrisPool[idx].velocity.z *= 0.72
             }
-            debrisChunks[idx].node.position = p
-            let spin = debrisChunks[idx].spin
-            debrisChunks[idx].node.eulerAngles.x += spin.x
-            debrisChunks[idx].node.eulerAngles.y += spin.y
-            debrisChunks[idx].node.eulerAngles.z += spin.z
-            let fadeStart = debrisChunks[idx].duration - 10
-            if debrisChunks[idx].age > fadeStart {
-                let rem = Float(debrisChunks[idx].duration - debrisChunks[idx].age) / 10.0
-                debrisChunks[idx].node.opacity = CGFloat(max(0, rem))
+            debrisPool[idx].node.position = p
+            let spin = debrisPool[idx].spin
+            debrisPool[idx].node.eulerAngles.x += spin.x
+            debrisPool[idx].node.eulerAngles.y += spin.y
+            debrisPool[idx].node.eulerAngles.z += spin.z
+            let fadeStart = debrisPool[idx].duration - 10
+            if debrisPool[idx].age > fadeStart {
+                let rem = Float(debrisPool[idx].duration - debrisPool[idx].age) / 10.0
+                debrisPool[idx].node.opacity = CGFloat(max(0, rem))
             }
         }
         if flashTicks > 0 {
@@ -2943,20 +3238,60 @@ final class DuelGroundDecalPool {
         case scorchRing
     }
 
+    private struct DecalSlot {
+        let node: SCNNode
+        let material: SCNMaterial
+    }
+
     private weak var parentRoot: SCNNode?
-    private var decals: [SCNNode] = []
+    private var slots: [DecalSlot] = []
+    private var cursor = 0
     private static let maxDecals = 8
     private static var cachedCrackTex: UIImage?
     private static var cachedScorchTex: UIImage?
 
     func attach(to root: SCNNode) {
-        clear()
+        if parentRoot === root && !slots.isEmpty {
+            clear()
+            return
+        }
+        for slot in slots {
+            slot.node.removeAllActions()
+            slot.node.removeFromParentNode()
+        }
+        slots.removeAll(keepingCapacity: true)
         parentRoot = root
+        cursor = 0
+        let crackTex = Self.crackTexture()
+        _ = Self.scorchTexture()
+        for _ in 0..<Self.maxDecals {
+            let plane = SCNPlane(width: 1.0, height: 1.0)
+            let mat = SCNMaterial()
+            mat.diffuse.contents = crackTex
+            mat.lightingModel = .constant
+            mat.writesToDepthBuffer = false
+            mat.isDoubleSided = false
+            mat.transparencyMode = .aOne
+            plane.materials = [mat]
+
+            let node = SCNNode(geometry: plane)
+            node.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
+            node.opacity = 0.0
+            node.castsShadow = false
+            node.renderingOrder = 1
+            node.isHidden = true
+            root.addChildNode(node)
+            slots.append(DecalSlot(node: node, material: mat))
+        }
     }
 
     func clear() {
-        for node in decals { node.removeFromParentNode() }
-        decals.removeAll()
+        for slot in slots {
+            slot.node.removeAllActions()
+            slot.node.opacity = 0.0
+            slot.node.isHidden = true
+        }
+        cursor = 0
     }
 
     static func prewarmTextures() {
@@ -2965,36 +3300,24 @@ final class DuelGroundDecalPool {
     }
 
     func spawn(atX xMeters: Float, kind: Kind, scale: Float = 1.0) {
-        guard let root = parentRoot else { return }
-        if decals.count >= Self.maxDecals {
-            let oldest = decals.removeFirst()
-            oldest.removeAllActions()
-            oldest.removeFromParentNode()
-        }
+        guard !slots.isEmpty else { return }
+        let idx = cursor
+        cursor = (cursor + 1) % slots.count
+        let slot = slots[idx]
+        slot.node.removeAllActions()
+        slot.material.diffuse.contents = (kind == .stoneCrack) ? Self.crackTexture() : Self.scorchTexture()
 
-        let size = CGFloat(max(0.58, min(1.85, 0.96 * scale)))
-        let plane = SCNPlane(width: size, height: size)
-        let mat = SCNMaterial()
-        mat.diffuse.contents = (kind == .stoneCrack) ? Self.crackTexture() : Self.scorchTexture()
-        mat.lightingModel = .constant
-        mat.writesToDepthBuffer = false
-        mat.isDoubleSided = false
-        mat.transparencyMode = .aOne
-        plane.materials = [mat]
-
-        let node = SCNNode(geometry: plane)
-        node.eulerAngles = SCNVector3(-Float.pi / 2, Float(decals.count) * 1.17, 0)
-        node.position = SCNVector3(xMeters, 0.003, 0.04)
-        node.opacity = 0.0
-        node.castsShadow = false
-        node.renderingOrder = 1
-        root.addChildNode(node)
-        decals.append(node)
+        let size = max(0.58, min(1.85, 0.96 * scale))
+        slot.node.eulerAngles = SCNVector3(-Float.pi / 2, Float(idx) * 1.17, 0)
+        slot.node.position = SCNVector3(xMeters, 0.003, 0.04)
+        slot.node.scale = SCNVector3(size, size, 1)
+        slot.node.opacity = 0.0
+        slot.node.isHidden = false
 
         let appear = SCNAction.fadeOpacity(to: kind == .stoneCrack ? 0.42 : 0.36, duration: 0.06)
         let hold = SCNAction.wait(duration: 3.6)
         let fade = SCNAction.fadeOut(duration: 1.6)
-        node.runAction(.sequence([appear, hold, fade, .removeFromParentNode()]))
+        slot.node.runAction(.sequence([appear, hold, fade, .hide()]))
     }
 
     private static func crackTexture() -> UIImage {

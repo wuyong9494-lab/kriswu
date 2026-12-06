@@ -7,7 +7,7 @@ import UIKit
 /// simulators where CoreHaptics is unavailable.
 @MainActor
 final class DuelHapticsEngine {
-    enum Pattern: Hashable, Sendable {
+    enum Pattern: CaseIterable, Hashable, Sendable {
         case lightTap
         case blockParry
         case perfectParry
@@ -49,6 +49,7 @@ final class DuelHapticsEngine {
         }
         prepareEngineIfNeeded()
         startEngineIfNeeded()
+        prewarmPlayersIfNeeded()
     }
 
     private var cachedPlayers: [Pattern: CHHapticPatternPlayer] = [:]
@@ -87,6 +88,7 @@ final class DuelHapticsEngine {
                     self?.engineStarted = false
                     self?.cachedPlayers.removeAll()
                     self?.startEngineIfNeeded()
+                    self?.prewarmPlayersIfNeeded()
                 }
             }
             engine = hapticEngine
@@ -105,6 +107,15 @@ final class DuelHapticsEngine {
         }
     }
 
+    private func prewarmPlayersIfNeeded() {
+        guard supportsHaptics, let engine, engineStarted else { return }
+        for pattern in Pattern.allCases where cachedPlayers[pattern] == nil {
+            if let player = buildCoreHapticPlayer(pattern, engine: engine, scale: 1.0) {
+                cachedPlayers[pattern] = player
+            }
+        }
+    }
+
     private func playCoreHaptic(_ pattern: Pattern, scale: Float) -> Bool {
         prepareEngineIfNeeded()
         startEngineIfNeeded()
@@ -117,6 +128,18 @@ final class DuelHapticsEngine {
                 cachedPlayers.removeValue(forKey: pattern)
             }
         }
+        guard let player = buildCoreHapticPlayer(pattern, engine: engine, scale: scale) else { return false }
+        cachedPlayers[pattern] = player
+        do {
+            try player.start(atTime: CHHapticTimeImmediate)
+            return true
+        } catch {
+            cachedPlayers.removeValue(forKey: pattern)
+            return false
+        }
+    }
+
+    private func buildCoreHapticPlayer(_ pattern: Pattern, engine: CHHapticEngine, scale: Float) -> CHHapticPatternPlayer? {
         func level(_ base: Float) -> Float { max(0.08, min(1.0, base * scale)) }
         let events: [CHHapticEvent]
         var parameterCurves: [CHHapticParameterCurve] = []
@@ -449,12 +472,9 @@ final class DuelHapticsEngine {
         }
         do {
             let hapticPattern = try CHHapticPattern(events: events, parameterCurves: parameterCurves)
-            let player = try engine.makePlayer(with: hapticPattern)
-            cachedPlayers[pattern] = player
-            try player.start(atTime: CHHapticTimeImmediate)
-            return true
+            return try engine.makePlayer(with: hapticPattern)
         } catch {
-            return false
+            return nil
         }
     }
 

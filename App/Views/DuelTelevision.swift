@@ -209,7 +209,7 @@ private struct DuelTelevisionHUD: View {
         let fighter = session.game.fighters[index]
         return VStack(alignment: index == 0 ? .leading : .trailing) {
             Text(fighter.hero.name)
-            ProgressView(value: Double(fighter.health), total: Double(session.game.weaponFight?.maximumHealth(index) ?? 1000))
+            ProgressView(value: Double(fighter.health), total: Double(session.game.maximumHealth(index)))
                 .tint(index == 0 ? .orange : .cyan)
             Text(session.game.weaponFight?.panguState(index).map {
                 "生命 \(fighter.health) · 光能 \($0.light)/\($0.rules.light.maximum) · 连击 \($0.combo)"

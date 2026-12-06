@@ -152,19 +152,19 @@ final class DuelSession: ObservableObject {
     @Published private(set) var loadError: String?
     @Published private(set) var paused = false
     @Published var showBoxes = false
-    @Published private(set) var feedback = "保持距离，观察出手"
-    @Published private(set) var shortCallout = ""
-    @Published private(set) var activeMoveCallout = ""
-    @Published private(set) var sideDamagePopups: [DuelDamagePopup?] = [nil, nil]
-    @Published private(set) var displayedCombo: [Int] = [0, 0]
-    @Published private(set) var displayedComboDamage: [Int] = [0, 0]
+    private(set) var feedback = "保持距离，观察出手"
+    private(set) var shortCallout = ""
+    private(set) var activeMoveCallout = ""
+    private(set) var sideDamagePopups: [DuelDamagePopup?] = [nil, nil]
+    private(set) var displayedCombo: [Int] = [0, 0]
+    private(set) var displayedComboDamage: [Int] = [0, 0]
     @Published private(set) var tutorialStep = 0
     @Published private(set) var prologueState = DuelPrologueState()
-    @Published private(set) var report = ""
+    private(set) var report = ""
     @Published var cinematicBanner = ""
     @Published var ultimateFlashColor: Color? = nil
     @Published var koResultReady = true
-    @Published private(set) var matchStats = DuelMatchStats()
+    private(set) var matchStats = DuelMatchStats()
     @Published private(set) var practiceDummyMode: DuelPracticeDummyMode = .stand
     @Published private(set) var practiceAutoShadow = false
     @Published private(set) var practiceInputHistory: [String] = []
@@ -174,6 +174,35 @@ final class DuelSession: ObservableObject {
     @Published private(set) var isReplaying = false
     @Published var networkPingMilliseconds: Int? = nil
     @Published var networkReconnectCountdown: Int? = nil
+    private struct HUDSnapshot: Equatable {
+        let phaseTag: Int
+        let timerSec: Int
+        let wins0: Int
+        let wins1: Int
+        let hp0: Int
+        let hp1: Int
+        let guard0: Int
+        let guard1: Int
+        let energy0: Int
+        let energy1: Int
+        let formBits0: Int
+        let formBits1: Int
+        let hero0: DuelGame.Hero
+        let hero1: DuelGame.Hero
+        let popup0: Int
+        let popup1: Int
+        let combo0: Int
+        let combo1: Int
+        let comboDmg0: Int
+        let comboDmg1: Int
+        let feedback: String
+        let shortCallout: String
+        let activeMoveCallout: String
+    }
+    private var lastHUDSnapshot: HUDSnapshot?
+    private let needsAccessibilityPositionRefresh: Bool = UIAccessibility.isVoiceOverRunning
+        || ProcessInfo.processInfo.arguments.contains("-demo")
+        || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     private var localMatchSeed: UInt64 = 20261107
     private var recordedInputs: [DuelGame.Input] = []
     private var replayCursor = 0
@@ -1289,6 +1318,30 @@ final class DuelSession: ObservableObject {
                 }
             }
         }
+        func damageKindRank(_ kind: DuelDamagePopup.Kind) -> Int {
+            switch kind {
+            case .chip: return 0
+            case .normal: return 1
+            case .shadow: return 2
+            case .headshot: return 3
+            case .critical: return 4
+            }
+        }
+        var pendingDamage: [(amount: Int, kind: DuelDamagePopup.Kind)?] = [nil, nil]
+        func queueDamage(defender: Int, amount: Int, kind: DuelDamagePopup.Kind) {
+            guard amount > 0, (0..<2).contains(defender) else { return }
+            if let existing = pendingDamage[defender] {
+                let bestKind = damageKindRank(kind) >= damageKindRank(existing.kind) ? kind : existing.kind
+                pendingDamage[defender] = (max(existing.amount, amount), bestKind)
+            } else {
+                pendingDamage[defender] = (amount, kind)
+            }
+        }
+        var pendingHaptic: (pattern: DuelHapticsEngine.Pattern, intensity: Float, priority: Int)?
+        func queueHaptic(_ pattern: DuelHapticsEngine.Pattern, intensity: Float, priority: Int) {
+            if let existing = pendingHaptic, existing.priority > priority { return }
+            pendingHaptic = (pattern, intensity, priority)
+        }
         let haptics = DuelHapticsEngine.shared
         for event in presentedGame.events {
             guard canPresentStep else { return }
@@ -1300,18 +1353,16 @@ final class DuelSession: ObservableObject {
                     presentedGame.legionKingState(attacker)?.isShadowEmpowered == true ||
                     presentedGame.fighters[attacker].attack?.move.isShadowSkill == true ||
                     presentedGame.midnightState(attacker)?.isInShadowForm == true
-                recordDamage(defender: 1 - attacker, amount: damage, kind: shadowHit ? .shadow : .normal)
-                if canPresentStep {
-                    // Weight from the hit's freeze length (move weight), not combo-scaled damage.
-                    let weight = presentedGame.hitStop
-                    if weight >= 12 { haptics.play(.heavyImpact, intensity: 1.0) }
-                    else if weight >= 8 { haptics.play(.heavyImpact, intensity: 0.8) }
-                    else if weight >= 6 { haptics.play(.lightTap, intensity: 0.78) }
-                    else { haptics.play(.lightTap, intensity: 0.5) }
-                }
+                queueDamage(defender: 1 - attacker, amount: damage, kind: shadowHit ? .shadow : .normal)
+                // Weight from the hit's freeze length (move weight), not combo-scaled damage.
+                let weight = presentedGame.hitStop
+                if weight >= 10 { queueHaptic(.heavyImpact, intensity: 1.0, priority: 3) }
+                else if weight >= 7 { queueHaptic(.heavyImpact, intensity: 0.82, priority: 3) }
+                else if weight >= 5 { queueHaptic(.lightTap, intensity: 0.78, priority: 2) }
+                else { queueHaptic(.lightTap, intensity: 0.52, priority: 1) }
             case .blocked(let defender):
                 feedback = defender == localFighterIndex ? "防御成功" : "对手防御成功"
-                if canPresentStep { haptics.play(.blockParry, intensity: 0.72) }
+                queueHaptic(.blockParry, intensity: 0.72, priority: 2)
             case .guardBreak(let defender):
                 matchStats.guardBreaks[1 - defender] += 1
                 feedback = defender == localFighterIndex ? "防御被击破" : "击破对手防御"
@@ -1319,7 +1370,7 @@ final class DuelSession: ObservableObject {
                 if defender != localFighterIndex {
                     DuelGameCenterService.shared.unlockAchievement(.firstGuardBreak)
                 }
-                if canPresentStep { haptics.play(.guardBreakShatter, intensity: 1.0) }
+                queueHaptic(.guardBreakShatter, intensity: 1.0, priority: 6)
             case .perfectParry(let defender, _):
                 matchStats.perfectParries[defender] += 1
                 feedback = defender == localFighterIndex ? "完美弹反 · 敌阵破绽！" : "遭对手完美弹反！"
@@ -1327,7 +1378,7 @@ final class DuelSession: ObservableObject {
                 if defender == localFighterIndex {
                     DuelGameCenterService.shared.unlockAchievement(.firstPerfectParry)
                 }
-                if canPresentStep { haptics.play(.perfectParry, intensity: 1.0) }
+                queueHaptic(.perfectParry, intensity: 1.0, priority: 7)
             case .perfectEvade(let defender, _):
                 matchStats.perfectEvades[defender] += 1
                 feedback = defender == localFighterIndex ? "极限闪避 · 瞬时反击窗口！" : "对手极限闪避！"
@@ -1335,196 +1386,196 @@ final class DuelSession: ObservableObject {
                 if defender == localFighterIndex {
                     DuelGameCenterService.shared.unlockAchievement(.firstPerfectEvade)
                 }
-                if canPresentStep { haptics.play(.perfectEvade, intensity: 1.0) }
+                queueHaptic(.perfectEvade, intensity: 1.0, priority: 6)
             case .counterHit(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "破招反击 −\(damage)!" : "遭到破招反击 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("破招!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.95) }
+                queueHaptic(.critClashDoublePulse, intensity: 0.95, priority: 5)
             case .bladeClash:
                 matchStats.bladeClashes += 1
                 feedback = "双刃相交 · 拼刀弹开！"
                 setMajorCallout("拼刀!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 1.0) }
+                queueHaptic(.critClashDoublePulse, intensity: 1.0, priority: 6)
             case .wallSplat(let defender):
                 feedback = defender == localFighterIndex ? "撞墙硬直 · 露出破绽！" : "对手撞墙硬直！"
                 setMajorCallout("撞墙!")
-                if canPresentStep { haptics.play(.groundBounce, intensity: 0.92) }
+                queueHaptic(.groundBounce, intensity: 0.92, priority: 5)
             case .whiff(let attacker): if attacker == localFighterIndex { feedback = "未命中 · 留意距离与前摇" }
             case .jumped: break
             case .grappleStarted(let attacker):
                 feedback = attacker == localFighterIndex ? "擒拿成功 · 抓肩摔倒" : "被对手擒拿 · 抓肩摔倒"
                 setMajorCallout("擒拿!")
-            case .grappleSlam(let attacker): feedback = attacker == localFighterIndex ? "锁臂压制 · 3 秒" : "被锁臂压制 · 3 秒"; if canPresentStep { haptics.play(.heavyImpact, intensity: 0.65) }
-            case .grappleReleased(let attacker): feedback = attacker == localFighterIndex ? "震地击退" : "被震地击退"; if canPresentStep { haptics.play(.groundBounce, intensity: 0.90) }
+            case .grappleSlam(let attacker): feedback = attacker == localFighterIndex ? "锁臂压制 · 3 秒" : "被锁臂压制 · 3 秒"; queueHaptic(.heavyImpact, intensity: 0.65, priority: 3)
+            case .grappleReleased(let attacker): feedback = attacker == localFighterIndex ? "震地击退" : "被震地击退"; queueHaptic(.groundBounce, intensity: 0.90, priority: 5)
             case .grappleClash: feedback = "双方抓取相抵 · 拉开距离"
             case .shogunShadowForm(let fighter):
                 feedback = fighter == localFighterIndex ? "暗影入体 · 暗影技就绪" : "对手进入暗影形态"
                 setMajorCallout("暗影形态")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 0.85) }
+                queueHaptic(.shadowSurge, intensity: 0.85, priority: 5)
             case .shogunCataclysm(let fighter):
                 feedback = fighter == localFighterIndex ? "暗影灾变爆发 · 决杀一击！" : "对手爆发暗影灾变！"
                 setMajorCallout("暗影灾变")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
+                queueHaptic(.shadowSurge, intensity: 1.0, priority: 7)
             case .shogunCataclysmStrike(let attacker, let damage):
                 matchStats.shadowDamage[attacker] += damage
                 feedback = attacker == localFighterIndex ? "暗影决杀 −\(damage)!" : "遭到暗影决杀 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("暗影决杀!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 1.0) }
+                queueHaptic(.critClashDoublePulse, intensity: 1.0, priority: 7)
             case .shogunCompanionHit(let owner, let damage):
                 feedback = owner == localFighterIndex ? "死士突袭眩晕 −\(damage)" : "被死士突袭眩晕 −\(damage)"
-                recordDamage(defender: 1 - owner, amount: damage, kind: .shadow)
+                queueDamage(defender: 1 - owner, amount: damage, kind: .shadow)
                 setMajorCallout("死士突袭")
-                if canPresentStep { haptics.play(.heavyImpact, intensity: 0.78) }
+                queueHaptic(.heavyImpact, intensity: 0.78, priority: 4)
             case .shogunArmorAbsorbed(let defender):
                 feedback = defender == localFighterIndex ? "霸体硬抗攻击！" : "对手霸体硬抗！"
                 setMajorCallout("霸体!")
-                if canPresentStep { haptics.play(.blockParry, intensity: 0.86) }
+                queueHaptic(.blockParry, intensity: 0.86, priority: 4)
             case .shogunRevived(let fighter):
                 feedback = fighter == localFighterIndex ? "压迫领主 · 死士代死重生！" : "对手死士代死重生！"
                 setMajorCallout("死士代死")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
+                queueHaptic(.shadowSurge, intensity: 1.0, priority: 7)
             case .shogunCritical(let attacker, let damage):
                 matchStats.criticalHits[attacker] += 1
                 feedback = attacker == localFighterIndex ? "暴击重创 −\(damage)!" : "遭受暴击重创 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("暴击!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.96) }
+                queueHaptic(.critClashDoublePulse, intensity: 0.96, priority: 6)
             case .inquisitorStigmataApplied(let defender):
                 feedback = defender == localFighterIndex ? "身中圣痕 · 击中对方可驱散" : "圣痕烙印 · 圣光吸血燃能"
-                if canPresentStep { haptics.play(.lightTap, intensity: 0.65) }
+                queueHaptic(.lightTap, intensity: 0.65, priority: 2)
             case .inquisitorStigmataFlash(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "圣痕引爆浮空 −\(damage)!" : "圣痕爆发浮空 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("圣痕引爆!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.95) }
+                queueHaptic(.critClashDoublePulse, intensity: 0.95, priority: 5)
             case .inquisitorFormOfLight(let fighter):
                 feedback = fighter == localFighterIndex ? "圣光形态降临 · 腾空破防！" : "对手开启圣光形态！"
                 setMajorCallout("圣光形态")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 0.92) }
+                queueHaptic(.shadowSurge, intensity: 0.92, priority: 6)
             case .inquisitorLightFormBroken(let defender):
                 feedback = defender == localFighterIndex ? "圣光被击落 · 损失50%圣光！" : "击落对手圣光形态！"
                 setMajorCallout("圣光击落!")
-                if canPresentStep { haptics.play(.guardBreakShatter, intensity: 0.92) }
+                queueHaptic(.guardBreakShatter, intensity: 0.92, priority: 6)
             case .inquisitorSalvationStrike(let attacker, _, let damage):
                 if damage > 0 {
                     feedback = attacker == localFighterIndex ? "救赎光柱天降 −\(damage)!" : "遭到救赎光柱 −\(damage)!"
-                    recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                    queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                     setMajorCallout("救赎光柱!")
-                    if canPresentStep { haptics.play(.heavyImpact, intensity: 0.90) }
+                    queueHaptic(.heavyImpact, intensity: 0.90, priority: 5)
                 }
             case .nonnaFlameForm(let fighter):
                 feedback = fighter == localFighterIndex ? "烈焰形态爆发 · 真身破防！" : "对手爆发烈焰形态！"
                 setMajorCallout("烈焰形态")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 0.94) }
+                queueHaptic(.shadowSurge, intensity: 0.94, priority: 6)
             case .nonnaWolfHit(let owner, let damage):
                 feedback = owner == localFighterIndex ? "花焰灵狼扑杀 −\(damage)" : "被花焰灵狼扑击 −\(damage)"
-                recordDamage(defender: 1 - owner, amount: damage, kind: .normal)
-                if canPresentStep { haptics.play(.heavyImpact, intensity: 0.72) }
+                queueDamage(defender: 1 - owner, amount: damage, kind: .normal)
+                queueHaptic(.heavyImpact, intensity: 0.72, priority: 3)
             case .nonnaOwlHit(let owner, let damage, let returned):
-                recordDamage(defender: 1 - owner, amount: damage, kind: returned ? .critical : .normal)
+                queueDamage(defender: 1 - owner, amount: damage, kind: returned ? .critical : .normal)
                 if returned {
                     feedback = owner == localFighterIndex ? "灵枭召回定身 −\(damage)!" : "被灵枭回飞定身 −\(damage)!"
                     setMajorCallout("灵枭定身!")
-                    if canPresentStep { haptics.play(.heavyImpact, intensity: 0.86) }
+                    queueHaptic(.heavyImpact, intensity: 0.86, priority: 4)
                 } else {
                     feedback = owner == localFighterIndex ? "灵枭扑击 −\(damage) · 再按召回" : "被灵枭锁定 −\(damage)"
-                    if canPresentStep { haptics.play(.lightTap, intensity: 0.60) }
+                    queueHaptic(.lightTap, intensity: 0.60, priority: 2)
                 }
             case .nonnaTrueShapeStrike(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "烈焰真身重击 −\(damage)!" : "遭到烈焰真身重击 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("真身爆发!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.95) }
+                queueHaptic(.critClashDoublePulse, intensity: 0.95, priority: 5)
             case .nonnaTrueShapeExecute(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "弱肉强食 · 烈焰真身斩杀 −\(damage)!" : "遭到烈焰真身斩杀 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("真身斩杀!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 1.0) }
+                queueHaptic(.critClashDoublePulse, intensity: 1.0, priority: 7)
             case .midnightShadowShift(let fighter):
                 feedback = fighter == localFighterIndex ? "影移虚化 · 精准瞬移！" : "对手影移虚化！"
                 setMajorCallout("影移虚化")
-                if canPresentStep { haptics.play(.lightTap, intensity: 0.58) }
+                queueHaptic(.lightTap, intensity: 0.58, priority: 2)
             case .midnightNocturneBurst(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "四层夜曲破防暴击 −\(damage)!" : "遭到夜曲破防暴击 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
                 setMajorCallout("夜曲破防!")
-                if canPresentStep { haptics.play(.guardBreakShatter, intensity: 1.0) }
+                queueHaptic(.guardBreakShatter, intensity: 1.0, priority: 6)
             case .midnightBlinkCounter(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "瞬闪冻结反击 −\(damage) · 回血！" : "被瞬闪冻结反击 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
                 setMajorCallout("瞬闪冻结!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.95) }
+                queueHaptic(.critClashDoublePulse, intensity: 0.95, priority: 6)
             case .midnightRemovalStrike(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "暗影抹除 −\(damage) · 清空对手能量！" : "遭到暗影抹除 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
                 setMajorCallout("暗影抹除!")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
+                queueHaptic(.shadowSurge, intensity: 1.0, priority: 6)
             case .headHit(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "爆头命中 −\(damage)!" : "遭到爆头重击 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .headshot)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .headshot)
                 setMajorCallout("爆头!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.90) }
+                queueHaptic(.critClashDoublePulse, intensity: 0.90, priority: 5)
             case .criticalHit(let attacker, let damage):
                 matchStats.criticalHits[attacker] += 1
                 feedback = attacker == localFighterIndex ? "暴击击倒 −\(damage)!" : "遭受暴击击倒 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("暴击!")
-                if canPresentStep { haptics.play(.critClashDoublePulse, intensity: 0.96) }
+                queueHaptic(.critClashDoublePulse, intensity: 0.96, priority: 6)
             case .chipDamage(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "对手自动格挡 · 穿透 −\(damage)" : "自动格挡 · 穿透 −\(damage)"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .chip)
-                if canPresentStep { haptics.play(.blockParry, intensity: 0.50) }
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .chip)
+                queueHaptic(.blockParry, intensity: 0.50, priority: 1)
             case .throwHit(let attacker, let damage, let backThrow):
                 let kind = backThrow ? "过肩背投" : "近身前投"
                 feedback = attacker == localFighterIndex ? "\(kind)破防 −\(damage)!" : "遭到\(kind) −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout(backThrow ? "背投!" : "破防投!")
-                if canPresentStep { haptics.play(.groundBounce, intensity: 0.92) }
+                queueHaptic(.groundBounce, intensity: 0.92, priority: 5)
             case .inquisitorSalvationEcho(let attacker, _, let damage):
                 if damage > 0 {
                     feedback = attacker == localFighterIndex ? "圣光意志二段天罚 −\(damage)!" : "遭到圣光二段天罚 −\(damage)!"
-                    recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                    queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                     setMajorCallout("圣光天罚!")
-                    if canPresentStep { haptics.play(.heavyImpact, intensity: 0.90) }
+                    queueHaptic(.heavyImpact, intensity: 0.90, priority: 5)
                 }
             case .emperorTransformed(let fighter, let damage):
                 if damage > 0 { matchStats.shadowDamage[fighter] += damage }
                 feedback = fighter == localFighterIndex ? "暗影兽形态降临 · 爪击吸血！" : "对手化身为暗影兽！"
                 setMajorCallout("暗影兽!")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
+                queueHaptic(.shadowSurge, intensity: 1.0, priority: 6)
             case .emperorLifesteal(let fighter, let healed):
                 if fighter == localFighterIndex && healed > 0 {
                     feedback = "暗影噬血 +\(healed)"
                 }
             case .legionChainSnag(let attacker, let damage):
                 feedback = attacker == localFighterIndex ? "暗影锁链拉扯浮空 −\(damage)!" : "被暗影锁链拽回 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
                 setMajorCallout("锁链拽回!")
-                if canPresentStep { haptics.play(.heavyImpact, intensity: 0.92) }
+                queueHaptic(.heavyImpact, intensity: 0.92, priority: 5)
             case .legionDarkIncarnation(let fighter):
                 feedback = fighter == localFighterIndex ? "暗影化身 · 死境重生！" : "对手触发暗影化身重生！"
                 setMajorCallout("暗影化身!")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 1.0) }
+                queueHaptic(.shadowSurge, intensity: 1.0, priority: 7)
             case .monkeyAscensionPerch(let fighter):
                 feedback = fighter == localFighterIndex ? "腾云攀棍 · 凌空规避低中招！" : "对手腾云攀棍！"
                 setMajorCallout("腾云攀棍")
-                if canPresentStep { haptics.play(.lightTap, intensity: 0.72) }
+                queueHaptic(.lightTap, intensity: 0.72, priority: 3)
             case .monkeyPerchEvade(let fighter):
                 feedback = fighter == localFighterIndex ? "凌空闪避 · 暗影蓄能！" : "对手攀棍闪避！"
                 setMajorCallout("凌空闪避!")
-                if canPresentStep { haptics.play(.lightTap, intensity: 0.62) }
+                queueHaptic(.lightTap, intensity: 0.62, priority: 3)
             case .monkeyPillarSlam(let attacker, let damage):
                 matchStats.shadowDamage[attacker] += damage
                 feedback = attacker == localFighterIndex ? "定海神柱破防重砸 −\(damage)!" : "遭到定海神柱重砸 −\(damage)!"
-                recordDamage(defender: 1 - attacker, amount: damage, kind: .critical)
+                queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("定海神柱!")
-                if canPresentStep { haptics.play(.groundBounce, intensity: 1.0) }
+                queueHaptic(.groundBounce, intensity: 1.0, priority: 6)
             case .squadTagIn(let side, let taggedHero):
                 feedback = side == localFighterIndex ? "接力登场 · \(taggedHero.name) 出阵！" : "对手换人 · \(taggedHero.name) 出阵！"
                 setMajorCallout("\(taggedHero.name) 登场!")
-                if canPresentStep { haptics.play(.shadowSurge, intensity: 0.88) }
+                queueHaptic(.shadowSurge, intensity: 0.88, priority: 5)
             case .roundEnded(let winner):
                 feedback = winner == nil ? "平局 · 重赛" : winner == localFighterIndex ? "拿下一局" : "对手拿下一局"
                 shortCallout = ""
@@ -1537,6 +1588,14 @@ final class DuelSession: ObservableObject {
             feedbackUntil = presentedGame.frame + 75
         }
         guard canPresentStep else { return }
+        for side in 0..<2 {
+            if let coalesced = pendingDamage[side] {
+                recordDamage(defender: side, amount: coalesced.amount, kind: coalesced.kind)
+            }
+        }
+        if let h = pendingHaptic {
+            haptics.play(h.pattern, intensity: h.intensity)
+        }
         if presentedGame.frame > feedbackUntil && !feedback.isEmpty { feedback = "" }
         if presentedGame.frame > shortCalloutUntil && !shortCallout.isEmpty { shortCallout = "" }
         if presentedGame.frame > activeMoveCalloutUntil && !activeMoveCallout.isEmpty { activeMoveCallout = "" }
@@ -1550,9 +1609,103 @@ final class DuelSession: ObservableObject {
                 displayedComboDamage[side] = 0
             }
         }
-        if serial % 6 == 0 || !presentedGame.events.isEmpty { objectWillChange.send() }
+        let snapshot = makeHUDSnapshot(for: presentedGame)
+        let shouldPublish: Bool
+        if setup.originalWeapons || setup.mode == .practice {
+            shouldPublish = serial % 6 == 0 || !presentedGame.events.isEmpty || snapshot != lastHUDSnapshot
+        } else if needsAccessibilityPositionRefresh {
+            shouldPublish = serial % 12 == 0 || snapshot != lastHUDSnapshot
+        } else {
+            shouldPublish = snapshot != lastHUDSnapshot
+        }
+        if shouldPublish {
+            lastHUDSnapshot = snapshot
+            objectWillChange.send()
+        }
     }
-    func metrics(_ value: String) { report = value }
+    private func makeHUDSnapshot(for g: DuelGame) -> HUDSnapshot {
+        let phaseTag: Int
+        switch g.phase {
+        case .fighting: phaseTag = 0
+        case .roundBreak: phaseTag = 1
+        case .matchOver: phaseTag = 2
+        }
+        func fighterEnergyAndFlags(_ i: Int) -> (Int, Int) {
+            let f = g.fighters[i]
+            var energy = f.energy
+            var bits = (f.parryEmpowerTicks > 0 ? 1 : 0) | (f.guarding ? 2 : 0)
+            if let s = g.shogunState(i) {
+                energy = s.shadowEnergy
+                if s.isInShadow { bits |= 4 }
+                if s.isCataclysm { bits |= 8 }
+                if s.canUseShadowAbility { bits |= 16 }
+                if s.isCompanionAvailable { bits |= 32 }
+                if s.agonyRemainingTicks > 0 { bits |= 64 }
+            } else if let e = g.emperorState(i) {
+                energy = e.shadowEnergy
+                if e.isBeastForm { bits |= 4 }
+                if e.canTransformToBeast { bits |= 8 }
+                if e.canCastBeastShadow { bits |= 16 }
+            } else if let l = g.legionKingState(i) {
+                energy = l.shadowEnergy
+                if l.isShadowEmpowered { bits |= 4 }
+                if l.canCastShadowAbility { bits |= 8 }
+                if l.canCastChain { bits |= 16 }
+            } else if let m = g.monkeyKingState(i) {
+                energy = m.shadowEnergy
+                if m.hasHeavenlyAura { bits |= 4 }
+                if m.isPerchedOnPillar { bits |= 8 }
+                if m.canCastHeavenlyPillar { bits |= 16 }
+            } else if let q = g.inquisitorState(i) {
+                energy = q.lightPower
+                if q.isInFormOfLight { bits |= 4 }
+                if q.canEnterFormOfLight { bits |= 8 }
+            } else if let n = g.nonnaState(i) {
+                energy = n.flamePower
+                if n.isInFlameForm { bits |= 4 }
+                if n.canEnterFlameForm { bits |= 8 }
+            } else if let d = g.midnightState(i) {
+                energy = d.shadowEnergy
+                if d.isInShadowForm { bits |= 4 }
+                if d.canUseRemoval { bits |= 8 }
+                if d.canUseBlink { bits |= 16 }
+            }
+            return (energy, bits)
+        }
+        let f0 = g.fighters[0]
+        let f1 = g.fighters[1]
+        let ef0 = fighterEnergyAndFlags(0)
+        let ef1 = fighterEnergyAndFlags(1)
+        return HUDSnapshot(
+            phaseTag: phaseTag,
+            timerSec: g.remainingTicks / 60,
+            wins0: g.wins[0],
+            wins1: g.wins[1],
+            hp0: f0.health,
+            hp1: f1.health,
+            guard0: f0.guardMeter / 20,
+            guard1: f1.guardMeter / 20,
+            energy0: ef0.0,
+            energy1: ef1.0,
+            formBits0: ef0.1,
+            formBits1: ef1.1,
+            hero0: f0.hero,
+            hero1: f1.hero,
+            popup0: sideDamagePopups[0]?.id ?? 0,
+            popup1: sideDamagePopups[1]?.id ?? 0,
+            combo0: displayedCombo[0],
+            combo1: displayedCombo[1],
+            comboDmg0: displayedComboDamage[0],
+            comboDmg1: displayedComboDamage[1],
+            feedback: feedback,
+            shortCallout: shortCallout,
+            activeMoveCallout: activeMoveCallout
+        )
+    }
+    func metrics(_ value: String) {
+        report = value
+        if showBoxes { objectWillChange.send() }
+    }
     func characterLoaded(_ status: String) { characterStatus = status }
     func characterFailed() { loadError = "人物资源无法载入，请返回后重试。"; pause() }
     func shutdown() {
@@ -2780,15 +2933,14 @@ private struct DuelMatchContent: View {
         }
         return nil
     }
+    @ViewBuilder
     private func fighterHUD(_ i: Int) -> some View {
         let f = session.game.fighters[i]
         let maxHP = session.game.maximumHealth(i)
         let statsSummary = statsSummaryString(for: i)
         let statsValue = "生命 \(f.health)，位置 \(f.x)，高度 \(f.y)，防御 \(f.guarding ? 1 : 0)"
-        let isSF4 = !session.setup.originalWeapons
-        if isSF4 {
-            return AnyView(
-                HStack(alignment: .top, spacing: 6) {
+        if !session.setup.originalWeapons {
+            HStack(alignment: .top, spacing: 6) {
                     if i == 0 {
                         heroPortraitBadge(for: i)
                             .padding(.top, 1)
@@ -2909,10 +3061,8 @@ private struct DuelMatchContent: View {
                         .accessibilityValue(statsValue)
                 }
                 .frame(maxWidth: .infinity)
-            )
-        }
-        let combo = session.game.comboCount.indices.contains(i) ? session.game.comboCount[i] : 0
-        return AnyView(
+        } else {
+            let combo = session.game.comboCount.indices.contains(i) ? session.game.comboCount[i] : 0
             VStack(alignment: i == 0 ? .leading : .trailing, spacing: 3) {
                 HStack(spacing: 6) {
                     if i == 1 && combo >= 2 {
@@ -2941,7 +3091,7 @@ private struct DuelMatchContent: View {
                     DuelTriadControlHUD(controls: fight.triadPresentation.controls.filter { $0.target == i })
                 }
             }.frame(maxWidth: .infinity)
-        )
+        }
     }
     /// Compact 11pt SF4 Hero Mechanic Micro-Indicator row directly beneath the slanted energy meter.
     @ViewBuilder

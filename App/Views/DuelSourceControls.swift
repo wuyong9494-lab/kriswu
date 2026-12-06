@@ -322,9 +322,11 @@ final class DuelSourceControlsView: UIView {
     /// state; gameplay decides whether an enabled button can currently start its move.
     /// Changing readiness while a finger is down must not synthesize a release.
     func setState(_ value: ActionState, for action: Action) {
-        guard state(for: action) != value else { return }
-        actionStates[action] = value
-        if !value.enabled { releaseAction(action) }
+        var quantized = value
+        quantized.progress = (max(0, min(1, value.progress)) * 50.0).rounded() / 50.0
+        guard state(for: action) != quantized else { return }
+        actionStates[action] = quantized
+        if !quantized.enabled { releaseAction(action) }
         refresh(action)
     }
 
@@ -371,6 +373,9 @@ final class DuelSourceControlsView: UIView {
                                                           bottom: 35 * s, right: 38 * s)
                 }
             } else {
+                if frame.width > 1 {
+                    button.layer.shadowPath = UIBezierPath(ovalIn: button.bounds).cgPath
+                }
                 if let backdrop = buttonBackdrops[action] {
                     backdrop.frame = button.bounds
                     backdrop.layer.cornerRadius = frame.width / 2
@@ -726,9 +731,6 @@ final class DuelSourceControlsView: UIView {
             button.layer.shadowColor = (highlighted ? accent : UIColor.black).cgColor
             button.layer.shadowOpacity = highlighted ? 0.78 : 0.58
             button.layer.shadowRadius = highlighted ? 8 : 6
-            if button.bounds.width > 1 {
-                button.layer.shadowPath = UIBezierPath(ovalIn: button.bounds).cgPath
-            }
 
             button.tintColor = held
                 ? UIColor.white

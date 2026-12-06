@@ -31,8 +31,8 @@ final class DuelOriginalSound: NSObject {
     private var cueRoundRobin: [DuelOriginalAudioPCM.Cue: Int] = [:]
     private var nextVoice = 0
     private var nextImpactVoice = 0
-    private static let voiceCount = 14
-    private static let impactVoiceCount = 5
+    private static let voiceCount = 8
+    private static let impactVoiceCount = 3
     private static let impactCues: Set<DuelOriginalAudioPCM.Cue> = [
         .hitLight, .hitHeavy, .headHit, .criticalHit, .blockClang, .guardBreak, .throwSlam, .koFinishBoom,
         .odachiSlice, .axeCleave, .greatswordChime, .ninjatoTwinSlice,
@@ -317,7 +317,7 @@ final class DuelOriginalSound: NSObject {
         return 1.0 + (unit * 2.0 - 1.0) * jitter
     }
 
-    func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05) {
+    func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05, pitchScale: Float = 1.0) {
         guard active, !interrupted, running, voicesVerifiedConnected, engine.isRunning,
               let variations = buffers[cue], !variations.isEmpty, !voices.isEmpty else { return }
         let rrIndex = cueRoundRobin[cue, default: 0]
@@ -338,8 +338,8 @@ final class DuelOriginalSound: NSObject {
             nextVoice = (nextVoice + 1) % voices.count
         }
         voice.player.volume = min(1.0, max(0.0, volume))
-        voice.player.pan = max(-1.0, min(1.0, pan))
-        voice.varispeed.rate = nextPitchRate(jitter: pitchJitter)
+        voice.mixer.pan = max(-1.0, min(1.0, pan))
+        voice.varispeed.rate = max(0.5, min(2.0, nextPitchRate(jitter: pitchJitter) * pitchScale))
         if !voice.player.isPlaying {
             voice.player.play()
         }

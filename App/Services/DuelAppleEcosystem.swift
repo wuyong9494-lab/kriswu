@@ -32,6 +32,7 @@ final class DuelGameCenterService: ObservableObject {
     @Published private(set) var playerDisplayName: String?
 
     private var didConfigureHandler = false
+    private var reportedAchievementIDs: Set<String> = []
 
     private init() {}
 
@@ -61,6 +62,9 @@ final class DuelGameCenterService: ObservableObject {
         guard GKLocalPlayer.local.isAuthenticated else { return }
         let achID = id.rawValue
         let clamped = min(100.0, max(0.0, percent))
+        if clamped >= 100.0 {
+            guard reportedAchievementIDs.insert(achID).inserted else { return }
+        }
         Task {
             await Self.submitAchievement(identifier: achID, percent: clamped)
         }

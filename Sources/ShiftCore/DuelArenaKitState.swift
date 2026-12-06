@@ -426,7 +426,7 @@ public struct DuelMonkeyKingState: Equatable, Sendable {
     public static let ascensionPerchHeightMM = 2120
     public static let heavenlyAuraDurationTicks = 240
     public static let plungeDamage = 104
-    public static let pillarSlamDamage = 122
+    public static let pillarSlamDamage = 160
 
     public var shadowEnergy: Int = 0
     public var ascensionTicks: Int = 0

@@ -13,29 +13,41 @@ final class DuelHeroPortraitRenderer {
     }
 
     private var cache: [CacheKey: UIImage] = [:]
+    private var protectedHeroes: Set<DuelGame.Hero> = []
 
+    /// Returns a prewarmed portrait without ever blocking live SwiftUI combat HUD evaluation
+    /// on a synchronous offscreen `SCNRenderer` snapshot.
     func portrait(for hero: DuelGame.Hero, alternateForm: Bool = false) -> UIImage? {
+        cache[CacheKey(hero: hero, alternateForm: alternateForm)]
+    }
+
+    private func renderAndCache(hero: DuelGame.Hero, alternateForm: Bool) {
         let key = CacheKey(hero: hero, alternateForm: alternateForm)
-        if let existing = cache[key] { return existing }
-        guard let asset = DuelCascadeurCharacterAsset.cached(for: hero) else { return nil }
-        guard let rendered = renderOffscreen(asset: asset, alternateForm: alternateForm) else { return nil }
-        cache[key] = rendered
-        return rendered
+        if cache[key] != nil { return }
+        guard let asset = DuelCascadeurCharacterAsset.cached(for: hero) else { return }
+        if let rendered = renderOffscreen(asset: asset, alternateForm: alternateForm) {
+            cache[key] = rendered
+        }
     }
 
     /// Pre-renders match portraits (including Liu Quanwei's Shadow Beast form) before combat begins
     /// so Frame 0 and mid-match transformations never stall `@MainActor`.
     func prewarm(heroes: [DuelGame.Hero]) {
+        protectedHeroes = Set(heroes)
         for hero in heroes {
-            _ = portrait(for: hero, alternateForm: false)
+            renderAndCache(hero: hero, alternateForm: false)
             if hero == .liu {
-                _ = portrait(for: hero, alternateForm: true)
+                renderAndCache(hero: hero, alternateForm: true)
             }
         }
     }
 
     func evictMemoryCaches() {
-        cache.removeAll()
+        guard !protectedHeroes.isEmpty else {
+            cache.removeAll()
+            return
+        }
+        cache = cache.filter { protectedHeroes.contains($0.key.hero) }
     }
 
     private func renderOffscreen(asset: DuelCascadeurCharacterAsset, alternateForm: Bool) -> UIImage? {

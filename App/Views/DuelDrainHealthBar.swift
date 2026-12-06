@@ -143,8 +143,6 @@ struct DuelDrainHealthBar: View {
                         )
                     }
                 )
-                .shadow(color: isCritical ? Color(red: 1.0, green: 0.22, blue: 0.16, opacity: 0.65) : Color.black.opacity(0.75),
-                        radius: isCritical ? 4.5 : 2.5, x: 0, y: isCritical ? 0 : 1.5)
             } else {
                 ZStack(alignment: mirrored ? .trailing : .leading) {
                     RoundedRectangle(cornerRadius: 2)
@@ -239,8 +237,6 @@ struct DuelSlantedMeterBar: View {
                                  lineWidth: readyGlow ? 1.55 : 0.85)
                 }
             )
-            .shadow(color: readyGlow ? fillColor.opacity(0.82) : Color.black.opacity(0.55),
-                    radius: readyGlow ? 5.0 : 1.5, x: 0, y: 1)
         }
         .onAppear {
             pulse = readyGlow

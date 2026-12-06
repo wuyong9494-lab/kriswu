@@ -42,13 +42,13 @@ public enum DuelShadowArenaCollision {
         let duckOffset = groundedDown ? -0.96 : (manualCrouch ? -0.44 : (lowActionCrouch ? -0.38 : 0.0))
 
         let head = DuelWeaponCapsule(
-            a: .init(x: fx + dir * 0.04, y: max(0.24, fy + 1.54 + duckOffset), z: 0),
-            b: .init(x: fx + dir * 0.04, y: max(0.40, fy + 1.78 + duckOffset), z: 0),
-            radius: 0.14
+            a: .init(x: fx + dir * 0.04, y: max(0.24, fy + 1.60 + duckOffset), z: 0),
+            b: .init(x: fx + dir * 0.04, y: max(0.40, fy + 1.80 + duckOffset), z: 0),
+            radius: 0.11
         )
         let torso = DuelWeaponCapsule(
             a: .init(x: fx, y: max(0.20, fy + 0.86 + duckOffset * 0.68), z: 0),
-            b: .init(x: fx, y: max(0.38, fy + 1.46 + duckOffset * 0.86), z: 0),
+            b: .init(x: fx, y: max(0.38, fy + 1.50 + duckOffset * 0.86), z: 0),
             radius: 0.21
         )
         let legs = DuelWeaponCapsule(
@@ -159,15 +159,15 @@ public enum DuelShadowArenaCollision {
             radius = 0.14
 
         case .weaponForward:
-            originY = 1.16; originFwd = 0.22
+            originY = 1.12; originFwd = 0.22
             length = baseLen + (attacker.hero == .ember ? 0.48 : 0.14)
-            startAngle = 0.10; endAngle = -0.08
+            startAngle = 0.05; endAngle = -0.10
             radius = 0.13
 
         case .weaponBack:
-            originY = 1.14; originFwd = 0.20
+            originY = 1.10; originFwd = 0.20
             length = baseLen * 1.02
-            startAngle = 0.22; endAngle = -0.15
+            startAngle = 0.08; endAngle = -0.14
             radius = 0.13
 
         case .shogunFierceReprisal, .midnightRemoval:
@@ -299,10 +299,10 @@ public enum DuelShadowArenaCollision {
             radius = 0.24
 
         case .jab, .cross, .finisher:
-            originY = 1.16; originFwd = 0.20
+            originY = move == .finisher ? 1.14 : 1.12; originFwd = 0.20
             length = baseLen * (move == .finisher ? 1.06 : move == .cross ? 1.00 : 0.96)
-            startAngle = move == .finisher ? 0.38 : 0.16
-            endAngle = move == .finisher ? -0.24 : -0.10
+            startAngle = move == .finisher ? 0.12 : 0.06
+            endAngle = move == .finisher ? -0.22 : -0.12
             radius = 0.13
         }
 
