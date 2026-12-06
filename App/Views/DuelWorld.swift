@@ -3514,7 +3514,7 @@ private final class DuelShogunCompanionNode {
     // Rigged 96-bone Shadow Samurai path (primary)
     private let asset: DuelCascadeurCharacterAsset?
     private let instance: GLTFModel.Instance?
-    private let rightWeaponNode: SCNNode?
+    private var rightWeaponNode: SCNNode?
     private var pose: GLTFModel.Pose?
     private var transition: GLTFModel.Pose?
     private var soles: [SCNNode] = []

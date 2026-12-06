@@ -734,14 +734,9 @@ public struct DuelGame: Equatable, Sendable {
             default:
                 break
             }
-        } else if move == .weaponForward {
-            if hero == .liu && isBeastForm {
-                effectiveHitCount = 2
-                effectiveDamage = 84
-            } else if hero == .ember {
-                effectiveHitCount = 2
-                effectiveDamage = 78
-            }
+        } else if hero == .ember && move == .weaponForward {
+            effectiveHitCount = 2
+            effectiveDamage = 78
         }
         let active = effectiveActive
         let recovery = max(19, (raw.recovery * 150) / 100)
