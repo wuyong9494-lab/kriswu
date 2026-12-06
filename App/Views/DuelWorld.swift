@@ -765,25 +765,25 @@ final class DuelWorldView: SCNView {
         if isShadowArena {
             // Balanced 3/4 portrait trio for hero heads/faces: natural cheek/nose modeling with zero black blotches!
             let headAmbient = SCNNode(); headAmbient.light = SCNLight(); headAmbient.light?.type = .ambient
-            headAmbient.light?.color = UIColor(red: 0.88, green: 0.88, blue: 0.92, alpha: 1)
-            headAmbient.light?.intensity = 128
+            headAmbient.light?.color = UIColor(red: 0.88, green: 0.87, blue: 0.90, alpha: 1)
+            headAmbient.light?.intensity = 105
             headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
             world.rootNode.addChildNode(headAmbient); headAmbientLightNode = headAmbient
 
             let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
             headKey.light?.castsShadow = false
             headKey.light?.color = stagePalette.headKeyColor
-            headKey.light?.intensity = 780
+            headKey.light?.intensity = 620
             headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
-            headKey.eulerAngles = SCNVector3(-0.34, -0.32, 0)
+            headKey.eulerAngles = SCNVector3(-0.36, -0.36, 0)
             world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
 
             let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
             headFill.light?.castsShadow = false
-            headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.90, alpha: 1)
-            headFill.light?.intensity = 240
+            headFill.light?.color = UIColor(red: 0.90, green: 0.89, blue: 0.90, alpha: 1)
+            headFill.light?.intensity = 190
             headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
-            headFill.eulerAngles = SCNVector3(-0.10, 0.36, 0)
+            headFill.eulerAngles = SCNVector3(-0.10, 0.38, 0)
             world.rootNode.addChildNode(headFill); headFillLightNode = headFill
 
             // Heroic cool sky back-rim light carves crisp metallic highlights around shoulders, blades & armor (world only so faces stay rich!)
@@ -1961,10 +1961,10 @@ final class DuelWorldView: SCNView {
                 scene?.lightingEnvironment.intensity = CGFloat(1.26 - 0.54 * atmosphereShadowBlend + 0.16 * atmosphereLightBlend)
 
                 ambientLightNode?.light?.intensity = stagePalette.ambientIntensity * CGFloat(1.0 - 0.48 * atmosphereShadowBlend + 0.18 * atmosphereLightBlend)
-                headAmbientLightNode?.light?.intensity = CGFloat(42 - atmosphereShadowBlend * 14 + atmosphereLightBlend * 10)
+                headAmbientLightNode?.light?.intensity = CGFloat(105 - atmosphereShadowBlend * 26 + atmosphereLightBlend * 16)
                 keyLightNode?.light?.intensity = stagePalette.keyIntensity * CGFloat(1.0 - 0.54 * atmosphereShadowBlend + 0.12 * atmosphereLightBlend)
-                headKeyLightNode?.light?.intensity = CGFloat(680 - atmosphereShadowBlend * 210 + atmosphereLightBlend * 100)
-                headFillLightNode?.light?.intensity = CGFloat(70 - atmosphereShadowBlend * 24 + atmosphereLightBlend * 18)
+                headKeyLightNode?.light?.intensity = CGFloat(620 - atmosphereShadowBlend * 160 + atmosphereLightBlend * 85)
+                headFillLightNode?.light?.intensity = CGFloat(190 - atmosphereShadowBlend * 48 + atmosphereLightBlend * 28)
                 fillLightNode?.light?.intensity = stagePalette.fillIntensity * CGFloat(1.0 - 0.42 * atmosphereShadowBlend + 0.12 * atmosphereLightBlend)
                 if let rim = rimLightNode?.light {
                     rim.intensity = stagePalette.rimIntensity + CGFloat(atmosphereShadowBlend * 1550 + atmosphereLightBlend * 320)

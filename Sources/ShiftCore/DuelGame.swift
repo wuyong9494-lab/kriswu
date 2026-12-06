@@ -735,7 +735,7 @@ public struct DuelGame: Equatable, Sendable {
             case .jab, .cross, .kick: return -3
             case .weaponBack, .weaponUp, .kickUp, .kickBack: return -7
             case .weaponForward, .weaponDown, .kickForward, .kickDown, .wakeupKick: return -11
-            case .finisher, .heavy: return -20
+            case .finisher, .heavy: return -22
             default: return -10
             }
         }()

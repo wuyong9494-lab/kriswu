@@ -405,27 +405,27 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         }
         world.rootNode.addChildNode(key); keyLightNode = key
         if stage == nil {
-            // Balanced 3/4 portrait trio for hero heads/faces: natural cheek/nose modeling with zero dark patches!
+            // Balanced 3/4 portrait trio for hero heads/faces: natural cheek/nose modeling with zero dark patches or blown highlights!
             let headAmbient = SCNNode(); headAmbient.light = SCNLight(); headAmbient.light?.type = .ambient
-            headAmbient.light?.intensity = 128
-            headAmbient.light?.color = UIColor(red: 0.88, green: 0.88, blue: 0.92, alpha: 1)
+            headAmbient.light?.intensity = 105
+            headAmbient.light?.color = UIColor(red: 0.88, green: 0.87, blue: 0.90, alpha: 1)
             headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
             world.rootNode.addChildNode(headAmbient)
 
             let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
             headKey.light?.castsShadow = false
-            headKey.light?.intensity = 780
+            headKey.light?.intensity = 620
             headKey.light?.color = palette.headKeyColor
             headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
-            headKey.eulerAngles = SCNVector3(-0.34, -0.32, 0)
+            headKey.eulerAngles = SCNVector3(-0.36, -0.36, 0)
             world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
 
             let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
             headFill.light?.castsShadow = false
-            headFill.light?.intensity = 240
-            headFill.light?.color = UIColor(red: 0.92, green: 0.90, blue: 0.90, alpha: 1)
+            headFill.light?.intensity = 190
+            headFill.light?.color = UIColor(red: 0.90, green: 0.89, blue: 0.90, alpha: 1)
             headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
-            headFill.eulerAngles = SCNVector3(-0.10, 0.36, 0)
+            headFill.eulerAngles = SCNVector3(-0.10, 0.38, 0)
             world.rootNode.addChildNode(headFill)
         }
         let rim = SCNNode(); rim.light = SCNLight(); rim.light?.type = .directional

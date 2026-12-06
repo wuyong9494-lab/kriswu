@@ -474,7 +474,7 @@ final class DuelShadowArenaTests: XCTestCase {
         XCTAssertGreaterThan(game.fighters[0].x - xStart, 700, "Forward dash must cover burst distance")
         game.step(.init(weaponCommand: .weapon), opponent: .neutral)
         XCTAssertEqual(game.fighters[0].attack?.move, .jab, "dashForward must be attack-cancelable after age 4")
-        for _ in 0..<42 { game.step(.neutral, opponent: .neutral) }
+        while game.fighters[0].attack != nil { game.step(.neutral, opponent: .neutral) }
 
         input.cancelAll()
         input.direction(x: -1, y: 0)
