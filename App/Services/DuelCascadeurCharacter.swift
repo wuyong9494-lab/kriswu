@@ -2264,17 +2264,17 @@ final class DuelCascadeurCharacterInstance {
             // Quantize hit-flash into 2 discrete steps (peak vs tail) so we avoid 8 consecutive full-material loops per hit!
             let tier: CGFloat = (fighter.flash >= 5 || hitStop > 0) ? 1.0 : 0.48
             if fighter.guarding {
-                // Crisp cold steel-blue parry gleam on guard contact — unmistakable under daylight PBR!
-                overrideEmission = UIColor(red: 0.24 * tier, green: 0.50 * tier, blue: 0.76 * tier, alpha: 1)
-                weaponEmission = UIColor(red: 0.54 * tier, green: 0.86 * tier, blue: 1.0 * tier, alpha: 1)
+                // Crisp metallic steel-blue parry glint below HDR bloom threshold (never turns fighters neon white-blue!).
+                overrideEmission = UIColor(red: 0.06 * tier, green: 0.14 * tier, blue: 0.22 * tier, alpha: 1)
+                weaponEmission = UIColor(red: 0.22 * tier, green: 0.42 * tier, blue: 0.62 * tier, alpha: 1)
             } else {
-                // Daylight-readable warm crimson-amber armor impact flash (face remains softly scaled!).
-                let weightTier: CGFloat = impactWeight >= 1.15 ? 1.15 : (impactWeight <= 0.85 ? 0.82 : 1.0)
-                let scale: CGFloat = fighter.hero == .gale ? 0.78 : 0.96
+                // Crisp warm amber-steel armor impact glint (keeps sculpted armor crisp without HDR whiteout!).
+                let weightTier: CGFloat = impactWeight >= 1.15 ? 1.12 : (impactWeight <= 0.85 ? 0.85 : 1.0)
+                let scale: CGFloat = fighter.hero == .gale ? 0.82 : 1.0
                 overrideEmission = UIColor(
-                    red: min(0.62, 0.54 * tier * weightTier * scale),
-                    green: min(0.38, 0.32 * tier * weightTier * scale),
-                    blue: min(0.20, 0.16 * tier * weightTier * scale),
+                    red: min(0.28, 0.22 * tier * weightTier * scale),
+                    green: min(0.15, 0.11 * tier * weightTier * scale),
+                    blue: min(0.06, 0.04 * tier * weightTier * scale),
                     alpha: 1
                 )
                 weaponEmission = UIColor.black
@@ -2384,10 +2384,15 @@ final class DuelCascadeurCharacterInstance {
             for (i, material) in instance.materials.enumerated() {
                 let mn = (material.name ?? "").lowercased()
                 let isFaceSkin = mn.contains("skin") || mn.contains("likeness") || mn.contains("material.001") || mn.contains("head") || mn.contains("neck")
-                if isBrightState && isFaceSkin, let flashCol = overrideEmission {
-                    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-                    flashCol.getRed(&r, green: &g, blue: &b, alpha: &a)
-                    material.emission.contents = UIColor(red: r * 0.04, green: g * 0.04, blue: b * 0.04, alpha: 1)
+                if isFaceSkin {
+                    // Always keep sculpted faces clean and natural — NEVER blow out faces pure white on hit, block, or hyper-armor!
+                    if let flashCol = overrideEmission, fighter.frozenTicks > 0 {
+                        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                        flashCol.getRed(&r, green: &g, blue: &b, alpha: &a)
+                        material.emission.contents = UIColor(red: r * 0.18, green: g * 0.18, blue: b * 0.18, alpha: 1)
+                    } else {
+                        material.emission.contents = originalEmission[i]
+                    }
                 } else {
                     material.emission.contents = overrideEmission ?? originalEmission[i]
                 }

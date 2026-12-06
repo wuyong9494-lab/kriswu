@@ -1863,11 +1863,11 @@ final class DuelOriginalVFX {
         let subtleColor = UIColor(red: r, green: g, blue: b, alpha: min(0.76, a * 0.80))
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(subtleColor)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: Float(0)), forKey: "vfxProgress")
-        mat.setValue(NSNumber(value: min(hdrBoost, 1.75)), forKey: "vfxHdrBoost")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.32)), forKey: "vfxHdrBoost")
 
         let node = ripplePool[idx].node
         node.position = position
-        let cappedMax = min(maxScale * 0.92, 2.25)
+        let cappedMax = min(maxScale * 0.88, 2.05)
         node.scale = SCNVector3(startScale, startScale, 1)
         node.eulerAngles = vertical ? SCNVector3Zero : SCNVector3(-Float.pi / 2, 0, 0)
         node.isHidden = false
@@ -1890,12 +1890,12 @@ final class DuelOriginalVFX {
         let mat = impactFlashPool[idx].material
         mat.diffuse.contents = DuelProceduralVFXAssets.impactCross
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
-        mat.setValue(NSNumber(value: min(hdrBoost, 1.75)), forKey: "vfxHdrBoost")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.34)), forKey: "vfxHdrBoost")
 
         let node = impactFlashPool[idx].node
         node.position = position
         node.eulerAngles = SCNVector3(0, 0, roll)
-        node.scale = SCNVector3(0.24, 0.24, 1)
+        node.scale = SCNVector3(0.22, 0.22, 1)
         node.isHidden = false
 
         impactFlashPool[idx].active = true
@@ -1903,8 +1903,8 @@ final class DuelOriginalVFX {
         impactFlashPool[idx].baseWidth = 1.0
         impactFlashPool[idx].baseHeight = 1.0
         impactFlashPool[idx].age = 0
-        impactFlashPool[idx].duration = min(duration, 10)
-        impactFlashPool[idx].peakScale = min(peakScale * 0.92, 1.15)
+        impactFlashPool[idx].duration = min(duration, 9)
+        impactFlashPool[idx].peakScale = min(peakScale * 0.72, 0.86)
     }
 
     /// Spawn a sharp, high-contrast SF4 cleave slash streak from pre-warmed pool.
@@ -1917,10 +1917,10 @@ final class DuelOriginalVFX {
         let mat = impactFlashPool[idx].material
         mat.diffuse.contents = DuelProceduralVFXAssets.slashStreak
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
-        mat.setValue(NSNumber(value: min(hdrBoost, 1.80)), forKey: "vfxHdrBoost")
+        mat.setValue(NSNumber(value: min(hdrBoost, 1.38)), forKey: "vfxHdrBoost")
 
         let w = length
-        let h = thickness * 0.88
+        let h = thickness * 0.58
         let node = impactFlashPool[idx].node
         node.position = position
         node.eulerAngles = SCNVector3(0, 0, roll)
@@ -1932,8 +1932,8 @@ final class DuelOriginalVFX {
         impactFlashPool[idx].baseWidth = w
         impactFlashPool[idx].baseHeight = h
         impactFlashPool[idx].age = 0
-        impactFlashPool[idx].duration = min(duration, 12)
-        impactFlashPool[idx].peakScale = 1.08
+        impactFlashPool[idx].duration = min(duration, 10)
+        impactFlashPool[idx].peakScale = 1.04
     }
 
     /// Spawn a crisp steel or electric-shadow swing crescent arc from pre-warmed pool.
@@ -2894,7 +2894,6 @@ final class DuelOriginalVFX {
             }
         }
         for idx in ripplePool.indices where ripplePool[idx].active {
-            if hitStopFrozen && ripplePool[idx].age >= 2 { continue }
             ripplePool[idx].age += 1
             let r = ripplePool[idx]
             if r.age >= r.duration {
@@ -2916,7 +2915,6 @@ final class DuelOriginalVFX {
             }
         }
         for idx in impactFlashPool.indices where impactFlashPool[idx].active {
-            if hitStopFrozen && impactFlashPool[idx].age >= 2 { continue }
             impactFlashPool[idx].age += 1
             let f = impactFlashPool[idx]
             if f.age >= f.duration {

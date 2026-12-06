@@ -3532,7 +3532,7 @@ private final class DuelShogunCompanionNode {
     private var lastClipKey = ""
     private var blendElapsed: Float = 0
     private var blendDuration: Float = 5
-    private var currentZ: Float = -0.44
+    private var currentZ: Float = -0.76
     private var smoothedX: Float = 0
     private var hasSmoothedX = false
     private var lastRimKey: Int = -1
@@ -3556,7 +3556,7 @@ private final class DuelShogunCompanionNode {
 
             let (minB, maxB) = inst.root.boundingBox
             let rawHeight = maxB.y - minB.y
-            let targetHeight = (wuYongAsset.config.heightMeters ?? 1.84) * 0.99
+            let targetHeight = (wuYongAsset.config.heightMeters ?? 1.84) * 0.96
             let computedScale: Float = (rawHeight.isFinite && rawHeight > 0.01 && (rawHeight < 0.7 || rawHeight > 3.2 || wuYongAsset.config.heightMeters != nil))
                 ? (targetHeight / rawHeight) : 1.0
             self.baseScale = computedScale
@@ -3593,21 +3593,21 @@ private final class DuelShogunCompanionNode {
                 for mat in geom.materials {
                     let matName = (mat.name ?? "").lowercased()
                     if isWeaponMesh || matName.contains("wpn") || matName.contains("blade") {
-                        mat.multiply.contents = UIColor(red: 0.42, green: 0.56, blue: 0.74, alpha: 1)
+                        mat.multiply.contents = UIColor(red: 0.50, green: 0.68, blue: 0.88, alpha: 1)
                         mat.metalness.contents = NSNumber(value: Float(0.92))
                         mat.roughness.contents = NSNumber(value: Float(0.18))
                         Self.attachSpectralFresnelRim(to: mat)
-                        rimMaterials.append((mat, 1.55))
+                        rimMaterials.append((mat, 1.65))
                     } else if matName.contains("tie") || matName.contains("cloth") || matName.contains("cape") {
                         // Flowing dark indigo-obsidian battle sashes & cloth skirts
-                        mat.multiply.contents = UIColor(red: 0.13, green: 0.16, blue: 0.24, alpha: 1)
+                        mat.multiply.contents = UIColor(red: 0.18, green: 0.24, blue: 0.36, alpha: 1)
                         Self.attachSpectralFresnelRim(to: mat)
-                        rimMaterials.append((mat, 0.90))
+                        rimMaterials.append((mat, 1.10))
                     } else {
-                        // Forged obsidian dark-lacquer Shogun armor preserving every sculpted lamellar plate!
-                        mat.multiply.contents = UIColor(red: 0.17, green: 0.20, blue: 0.27, alpha: 1)
+                        // Forged obsidian-steel dark-lacquer Shogun armor with crisp lamellar plate contrast!
+                        mat.multiply.contents = UIColor(red: 0.26, green: 0.33, blue: 0.44, alpha: 1)
                         Self.attachSpectralFresnelRim(to: mat)
-                        rimMaterials.append((mat, 1.05))
+                        rimMaterials.append((mat, 1.38))
                     }
                 }
             }
@@ -3756,9 +3756,9 @@ private final class DuelShogunCompanionNode {
         let smokeRate: CGFloat
         switch shogun.companionPhase {
         case .follow:
-            targetZ = -0.44
-            targetOpacity = 0.92
-            rimStrength = shadowAura ? 1.25 : 0.92
+            targetZ = -0.76
+            targetOpacity = 0.94
+            rimStrength = shadowAura ? 1.48 : 1.15
             smokeRate = shadowAura ? 5 : 2.5
         case .windup:
             targetZ = -0.14

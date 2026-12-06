@@ -514,8 +514,13 @@ public struct DuelGame: Equatable, Sendable {
             }
         }
         fighters = initialFighters
-        shogunStates = initialFighters.map {
-            $0.hero == .wuYong && weaponCatalog == nil ? DuelShogunState(ownerX: $0.x, ownerFacing: $0.facing) : nil
+        shogunStates = initialFighters.map { fighter in
+            guard fighter.hero == .wuYong && weaponCatalog == nil else { return nil }
+            var state = DuelShogunState(ownerX: fighter.x, ownerFacing: fighter.facing)
+            if ruleset == .shadowArena {
+                state.companionX = min(Self.rightWall - 150, max(Self.leftWall + 150, fighter.x - fighter.facing * 1220))
+            }
+            return state
         }
         arenaKitStates = initialFighters.map { fighter in
             guard weaponCatalog == nil else { return nil }
@@ -1778,11 +1783,13 @@ public struct DuelGame: Equatable, Sendable {
                 switch shogun.companionPhase {
                 case .follow:
                     if ruleset == .shadowArena {
-                        // Loyal persistent samurai bodyguard: always stalks right behind Wu Yong's rear flank!
+                        // Loyal persistent samurai bodyguard: stands cleanly 1.22m behind Wu Yong's rear flank
+                        // so his horned Kabuto, obsidian armor, and Odachi read unobstructed on every frame!
                         shogun.companionFacing = owner.facing
-                        let guardX = min(Self.rightWall - 120, max(Self.leftWall + 120, owner.x - owner.facing * 760))
+                        let guardX = min(Self.rightWall - 150, max(Self.leftWall + 150, owner.x - owner.facing * 1220))
                         let delta = guardX - shogun.companionX
-                        let speed = shogun.agonyRemainingTicks > 0 ? 74 : 42
+                        let tooCloseOrAhead = (owner.x - shogun.companionX) * owner.facing < 920
+                        let speed = tooCloseOrAhead ? 110 : (shogun.agonyRemainingTicks > 0 ? 78 : 48)
                         if abs(delta) <= speed { shogun.companionX = guardX }
                         else { shogun.companionX += (delta > 0 ? 1 : -1) * speed }
                         shogun.companionX = min(Self.rightWall, max(Self.leftWall, shogun.companionX))
@@ -4258,8 +4265,13 @@ public struct DuelGame: Equatable, Sendable {
                 fighters[i].energy = 0
             }
         }
-        shogunStates = resetFighters.map {
-            $0.hero == .wuYong ? DuelShogunState(ownerX: $0.x, ownerFacing: $0.facing) : nil
+        shogunStates = resetFighters.map { fighter in
+            guard fighter.hero == .wuYong else { return nil }
+            var state = DuelShogunState(ownerX: fighter.x, ownerFacing: fighter.facing)
+            if ruleset == .shadowArena {
+                state.companionX = min(Self.rightWall - 150, max(Self.leftWall + 150, fighter.x - fighter.facing * 1220))
+            }
+            return state
         }
         arenaKitStates = resetFighters.map { fighter in
             switch fighter.hero {
