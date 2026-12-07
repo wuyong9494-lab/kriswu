@@ -1045,7 +1045,7 @@ final class DuelOriginalVFX {
     }
 
     static func makeHDRGlowMaterial(texture: UIImage, color: UIColor, hdrBoost: Float = 0.96) -> SCNMaterial {
-        let clamped = min(hdrBoost, 1.18)
+        let clamped = min(hdrBoost, 2.40)
         let mat = SCNMaterial()
         mat.diffuse.contents = texture
         mat.lightingModel = .constant
@@ -1117,7 +1117,7 @@ final class DuelOriginalVFX {
             node.isHidden = true
         }
 
-        func push(base: SIMD3<Float>, tip: SIMD3<Float>, color: UIColor, hdrBoost: Float) {
+        func push(base: SIMD3<Float>, tip: SIMD3<Float>, color: UIColor, hdrBoost: Float, bypassVelocityGate: Bool = false) {
             // Double-ended weapons (e.g., Sun Deng 1.87m Jingu Staff) span both sides of the hands:
             // anchor the ribbon onto the leading tip half so fast spins never twist into a collapsed bowtie!
             let bladeSpan = simd_distance(base, tip)
@@ -1127,7 +1127,7 @@ final class DuelOriginalVFX {
             let liftedTip = tip + lift
             if let last = samples.last {
                 let dist = simd_distance(last.tip, liftedTip)
-                if dist < 0.028 {
+                if !bypassVelocityGate && dist < 0.028 {
                     // Velocity gate: suppress stagnant jitter trails during slow windup holds
                     return
                 }
@@ -1137,7 +1137,7 @@ final class DuelOriginalVFX {
                 }
             }
             lastTintRGBA = DuelOriginalVFX.rgbaVector(color)
-            lastHdrBoost = min(hdrBoost, 1.95)
+            lastHdrBoost = min(hdrBoost, 2.25)
             fadeAlpha = 1.0
             samples.append((shiftedBase + lift, liftedTip))
             if samples.count > maxSamples {
@@ -2106,10 +2106,12 @@ final class DuelOriginalVFX {
             guard bladeRibbons.indices.contains(i) else { continue }
             let f = game.fighters[i]
             var activeBladeSwing = false
+            var isImpaleRibbon = false
             let enhanced = isHeroEnhanced(game, index: i)
             var color = heroEnergyColor(f.hero, enhanced: enhanced)
             var hdrBoost: Float = enhanced ? 1.72 : 1.38
-            if let attack = f.attack, !Self.isKickOrThrow(attack.move) {
+            let suppressWuYongUnarmedUppercut = f.hero == .wuYong && f.attack?.move == .weaponUp
+            if let attack = f.attack, !Self.isKickOrThrow(attack.move), !suppressWuYongUnarmedUppercut {
                 let trailKey = "\(attack.move.rawValue):\(tick - attack.age)"
                 if lastTrailAttackKeys[i] != trailKey {
                     lastTrailAttackKeys[i] = trailKey
@@ -2123,6 +2125,7 @@ final class DuelOriginalVFX {
                 let endWin = data.startup + data.active + 6
                 if (attack.age >= startWin && attack.age <= endWin) || isImpaleFling {
                     activeBladeSwing = true
+                    isImpaleRibbon = isImpaleFling
                     let signature = attack.move == .shogunFierceReprisal ||
                         attack.move == .shogunDespotism || attack.move == .inquisitorLightSpin ||
                         attack.move == .inquisitorLightUp || attack.move == .inquisitorLightForward ||
@@ -2133,7 +2136,7 @@ final class DuelOriginalVFX {
                         attack.move == .skill2
                     if isImpaleFling {
                         color = UIColor(red: 1.0, green: 0.28, blue: 0.22, alpha: 0.98)
-                        hdrBoost = 1.95
+                        hdrBoost = 2.05
                     } else if game.shogunState(i)?.isCataclysm == true {
                         color = UIColor(red: 1.0, green: 0.24, blue: 0.22, alpha: 0.98)
                         hdrBoost = 1.95
@@ -2157,7 +2160,8 @@ final class DuelOriginalVFX {
             for hand in 0..<bladeRibbons[i].count {
                 let ribbon = bladeRibbons[i][hand]
                 if activeBladeSwing && hand < segs.count {
-                    ribbon.push(base: segs[hand].base, tip: segs[hand].tip, color: color, hdrBoost: hdrBoost)
+                    ribbon.push(base: segs[hand].base, tip: segs[hand].tip, color: color,
+                                hdrBoost: hdrBoost, bypassVelocityGate: isImpaleRibbon)
                 } else {
                     ribbon.fadeTail()
                 }
@@ -2199,6 +2203,23 @@ final class DuelOriginalVFX {
                 emitGroundDust(atX: fx - slideDir * 0.14, isShadow: shadowWorld, count: 7, size: 0.28, speed: 1.45,
                                direction: SCNVector3(-slideDir * 0.85, 0.55, 0))
             }
+            // Low-guard posture fracture sparks warn defender visually before Guard Break!
+            if f.guarding && f.guardMeter > 0 && f.guardMeter < 260 && tick % 4 == 0 {
+                let warnPos = SCNVector3(fx + Float(f.facing) * 0.24, fy + 1.18, 0.26)
+                let fractureAmber = UIColor(red: 1.0, green: 0.42, blue: 0.16, alpha: 0.92)
+                emitSparks(at: warnPos, color: fractureAmber, count: 3, speed: 2.2, size: 0.026, spread: 85)
+            }
+            // Continuous Wu Yong Impale crimson skewer sparks along the Odachi pierce point!
+            if f.isImpaled && tick % 2 == 0 {
+                let skewerPos: SCNVector3
+                if let bladePt = latestBladeFocusPoints[1 - i] {
+                    skewerPos = SCNVector3(bladePt.x, bladePt.y, 0.24)
+                } else {
+                    skewerPos = SCNVector3(fx, fy + 1.10, 0.24)
+                }
+                let crimsonSpark = UIColor(red: 1.0, green: 0.26, blue: 0.16, alpha: 0.96)
+                emitSparks(at: skewerPos, color: crimsonSpark, count: 5, speed: 3.4, size: 0.030, spread: 110)
+            }
             previousKnockdown[i] = f.knockdown
             previousAirborne[i] = airborne
 
@@ -2207,8 +2228,9 @@ final class DuelOriginalVFX {
                     let cx = Float(shogun.companionX) / 1000
                     let summonPos = SCNVector3(cx, 1.12, -0.18)
                     let iceCyan = UIColor(red: 0.42, green: 0.88, blue: 1.0, alpha: 0.92)
-                    spawnImpactCross(at: summonPos, color: iceCyan, peakScale: 0.72, duration: 7, roll: 0.39, hdrBoost: 1.35)
-                    spawnRipple(at: SCNVector3(cx, 0.08, -0.18), color: iceCyan, startScale: 0.16, maxScale: 1.05, duration: 9, vertical: false, hdrBoost: 1.25)
+                    spawnImpactCross(at: summonPos, color: iceCyan, peakScale: 0.72, duration: 7, roll: 0.39, hdrBoost: 1.45)
+                    spawnRipple(at: SCNVector3(cx, 0.06, -0.18), color: iceCyan, texture: DuelProceduralVFXAssets.shogunSeal,
+                                startScale: 0.28, maxScale: 1.28, duration: 14, vertical: false, hdrBoost: 1.42)
                     emitWisps(at: summonPos, color: UIColor(red: 0.05, green: 0.09, blue: 0.14, alpha: 0.32),
                               count: 6, size: 0.20, speed: 1.2, life: 0.28, spread: 85)
                     emitSparks(at: SCNVector3(fx + Float(f.facing) * 0.20, fy + 1.20, 0.28),
@@ -3062,9 +3084,17 @@ final class DuelOriginalVFX {
     }
 
     /// True while fighter `i` is in the startup of a move that will shatter auto-block
-    /// (shadow moves, block-breakers, Cataclysm, Form of Light, Flame Form, Midnight 4-stack Nocturne, Legion King Empowered Heavy). Throws excluded.
+    /// (shadow moves, block-breakers, Cataclysm, Form of Light, Flame Form, Midnight 4-stack Nocturne, Legion King Empowered Heavy, or Wu Yong Iaido charge >= 70%). Throws excluded.
     static func unblockableStartupProgress(_ game: DuelGame, fighter i: Int) -> Float? {
         let f = game.fighters[i]
+        if f.attack == nil, let shogun = game.shogunState(i), shogun.heavyChargeTicks > 0 {
+            let warnStart = (DuelShogunState.heavyFullChargeTicks * 70) / 100
+            if shogun.heavyChargeTicks >= warnStart {
+                let span = max(1, DuelShogunState.heavyFullChargeTicks - warnStart)
+                return min(1.0, Float(shogun.heavyChargeTicks - warnStart) / Float(span))
+            }
+            return nil
+        }
         guard let attack = f.attack else { return nil }
         let isBeast = game.emperorState(i)?.isBeastForm == true
         let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset, isBeastForm: isBeast)

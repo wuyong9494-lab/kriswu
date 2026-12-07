@@ -126,7 +126,7 @@ public enum DuelLegionKingPhase3 {
             greatswordKnockbackMeters: 1.55,
             chainHitDamage: 148,
             chainGuardChip: 42,
-            darkIncarnationReviveHP: 520,
+            darkIncarnationReviveHP: 780,
             darkIncarnationNovaKnockbackMeters: 1.45
         )
     }

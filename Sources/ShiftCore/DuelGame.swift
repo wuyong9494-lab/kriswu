@@ -323,7 +323,7 @@ public struct DuelGame: Equatable, Sendable {
     public static let jumpVelocity = 235, gravity = 18
     public static let leftWall = 550, rightWall = 9450, bodyWidth = 620
     public static let shadowArenaBodyWidth = 900
-    public static let throwMaxDistance = 1040
+    public static let throwMaxDistance = 1090
     public static let autoBlockRecoveryTicks = 10
     public static let shadowArenaRoundSeconds = 99
 
@@ -592,6 +592,23 @@ public struct DuelGame: Equatable, Sendable {
         bufferedCommandTicks = [0, 0]
         bufferedCommandVerticals = [0, 0]
     }
+    /// Packs `(vertical, move, dash)` each in `-1...1` into a single `Int` in `-13...13`
+    /// with `(0, 0, 0) == 0` so `bufferedCommandVerticals` preserves full directional & dash intent
+    /// across hit-stop and recovery with zero replay-schema changes.
+    private static func packBufferDirections(vertical: Int, move: Int, dash: Int) -> Int {
+        let v = max(-1, min(1, vertical))
+        let m = max(-1, min(1, move))
+        let d = max(-1, min(1, dash))
+        return v + 3 * m + 9 * d
+    }
+    private static func unpackBufferDirections(_ packed: Int) -> (vertical: Int, move: Int, dash: Int) {
+        guard packed != 0 else { return (0, 0, 0) }
+        let u = max(0, min(26, packed + 13))
+        let v = (u % 3) - 1
+        let m = ((u / 3) % 3) - 1
+        let d = ((u / 9) % 3) - 1
+        return (v, m, d)
+    }
     /// Pause/interruption cancels future commands, without undoing a move that
     /// already started. Hit-stop buffers and queued combo links are input too.
     public mutating func cancelBufferedInputs() {
@@ -608,16 +625,25 @@ public struct DuelGame: Equatable, Sendable {
         guard mode == .tutorial, fighters.indices.contains(side) else { return }
         fighters[side].energy = 100
         if var shogun = shogunStates[side] {
-            shogun.shadowEnergy = 100
+            shogun.shadowEnergy = max(shogun.shadowEnergy, DuelShogunState.shadowFormThreshold)
+            if shogun.shadowPhase == .normal { shogun.shadowPhase = .shadowForm }
+            shogun.shadowAbilityCooldown = 0
+            shogun.companionCooldown = 0
             shogunStates[side] = shogun
         }
         switch arenaKitStates[side] {
         case .emperor(var emp):
-            emp.shadowEnergy = 100; arenaKitStates[side] = .emperor(emp)
+            emp.shadowEnergy = 100
+            emp.rangedCooldown = 0
+            arenaKitStates[side] = .emperor(emp)
         case .legionKing(var lk):
-            lk.shadowEnergy = 100; arenaKitStates[side] = .legionKing(lk)
+            lk.shadowEnergy = 100
+            lk.chainCooldown = 0
+            arenaKitStates[side] = .legionKing(lk)
         case .monkeyKing(var mk):
-            mk.shadowEnergy = 100; arenaKitStates[side] = .monkeyKing(mk)
+            mk.shadowEnergy = 100
+            mk.ascensionCooldown = 0
+            arenaKitStates[side] = .monkeyKing(mk)
         default:
             break
         }
@@ -654,7 +680,7 @@ public struct DuelGame: Equatable, Sendable {
             break
         }
     }
-    /// Practice Training Lab helper: resets both fighters to neutral center spacing with full HP & guard posture.
+    /// Practice Training Lab helper: resets both fighters to neutral center spacing with full HP, guard posture & hero kit states.
     public mutating func resetPracticePositions() {
         guard mode == .practice, fighters.count == 2 else { return }
         let startXs = [3600, 6400]
@@ -670,10 +696,38 @@ public struct DuelGame: Equatable, Sendable {
             fighters[idx].invulnerable = 0
             fighters[idx].frozenTicks = 0
             fighters[idx].juggleHits = 0
+            fighters[idx].guarding = false
             fighters[idx].guardMeter = 1000
+            fighters[idx].parryWindowTicks = 0
+            fighters[idx].parryCooldownTicks = 0
+            fighters[idx].evadeWindowTicks = 0
+            fighters[idx].evadeCooldownTicks = 0
+            fighters[idx].parryEmpowerTicks = 0
             fighters[idx].health = maximumHealth(idx)
+            fighters[idx].energy = 0
             comboCount[idx] = 0
+            guardRecoveryTicks[idx] = 0
+            previousDefendIntent[idx] = false
+            if fighters[idx].hero == .wuYong {
+                var state = DuelShogunState(ownerX: startXs[idx], ownerFacing: fighters[idx].facing)
+                if ruleset == .shadowArena {
+                    state.companionX = min(Self.rightWall - 150, max(Self.leftWall + 150, startXs[idx] - fighters[idx].facing * 1220))
+                }
+                shogunStates[idx] = state
+            } else {
+                switch fighters[idx].hero {
+                case .gale:
+                    arenaKitStates[idx] = ruleset == .shadowArena ? .legionKing(DuelLegionKingState()) : .inquisitor(DuelInquisitorState())
+                case .liu:
+                    arenaKitStates[idx] = ruleset == .shadowArena ? .emperor(DuelEmperorState()) : .nonna(DuelNonnaState())
+                case .ember:
+                    arenaKitStates[idx] = ruleset == .shadowArena ? .monkeyKing(DuelMonkeyKingState()) : .midnight(DuelMidnightState())
+                case .wuYong:
+                    break
+                }
+            }
         }
+        clearAllBufferedInputs()
         projectiles.removeAll()
         hitStop = 0
     }
@@ -682,10 +736,10 @@ public struct DuelGame: Equatable, Sendable {
                             isBeastForm: Bool = false) -> MoveData {
         let base = rawMoveData(move, hero: hero, chargeTicks: chargeTicks, isBeastForm: isBeastForm)
         guard ruleset == .shadowArena else { return base }
-        return calibratedForShadowArena(base, move: move, hero: hero, isBeastForm: isBeastForm)
+        return calibratedForShadowArena(base, move: move, hero: hero, chargeTicks: chargeTicks, isBeastForm: isBeastForm)
     }
 
-    private static func calibratedForShadowArena(_ raw: MoveData, move: Move, hero: Hero, isBeastForm: Bool) -> MoveData {
+    private static func calibratedForShadowArena(_ raw: MoveData, move: Move, hero: Hero, chargeTicks: Int, isBeastForm: Bool) -> MoveData {
         if move.isRoll {
             return .init(startup: 2, active: 0, recovery: 28, reach: 0, damage: 0, push: 0,
                          knockdown: false, hitStop: 0, shadowGain: 0)
@@ -694,25 +748,29 @@ public struct DuelGame: Equatable, Sendable {
             return .init(startup: 2, active: 0, recovery: 18, reach: 0, damage: 0, push: 0,
                          knockdown: false, hitStop: 0, shadowGain: 0)
         }
-        // Authentic 1.0x Shadow Fight 4: Arena martial-arts tempo (neither 2x fast-forward nor slow-mo mud):
-        // - Throws 10f (167ms), standing kicks 11f (183ms), jabs 14f (233ms), cross 15-16f (250-267ms),
-        // - Directional strikes 16-18f (267-300ms), finishers 19-20f (317-333ms), heavies 23-27f (383-450ms).
+        // Authentic 1.0x Shadow Fight 4: Arena martial-arts tempo:
+        // - Throws 7f (snappy close punishes), standing kicks 10-11f, jabs 12-14f (Human Liu speed edge!),
+        // - Cross 15f, directional strikes 14-18f, finishers 19f, full-charge Iai 17f, standard heavies 23-27f.
+        let isHumanLiu = hero == .liu && !isBeastForm
+        let isFullShogunHeavy = hero == .wuYong && move == .heavy && chargeTicks >= DuelShogunState.heavyFullChargeTicks
         let startup: Int = {
-            if raw.isThrow { return max(10, (raw.startup * 165) / 100) }
-            if move.isKick { return max(11, (raw.startup * 180) / 100) }
+            if raw.isThrow { return 7 }
+            if move.isKick { return isHumanLiu && move == .kick ? 10 : max(11, (raw.startup * 180) / 100) }
             switch move {
-            case .jab: return max(14, (raw.startup * 210) / 100)
+            case .jab: return isHumanLiu ? 12 : max(14, (raw.startup * 210) / 100)
             case .cross: return max(15, (raw.startup * 200) / 100)
-            case .weaponForward, .weaponUp, .weaponDown, .weaponBack:
+            case .weaponForward:
+                return isHumanLiu ? 14 : min(18, max(16, (raw.startup * 205) / 100))
+            case .weaponUp, .weaponDown, .weaponBack:
                 return min(18, max(16, (raw.startup * 205) / 100))
             case .finisher: return max(19, (raw.startup * 185) / 100)
-            case .heavy: return min(27, max(23, (raw.startup * 150) / 100))
+            case .heavy: return isFullShogunHeavy ? 17 : min(27, max(23, (raw.startup * 150) / 100))
             default: return max(18, (raw.startup * 160) / 100)
             }
         }()
-        // Align multi-hit counts & damage with actual 3D swing choreography (zero phantom 3rd hits on single-thrust clips!):
-        // - Wu Yong weaponForward & shogunFierceReprisal deliver a single decisive Odachi impale -> overhead opposite-side fling!
-        // - Wu Yong Dead Samurai (.skill2) is buffed into a commanding guard-breaking spectral strike (175 raw -> 332 scaled).
+        // Align multi-hit counts & damage with actual 3D swing choreography (zero phantom hits or 1-button 467dmg spikes!):
+        // - Wu Yong weaponForward & shogunFierceReprisal deliver a single Odachi impale -> overhead opposite-side fling!
+        // - Wu Yong Dead Samurai (.skill2) deals a commanding but fair guard-breaking spectral strike (125 raw -> 237 scaled).
         var effectiveHitCount = raw.hitCount
         var effectiveDamage = raw.damage
         var effectiveBreaksBlock = raw.breaksBlock
@@ -721,16 +779,16 @@ public struct DuelGame: Equatable, Sendable {
             switch move {
             case .weaponForward:
                 effectiveHitCount = 1
-                effectiveDamage = 128
+                effectiveDamage = 88
                 effectiveActive = 9
             case .shogunFierceReprisal:
                 effectiveHitCount = 1
-                effectiveDamage = 205
+                effectiveDamage = 145
                 effectiveActive = 12
                 effectiveBreaksBlock = true
             case .skill2:
                 effectiveHitCount = 1
-                effectiveDamage = 175
+                effectiveDamage = 125
                 effectiveBreaksBlock = true
             case .kickForward, .skill1:
                 // Matches the actual 2-beat advancing armor kick rather than 3 phantom air-hits.
@@ -1031,7 +1089,7 @@ public struct DuelGame: Equatable, Sendable {
         case .skill2:
             if hero == .liu && isBeastForm {
                 // Shadow Beast Forward+Shadow Rift-Claw Lunge (2-hit advancing shadow tear!)
-                return .init(startup: 11, active: 8, recovery: 20, reach: 1920, damage: 76, push: 460,
+                return .init(startup: 11, active: 8, recovery: 20, reach: 1920, damage: 108, push: 460,
                              knockdown: true, hitStop: 9, armorStart: 4, armorEnd: 17, isShadow: true,
                              breaksBlock: true, hitCount: 2, blockStunTicks: 14)
             }
@@ -1065,7 +1123,7 @@ public struct DuelGame: Equatable, Sendable {
         case .emperorBeastShadowJump:
             // Shadow Beast leaping obsidian shockwave (`emperor_shadow_jump_explosion`)
             return .init(startup: 14, active: 8, recovery: 22, reach: 1880,
-                         damage: DuelEmperorState.beastShadowExplosionDamage, push: 560, knockdown: true, hitStop: 11,
+                         damage: 210, push: 560, knockdown: true, hitStop: 11,
                          armorStart: 4, armorEnd: 20, isShadow: true, breaksBlock: true, blockStunTicks: 14)
         case .legionShadowChain:
             // King of the Legion 3D 28-Link Shadow Chain cast (`shadow_ranged_chain`, 4.35m reach, pulls -1.066m & lifts!)
@@ -1075,12 +1133,12 @@ public struct DuelGame: Equatable, Sendable {
                          launchVelocityY: DuelLegionKingState.chainLiftVelocityY, chipBps: 2400, blockStunTicks: 12)
         case .legionShadowForward:
             // King of the Legion Sorrowful Prayer advancing shadow greatsword cleave (`shadow_twohanded_sword_forward`)
-            return .init(startup: 12, active: 10, recovery: 22, reach: 1920, damage: 162, push: 540,
+            return .init(startup: 12, active: 10, recovery: 22, reach: 1920, damage: 215, push: 540,
                          knockdown: true, hitStop: 11, armorStart: 4, armorEnd: 22,
                          isShadow: true, breaksBlock: true, blockStunTicks: 14)
         case .legionShadowDown:
             // King of the Legion Earthsplitter seismic shadow slam (`shadow_twohanded_sword_down`, hits downed foes!)
-            return .init(startup: 14, active: 8, recovery: 24, reach: 1960, damage: 175, push: 460,
+            return .init(startup: 14, active: 8, recovery: 24, reach: 1960, damage: 230, push: 460,
                          knockdown: true, hitStop: 12, armorStart: 4, armorEnd: 22,
                          isShadow: true, hitZone: .low, breaksBlock: true, blockStunTicks: 14)
         case .monkeyAscensionPlunge:
@@ -1091,7 +1149,7 @@ public struct DuelGame: Equatable, Sendable {
         case .monkeyHeavenlyPillar:
             // Monkey King Heavenly Pillar Slam (`monkey_king_climb_pillar_attack`, guard-breaking Jingu smash!)
             return .init(startup: 16, active: 8, recovery: 24, reach: 2060,
-                         damage: DuelMonkeyKingState.pillarSlamDamage, push: 560, knockdown: true, hitStop: 12,
+                         damage: 215, push: 560, knockdown: true, hitStop: 12,
                          armorStart: 6, armorEnd: 22, isShadow: true, hitZone: .high, breaksBlock: true, blockStunTicks: 14)
         case .ultimate, .shogunFierceReprisal, .shogunDespotism:
             return .init(startup: 24, active: 5, recovery: 45, reach: 1050, damage: 0, push: 0, knockdown: false)
@@ -1118,9 +1176,35 @@ public struct DuelGame: Equatable, Sendable {
     }
     private mutating func advance(_ player: Input, opponent: Input?) {
         frame += 1
-        if case .roundBreak(_, let remaining) = phase {
+        if case .roundBreak(let winner, let remaining) = phase {
+            if ruleset == .shadowArena {
+                // Keep KO slow-mo cinematic physically alive: let airborne losers fall naturally,
+                // slides decelerate smoothly, and winner's finishing swing complete its follow-through!
+                for i in 0..<2 {
+                    if fighters[i].y > 0 || fighters[i].velocityY != 0 {
+                        fighters[i].y = max(0, fighters[i].y + fighters[i].velocityY)
+                        fighters[i].velocityY -= Self.gravity
+                        if fighters[i].y == 0 {
+                            fighters[i].velocityY = 0
+                            if fighters[i].health <= 0 { fighters[i].knockdown = max(fighters[i].knockdown, 54) }
+                        }
+                    }
+                    if fighters[i].velocityX != 0 {
+                        fighters[i].x = min(Self.rightWall, max(Self.leftWall, fighters[i].x + fighters[i].velocityX))
+                        let friction = fighters[i].y > 0 ? 8 : 26
+                        if abs(fighters[i].velocityX) <= friction { fighters[i].velocityX = 0 }
+                        else { fighters[i].velocityX += (fighters[i].velocityX > 0 ? -friction : friction) }
+                    }
+                    if var atk = fighters[i].attack {
+                        atk.age += 1
+                        let d = moveData(forFighter: i, move: atk.move, chargeTicks: atk.chargeTicks)
+                        fighters[i].attack = atk.age >= d.duration ? nil : atk
+                    }
+                    fighters[i].flash = max(0, fighters[i].flash - 1)
+                }
+            }
             if remaining <= 1 { resetRound() }
-            else if case .roundBreak(let winner, _) = phase { phase = .roundBreak(winner: winner, remaining: remaining - 1) }
+            else { phase = .roundBreak(winner: winner, remaining: remaining - 1) }
             return
         }
         if grapple != nil {
@@ -1129,26 +1213,54 @@ public struct DuelGame: Equatable, Sendable {
             clearAllBufferedInputs(); botHeld = .neutral
             advanceGrapple(); resolveRound(); return
         }
-        let other = opponent ?? (mode == .versus ? botInput() : (mode == .practice ? practiceDummyInput() : .neutral))
-        let inputs = [player, other]
-        for i in 0..<2 {
-            if !inputs[i].taps.isEmpty {
-                buffered[i].formUnion(inputs[i].taps)
-                bufferedTicks[i] = Self.inputBufferTicks
+        func bufferInput(_ inp: Input, for side: Int) {
+            if !inp.taps.isEmpty {
+                buffered[side].formUnion(inp.taps)
+                bufferedTicks[side] = Self.inputBufferTicks
             }
-            if let cmd = inputs[i].weaponCommand {
-                bufferedCommands[i] = cmd
-                bufferedCommandTicks[i] = Self.inputBufferTicks
-                bufferedCommandVerticals[i] = inputs[i].vertical
+            if let cmd = inp.weaponCommand {
+                bufferedCommands[side] = cmd
+                bufferedCommandTicks[side] = Self.inputBufferTicks
+                bufferedCommandVerticals[side] = Self.packBufferDirections(
+                    vertical: inp.vertical, move: inp.move, dash: 0
+                )
+            } else if ruleset == .shadowArena && (inp.dashDirection != 0 || (inp.vertical < 0 && inp.move != 0)) && bufferedCommands[side] == nil {
+                bufferedCommandTicks[side] = Self.inputBufferTicks
+                bufferedCommandVerticals[side] = Self.packBufferDirections(
+                    vertical: inp.vertical, move: inp.move, dash: inp.dashDirection
+                )
             }
         }
+        bufferInput(player, for: 0)
+        if let explicitOpponent = opponent {
+            bufferInput(explicitOpponent, for: 1)
+        }
         if hitStop > 0 { hitStop -= 1; return }
+        let other: Input
+        if let explicitOpponent = opponent {
+            other = explicitOpponent
+        } else {
+            other = mode == .versus ? botInput() : (mode == .practice ? practiceDummyInput() : .neutral)
+            bufferInput(other, for: 1)
+        }
+        let inputs = [player, other]
         if mode == .versus { remainingTicks -= 1 }
         for i in 0..<2 {
             var effectiveInput = inputs[i]
-            if effectiveInput.weaponCommand == nil, bufferedCommands[i] != nil,
-               effectiveInput.vertical == 0, bufferedCommandVerticals[i] != 0 {
-                effectiveInput.vertical = bufferedCommandVerticals[i]
+            if bufferedCommandTicks[i] > 0 && bufferedCommandVerticals[i] != 0 {
+                let unpacked = Self.unpackBufferDirections(bufferedCommandVerticals[i])
+                if effectiveInput.weaponCommand == nil, bufferedCommands[i] != nil {
+                    if effectiveInput.vertical == 0 { effectiveInput.vertical = unpacked.vertical }
+                    if effectiveInput.move == 0 { effectiveInput.move = unpacked.move }
+                } else if effectiveInput.weaponCommand == nil && bufferedCommands[i] == nil {
+                    if effectiveInput.dashDirection == 0 && unpacked.dash != 0 {
+                        effectiveInput.dashDirection = unpacked.dash
+                    } else if effectiveInput.vertical == 0 && effectiveInput.move == 0 &&
+                                unpacked.vertical < 0 && unpacked.move != 0 {
+                        effectiveInput.vertical = unpacked.vertical
+                        effectiveInput.move = unpacked.move
+                    }
+                }
             }
             let attackBefore = fighters[i].attack
             let stunBefore = fighters[i].stun
@@ -1224,16 +1336,22 @@ public struct DuelGame: Equatable, Sendable {
                         hitZone: HitZone, contactX: Int?, contactY: Int?)] = []
         var grabs: [Int] = []
         // Blade Clash ("拼刀!"): simultaneous active non-shadow melee weapon arcs colliding mid-air cancel both strikes with sparks & recoil!
-        // Respect SF4 move hierarchy: Shadow Ultimates, Transforms, Unblockables & Chains CANNOT be cancelled by light jabs!
+        // Respect SF4 move hierarchy: Shadow Ultimates, Transforms, Unblockables, Active Hyper-Armor & Cataclysm CANNOT be cancelled by light jabs!
         if ruleset == .shadowArena,
            let atk0 = fighters[0].attack, let atk1 = fighters[1].attack,
            !atk0.move.isRoll, !atk0.move.isDash, !atk0.move.isKick,
            !atk1.move.isRoll, !atk1.move.isDash, !atk1.move.isKick {
             let d0 = moveData(forFighter: 0, move: atk0.move, chargeTicks: atk0.chargeTicks)
             let d1 = moveData(forFighter: 1, move: atk1.move, chargeTicks: atk1.chargeTicks)
-            let clashable0 = !d0.isThrow && !d0.isShadow && !d0.breaksBlock &&
+            let arm0 = (d0.armorStart >= 0 && atk0.age >= d0.armorStart && atk0.age < d0.armorEnd) ||
+                (fighters[0].hero == .gale && atk0.move == .heavy && talent(for: 0).tier1 == .right && atk0.age >= 5 && atk0.age < d0.startup + d0.active)
+            let arm1 = (d1.armorStart >= 0 && atk1.age >= d1.armorStart && atk1.age < d1.armorEnd) ||
+                (fighters[1].hero == .gale && atk1.move == .heavy && talent(for: 1).tier1 == .right && atk1.age >= 5 && atk1.age < d1.startup + d1.active)
+            let clashable0 = !d0.isThrow && !d0.isShadow && !d0.breaksBlock && !arm0 &&
+                shogunStates[0]?.isCataclysm != true &&
                 atk0.move != .emperorTransform && atk0.move != .legionShadowChain && atk0.move != .monkeyHeavenlyPillar
-            let clashable1 = !d1.isThrow && !d1.isShadow && !d1.breaksBlock &&
+            let clashable1 = !d1.isThrow && !d1.isShadow && !d1.breaksBlock && !arm1 &&
+                shogunStates[1]?.isCataclysm != true &&
                 atk1.move != .emperorTransform && atk1.move != .legionShadowChain && atk1.move != .monkeyHeavenlyPillar
             let act0 = clashable0 && atk0.age >= d0.startup && atk0.age < d0.startup + d0.active && atk0.hitsLanded < d0.hitCount
             let act1 = clashable1 && atk1.age >= d1.startup && atk1.age < d1.startup + d1.active && atk1.hitsLanded < d1.hitCount
@@ -1322,12 +1440,12 @@ public struct DuelGame: Equatable, Sendable {
                       case .emperor = arenaKitStates[i] {
                 if active && !attack.spawned {
                     nextProjectile += 1
-                    projectiles.append(.init(id: nextProjectile, owner: i, x: fighters[i].x + fighters[i].facing * 460,
+                    projectiles.append(.init(id: nextProjectile, owner: i, x: fighters[i].x + fighters[i].facing * 480,
                                              direction: fighters[i].facing, lifetime: 46, kind: .emperorShadowDart))
                     if talent(for: i).tier1 == .right {
-                        // Mechanism Talent — 疾影双镖: Twin Rapid Shadow Dart Volley!
+                        // Mechanism Talent — 疾影双镖: Twin Rapid Shadow Dart Volley (staggered spacing)!
                         nextProjectile += 1
-                        projectiles.append(.init(id: nextProjectile, owner: i, x: fighters[i].x + fighters[i].facing * 240,
+                        projectiles.append(.init(id: nextProjectile, owner: i, x: fighters[i].x + fighters[i].facing * 160,
                                                  direction: fighters[i].facing, lifetime: 48, kind: .emperorShadowDart))
                     }
                     attack.spawned = true
@@ -1360,10 +1478,10 @@ public struct DuelGame: Equatable, Sendable {
                         if data.isThrow {
                             let dist = (defender.x - fighters[i].x) * fighters[i].facing
                             if defender.knockdown == 0 && defender.invulnerable == 0 && defender.y == 0 && dist >= -120 && dist <= data.reach {
-                                // SF4 Throw Tech (拆投): simultaneous close throws cancel symmetrically and shove both apart!
+                                // SF4 Throw Tech (拆投): generous 7-frame clash window cancels both throws symmetrically!
                                 if let defAtk = defender.attack,
                                    (defAtk.move == .throwForward || defAtk.move == .throwBack),
-                                   defAtk.age <= data.startup + 2 {
+                                   defAtk.age <= data.startup + 5 {
                                     fighters[i].attack = nil
                                     fighters[1 - i].attack = nil
                                     fighters[i].velocityX = -fighters[i].facing * 92
@@ -1389,9 +1507,10 @@ public struct DuelGame: Equatable, Sendable {
                                     attack.move == .legionShadowChain || attack.move == .weaponUp || attack.move == .kickUp
                                 contacts.append((i, attack.move, data, fighters[i].facing, false,
                                                  isAntiAir ? .high : .low,
-                                                 defender.x, isAntiAir ? defender.y + 820 : 720))
+                                                 defender.x, isAntiAir ? defender.y + 420 : 720))
                                 attack.connected = true
-                                attack.hitsLanded = expectedHitIndex + 1
+                                // Grounded non-anti-air strikes award at most ONE perch evade per attack (no multi-hit farming!).
+                                attack.hitsLanded = isAntiAir ? (expectedHitIndex + 1) : hitCount
                             }
                         } else if canStrike, let hit = DuelShadowArenaCollision.evaluateSweep(
                             attacker: fighters[i], defender: defender,
@@ -1401,8 +1520,7 @@ public struct DuelGame: Equatable, Sendable {
                         ) {
                             let isAirOverhead = fighters[i].y > 0 && (attack.move == .weaponDown || attack.move == .kickUp)
                             let resolvedZone: HitZone = isAirOverhead ? .high :
-                                ((data.hitZone == .low) ? .low :
-                                 (hit.zone == .high || data.hitZone == .high) ? .high : hit.zone)
+                                ((data.hitZone == .low) ? .low : hit.zone)
                             contacts.append((i, attack.move, data, fighters[i].facing, false,
                                              resolvedZone, hit.pointX, hit.pointY))
                             attack.connected = true
@@ -1431,12 +1549,14 @@ public struct DuelGame: Equatable, Sendable {
             }
             fighters[i].attack = attack
         }
-        // Check Shogun asynchronous companion active strikes.
+        // Check Shogun asynchronous companion active strikes (synced to actual forward Odachi sweep frames!).
         for i in 0..<2 {
             guard var shogun = shogunStates[i], shogun.companionPhase == .strike, !shogun.companionHitApplied else { continue }
+            if ruleset == .shadowArena && (shogun.companionTimer < 3 || shogun.companionTimer > 10) { continue }
             let target = fighters[1 - i]
             let distance = (target.x - shogun.companionX) * shogun.companionFacing
-            if distance >= -220 && distance <= DuelShogunState.companionStrikeReach &&
+            let strikeReach = ruleset == .shadowArena ? 1650 : DuelShogunState.companionStrikeReach
+            if distance >= -220 && distance <= strikeReach &&
                 target.y < 1100 && target.knockdown == 0 && target.invulnerable == 0 {
                 shogun.companionHitApplied = true
                 shogunStates[i] = shogun
@@ -1541,15 +1661,17 @@ public struct DuelGame: Equatable, Sendable {
             if var attack = fighters[i].attack {
                 attack.age += 1
                 let data = moveData(forFighter: i, move: attack.move, chargeTicks: attack.chargeTicks)
-                // Authentic SF4 combo chain: allow 8 frames of full readable blade follow-through after active frames before chaining!
-                // Allow hit-1 `jab` to advance into `cross` even on whiff (classic SF4 footsies string advancement).
+                // True SF4 combo chain: crisp +3f cancel on clean unblocked hit so jab->cross->finisher is a genuine
+                // true combo on every hero, while keeping +8f follow-through on block/whiff so blockstrings stay fair!
                 let canChainNext = attack.connected || (ruleset == .shadowArena && attack.move == .jab)
+                let cleanHitChain = attack.connected && !fighters[1 - i].guarding
+                let chainFollowThrough = cleanHitChain ? 3 : 8
                 let holdingImpale = ruleset == .shadowArena && fighters[i].hero == .wuYong &&
                     attack.spawned && fighters[1 - i].isImpaled &&
                     (attack.move == .weaponForward || attack.move == .shogunFierceReprisal)
                 if ruleset == .shadowArena && attack.comboQueued && canChainNext &&
                     data.cancelAfterActive && attack.move != .finisher &&
-                    attack.age >= data.startup + data.active + 8 {
+                    attack.age >= data.startup + data.active + chainFollowThrough {
                     fighters[i].attack = Attack(move: attack.move == .jab ? .cross : .finisher)
                 } else if !holdingImpale && attack.age >= data.duration {
                     let isNonStrike = attack.move.isRoll || attack.move.isDash
@@ -1580,7 +1702,8 @@ public struct DuelGame: Equatable, Sendable {
                     } else {
                         fighters[i].attack = nil
                         if ruleset == .shadowArena {
-                            guardRecoveryTicks[i] = isNonStrike ? 4 : (whiffed ? Self.autoBlockRecoveryTicks : Self.autoBlockRecoveryTicks / 2)
+                            // Guard lockout applies only on whiffed swings or evasive moves, never punishing safe blocked pokes!
+                            guardRecoveryTicks[i] = isNonStrike ? 4 : (whiffed ? Self.autoBlockRecoveryTicks : 0)
                         }
                     }
                 } else { fighters[i].attack = attack }
@@ -1610,8 +1733,16 @@ public struct DuelGame: Equatable, Sendable {
             events.append(.roundEnded(winner: winner))
             projectiles.removeAll(); clearAllBufferedInputs(); grapple = nil; hitStop = 0
             for i in 0..<2 {
-                fighters[i].attack = nil; fighters[i].guarding = false
-                fighters[i].velocityX = 0; fighters[i].frozenTicks = 0
+                if ruleset != .shadowArena || i != winner {
+                    fighters[i].attack = nil
+                }
+                fighters[i].guarding = false
+                if ruleset != .shadowArena {
+                    fighters[i].velocityX = 0
+                } else if i == winner {
+                    fighters[i].velocityX = 0
+                }
+                fighters[i].frozenTicks = 0
                 shogunStates[i]?.heavyChargeTicks = 0
             }
             if matchFormat == .squad3v3, let winner {
@@ -1770,8 +1901,9 @@ public struct DuelGame: Equatable, Sendable {
             let owner = fighters[i]
             let foe = fighters[1 - i]
             let companionTriggered = taps.contains(.skill2) || command == .ranged
-            // Absolute Power: Shogun can command his persistent Dead Samurai even while attacking or stunned.
-            if companionTriggered && shogun.isCompanionAvailable && owner.health > 0 && owner.knockdown == 0 {
+            // Absolute Power: Shogun can command his persistent Dead Samurai even while attacking or stunned
+            // (blocked only when knocked down or skewered in Shadow Arena).
+            if companionTriggered && shogun.isCompanionAvailable && owner.health > 0 && owner.knockdown == 0 && !owner.isImpaled {
                 let ownerFacing = owner.facing
                 let strikeStartX = foe.x - ownerFacing * 860
                 shogun.companionX = min(Self.rightWall, max(Self.leftWall, strikeStartX))
@@ -1817,8 +1949,10 @@ public struct DuelGame: Equatable, Sendable {
                     }
                 case .strike:
                     shogun.companionTimer += 1
-                    shogun.companionX = min(Self.rightWall, max(Self.leftWall, shogun.companionX + shogun.companionFacing * 48))
-                    if shogun.companionTimer >= DuelShogunState.companionStrikeTicks {
+                    let strikeStep = ruleset == .shadowArena ? 36 : 48
+                    let strikeDuration = ruleset == .shadowArena ? 12 : DuelShogunState.companionStrikeTicks
+                    shogun.companionX = min(Self.rightWall, max(Self.leftWall, shogun.companionX + shogun.companionFacing * strikeStep))
+                    if shogun.companionTimer >= strikeDuration {
                         shogun.companionPhase = .recover
                         shogun.companionTimer = 0
                     }
@@ -1844,7 +1978,7 @@ public struct DuelGame: Equatable, Sendable {
     }
 
     /// Returns active Wu Yong Odachi Impale-Skewer-Fling phase telemetry `(attacker, elapsed, total)`
-    /// for 3D choreography and VFX synchronization (zero extra stored properties).
+    /// for 3D choreography and VFX synchronization (0-tick phase-locked with `advanceWuYongImpale`, zero extra stored properties).
     public func activeWuYongImpale() -> (attacker: Int, elapsed: Int, total: Int)? {
         guard ruleset == .shadowArena else { return nil }
         for i in 0..<2 {
@@ -1853,14 +1987,14 @@ public struct DuelGame: Equatable, Sendable {
                   atk.spawned,
                   (atk.move == .weaponForward || atk.move == .shogunFierceReprisal),
                   fighters[1 - i].isImpaled else { continue }
-            return (i, max(0, atk.age - atk.chargeTicks), 24)
+            return (i, max(0, (atk.age - 1) - atk.chargeTicks), 24)
         }
         return nil
     }
 
     /// Deterministic 3-stage Wu Yong Odachi Impale -> Overhead Skewer Lift -> Opposite-Side Fling driver:
     /// 1. Ticks 0..9:  Deep chest-pierce skewer hold, hoisting the impaled foe upward on the Odachi tip.
-    /// 2. Ticks 10..23: Dramatic 2-meter overhead arc sweep directly over Wu Yong to his opposite side.
+    /// 2. Ticks 10..23: Dramatic 2-meter overhead arc sweep directly over Wu Yong to his opposite side (with corner clearance!).
     /// 3. Tick 24:     Violent opposite-side cross-screen fling, facing swap, secondary slam damage & wall-splat!
     private mutating func advanceWuYongImpale() {
         guard ruleset == .shadowArena else { return }
@@ -1896,7 +2030,13 @@ public struct DuelGame: Equatable, Sendable {
                 fighters[d].velocityY = 0
                 fighters[d].stun = max(fighters[d].stun, 36)
             } else if elapsed < 24 {
-                // Stage 2: Swept overhead across Wu Yong's shoulders to the far opposite side!
+                // Stage 2: Ensure >= 1.32m rear clearance from back wall so opposite-side fling NEVER collapses onto Wu Yong!
+                let rearSpace = dir > 0 ? (fighters[a].x - Self.leftWall) : (Self.rightWall - fighters[a].x)
+                if rearSpace < 1320 {
+                    let shift = min(85, 1320 - rearSpace)
+                    fighters[a].x = min(Self.rightWall - 200, max(Self.leftWall + 200, fighters[a].x + dir * shift))
+                }
+                // Swept overhead across Wu Yong's shoulders to the far opposite side!
                 let u = elapsed - 10 // 0...13
                 let offsetX = 980 - (u * 2020) / 13
                 let arcY = 720 + ((13 - u) * u * 1260) / 42 + (u * 520) / 13
@@ -1907,7 +2047,10 @@ public struct DuelGame: Equatable, Sendable {
                 fighters[d].stun = max(fighters[d].stun, 36)
             } else {
                 // Stage 3: Violent opposite-side cross-screen fling & facing swap!
+                let moveInfo = moveData(forFighter: a, move: atk.move, chargeTicks: atk.chargeTicks)
                 atk.spawned = false
+                // Clamp remaining recovery to 8 clean post-fling settle ticks (chargeTicks stays > 0 to signal fling recovery pose!).
+                atk.age = max(atk.age, moveInfo.duration - 8)
                 fighters[a].attack = atk
                 fighters[d].frozenTicks = 0
                 fighters[d].movementDirection = 0
@@ -1921,10 +2064,10 @@ public struct DuelGame: Equatable, Sendable {
                 fighters[d].stun = 48
                 fighters[d].flash = 10
 
-                let baseFling = atk.move == .shogunFierceReprisal ? 165 : 118
+                let baseFling = atk.move == .shogunFierceReprisal ? 120 : 88
                 var flingDamage = scaledDamage(baseFling)
                 let defMaxHP = maximumHealth(d)
-                flingDamage = min(flingDamage, max(1, (defMaxHP * 14) / 100))
+                flingDamage = min(flingDamage, max(1, (defMaxHP * 12) / 100))
                 let defHasRevive: Bool = {
                     if let defShogun = shogunStates[d], !defShogun.reviveUsed, defShogun.companionPhase != .unconscious {
                         return true
@@ -1941,7 +2084,11 @@ public struct DuelGame: Equatable, Sendable {
                     flingDamage = max(0, fighters[d].health - 1)
                 }
                 fighters[d].health = max(0, fighters[d].health - flingDamage)
+                landedHits[a] += 1
                 damageDealt[a] += flingDamage
+                if shogunStates[a]?.isCataclysm != true {
+                    awardShogunShadow(to: a, amount: 12)
+                }
                 if atk.move == .shogunFierceReprisal && flingDamage > 0 {
                     let heal = (flingDamage * 25) / 100
                     fighters[a].health = min(maximumHealth(a), fighters[a].health + heal)
@@ -2281,7 +2428,7 @@ public struct DuelGame: Equatable, Sendable {
             fighters[i] = f
             return
         }
-        // Monkey King Ascension Perch: hold Sun Deng atop the 2.12m Jingu Pillar and dispatch Plunge / Pillar Slam / Dismount!
+        // Monkey King Ascension Perch: hold Sun Deng atop the Jingu Pillar and dispatch Plunge / Back-Vault / Pillar Slam / Dismount!
         if case .monkeyKing(var mk) = arenaKitStates[i], mk.isPerchedOnPillar {
             if f.stun > 0 || f.knockdown > 0 || f.frozenTicks > 0 || f.health <= 0 {
                 mk.exitAscension()
@@ -2302,36 +2449,38 @@ public struct DuelGame: Equatable, Sendable {
                 let wantsDismount = input.move == -f.facing || input.vertical < 0
                 if wantsSlam {
                     mk.exitAscension(keepPillarTicks: 30)
-                    if mk.shadowEnergy >= DuelMonkeyKingState.maxShadowEnergy {
+                    let fullShadowEmpower = mk.shadowEnergy >= DuelMonkeyKingState.maxShadowEnergy
+                    if fullShadowEmpower {
                         mk.shadowEnergy = 0
                     } else {
                         // Honest SF4 cooldown penalty when firing Heavenly Pillar off Ascension without full Shadow Energy!
                         mk.ascensionCooldown = max(mk.ascensionCooldown, 330)
                     }
                     f.energy = mk.shadowEnergy
-                    f.attack = Attack(move: .monkeyHeavenlyPillar)
-                    f.y = 820
-                    f.velocityY = -45
+                    f.attack = Attack(move: .monkeyHeavenlyPillar, chargeTicks: fullShadowEmpower ? 1 : 0)
+                    f.y = 1120
+                    f.velocityY = -28
                     arenaKitStates[i] = .monkeyKing(mk)
                 } else if wantsBackVaultStrike {
                     // Authentic SF4 Monkey King Back-Ascension Vault Strike: retreating airborne Jingu counter-slam!
                     mk.exitAscension(keepPillarTicks: 20)
                     arenaKitStates[i] = .monkeyKing(mk)
-                    f.attack = Attack(move: .monkeyAscensionPlunge)
-                    f.y = 920
+                    f.attack = Attack(move: .monkeyAscensionPlunge, chargeTicks: 1)
+                    f.y = 1480
                     f.velocityX = -f.facing * 92
-                    f.velocityY = -36
+                    f.velocityY = -12
                 } else if wantsPlunge {
                     mk.exitAscension(keepPillarTicks: 20)
                     arenaKitStates[i] = .monkeyKing(mk)
                     f.attack = Attack(move: .monkeyAscensionPlunge)
-                    f.y = 920
-                    f.velocityY = -40
+                    f.y = 1480
+                    f.velocityY = -12
                 } else if wantsDismount {
                     mk.exitAscension()
                     arenaKitStates[i] = .monkeyKing(mk)
                     f.x = min(Self.rightWall, max(Self.leftWall, f.x - f.facing * 260))
-                    f.velocityY = -30
+                    f.y = 1540
+                    f.velocityY = -36
                 }
                 fighters[i] = f
                 return
@@ -2373,17 +2522,20 @@ public struct DuelGame: Equatable, Sendable {
                 let rollDir = input.dashDirection != 0 ? input.dashDirection : (input.vertical < 0 ? input.move : 0)
                 if wantsWakeupKick {
                     f.knockdown = 0; f.stun = 0; f.guarding = false
-                    // Covers full 9f calibrated startup cleanly without lingering post-hit god-mode!
-                    f.invulnerable = max(f.invulnerable, 9)
+                    // Covers full 12f calibrated startup cleanly against meaties without post-hit god-mode!
+                    f.invulnerable = max(f.invulnerable, 13)
                     f.facing = fighters[1 - i].x >= f.x ? 1 : -1
                     f.attack = Attack(move: .wakeupKick)
                 } else if rollDir != 0 {
                     // Authentic SF4 Wake-up Roll: explicit Down+Forward/Back OR Double-Tap Forward/Back during knockdown!
                     f.knockdown = 0; f.stun = 0; f.guarding = false
-                    f.invulnerable = max(f.invulnerable, 12)
+                    f.invulnerable = max(f.invulnerable, 18)
                     f.facing = fighters[1 - i].x >= f.x ? 1 : -1
                     let rollMove: Move = (rollDir == f.facing) ? .rollForward : .rollBack
                     f.attack = Attack(move: rollMove)
+                    let dir = rollMove == .rollForward ? f.facing : -f.facing
+                    f.x = min(Self.rightWall, max(Self.leftWall, f.x + dir * 86))
+                    f.movementDirection = dir
                 } else {
                     f.knockdown -= 1; f.guarding = false
                     // Authentic SF4 okizeme: brief 2f standup transition + immediate guard readiness (NO 20f god-mode!)
@@ -2407,7 +2559,7 @@ public struct DuelGame: Equatable, Sendable {
                     if !keepDiveAttack, var airAtk = f.attack {
                         let airData = moveData(forFighter: i, move: airAtk.move, chargeTicks: airAtk.chargeTicks)
                         let midSwingAir = (airAtk.move == .weaponDown || airAtk.move == .kickUp) &&
-                            !airAtk.connected && airAtk.age >= 5 && airAtk.age < airData.startup + airData.active
+                            !airAtk.connected && airAtk.age >= 2 && airAtk.age < airData.startup + airData.active
                         if midSwingAir {
                             // Carry diving jump-in strike cleanly into touchdown impact frames instead of silently deleting it!
                             airAtk.age = max(airAtk.age, airData.startup)
@@ -2436,30 +2588,35 @@ public struct DuelGame: Equatable, Sendable {
             command == nil && taps.isEmpty && input.dashDirection == 0 && !isChargingShogunHeavy &&
             f.y == 0 && f.attack == nil && f.stun == 0 && f.knockdown == 0 && f.frozenTicks == 0
         if ruleset == .shadowArena {
+            let practiceStandDummy = mode == .practice && practiceDummyMode == .stand && i == 1
             let standingOrBack = input.move == 0 || input.move == -f.facing
             let noActionIntent = command == nil && taps.isEmpty && (input.vertical == 0 || wantsManualCrouch) &&
                 input.dashDirection == 0 && !isChargingShogunHeavy
-            let autoBlockReady = standingOrBack && noActionIntent && guardRecoveryTicks[i] == 0
-            // Maintain active block-stun guard even while buffering a frame-1 counter-attack!
-            let maintainBlockStun = f.guarding && f.stun > 0 && standingOrBack
+            let autoBlockReady = !practiceStandDummy && standingOrBack && noActionIntent && guardRecoveryTicks[i] == 0
+            // Maintain active block-stun guard even when buffering a directional counter-attack (never drops mid-string!).
+            let inBlockStun = f.guarding && f.stun > 0
+            let maintainBlockStun = inBlockStun
+            let canDefendOrParry = f.y == 0 && f.attack == nil &&
+                (f.stun == 0 || f.guarding) && f.knockdown == 0 && f.frozenTicks == 0
             // Active Perfect Parry window opens on a crisp fresh Guard tap OR fresh Back-pull edge (8 ticks = 133ms),
-            // including DURING blockstun (`f.guarding`) so skilled players can parry Hit 2 / Hit 3 of multi-hit strings!
-            let activeDefendIntent = input.guardHeld || (input.move == -f.facing && noActionIntent)
+            // including DURING blockstun (ignoring dashDirection so double-tapping Back still parries Hit 2!),
+            // and resets cleanly while busy so early Back-pull arms Frame-1 parry on recovery!
+            let defendBackIntent = input.move == -f.facing &&
+                (inBlockStun ? (command == nil && taps.isEmpty && !isChargingShogunHeavy) : noActionIntent)
+            let activeDefendIntent = canDefendOrParry && (input.guardHeld || defendBackIntent)
             let freshDefendEdge = activeDefendIntent && !previousDefendIntent[i]
             previousDefendIntent[i] = activeDefendIntent
-            if freshDefendEdge && f.parryCooldownTicks == 0 && f.y == 0 && f.attack == nil &&
-                (f.stun == 0 || f.guarding) && f.knockdown == 0 && f.frozenTicks == 0 {
+            if freshDefendEdge && f.parryCooldownTicks == 0 {
                 f.parryWindowTicks = Self.perfectParryWindowTicks
                 f.parryCooldownTicks = Self.perfectParryCooldownTicks
             }
-            f.guarding = (input.guardHeld || autoBlockReady || maintainBlockStun) && f.y == 0 && f.attack == nil &&
-                (f.stun == 0 || f.guarding) && f.knockdown == 0 && f.frozenTicks == 0
+            f.guarding = (input.guardHeld || autoBlockReady || maintainBlockStun) && canDefendOrParry
             if wantsManualCrouch {
                 f.walking = false
                 f.movementDirection = -2
             }
-            // Guard Integrity / Posture recovery (faster when not in blockstun, doubled under Iron Will <35% HP).
-            if !(f.guarding && f.stun > 0) {
+            // Guard Integrity / Posture recovery (pauses during blockstun, whiff recovery, and impact flash so sustained pressure breaks guard!).
+            if !inBlockStun && guardRecoveryTicks[i] == 0 && f.flash == 0 {
                 let ironWillBoost = hasRelic(.ironWill, side: i) && f.health * 100 <= maximumHealth(i) * 35
                 let baseRegen = f.guarding ? 2 : 4
                 f.guardMeter = min(1000, f.guardMeter + (ironWillBoost ? baseRegen * 2 : baseRegen))
@@ -2485,15 +2642,35 @@ public struct DuelGame: Equatable, Sendable {
         }
         if f.stun == 0 && f.knockdown == 0 && f.frozenTicks == 0 {
             if let rollAtk = f.attack, rollAtk.move.isRoll {
-                let rollActiveTicks = ruleset == .shadowArena ? 23 : 14
-                let rollStep = ruleset == .shadowArena ? 68 : 125
-                if rollAtk.age < rollActiveTicks {
-                    let dir = rollAtk.move == .rollForward ? f.facing : -f.facing
-                    f.x = min(Self.rightWall, max(Self.leftWall, f.x + dir * rollStep))
-                    f.movementDirection = dir
+                let wantsShadowCancel = ruleset == .shadowArena && rollAtk.age >= 16 && f.y == 0 &&
+                    (taps.contains(.ultimate) || command == .shadow)
+                let canShadowCancelRoll: Bool = {
+                    guard wantsShadowCancel else { return false }
+                    if let s = shogunStates[i] { return s.canUseShadowAbility }
+                    switch arenaKitStates[i] {
+                    case .emperor(let e): return e.canTransformToBeast || e.canCastBeastShadow
+                    case .legionKing(let lk): return lk.canCastShadowAbility
+                    case .monkeyKing(let mk): return mk.canCastHeavenlyPillar
+                    case .inquisitor(let inq): return inq.canEnterFormOfLight || inq.canCastDeliverance
+                    case .nonna(let n): return n.canEnterFlameForm
+                    case .midnight(let m): return m.canUseRemoval
+                    case .none: return false
+                    }
+                }()
+                if canShadowCancelRoll {
+                    f.attack = nil
+                    f.facing = fighters[1 - i].x >= f.x ? 1 : -1
+                } else {
+                    let rollActiveTicks = ruleset == .shadowArena ? 23 : 14
+                    let rollStep = ruleset == .shadowArena ? 76 : 125
+                    if rollAtk.age < rollActiveTicks {
+                        let dir = rollAtk.move == .rollForward ? f.facing : -f.facing
+                        f.x = min(Self.rightWall, max(Self.leftWall, f.x + dir * rollStep))
+                        f.movementDirection = dir
+                    }
+                    fighters[i] = f
+                    return
                 }
-                fighters[i] = f
-                return
             }
             // Active Dash Forward / Bypass Hop (cancelable into Dash-Grab or attack!) / Dash Back (nimble hop)
             if let dashAtk = f.attack, dashAtk.move.isDash {
@@ -2501,6 +2678,7 @@ public struct DuelGame: Equatable, Sendable {
                 let canCancelDash = dashAtk.move == .dashForward && dashAtk.age >= cancelAge && (command != nil || !taps.isEmpty)
                 if canCancelDash {
                     f.attack = nil
+                    f.facing = fighters[1 - i].x >= f.x ? 1 : -1
                 } else {
                     let dashActiveTicks = ruleset == .shadowArena ? 14 : 10
                     if dashAtk.age < dashActiveTicks {
@@ -2517,7 +2695,10 @@ public struct DuelGame: Equatable, Sendable {
                 }
             }
             // Double-tap Dash Forward (or close-range SF4 Bypass Hop behind turtling foe!) / Back-Hop trigger!
-            if ruleset == .shadowArena && f.y == 0 && f.attack == nil && !isChargingShogunHeavy && input.dashDirection != 0 {
+            // Also allows canceling Wu Yong's heavy charge stance with an evasive Back-Dash!
+            let canDashCancelCharge = !isChargingShogunHeavy || input.dashDirection == -f.facing
+            if ruleset == .shadowArena && f.y == 0 && f.attack == nil && canDashCancelCharge && input.dashDirection != 0 {
+                if isChargingShogunHeavy { shogunStates[i]?.heavyChargeTicks = 0 }
                 // Midnight Precise Shift: Back-Dash while phased blinks cleanly away!
                 if case .midnight(var mid) = arenaKitStates[i], mid.isPhasedOut, input.dashDirection == -f.facing {
                     f.x = min(Self.rightWall, max(Self.leftWall, f.x - f.facing * 1450))
@@ -2544,7 +2725,8 @@ public struct DuelGame: Equatable, Sendable {
                 return
             }
             if ruleset == .shadowArena && f.y == 0 && f.attack == nil && guardRecoveryTicks[i] == 0 &&
-                !isChargingShogunHeavy && input.vertical < 0 && input.move != 0 && command == nil && taps.isEmpty {
+                input.vertical < 0 && input.move != 0 && command == nil && taps.isEmpty {
+                if isChargingShogunHeavy { shogunStates[i]?.heavyChargeTicks = 0 }
                 let rollMove: Move = (input.move == f.facing) ? .rollForward : .rollBack
                 f.guarding = false
                 let bonus = hasRelic(.windStep, side: i) ? 4 : 0
@@ -2573,27 +2755,35 @@ public struct DuelGame: Equatable, Sendable {
                     f.guarding = false
                     events.append(.jumped(player: i))
                 } else {
-                    f.velocityY = Self.jumpVelocity; f.guarding = false; events.append(.jumped(player: i))
+                    f.velocityY = Self.jumpVelocity
+                    if ruleset == .shadowArena && input.move == f.facing {
+                        f.velocityX = f.facing * 68
+                    }
+                    f.guarding = false; events.append(.jumped(player: i))
                 }
             }
             let defensiveBackWalk = ruleset == .shadowArena && f.guarding && f.attack == nil && input.move == -f.facing
-            if defensiveBackWalk {
+            let canActOutOfManualGuard = ruleset == .shadowArena && f.guarding && f.stun == 0 && (command != nil || !taps.isEmpty)
+            if defensiveBackWalk && !canActOutOfManualGuard {
                 let isMidPhased = midnightState(i)?.isPhasedOut == true
-                let baseSpeed = isMidPhased ? DuelMidnightState.preciseShiftSpeed : (f.hero == .gale ? 38 : f.hero == .wuYong ? 40 : f.hero == .ember ? 44 : 42)
+                let isHumanLiu = f.hero == .liu && emperorState(i)?.isBeastForm != true
+                let baseSpeed = isMidPhased ? DuelMidnightState.preciseShiftSpeed : (f.hero == .gale ? 38 : f.hero == .wuYong ? 40 : isHumanLiu ? 46 : f.hero == .ember ? 44 : 42)
                 let backSpeed = (baseSpeed * 78) / 100
                 f.x += input.move * backSpeed
                 f.walking = true
                 f.movementDirection = input.move
-            } else if !f.guarding {
+            } else if !f.guarding || canActOutOfManualGuard {
+                if canActOutOfManualGuard { f.guarding = false }
                 let isChargingHeavy = (shogunStates[i]?.heavyChargeTicks ?? 0) > 0
                 let isMidPhased = midnightState(i)?.isPhasedOut == true
+                let isHumanLiu = f.hero == .liu && emperorState(i)?.isBeastForm != true
                 let heroWalkSpeed = ruleset == .shadowArena
-                    ? (f.hero == .gale ? 38 : f.hero == .wuYong ? 40 : f.hero == .ember ? 44 : 42)
+                    ? (f.hero == .gale ? 38 : f.hero == .wuYong ? 40 : isHumanLiu ? 46 : f.hero == .ember ? 44 : 42)
                     : (f.hero == .gale ? 66 : f.hero == .wuYong ? 70 : f.hero == .ember ? 76 : 74)
                 let baseSpeed = isMidPhased ? DuelMidnightState.preciseShiftSpeed : heroWalkSpeed
-                // Plant boots solidly during Shadow Arena weapon/kick swings (zero mid-swing ice-skating!);
-                // authored footwork lunges drive forward step-ins instead.
-                let speed = (ruleset == .shadowArena && f.attack != nil) ? 0 : (baseSpeed * (f.attack == nil ? 10 : 4) / 10)
+                // Plant boots solidly during grounded Shadow Arena swings (zero mid-swing ice-skating!),
+                // while preserving horizontal air-control momentum during airborne jump-in attacks!
+                let speed = (ruleset == .shadowArena && f.attack != nil && f.y == 0) ? 0 : (baseSpeed * (f.attack == nil ? 10 : 4) / 10)
                 if f.attack?.move != .ultimate && !isChargingHeavy && speed > 0 {
                     f.x += min(1, max(-1, input.move)) * speed; f.walking = input.move != 0
                     f.movementDirection = min(1, max(-1, input.move))
@@ -2610,9 +2800,15 @@ public struct DuelGame: Equatable, Sendable {
                 }
                 let absDist = abs(foe.x - f.x)
                 let foeInHitstun = foe.stun > 0 && !foe.guarding
-                // Authentic SF4 Throw rule: Throws grab passive/blocking opponents AND allow simultaneous Throw Tech
-                // clashes when both fighters throw on the same tick, without hijacking attacks vs active strikes!
-                let foeBusy = (foe.attack.map { $0.move != .throwForward && $0.move != .throwBack } ?? false) || foe.y > 0
+                // Authentic SF4 Throw rule: Throws grab passive, blocking, AND recovering opponents (whiff/block throw punishes!),
+                // AND allow Throw Tech clashes on simultaneous throws, without hijacking attacks vs active startup/swinging strikes!
+                let foeBusy: Bool = {
+                    if foe.y > 0 { return true }
+                    guard let foeAtk = foe.attack else { return false }
+                    if foeAtk.move == .throwForward || foeAtk.move == .throwBack { return false }
+                    let foeData = moveData(forFighter: 1 - i, move: foeAtk.move, chargeTicks: foeAtk.chargeTicks)
+                    return foeAtk.age < foeData.startup + foeData.active
+                }()
                 var canCloseThrow = ruleset == .shadowArena && f.y == 0 && foe.y == 0 && !foeBusy &&
                     foe.knockdown == 0 && foe.invulnerable == 0 && !foeInHitstun && absDist <= Self.throwMaxDistance
                 // SF4 Cancel Tree:
@@ -3036,6 +3232,9 @@ public struct DuelGame: Equatable, Sendable {
                         (attack.move == .weaponForward || attack.move == .shogunFierceReprisal)
                     if isImpaleHolding {
                         // Plant Wu Yong's boots solidly while hoisting and flinging the impaled foe!
+                    } else if ruleset == .shadowArena && (attack.move == .throwForward || attack.move == .throwBack) && attack.age < 5 {
+                        // Snappy close grab lunge so back-walking doesn't trivially evade point-blank throws!
+                        f.x += f.facing * 20
                     } else if f.hero == .wuYong {
                         if (attack.move == .jab || attack.move == .cross || attack.move == .finisher) &&
                             input.move == f.facing && attack.age < (ruleset == .shadowArena ? 12 : 10) {
@@ -3054,12 +3253,15 @@ public struct DuelGame: Equatable, Sendable {
                     } else {
                         if attack.move == .skill1, f.hero != .gale, !(ruleset == .shadowArena && (f.hero == .ember || f.hero == .liu)), attack.age < 11 { f.x += f.facing * 115 }
                         if attack.move == .skill2, f.hero == .gale, attack.age < 7 { f.x -= f.facing * 85 }
+                        if attack.move == .skill2, f.hero == .liu, emperorState(i)?.isBeastForm == true, attack.age >= 4 && attack.age < 20 { f.x += f.facing * 102 }
                         if attack.move == .inquisitorLightSpin, attack.age < 12 { f.x += f.facing * 110 }
                         if attack.move == .inquisitorLightForward, attack.age < 14 { f.x += f.facing * 125 }
                         if attack.move == .inquisitorLightDown, attack.age < 10 { f.x += f.facing * 80 }
                         if attack.move == .emperorBeastShadowJump, attack.age >= 5 && attack.age < 19 { f.x += f.facing * (ruleset == .shadowArena ? 105 : 130) }
                         if attack.move == .legionShadowForward, attack.age >= 6 && attack.age < 22 { f.x += f.facing * (ruleset == .shadowArena ? 96 : 118) }
-                        if attack.move == .monkeyAscensionPlunge, attack.age < 20 { f.x += f.facing * (ruleset == .shadowArena ? 116 : 142) }
+                        if attack.move == .monkeyAscensionPlunge, attack.age < 20 {
+                            f.x += attack.chargeTicks == 1 ? (-f.facing * 88) : (f.facing * (ruleset == .shadowArena ? 116 : 142))
+                        }
                         if attack.move == .monkeyHeavenlyPillar, attack.age >= 5 && attack.age < 18 { f.x += f.facing * (ruleset == .shadowArena ? 78 : 92) }
                         if ruleset == .shadowArena, attack.move == .heavy, f.hero == .ember, attack.age >= 6 && attack.age < 22 { f.x += f.facing * 88 }
                         if ruleset == .shadowArena, attack.move == .heavy, f.hero == .gale, attack.age >= 8 && attack.age < 25 { f.x += f.facing * 42 }
@@ -3073,9 +3275,15 @@ public struct DuelGame: Equatable, Sendable {
         f.x = min(Self.rightWall, max(Self.leftWall, f.x)); fighters[i] = f
     }
     private mutating func separateBodies() {
-        guard abs(fighters[0].y - fighters[1].y) < 1250 else { return }
+        let airPassClearance = ruleset == .shadowArena ? 960 : 1250
+        guard abs(fighters[0].y - fighters[1].y) < airPassClearance else { return }
         if fighters.contains(where: { $0.isImpaled }) { return }
-        if fighters.contains(where: { ($0.attack?.move == .rollForward || $0.attack?.move == .dashForward) && $0.invulnerable > 0 }) { return }
+        if fighters.contains(where: {
+            guard let atk = $0.attack else { return false }
+            if atk.move == .rollForward { return $0.invulnerable > 0 || atk.age < 18 }
+            if atk.move == .dashForward { return $0.invulnerable > 0 }
+            return false
+        }) { return }
         let minWidth = ruleset == .shadowArena ? Self.shadowArenaBodyWidth : Self.bodyWidth
         let gap = fighters[1].x - fighters[0].x
         let overlap = minWidth - abs(gap)
@@ -3250,6 +3458,22 @@ public struct DuelGame: Equatable, Sendable {
                 target.flash = 6; fighters[defender] = target
                 return
             }
+            // Mechanism Talent — 孙登·如意反震 (Tier 1 Right): Back+Weapon Staff Spin deflects incoming non-unblockable melee pokes too!
+            if ruleset == .shadowArena && !isCompanion && target.hero == .ember &&
+                talent(for: defender).tier1 == .right && defAttack.move == .weaponBack &&
+                defAttack.age >= 3 && defAttack.age <= 10 && front &&
+                !data.breaksBlock && !data.isShadow && !data.isCritical && data.startup > 0 {
+                fighters[attacker].attack = nil
+                fighters[attacker].stun = 16
+                fighters[attacker].velocityX = -direction * 75
+                fighters[attacker].flash = 6
+                target.flash = 8
+                fighters[defender] = target
+                awardArenaEnergy(to: defender, amount: 12)
+                hitStop = max(hitStop, 7)
+                events.append(.bladeClash(x: (fighters[attacker].x + target.x) / 2, y: target.y + 1180))
+                return
+            }
         }
 
         // 4. Guard check — Throws, Form of Light, Flame Form, Shadow, Nocturne 4-stack & Block-Breakers shatter guard!
@@ -3276,12 +3500,16 @@ public struct DuelGame: Equatable, Sendable {
             }
         }()
 
-        let airborneOverheadBreaksCrouch = ruleset == .shadowArena && !isCompanion &&
-            fighters[attacker].y > 0 && hitZone == .high && target.isCrouching
+        let overheadBreaksCrouch = ruleset == .shadowArena && !isCompanion && target.isCrouching && (
+            (fighters[attacker].y > 0 && hitZone == .high) ||
+            move == .monkeyAscensionPlunge ||
+            (move == .heavy && data.hitZone == .high)
+        )
 
-        if !data.isThrow && target.guarding && front && !airborneOverheadBreaksCrouch {
+        if !data.isThrow && target.guarding && front && !overheadBreaksCrouch {
             if ruleset == .shadowArena && !attackerBreaksBlock && target.parryWindowTicks > 0 {
-                // Perfect Parry ("完美弹反!"): zero chip, full posture recovery, staggered attacker!
+                // Perfect Parry ("完美弹反!"): zero chip, full posture recovery, staggered melee attacker!
+                let isRemoteProjectile = data.startup == 0 && data.recovery == 0 && abs(fighters[attacker].x - target.x) > 1800
                 target.parryWindowTicks = 0
                 target.guardMeter = min(1000, target.guardMeter + 220)
                 target.stun = 0
@@ -3291,14 +3519,14 @@ public struct DuelGame: Equatable, Sendable {
                     target.parryEmpowerTicks = 180
                 }
                 fighters[defender] = target
-                awardArenaEnergy(to: defender, amount: 18)
+                awardArenaEnergy(to: defender, amount: isRemoteProjectile ? 28 : 18)
                 target = fighters[defender]
 
                 let thunderParry = hasRelic(.thunderParry, side: defender)
-                if !isCompanion {
+                if !isCompanion && !isRemoteProjectile {
                     fighters[attacker].attack = nil
                     fighters[attacker].guarding = false
-                    fighters[attacker].stun = thunderParry ? 38 : 32
+                    fighters[attacker].stun = thunderParry ? 42 : 32
                     fighters[attacker].velocityX = -direction * 42
                     fighters[attacker].flash = 10
                     if thunderParry {
@@ -3315,9 +3543,9 @@ public struct DuelGame: Equatable, Sendable {
                 return
             }
             if attackerBreaksBlock {
-                target.guardMeter = 0
+                target.guardMeter = ruleset == .shadowArena ? 420 : 0
                 target.guarding = false
-                target.stun = max(target.stun, monkeyPillarGuardBreak ? 34 : 24)
+                target.stun = max(target.stun, monkeyPillarGuardBreak ? 40 : 28)
                 events.append(.guardBreak(defender: defender))
             } else if ruleset == .shadowArena {
                 // High/Low guard pressure & manual crouch reward:
@@ -3330,11 +3558,16 @@ public struct DuelGame: Equatable, Sendable {
                 let guardDrain = hasRelic(.crimsonEdge, side: attacker) ? (lowAdjustedDrain * 150) / 100 : lowAdjustedDrain
                 target.guardMeter = max(0, target.guardMeter - guardDrain)
                 if target.guardMeter == 0 {
+                    let remAtk: Int = {
+                        guard !isCompanion, let atk = fighters[attacker].attack else { return 0 }
+                        let atkData = moveData(forFighter: attacker, move: atk.move, chargeTicks: atk.chargeTicks)
+                        return max(0, atkData.duration - atk.age)
+                    }()
                     target.guarding = false
-                    target.stun = 38
+                    target.stun = max(56, remAtk + 24)
                     target.guardMeter = 420
                     target.flash = 10
-                    target.velocityX = direction * 95
+                    target.velocityX = direction * 48
                     hitStop = max(hitStop, 7)
                     events.append(.guardBreak(defender: defender))
                     fighters[defender] = target
@@ -3344,27 +3577,59 @@ public struct DuelGame: Equatable, Sendable {
                 let scaledEnemyChip = (attacker == 1 && enemyDamageBps != 10000) ? max(1, (baseScaled * enemyDamageBps) / 10000) : baseScaled
                 let chip = cleanCrouchLowBlock ? 0 : max(12, (scaledEnemyChip * data.chipBps) / 10000)
                 let actualChip = min(chip, target.health)
-                if target.health - actualChip <= 0,
-                   case .legionKing(var defLK) = arenaKitStates[defender],
-                   !defLK.hasRevivedThisRound {
-                    defLK.triggerDarkIncarnation()
-                    arenaKitStates[defender] = .legionKing(defLK)
-                    let reviveHP = DuelLegionKingState.darkIncarnationReviveHP + (talent(for: defender).tier2 == .left ? 220 : 0)
-                    target.health = min(defenderMaxHP, reviveHP)
-                    target.energy = defLK.shadowEnergy
-                    target.invulnerable = DuelLegionKingState.darkIncarnationInvulnerableTicks
-                    target.stun = 0; target.knockdown = 0; target.guarding = false
-                    target.velocityX = 0; target.flash = 10
-                    if abs(fighters[attacker].x - target.x) <= 2400 {
-                        fighters[attacker].velocityX = -direction * 105
+                if target.health - actualChip <= 0 {
+                    if var defShogun = shogunStates[defender], !defShogun.reviveUsed, defShogun.companionPhase != .unconscious {
+                        defShogun.reviveUsed = true
+                        defShogun.agonyRemainingTicks = DuelShogunState.agonyDurationTicks
+                        defShogun.companionPhase = .follow
+                        defShogun.companionTimer = 0
+                        defShogun.companionCooldown = 0
+                        _ = defShogun.gainShadowEnergy(65)
+                        target.energy = defShogun.shadowEnergy
+                        shogunStates[defender] = defShogun
+                        let baseRevive = (defenderMaxHP * DuelShogunState.reviveHealth) / 1000
+                        target.health = min(defenderMaxHP, baseRevive + (talent(for: defender).tier3 == .right ? 240 : 0))
+                        target.invulnerable = 30
+                        target.stun = 0; target.knockdown = 0; target.guarding = false
+                        target.velocityX = 0; target.flash = 10
+                        if abs(fighters[attacker].x - target.x) <= 2400 {
+                            fighters[attacker].velocityX = -direction * 115
+                        }
+                        fighters[defender] = target
+                        events.append(.shogunRevived(fighter: defender))
+                        return
+                    } else if case .legionKing(var defLK) = arenaKitStates[defender], !defLK.hasRevivedThisRound {
+                        defLK.triggerDarkIncarnation()
+                        arenaKitStates[defender] = .legionKing(defLK)
+                        let reviveHP = DuelLegionKingState.darkIncarnationReviveHP + (talent(for: defender).tier2 == .left ? 220 : 0)
+                        target.health = min(defenderMaxHP, reviveHP)
+                        target.energy = defLK.shadowEnergy
+                        target.invulnerable = DuelLegionKingState.darkIncarnationInvulnerableTicks
+                        target.stun = 0; target.knockdown = 0; target.guarding = false
+                        target.velocityX = 0; target.flash = 10
+                        if abs(fighters[attacker].x - target.x) <= 2400 {
+                            fighters[attacker].velocityX = -direction * 195
+                        }
+                        fighters[defender] = target
+                        events.append(.legionDarkIncarnation(fighter: defender))
+                        return
+                    } else if defender == 0 && !phoenixAshUsed && hasRelic(.phoenixAsh, side: 0) {
+                        phoenixAshUsed = true
+                        target.health = max(1, (defenderMaxHP * 25) / 100)
+                        target.invulnerable = 24
+                        target.stun = 0; target.knockdown = 0; target.guarding = false
+                        target.velocityX = 0; target.flash = 10
+                        if abs(fighters[attacker].x - target.x) <= 2600 {
+                            fighters[attacker].velocityX = -direction * 115
+                        }
+                        fighters[defender] = target
+                        events.append(.shogunRevived(fighter: defender))
+                        return
                     }
-                    fighters[defender] = target
-                    events.append(.legionDarkIncarnation(fighter: defender))
-                    return
                 }
                 target.health -= actualChip
                 damageDealt[attacker] += actualChip
-                // Differentiated blockstun (light safe -3, spacing -7, sweeps/specials -11, heavies -17!)
+                // Differentiated blockstun (light safe -3, spacing -7, sweeps/specials -11, heavies -22!)
                 target.stun = data.blockStunTicks
                 target.guarding = target.health > 0
                 if target.health == 0 { target.knockdown = 43 }
@@ -3386,7 +3651,7 @@ public struct DuelGame: Equatable, Sendable {
                     case .emperor(var atkEmp):
                         let gain = energyWithRelicBonus((!atkEmp.isBeastForm && atkTalent.tier1 == .left) ? 10 : 8, for: attacker)
                         atkEmp.gainShadow(gain)
-                        if atkEmp.isBeastForm && !data.isThrow && !move.isKick {
+                        if atkEmp.isBeastForm && data.startup > 0 && !data.isThrow && !move.isKick {
                             let baseHeal = DuelEmperorState.beastGuardLifestealHP
                             let heal = atkTalent.tier2 == .left ? (baseHeal * 135) / 100 : baseHeal
                             fighters[attacker].health = min(attackerMaxHP, fighters[attacker].health + heal)
@@ -3484,9 +3749,14 @@ public struct DuelGame: Equatable, Sendable {
         var midnightNocturneFired = false
 
         // Counter-Hit & Whiff/Recovery Punish ("破招!"): interrupting startup OR punishing recovery!
+        let atkTalent = talent(for: attacker)
+        let defTalent = talent(for: defender)
         if ruleset == .shadowArena && !isCompanion && !data.isThrow, let defAttack = target.attack {
             let defData = moveData(forFighter: defender, move: defAttack.move, chargeTicks: defAttack.chargeTicks)
-            let defArmored = defData.armorStart >= 0 && defAttack.age >= defData.armorStart && defAttack.age < defData.armorEnd
+            let defEarlyArmor = target.hero == .gale && defAttack.move == .heavy && defTalent.tier1 == .right
+            let armorStart = defEarlyArmor ? min(5, defData.armorStart >= 0 ? defData.armorStart : 5) : defData.armorStart
+            let armorEnd = defEarlyArmor ? max(defData.armorEnd, defData.startup + defData.active) : defData.armorEnd
+            let defArmored = armorStart >= 0 && defAttack.age >= armorStart && defAttack.age < armorEnd
             let isStartupInterrupt = defAttack.age < defData.startup
             let isRecoveryPunish = defAttack.age >= defData.startup + defData.active
             if (isStartupInterrupt || isRecoveryPunish) && !defArmored {
@@ -3524,8 +3794,8 @@ public struct DuelGame: Equatable, Sendable {
             }
         }
 
-        // Authentic Shadow Fight Head Hit (+20% bonus when the blade/kick physically intersects Head hurt capsule!).
-        if ruleset == .shadowArena && !isCompanion && !data.isThrow && (hitZone == .high || data.hitZone == .high) {
+        // Authentic Shadow Fight Head Hit (+20% bonus strictly when the blade/kick physically intersects Head hurt capsule!).
+        if ruleset == .shadowArena && !isCompanion && !data.isThrow && hitZone == .high {
             damage = (damage * 120) / 100
             effectiveHitStop += 1
             headHitTriggered = true
@@ -3666,14 +3936,13 @@ public struct DuelGame: Equatable, Sendable {
         }
 
         // Per-hero 3-tier binary talent modifiers (zero effect when talent == .standard).
-        let atkTalent = talent(for: attacker)
-        let defTalent = talent(for: defender)
         if isCompanion && shogunStates[attacker] != nil && atkTalent.tier1 == .right {
             effectiveStun += 12
         }
         var talentGuaranteedCrit = false
         var talentBonusCritPct = 0
         var emperorTransformJuggleLaunch = false
+        let monkeyFullEnergyPillar = move == .monkeyHeavenlyPillar && (fighters[attacker].attack?.chargeTicks ?? 0) == 1
         if !isCompanion && ruleset == .shadowArena {
             switch fighters[attacker].hero {
             case .wuYong:
@@ -3687,10 +3956,11 @@ public struct DuelGame: Equatable, Sendable {
                     damage = (damage * 114) / 100
                 }
             case .liu:
+                let isBeastShadow = move == .emperorBeastShadowJump || (move == .skill2 && emperorState(attacker)?.isBeastForm == true)
                 if move == .emperorTransform && atkTalent.tier3 == .left {
                     damage = (damage * 125) / 100
                     emperorTransformJuggleLaunch = true
-                } else if move == .emperorBeastShadowJump && atkTalent.tier2 == .right {
+                } else if isBeastShadow && atkTalent.tier2 == .right {
                     damage = (damage * 116) / 100
                 }
                 if emperorState(attacker)?.isBeastForm == true && atkTalent.tier3 == .right {
@@ -3704,7 +3974,7 @@ public struct DuelGame: Equatable, Sendable {
                 }
                 if atkTalent.tier3 == .left && !move.isKick && !data.isThrow {
                     let isLowHP = target.health * 100 <= defenderMaxHP * 22
-                    let isGuardBroken = !target.guarding && target.stun >= 24
+                    let isGuardBroken = target.guardMeter == 0 || (!target.guarding && target.stun >= 36)
                     if isLowHP || isGuardBroken {
                         // Mechanism Talent — 军团处决: +45% Execution Strike on low-HP or guard-broken foes!
                         damage = (damage * 145) / 100
@@ -3715,8 +3985,11 @@ public struct DuelGame: Equatable, Sendable {
                 if move == .monkeyAscensionPlunge && atkTalent.tier2 == .left {
                     talentGuaranteedCrit = true
                 }
+                if monkeyFullEnergyPillar {
+                    damage = (damage * 125) / 100
+                }
                 if move == .monkeyHeavenlyPillar && atkTalent.tier2 == .right {
-                    damage = (damage * 115) / 100
+                    damage = (damage * 120) / 100
                 }
                 if atkTalent.tier3 == .left && !move.isKick && !data.isThrow {
                     damage = (damage * 108) / 100
@@ -3743,10 +4016,10 @@ public struct DuelGame: Equatable, Sendable {
             }
         }
 
-        // Check unbreakable hyper-armor (Shogun kick / Legion King Heavy / Nonna Great Axe / Inquisitor Deliverance).
+        // Check unbreakable hyper-armor (Shogun kick / Legion King Heavy / Beast Form / Nonna Great Axe / Inquisitor Deliverance).
         var armored = false
         if !cataclysmConsumed && !nonnaExecuted && !data.isThrow, let defAttack = target.attack {
-            let defData = moveData(defAttack.move, hero: target.hero, chargeTicks: defAttack.chargeTicks)
+            let defData = moveData(forFighter: defender, move: defAttack.move, chargeTicks: defAttack.chargeTicks)
             let legionEarlyArmor = ruleset == .shadowArena && target.hero == .gale && defAttack.move == .heavy && defTalent.tier1 == .right
             let armorStart = legionEarlyArmor ? min(5, defData.armorStart >= 0 ? defData.armorStart : 5) : defData.armorStart
             let armorEnd = legionEarlyArmor ? max(defData.armorEnd, defData.startup + defData.active) : defData.armorEnd
@@ -3770,9 +4043,10 @@ public struct DuelGame: Equatable, Sendable {
         var legionRevived = false
         var shogunRevived = false
 
-        // SF4-calibrated single-hit burst ceiling (16% max HP) prevents stacked CH + Head + Crit + Talent bursts from 3-shotting fighters.
+        // SF4-calibrated single-hit burst ceiling (16% normals, 22% Shadow Arts) preserves heavy Shadow payoff without 3-shotting!
         if ruleset == .shadowArena && !cataclysmConsumed && !nonnaExecuted && !(attacker == 1 && enemyDamageBps > 15000) {
-            damage = min(damage, max(1, (defenderMaxHP * 16) / 100))
+            let ceilingPct = data.isShadow ? 22 : 16
+            damage = min(damage, max(1, (defenderMaxHP * ceilingPct) / 100))
         }
 
         // Overlord of Oppression (Shogun) OR Dark Incarnation (Legion King): single-trigger lethal cheat-death!
@@ -3820,7 +4094,7 @@ public struct DuelGame: Equatable, Sendable {
             target.attack = nil
             target.guarding = false
             if abs(fighters[attacker].x - target.x) <= 2400 {
-                fighters[attacker].velocityX = -direction * 105
+                fighters[attacker].velocityX = -direction * 195
             }
             effectiveHitStop = max(effectiveHitStop, 10)
             events.append(.legionDarkIncarnation(fighter: defender))
@@ -3946,10 +4220,22 @@ public struct DuelGame: Equatable, Sendable {
                 let heal = (damage * 30) / 100
                 fighters[attacker].health = min(attackerMaxHP, fighters[attacker].health + heal)
                 if !cataclysmConsumed, var atkShogun = shogunStates[attacker], atkShogun.shadowPhase == .shadowForm {
-                    atkShogun.enterCataclysm()
-                    shogunStates[attacker] = atkShogun
-                    fighters[attacker].energy = atkShogun.shadowEnergy
-                    handleShogunPhaseTransition(owner: attacker, phase: .cataclysm)
+                    if ruleset == .shadowArena {
+                        // Balanced Shadow Arena escalation: landing a Shadow Art builds +45 toward 200 Cataclysm instead of 1-hit instant nuke!
+                        if let phase = atkShogun.gainShadowEnergy(45) {
+                            shogunStates[attacker] = atkShogun
+                            fighters[attacker].energy = atkShogun.shadowEnergy
+                            handleShogunPhaseTransition(owner: attacker, phase: phase)
+                        } else {
+                            shogunStates[attacker] = atkShogun
+                            fighters[attacker].energy = atkShogun.shadowEnergy
+                        }
+                    } else {
+                        atkShogun.enterCataclysm()
+                        shogunStates[attacker] = atkShogun
+                        fighters[attacker].energy = atkShogun.shadowEnergy
+                        handleShogunPhaseTransition(owner: attacker, phase: .cataclysm)
+                    }
                 }
             } else {
                 // Mechanism Talent — 吴庸·影刃噬魂 (Tier 2 Left): Shadow Form weapon strikes heal 15% of damage dealt!
@@ -3965,12 +4251,12 @@ public struct DuelGame: Equatable, Sendable {
         } else {
             switch arenaKitStates[attacker] {
             case .emperor(var atkEmp):
-                if move != .emperorTransform && move != .emperorBeastShadowJump {
+                if move != .emperorTransform && move != .emperorBeastShadowJump && !(atkEmp.isBeastForm && move == .skill2) {
                     let baseGain = move == .heavy ? 24 : move == .skill1 ? 14 : 18
                     let gain = energyWithRelicBonus((!atkEmp.isBeastForm && atkTalent.tier1 == .left) ? (baseGain * 125) / 100 : baseGain, for: attacker)
                     atkEmp.gainShadow(gain)
                 }
-                if atkEmp.isBeastForm && move != .emperorTransform && !data.isThrow && !move.isKick {
+                if atkEmp.isBeastForm && data.startup > 0 && move != .emperorTransform && !data.isThrow && !move.isKick {
                     let baseHeal = DuelEmperorState.beastHitLifestealHP
                     let heal = atkTalent.tier2 == .left ? (baseHeal * 135) / 100 : baseHeal
                     fighters[attacker].health = min(attackerMaxHP, fighters[attacker].health + heal)
@@ -3992,10 +4278,15 @@ public struct DuelGame: Equatable, Sendable {
                     let pulledX: Int = direction > 0 ? min(target.x, sweetSpotX) : max(target.x, sweetSpotX)
                     target.x = min(Self.rightWall, max(Self.leftWall, pulledX))
                     target.knockdown = 0
-                    target.stun = 36
-                    target.velocityY = DuelLegionKingState.chainLiftVelocityY
+                    target.stun = 42
+                    target.velocityY = max(DuelLegionKingState.chainLiftVelocityY, 215)
                     target.velocityX = -direction * 32
                     target.juggleHits = 0
+                    if var casterAtk = fighters[attacker].attack {
+                        let d = moveData(forFighter: attacker, move: casterAtk.move, chargeTicks: casterAtk.chargeTicks)
+                        casterAtk.age = max(casterAtk.age, d.duration - 12)
+                        fighters[attacker].attack = casterAtk
+                    }
                     atkLK.chainSnagged = true
                     atkLK.chainActiveTicks = max(atkLK.chainActiveTicks, 18)
                     atkLK.chainTargetX = target.x
@@ -4007,7 +4298,7 @@ public struct DuelGame: Equatable, Sendable {
 
             case .monkeyKing(var atkMK):
                 if move == .monkeyHeavenlyPillar {
-                    atkMK.heavenlyAuraTicks = DuelMonkeyKingState.heavenlyAuraDurationTicks
+                    atkMK.heavenlyAuraTicks = monkeyFullEnergyPillar ? 360 : DuelMonkeyKingState.heavenlyAuraDurationTicks
                     events.append(.monkeyPillarSlam(attacker: attacker, damage: damage))
                 } else {
                     let gain = energyWithRelicBonus(move == .monkeyAscensionPlunge ? 24 : move == .heavy ? 20 : 15, for: attacker)
@@ -4164,7 +4455,7 @@ public struct DuelGame: Equatable, Sendable {
         // Knockback application: in `.shadowArena` use VELOCITY-BASED SLIDING KNOCKBACK (applied AFTER hitStop!),
         // never teleporting victim in mid-air before hitStop finishes!
         let wuYongImpaleLatch = ruleset == .shadowArena && !isCompanion && !armored &&
-            !legionRevived && !shogunRevived && target.health > 0 &&
+            !cataclysmConsumed && !legionRevived && !shogunRevived && target.health > 0 &&
             fighters[attacker].hero == .wuYong &&
             (move == .weaponForward || move == .shogunFierceReprisal) &&
             target.y <= 450 && target.knockdown == 0 && !target.isImpaled &&
@@ -4204,7 +4495,16 @@ public struct DuelGame: Equatable, Sendable {
             let pulledX = fighters[attacker].x + direction * 760
             if ruleset == .shadowArena {
                 target.x = min(Self.rightWall, max(Self.leftWall, pulledX))
-                target.velocityX = direction * 95
+                target.velocityX = direction * 68
+                target.velocityY = 215
+                target.stun = 42
+                target.knockdown = 0
+                target.juggleHits = 0
+                if var casterAtk = fighters[attacker].attack {
+                    let d = moveData(forFighter: attacker, move: casterAtk.move, chargeTicks: casterAtk.chargeTicks)
+                    casterAtk.age = max(casterAtk.age, d.duration - 14)
+                    fighters[attacker].attack = casterAtk
+                }
             } else {
                 target.x = min(Self.rightWall, max(Self.leftWall, pulledX + direction * data.push))
             }
@@ -4423,8 +4723,16 @@ public struct DuelGame: Equatable, Sendable {
         let distance = abs(me.x - foe.x), toward = foe.x > me.x ? 1 : -1
         input = .neutral
         let preferred = ruleset == .shadowArena
-            ? (me.hero == .gale ? 1560 : me.hero == .wuYong ? 1380 : me.hero == .liu ? 1140 : 1280)
+            ? (me.hero == .gale ? 1560 : me.hero == .wuYong ? 1380 : me.hero == .liu ? (emperorState(1)?.isBeastForm == true ? 1280 : 1120) : 1340)
             : (me.hero == .gale ? 1700 : me.hero == .wuYong ? 1200 : 900)
+        let maxMeleeRange: Int = {
+            switch me.hero {
+            case .gale: return 1780
+            case .wuYong: return 1680
+            case .ember: return 1720
+            case .liu: return emperorState(1)?.isBeastForm == true ? 1520 : 1320
+            }
+        }()
         if ruleset == .shadowArena {
             // 0. True SF4 Wake-up (Okizeme) decisions when knocked down!
             if me.knockdown > 0 && me.knockdown <= 24 && me.y == 0 && me.health > 0 {
@@ -4442,6 +4750,15 @@ public struct DuelGame: Equatable, Sendable {
             }
             // If this was an urgent off-interval tick and not waking up, only run high-priority defense/juggle checks.
             let isMainDecisionTick = (frame % interval == 0)
+
+            // 0a. Cancel forward dash straight into a crisp strike once inside hero weapon reach!
+            if difficulty != .learning, me.attack?.move == .dashForward, distance <= maxMeleeRange,
+               foe.knockdown == 0, choice < (difficulty == .master ? 84 : 60) {
+                input.move = toward
+                input.weaponCommand = distance < 1100 ? .weapon : .weaponForward
+                botHeld = Input(move: 0)
+                return input
+            }
 
             // 0b. Juggle / Chain-Snag / Wall-Splat / Despotism combo follow-up!
             if difficulty != .learning && foe.y > 0 && foe.juggleHits < 2 && foe.invulnerable == 0 &&
@@ -4522,9 +4839,9 @@ public struct DuelGame: Equatable, Sendable {
             if difficulty == .master {
                 if let foeAtk = foe.attack {
                     let foeData = moveData(forFighter: 0, move: foeAtk.move, chargeTicks: foeAtk.chargeTicks)
-                    let isUnblockableThreat = foeData.breaksBlock || foeData.isShadow || foeAtk.move == .heavy
+                    let isUnblockableThreat = foeData.breaksBlock || foeData.isShadow || (foeAtk.move == .heavy && distance < 1300)
                     // Human reaction floor (>=9 ticks / 150ms) and fair 78% read rate so baits can beat Master AI.
-                    if isUnblockableThreat && foeAtk.age >= 9 && foeAtk.age < foeData.startup + 2 &&
+                    if isUnblockableThreat && guardRecoveryTicks[1] == 0 && foeAtk.age >= 9 && foeAtk.age < foeData.startup + 2 &&
                        distance < foeData.reach + 360 && choice < 78 {
                         if foeData.hitZone == .low || foeAtk.move == .legionShadowDown {
                             input.move = distance < 1500 ? toward : -toward
@@ -4546,13 +4863,13 @@ public struct DuelGame: Equatable, Sendable {
                         botHeld = Input(move: 0, guardHeld: false)
                         return input
                     }
-                    // Whiff punish during opponent recovery!
-                    if foeAtk.age >= foeData.startup + foeData.active && !foeAtk.connected && distance < preferred + 450 {
+                    // Fast whiff punish during opponent recovery (uses crisp .weapon/.weaponForward instead of 27f .heavy!).
+                    if foeAtk.age >= foeData.startup + foeData.active && !foeAtk.connected && distance < maxMeleeRange + 320 {
                         input.move = toward
-                        if distance > preferred - 100 {
+                        if distance > maxMeleeRange - 80 {
                             input.dashDirection = toward
                         } else {
-                            input.weaponCommand = distance < 1050 ? .weaponForward : .heavy
+                            input.weaponCommand = distance < 1100 ? .weapon : .weaponForward
                         }
                         botHeld = Input(move: input.move)
                         return input
@@ -4560,7 +4877,7 @@ public struct DuelGame: Equatable, Sendable {
                 }
                 // Player habit counter: read repeated attacks in the last 6 player commits.
                 let habit = playerMostRepeatedHabit()
-                if habit.count >= 3 && distance < 2100 && choice < 68 {
+                if habit.count >= 3 && distance < 2200 && choice < 68 {
                     if habit.tag == 13 || habit.tag == 18 {
                         // Spamming low sweep (.weaponDown / .kickDown) -> jump in or crouch-block!
                         if choice < 42 {
@@ -4577,6 +4894,28 @@ public struct DuelGame: Equatable, Sendable {
                         input.move = toward
                         input.vertical = -1
                         botHeld = Input(move: input.move)
+                        return input
+                    } else if habit.tag == 3 || habit.tag == 36 {
+                        // Spamming Heavy or Heavenly Pillar -> evasive roll or back-dash punish!
+                        if guardRecoveryTicks[1] == 0 && distance < 1650 {
+                            input.move = distance < 1150 ? toward : -toward
+                            input.vertical = -1
+                        } else {
+                            input.dashDirection = -toward
+                        }
+                        botHeld = Input(move: input.move)
+                        return input
+                    } else if (habit.tag == 0 || habit.tag == 11) && distance < 1550 {
+                        // Spamming jab or forward poke -> back-step whiff bait or armored/parry read!
+                        if choice < 46 {
+                            input.dashDirection = -toward
+                        } else if me.parryCooldownTicks == 0 {
+                            input.move = 0
+                            input.guardHeld = true
+                        } else {
+                            input.weaponCommand = .weaponBack
+                        }
+                        botHeld = Input(move: 0)
                         return input
                     } else if (habit.tag == 20 || habit.tag == 21 || habit.tag == 15) && distance < 1150 {
                         // Spamming throw or kick -> back-hop or fast kick counter!
@@ -4604,8 +4943,20 @@ public struct DuelGame: Equatable, Sendable {
                 }
             }
 
-            // If this was only an urgent check tick and none of the urgent triggers fired, keep current neutral/hold.
-            if !isMainDecisionTick { return botHeld }
+            // If this was an urgent off-interval defense tick, guard readable incoming pokes instead of walking face-first into them!
+            if !isMainDecisionTick {
+                if difficulty != .learning, let foeAtk = foe.attack, foeAtk.age >= 9,
+                   distance < maxMeleeRange + 220, choice < (difficulty == .master ? 74 : 56) {
+                    let foeData = moveData(forFighter: 0, move: foeAtk.move, chargeTicks: foeAtk.chargeTicks)
+                    if foeData.hitZone == .low && choice < (difficulty == .master ? 50 : 28) {
+                        botHeld = Input(move: 0, vertical: -1)
+                    } else {
+                        botHeld = Input(move: distance < 1100 ? -toward : 0)
+                    }
+                    return botHeld
+                }
+                return botHeld
+            }
 
             // SF4-style fundamentals (normal & master): punish unsafe blocked moves and keep pressure on a
             // confirmed hit instead of passively backing off.
@@ -4614,7 +4965,7 @@ public struct DuelGame: Equatable, Sendable {
                 let foeRemaining = max(0, foeData.duration - foeAtk.age)
                 let inRecovery = foeAtk.age >= foeData.startup + foeData.active
                 let punishable = foeAtk.connected && inRecovery && me.guarding && foeRemaining > me.stun + 6
-                if punishable && distance < 1350 && choice < (difficulty == .master ? 82 : 42) {
+                if punishable && distance < maxMeleeRange && choice < (difficulty == .master ? 82 : 42) {
                     input.move = toward
                     input.weaponCommand = distance < 1080 ? .weapon : .weaponForward
                     botHeld = Input(move: input.move)
@@ -4622,7 +4973,7 @@ public struct DuelGame: Equatable, Sendable {
                 }
             }
             if difficulty != .learning, let myAtk = me.attack, myAtk.connected,
-               foe.stun > 0, !foe.guarding, foe.knockdown == 0, distance < 1350,
+               foe.stun > 0, !foe.guarding, foe.knockdown == 0, distance < maxMeleeRange,
                choice < (difficulty == .master ? 84 : 50) {
                 // Confirmed hit: buffer the next string link (jab -> cross -> finisher via the combo queue).
                 input.weaponCommand = .weapon
@@ -4649,7 +5000,7 @@ public struct DuelGame: Equatable, Sendable {
                case .midnight(let mid) = arenaKitStates[1], mid.canUseBlink {
                 input.move = -toward
                 input.weaponCommand = .shadow
-            } else if foe.attack != nil && distance < 1700 && choice < guardChance {
+            } else if foe.attack != nil && distance < 1750 && choice < guardChance {
                 // Crouch-block incoming low sweeps when readable!
                 let foeLow = foe.attack.map { moveData(forFighter: 0, move: $0.move, chargeTicks: $0.chargeTicks).hitZone == .low && $0.age >= 8 } ?? false
                 if foeLow && difficulty != .learning && choice < (difficulty == .master ? 48 : 26) {
@@ -4666,11 +5017,11 @@ public struct DuelGame: Equatable, Sendable {
                 if shogun.canUseShadowAbility && distance < 2200 && foe.y == 0 && choice < (difficulty == .master ? 70 : 52) {
                     input.move = distance > 1500 ? -toward : toward
                     input.weaponCommand = .shadow
-                } else if shogun.isCompanionAvailable && abs(foe.x - shogun.companionX) < 1050 && choice < (difficulty == .master ? 64 : 48) {
+                } else if shogun.isCompanionAvailable && distance <= 2800 && foe.y == 0 && foe.knockdown == 0 && choice < (difficulty == .master ? 64 : 48) {
                     input.weaponCommand = .ranged
                 } else if foe.attack != nil && distance < 1250 && shogun.canUseRuthlessKick && choice < (difficulty == .master ? 60 : 42) {
                     input.weaponCommand = .kickForward
-                } else if distance < 1500 && choice < neutralSwingChance {
+                } else if distance < maxMeleeRange && choice < neutralSwingChance {
                     // Wu Yong iaido gameplan: disciplined pokes, anti-air weaponUp, whiff-punish weaponForward/heavy.
                     if foe.y > 0 {
                         input.weaponCommand = .weaponUp
@@ -4718,7 +5069,7 @@ public struct DuelGame: Equatable, Sendable {
                 input.dashDirection = toward
             } else if difficulty != .learning && foe.attack != nil && distance < 1150 && choice >= 72 && choice < 86 {
                 input.dashDirection = -toward
-            } else if distance < 1500 && choice < neutralSwingChance {
+            } else if distance < maxMeleeRange && choice < neutralSwingChance {
                 // Hero-authentic neutral & pressure move pools (breathes in neutral instead of spamming every beat).
                 if foe.y > 0 {
                     input.weaponCommand = distance < 1100 ? .kickUp : .weaponUp

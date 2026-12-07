@@ -44,6 +44,7 @@ final class DuelControlPreferences: ObservableObject {
     }
 
     static let shared = DuelControlPreferences()
+    static let didChangeNotification = Notification.Name("com.kriswu.bladerift.controlPreferencesDidChange")
 
     private enum Keys {
         static let floatingJoystick = "com.kriswu.bladerift.pref.floatingJoystick"
@@ -52,6 +53,8 @@ final class DuelControlPreferences: ObservableObject {
         static let hudOpacity = "com.kriswu.bladerift.pref.hudOpacity"
         static let hapticsEnabled = "com.kriswu.bladerift.pref.hapticsEnabled"
         static let graphicsTier = "com.kriswu.bladerift.pref.graphicsTier"
+        static let bgmMuted = "com.kriswu.bladerift.pref.bgmMuted"
+        static let sfxMuted = "com.kriswu.bladerift.pref.sfxMuted"
     }
 
     @Published var floatingJoystick: Bool {
@@ -72,6 +75,15 @@ final class DuelControlPreferences: ObservableObject {
     @Published var graphicsTier: GraphicsTierPreference {
         didSet { persist() }
     }
+    @Published var bgmMuted: Bool {
+        didSet {
+            persist()
+            DuelAdaptiveBGM.shared.refreshMuteState()
+        }
+    }
+    @Published var sfxMuted: Bool {
+        didSet { persist() }
+    }
 
     private let defaults: UserDefaults
     private var suppressPersist = false
@@ -88,6 +100,8 @@ final class DuelControlPreferences: ObservableObject {
         let hasHaptics = defaults.object(forKey: Keys.hapticsEnabled) != nil
         self.hapticsEnabled = hasHaptics ? defaults.bool(forKey: Keys.hapticsEnabled) : true
         self.graphicsTier = GraphicsTierPreference(rawValue: defaults.string(forKey: Keys.graphicsTier) ?? "") ?? .auto
+        self.bgmMuted = defaults.bool(forKey: Keys.bgmMuted)
+        self.sfxMuted = defaults.bool(forKey: Keys.sfxMuted)
     }
 
     func resetDefaults() {
@@ -98,8 +112,11 @@ final class DuelControlPreferences: ObservableObject {
         hudOpacity = 1.0
         hapticsEnabled = true
         graphicsTier = .auto
+        bgmMuted = false
+        sfxMuted = false
         suppressPersist = false
         persist()
+        DuelAdaptiveBGM.shared.refreshMuteState()
     }
 
     private func persist() {
@@ -110,6 +127,8 @@ final class DuelControlPreferences: ObservableObject {
         defaults.set(hudOpacity, forKey: Keys.hudOpacity)
         defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled)
         defaults.set(graphicsTier.rawValue, forKey: Keys.graphicsTier)
+        defaults.set(bgmMuted, forKey: Keys.bgmMuted)
+        defaults.set(sfxMuted, forKey: Keys.sfxMuted)
         DuelCloudSyncStore.shared.pushControlPreferences(
             floatingJoystick: floatingJoystick,
             controlStyleRaw: controlStyle.rawValue,
@@ -117,6 +136,7 @@ final class DuelControlPreferences: ObservableObject {
             hudOpacity: hudOpacity,
             hapticsEnabled: hapticsEnabled
         )
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     func applyCloudSnapshot(
@@ -133,5 +153,6 @@ final class DuelControlPreferences: ObservableObject {
         if let o = hudOpacity, o >= 0.45, o <= 1.0 { self.hudOpacity = o }
         if let h = hapticsEnabled { self.hapticsEnabled = h }
         suppressPersist = false
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 }

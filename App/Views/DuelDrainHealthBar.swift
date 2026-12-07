@@ -166,10 +166,24 @@ struct DuelDrainHealthBar: View {
         .onAppear {
             lagged = fraction
             previousFraction = fraction
-            criticalPulse = isCritical
+            if isCritical {
+                withAnimation(.easeInOut(duration: 0.58).repeatForever(autoreverses: true)) {
+                    criticalPulse = true
+                }
+            } else {
+                criticalPulse = false
+            }
         }
         .onChange(of: isCritical) { nowCritical in
-            criticalPulse = nowCritical
+            if nowCritical {
+                withAnimation(.easeInOut(duration: 0.58).repeatForever(autoreverses: true)) {
+                    criticalPulse = true
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    criticalPulse = false
+                }
+            }
         }
         .onChange(of: health) { _ in
             let target = fraction
@@ -194,7 +208,7 @@ struct DuelDrainHealthBar: View {
     }
 }
 
-/// Bold slanted SF4 Shadow / Energy gauge flush beneath the health bar with crisp ready glow.
+/// Bold slanted SF4 Shadow / Energy gauge flush beneath the health bar with crisp animated ready glow.
 struct DuelSlantedMeterBar: View {
     let value: Int
     let maximum: Int
@@ -216,7 +230,7 @@ struct DuelSlantedMeterBar: View {
                 Color(red: 0.03, green: 0.05, blue: 0.09, opacity: 0.90)
                 LinearGradient(
                     colors: [
-                        Color.white.opacity(readyGlow ? 0.78 : 0.34),
+                        Color.white.opacity(readyGlow ? (pulse ? 0.92 : 0.52) : 0.34),
                         fillColor.opacity(1.0),
                         fillColor.opacity(0.76),
                     ],
@@ -224,7 +238,7 @@ struct DuelSlantedMeterBar: View {
                 )
                 .frame(width: w * fraction)
                 VStack(spacing: 0) {
-                    Color.white.opacity(readyGlow ? 0.55 : 0.25).frame(height: 1.2)
+                    Color.white.opacity(readyGlow ? (pulse ? 0.72 : 0.36) : 0.25).frame(height: 1.2)
                     Spacer(minLength: 0)
                 }
                 .frame(width: w * fraction)
@@ -233,28 +247,51 @@ struct DuelSlantedMeterBar: View {
             .overlay(
                 ZStack {
                     shape.stroke(Color.black.opacity(0.82), lineWidth: 1.8)
-                    shape.stroke(readyGlow ? fillColor.opacity(0.95) : Color(red: 0.70, green: 0.76, blue: 0.84, opacity: 0.48),
-                                 lineWidth: readyGlow ? 1.55 : 0.85)
+                    shape.stroke(
+                        readyGlow
+                            ? fillColor.opacity(pulse ? 1.0 : 0.58)
+                            : Color(red: 0.70, green: 0.76, blue: 0.84, opacity: 0.48),
+                        lineWidth: readyGlow ? (pulse ? 1.85 : 1.25) : 0.85
+                    )
                 }
+            )
+            .shadow(
+                color: readyGlow ? fillColor.opacity(pulse ? 0.78 : 0.28) : .clear,
+                radius: pulse ? 5.5 : 2.0, x: 0, y: 0
             )
         }
         .onAppear {
-            pulse = readyGlow
+            if readyGlow {
+                withAnimation(.easeInOut(duration: 0.72).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            } else {
+                pulse = false
+            }
         }
         .onChange(of: readyGlow) { ready in
-            pulse = ready
+            if ready {
+                withAnimation(.easeInOut(duration: 0.72).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    pulse = false
+                }
+            }
         }
         .accessibilityHidden(true)
     }
 }
 
-/// Sleek 3.5pt slanted Posture / Guard Integrity bar rendered below the health bar.
-/// Shifts from forged platinum-silver to blazing amber/crimson when nearing Guard Break (<32%) and flashes on Guard Break!
+/// Crisp 5.5pt slanted Posture / Guard Integrity bar rendered below the health bar with 25/50/75% fracture dividers.
+/// Shifts from forged platinum-silver to blazing amber/crimson with pulsing warning when nearing Guard Break (<32%).
 struct DuelGuardIntegrityBar: View {
     let value: Int
     let maximum: Int
     let mirrored: Bool
     @State private var shatterFlash: Double = 0
+    @State private var dangerPulse = false
 
     private var fraction: Double {
         guard maximum > 0 else { return 0 }
@@ -272,22 +309,62 @@ struct DuelGuardIntegrityBar: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
+        let danger = fraction > 0 && fraction <= 0.32
+        return GeometryReader { geo in
             let w = geo.size.width
-            let shape = DuelSlantedBarShape(slant: 3.5, mirrored: mirrored)
-            let danger = fraction <= 0.32
+            let shape = DuelSlantedBarShape(slant: 4.0, mirrored: mirrored)
             ZStack(alignment: mirrored ? .trailing : .leading) {
-                Color(red: 0.03, green: 0.04, blue: 0.06, opacity: 0.84)
+                Color(red: 0.03, green: 0.04, blue: 0.06, opacity: 0.88)
                 LinearGradient(
-                    colors: [Color.white.opacity(danger ? 0.72 : 0.55), barColor, barColor.opacity(0.78)],
+                    colors: [Color.white.opacity(danger ? (dangerPulse ? 0.88 : 0.48) : 0.58), barColor, barColor.opacity(0.76)],
                     startPoint: .top, endPoint: .bottom
                 )
                 .frame(width: w * fraction)
+                // Crisp 25% / 50% / 75% posture fracture tick dividers
+                HStack(spacing: 0) {
+                    ForEach(1..<4, id: \.self) { idx in
+                        Spacer(minLength: 0)
+                        Rectangle()
+                            .fill(Color.black.opacity(idx == 2 ? 0.62 : 0.46))
+                            .frame(width: idx == 2 ? 1.3 : 1.0)
+                    }
+                    Spacer(minLength: 0)
+                }
                 Color(red: 1.0, green: 0.28, blue: 0.18).opacity(shatterFlash)
             }
             .clipShape(shape)
-            .overlay(shape.stroke(danger || shatterFlash > 0.05 ? Color(red: 1.0, green: 0.34, blue: 0.20, opacity: 0.95) : Color.black.opacity(0.72), lineWidth: danger ? 1.2 : 0.9))
-            .shadow(color: danger || shatterFlash > 0.05 ? Color(red: 1.0, green: 0.30, blue: 0.16, opacity: 0.90) : .clear, radius: 4.5, x: 0, y: 0)
+            .overlay(
+                shape.stroke(
+                    danger || shatterFlash > 0.05
+                        ? Color(red: 1.0, green: 0.34, blue: 0.20, opacity: dangerPulse || shatterFlash > 0.05 ? 1.0 : 0.56)
+                        : Color.black.opacity(0.76),
+                    lineWidth: danger ? 1.3 : 0.95
+                )
+            )
+            .shadow(
+                color: danger || shatterFlash > 0.05
+                    ? Color(red: 1.0, green: 0.30, blue: 0.16, opacity: dangerPulse || shatterFlash > 0.05 ? 0.92 : 0.38)
+                    : .clear,
+                radius: dangerPulse ? 5.5 : 3.0, x: 0, y: 0
+            )
+        }
+        .onAppear {
+            if danger {
+                withAnimation(.easeInOut(duration: 0.48).repeatForever(autoreverses: true)) {
+                    dangerPulse = true
+                }
+            }
+        }
+        .onChange(of: danger) { nowDanger in
+            if nowDanger {
+                withAnimation(.easeInOut(duration: 0.48).repeatForever(autoreverses: true)) {
+                    dangerPulse = true
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    dangerPulse = false
+                }
+            }
         }
         .onChange(of: value) { newValue in
             if newValue <= 0 {

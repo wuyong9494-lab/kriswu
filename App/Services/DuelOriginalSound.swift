@@ -31,12 +31,14 @@ final class DuelOriginalSound: NSObject {
     private var cueRoundRobin: [DuelOriginalAudioPCM.Cue: Int] = [:]
     private var nextVoice = 0
     private var nextImpactVoice = 0
-    private static let voiceCount = 8
-    private static let impactVoiceCount = 3
+    private static let voiceCount = 14
+    private static let impactVoiceCount = 6
     private static let impactCues: Set<DuelOriginalAudioPCM.Cue> = [
         .hitLight, .hitHeavy, .headHit, .criticalHit, .blockClang, .guardBreak, .throwSlam, .koFinishBoom,
         .odachiSlice, .axeCleave, .greatswordChime, .ninjatoTwinSlice,
-        .perfectParryRing, .bladeClashGrind, .beastRoar
+        .perfectParryRing, .bladeClashGrind, .beastRoar,
+        .emperorBeastClaw, .legionChainRattle, .monkeyStaffCrack,
+        .unblockableWarn, .shadowActivate, .lightForm, .flameForm, .roundGong
     ]
     private var pitchSeed: UInt64 = 0x5A17_BEEF
     private var active = false
@@ -78,7 +80,7 @@ final class DuelOriginalSound: NSObject {
     }
 
     /// Loads bundled studio Foley WAV/CAF round-robin variations (`<cue>_01.wav..04.wav`) when present,
-    /// falling back cleanly to procedural `DuelOriginalAudioPCM` off the main thread.
+    /// falling back cleanly to 3 subtle spectral round-robin procedural variations off the main thread.
     func prewarmAsync() {
         guard voices.isEmpty, prewarmTask == nil else { return }
         let cues = DuelOriginalAudioPCM.Cue.allCases
@@ -90,7 +92,8 @@ final class DuelOriginalSound: NSObject {
                     if !external.isEmpty {
                         return (cue, external)
                     }
-                    return (cue, [DuelOriginalAudioPCM.samples(for: cue)])
+                    let base = DuelOriginalAudioPCM.samples(for: cue)
+                    return (cue, Self.proceduralRoundRobinVariations(from: base))
                 }
             }.value
             guard let self, !Task.isCancelled else { return }
@@ -100,6 +103,25 @@ final class DuelOriginalSound: NSObject {
                 self.startEngine()
             }
         }
+    }
+
+    /// Generates 3 organic round-robin takes (neutral, slightly warmer body, slightly brighter edge)
+    /// so rapid jab strings, footsteps, and guard clangs never exhibit robotic machine-gun repetition.
+    private nonisolated static func proceduralRoundRobinVariations(from base: [Float]) -> [[Float]] {
+        guard base.count > 64 else { return [base] }
+        var warm = [Float](repeating: 0, count: base.count)
+        var bright = [Float](repeating: 0, count: base.count)
+        var lpWarm: Float = 0
+        var prev: Float = 0
+        for i in 0..<base.count {
+            let x = base[i]
+            lpWarm += 0.62 * (x - lpWarm)
+            warm[i] = max(-0.96, min(0.96, x * 0.72 + lpWarm * 0.28))
+            let diff = x - prev
+            prev = x
+            bright[i] = max(-0.96, min(0.96, x * 0.92 + diff * 0.14))
+        }
+        return [base, warm, bright]
     }
 
     private nonisolated static func loadBundledStudioVariations(
@@ -318,7 +340,8 @@ final class DuelOriginalSound: NSObject {
     }
 
     func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05, pitchScale: Float = 1.0) {
-        guard active, !interrupted, running, voicesVerifiedConnected, engine.isRunning,
+        guard !DuelControlPreferences.shared.sfxMuted,
+              active, !interrupted, running, voicesVerifiedConnected, engine.isRunning,
               let variations = buffers[cue], !variations.isEmpty, !voices.isEmpty else { return }
         let rrIndex = cueRoundRobin[cue, default: 0]
         let buffer = variations[rrIndex % variations.count]

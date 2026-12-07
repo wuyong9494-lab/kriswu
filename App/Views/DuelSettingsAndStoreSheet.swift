@@ -39,15 +39,30 @@ struct DuelSettingsAndStoreSheet: View {
                         cosmeticStoreBody
                     }
                 }
-                .frame(maxHeight: 280)
+                .frame(maxHeight: 290)
             }
             .padding(18)
             .frame(maxWidth: 560)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22)
-                    .stroke(Color(red: 0.90, green: 0.74, blue: 0.42).opacity(0.48), lineWidth: 1)
+            .background(
+                LinearGradient(
+                    colors: [Color(red: 0.11, green: 0.12, blue: 0.15, opacity: 0.97),
+                             Color(red: 0.05, green: 0.06, blue: 0.08, opacity: 0.99)],
+                    startPoint: .top, endPoint: .bottom
+                ),
+                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color(red: 0.94, green: 0.78, blue: 0.44).opacity(0.72),
+                                     Color(red: 0.52, green: 0.42, blue: 0.24).opacity(0.32)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.2
+                    )
+            )
+            .shadow(color: Color.black.opacity(0.80), radius: 24, y: 10)
             .accessibilityIdentifier("duel.settings.panel")
         }
         .task {
@@ -82,12 +97,24 @@ struct DuelSettingsAndStoreSheet: View {
                 .background(Color.white.opacity(0.08), in: Capsule())
             }
 
-            Button("完成") {
+            Button {
                 DuelHapticsEngine.shared.play(.uiTick)
                 onDismiss()
+            } label: {
+                Text("完成")
+                    .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color(red: 0.10, green: 0.07, blue: 0.03))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0.98, green: 0.86, blue: 0.50), Color(red: 0.84, green: 0.63, blue: 0.24)],
+                            startPoint: .top, endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color(red: 0.86, green: 0.66, blue: 0.30))
+            .buttonStyle(.plain)
             .accessibilityIdentifier("duel.settings.close")
         }
     }
@@ -107,17 +134,22 @@ struct DuelSettingsAndStoreSheet: View {
 
                 Divider().overlay(Color.white.opacity(0.12))
 
-                HStack {
-                    Text("操作流派").font(.subheadline.bold()).foregroundStyle(.white)
-                    Spacer()
-                    Picker("操作流派", selection: $prefs.controlStyle) {
-                        ForEach(DuelControlPreferences.ControlStyle.allCases) { style in
-                            Text(style.title).tag(style)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("操作流派").font(.subheadline.bold()).foregroundStyle(.white)
+                        Spacer()
+                        Picker("操作流派", selection: $prefs.controlStyle) {
+                            ForEach(DuelControlPreferences.ControlStyle.allCases) { style in
+                                Text(style.title).tag(style)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .frame(width: 200)
+                        .accessibilityIdentifier("duel.settings.controlStyle")
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 200)
-                    .accessibilityIdentifier("duel.settings.controlStyle")
+                    Text(prefs.controlStyle.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.68))
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -151,6 +183,35 @@ struct DuelSettingsAndStoreSheet: View {
                     .foregroundStyle(.white)
                     .tint(Color(red: 0.90, green: 0.72, blue: 0.36))
                     .accessibilityIdentifier("duel.settings.haptics")
+            }
+
+            sectionCard(title: "东方战乐与兵刃声场") {
+                Toggle(isOn: Binding(
+                    get: { !prefs.bgmMuted },
+                    set: { enabled in
+                        prefs.bgmMuted = !enabled
+                        DuelAdaptiveBGM.shared.refreshMuteState()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("原创东方器乐战乐 (BGM)").font(.subheadline.bold()).foregroundStyle(.white)
+                        Text("44.1kHz 古筝 · 尺八 · 太鼓动态混音，大厅与实战同步静音")
+                            .font(.caption2).foregroundStyle(.white.opacity(0.68))
+                    }
+                }
+                .tint(Color(red: 0.90, green: 0.72, blue: 0.36))
+                .accessibilityIdentifier("duel.settings.bgm")
+
+                Divider().overlay(Color.white.opacity(0.10))
+
+                Toggle(isOn: Binding(
+                    get: { !prefs.sfxMuted },
+                    set: { enabled in prefs.sfxMuted = !enabled }
+                )) {
+                    Text("兵刃碰撞与拳脚音效 (SFX)").font(.subheadline.bold()).foregroundStyle(.white)
+                }
+                .tint(Color(red: 0.90, green: 0.72, blue: 0.36))
+                .accessibilityIdentifier("duel.settings.sfx")
             }
 
             sectionCard(title: "芯片与温控画质治理（当前：\(perf.profile.tier.displayName) · \(perf.profile.preferredFramesPerSecond) FPS）") {
@@ -194,6 +255,7 @@ struct DuelSettingsAndStoreSheet: View {
                 Button("恢复默认设置") {
                     prefs.resetDefaults()
                     perf.refresh()
+                    DuelAdaptiveBGM.shared.refreshMuteState()
                     DuelHapticsEngine.shared.play(.uiTick)
                 }
                 .font(.caption.bold())
@@ -274,6 +336,10 @@ struct DuelSettingsAndStoreSheet: View {
             content()
         }
         .padding(12)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color(red: 0.84, green: 0.69, blue: 0.40).opacity(0.22), lineWidth: 0.8)
+        )
     }
 }

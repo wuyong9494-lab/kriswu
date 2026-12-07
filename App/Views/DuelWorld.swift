@@ -152,6 +152,8 @@ final class DuelWorldView: SCNView {
     private var fillLightNode: SCNNode?
     private var sunbeamNodes: [SCNNode] = []
     private var stagePracticalLights: [(node: SCNNode, baseIntensity: CGFloat)] = []
+    private var contactShadowNodes: [SCNNode] = []
+    private var companionContactShadowNode: SCNNode?
     private let postProcess = DuelCinematicPostProcess()
     private let groundDecals = DuelGroundDecalPool()
     private var sunlitEnvURL: URL?
@@ -161,9 +163,12 @@ final class DuelWorldView: SCNView {
     private var lastAudioAttackKeys: [String?] = [nil, nil]
     private var lastWarnAttackKeys: [String?] = [nil, nil]
     private var lastFootstepTick: [Int] = [-99, -99]
+    private var lastChargeLocked: [Bool] = [false, false]
+    private var lastImpaleLatched: [Bool] = [false, false]
     private var introActive = false
     private var introElapsed: Double = 0
     private var lastRoundNumber = 1
+    private var lastIntroRoundStartTick = -1
     private var koCinematicActive = false
     private var koCinematicElapsed: Double = 0
     private var koWinnerIndex = 0
@@ -679,14 +684,14 @@ final class DuelWorldView: SCNView {
             DuelHapticsEngine.shared.prepare()
             world.background.contents = stageSky
             world.fogColor = stageSky
-            world.fogStartDistance = 20.0
-            world.fogEndDistance = 68.0
-            world.fogDensityExponent = 1.05
+            world.fogStartDistance = 28.0
+            world.fogEndDistance = 85.0
+            world.fogDensityExponent = 1.0
             sunlitEnvURL = DuelEnvironmentAssetCache.bundledHDRURL(named: session.setup.stageTheme.hdrResourceName)
                 ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit")
             if let envURL = sunlitEnvURL {
                 world.lightingEnvironment.contents = envURL
-                world.lightingEnvironment.intensity = 1.26
+                world.lightingEnvironment.intensity = Self.stageBaseIBLIntensity(for: session.setup.stageTheme)
             }
         }
         if session.game.weaponFight?.profiles.contains(where: \.isPangu) == true {
@@ -742,11 +747,12 @@ final class DuelWorldView: SCNView {
             let shadowDim = CGFloat(min(1024, DuelPerformanceGovernor.shared.profile.shadowMapDimension))
             key.light?.shadowMapSize = CGSize(width: shadowDim, height: shadowDim)
             key.light?.shadowSampleCount = 2
-            key.light?.shadowRadius = 2.6
-            key.light?.shadowBias = 0.45
+            key.light?.shadowRadius = 2.4
+            // Tight 0.14 shadow bias anchors cast shadows directly onto boot soles (eliminates Peter-Panning!).
+            key.light?.shadowBias = 0.14
             key.light?.shadowColor = UIColor(red: 0.02, green: 0.04, blue: 0.09, alpha: 0.58)
             key.light?.automaticallyAdjustsShadowProjection = false
-            key.light?.orthographicScale = 4.6
+            key.light?.orthographicScale = 5.2
             key.light?.zNear = 1.0
             key.light?.zFar = 22.0
             // Restrict directional shadow maps to world/body so heads/faces NEVER receive jagged shadow blocks!
@@ -763,17 +769,18 @@ final class DuelWorldView: SCNView {
         }
         world.rootNode.addChildNode(key); keyLightNode = key
         if isShadowArena {
-            // Balanced 3/4 portrait trio for hero heads/faces: natural cheek/nose modeling with zero black blotches!
+            let headScale = Self.stageHeadLightScale(for: session.setup.stageTheme)
+            // Balanced 3/4 portrait trio for hero heads/faces calibrated per stage lighting!
             let headAmbient = SCNNode(); headAmbient.light = SCNLight(); headAmbient.light?.type = .ambient
             headAmbient.light?.color = UIColor(red: 0.88, green: 0.87, blue: 0.90, alpha: 1)
-            headAmbient.light?.intensity = 105
+            headAmbient.light?.intensity = 102 * headScale
             headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
             world.rootNode.addChildNode(headAmbient); headAmbientLightNode = headAmbient
 
             let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
             headKey.light?.castsShadow = false
             headKey.light?.color = stagePalette.headKeyColor
-            headKey.light?.intensity = 620
+            headKey.light?.intensity = 610 * headScale
             headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
             headKey.eulerAngles = SCNVector3(-0.36, -0.36, 0)
             world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
@@ -781,7 +788,7 @@ final class DuelWorldView: SCNView {
             let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
             headFill.light?.castsShadow = false
             headFill.light?.color = UIColor(red: 0.90, green: 0.89, blue: 0.90, alpha: 1)
-            headFill.light?.intensity = 190
+            headFill.light?.intensity = 185 * headScale
             headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
             headFill.eulerAngles = SCNVector3(-0.10, 0.38, 0)
             world.rootNode.addChildNode(headFill); headFillLightNode = headFill
@@ -882,12 +889,24 @@ final class DuelWorldView: SCNView {
             let actor = DuelActor(hero: fighter.hero, asset: characterAssets[fighter.hero], originalAsset: originalAssets[fighter.hero], weaponAsset: weaponAssets[fighter.hero], cascadeurAsset: cascadeurAssets[fighter.hero]); actor.root.name = "duel.actor.\(actors.count)"
             if session.setup.originalWeapons && weaponAssets[fighter.hero] == nil { actor.root.isHidden = true }
             actors.append(actor); actorHeroes.append(fighter.hero); world.rootNode.addChildNode(actor.root)
+            if isShadowArena {
+                let contact = Self.makeGroundContactShadowNode(radius: 0.72)
+                contact.name = "duel.contactShadow.\(index)"
+                world.rootNode.addChildNode(contact)
+                contactShadowNodes.append(contact)
+            }
             if session.game.shogunState(index) != nil {
                 let companion = DuelShogunCompanionNode(wuYongAsset: cascadeurAssets[.wuYong])
                 companion.root.name = "duel.shogun.companion.\(index)"
                 shogunCompanions[index] = companion
                 world.rootNode.addChildNode(companion.root)
                 world.rootNode.addChildNode(companion.trailNode)
+                if isShadowArena && companionContactShadowNode == nil {
+                    let cShadow = Self.makeGroundContactShadowNode(radius: 0.62)
+                    cShadow.name = "duel.contactShadow.companion"
+                    world.rootNode.addChildNode(cShadow)
+                    companionContactShadowNode = cShadow
+                }
             }
             if session.game.nonnaState(index) != nil {
                 let wolf = DuelSpiritWolfNode()
@@ -1058,9 +1077,12 @@ final class DuelWorldView: SCNView {
             self.lastAudioAttackKeys = [nil, nil]
             self.lastWarnAttackKeys = [nil, nil]
             self.lastFootstepTick = [-99, -99]
+            self.lastChargeLocked = [false, false]
+            self.lastImpaleLatched = [false, false]
             self.introActive = false
             self.introElapsed = 0
             self.lastRoundNumber = 1
+            self.lastIntroRoundStartTick = -1
             self.koCinematicActive = false
             self.koCinematicElapsed = 0
             self.ultimateMicroCloseup = false
@@ -1241,22 +1263,43 @@ final class DuelWorldView: SCNView {
             let tanHalfFov = tan(fovDeg * .pi / 360.0)
             let sep = Float(combatCamera.separation)
             let minVertZ: Float = 5.38 + max(0, sep - 1.3) * 0.30
-            let requiredHalfWidth = max(sep * 0.5 + 1.20, 2.45)
+            let requiredHalfWidth = max(sep * 0.5 + 1.24, 2.48)
             let minHorizZ = requiredHalfWidth / (max(Float(aspect), 0.55) * tanHalfFov)
             // Keep camera rock-solid and grounded like Shadow Fight 4: punchy straight-on zoom on major hits,
             // preserving full boot visibility and generous courtyard foreground at all ranges!
-            let zoomPull: Float = ultimateMicroCloseup ? 0.38 : 0.24
-            // Track the highest airborne fighter (including Sun Deng perched on 2.12m Monkey Pillar) so heads NEVER clip under HUD!
-            let airY: Float = min(2.3, max(0, session.game.fighters.map { Float($0.y) / 1000 }.max() ?? 0))
-            let targetZ = max(4.92, min(9.8, max(minVertZ, minHorizZ) + airY * 0.92) - dramaticWeight * zoomPull)
+            let activeImpale = session.game.activeWuYongImpale() != nil
+            // Track highest fighter elevation INCLUDING Sun Deng's baked Monkey Pillar height so heads NEVER clip under HUD!
+            var rawAirY: Float = 0
+            for (idx, f) in session.game.fighters.enumerated() {
+                var fighterElev = Float(f.y) / 1000.0
+                if let mk = session.game.monkeyKingState(idx) {
+                    if mk.isPerchedOnPillar {
+                        fighterElev = max(fighterElev, 1.85)
+                    } else if f.attack?.move == .monkeyAscensionPlunge || f.attack?.move == .monkeyHeavenlyPillar {
+                        fighterElev = max(fighterElev, 1.55)
+                    }
+                }
+                rawAirY = max(rawAirY, fighterElev)
+            }
+            let airY: Float = activeImpale ? min(1.35, rawAirY * 0.55) : min(2.60, max(0, rawAirY))
+            let hudClearance: Float = Float(aspect) >= 1.75 ? 0.24 : 0.15
+            let requiredAirZ: Float = airY > 0.25
+                ? (1.72 + airY) / (max(0.32, 1.0 - hudClearance) * tanHalfFov * 1.18)
+                : 0
+            let airZoomDamp: Float = max(0.35, 1.0 - max(0, airY - 0.5) * 0.45)
+            let zoomPull: Float = (ultimateMicroCloseup ? 0.38 : 0.24) * airZoomDamp
+            let impalePull: Float = activeImpale ? 0.35 : 0
+            let baseTargetZ = max(max(minVertZ, minHorizZ), requiredAirZ) + airY * 0.65
+            let targetZ = max(4.78, min(12.4, baseTargetZ - dramaticWeight * zoomPull - impalePull))
             if !shadowCameraInitialized {
                 smoothedShadowCameraZ = targetZ
                 smoothedShadowCameraAirY = airY
                 shadowCameraInitialized = true
             } else {
-                smoothedShadowCameraZ += (targetZ - smoothedShadowCameraZ) * 0.16
-                // Rise briskly with Monkey Pillar ascents/juggles so the perched silhouette stays cleanly below the health bars.
-                smoothedShadowCameraAirY += (airY - smoothedShadowCameraAirY) * (airY > smoothedShadowCameraAirY ? 0.24 : 0.10)
+                // Fast asymmetric expansion when fighters jump or dash apart; calm settle when closing in!
+                let zAlpha: Float = targetZ > smoothedShadowCameraZ ? 0.26 : 0.12
+                smoothedShadowCameraZ += (targetZ - smoothedShadowCameraZ) * zAlpha
+                smoothedShadowCameraAirY += (airY - smoothedShadowCameraAirY) * (airY > smoothedShadowCameraAirY ? 0.28 : 0.10)
             }
             // Subtle Round 1 Intro dolly-in (+0.85m -> battleZ) for cinematic SF4 arena reveal!
             let introDollyZ: Float = {
@@ -1266,10 +1309,10 @@ final class DuelWorldView: SCNView {
                 return 0.85 * (1.0 - ease)
             }()
             position.z = smoothedShadowCameraZ + introDollyZ
-            let airLift: Float = smoothedShadowCameraAirY * 0.48
+            let airLift: Float = smoothedShadowCameraAirY * 0.46
             let dramaticDrop: Float = dramaticWeight * (ultimateMicroCloseup ? 0.06 : 0.03)
             position.y = 1.32 + (smoothedShadowCameraZ - 5.4) * 0.08 + airLift - dramaticDrop + introDollyZ * 0.12
-            let baseLookY: Float = 0.88 + smoothedShadowCameraAirY * 0.52
+            let baseLookY: Float = 0.88 + smoothedShadowCameraAirY * 0.50
             trackedY = baseLookY * (1 - dramaticWeight * 0.14) + dramaticFocusY * (dramaticWeight * 0.14)
 
             if ultimateMicroCloseup && dramaticWeight > 0.08 {
@@ -1310,7 +1353,8 @@ final class DuelWorldView: SCNView {
                 eye.position = position
                 eye.look(at: SCNVector3(trackedX, trackedY, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
             }
-            // Track tight 4.6m directional shadow frustum aimed dead-center at combat Z=0 so boots cast razor-sharp ground shadows!
+            // Dynamically fit directional shadow frustum to live fighter separation so wide spacing NEVER clips shadows!
+            keyLightNode?.light?.orthographicScale = CGFloat(max(4.8, sep * 0.55 + 2.2))
             keyLightNode?.position = SCNVector3(trackedX - 3.6, 8.4, 5.0)
             keyLightNode?.look(at: SCNVector3(trackedX, 0.8, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
             fillLightNode?.position = SCNVector3(trackedX, 2.8, 4.8)
@@ -1514,11 +1558,13 @@ final class DuelWorldView: SCNView {
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         let isShadowCinematic = !session.setup.originalWeapons && !usesSyntheticPresentationResources && !reduceMotion
 
-        // Stage 1: Crisp 0.90s Round Intro (holds AI for first 0.45s so player is never hit during transition; skippable on input!)
+        // Stage 1: Crisp 0.90s Round Intro (only triggers once phase == .fighting so Round 2/3 never fires during KO slow-mo!)
         if isShadowCinematic && session.setup.mode == .versus {
             let roundNum = session.game.wins[0] + session.game.wins[1] + 1
-            if (session.game.frame == 0 && !introActive && introElapsed == 0) || roundNum != lastRoundNumber {
+            if session.game.phase == .fighting &&
+                ((session.game.frame == 0 && !introActive && introElapsed == 0) || roundNum != lastRoundNumber) {
                 lastRoundNumber = roundNum
+                lastIntroRoundStartTick = session.game.frame
                 introActive = true
                 introElapsed = 0
                 session.cinematicBanner = "第 \(roundNum) 回合"
@@ -1646,7 +1692,8 @@ final class DuelWorldView: SCNView {
             }
         }
 
-        let holdingOpeningIntro = introActive && introElapsed < 0.45 && session.game.frame < 2
+        let holdingOpeningIntro = introActive && introElapsed < 0.45 &&
+            (session.game.frame < 2 || (lastIntroRoundStartTick >= 0 && session.game.frame - lastIntroRoundStartTick < 2))
         let steps: Int
         if holdingOpeningIntro {
             clock.reset()
@@ -1783,7 +1830,16 @@ final class DuelWorldView: SCNView {
         let hitStop = session.game.hitStop
         let subframeAlpha: Float = (!session.setup.originalWeapons && !reduceMotion) ? currentSubframeAlpha : 1.0
         let activeFrame = koCinematicActive ? koVisualTick : session.animationTick
-        for i in 0..<actors.count {
+        let activeImpale = session.game.activeWuYongImpale()
+        let poseOrder: [Int] = {
+            let indices = Array(0..<actors.count)
+            guard let imp = activeImpale, indices.contains(imp.attacker), indices.contains(imp.victim) else {
+                return indices
+            }
+            return [imp.attacker, imp.victim]
+        }()
+        var liveImpaleAnchor: (point: SIMD3<Float>, tangent: SIMD3<Float>, attackerFacing: Int)?
+        for i in poseOrder {
             let fighter = session.game.fighters[i]
             // Visceral SF4 high-frequency damped hit-stop tremor:
             // victims shudder 14-32mm on impact while attackers feel crisp 9mm steel blade resistance!
@@ -1797,6 +1853,7 @@ final class DuelWorldView: SCNView {
                 : 0
             let opp = session.game.fighters[1 - i]
             let oppWorldPos = SIMD3<Float>(Float(opp.x) / 1000.0, Float(opp.y) / 1000.0 + 1.38, 0)
+            let anchorForThisFighter = (activeImpale?.victim == i) ? liveImpaleAnchor : nil
             actors[i].pose(fighter, frame: activeFrame, grapple: session.game.grapple, index: i, phase: session.game.phase, shadow: session.game.weaponFight?.shadowVisual(i),
                            sourceTrailActive: sourceWeaponSkinsEnabled && session.game.weaponFight?.weaponTrailIsActive(i) == true,
                            sourceTrailEnabled: sourceWeaponSkinsEnabled,
@@ -1806,9 +1863,39 @@ final class DuelWorldView: SCNView {
                            subframeAlpha: subframeAlpha,
                            hitStop: hitStop,
                            opponentWorldPos: oppWorldPos,
-                           maxHealth: session.game.maximumHealth(i))
+                           maxHealth: session.game.maximumHealth(i),
+                           impaleBladeAnchor: anchorForThisFighter)
+            if activeImpale?.attacker == i, let seg = actors[i].bladeWorldSegments().first {
+                let bladePoint = simd_mix(seg.base, seg.tip, SIMD3<Float>(repeating: 0.72))
+                let delta = seg.tip - seg.base
+                let len = simd_length(delta)
+                let tangent = len > 0.01 ? (delta / len) : SIMD3<Float>(Float(fighter.facing), 0, 0)
+                liveImpaleAnchor = (point: bladePoint, tangent: tangent, attackerFacing: fighter.facing)
+            }
             if let companion = shogunCompanions[i], let shogun = session.game.shogunState(i) {
                 companion.pose(shogun, frame: activeFrame, isHitStop: hitStop > 0)
+                if let cShadow = companionContactShadowNode {
+                    let visible = !companion.root.isHidden && companion.root.opacity > 0.20
+                    cShadow.isHidden = !visible
+                    if visible {
+                        cShadow.position = SCNVector3(companion.root.position.x, 0.008, companion.root.position.z)
+                        cShadow.opacity = companion.root.opacity * 0.42
+                    }
+                }
+            }
+            if contactShadowNodes.indices.contains(i) {
+                let cNode = contactShadowNodes[i]
+                let altY = max(0, Float(fighter.y) / 1000.0)
+                let isPerched = session.game.monkeyKingState(i)?.isPerchedOnPillar == true
+                let visible = !actors[i].root.isHidden && !fighter.isImpaled && !isPerched
+                cNode.isHidden = !visible
+                if visible {
+                    let fade = max(0.08, 1.0 - altY * 0.42)
+                    let scale = 1.0 + altY * 0.25 + (fighter.knockdown > 0 ? 0.35 : 0.0)
+                    cNode.position = SCNVector3(actors[i].root.position.x, 0.008, actors[i].root.position.z)
+                    cNode.scale = SCNVector3(scale, scale * 0.65, 1.0)
+                    cNode.opacity = CGFloat(0.46 * fade)
+                }
             }
             if let wolf = spiritWolves[i], let nonna = session.game.nonnaState(i) {
                 wolf.pose(nonna, frame: session.animationTick)
@@ -1835,7 +1922,13 @@ final class DuelWorldView: SCNView {
                 chain.pose(lk, origin: handPos, facing: fighter.facing, target: targetFighter, frame: session.animationTick)
             }
             if let pillar = monkeyPillars[i], let mk = session.game.monkeyKingState(i) {
-                pillar.pose(mk, frame: session.animationTick)
+                let isSunDengVictory: Bool
+                if case .matchOver(let w) = session.game.phase, w == i, fighter.hero == .ember {
+                    isSunDengVictory = true
+                } else {
+                    isSunDengVictory = false
+                }
+                pillar.pose(mk, frame: session.animationTick, victoryMode: isSunDengVictory, victoryX: Float(fighter.x) / 1000.0)
             }
             // Debug hurt boxes resample every source hurt capsule. Leave that
             // work to combat unless the player actually wants to display them.
@@ -1850,14 +1943,18 @@ final class DuelWorldView: SCNView {
                 attackNodes[i].isHidden = true
             }
         }
-        // Subtle anti-clipping Z-plane separation when fighters overlap tightly or one is knocked down.
+        // Subtle anti-clipping Z-plane separation when fighters overlap tightly or one is knocked down
+        // (strictly disabled during Wu Yong Odachi Impale so victim stays locked dead-center on the blade!).
         if !session.setup.originalWeapons && actors.count >= 2 && session.game.fighters.count >= 2 {
             let f0 = session.game.fighters[0]
             let f1 = session.game.fighters[1]
+            let anyImpaled = f0.isImpaled || f1.isImpaled
             let distMm = abs(f0.x - f1.x)
-            let overlapWeight: Float = (f0.knockdown > 0 || f1.knockdown > 0)
-                ? 1.0
-                : max(0.0, min(1.0, Float(720 - distMm) / 420.0))
+            let overlapWeight: Float = anyImpaled
+                ? 0.0
+                : ((f0.knockdown > 0 || f1.knockdown > 0)
+                    ? 1.0
+                    : max(0.0, min(1.0, Float(720 - distMm) / 420.0)))
             if overlapWeight > 0.01 {
                 let zSep: Float = 0.14 * overlapWeight
                 if f0.knockdown > 0 && f1.knockdown == 0 {
@@ -1962,6 +2059,8 @@ final class DuelWorldView: SCNView {
                 // Keep atmospheric twilight-indigo mountain depth during Shadow Form (never crush to a dead-black void!).
                 let baseSky = Self.stageBaseSkyRGB(for: session.setup.stageTheme)
                 let stagePalette = Self.combatLightPalette(for: session.setup.stageTheme)
+                let baseIBL = Self.stageBaseIBLIntensity(for: session.setup.stageTheme)
+                let headScale = Self.stageHeadLightScale(for: session.setup.stageTheme)
                 let r = baseSky.r * (1 - s * 0.62) + l * 0.12 - fl * 0.12 + (anyCataclysm ? s * 0.14 : 0)
                 let g = baseSky.g * (1 - s * 0.58) + l * 0.04 - fl * 0.26
                 let b = baseSky.b * (1 - s * 0.36) - l * 0.12 - fl * 0.30
@@ -1972,18 +2071,18 @@ final class DuelWorldView: SCNView {
                 backgroundColor = skyColor
                 scene?.background.contents = skyColor
                 scene?.fogColor = skyColor
-                scene?.fogStartDistance = CGFloat(20.0 - atmosphereShadowBlend * 6.0)
-                scene?.fogEndDistance = CGFloat(68.0 - atmosphereShadowBlend * 22.0)
+                scene?.fogStartDistance = CGFloat(28.0 - atmosphereShadowBlend * 12.0)
+                scene?.fogEndDistance = CGFloat(85.0 - atmosphereShadowBlend * 33.0)
 
                 // Never swap lightingEnvironment.contents mid-fight (triggers 580ms Metal IBL baking hitch!);
-                // smoothly modulate IBL intensity + twilight rim/key lights instead for zero-stutter Shadow World.
-                scene?.lightingEnvironment.intensity = CGFloat(1.26 - 0.54 * atmosphereShadowBlend + 0.16 * atmosphereLightBlend)
+                // smoothly modulate per-stage IBL intensity + twilight rim/key lights instead for zero-stutter Shadow World.
+                scene?.lightingEnvironment.intensity = baseIBL * CGFloat(1.0 - 0.44 * atmosphereShadowBlend + 0.14 * atmosphereLightBlend)
 
                 ambientLightNode?.light?.intensity = stagePalette.ambientIntensity * CGFloat(1.0 - 0.48 * atmosphereShadowBlend + 0.18 * atmosphereLightBlend)
-                headAmbientLightNode?.light?.intensity = CGFloat(105 - atmosphereShadowBlend * 26 + atmosphereLightBlend * 16)
+                headAmbientLightNode?.light?.intensity = CGFloat(102 - atmosphereShadowBlend * 26 + atmosphereLightBlend * 16) * headScale
                 keyLightNode?.light?.intensity = stagePalette.keyIntensity * CGFloat(1.0 - 0.54 * atmosphereShadowBlend + 0.12 * atmosphereLightBlend)
-                headKeyLightNode?.light?.intensity = CGFloat(620 - atmosphereShadowBlend * 160 + atmosphereLightBlend * 85)
-                headFillLightNode?.light?.intensity = CGFloat(190 - atmosphereShadowBlend * 48 + atmosphereLightBlend * 28)
+                headKeyLightNode?.light?.intensity = CGFloat(610 - atmosphereShadowBlend * 160 + atmosphereLightBlend * 85) * headScale
+                headFillLightNode?.light?.intensity = CGFloat(185 - atmosphereShadowBlend * 48 + atmosphereLightBlend * 28) * headScale
                 fillLightNode?.light?.intensity = stagePalette.fillIntensity * CGFloat(1.0 - 0.42 * atmosphereShadowBlend + 0.12 * atmosphereLightBlend)
                 if let rim = rimLightNode?.light {
                     rim.intensity = stagePalette.rimIntensity + CGFloat(atmosphereShadowBlend * 1550 + atmosphereLightBlend * 320)
@@ -2155,10 +2254,26 @@ final class DuelWorldView: SCNView {
             originalVFX?.consumeStep(game, tick: tick)
             hitSparkAge = min(99, hitSparkAge + 1)
             let sound = DuelOriginalSound.shared
-            // Swing whoosh, footsteps, roll cloth rustle & effort vocal formant cues
+            // Swing whoosh, footsteps, roll cloth rustle, chargeLock detent, impale latch & effort vocal formant cues
             for i in 0..<2 {
                 let f = game.fighters[i]
                 let pan = DuelOriginalSound.stereoPan(forArenaX: f.x)
+                if let shogun = game.shogunState(i) {
+                    let locked = shogun.heavyChargeTicks >= DuelShogunState.heavyFullChargeTicks
+                    if locked && !lastChargeLocked[i] {
+                        if i == 0 {
+                            DuelHapticsEngine.shared.play(.chargeLock, intensity: 0.90)
+                        }
+                        sound.play(.unblockableWarn, volume: 0.56, pan: pan, pitchJitter: 0.02)
+                    }
+                    lastChargeLocked[i] = locked
+                } else {
+                    lastChargeLocked[i] = false
+                }
+                if f.isImpaled && !lastImpaleLatched[i] {
+                    DuelHapticsEngine.shared.play(.heavyImpact, intensity: 0.94)
+                }
+                lastImpaleLatched[i] = f.isImpaled
                 if f.walking && f.y == 0 && f.attack == nil && f.stun == 0 && tick - lastFootstepTick[i] >= 17 {
                     lastFootstepTick[i] = tick
                     sound.play(.footstepStone, volume: 0.24, pan: pan, pitchJitter: 0.06)
@@ -2332,6 +2447,7 @@ final class DuelWorldView: SCNView {
                     sound.play(.throwSlam, volume: isWuYongImpaleFling ? 0.98 : 0.88, pan: pan)
                     if isWuYongImpaleFling {
                         sound.play(.odachiSlice, volume: 0.86, pan: pan)
+                        DuelHapticsEngine.shared.play(.critClashDoublePulse, intensity: 1.0)
                         postProcess.triggerImpact(chroma: 0.78, flash: 0.54, vignette: 0.52, tint: .crimsonBreak)
                         triggerDramaticFocus(fighter: game.fighters[defender], zoomTicks: 15, slowTicks: 5, slowScale: 0.45)
                     }
@@ -2378,6 +2494,7 @@ final class DuelWorldView: SCNView {
                 case .shogunCataclysm(let fighter):
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[fighter].x)
                     eventImpacts.append(.init(kind: .heavy, direction: game.fighters[fighter].facing))
+                    groundDecals.spawn(atX: Float(game.fighters[fighter].x) / 1000, kind: .scorchRing, scale: 1.55)
                     postProcess.triggerImpact(chroma: 0.94, flash: 0.64, vignette: 0.62, tint: .crimsonBreak)
                     DuelAdaptiveBGM.shared.triggerDucking(duration: 0.75)
                     sound.play(.shadowActivate, volume: 0.96, pan: pan, pitchJitter: 0.02)
@@ -2401,6 +2518,7 @@ final class DuelWorldView: SCNView {
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[fighter].x)
                     eventImpacts.append(.init(kind: .heavy, direction: game.fighters[fighter].facing))
                     triggerHitSpark(at: game.fighters[fighter], color: .systemPurple)
+                    groundDecals.spawn(atX: Float(game.fighters[fighter].x) / 1000, kind: .scorchRing, scale: 1.65)
                     postProcess.triggerImpact(chroma: 0.92, flash: 0.60, vignette: 0.60, tint: .shadowCyan)
                     DuelAdaptiveBGM.shared.triggerDucking(duration: 0.75)
                     sound.play(.beastRoar, volume: 0.96, pan: pan, pitchJitter: 0.02)
@@ -2422,6 +2540,7 @@ final class DuelWorldView: SCNView {
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[fighter].x)
                     eventImpacts.append(.init(kind: .heavy, direction: game.fighters[fighter].facing))
                     triggerHitSpark(at: game.fighters[fighter], color: .cyan)
+                    groundDecals.spawn(atX: Float(game.fighters[fighter].x) / 1000, kind: .scorchRing, scale: 1.60)
                     postProcess.triggerImpact(chroma: 0.90, flash: 0.58, vignette: 0.58, tint: .shadowCyan)
                     DuelAdaptiveBGM.shared.triggerDucking(duration: 0.75)
                     sound.play(.shadowActivate, volume: 0.96, pan: pan, pitchJitter: 0.02)
@@ -2483,6 +2602,7 @@ final class DuelWorldView: SCNView {
                     let pan = DuelOriginalSound.stereoPan(forArenaX: game.fighters[fighter].x)
                     eventImpacts.append(.init(kind: .heavy, direction: game.fighters[fighter].facing))
                     triggerHitSpark(at: game.fighters[fighter], color: .systemOrange)
+                    groundDecals.spawn(atX: Float(game.fighters[fighter].x) / 1000, kind: .scorchRing, scale: 1.50)
                     sound.play(.flameForm, volume: 0.94, pan: pan)
                     triggerDramaticFocus(fighter: game.fighters[fighter], zoomTicks: 20, slowTicks: 8, slowScale: 0.50)
                 case .nonnaWolfHit(let owner, _), .nonnaOwlHit(let owner, _, _):
@@ -2908,6 +3028,66 @@ final class DuelWorldView: SCNView {
         }
     }
 
+    private static func stageBaseIBLIntensity(for theme: DuelStageTheme) -> CGFloat {
+        switch theme {
+        case .sanctuary: return 1.24
+        case .bambooShrine: return 0.94
+        case .crimsonCliff: return 1.06
+        case .frostBridge: return 1.18
+        }
+    }
+
+    private static func stageHeadLightScale(for theme: DuelStageTheme) -> CGFloat {
+        switch theme {
+        case .sanctuary: return 1.00
+        case .bambooShrine: return 0.84
+        case .crimsonCliff: return 0.94
+        case .frostBridge: return 0.96
+        }
+    }
+
+    private static let contactShadowTexture: UIImage = {
+        let size = CGSize(width: 128, height: 128)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let colors = [
+                UIColor(red: 0.01, green: 0.02, blue: 0.05, alpha: 0.86).cgColor,
+                UIColor(red: 0.01, green: 0.02, blue: 0.05, alpha: 0.44).cgColor,
+                UIColor(red: 0.01, green: 0.02, blue: 0.05, alpha: 0.00).cgColor
+            ] as CFArray
+            let locations: [CGFloat] = [0.0, 0.48, 1.0]
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) {
+                cg.drawRadialGradient(
+                    grad,
+                    startCenter: center, startRadius: 2,
+                    endCenter: center, endRadius: size.width * 0.5,
+                    options: [.drawsAfterEndLocation]
+                )
+            }
+        }
+    }()
+
+    private static func makeGroundContactShadowNode(radius: CGFloat) -> SCNNode {
+        let plane = SCNPlane(width: radius * 2.0, height: radius * 2.0)
+        let mat = SCNMaterial()
+        mat.diffuse.contents = contactShadowTexture
+        mat.lightingModel = .constant
+        mat.writesToDepthBuffer = false
+        mat.readsFromDepthBuffer = true
+        mat.isDoubleSided = false
+        plane.materials = [mat]
+        let node = SCNNode(geometry: plane)
+        node.name = "duel.ground.contact.shadow"
+        node.eulerAngles = SCNVector3(-Float.pi / 2.0, 0, 0)
+        node.castsShadow = false
+        node.renderingOrder = -2
+        return node
+    }
+
     private func buildProceduralStage(_ root: SCNNode) {
         sunbeamNodes.forEach { $0.removeFromParentNode() }
         sunbeamNodes.removeAll()
@@ -2932,14 +3112,15 @@ final class DuelWorldView: SCNView {
 
             if theme == .sanctuary {
                 let beamSpecs: [(x: Float, y: Float, z: Float, w: CGFloat, h: CGFloat, roll: Float, alpha: CGFloat)] = [
-                    (4.1, 2.85, -3.70, 2.65, 6.4, -0.43, 0.014),
-                    (5.4, 2.75, -3.85, 2.40, 6.0, -0.44, 0.017),
+                    (4.1, 2.85, -3.70, 2.55, 6.4, -0.43, 0.095),
+                    (5.5, 2.75, -3.85, 2.30, 6.0, -0.44, 0.110),
                 ]
                 for spec in beamSpecs {
                     let plane = SCNPlane(width: spec.w, height: spec.h)
                     let mat = SCNMaterial()
-                    mat.diffuse.contents = DuelProceduralVFXAssets.smokeWisp
-                    mat.multiply.contents = UIColor(red: 1.0, green: 0.92, blue: 0.72, alpha: spec.alpha)
+                    mat.diffuse.contents = DuelProceduralVFXAssets.energyBeam
+                    mat.multiply.contents = UIColor(red: 1.0, green: 0.90, blue: 0.68, alpha: 1.0)
+                    mat.transparency = spec.alpha
                     mat.lightingModel = .constant
                     mat.blendMode = .add
                     mat.isDoubleSided = true
@@ -2953,6 +3134,47 @@ final class DuelWorldView: SCNView {
                     root.addChildNode(node)
                     sunbeamNodes.append(node)
                 }
+            }
+
+            // Practical stage brazier / lantern omni accents that bathe nearby armor plates in warm bounce light.
+            let practicalSpecs: [(pos: SCNVector3, color: UIColor, intensity: CGFloat)]
+            switch theme {
+            case .sanctuary:
+                practicalSpecs = [
+                    (SCNVector3(1.6, 1.55, -2.05), UIColor(red: 1.0, green: 0.62, blue: 0.26, alpha: 1), 420),
+                    (SCNVector3(8.4, 1.55, -2.05), UIColor(red: 1.0, green: 0.62, blue: 0.26, alpha: 1), 420),
+                ]
+            case .bambooShrine:
+                practicalSpecs = [
+                    (SCNVector3(1.9, 1.48, -1.95), UIColor(red: 1.0, green: 0.72, blue: 0.34, alpha: 1), 480),
+                    (SCNVector3(8.1, 1.48, -1.95), UIColor(red: 1.0, green: 0.72, blue: 0.34, alpha: 1), 480),
+                ]
+            case .crimsonCliff:
+                practicalSpecs = [
+                    (SCNVector3(2.0, 1.42, -1.95), UIColor(red: 1.0, green: 0.44, blue: 0.16, alpha: 1), 540),
+                    (SCNVector3(8.0, 1.42, -1.95), UIColor(red: 1.0, green: 0.44, blue: 0.16, alpha: 1), 540),
+                ]
+            case .frostBridge:
+                practicalSpecs = [
+                    (SCNVector3(1.8, 1.52, -1.95), UIColor(red: 1.0, green: 0.68, blue: 0.34, alpha: 1), 460),
+                    (SCNVector3(8.2, 1.52, -1.95), UIColor(red: 1.0, green: 0.68, blue: 0.34, alpha: 1), 460),
+                ]
+            }
+            for spec in practicalSpecs {
+                let pNode = SCNNode()
+                let light = SCNLight()
+                light.type = .omni
+                light.color = spec.color
+                light.intensity = spec.intensity
+                light.attenuationStartDistance = 0.6
+                light.attenuationEndDistance = 4.6
+                light.attenuationFalloffExponent = 2.0
+                light.castsShadow = false
+                light.categoryBitMask = DuelLightingCategory.world
+                pNode.light = light
+                pNode.position = spec.pos
+                root.addChildNode(pNode)
+                stagePracticalLights.append((node: pNode, baseIntensity: spec.intensity))
             }
         } else {
             // Minimal floor fallback only if stage GLB is absent
@@ -3050,6 +3272,8 @@ final class DuelWorldView: SCNView {
             return nil
         case .skill1 where attacker.hero == .wuYong:
             return nil  // Shogun skill1 is a kick.
+        case .weaponUp where attacker.hero == .wuYong:
+            return nil  // Shogun weaponUp is an unarmed left-hand uppercut.
         default:
             break
         }
@@ -3329,7 +3553,7 @@ private final class DuelActor {
         }
         return fallback
     }
-    func pose(_ fighter: DuelGame.Fighter, frame: Int, grapple: DuelGame.Grapple?, index: Int, phase: DuelGame.Phase, shadow: DuelShadowVisual? = nil, sourceTrailActive: Bool = false, sourceTrailEnabled: Bool = true, shogun: DuelShogunState? = nil, arenaKit: DuelArenaKitState? = nil, hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0, opponentWorldPos: SIMD3<Float>? = nil, maxHealth: Int = 5000) {
+    func pose(_ fighter: DuelGame.Fighter, frame: Int, grapple: DuelGame.Grapple?, index: Int, phase: DuelGame.Phase, shadow: DuelShadowVisual? = nil, sourceTrailActive: Bool = false, sourceTrailEnabled: Bool = true, shogun: DuelShogunState? = nil, arenaKit: DuelArenaKitState? = nil, hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0, opponentWorldPos: SIMD3<Float>? = nil, maxHealth: Int = 5000, impaleBladeAnchor: (point: SIMD3<Float>, tangent: SIMD3<Float>, attackerFacing: Int)? = nil) {
         if let weapon {
             weapon.pose(fighter, root: root, shadow: shadow); shield.isHidden = true
             weapon.sourceTrailBinding?.update(clip: fighter.weaponPose?.clip ?? "",
@@ -3339,7 +3563,7 @@ private final class DuelActor {
             return
         }
         if let cascadeur {
-            cascadeur.pose(fighter, tick: frame, grapple: grapple, index: index, phase: phase, shogun: shogun, arenaKit: arenaKit, hitStopShiverX: hitStopShiverX, subframeAlpha: subframeAlpha, hitStop: hitStop, opponentWorldPos: opponentWorldPos, maxHealth: maxHealth, root: root)
+            cascadeur.pose(fighter, tick: frame, grapple: grapple, index: index, phase: phase, shogun: shogun, arenaKit: arenaKit, hitStopShiverX: hitStopShiverX, subframeAlpha: subframeAlpha, hitStop: hitStop, opponentWorldPos: opponentWorldPos, maxHealth: maxHealth, impaleBladeAnchor: impaleBladeAnchor, root: root)
             // Keep detached floating guard sticker hidden: crisp weapon-brace recoil + contact steel sparks carry guard feedback!
             shield.isHidden = true
             return
@@ -3538,6 +3762,9 @@ private final class DuelShogunCompanionNode {
     private var lastRimKey: Int = -1
     private var lastCastsShadow = false
     private var externallyHidden = false
+    private var lastFacing: Int = 0
+    private var shadowStepFadeTicks: Float = 0
+    private var lastWallTime: CFTimeInterval = 0
 
     init(wuYongAsset: DuelCascadeurCharacterAsset?) {
         self.asset = wuYongAsset
@@ -3649,10 +3876,9 @@ private final class DuelShogunCompanionNode {
 
             // Mount the sculpted dark-lacquer Suji-bachi Samurai Kabuto + Demon Oni Menpo +
             // 3-tier Shikoro + swept hammered-gold Kuwa-gata Crescent Horns onto the live head bone!
+            // Keep zero additive X pitch so Kabuto visor, Oni mask, and glowing eyes gaze straight ahead.
             if let headIdx = wuYongAsset.headNodeIndex, inst.nodes.indices.contains(headIdx) {
                 let headRig = buildSamuraiKabutoAndOniMask()
-                // Level the +18 deg backward tilt of the Shogun rig's head bone so helmet & horns sit dead-straight!
-                headRig.eulerAngles = SCNVector3(0.314, 0, 0)
                 inst.nodes[headIdx].addChildNode(headRig)
             }
 
@@ -3738,22 +3964,48 @@ private final class DuelShogunCompanionNode {
         if root.isHidden { root.isHidden = false }
         if trailNode.isHidden { trailNode.isHidden = false }
 
+        let nowWall = CACurrentMediaTime()
+        let wallDtSec: Float = lastWallTime > 0
+            ? Float(min(0.033, max(0.0, nowWall - lastWallTime)))
+            : (1.0 / 60.0)
+        lastWallTime = nowWall
+        let dt60 = wallDtSec * 60.0
+
         let crimsonAura = shogun.isCataclysm || shogun.agonyRemainingTicks > 0
         let shadowAura = shogun.isInShadow || crimsonAura
 
         let targetX = Float(shogun.companionX) / 1000.0
+        let facingFlipped = lastFacing != 0 && shogun.companionFacing != lastFacing
+        if shogun.companionPhase == .follow && hasSmoothedX && (facingFlipped || abs(targetX - smoothedX) > 1.25) {
+            // Trigger a spectral shadow-step dissolve when crossing sides behind Wu Yong instead of high-speed foot sliding!
+            shadowStepFadeTicks = max(shadowStepFadeTicks, 10.0)
+        }
+        lastFacing = shogun.companionFacing
+
+        var shadowStepBlend: Float = 0
+        if shadowStepFadeTicks > 0 {
+            if !isHitStop {
+                shadowStepFadeTicks = max(0, shadowStepFadeTicks - dt60)
+            }
+            let u = shadowStepFadeTicks / 10.0
+            shadowStepBlend = sin(u * Float.pi)
+        }
+
         if !hasSmoothedX || abs(targetX - smoothedX) > 2.2 {
             smoothedX = targetX
             hasSmoothedX = true
+        } else if shadowStepFadeTicks > 0 && shadowStepFadeTicks <= 5.5 && shogun.companionPhase == .follow {
+            // Materialize cleanly at the new rear guard position while veiled in shadow ink.
+            smoothedX += (targetX - smoothedX) * min(1.0, 0.58 * dt60)
         } else {
             let followAlpha: Float = (shogun.companionPhase == .strike || shogun.companionPhase == .windup) ? 0.46 : 0.28
-            smoothedX += (targetX - smoothedX) * followAlpha
+            smoothedX += (targetX - smoothedX) * min(1.0, followAlpha * dt60)
         }
 
-        let targetZ: Float
-        let targetOpacity: CGFloat
+        var targetZ: Float
+        var targetOpacity: CGFloat
         let rimStrength: Float
-        let smokeRate: CGFloat
+        var smokeRate: CGFloat
         switch shogun.companionPhase {
         case .follow:
             targetZ = -0.76
@@ -3781,7 +4033,12 @@ private final class DuelShogunCompanionNode {
             rimStrength = 0.45
             smokeRate = 1
         }
-        currentZ += (targetZ - currentZ) * 0.24
+        if shadowStepBlend > 0.02 && shogun.companionPhase == .follow {
+            targetOpacity = max(0.18, targetOpacity * CGFloat(1.0 - shadowStepBlend * 0.80))
+            targetZ = targetZ * (1.0 - shadowStepBlend) + (-1.15) * shadowStepBlend
+            smokeRate += CGFloat(shadowStepBlend * 10.0)
+        }
+        currentZ += (targetZ - currentZ) * min(1.0, 0.24 * dt60)
 
         let shouldCastShadow = targetOpacity >= 0.72
         if shouldCastShadow != lastCastsShadow {
@@ -3837,16 +4094,19 @@ private final class DuelShogunCompanionNode {
                     desiredBlend = 3
                 }
             case .strike:
-                let u = min(1.0, Float(shogun.companionTimer) / Float(max(1, DuelShogunState.companionStrikeTicks)))
+                // Map the 12-tick active Shadow Arena cleave smoothly over the true swing arc (0.18 -> 0.44)
+                // instead of fast-forwarding 62% of the clip in 8 ticks!
+                let strikeTicks = max(12, DuelShogunState.companionStrikeTicks)
+                let u = min(1.0, Float(shogun.companionTimer) / Float(strikeTicks))
                 role = .shogunFierce
                 clipKey = "retainer.strike"
-                progress = 0.16 + u * 0.62
+                progress = 0.18 + u * 0.26
                 desiredBlend = 2
             case .recover:
                 let u = min(1.0, Float(shogun.companionTimer) / Float(max(1, DuelShogunState.companionRecoverTicks)))
                 role = .shogunFierce
                 clipKey = "retainer.strike"
-                progress = 0.78 + u * 0.22
+                progress = 0.44 + u * 0.42
                 desiredBlend = 5
             case .unconscious:
                 role = .knockdown
@@ -3861,7 +4121,7 @@ private final class DuelShogunCompanionNode {
                 blendElapsed = 0
                 blendDuration = desiredBlend
             } else if !isHitStop {
-                blendElapsed = min(blendDuration, blendElapsed + 1.0)
+                blendElapsed = min(blendDuration, blendElapsed + dt60)
             }
 
             sample(role, progress: progress, asset: asset, into: &curPose)
@@ -3900,12 +4160,14 @@ private final class DuelShogunCompanionNode {
 
             // Drive live 3D Odachi motion-smear BladeRibbon directly from the animated weapon_r blade!
             if shogun.companionPhase == .strike, let seg = liveOdachiWorldSegment(asset: asset, inst: inst) {
-                let trailColor = crimsonAura
-                    ? UIColor(red: 1.0, green: 0.24, blue: 0.22, alpha: 0.98)
-                    : UIColor(red: 0.28, green: 0.88, blue: 1.0, alpha: 0.98)
-                bladeRibbon.push(base: seg.base, tip: seg.tip, color: trailColor, hdrBoost: 1.92)
+                if !isHitStop {
+                    let trailColor = crimsonAura
+                        ? UIColor(red: 1.0, green: 0.24, blue: 0.22, alpha: 0.98)
+                        : UIColor(red: 0.28, green: 0.88, blue: 1.0, alpha: 0.98)
+                    bladeRibbon.push(base: seg.base, tip: seg.tip, color: trailColor, hdrBoost: 1.92)
+                }
             } else if shogun.companionPhase == .recover {
-                bladeRibbon.fadeTail()
+                if !isHitStop { bladeRibbon.fadeTail() }
             } else {
                 bladeRibbon.clear()
             }
@@ -4637,19 +4899,26 @@ private final class DuelLegionChainNode {
         root.simdOrientation = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0)) *
             simd_quatf(angle: pitch, axis: SIMD3<Float>(0, 0, 1)) *
             simd_quatf(angle: whipRoll, axis: SIMD3<Float>(1, 0, 0))
-        // Tile segments end-to-end with subtle physical catenary gravity sag when flying, pulling taut on snag!
+        // Tile segments end-to-end along exact catenary chords P(i/N)->P((i+1)/N) so links connect seamlessly
+        // without stair-stepping gaps, pulling taut when snagged onto the target!
         let activeCount = max(1, min(maxSegments, Int(ceil(length))))
-        let perSeg = length / Float(activeCount)
-        let maxSag: Float = lk.chainSnagged ? 0.02 : min(0.16, length * 0.055)
+        let maxSag: Float = lk.chainSnagged ? 0.015 : min(0.16, length * 0.055)
         for (i, seg) in segments.enumerated() {
             if i < activeCount {
                 seg.isHidden = false
-                let uMid = (Float(i) + 0.5) / Float(activeCount)
-                let sagY = -sin(uMid * Float.pi) * maxSag
-                let slopeAngle = -cos(uMid * Float.pi) * maxSag * 1.4
-                seg.position = SCNVector3(Float(i) * perSeg, sagY, 0)
-                seg.eulerAngles = SCNVector3(0, 0, slopeAngle)
-                seg.scale = SCNVector3(perSeg, 1.0, 1.0)
+                let u0 = Float(i) / Float(activeCount)
+                let u1 = Float(i + 1) / Float(activeCount)
+                let x0 = u0 * length
+                let y0 = -sin(u0 * Float.pi) * maxSag
+                let x1 = u1 * length
+                let y1 = -sin(u1 * Float.pi) * maxSag
+                let dx = x1 - x0
+                let dy = y1 - y0
+                let segLen = max(0.01, hypot(dx, dy))
+                let chordAngle = atan2(dy, dx)
+                seg.position = SCNVector3(x0, y0, 0)
+                seg.eulerAngles = SCNVector3(0, 0, chordAngle)
+                seg.scale = SCNVector3(segLen, 1.0, 1.0)
             } else {
                 seg.isHidden = true
             }
@@ -4661,7 +4930,7 @@ private final class DuelLegionChainNode {
 }
 
 /// Renders Sun Deng's (Monkey King) sculpted upright Ascension Jingu Pillar (`DuelProp_MonkeyPillar.glb`)
-/// calibrated to 1.89m peak height so Sun Deng balances cleanly atop the cap without pelvis clipping.
+/// calibrated to 1.53m peak height so Sun Deng's boots rest flush atop the golden cap during Perch and Victory.
 @MainActor
 private final class DuelMonkeyPillarNode {
     let root = SCNNode()
@@ -4729,7 +4998,22 @@ private final class DuelMonkeyPillarNode {
     private var appearAge = 0
     private var currentZ: Float = 0.0
 
-    func pose(_ mk: DuelMonkeyKingState, frame: Int) {
+    func pose(_ mk: DuelMonkeyKingState, frame: Int, victoryMode: Bool = false, victoryX: Float = 5.0) {
+        if victoryMode {
+            root.isHidden = false
+            wasVisible = true
+            appearAge = 60
+            currentZ = 0.0
+            root.position = SCNVector3(victoryX, 0.0, 0.0)
+            root.opacity = 1.0
+            for node in shadowNodes where !node.castsShadow {
+                node.castsShadow = true
+            }
+            // Calibrate 2.25m pillar to 1.53m so Sun Deng's perched boots rest flush atop the golden cap!
+            rig.scale = SCNVector3(1.0, 0.68, 1.0)
+            rig.eulerAngles = SCNVector3(0, sin(Float(frame) * 0.04) * 0.04, 0)
+            return
+        }
         guard mk.pillarShowTicks > 0 else {
             root.isHidden = true
             wasVisible = false
@@ -4749,13 +5033,13 @@ private final class DuelMonkeyPillarNode {
         if appearAge < 5 {
             let u = Float(appearAge + 1) / 5.0
             let ease = 1.0 - (1.0 - u) * (1.0 - u)
-            emergeY = -1.95 * (1.0 - ease)
+            emergeY = -1.55 * (1.0 - ease)
         } else {
             emergeY = 0.0
         }
         // Smooth underground sink + opacity dissolve on disappear (never squashes Y into a mini red cylinder!).
         let fade: Float = mk.pillarShowTicks < 10 ? max(0.0, Float(mk.pillarShowTicks) / 10.0) : 1.0
-        let sinkY: Float = -2.20 * (1.0 - fade)
+        let sinkY: Float = -1.80 * (1.0 - fade)
         let targetZ: Float = mk.isPerchedOnPillar ? 0.0 : -0.26
         currentZ += (targetZ - currentZ) * 0.22
         root.position = SCNVector3(Float(mk.pillarX) / 1000, emergeY + sinkY, currentZ)
@@ -4764,8 +5048,8 @@ private final class DuelMonkeyPillarNode {
         for node in shadowNodes where node.castsShadow != shouldCast {
             node.castsShadow = shouldCast
         }
-        // Fixed 0.84x vertical calibration aligns 2.25m pillar top to 1.89m beneath Monkey King's 2.12m perch pelvis.
-        rig.scale = SCNVector3(1.0, 0.84, 1.0)
+        // Fixed 0.68x vertical calibration aligns 2.25m pillar top to 1.53m flush beneath Sun Deng's 1.55m perch soles!
+        rig.scale = SCNVector3(1.0, 0.68, 1.0)
         rig.eulerAngles = SCNVector3(0, sin(Float(frame) * 0.04) * 0.05, 0)
     }
 }

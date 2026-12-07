@@ -163,6 +163,7 @@ final class DuelSourceControlsView: UIView {
     private var lastLayoutBounds = CGRect.zero
     private var lastSafeArea = UIEdgeInsets.zero
     private let sprites: [String: UIImage]
+    private let prefObserver = DuelControlPrefObserver()
 
     /// `assetDirectory` can point at the already-verified private resource folder.
     /// Xcode's flattened resources and preserved directory layouts are both supported.
@@ -239,10 +240,13 @@ final class DuelSourceControlsView: UIView {
                 button.setImage(sprite.withRenderingMode(.alwaysOriginal), for: .normal)
                 button.imageView?.contentMode = .scaleToFill
             } else {
-                // Forged-obsidian & brushed-gold martial medallion with crisp Retina iconography
+                // Forged-obsidian & brushed-gold martial medallion inset inside button bounds so
+                // adjacent diamond medallions stay cleanly separated even at 1.25x user scale!
                 let backdrop = UIImageView(image: sharedMedallionBackdrop)
                 backdrop.isUserInteractionEnabled = false
                 backdrop.contentMode = .scaleToFill
+                backdrop.layer.borderWidth = 1.45
+                backdrop.layer.borderColor = UIColor(red: 0.82, green: 0.68, blue: 0.42, alpha: 0.62).cgColor
                 button.insertSubview(backdrop, at: 0)
                 buttonBackdrops[action] = backdrop
 
@@ -251,8 +255,7 @@ final class DuelSourceControlsView: UIView {
                 button.tintColor = UIColor(red: 0.96, green: 0.91, blue: 0.80, alpha: 0.96)
                 button.imageView?.contentMode = .scaleAspectFit
                 button.backgroundColor = .clear
-                button.layer.borderWidth = 1.35
-                button.layer.borderColor = UIColor(red: 0.82, green: 0.68, blue: 0.42, alpha: 0.62).cgColor
+                button.layer.borderWidth = 0
                 button.layer.shadowColor = UIColor.black.cgColor
                 button.layer.shadowOpacity = 0.58
                 button.layer.shadowRadius = 6
@@ -316,6 +319,15 @@ final class DuelSourceControlsView: UIView {
         var elements: [Any] = [stick]
         elements.append(contentsOf: Action.allCases.compactMap { buttons[$0] })
         accessibilityElements = elements
+        prefObserver.token = NotificationCenter.default.addObserver(
+            forName: DuelControlPreferences.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.applyPreferencesLive()
+            }
+        }
     }
 
     /// Equipment or unimplemented actions are disabled explicitly. Readiness is a visual
@@ -343,7 +355,15 @@ final class DuelSourceControlsView: UIView {
         }
         layoutSnapshot = Self.makeLayout(in: bounds, safeArea: safeAreaInsets)
         let s = layoutSnapshot.scale
-        stick.frame = layoutSnapshot.joystick
+        // Preserve active floating joystick anchor across layout passes so thumb drag never snaps away!
+        stick.bounds = CGRect(origin: .zero, size: layoutSnapshot.joystick.size)
+        if let activeAnchor = floatingJoystickOrigin {
+            let clamped = clampedFloatingAnchor(for: activeAnchor)
+            floatingJoystickOrigin = clamped
+            stick.center = clamped
+        } else {
+            stick.center = CGPoint(x: layoutSnapshot.joystick.midX, y: layoutSnapshot.joystick.midY)
+        }
         stickBackground.frame = stick.bounds
         stickBackground.layer.cornerRadius = stick.bounds.width / 2
         for (index, arrow) in arrows.enumerated() {
@@ -360,6 +380,8 @@ final class DuelSourceControlsView: UIView {
         stickKnob.center = CGPoint(x: stick.bounds.midX + knobOffset.x, y: stick.bounds.midY + knobOffset.y)
         for action in Action.allCases {
             guard let button = buttons[action], let frame = layoutSnapshot.actions[action] else { continue }
+            let savedTransform = button.transform
+            button.transform = .identity
             button.frame = frame
             if action == .shadow {
                 // Keep status beside the cluster, clear of the kick below shadow.
@@ -373,20 +395,23 @@ final class DuelSourceControlsView: UIView {
                                                           bottom: 35 * s, right: 38 * s)
                 }
             } else {
-                if frame.width > 1 {
-                    button.layer.shadowPath = UIBezierPath(ovalIn: button.bounds).cgPath
+                // Inset visual medallion disc by 4pt inside touch bounds so adjacent buttons never visually overlap!
+                let visualInset: CGFloat = min(4.5, frame.width * 0.075)
+                let visualRect = button.bounds.insetBy(dx: visualInset, dy: visualInset)
+                if visualRect.width > 1 {
+                    button.layer.shadowPath = UIBezierPath(ovalIn: visualRect).cgPath
                 }
                 if let backdrop = buttonBackdrops[action] {
-                    backdrop.frame = button.bounds
-                    backdrop.layer.cornerRadius = frame.width / 2
+                    backdrop.frame = visualRect
+                    backdrop.layer.cornerRadius = visualRect.width / 2
                     backdrop.clipsToBounds = true
                     button.sendSubviewToBack(backdrop)
                 }
-                let insetH = frame.width * 0.23
-                let insetTop = frame.height * 0.16
-                let insetBot = frame.height * 0.30
+                let insetH = frame.width * 0.25
+                let insetTop = frame.height * 0.19
+                let insetBot = frame.height * 0.32
                 button.imageEdgeInsets = UIEdgeInsets(top: insetTop, left: insetH, bottom: insetBot, right: insetH)
-                let ringRadius = max(2, frame.width * 0.5 - 2.2)
+                let ringRadius = max(2, visualRect.width * 0.5 - 2.0)
                 let ringPath = UIBezierPath(
                     arcCenter: CGPoint(x: frame.width * 0.5, y: frame.height * 0.5),
                     radius: ringRadius,
@@ -396,17 +421,18 @@ final class DuelSourceControlsView: UIView {
                 ).cgPath
                 progressTrackLayers[action]?.path = ringPath
                 progressFillLayers[action]?.path = ringPath
-                let badgeH: CGFloat = max(11, frame.height * 0.21)
+                let badgeH: CGFloat = max(11, visualRect.height * 0.22)
                 if let badge = badgeLabels[action] {
                     badge.frame = CGRect(
-                        x: frame.width * 0.10,
-                        y: frame.height - badgeH - max(3, frame.height * 0.07),
-                        width: frame.width * 0.80,
+                        x: visualRect.minX + visualRect.width * 0.10,
+                        y: visualRect.maxY - badgeH - max(2.5, visualRect.height * 0.06),
+                        width: visualRect.width * 0.80,
                         height: badgeH
                     )
                     button.bringSubviewToFront(badge)
                 }
             }
+            button.transform = savedTransform
         }
     }
 
@@ -454,6 +480,29 @@ final class DuelSourceControlsView: UIView {
         if abs(y) <= abs(x) * diagonalEdge { return (x > 0 ? 1 : -1, 0) }
         if abs(x) <= abs(y) * diagonalEdge { return (0, y > 0 ? 1 : -1) }
         return (x > 0 ? 1 : -1, y > 0 ? 1 : -1)
+    }
+
+    /// Live-drag quantization with radial (65 -> 52) and angular (±3.5°) hysteresis
+    /// so thumbs resting near deadzone or diagonal boundaries never chatter between sectors.
+    static func quantizedDirection(offset: CGPoint, scale: CGFloat, previous: (x: Int, y: Int)) -> (x: Int, y: Int) {
+        guard scale > 0, offset.x.isFinite, offset.y.isFinite else { return (0, 0) }
+        let dist = hypot(offset.x, offset.y)
+        let wasActive = previous.x != 0 || previous.y != 0
+        let deadzone = (wasActive ? 52.0 : 65.0) * scale
+        guard dist > deadzone else { return (0, 0) }
+        let raw = quantizedDirection(offset: offset, scale: scale)
+        guard wasActive, raw.x != previous.x || raw.y != previous.y else { return raw }
+        let angle = atan2(offset.y, offset.x)
+        let prevAngle = atan2(CGFloat(previous.y), CGFloat(previous.x))
+        var diff = abs(angle - prevAngle)
+        if diff > .pi { diff = 2 * .pi - diff }
+        let isPrevCardinal = (previous.x == 0 || previous.y == 0)
+        // Cardinal sectors span ±30° (pi/6), diagonal sectors span ±15° (pi/12); hold ±3.5° hysteresis past edge.
+        let stickyHalfSpan: CGFloat = (isPrevCardinal ? (.pi / 6.0) : (.pi / 12.0)) + (3.5 * .pi / 180.0)
+        if diff <= stickyHalfSpan {
+            return previous
+        }
+        return raw
     }
 
     private func isFloatingJoystickCandidate(_ point: CGPoint) -> Bool {
@@ -612,6 +661,7 @@ final class DuelSourceControlsView: UIView {
     func shutdown() {
         guard !isShutdown else { return }
         isShutdown = true
+        prefObserver.invalidate()
         peripheralInput.stop()
         let released = onShutdown; onShutdown = nil
         onDirection = nil; onAction = nil; onGuard = nil
@@ -619,6 +669,15 @@ final class DuelSourceControlsView: UIView {
         cancelAll(notify: false)
         inputEnabled = false
         released?()
+    }
+
+    private func applyPreferencesLive() {
+        guard !isShutdown else { return }
+        if !DuelControlPreferences.shared.floatingJoystick && floatingJoystickOrigin != nil && joystickOwner == nil {
+            resetStickVisuals()
+        }
+        for action in Action.allCases { refresh(action) }
+        refreshStickDirection()
     }
 
     private func activateAction(_ action: Action) -> Bool {
@@ -656,7 +715,7 @@ final class DuelSourceControlsView: UIView {
         let frame = layoutSnapshot.joystick
         let origin = floatingJoystickOrigin ?? CGPoint(x: frame.midX, y: frame.midY)
         let delta = CGPoint(x: point.x - origin.x, y: origin.y - point.y)
-        let next = Self.quantizedDirection(offset: delta, scale: layoutSnapshot.scale)
+        let next = Self.quantizedDirection(offset: delta, scale: layoutSnapshot.scale, previous: direction)
         let distance = hypot(delta.x, delta.y)
         let limit = 95 * layoutSnapshot.scale
         let ratio = distance > limit && distance > 0 ? limit / distance : 1
@@ -715,19 +774,26 @@ final class DuelSourceControlsView: UIView {
         let artworkFade: CGFloat = (opponentProne ? 0.35 : overlapFade) * gamepadFade
         button.alpha = (enabled ? (state.ready ? 2.0 / 3.0 : 0.38) * (isHeld(action) ? 0.7843137 : 1) : 0.22) * artworkFade
         if sprites[action.sprite] == nil {
+            let prefs = DuelControlPreferences.shared
+            let isClassic = prefs.controlStyle == .classic
             let brushedGold = UIColor(red: 0.92, green: 0.78, blue: 0.46, alpha: 0.92)
             let warmIvory = UIColor(red: 0.98, green: 0.94, blue: 0.86, alpha: 0.98)
             let accent = state.accentColor ?? brushedGold
             let held = isHeld(action)
             let isSkillSlot = (action == .ranged || action == .shadow)
-            let highlighted = state.ready && state.accentColor != nil
+            let highlighted = !isClassic && state.ready && state.accentColor != nil
             let clampedProgress = max(0, min(1, state.progress))
             let showWeaponCharge = (action == .weapon) && (clampedProgress > 0.01 && clampedProgress < 0.999 || highlighted)
 
-            button.layer.borderColor = (held
-                ? warmIvory
-                : (highlighted ? accent : (isSkillSlot ? (state.ready ? brushedGold : UIColor(red: 0.76, green: 0.68, blue: 0.52, alpha: 0.48)) : brushedGold.withAlphaComponent(0.84)))).cgColor
-            button.layer.borderWidth = held ? 2.4 : (highlighted ? 2.0 : 1.55)
+            if let backdrop = buttonBackdrops[action] {
+                backdrop.layer.borderColor = (held
+                    ? warmIvory
+                    : (highlighted ? accent : (isSkillSlot ? (state.ready ? brushedGold : UIColor(red: 0.76, green: 0.68, blue: 0.52, alpha: 0.48)) : brushedGold.withAlphaComponent(0.84)))).cgColor
+                backdrop.layer.borderWidth = held ? 2.4 : (highlighted ? 2.0 : 1.50)
+                backdrop.backgroundColor = held
+                    ? accent.withAlphaComponent(0.28)
+                    : (highlighted ? accent.withAlphaComponent(0.16) : .clear)
+            }
             button.layer.shadowColor = (highlighted ? accent : UIColor.black).cgColor
             button.layer.shadowOpacity = highlighted ? 0.78 : 0.58
             button.layer.shadowRadius = highlighted ? 8 : 6
@@ -735,9 +801,7 @@ final class DuelSourceControlsView: UIView {
             button.tintColor = held
                 ? UIColor.white
                 : (highlighted ? accent : (isSkillSlot ? (state.ready ? warmIvory : UIColor(white: 0.82, alpha: 0.76)) : warmIvory))
-            button.backgroundColor = held
-                ? accent.withAlphaComponent(0.30)
-                : (highlighted ? accent.withAlphaComponent(0.18) : .clear)
+            button.backgroundColor = .clear
 
             if let track = progressTrackLayers[action], let fill = progressFillLayers[action] {
                 let showRing = (isSkillSlot && (clampedProgress < 0.999 || highlighted)) || showWeaponCharge
@@ -762,17 +826,23 @@ final class DuelSourceControlsView: UIView {
                     : (isSkillSlot ? (state.ready ? warmIvory : UIColor(red: 0.90, green: 0.86, blue: 0.76, alpha: 0.88)) : UIColor(red: 0.96, green: 0.88, blue: 0.68, alpha: 0.96))
             }
 
-            let prefs = DuelControlPreferences.shared
             let opacityScalar = CGFloat(max(0.45, min(1.0, prefs.hudOpacity)))
             let scalePref = CGFloat(max(0.85, min(1.25, prefs.buttonScale)))
-            let readinessAlpha: CGFloat = held
-                ? 1.0
-                : (highlighted ? 0.96 : (isSkillSlot ? (state.ready ? 0.92 : 0.76) : (state.ready ? 0.94 : 0.84)))
-            button.alpha = (enabled ? readinessAlpha : 0.34) * artworkFade * opacityScalar
+            let readinessAlpha: CGFloat = highlighted
+                ? 0.96
+                : (isSkillSlot ? (state.ready ? 0.92 : 0.76) : (state.ready ? 0.94 : 0.84))
+            // Keep exact 0.7843137 held multiplier so DuelSourceControlsTests occlusion invariants stay 100% consistent!
+            button.alpha = (enabled ? readinessAlpha * (held ? 0.7843137 : 1.0) : 0.34) * artworkFade * opacityScalar
             let targetScale: CGFloat = ((enabled && held) ? 0.91 : 1.0) * scalePref
             let targetTransform = CGAffineTransform(scaleX: targetScale, y: targetScale)
             if button.transform != targetTransform {
-                button.transform = targetTransform
+                if window != nil {
+                    UIView.animate(withDuration: held ? 0.055 : 0.11, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                        button.transform = targetTransform
+                    }
+                } else {
+                    button.transform = targetTransform
+                }
             }
         }
         if action == .shadow {
@@ -803,18 +873,24 @@ final class DuelSourceControlsView: UIView {
 
     private func refreshStickDirection() {
         let usesOriginalArrows = sprites["stick_arrow"] == nil
+        let prefs = DuelControlPreferences.shared
+        let opacityScalar: CGFloat = usesOriginalArrows ? CGFloat(max(0.45, min(1.0, prefs.hudOpacity))) : 1.0
         let gamepadFade: CGFloat = (gamepadConnected && !lastInputWasTouch) ? 0.78 : 1.0
         let activeTilt = (direction.x != 0 || direction.y != 0)
+        stick.alpha = opacityScalar
         stickKnob.alpha = (sprites["stick_circle"] != nil ? 0.572 : (activeTilt ? 0.98 : 0.90)) * gamepadFade
 
-        // Glowing brushed-gold octant sector wedge highlights exact active SF4 directional gate!
-        if usesOriginalArrows && activeTilt && stickBackground.bounds.width > 8 {
+        // Glowing brushed-gold sector wedge highlights exact 60° cardinal / 30° diagonal SF4 gate (hidden in Classic style)!
+        let showAssistWedge = usesOriginalArrows && prefs.controlStyle == .modern
+        if showAssistWedge && activeTilt && stickBackground.bounds.width > 8 {
             let center = CGPoint(x: stickBackground.bounds.midX, y: stickBackground.bounds.midY)
             let outerR = stickBackground.bounds.width * 0.48
-            let innerR = stickBackground.bounds.width * 0.18
+            let deadzoneR = layoutSnapshot.scale > 0 ? (65.0 * layoutSnapshot.scale) : (stickBackground.bounds.width * 0.26)
+            let innerR = min(outerR * 0.65, max(stickBackground.bounds.width * 0.16, deadzoneR))
             // UIKit Y increases downward while direction.y > 0 means Up!
             let angle = atan2(CGFloat(-direction.y), CGFloat(direction.x))
-            let halfSpan: CGFloat = .pi / 8.0
+            let isCardinal = (direction.x == 0 || direction.y == 0)
+            let halfSpan: CGFloat = isCardinal ? (.pi / 6.0) : (.pi / 12.0)
             let wedge = UIBezierPath()
             wedge.addArc(withCenter: center, radius: outerR, startAngle: angle - halfSpan, endAngle: angle + halfSpan, clockwise: true)
             wedge.addArc(withCenter: center, radius: innerR, startAngle: angle + halfSpan, endAngle: angle - halfSpan, clockwise: false)
@@ -1218,3 +1294,17 @@ private final class DuelSourceTouchControl: UIButton {
     }
 }
 
+private final class DuelControlPrefObserver {
+    var token: NSObjectProtocol?
+    func invalidate() {
+        if let token {
+            NotificationCenter.default.removeObserver(token)
+            self.token = nil
+        }
+    }
+    deinit {
+        if let token {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+}

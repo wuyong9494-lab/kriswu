@@ -73,10 +73,20 @@ public struct DuelPrologueState: Equatable, Sendable {
         switch beat {
         case .threeHitPressure:
             slowMoParryPromptActive = false
+            var landedThisTick = false
             for ev in events {
-                if case .hit(let attacker, _) = ev, attacker == 0 {
-                    hitCounter += 1
+                switch ev {
+                case .hit(let attacker, _) where attacker == 0,
+                     .counterHit(let attacker, _) where attacker == 0,
+                     .headHit(let attacker, _) where attacker == 0,
+                     .criticalHit(let attacker, _) where attacker == 0:
+                    landedThisTick = true
+                default:
+                    break
                 }
+            }
+            if landedThisTick {
+                hitCounter += 1
             }
             if hitCounter >= 3 {
                 beat = .slowMoParry

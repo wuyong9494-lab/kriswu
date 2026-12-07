@@ -32,7 +32,7 @@ struct DuelHomeView: View {
     @State private var preparedLobbyStage: DuelStageAsset.PreparedAutumnLobby?
     @State private var stageLoadFailed = false
     @State private var displayedHero: DuelGame.Hero?
-    @State private var bgmMuted = false
+    @ObservedObject private var controlPrefs = DuelControlPreferences.shared
     private let bronze = Color(red: 0.83, green: 0.66, blue: 0.39)
     private var usesOriginalWeapons: Bool {
         false
@@ -77,7 +77,7 @@ struct DuelHomeView: View {
             heroTalents: $heroTalents,
             showingTalentSheet: $showingTalentSheet,
             showingHeroPreview: $showingHeroPreview,
-            bgmMuted: $bgmMuted,
+            bgmMuted: $controlPrefs.bgmMuted,
             showroomRegion: $showroomRegion,
             catalogIdentity: $catalogIdentity,
             displayedHero: $displayedHero,
@@ -124,7 +124,7 @@ struct DuelHomeView: View {
                 usesOriginalWeapons: usesOriginalWeapons,
                 matchID: match?.id,
                 showingNetworkEntry: showingNetworkEntry,
-                bgmMuted: bgmMuted,
+                bgmMuted: controlPrefs.bgmMuted,
                 musicVisible: $musicVisible,
                 onGamepadAction: { handleLobbyGamepad($0) }
             )

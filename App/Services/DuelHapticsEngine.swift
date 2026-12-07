@@ -54,14 +54,29 @@ final class DuelHapticsEngine {
 
     private var cachedPlayers: [Pattern: CHHapticPatternPlayer] = [:]
     private var lastPlayTimestamp: CFTimeInterval = 0
+    private var lastPlayPriority: Int = 0
+
+    private static func priority(for pattern: Pattern) -> Int {
+        switch pattern {
+        case .koFinishSlam: return 5
+        case .perfectParry, .guardBreakShatter: return 4
+        case .critClashDoublePulse, .shadowSurge: return 3
+        case .heavyImpact, .perfectEvade, .chargeLock: return 2
+        case .blockParry, .groundBounce: return 1
+        case .lightTap, .uiTick: return 0
+        }
+    }
 
     func play(_ pattern: Pattern, intensity: Float = 1.0) {
         guard DuelControlPreferences.shared.hapticsEnabled else { return }
         let now = CACurrentMediaTime()
-        // Deduplicate same-frame multi-event bursts (e.g. hit + headHit + crit on one tick) to avoid back-to-back XPC calls.
-        let minGap: CFTimeInterval = (pattern == .koFinishSlam || pattern == .perfectParry || pattern == .guardBreakShatter) ? 0.008 : 0.022
-        if now - lastPlayTimestamp < minGap { return }
+        let prio = Self.priority(for: pattern)
+        // Priority preemption: higher-tier impact (e.g. KO finish or Crit/Parry arriving 2ms after a light hit)
+        // ALWAYS breaks through the dedup window instead of being silently dropped!
+        let minGap: CFTimeInterval = prio >= 4 ? 0.008 : 0.022
+        if now - lastPlayTimestamp < minGap && prio <= lastPlayPriority { return }
         lastPlayTimestamp = now
+        lastPlayPriority = prio
         let scale = max(0.2, min(1.0, intensity))
         if supportsHaptics, playCoreHaptic(pattern, scale: scale) {
             return
@@ -120,17 +135,24 @@ final class DuelHapticsEngine {
         prepareEngineIfNeeded()
         startEngineIfNeeded()
         guard let engine, engineStarted else { return false }
+        let dynamicIntensity = CHHapticDynamicParameter(
+            parameterID: .hapticIntensityControl,
+            value: scale,
+            relativeTime: 0
+        )
         if let cached = cachedPlayers[pattern] {
             do {
+                try cached.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
                 try cached.start(atTime: CHHapticTimeImmediate)
                 return true
             } catch {
                 cachedPlayers.removeValue(forKey: pattern)
             }
         }
-        guard let player = buildCoreHapticPlayer(pattern, engine: engine, scale: scale) else { return false }
+        guard let player = buildCoreHapticPlayer(pattern, engine: engine, scale: 1.0) else { return false }
         cachedPlayers[pattern] = player
         do {
+            try player.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
             try player.start(atTime: CHHapticTimeImmediate)
             return true
         } catch {

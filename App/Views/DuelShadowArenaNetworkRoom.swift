@@ -361,43 +361,48 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
         ticksToRun = min(ticksToRun, 4)
 
         if current.role == .host {
-            let localInput = session.consumeLocalInput()
             do {
-                let res = try current.advanceHostTicks(count: ticksToRun, hostInput: localInput)
+                for _ in 0..<ticksToRun {
+                    let localInput = session.consumeLocalInput()
+                    let res = try current.advanceHostTicks(count: 1, hostInput: localInput)
+                    for (stepGame, tick) in res.steps {
+                        try? session.publishAuthoritativeStep(trustedGame: stepGame, tick: tick)
+                        syncedTicks = tick + 1
+                    }
+                    if let packet = res.packet {
+                        send(packet)
+                    }
+                    if case .matchOver = current.game?.phase { break }
+                }
                 engine = current
-                for (stepGame, tick) in res.steps {
-                    try? session.publishAuthoritativeStep(trustedGame: stepGame, tick: tick)
-                    syncedTicks = tick + 1
-                }
-                if let packet = res.packet {
-                    send(packet)
-                }
             } catch {
                 close(reason: "房主同步推进失败，已结束对局。")
             }
         } else {
-            let localInput = session.consumeLocalInput()
-            let hasOneShot = !localInput.taps.isEmpty || localInput.weaponCommand != nil || localInput.dashDirection != 0
-            guestHeartbeatTicks += ticksToRun
-            if hasOneShot || localInput != lastSentGuestInput || guestHeartbeatTicks >= 6 {
-                guestHeartbeatTicks = 0
-                lastSentGuestInput = DuelGame.Input(
-                    move: localInput.move,
-                    guardHeld: localInput.guardHeld,
-                    taps: [],
-                    vertical: localInput.vertical,
-                    weaponCommand: nil,
-                    rangedHeld: localInput.rangedHeld,
-                    heavyHeld: localInput.heavyHeld,
-                    dashDirection: 0
-                )
-                if let packet = current.makeGuestInputPacket(localInput) {
-                    send(packet)
+            for _ in 0..<ticksToRun {
+                let localInput = session.consumeLocalInput()
+                let hasOneShot = !localInput.taps.isEmpty || localInput.weaponCommand != nil || localInput.dashDirection != 0
+                guestHeartbeatTicks += 1
+                if hasOneShot || localInput != lastSentGuestInput || guestHeartbeatTicks >= 6 {
+                    guestHeartbeatTicks = 0
+                    lastSentGuestInput = DuelGame.Input(
+                        move: localInput.move,
+                        guardHeld: localInput.guardHeld,
+                        taps: [],
+                        vertical: localInput.vertical,
+                        weaponCommand: nil,
+                        rangedHeld: localInput.rangedHeld,
+                        heavyHeld: localInput.heavyHeld,
+                        dashDirection: 0
+                    )
+                    if let packet = current.makeGuestInputPacket(localInput) {
+                        send(packet)
+                    }
                 }
-            }
-            // Local 1–4 frame rollback prediction for zero-latency Guest feel!
-            if let predicted = current.predictGuestTick(localInput) {
-                session.publishPredictedState(predicted)
+                // Local 1–4 frame rollback prediction for zero-latency Guest feel!
+                if let predicted = current.predictGuestTick(localInput) {
+                    session.publishPredictedState(predicted)
+                }
             }
             engine = current
         }

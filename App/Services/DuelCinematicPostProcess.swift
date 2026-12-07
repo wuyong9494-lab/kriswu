@@ -23,15 +23,16 @@ final class DuelCinematicPostProcess {
     private var flashLevel: Float = 0
     private var vignetteLevel: Float = 0
     private var tintMode: Float = 0
-    private weak var flashOverlayLayer: CALayer?
+    private weak var flashOverlayLayer: CAGradientLayer?
     private var lastAppliedFlash: Float = -1
     private var lastAppliedVignette: Float = -1
+    private var lastAppliedTintMode: Float = -1
 
     init() {
         // Intentionally zero offscreen SCNTechnique render passes in combat: toggling `SCNView.technique`
         // mid-fight forces a synchronous 40-150ms Metal render-graph rebuild on real iOS devices.
         // Hardware 3D Color Grading LUT (`camera.colorGrading.contents`) + camera vignette/exposure +
-        // a single GPU-composited flash CALayer deliver crisp impact punch at <0.02ms/frame!
+        // a single GPU-composited radial CAGradientLayer deliver crisp edge-framed impact punch at <0.02ms/frame!
     }
 
     /// Triggers a short, punchy GPU post-process pulse on major combat events.
@@ -42,7 +43,7 @@ final class DuelCinematicPostProcess {
         tintMode = tint.rawValue
     }
 
-    private func ensureFlashLayer(on view: SCNView) -> CALayer {
+    private func ensureFlashLayer(on view: SCNView) -> CAGradientLayer {
         if let existing = flashOverlayLayer, existing.superlayer === view.layer {
             if existing.frame != view.bounds {
                 CATransaction.begin()
@@ -52,7 +53,11 @@ final class DuelCinematicPostProcess {
             }
             return existing
         }
-        let layer = CALayer()
+        let layer = CAGradientLayer()
+        layer.type = .radial
+        layer.startPoint = CGPoint(x: 0.5, y: 0.5)
+        layer.endPoint = CGPoint(x: 1.0, y: 1.0)
+        layer.locations = [0.0, 0.44, 0.78, 1.0]
         layer.frame = view.bounds
         layer.opacity = 0
         layer.isOpaque = false
@@ -60,6 +65,7 @@ final class DuelCinematicPostProcess {
         layer.zPosition = 900
         view.layer.addSublayer(layer)
         flashOverlayLayer = layer
+        lastAppliedTintMode = -1
         return layer
     }
 
@@ -85,26 +91,34 @@ final class DuelCinematicPostProcess {
             return
         }
 
-        let tintColor: CGColor
-        if tintMode >= 1.5 {
-            tintColor = UIColor(red: 1.0, green: 0.22, blue: 0.14, alpha: 1.0).cgColor // crimson guard break
-        } else if tintMode >= 0.5 {
-            tintColor = UIColor(red: 0.34, green: 0.78, blue: 1.0, alpha: 1.0).cgColor // shadow cyan
-        } else {
-            tintColor = UIColor(red: 1.0, green: 0.90, blue: 0.64, alpha: 1.0).cgColor // golden parry/crit
-        }
-
-        let targetFlash = min(0.24, flashLevel * 0.22)
+        let targetFlash = min(0.42, flashLevel * 0.40)
         let targetVignette = min(1.0, vignetteLevel)
-        if abs(targetFlash - lastAppliedFlash) > 0.006 || abs(targetVignette - lastAppliedVignette) > 0.015 {
+        if abs(targetFlash - lastAppliedFlash) > 0.006 || abs(targetVignette - lastAppliedVignette) > 0.015 || tintMode != lastAppliedTintMode {
             let layer = ensureFlashLayer(on: view)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer.backgroundColor = tintColor
+            if tintMode != lastAppliedTintMode {
+                let edgeColor: UIColor
+                if tintMode >= 1.5 {
+                    edgeColor = UIColor(red: 1.0, green: 0.18, blue: 0.12, alpha: 1.0) // crimson guard break
+                } else if tintMode >= 0.5 {
+                    edgeColor = UIColor(red: 0.28, green: 0.78, blue: 1.0, alpha: 1.0) // shadow cyan
+                } else {
+                    edgeColor = UIColor(red: 1.0, green: 0.88, blue: 0.54, alpha: 1.0) // golden parry/crit
+                }
+                // Keep fighters in the center 100% crisp while framing the screen perimeter with vibrant radial tint!
+                layer.colors = [
+                    edgeColor.withAlphaComponent(0.0).cgColor,
+                    edgeColor.withAlphaComponent(0.03).cgColor,
+                    edgeColor.withAlphaComponent(0.36).cgColor,
+                    edgeColor.withAlphaComponent(0.82).cgColor
+                ]
+                lastAppliedTintMode = tintMode
+            }
             layer.opacity = targetFlash
             CATransaction.commit()
             if let cam = view.pointOfView?.camera {
-                cam.exposureOffset = baseExposure + CGFloat(flashLevel * 0.22)
+                cam.exposureOffset = baseExposure + CGFloat(flashLevel * 0.18)
                 cam.vignettingIntensity = baseVignette + CGFloat(targetVignette * 0.48)
             }
             lastAppliedFlash = targetFlash
@@ -131,6 +145,7 @@ final class DuelCinematicPostProcess {
         }
         lastAppliedFlash = 0
         lastAppliedVignette = 0
+        lastAppliedTintMode = -1
         chromaLevel = 0
         flashLevel = 0
         vignetteLevel = 0

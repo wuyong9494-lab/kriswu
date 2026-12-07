@@ -20,7 +20,7 @@ final class DuelAdaptiveBGM: NSObject {
     private let intensePlayer = AVAudioPlayerNode()
     private let mixNode = AVAudioMixerNode()
     private let eq = AVAudioUnitEQ(numberOfBands: 1)
-    private let sampleRate: Double = 22_050
+    private let sampleRate: Double = 44_100
     private var format: AVAudioFormat {
         AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
     }
@@ -74,14 +74,40 @@ final class DuelAdaptiveBGM: NSObject {
         prewarmAsync()
     }
 
+    func refreshMuteState() {
+        if DuelControlPreferences.shared.bgmMuted {
+            stopPlayback()
+        } else if mode != .stopped && !isPaused && !interrupted {
+            applyMixParameters()
+            if baseBuffer == nil {
+                prewarmAsync()
+            } else if !running {
+                startPlayback()
+            }
+        }
+    }
+
     func triggerDucking(duration: TimeInterval) {
         duckingTask?.cancel()
-        duckingMultiplier = 0.30
+        duckingMultiplier = 0.28
         applyMixParameters()
-        let waitNanos = UInt64(max(0.15, min(3.0, duration)) * 1_000_000_000)
+        let holdSec = max(0.15, min(2.6, duration))
+        let waitNanos = UInt64(holdSec * 1_000_000_000)
         duckingTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: waitNanos)
             guard let self, !Task.isCancelled else { return }
+            // Smooth 12-step exponential release ramp (~360ms) so BGM breathes back cleanly after KO / Round Gong.
+            let steps = 12
+            for step in 1...steps {
+                guard !Task.isCancelled else { return }
+                let u = Float(step) / Float(steps)
+                let eased = u * u * (3.0 - 2.0 * u)
+                self.duckingMultiplier = 0.28 + 0.72 * eased
+                self.applyMixParameters()
+                if step < steps {
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                }
+            }
             self.duckingMultiplier = 1.0
             self.applyMixParameters()
             self.duckingTask = nil
@@ -101,7 +127,7 @@ final class DuelAdaptiveBGM: NSObject {
                                 intenseL: rendered.intenseL, intenseR: rendered.intenseR,
                                 theme: theme)
             self.synthesisTask = nil
-            if self.mode != .stopped && !self.isPaused && !self.interrupted {
+            if self.mode != .stopped && !self.isPaused && !self.interrupted && !DuelControlPreferences.shared.bgmMuted {
                 self.startPlayback()
             }
         }
@@ -110,7 +136,7 @@ final class DuelAdaptiveBGM: NSObject {
     func setMode(_ newMode: Mode, paused: Bool = false) {
         mode = newMode
         isPaused = paused
-        if newMode == .stopped || paused {
+        if newMode == .stopped || paused || DuelControlPreferences.shared.bgmMuted {
             stopPlayback()
             return
         }
@@ -158,7 +184,7 @@ final class DuelAdaptiveBGM: NSObject {
 
         if let band = eq.bands.first {
             band.filterType = .lowPass
-            band.frequency = 18_000
+            band.frequency = 16_000
             band.bandwidth = 0.8
             band.bypass = false
         }
@@ -188,25 +214,31 @@ final class DuelAdaptiveBGM: NSObject {
 
     private func applyMixParameters() {
         guard graphInstalled else { return }
+        if DuelControlPreferences.shared.bgmMuted {
+            basePlayer.volume = 0
+            intensePlayer.volume = 0
+            return
+        }
         switch mode {
         case .stopped:
             basePlayer.volume = 0
             intensePlayer.volume = 0
         case .lobby:
-            basePlayer.volume = 0.16 * duckingMultiplier
+            basePlayer.volume = 0.22 * duckingMultiplier
             intensePlayer.volume = 0.0
-            eq.bands.first?.frequency = 2_800
+            eq.bands.first?.frequency = 8_500
         case .battle:
-            basePlayer.volume = (0.20 - 0.05 * shadowWorldAmount) * duckingMultiplier
-            intensePlayer.volume = (0.22 * matchPointIntensity * (1.0 - 0.25 * shadowWorldAmount)) * duckingMultiplier
-            // Warm cinematic low-pass sweep: 4.2kHz rich Guqin/O-Daiko -> 760Hz deep Shadow World pulse
-            let cutoff: Float = 4_200.0 * pow(760.0 / 4_200.0, shadowWorldAmount)
+            basePlayer.volume = (0.24 - 0.05 * shadowWorldAmount) * duckingMultiplier
+            intensePlayer.volume = (0.25 * matchPointIntensity * (1.0 - 0.20 * shadowWorldAmount)) * duckingMultiplier
+            // Open studio-clarity 14 kHz acoustic sheen -> deep 820 Hz Shadow World underwater pressure!
+            let cutoff: Float = 14_000.0 * pow(820.0 / 14_000.0, shadowWorldAmount)
             eq.bands.first?.frequency = cutoff
         }
     }
 
     private func startPlayback() {
         guard mode != .stopped, !isPaused, !interrupted, !running,
+              !DuelControlPreferences.shared.bgmMuted,
               graphInstalled, let baseBuffer, let intenseBuffer,
               !engine.outputConnectionPoints(for: basePlayer, outputBus: 0).isEmpty,
               !engine.outputConnectionPoints(for: intensePlayer, outputBus: 0).isEmpty else { return }
@@ -256,7 +288,7 @@ final class DuelAdaptiveBGM: NSObject {
                 self.stopPlayback()
             } else if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
                 self.interrupted = false
-                if self.mode != .stopped && !self.isPaused {
+                if self.mode != .stopped && !self.isPaused && !DuelControlPreferences.shared.bgmMuted {
                     self.startPlayback()
                 }
             }
@@ -267,7 +299,7 @@ final class DuelAdaptiveBGM: NSObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.stopPlayback()
-            if self.mode != .stopped && !self.isPaused && !self.interrupted {
+            if self.mode != .stopped && !self.isPaused && !self.interrupted && !DuelControlPreferences.shared.bgmMuted {
                 self.startPlayback()
             }
         }
@@ -280,7 +312,7 @@ final class DuelAdaptiveBGM: NSObject {
             self.stopPlayback()
             if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
                 self.interrupted = true
-            } else if self.mode != .stopped && !self.isPaused {
+            } else if self.mode != .stopped && !self.isPaused && !DuelControlPreferences.shared.bgmMuted {
                 self.startPlayback()
             }
         }
@@ -293,10 +325,10 @@ final class DuelAdaptiveBGM: NSObject {
         let intenseR: [Float]
     }
 
-    /// Pure deterministic synthesis of a 16-second (4 slow bars @ 60 BPM) acoustic Eastern martial-arts
-    /// soundscape: autumn mountain wind, physical-modeling Karplus-Strong plucked Guqin/Koto with wood
-    /// body resonance, circular-membrane multi-modal O-Daiko war drums, dry Hyoshigi wooden clappers,
-    /// and sparse bronze temple bell — ZERO electronic synth oscillators or robotic arpeggios.
+    /// Pure deterministic 44.1 kHz synthesis of a 16-second (4 slow bars @ 60 BPM) acoustic Eastern martial-arts
+    /// soundscape: Thiran-tuned Karplus-Strong Guzheng/Guqin, breathy Shakuhachi bamboo flute, bowed Erhu fifths drone,
+    /// circular-membrane O-Daiko war drums with shell cavity & ghost rolls, resonant rosewood Hyoshigi,
+    /// beating bronze temple bell, and stereo 4-comb + 2-allpass Freeverb hall — ZERO electronic synth arpeggios.
     nonisolated private static func synthesizeLoops(sampleRate sr: Double, theme: DuelStageTheme) -> RenderedLoops {
         let durSec = 16.0
         let totalSamples = Int(durSec * sr)
@@ -321,62 +353,81 @@ final class DuelAdaptiveBGM: NSObject {
         }
 
         // 1. Stage-tuned atmospheric wind (3-pole pink noise + dual resonant bandpass, zero synth hum)
-        let windCenterL: Double = theme == .frostBridge ? 420.0 : (theme == .crimsonCliff ? 185.0 : 260.0)
-        let windCenterR: Double = theme == .frostBridge ? 490.0 : (theme == .crimsonCliff ? 225.0 : 310.0)
-        let windGain: Double = theme == .frostBridge ? 0.17 : (theme == .bambooShrine ? 0.12 : 0.14)
+        let windCenterL: Double = theme == .frostBridge ? 460.0 : (theme == .crimsonCliff ? 195.0 : 280.0)
+        let windCenterR: Double = theme == .frostBridge ? 540.0 : (theme == .crimsonCliff ? 240.0 : 335.0)
+        let windGain: Double = theme == .frostBridge ? 0.14 : (theme == .bambooShrine ? 0.10 : 0.11)
         var b0 = 0.0, b1 = 0.0, b2 = 0.0
         var lpL = 0.0, bpL = 0.0, lpR = 0.0, bpR = 0.0
         for i in 0..<totalSamples {
             let phaseT = Double(i) / Double(totalSamples)
             let w = nextNoise()
-            b0 = 0.997 * b0 + w * 0.029
-            b1 = 0.985 * b1 + w * 0.032
-            b2 = 0.950 * b2 + w * 0.048
+            b0 = 0.9985 * b0 + w * 0.022
+            b1 = 0.992 * b1 + w * 0.026
+            b2 = 0.972 * b2 + w * 0.038
             let pink = (b0 + b1 + b2) * 0.35
             let swell = 0.55 + 0.45 * sin(2.0 * .pi * phaseT * 2.0)
             let fL = windCenterL + 110.0 * sin(2.0 * .pi * phaseT)
             let fR = windCenterR + 95.0 * cos(2.0 * .pi * phaseT)
-            let aL = min(0.35, 2.0 * .pi * fL / sr)
-            let aR = min(0.35, 2.0 * .pi * fR / sr)
+            let aL = min(0.32, 2.0 * .pi * fL / sr)
+            let aR = min(0.32, 2.0 * .pi * fR / sr)
             lpL += aL * (pink - lpL); bpL += (aL * 0.45) * (lpL - bpL)
             lpR += aR * (pink - lpR); bpR += (aR * 0.45) * (lpR - bpR)
             baseL[i] += Float((lpL - bpL) * windGain * swell)
             baseR[i] += Float((lpR - bpR) * windGain * swell)
         }
 
-        // 2. Physical-modeling Karplus-Strong Guqin / Koto silk string + wooden soundbox resonance
+        // 2. Concert-tuned Karplus-Strong Guzheng / Guqin (Thiran fractional-delay allpass + pluck comb + fingernail click + wood body)
         func addGuqin(atSec: Double, freq: Double, duration: Double, gain: Double, pan: Double, toIntense: Bool) {
             let startIdx = Int((atSec * sr).rounded()) % totalSamples
             let length = Int(duration * sr)
-            let pLen = max(12, Int((sr / freq).rounded()))
-            var ring = [Double](repeating: 0, count: pLen)
+            // Exact fractional period accounting for 0.5-sample averaging filter group delay!
+            let exactDelay = max(16.0, sr / freq - 0.5)
+            let intDelay = Int(floor(exactDelay))
+            let frac = exactDelay - Double(intDelay)
+            let thiranC = (1.0 - frac) / (1.0 + frac)
+            var ring = [Double](repeating: 0, count: intDelay)
+            let pluckPos = max(2, Int(Double(intDelay) * 0.23))
+            var rawInit = [Double](repeating: 0, count: intDelay)
             var plp = 0.0
-            for k in 0..<pLen {
-                plp += 0.32 * (nextNoise() - plp)
-                ring[k] = plp * sin(.pi * Double(k) / Double(pLen))
+            for k in 0..<intDelay {
+                plp += 0.42 * (nextNoise() - plp)
+                rawInit[k] = plp * sin(.pi * Double(k) / Double(intDelay))
             }
-            var prevS = 0.0
+            // Pluck-position comb filter gives authentic string-harmonic timbre!
+            for k in 0..<intDelay {
+                ring[k] = rawInit[k] - 0.65 * rawInit[(k + pluckPos) % intDelay]
+            }
+            var prevAvg = 0.0
+            var apPrevX = 0.0, apPrevY = 0.0
             var bodyY1 = 0.0, bodyY2 = 0.0
-            let rb = exp(-.pi * 85.0 / sr)
-            let cb = -2.0 * rb * cos(2.0 * .pi * 215.0 / sr)
+            let rb = exp(-.pi * 78.0 / sr)
+            let cb = -2.0 * rb * cos(2.0 * .pi * 235.0 / sr)
             let a2b = rb * rb
             let lg = Float(gain * (0.55 - pan * 0.40))
             let rg = Float(gain * (0.55 + pan * 0.40))
             var dIdx = 0
+            // 44.1 kHz per-cycle decay scaled by frequency so low & high strings ring naturally!
+            let decayPerCycle = pow(0.9968, max(0.65, 220.0 / freq))
             for k in 0..<length {
                 let sec = Double(k) / sr
                 let cur = ring[dIdx]
-                let nxt = ring[(dIdx + 1) % pLen]
+                let nxt = ring[(dIdx + 1) % intDelay]
                 let avg = 0.5 * (cur + nxt)
-                let filt = (0.78 * avg + 0.22 * prevS) * 0.9945
-                prevS = filt
-                ring[dIdx] = filt
-                dIdx = (dIdx + 1) % pLen
-                let by = (1.0 - a2b) * 0.25 * filt - cb * bodyY1 - a2b * bodyY2
+                let damped = (0.86 * avg + 0.14 * prevAvg) * decayPerCycle
+                prevAvg = damped
+                // 1st-order Thiran allpass fractional delay -> exact pitch accuracy (< 1 cent!)
+                let tuned = thiranC * (damped - apPrevY) + apPrevX
+                apPrevX = damped
+                apPrevY = tuned
+                ring[dIdx] = tuned
+                dIdx = (dIdx + 1) % intDelay
+                // Wooden soundboard resonance + crisp fingernail/plectrum onset transient
+                let by = (1.0 - a2b) * 0.28 * tuned - cb * bodyY1 - a2b * bodyY2
                 bodyY2 = bodyY1; bodyY1 = by
-                let fadeOut = sec > duration - 0.12 ? max(0.0, (duration - sec) / 0.12) : 1.0
-                let env = min(1.0, Double(k) / 55.0) * fadeOut
-                let s = Float((filt * 0.85 + by * 0.45) * env)
+                let nail = k < 140 ? nextNoise() * exp(-sec * 380.0) * 0.18 : 0.0
+                let fadeOut = sec > duration - 0.14 ? max(0.0, (duration - sec) / 0.14) : 1.0
+                let env = min(1.0, Double(k) / 48.0) * fadeOut
+                let s = Float((tuned * 0.88 + by * 0.44 + nail) * env)
                 let wi = (startIdx + k) % totalSamples
                 if toIntense {
                     intenseL[wi] += s * lg
@@ -388,33 +439,101 @@ final class DuelAdaptiveBGM: NSObject {
             }
         }
 
-        // 3. Acoustic O-Daiko war drum (circular membrane Bessel modes 1.0, 1.593, 2.136, 2.296 + leather mallet)
+        // 3. Haunting Shakuhachi bamboo flute (airy edge-tone chiff + cylindrical bamboo partials + expressive vibrato)
+        func addShakuhachi(atSec: Double, freq: Double, duration: Double, gain: Double, pan: Double) {
+            let startIdx = Int((atSec * sr).rounded()) % totalSamples
+            let length = Int(duration * sr)
+            var phase = 0.0
+            var bLP = 0.0, bBP = 0.0
+            let lg = Float(gain * (0.54 - pan * 0.38))
+            let rg = Float(gain * (0.54 + pan * 0.38))
+            for k in 0..<length {
+                let sec = Double(k) / sr
+                let u = sec / max(0.05, duration)
+                // Gentle Japanese meri-kari pitch bend into center pitch + delayed natural vibrato
+                let bend = 1.0 - 0.028 * exp(-sec * 7.5)
+                let vibDepth = min(1.0, max(0.0, (sec - 0.32) / 0.55)) * 0.0085
+                let instFreq = freq * bend * (1.0 + vibDepth * sin(2.0 * .pi * 5.2 * sec))
+                phase += 2.0 * .pi * instFreq / sr
+                let nv = nextNoise()
+                let bw = min(0.45, 2.0 * .pi * (instFreq * 1.6) / sr)
+                bLP += bw * (nv - bLP)
+                bBP += (bw * 0.42) * (bLP - bBP)
+                let breathJet = (bLP - bBP) * 2.2
+                let chiff = breathJet * exp(-sec * 16.0) * 0.72
+                let tone = sin(phase) * 0.68
+                    + sin(phase * 2.0) * 0.24
+                    + sin(phase * 3.0) * 0.11
+                    + sin(phase * 4.0) * 0.04
+                let attack = min(1.0, sec / 0.24)
+                let release = u > 0.72 ? pow(max(0.0, (1.0 - u) / 0.28), 1.35) : 1.0
+                let env = attack * release
+                let s = Float(tanh((tone + breathJet * 0.22 + chiff) * 1.12) * env)
+                let wi = (startIdx + k) % totalSamples
+                baseL[wi] += s * lg
+                baseR[wi] += s * rg
+            }
+        }
+
+        // 4. Soulful Bowed Erhu Two-String Silk Fifth Drone (subtle cinematic warmth beneath drums, zero synth pad)
+        func addErhuDrone(rootFreq: Double, gain: Double) {
+            let f1 = rootFreq
+            let f2 = rootFreq * 1.498 // Just fifth
+            var p1 = 0.0, p2 = 0.0
+            var rosinLP = 0.0, bodyY1 = 0.0, bodyY2 = 0.0
+            let rb = exp(-.pi * 160.0 / sr)
+            let cb = -2.0 * rb * cos(2.0 * .pi * 520.0 / sr)
+            let a2b = rb * rb
+            for i in 0..<totalSamples {
+                let sec = Double(i) / sr
+                let loopT = Double(i) / Double(totalSamples)
+                let bowSwell = 0.55 + 0.45 * sin(2.0 * .pi * loopT * 2.0 - .pi * 0.5)
+                let vib = 1.0 + 0.004 * sin(2.0 * .pi * 4.8 * sec)
+                p1 += 2.0 * .pi * f1 * vib / sr
+                p2 += 2.0 * .pi * f2 * vib / sr
+                // Saw-like bowed silk string approximated by damped harmonics + soft rosin noise
+                let s1 = sin(p1) * 0.55 + sin(p1 * 2.0) * 0.28 + sin(p1 * 3.0) * 0.14 + sin(p1 * 4.0) * 0.06
+                let s2 = sin(p2) * 0.34 + sin(p2 * 2.0) * 0.16 + sin(p2 * 3.0) * 0.07
+                let nv = nextNoise()
+                rosinLP += 0.12 * (nv - rosinLP)
+                let raw = (s1 + s2) * 0.72 + rosinLP * 0.14
+                let body = (1.0 - a2b) * 0.35 * raw - cb * bodyY1 - a2b * bodyY2
+                bodyY2 = bodyY1; bodyY1 = body
+                let val = Float((raw * 0.45 + body * 0.75) * bowSwell * gain)
+                baseL[i] += val * 0.52
+                baseR[i] += val * 0.48
+            }
+        }
+
+        // 5. Acoustic O-Daiko war drum (circular membrane Bessel modes + hollow wood shell cavity + leather mallet)
         func addODaiko(atSec: Double, f0: Double, gain: Double, pan: Double, toIntense: Bool) {
             let startIdx = Int((atSec * sr).rounded()) % totalSamples
-            let length = Int(0.85 * sr)
+            let length = Int(0.90 * sr)
             let modes: [(Double, Double, Double)] = [
-                (1.0, 0.72, 4.8), (1.593, 0.28, 9.5), (2.136, 0.14, 15.0), (2.296, 0.10, 19.0)
+                (1.0, 0.72, 4.4), (1.593, 0.28, 9.0), (2.136, 0.15, 14.5), (2.296, 0.11, 18.5)
             ]
-            var p0 = 0.0, p1 = 0.0, p2 = 0.0, p3 = 0.0
+            var p0 = 0.0, p1 = 0.0, p2 = 0.0, p3 = 0.0, shellP = 0.0
             var lp = 0.0
             let lg = Float(gain * (0.52 - pan * 0.36))
             let rg = Float(gain * (0.52 + pan * 0.36))
             for k in 0..<length {
                 let sec = Double(k) / sr
-                let pitchEnv = 1.0 + 0.34 * exp(-sec * 36.0)
+                let pitchEnv = 1.0 + 0.36 * exp(-sec * 36.0)
                 let step = 2.0 * .pi * f0 * pitchEnv / sr
                 p0 += step * modes[0].0
                 p1 += step * modes[1].0
                 p2 += step * modes[2].0
                 p3 += step * modes[3].0
+                shellP += 2.0 * .pi * (f0 * 0.56) / sr
                 let s = sin(p0) * modes[0].1 * exp(-sec * modes[0].2)
                     + sin(p1) * modes[1].1 * exp(-sec * modes[1].2)
                     + sin(p2) * modes[2].1 * exp(-sec * modes[2].2)
                     + sin(p3) * modes[3].1 * exp(-sec * modes[3].2)
+                    + sin(shellP) * 0.24 * exp(-sec * 3.8)
                 let nv = nextNoise()
-                lp += 0.14 * (nv - lp)
-                let mallet = lp * exp(-sec * 52.0) * 0.55
-                let body = Float(tanh((s + mallet) * 1.35) * min(1.0, Double(k) / 28.0))
+                lp += 0.12 * (nv - lp)
+                let mallet = lp * exp(-sec * 50.0) * 0.58
+                let body = Float(tanh((s + mallet) * 1.35) * min(1.0, Double(k) / 48.0))
                 let wi = (startIdx + k) % totalSamples
                 if toIntense {
                     intenseL[wi] += body * lg
@@ -426,20 +545,31 @@ final class DuelAdaptiveBGM: NSObject {
             }
         }
 
-        // 4. Dry wooden Hyoshigi / Shime-daiko rim clack
+        // 6. Resonant Rosewood Hyoshigi / Shime-daiko rim clack (2-pole wood bar modes, zero raw sine beeps!)
         func addHyoshigi(atSec: Double, gain: Double, pan: Double, toIntense: Bool) {
             let startIdx = Int((atSec * sr).rounded()) % totalSamples
-            let length = Int(0.08 * sr)
-            var lp = 0.0, bp = 0.0
+            let length = Int(0.095 * sr)
+            let freqs: [(Double, Double, Double)] = [(1640.0, 54.0, 1.3), (2490.0, 68.0, 1.0), (3620.0, 86.0, 0.7)]
+            var y1 = [0.0, 0.0, 0.0], y2 = [0.0, 0.0, 0.0]
+            var a1 = [0.0, 0.0, 0.0], a2 = [0.0, 0.0, 0.0], g = [0.0, 0.0, 0.0]
+            for idx in 0..<3 {
+                let r = exp(-freqs[idx].1 / sr)
+                a1[idx] = -2.0 * r * cos(2.0 * .pi * freqs[idx].0 / sr)
+                a2[idx] = r * r
+                g[idx] = freqs[idx].2 * (1.0 - r)
+            }
             let lg = Float(gain * (0.52 - pan * 0.42))
             let rg = Float(gain * (0.52 + pan * 0.42))
             for k in 0..<length {
                 let sec = Double(k) / sr
-                let nv = nextNoise()
-                lp += 0.32 * (nv - lp)
-                bp += 0.14 * (lp - bp)
-                let wood = (lp - bp) * 1.9 + sin(2.0 * .pi * 1680.0 * sec) * 0.22 + sin(2.0 * .pi * 2410.0 * sec) * 0.15
-                let s = Float(wood * exp(-sec * 72.0) * min(1.0, Double(k) / 8.0))
+                let exc = (nextNoise() * 0.8 + (k < 24 ? 0.9 : 0.0)) * exp(-sec * 280.0)
+                var wood = 0.0
+                for idx in 0..<3 {
+                    let y = g[idx] * exc - a1[idx] * y1[idx] - a2[idx] * y2[idx]
+                    y2[idx] = y1[idx]; y1[idx] = y
+                    wood += y
+                }
+                let s = Float(tanh(wood * 1.45) * min(1.0, Double(k) / 14.0))
                 let wi = (startIdx + k) % totalSamples
                 if toIntense {
                     intenseL[wi] += s * lg
@@ -451,12 +581,13 @@ final class DuelAdaptiveBGM: NSObject {
             }
         }
 
-        // 5. Distant bronze temple bell (inharmonic bronze ratios)
+        // 7. Distant bronze temple bell with stereo beating partial pairs
         func addTempleBell(atSec: Double, f0: Double, gain: Double, pan: Double) {
             let startIdx = Int((atSec * sr).rounded()) % totalSamples
-            let length = Int(3.8 * sr)
+            let length = Int(4.0 * sr)
             let partials: [(Double, Double, Double)] = [
-                (1.0, 0.45, 0.9), (2.01, 0.22, 1.5), (2.756, 0.16, 2.2), (4.07, 0.08, 3.6)
+                (1.0, 0.44, 0.85), (1.008, 0.22, 0.95), (2.01, 0.22, 1.45),
+                (2.756, 0.16, 2.1), (4.07, 0.09, 3.4)
             ]
             var lp = 0.0
             let lg = Float(gain * (0.52 - pan * 0.35))
@@ -464,14 +595,14 @@ final class DuelAdaptiveBGM: NSObject {
             for k in 0..<length {
                 let sec = Double(k) / sr
                 let nv = nextNoise()
-                lp += 0.12 * (nv - lp)
-                let mallet = lp * exp(-sec * 42.0) * 0.25
+                lp += 0.10 * (nv - lp)
+                let mallet = lp * exp(-sec * 42.0) * 0.24
                 var b = 0.0
                 for (r, g, dec) in partials {
                     b += sin(2.0 * .pi * f0 * r * sec) * g * exp(-sec * dec)
                 }
-                let tail = sec > 3.5 ? max(0.0, (3.8 - sec) / 0.3) : 1.0
-                let s = Float((b + mallet) * min(1.0, Double(k) / 60.0) * tail)
+                let tail = sec > 3.7 ? max(0.0, (4.0 - sec) / 0.3) : 1.0
+                let s = Float((b + mallet) * min(1.0, Double(k) / 96.0) * tail)
                 let wi = (startIdx + k) % totalSamples
                 baseL[wi] += s * lg
                 baseR[wi] += s * rg
@@ -487,7 +618,7 @@ final class DuelAdaptiveBGM: NSObject {
             case .frostBridge: return 0.94
             }
         }()
-        let drumGainScale: Double = theme == .crimsonCliff ? 1.18 : (theme == .bambooShrine ? 0.86 : 1.0)
+        let drumGainScale: Double = theme == .crimsonCliff ? 1.16 : (theme == .bambooShrine ? 0.88 : 1.0)
 
         // Base Layer: spacious, cinematic martial temple pulse
         let baseDrums: [(Double, Double, Double, Double)] = [
@@ -504,6 +635,7 @@ final class DuelAdaptiveBGM: NSObject {
             addHyoshigi(atSec: t, gain: g, pan: p, toIntense: false)
         }
         let guqinPhrases: [(Double, Double, Double, Double, Double)]
+        let flutePhrases: [(Double, Double, Double, Double, Double)]
         let intenseHiFreq: Double
         let intenseMidFreq: Double
         let intenseAltHi: Double
@@ -519,6 +651,7 @@ final class DuelAdaptiveBGM: NSObject {
                 (10.0, 233.08, 2.0, 0.42, -0.24), (11.2, 220.00, 2.2, 0.40,  0.22),
                 (12.5, 174.61, 2.4, 0.46, -0.26), (14.75, 164.81, 1.8, 0.38, 0.20)
             ]
+            flutePhrases = [(1.2, 440.00, 2.8, 0.17, 0.24), (9.0, 587.33, 3.0, 0.16, -0.26), (13.2, 466.16, 2.2, 0.14, 0.18)]
             intenseHiFreq = 293.66; intenseMidFreq = 220.00; intenseAltHi = 233.08; intenseAltMid = 174.61; bellRoot = 146.83
         case .bambooShrine:
             // E Yo moonlit nocturnal bamboo pentatonic
@@ -529,6 +662,7 @@ final class DuelAdaptiveBGM: NSObject {
                 (10.25, 293.66, 2.0, 0.42, -0.24), (11.5, 246.94, 2.2, 0.40,  0.24),
                 (13.0, 196.00, 2.4, 0.45, -0.26), (14.75, 185.00, 1.9, 0.38, 0.22)
             ]
+            flutePhrases = [(0.8, 493.88, 3.2, 0.19, -0.22), (8.8, 659.25, 2.9, 0.18, 0.26), (12.8, 587.33, 2.4, 0.15, -0.18)]
             intenseHiFreq = 329.63; intenseMidFreq = 246.94; intenseAltHi = 293.66; intenseAltMid = 220.00; bellRoot = 164.81
         case .crimsonCliff:
             // C Phrygian fierce war-drum tension scale
@@ -539,6 +673,7 @@ final class DuelAdaptiveBGM: NSObject {
                 (9.75, 207.65, 1.9, 0.44, -0.24), (11.0, 196.00, 2.0, 0.44,  0.22),
                 (12.25, 138.59, 2.4, 0.48, -0.26), (14.5, 130.81, 2.0, 0.44, 0.20)
             ]
+            flutePhrases = [(1.5, 392.00, 2.5, 0.15, 0.28), (9.2, 523.25, 2.8, 0.16, -0.24), (13.0, 415.30, 2.3, 0.14, 0.20)]
             intenseHiFreq = 261.63; intenseMidFreq = 196.00; intenseAltHi = 207.65; intenseAltMid = 138.59; bellRoot = 130.81
         case .frostBridge:
             // A minor crystalline glacial koto harmonics
@@ -549,15 +684,20 @@ final class DuelAdaptiveBGM: NSObject {
                 (10.0, 392.00, 2.2, 0.40, -0.26), (11.5, 329.63, 2.2, 0.40,  0.24),
                 (13.0, 261.63, 2.4, 0.44, -0.28), (14.75, 246.94, 2.0, 0.38, 0.22)
             ]
+            flutePhrases = [(1.0, 523.25, 3.0, 0.18, -0.26), (8.6, 659.25, 3.1, 0.17, 0.24), (13.4, 587.33, 2.2, 0.14, -0.20)]
             intenseHiFreq = 440.00; intenseMidFreq = 329.63; intenseAltHi = 392.00; intenseAltMid = 261.63; bellRoot = 220.00
         }
+        addErhuDrone(rootFreq: bellRoot, gain: 0.085)
         for (t, fq, d, g, p) in guqinPhrases {
             addGuqin(atSec: t, freq: fq, duration: d, gain: g, pan: p, toIntense: false)
         }
-        addTempleBell(atSec: 0.0, f0: bellRoot, gain: 0.16, pan: 0.25)
-        addTempleBell(atSec: 8.0, f0: bellRoot * 0.75, gain: 0.15, pan: -0.25)
+        for (t, fq, d, g, p) in flutePhrases {
+            addShakuhachi(atSec: t, freq: fq, duration: d, gain: g, pan: p)
+        }
+        addTempleBell(atSec: 0.0, f0: bellRoot, gain: 0.15, pan: 0.25)
+        addTempleBell(atSec: 8.0, f0: bellRoot * 0.75, gain: 0.14, pan: -0.25)
 
-        // Match-Point Intense Layer: driving acoustic Shime-daiko & Hyoshigi war percussion + bold Shamisen accents
+        // Match-Point Intense Layer: driving acoustic Shime-daiko, ghost rolls & Hyoshigi war percussion + bold Shamisen accents
         for bar in 0..<4 {
             let b = Double(bar) * 4.0
             addODaiko(atSec: b + 0.5, f0: 84 * drumScale, gain: 0.34 * drumGainScale, pan: -0.28, toIntense: true)
@@ -565,24 +705,66 @@ final class DuelAdaptiveBGM: NSObject {
             addODaiko(atSec: b + 2.0, f0: 92 * drumScale, gain: 0.32 * drumGainScale, pan: -0.24, toIntense: true)
             addODaiko(atSec: b + 3.0, f0: 72 * drumScale, gain: 0.40 * drumGainScale, pan: 0.26, toIntense: true)
             addODaiko(atSec: b + 3.5, f0: 88 * drumScale, gain: 0.30 * drumGainScale, pan: -0.18, toIntense: true)
+            // Subtle syncopated taiko ghost roll leading into each downbeat
+            addODaiko(atSec: b + 3.72, f0: 98 * drumScale, gain: 0.16 * drumGainScale, pan: 0.16, toIntense: true)
+            addODaiko(atSec: b + 3.86, f0: 104 * drumScale, gain: 0.20 * drumGainScale, pan: -0.14, toIntense: true)
             addHyoshigi(atSec: b + 1.5, gain: 0.22, pan: 0.34, toIntense: true)
             addHyoshigi(atSec: b + 3.25, gain: 0.24, pan: -0.34, toIntense: true)
             addGuqin(atSec: b + 1.0, freq: bar % 2 == 0 ? intenseHiFreq : intenseAltHi, duration: 1.1, gain: 0.34, pan: 0.32, toIntense: true)
             addGuqin(atSec: b + 2.75, freq: bar % 2 == 0 ? intenseMidFreq : intenseAltMid, duration: 1.0, gain: 0.32, pan: -0.32, toIntense: true)
         }
 
-        // Natural temple courtyard early reflections (37ms & 71ms stereo cross-feed)
-        func applyStoneHall(_ L: inout [Float], _ R: inout [Float], maxPeak: Float) {
-            let d1 = Int(0.037 * sr)
-            let d2 = Int(0.071 * sr)
+        // True stereo Freeverb courtyard hall (4 damped parallel comb filters + 2 series allpass diffusers, wrapped seamlessly!)
+        func applyFreeverbHall(_ L: inout [Float], _ R: inout [Float], wet: Double, maxPeak: Float) {
+            let combDelaysL = [1116, 1188, 1277, 1356]
+            let combDelaysR = [1139, 1211, 1300, 1379]
+            let apDelays = [225, 556]
+            let fb = 0.72
+            let damp = 0.32
+
+            func processChannel(_ src: [Float], combDelays: [Int]) -> [Double] {
+                var acc = [Double](repeating: 0, count: totalSamples)
+                for delay in combDelays {
+                    var buf = [Double](repeating: 0, count: delay)
+                    var lp = 0.0
+                    var idx = 0
+                    // Two passes so reverb tail wraps seamlessly across the 16s loop boundary!
+                    for pass in 0..<2 {
+                        for i in 0..<totalSamples {
+                            let delayed = buf[idx]
+                            lp = delayed * (1.0 - damp) + lp * damp
+                            buf[idx] = Double(src[i]) + lp * fb
+                            idx = (idx + 1) % delay
+                            if pass == 1 { acc[i] += delayed * 0.25 }
+                        }
+                    }
+                }
+                for delay in apDelays {
+                    var buf = [Double](repeating: 0, count: delay)
+                    var idx = 0
+                    for pass in 0..<2 {
+                        for i in 0..<totalSamples {
+                            let x = acc[i]
+                            let d = buf[idx]
+                            let y = -x + d
+                            buf[idx] = x + d * 0.5
+                            idx = (idx + 1) % delay
+                            if pass == 1 { acc[i] = y }
+                        }
+                    }
+                }
+                return acc
+            }
+
+            let wetL = processChannel(L, combDelays: combDelaysL)
+            let wetR = processChannel(R, combDelays: combDelaysR)
             var outL = [Float](repeating: 0, count: totalSamples)
             var outR = [Float](repeating: 0, count: totalSamples)
             var peak: Float = 0
+            let dry = 1.0 - wet * 0.35
             for i in 0..<totalSamples {
-                let i1 = (i + totalSamples - d1) % totalSamples
-                let i2 = (i + totalSamples - d2) % totalSamples
-                let lv = L[i] + R[i1] * 0.18 + L[i2] * 0.11
-                let rv = R[i] + L[i1] * 0.18 + R[i2] * 0.11
+                let lv = Float(Double(L[i]) * dry + wetL[i] * wet + wetR[i] * wet * 0.22)
+                let rv = Float(Double(R[i]) * dry + wetR[i] * wet + wetL[i] * wet * 0.22)
                 outL[i] = lv
                 outR[i] = rv
                 peak = max(peak, max(abs(lv), abs(rv)))
@@ -597,8 +779,8 @@ final class DuelAdaptiveBGM: NSObject {
             L = outL
             R = outR
         }
-        applyStoneHall(&baseL, &baseR, maxPeak: 0.72)
-        applyStoneHall(&intenseL, &intenseR, maxPeak: 0.66)
+        applyFreeverbHall(&baseL, &baseR, wet: 0.26, maxPeak: 0.74)
+        applyFreeverbHall(&intenseL, &intenseR, wet: 0.20, maxPeak: 0.68)
 
         return RenderedLoops(baseL: baseL, baseR: baseR, intenseL: intenseL, intenseR: intenseR)
     }

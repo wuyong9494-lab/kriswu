@@ -1245,6 +1245,7 @@ final class DuelCascadeurCharacterInstance {
     private var verletCloth: DuelVerletClothSolver?
     private var lastKnockdownValue = 0
     private var knockdownStartTick = 0
+    private var knockdownInitialTicks = 54
     private var soles: [SCNNode] = []
     private var alternateSoles: [SCNNode] = []
     private let originalEmission: [Any?]
@@ -1631,6 +1632,31 @@ final class DuelCascadeurCharacterInstance {
             primarySolePairs.append((foot: foot, sole: marker))
         }
         self.footIKSolver = primarySolePairs.isEmpty ? nil : DuelFootIKSolver(footNodes: primarySolePairs)
+
+        // Recessed inner-cranium shadow proxy: sits safely inside the sculpted skull mesh (100% occluded in camera view)
+        // while casting a complete headed silhouette into the world directional shadow map (zero self-shadowing on faces!).
+        let attachHeadShadowProxy: (SCNNode, Float) -> Void = { headBone, scale in
+            let r = CGFloat(0.084 / max(0.25, scale))
+            let cranium = SCNSphere(radius: r)
+            cranium.segmentCount = 10
+            let mat = SCNMaterial()
+            mat.lightingModel = .constant
+            mat.diffuse.contents = UIColor.black
+            cranium.materials = [mat]
+            let proxy = SCNNode(geometry: cranium)
+            proxy.name = "duel.head.shadowProxy"
+            proxy.position = SCNVector3(0, Float(r) * 0.42, 0)
+            proxy.castsShadow = true
+            proxy.categoryBitMask = DuelLightingCategory.world
+            headBone.addChildNode(proxy)
+        }
+        if let hIdx = asset.headNodeIndex, instance.nodes.indices.contains(hIdx) {
+            attachHeadShadowProxy(instance.nodes[hIdx], baseScale)
+        }
+        if let altInst = alternateInstance, let altHIdx = asset.alternateHeadNodeIndex,
+           altInst.nodes.indices.contains(altHIdx) {
+            attachHeadShadowProxy(altInst.nodes[altHIdx], alternateBaseScale)
+        }
     }
 
     /// Places a sole marker at the exact physical bottom of the boot beneath `foot` in bind pose,
@@ -1757,7 +1783,9 @@ final class DuelCascadeurCharacterInstance {
     func pose(_ fighter: DuelGame.Fighter, tick: Int, grapple: DuelGame.Grapple?, index: Int,
               phase: DuelGame.Phase, shogun: DuelShogunState?, arenaKit: DuelArenaKitState? = nil,
               hitStopShiverX: Float = 0, subframeAlpha: Float = 1.0, hitStop: Int = 0,
-              opponentWorldPos: SIMD3<Float>? = nil, maxHealth: Int = 5000, root: SCNNode) {
+              opponentWorldPos: SIMD3<Float>? = nil, maxHealth: Int = 5000,
+              impaleBladeAnchor: (point: SIMD3<Float>, tangent: SIMD3<Float>, attackerFacing: Int)? = nil,
+              root: SCNNode) {
         let nowWall = CACurrentMediaTime()
         let wallDtSec: Float = lastPoseWallTime > 0
             ? Float(min(0.033, max(0.0, nowWall - lastPoseWallTime)))
@@ -1781,6 +1809,7 @@ final class DuelCascadeurCharacterInstance {
             wasAirborne = false
             jumpStartTick = 0
             lastKnockdownValue = 0
+            knockdownInitialTicks = 54
             headLookAt.reset()
             verletCloth?.reset()
         }
@@ -1829,10 +1858,11 @@ final class DuelCascadeurCharacterInstance {
             }
             wasAirborne = isNowAirborne
 
-            // Track knockdown slam onset for secondary ground bounce physics.
-            if fighter.knockdown > 24 {
-                if lastKnockdownValue <= 24 || fighter.knockdown > lastKnockdownValue {
+            // Track knockdown slam onset & total duration for full clip playback and ground bounce physics.
+            if fighter.knockdown > 28 {
+                if lastKnockdownValue <= 28 || fighter.knockdown > lastKnockdownValue {
                     knockdownStartTick = tick
+                    knockdownInitialTicks = max(40, fighter.knockdown)
                 }
             }
             lastKnockdownValue = fighter.knockdown
@@ -1912,11 +1942,23 @@ final class DuelCascadeurCharacterInstance {
                     curAltPose.blend(toward: curAltTrans, weight: weight, nodes: altModel.animated)
                 }
             }
-            if clampPelvisForward, let pIdx = asset.alternatePelvisNodeIndex,
+            if let pIdx = asset.alternatePelvisNodeIndex,
                pIdx < curAltPose.translation.count, pIdx < altModel.restPose.translation.count {
-                let restZ = altModel.restPose.translation[pIdx].z
-                let dz = curAltPose.translation[pIdx].z - restZ
-                curAltPose.translation[pIdx].z = restZ + max(-0.20, min(0.20, dz))
+                let restPos = altModel.restPose.translation[pIdx]
+                if clampPelvisForward {
+                    let dz = curAltPose.translation[pIdx].z - restPos.z
+                    curAltPose.translation[pIdx].z = restPos.z + max(-0.20, min(0.20, dz))
+                }
+                if role == .jump {
+                    // Strip baked vertical jump lift so physics `interpY` is the SOLE altitude driver (fixes double-elevation!).
+                    let dy = curAltPose.translation[pIdx].y - restPos.y
+                    if dy > 0 { curAltPose.translation[pIdx].y = restPos.y }
+                } else if role == .ultimate, let atk = fighter.attack, atk.age < 5 {
+                    // Ease Beast ultimate frame-0 1.88m pelvis leap over 4 ticks so it never pops instantaneously.
+                    let ease = min(1.0, max(0.0, (Float(atk.age) + subframeOffset) / 4.0))
+                    let dy = curAltPose.translation[pIdx].y - restPos.y
+                    curAltPose.translation[pIdx].y = restPos.y + dy * ease
+                }
             }
             for nodeIndex in altModel.animated {
                 altInst.nodes[nodeIndex].simdTransform = curAltPose.transform(nodeIndex)
@@ -1937,11 +1979,18 @@ final class DuelCascadeurCharacterInstance {
                     pose.blend(toward: transition, weight: weight, nodes: asset.model.animated)
                 }
             }
-            if clampPelvisForward, let pIdx = asset.pelvisNodeIndex,
+            if let pIdx = asset.pelvisNodeIndex,
                pIdx < pose.translation.count, pIdx < asset.model.restPose.translation.count {
-                let restZ = asset.model.restPose.translation[pIdx].z
-                let dz = pose.translation[pIdx].z - restZ
-                pose.translation[pIdx].z = restZ + max(-0.20, min(0.20, dz))
+                let restPos = asset.model.restPose.translation[pIdx]
+                if clampPelvisForward {
+                    let dz = pose.translation[pIdx].z - restPos.z
+                    pose.translation[pIdx].z = restPos.z + max(-0.20, min(0.20, dz))
+                }
+                if role == .jump {
+                    // Strip baked vertical jump lift so physics `interpY` is the SOLE altitude driver (fixes double-elevation!).
+                    let dy = pose.translation[pIdx].y - restPos.y
+                    if dy > 0 { pose.translation[pIdx].y = restPos.y }
+                }
             }
             for nodeIndex in asset.model.animated {
                 instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
@@ -1986,16 +2035,16 @@ final class DuelCascadeurCharacterInstance {
         let interpX = (hitStop > 0 || wasInHitStop) ? currSimX : (prevSimX + (currSimX - prevSimX) * alpha)
         let interpY = (hitStop > 0 || wasInHitStop) ? currSimY : (prevSimY + (currSimY - prevSimY) * alpha)
 
-        // Secondary damped ground bounce synced to actual floor touch (~23 ticks / 0.45s into knockdown clip).
+        // Secondary damped ground bounce synced to actual floor touch (~16 ticks / p~0.65 into remapped knockdown clip).
         var kdBounceY: Float = 0
-        if fighter.knockdown > 24 && fighter.y == 0 {
+        if fighter.knockdown > 28 && fighter.y == 0 {
             let kdElapsed = max(0, Float(tick - knockdownStartTick) + subframeOffset)
-            if kdElapsed >= 23 && kdElapsed < 31 {
-                let u = (kdElapsed - 23) / 8.0
-                kdBounceY = sin(u * .pi) * 0.095
-            } else if kdElapsed >= 31 && kdElapsed < 37 {
-                let u = (kdElapsed - 31) / 6.0
-                kdBounceY = sin(u * .pi) * 0.030
+            if kdElapsed >= 16 && kdElapsed < 24 {
+                let u = (kdElapsed - 16) / 8.0
+                kdBounceY = sin(u * .pi) * 0.088
+            } else if kdElapsed >= 24 && kdElapsed < 29 {
+                let u = (kdElapsed - 24) / 5.0
+                kdBounceY = sin(u * .pi) * 0.026
             }
         }
 
@@ -2015,7 +2064,7 @@ final class DuelCascadeurCharacterInstance {
         }
         let freshImpactOnset = fighter.flash > 0 && (
             (fighter.stun > 0 && stunStartTick != lastRecoilImpulseStunTick) ||
-            (fighter.knockdown > 24 && knockdownStartTick != lastRecoilImpulseStunTick)
+            (fighter.knockdown > 28 && knockdownStartTick != lastRecoilImpulseStunTick)
         )
         if freshImpactOnset {
             lastRecoilImpulseStunTick = fighter.stun > 0 ? stunStartTick : knockdownStartTick
@@ -2045,14 +2094,16 @@ final class DuelCascadeurCharacterInstance {
         var roll: Float = 0
         let activeClipMap = useAlternateForm ? asset.alternateClipMap : asset.clipMap
         if fighter.isImpaled {
-            // Wu Yong Odachi Impale -> Overhead Arc Flip: victim curls on blade then flips dramatically over Wu Yong's head!
+            // Victim curled on Odachi during Stage 1 skewer hold, then flipped cleanly overhead in Stage 2!
             let impaleElapsed = max(0, Float(tick - impaleStartTick) + subframeOffset)
+            let fSign = Float(impaleBladeAnchor?.attackerFacing ?? -fighter.facing)
             if impaleElapsed < 10 {
                 let u = min(1.0, impaleElapsed / 10.0)
-                roll = Float(fighter.facing) * (0.24 + 0.28 * u)
+                roll = -fSign * (0.28 + 0.34 * u)
             } else {
                 let u = min(1.0, (impaleElapsed - 10.0) / 14.0)
-                roll = Float(fighter.facing) * (0.52 + u * .pi * 1.05)
+                let ease = u * u * (3.0 - 2.0 * u)
+                roll = -fSign * (0.62 + ease * (.pi * 0.92))
             }
         } else if fighter.knockdown > 0 && activeClipMap[.knockdown] == activeClipMap[.idle] {
             // Fallback visual tip when knockdown clip has not been authored yet.
@@ -2066,6 +2117,40 @@ final class DuelCascadeurCharacterInstance {
         }
         root.simdOrientation = simd_quatf(angle: roll, axis: SIMD3<Float>(0, 0, 1)) *
             simd_quatf(angle: baseYaw, axis: SIMD3<Float>(0, 1, 0))
+
+        // Wu Yong Attacker Impale Choreography: additive spine/chest/arm hoist (Stage 1) -> overhead-to-behind-back whip (Stage 2)!
+        if fighter.hero == .wuYong, let attack = fighter.attack, attack.spawned,
+           (attack.move == .weaponForward || attack.move == .shogunFierceReprisal) {
+            let impaleElapsed = max(0, Float(attack.age - attack.chargeTicks) + subframeOffset)
+            let pitchAxis = SIMD3<Float>(0, 0, 1)
+            let backDir = Float(fighter.facing) // +Z pitches upper body backward over head toward Wu Yong's rear.
+            let spinePitch: Float
+            let armPitch: Float
+            if impaleElapsed < 10 {
+                let u = min(1.0, impaleElapsed / 10.0)
+                // Lift the skewered foe visibly upward off the courtyard stone!
+                spinePitch = backDir * (0.10 + 0.16 * u)
+                armPitch = backDir * (0.24 + 0.34 * u)
+            } else {
+                let u = min(1.0, (impaleElapsed - 10.0) / 14.0)
+                let ease = u * u * (3.0 - 2.0 * u)
+                // Violent overhead heave -> behind-the-back slam arc!
+                spinePitch = backDir * (0.26 + 0.42 * ease)
+                armPitch = backDir * (0.58 + 1.02 * ease)
+            }
+            if let idx = asset.spineNodeIndex, instance.nodes.indices.contains(idx) {
+                Self.applyAdditiveWorldRotation(node: instance.nodes[idx], angle: spinePitch * 0.55, worldAxis: pitchAxis)
+            }
+            if let idx = asset.chestNodeIndex, instance.nodes.indices.contains(idx) {
+                Self.applyAdditiveWorldRotation(node: instance.nodes[idx], angle: spinePitch * 0.45, worldAxis: pitchAxis)
+            }
+            if let idx = asset.rightForearmNodeIndex, instance.nodes.indices.contains(idx) {
+                Self.applyAdditiveWorldRotation(node: instance.nodes[idx], angle: armPitch * 0.55, worldAxis: pitchAxis)
+                if let upperArm = instance.nodes[idx].parent {
+                    Self.applyAdditiveWorldRotation(node: upperArm, angle: armPitch * 0.65, worldAxis: pitchAxis)
+                }
+            }
+        }
 
         // Additive procedural directional bone recoil (head snap-back / stomach+chest crunch / forearm guard shock).
         if abs(hitReactStrength) > 0.01 && fighter.frozenTicks == 0 {
@@ -2170,6 +2255,21 @@ final class DuelCascadeurCharacterInstance {
             continuousTick: continuousTick
         )
 
+        // Chest-pivot Odachi impale attachment: physically pin victim's chest onto Wu Yong's live Odachi blade point
+        // so the victim NEVER detaches 2.4m in a wild feet-pivot orbit or clips head underground!
+        if fighter.isImpaled, let anchor = impaleBladeAnchor {
+            let chestWorld = chestNode?.simdWorldPosition ?? (root.simdWorldPosition + SIMD3<Float>(0, 1.12, 0))
+            if chestWorld.x.isFinite && chestWorld.y.isFinite && anchor.point.x.isFinite && anchor.point.y.isFinite {
+                let targetPoint = SIMD3<Float>(anchor.point.x, max(0.42, anchor.point.y), 0)
+                let delta = targetPoint - chestWorld
+                root.simdPosition += SIMD3<Float>(delta.x, delta.y, -root.simdPosition.z)
+                // Keep victim head cleanly above the stone floor during inverted overhead fling!
+                if let headY = headNode?.simdWorldPosition.y, headY.isFinite, headY < 0.16 {
+                    root.position.y += (0.16 - headY)
+                }
+            }
+        }
+
         let activeSoles = useAlternateForm ? alternateSoles : soles
         let targetIKWeight: Float = (fighter.attack == nil && fighter.stun == 0) ? 0.85 : 0.35
         currentFootIKWeight += (targetIKWeight - currentFootIKWeight) * min(1.0, wallDtSec * 14.0)
@@ -2194,11 +2294,12 @@ final class DuelCascadeurCharacterInstance {
             }
         }
 
-        // Preserve authored leaping attack arcs (Sun Deng heavy/weaponBack, Shadow Beast leap strikes)
-        // instead of slamming them downward by -25cm with ground-clamp!
+        // Preserve authored leaping attack arcs (Sun Deng heavy/weaponBack, kickUp, Shadow Beast leaping strikes)
+        // instead of slamming them downward by -25cm with full ground-clamp!
         let isLeapingGroundStrike = (fighter.hero == .ember && (role == .heavy || role == .weaponBack)) ||
-            (useAlternateForm && (role == .kickForward || role == .weaponUp))
-        if fighter.y == 0 && fighter.knockdown == 0 && !fighter.isImpaled && !isRolling &&
+            role == .kickUp || role == .emperorBeastShadowJump ||
+            (useAlternateForm && (role == .kickForward || role == .weaponUp || role == .skill1 || role == .cross))
+        if fighter.y == 0 && fighter.knockdown == 0 && !fighter.isImpaled && !isRolling && role != .throwMove &&
             !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation && !isLeapingGroundStrike,
            let low = activeSoles.map({ $0.worldPosition.y }).min() {
             // Keep physical boot soles flush ON TOP OF courtyard stone (+2mm) — never buried or visibly hovering!
@@ -2213,6 +2314,11 @@ final class DuelCascadeurCharacterInstance {
                 blendWeight: max(currentFootIKWeight, crouchBlend),
                 crouchFlexionScale: 1.0 + crouchBlend * 0.95
             )
+        } else if fighter.y == 0 && !fighter.isImpaled && !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation,
+                  let low = activeSoles.map({ $0.worldPosition.y }).min(), low < 0.002 {
+            // Floor-penetration-only guard for knockdown, getUp, roll, throw, and leaping strikes:
+            // lifts buried soles/limbs cleanly back onto y=0 without ever dragging airborne leaps downward!
+            root.position.y += min(0.55, 0.002 - low)
         }
 
         // Midnight Shadow Shift: phase transparently out of this dimension!
@@ -2568,6 +2674,7 @@ final class DuelCascadeurCharacterInstance {
         totalTicks: Int,
         hitCount: Int,
         isKick: Bool = false,
+        isBigSpecial: Bool = false,
         alternate: Bool,
         maxRate: Float = 1.08
     ) -> Float {
@@ -2585,11 +2692,11 @@ final class DuelCascadeurCharacterInstance {
             return min(1.0, (elapsedSec * rate) / naturalSec)
         }
         let peakSec = rawPeak
-        let maxWindupRate: Float = min(1.10, maxRate + 0.02)
+        let maxWindupRate: Float = min(isBigSpecial ? 1.32 : 1.12, maxRate + (isBigSpecial ? 0.20 : 0.04))
         let minWindupRate: Float = 0.88
-        let maxTrimFrac: Float = isKick ? 0.22 : 0.12
+        let maxTrimFrac: Float = isBigSpecial ? 0.28 : (isKick ? 0.22 : 0.14)
 
-        // Phase 1 — windup: preserve real martial anticipation at 0.88x-1.10x speed with gentle preamble trim.
+        // Phase 1 — windup: preserve real martial anticipation while ensuring long shadow specials hit peak on active start!
         var leadInSec: Float = 0
         var windupRate = peakSec / targetApexSec
         if windupRate > maxWindupRate {
@@ -2604,11 +2711,11 @@ final class DuelCascadeurCharacterInstance {
             return min(1.0, max(0, sample / naturalSec))
         }
 
-        // Phase 2 — active & follow-through: weighty 0.88x-1.12x natural steel follow-through!
+        // Phase 2 — active & follow-through: weighty natural steel follow-through!
         let apexSample = min(naturalSec, leadInSec + targetApexSec * windupRate)
         let tailClipSec = max(0.10, max(targetEndSec, apexSample + 0.18) - apexSample)
         let tailSimSec = max(0.18, moveSec - targetApexSec)
-        let maxTailRate: Float = hitCount > 1 ? 1.12 : 1.08
+        let maxTailRate: Float = isBigSpecial ? 1.24 : (hitCount > 1 ? 1.14 : 1.10)
         let tailRate = min(maxTailRate, max(0.88, tailClipSec / tailSimSec))
         let sample = apexSample + (elapsedSec - targetApexSec) * tailRate
         return min(1.0, max(0, sample / naturalSec))
@@ -2633,12 +2740,13 @@ final class DuelCascadeurCharacterInstance {
         }
         if fighter.knockdown > 0 {
             if fighter.knockdown <= 28 {
-                let elapsed = max(0, Float(28 - fighter.knockdown) + subframeOffset)
-                let p = realTimeProgress(for: .getUp, elapsedTicks: elapsed, totalTicks: 28, alternate: alt, maxRate: 1.08)
+                let u = min(1.0, max(0.0, (Float(28 - fighter.knockdown) + subframeOffset) / 28.0))
+                let p = u * 0.95
                 return ("getUp", .getUp, p, 5)
             }
+            let fallTicks = Float(max(18, knockdownInitialTicks - 28))
             let elapsed = max(0, Float(tick - knockdownStartTick) + subframeOffset)
-            let p = realTimeProgress(for: .knockdown, elapsedTicks: elapsed, totalTicks: 34, alternate: alt, maxRate: 1.04)
+            let p = min(0.92, (elapsed / fallTicks) * 0.92)
             return ("knockdown", .knockdown, p, 4)
         }
         if case .matchOver(let winner) = phase {
@@ -2647,10 +2755,10 @@ final class DuelCascadeurCharacterInstance {
             return ("result", role, p, 6)
         }
         if case .legionKing(let lk) = arenaKit, lk.reviveAnimTicks > 0 {
+            let total = Float(max(1, DuelLegionKingState.darkIncarnationInvulnerableTicks))
             let elapsed = max(0, Float(DuelLegionKingState.darkIncarnationInvulnerableTicks - lk.reviveAnimTicks) + subframeOffset)
-            let p = realTimeProgress(for: .legionRevive, elapsedTicks: elapsed,
-                                     totalTicks: DuelLegionKingState.darkIncarnationInvulnerableTicks,
-                                     alternate: alt, maxRate: 1.08)
+            let u = min(1.0, elapsed / total)
+            let p = 0.10 + 0.80 * u
             return ("legionRevive", .legionRevive, p, 4)
         }
         if fighter.frozenTicks > 0 {
@@ -2681,30 +2789,40 @@ final class DuelCascadeurCharacterInstance {
         }
         if case .monkeyKing(let mk) = arenaKit, mk.isPerchedOnPillar, fighter.attack == nil {
             let elapsed = max(0, Float(DuelMonkeyKingState.ascensionMaxTicks - mk.ascensionTicks) + subframeOffset)
-            // Smoothly climb onto the pillar over 16 ticks, then maintain an elevated balanced sway
-            // instead of re-looping from the ground every cycle.
+            // C1-continuous climb onto pillar over 16 ticks (0.0 -> 0.44), then seamless balanced sway around 0.44!
             let perchProgress: Float
             if elapsed < 16 {
-                perchProgress = (elapsed / 16.0) * 0.40
+                perchProgress = (elapsed / 16.0) * 0.44
             } else {
-                perchProgress = 0.49 + 0.09 * sin((elapsed - 16.0) * 0.085)
+                perchProgress = 0.44 + 0.035 * sin((elapsed - 16.0) * 0.085)
             }
             return ("monkeyPerch", .monkeyAscensionPerch, perchProgress, 4)
         }
         if let attack = fighter.attack {
-            // Wu Yong Odachi Impale -> Overhead Opposite-Side Fling choreography!
-            if fighter.hero == .wuYong && attack.spawned &&
+            // Wu Yong Odachi Impale -> Overhead Opposite-Side Fling -> Smooth Post-Fling Recovery!
+            if fighter.hero == .wuYong &&
                 (attack.move == .weaponForward || attack.move == .shogunFierceReprisal) {
-                let impaleElapsed = max(0, Float(attack.age - attack.chargeTicks) + subframeOffset)
-                if impaleElapsed < 10 {
-                    // Hold deep chest-pierce Odachi skewer pose!
-                    let p = min(0.40, 0.28 + 0.010 * impaleElapsed)
-                    return ("impale.stab.\(tick - attack.age)", .weaponForward, p, 3)
-                } else {
-                    // Sweep straight overhead into the opposite-side fling arc (`shogun_despotism` 0.24 -> 0.56)!
-                    let u = min(1.0, (impaleElapsed - 10.0) / 14.0)
-                    let p = 0.24 + 0.34 * u
-                    return ("impale.fling.\(tick - attack.age)", .shogunDespotism, p, 4)
+                if attack.spawned {
+                    let impaleElapsed = max(0, Float(attack.age - attack.chargeTicks) + subframeOffset)
+                    if impaleElapsed < 10 {
+                        // Hold exact forward skewer thrust apex (0.24 -> 0.28) while additive hoist lifts victim!
+                        let p = min(0.28, 0.24 + 0.004 * impaleElapsed)
+                        return ("impale.stab.\(tick - attack.age)", .weaponForward, p, 3)
+                    } else {
+                        // Sweep overhead into opposite-side fling arc (`shogunDespotism` 0.30 -> 0.46 + additive whip)!
+                        let u = min(1.0, (impaleElapsed - 10.0) / 14.0)
+                        let p = 0.30 + 0.16 * u
+                        return ("impale.fling.\(tick - attack.age)", .shogunDespotism, p, 4)
+                    }
+                } else if attack.chargeTicks > 0 {
+                    // Post-fling recovery (final 8 ticks): settle smoothly out of `shogunDespotism` instead of snapping back!
+                    let isBeast = false
+                    let d = DuelGame.data(attack.move, hero: fighter.hero, chargeTicks: attack.chargeTicks,
+                                          ruleset: .shadowArena, isBeastForm: isBeast)
+                    let rem = max(0, Float(d.duration - attack.age) - subframeOffset)
+                    let u = min(1.0, max(0.0, (8.0 - rem) / 8.0))
+                    let p = 0.46 + 0.18 * u
+                    return ("impale.recover.\(tick - attack.age)", .shogunDespotism, p, 4)
                 }
             }
             let isBeast: Bool = {
@@ -2753,13 +2871,23 @@ final class DuelCascadeurCharacterInstance {
             case .dashBack: role = .dashBack
             }
             let elapsedTicks = max(0, Float(attack.age) + subframeOffset)
+            let totalDuration = Float(max(1, data.duration))
             let progress: Float
-            if attack.move.isRoll || attack.move.isDash {
-                progress = realTimeProgress(for: role, elapsedTicks: elapsedTicks,
-                                            totalTicks: max(1, data.duration),
-                                            alternate: alt, maxRate: 1.08)
+            if attack.move.isRoll {
+                // Complete full acrobatic roll arc (0.08 -> 0.88) across roll duration!
+                let u = min(1.0, elapsedTicks / totalDuration)
+                progress = 0.08 + 0.80 * u
+            } else if attack.move.isDash {
+                // Crisp full dash stride (0.05 -> 0.75) across dash duration!
+                let u = min(1.0, elapsedTicks / totalDuration)
+                progress = 0.05 + 0.70 * u
+            } else if alt && attack.move == .skill1 {
+                // Beast ranged lunge-cast: clean fast slice (0.06 -> 0.24) instead of cutting off a 6.9s leap!
+                let u = min(1.0, elapsedTicks / totalDuration)
+                progress = 0.06 + 0.18 * u
             } else {
-                let isBigSpecial = attack.move.isShadowSkill || attack.move == .ultimate || attack.move.isInquisitorLightMove
+                let isBigSpecial = attack.move.isShadowSkill || attack.move == .ultimate || attack.move.isInquisitorLightMove ||
+                    (alt && attack.move == .skill2)
                 progress = attackProgress(
                     for: role,
                     elapsedTicks: elapsedTicks,
@@ -2768,8 +2896,9 @@ final class DuelCascadeurCharacterInstance {
                     totalTicks: max(1, data.duration),
                     hitCount: data.hitCount,
                     isKick: attack.move.isKick,
+                    isBigSpecial: isBigSpecial,
                     alternate: alt,
-                    maxRate: isBigSpecial ? 1.12 : 1.08
+                    maxRate: isBigSpecial ? 1.14 : 1.08
                 )
             }
             let attackBlend = (attack.move == .jab || attack.move.isKick) ? 4 : 5
@@ -2781,9 +2910,19 @@ final class DuelCascadeurCharacterInstance {
             return ("heavyCharge", .heavyCharge, p, 4)
         }
         if fighter.y > 0 || fighter.velocityY > 0 {
-            // Play jump clip at authentic ~1.12x real-time instead of cramming 1.33s into 0.43s (3.08x fast-forward!).
-            let airElapsed = max(0, Float(tick - jumpStartTick) + subframeOffset)
-            let p = realTimeProgress(for: .jump, elapsedTicks: airElapsed, totalTicks: 34, alternate: alt, maxRate: 1.12)
+            // Velocity-mapped jump pose (ascend 0.08..0.38 -> apex tuck 0.38..0.54 -> descend 0.54..0.78) synced 1:1 to physics!
+            let vy = Float(fighter.velocityY)
+            let p: Float
+            if vy > 30 {
+                let u = max(0.0, min(1.0, (240.0 - vy) / 210.0))
+                p = 0.08 + 0.30 * u
+            } else if vy >= -30 {
+                let u = (30.0 - vy) / 60.0
+                p = 0.38 + 0.16 * u
+            } else {
+                let u = max(0.0, min(1.0, (-30.0 - vy) / 210.0))
+                p = 0.54 + 0.24 * u
+            }
             return ("jump.\(jumpStartTick)", .jump, p, 4)
         }
         if fighter.isCrouching {
