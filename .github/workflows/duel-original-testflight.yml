@@ -27,7 +27,7 @@ env:
 jobs:
   archive-and-upload:
     if: github.repository == 'wuyong9494-lab/kriswu' && github.run_attempt == 1
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     outputs:
       build_number: ${{ steps.preflight.outputs.build_number }}
