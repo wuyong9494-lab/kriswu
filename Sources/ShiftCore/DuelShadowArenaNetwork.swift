@@ -301,7 +301,9 @@ public struct DuelShadowArenaNetworkSession: Equatable, Sendable {
         guard !frames.isEmpty else { return HostAdvanceResult(steps: [], packet: nil) }
         let isMatchOver: Bool
         if case .finished = phase { isMatchOver = true } else { isMatchOver = false }
-        let needsChecksum = isMatchOver || (nextTick % DuelShadowArenaNetworkProtocol.checksumIntervalTicks == 0)
+        let crossedChecksumBoundary = (startTick / DuelShadowArenaNetworkProtocol.checksumIntervalTicks)
+            < (nextTick / DuelShadowArenaNetworkProtocol.checksumIntervalTicks)
+        let needsChecksum = isMatchOver || crossedChecksumBoundary
         let checksum = needsChecksum ? DuelShadowArenaNetworkPacket.Checksum(tick: nextTick, game: liveGame) : nil
         let packet = DuelShadowArenaNetworkPacket.hostFrames(
             matchID: matchID, startTick: startTick, frames: frames, checksum: checksum

@@ -221,4 +221,44 @@ final class DuelShadowArenaNetworkTests: XCTestCase {
             XCTFail("Exceeding 10s silence must close match cleanly")
         }
     }
+
+    func testMultiFrameBatchingMaintainsExactChecksumSync() throws {
+        var host = DuelShadowArenaNetworkSession(
+            role: .host, localPlayerID: "h1", hostID: "h1", guestID: "g1",
+            localAssetDigest: "digest-batch", initialHero: .wuYong
+        )
+        var guest = DuelShadowArenaNetworkSession(
+            role: .guest, localPlayerID: "g1", hostID: "h1", guestID: "g1",
+            localAssetDigest: "digest-batch", initialHero: .gale
+        )
+        _ = guest.receive(host.makeHelloPacket(), from: "h1")
+        _ = host.receive(guest.makeHelloPacket(), from: "g1")
+        _ = guest.receive(try XCTUnwrap(host.setLocalReady(true)), from: "h1")
+        _ = host.receive(try XCTUnwrap(guest.setLocalReady(true)), from: "g1")
+        let startPkt = try host.startMatch(matchID: "m-batch", seed: 777)
+        let guestStart = guest.receive(startPkt, from: "h1")
+        XCTAssertTrue(guestStart.matchStarted)
+
+        var checksumsObserved = 0
+        for batch in 0..<45 {
+            if batch % 5 == 0, let gPkt = guest.makeGuestInputPacket(.init(move: -1, weaponCommand: .weapon)) {
+                _ = host.receive(gPkt, from: "g1")
+            }
+            let hostInput = DuelGame.Input(move: 1, weaponCommand: batch % 7 == 0 ? .weapon : nil)
+            let res = try host.advanceHostTicks(count: 2, hostInput: hostInput)
+            let pkt = try XCTUnwrap(res.packet)
+            if case .hostFrames(_, _, _, let checksum) = pkt, checksum != nil {
+                checksumsObserved += 1
+            }
+            let wire = try pkt.encoded()
+            let decoded = try DuelShadowArenaNetworkPacket.decode(wire)
+            let applied = guest.receive(decoded, from: "h1")
+            XCTAssertTrue(applied.applied)
+            XCTAssertFalse(guest.desyncDetected)
+        }
+        XCTAssertGreaterThanOrEqual(checksumsObserved, 3, "30-tick checksum boundary must fire under 2-tick batching")
+        XCTAssertEqual(host.nextTick, 90)
+        XCTAssertEqual(guest.nextTick, 90)
+        XCTAssertEqual(host.game, guest.game)
+    }
 }

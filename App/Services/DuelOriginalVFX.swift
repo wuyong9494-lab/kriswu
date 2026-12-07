@@ -2444,6 +2444,62 @@ final class DuelOriginalVFX {
                         }
                         emitGroundDust(atX: fx, isShadow: false, count: 10, size: 0.30, speed: 1.45)
 
+                    case .shogunShunGokuSatsu:
+                        // Wu Yong "瞬狱杀 · 极影穿身": criss-cross cyan-crimson shadow X-slashes + ink detonation!
+                        let shunCyan = UIColor(red: 0.24, green: 0.90, blue: 1.0, alpha: 0.98)
+                        let shunCrimson = UIColor(red: 0.98, green: 0.24, blue: 0.34, alpha: 0.96)
+                        let slashCenter = SCNVector3(fx + facing * 0.95, fy + 1.15, 0.30)
+                        spawnSlashStreak(at: slashCenter, color: shunCyan, length: 3.10, thickness: 0.30, roll: 0.62, duration: 15, hdrBoost: 2.0)
+                        spawnSlashStreak(at: slashCenter, color: shunCrimson, length: 3.10, thickness: 0.30, roll: -0.62, duration: 15, hdrBoost: 2.0)
+                        spawnSlashStreak(at: SCNVector3(slashCenter.x, slashCenter.y + 0.16, 0.34), color: shunCyan, length: 2.75, thickness: 0.22, roll: 0.14, duration: 13, hdrBoost: 1.85)
+                        spawnSlashStreak(at: SCNVector3(slashCenter.x, slashCenter.y - 0.14, 0.34), color: shunCrimson, length: 2.75, thickness: 0.22, roll: -1.18, duration: 13, hdrBoost: 1.85)
+                        spawnRipple(at: slashCenter, color: shunCyan, startScale: 0.30, maxScale: 2.85, duration: 16, vertical: true, hdrBoost: 1.95)
+                        emitWisps(at: slashCenter, color: UIColor(red: 0.04, green: 0.08, blue: 0.18, alpha: 0.78), count: 28, size: 0.44, speed: 3.0, life: 0.48, spread: 160)
+                        emitSparks(at: slashCenter, color: shunCyan, count: 40, speed: 7.6, size: 0.085, spread: 170)
+                        triggerAccentLight(at: slashCenter, color: shunCyan, intensity: 620, ticks: 12)
+
+                    case .legionAbyssJudgement:
+                        // Xu Xiao "军团裁决 · 暗狱锁斩": abyssal sky beam + twin dark-lightning bolts + earth-splitting rings!
+                        let abyssIce = UIColor(red: 0.20, green: 0.92, blue: 1.0, alpha: 0.98)
+                        let slamX = fx + facing * 0.88
+                        spawnSkyBeam(atX: slamX, color: abyssIce, width: 0.95, duration: 18)
+                        spawnLightning(at: SCNVector3(slamX - 0.32, 1.15, 0.28), color: abyssIce, height: 2.15, roll: 0.18 * facing, duration: 13, hdrBoost: 2.0)
+                        spawnLightning(at: SCNVector3(slamX + 0.36, 1.10, 0.26), color: abyssIce, height: 2.00, roll: -0.16 * facing, duration: 13, hdrBoost: 1.95)
+                        spawnRipple(at: SCNVector3(slamX, 0.08, 0.16), color: abyssIce, startScale: 0.35, maxScale: 3.05, duration: 18, vertical: false, hdrBoost: 2.0)
+                        spawnCrescent(at: SCNVector3(slamX, 1.15, 0.30), color: abyssIce, facing: facing, basePitch: -0.78, sweepPitch: 1.95,
+                                      startScale: 1.25, endScale: 1.92, duration: 14, hdrBoost: 1.95)
+                        emitGroundDust(atX: slamX, isShadow: true, count: 32, size: 0.56, speed: 2.9)
+                        emitSparks(at: SCNVector3(slamX, 0.85, 0.28), color: abyssIce, count: 38, speed: 7.4, size: 0.085, spread: 165)
+                        triggerAccentLight(at: SCNVector3(slamX, 0.95, 0.30), color: abyssIce, intensity: 640, ticks: 12)
+
+                    case .monkeySkyShatter:
+                        // Sun Deng "齐天镇狱 · 擎天金箍": towering imperial-gold heaven beam + triple golden shockwaves!
+                        let imperialGold = UIColor(red: 1.0, green: 0.82, blue: 0.20, alpha: 0.98)
+                        let flameOrange = UIColor(red: 1.0, green: 0.48, blue: 0.14, alpha: 0.96)
+                        let slamX = fx + facing * 0.86
+                        spawnSkyBeam(atX: slamX, color: imperialGold, width: 1.08, duration: 18)
+                        spawnRipple(at: SCNVector3(slamX, 0.08, 0.16), color: imperialGold, startScale: 0.35, maxScale: 3.20, duration: 18, vertical: false, hdrBoost: 2.0)
+                        spawnRipple(at: SCNVector3(slamX, 0.42, 0.20), color: flameOrange, startScale: 0.28, maxScale: 2.45, duration: 15, vertical: false, hdrBoost: 1.85)
+                        spawnSlashStreak(at: SCNVector3(slamX, 1.25, 0.32), color: imperialGold, length: 2.95, thickness: 0.36, roll: -0.78 * facing, duration: 14, hdrBoost: 2.0)
+                        emitGroundDust(atX: slamX, isShadow: false, count: 32, size: 0.56, speed: 3.0)
+                        emitSparks(at: SCNVector3(slamX, 0.95, 0.28), color: imperialGold, count: 42, speed: 7.8, size: 0.09, spread: 175)
+                        triggerAccentLight(at: SCNVector3(slamX, 1.05, 0.30), color: imperialGold, intensity: 650, ticks: 12)
+
+                    case .emperorVoidCataclysm:
+                        // Liu Quanwei "暗影君威 · 虚空噬灭" (compliant dark-fantasy Shadow Beast): abyssal violet-crimson rift torrent!
+                        let voidViolet = UIColor(red: 0.78, green: 0.26, blue: 1.0, alpha: 0.98)
+                        let abyssCrimson = UIColor(red: 0.96, green: 0.20, blue: 0.54, alpha: 0.95)
+                        let burstOrigin = SCNVector3(fx + facing * 0.92, fy + 1.12, 0.30)
+                        spawnSkyBeam(atX: burstOrigin.x, color: voidViolet, width: 0.96, duration: 18)
+                        spawnLightning(at: SCNVector3(burstOrigin.x - 0.28, 1.20, 0.28), color: voidViolet, height: 2.10, roll: 0.24, duration: 13, hdrBoost: 2.0)
+                        spawnLightning(at: SCNVector3(burstOrigin.x + 0.34, 1.18, 0.28), color: abyssCrimson, height: 1.95, roll: -0.22, duration: 13, hdrBoost: 1.95)
+                        spawnSlashStreak(at: burstOrigin, color: voidViolet, length: 2.95, thickness: 0.32, roll: 0.34 * facing, duration: 14, hdrBoost: 2.0)
+                        spawnSlashStreak(at: burstOrigin, color: abyssCrimson, length: 2.85, thickness: 0.28, roll: -0.44 * facing, duration: 14, hdrBoost: 1.95)
+                        spawnRipple(at: SCNVector3(burstOrigin.x, 0.10, 0.16), color: voidViolet, startScale: 0.35, maxScale: 3.10, duration: 18, vertical: false, hdrBoost: 2.0)
+                        emitWisps(at: burstOrigin, color: UIColor(red: 0.14, green: 0.04, blue: 0.26, alpha: 0.78), count: 30, size: 0.46, speed: 3.1, life: 0.48, spread: 165)
+                        emitSparks(at: burstOrigin, color: voidViolet, count: 40, speed: 7.5, size: 0.088, spread: 170)
+                        triggerAccentLight(at: burstOrigin, color: voidViolet, intensity: 640, ticks: 12)
+
                     case .midnightRemoval:
                         let coldSteel = UIColor(red: 0.32, green: 0.88, blue: 1.0, alpha: 0.92)
                         emitGroundDust(atX: fx, isShadow: true, count: 16, size: 0.36, speed: 1.9)
@@ -3374,6 +3430,41 @@ final class DuelOriginalVFX {
         trail.isLightingEnabled = false
         container.addParticleSystem(trail)
         return container
+    }
+
+    /// Fires a bespoke zero-stutter Round-1 entrance VFX burst when a hero finishes their entrance pose.
+    func triggerHeroEntranceBurst(hero: DuelGame.Hero, x: Float, facing: Float) {
+        let origin = SCNVector3(x, 0.95, 0.24)
+        switch hero {
+        case .wuYong:
+            let cyan = UIColor(red: 0.28, green: 0.88, blue: 1.0, alpha: 0.96)
+            spawnSlashStreak(at: SCNVector3(x + facing * 0.36, 1.15, 0.28), color: cyan, length: 2.05, thickness: 0.22, roll: -0.32 * facing, duration: 12, hdrBoost: 1.75)
+            spawnRipple(at: SCNVector3(x, 0.08, 0.14), color: cyan, startScale: 0.25, maxScale: 1.95, duration: 14, vertical: false, hdrBoost: 1.65)
+            emitWisps(at: origin, color: UIColor(red: 0.04, green: 0.10, blue: 0.22, alpha: 0.72), count: 20, size: 0.42, speed: 2.4, life: 0.44, spread: 135)
+            triggerAccentLight(at: origin, color: cyan, intensity: 440, ticks: 8)
+        case .gale:
+            // Xu Xiao warhorse dismount & heavy greatsword plant shockwave
+            let spectralIce = UIColor(red: 0.24, green: 0.90, blue: 1.0, alpha: 0.98)
+            spawnSkyBeam(atX: x, color: spectralIce, width: 0.68, duration: 13)
+            spawnRipple(at: SCNVector3(x, 0.08, 0.14), color: spectralIce, startScale: 0.30, maxScale: 2.35, duration: 16, vertical: false, hdrBoost: 1.85)
+            emitGroundDust(atX: x, isShadow: true, count: 24, size: 0.50, speed: 2.5)
+            emitSparks(at: SCNVector3(x, 0.45, 0.24), color: spectralIce, count: 28, speed: 6.4, size: 0.075, spread: 155)
+            triggerAccentLight(at: origin, color: spectralIce, intensity: 480, ticks: 9)
+        case .ember:
+            // Sun Deng golden-cloud sky landing & Jingu Bang shockwave
+            let gold = UIColor(red: 1.0, green: 0.82, blue: 0.22, alpha: 0.98)
+            spawnRipple(at: SCNVector3(x, 0.08, 0.14), color: gold, startScale: 0.28, maxScale: 2.35, duration: 15, vertical: false, hdrBoost: 1.85)
+            emitGroundDust(atX: x, isShadow: false, count: 22, size: 0.46, speed: 2.4)
+            emitSparks(at: SCNVector3(x, 0.55, 0.24), color: gold, count: 28, speed: 6.6, size: 0.08, spread: 160)
+            triggerAccentLight(at: origin, color: gold, intensity: 480, ticks: 9)
+        case .liu:
+            // Liu Quanwei imperial violet-gold shadow mist & lightning arrival
+            let imperialViolet = UIColor(red: 0.74, green: 0.32, blue: 1.0, alpha: 0.96)
+            spawnLightning(at: SCNVector3(x, 1.15, 0.26), color: imperialViolet, height: 1.85, roll: 0.12 * facing, duration: 11, hdrBoost: 1.85)
+            spawnRipple(at: SCNVector3(x, 0.08, 0.14), color: imperialViolet, startScale: 0.26, maxScale: 2.10, duration: 15, vertical: false, hdrBoost: 1.75)
+            emitWisps(at: origin, color: UIColor(red: 0.16, green: 0.05, blue: 0.28, alpha: 0.72), count: 22, size: 0.44, speed: 2.5, life: 0.44, spread: 145)
+            triggerAccentLight(at: origin, color: imperialViolet, intensity: 460, ticks: 8)
+        }
     }
 }
 

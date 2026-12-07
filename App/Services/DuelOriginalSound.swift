@@ -49,7 +49,8 @@ final class DuelOriginalSound: NSObject {
         .odachiSlice, .axeCleave, .greatswordChime, .ninjatoTwinSlice,
         .perfectParryRing, .bladeClashGrind, .beastRoar,
         .emperorBeastClaw, .legionChainRattle, .monkeyStaffCrack,
-        .unblockableWarn, .shadowActivate, .lightForm, .flameForm, .roundGong
+        .unblockableWarn, .shadowActivate, .lightForm, .flameForm, .roundGong,
+        .phase2SlowMoBoom, .shunGokuSlash, .warhorseGallop, .emperorVoidRoar
     ]
     private var pitchSeed: UInt64 = 0x5A17_BEEF
     private var active = false

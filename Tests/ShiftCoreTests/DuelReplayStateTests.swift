@@ -262,7 +262,7 @@ final class DuelReplayStateTests: XCTestCase {
         try writer.string("é"); try writer.optional(nil as Int?) { try $0.int($1) }
         try writer.optional(7) { try $0.int($1) }
         XCTAssertEqual(Array(writer.data), [
-            0x44, 0x55, 0x45, 0x4c, 0x53, 0x54, 0x41, 0x54, 29, 0, 34, 0, 1,
+            0x44, 0x55, 0x45, 0x4c, 0x53, 0x54, 0x41, 0x54, 29, 0, 35, 0, 1,
             0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
             0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0x01,
             0, 0, 0, 0, 0, 0, 0xd0, 0x3f,
@@ -313,7 +313,9 @@ final class DuelReplayStateTests: XCTestCase {
                      .inquisitorLightUp, .inquisitorLightForward, .inquisitorLightDown,
                      .emperorTransform, .emperorBeastShadowJump,
                      .legionShadowChain, .legionShadowForward, .legionShadowDown,
-                     .monkeyAscensionPlunge, .monkeyHeavenlyPillar] { try writer.move(move) }
+                     .monkeyAscensionPlunge, .monkeyHeavenlyPillar,
+                     .shogunShunGokuSatsu, .legionAbyssJudgement,
+                     .monkeySkyShatter, .emperorVoidCataclysm] { try writer.move(move) }
         for command in [DuelWeaponCommand.weapon, .weaponForward, .weaponUp, .weaponDown, .weaponBack,
                         .heavy, .kick, .kickForward, .kickUp, .kickDown, .kickBack, .shadow, .ranged] {
             try writer.command(command)
@@ -322,7 +324,7 @@ final class DuelReplayStateTests: XCTestCase {
                        [0, 1, 2, 3, 0, 1, 2, 0, 1, 2,
                         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
                         25, 26, 27, 28, 29,
-                        30, 31, 32, 33, 34, 35, 36,
+                        30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
                         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
         let events: [DuelGame.Event] = [.hit(attacker: 0, damage: 75), .blocked(defender: 1),
             .guardBreak(defender: 1), .whiff(attacker: 0), .jumped(player: 0), .roundEnded(winner: nil),

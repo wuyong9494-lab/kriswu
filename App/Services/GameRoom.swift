@@ -508,6 +508,10 @@ final class GameRoom: NSObject, ObservableObject {
             directIdentities.bind(peer, to: member.id, localID: me.id)
             memberOfPeer[peer] = member.id
             if !members.contains(where: { $0.id == member.id }) { members.append(member) }
+            if members.count >= capacity {
+                // Stop mDNS/BLE discovery pulsing once paired to prevent AWDL/BT radio drops.
+                advertiser?.stopAdvertisingPeer()
+            }
             phase = .ready
             deliver(.lobby(members: members, host: me.id), to: session?.connectedPeers ?? [])
             onMembersChanged?()
@@ -534,6 +538,9 @@ final class GameRoom: NSObject, ObservableObject {
             guard !connected, let id = memberOfPeer.removeValue(forKey: peer) else { return }
             members.removeAll { $0.id == id }
             if members.count < 2 { phase = .waiting }
+            if accepting && members.count < capacity {
+                advertiser?.startAdvertisingPeer()
+            }
             deliver(.lobby(members: members, host: me.id), to: session?.connectedPeers ?? [])
             onMembersChanged?()
         case .nearbyGuest:
@@ -652,28 +659,35 @@ extension GameRoom: MCSessionDelegate {
         guard state != .connecting else { return }
         let connected = state == .connected
         let sessionID = ObjectIdentifier(session)
-        Task { @MainActor in
-            guard let current = self.session, ObjectIdentifier(current) == sessionID else { return }
-            self.peerChanged(peerID, connected: connected)
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let current = self.session, ObjectIdentifier(current) == sessionID else { return }
+                self.peerChanged(peerID, connected: connected)
+            }
         }
     }
 
     nonisolated func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
         if let direct = GameRoom.direct(data) {
             let sessionID = ObjectIdentifier(session)
-            Task { @MainActor in
-                guard let current = self.session, ObjectIdentifier(current) == sessionID else { return }
-                self.receiveAuthenticatedDirect(direct, peer: peerID, sessionID: sessionID)
-                guard self.session === current else { return }
-                self.onDirect?(direct.data, direct.from)
+            // Strict FIFO serial dispatch on main queue preserves MCSession reliable ordering.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let current = self.session, ObjectIdentifier(current) == sessionID else { return }
+                    self.receiveAuthenticatedDirect(direct, peer: peerID, sessionID: sessionID)
+                    guard self.session === current else { return }
+                    self.onDirect?(direct.data, direct.from)
+                }
             }
             return
         }
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else { return }
         let sessionID = ObjectIdentifier(session)
-        Task { @MainActor in
-            guard let current = self.session, ObjectIdentifier(current) == sessionID else { return }
-            self.received(envelope, from: peerID)
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let current = self.session, ObjectIdentifier(current) == sessionID else { return }
+                self.received(envelope, from: peerID)
+            }
         }
     }
 
@@ -761,19 +775,23 @@ extension GameRoom: GKMatchDelegate {
         let matchID = ObjectIdentifier(match)
         if let direct = GameRoom.direct(data) {
             let playerID = player.gamePlayerID
-            Task { @MainActor in
-                guard let current = self.match, ObjectIdentifier(current) == matchID else { return }
-                self.receiveAuthenticatedDirect(direct, playerID: playerID, matchID: matchID)
-                guard self.match === current else { return }
-                self.onDirect?(direct.data, direct.from)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let current = self.match, ObjectIdentifier(current) == matchID else { return }
+                    self.receiveAuthenticatedDirect(direct, playerID: playerID, matchID: matchID)
+                    guard self.match === current else { return }
+                    self.onDirect?(direct.data, direct.from)
+                }
             }
             return
         }
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
               case .payload(let from, let body) = envelope else { return }
-        Task { @MainActor in
-            guard let current = self.match, ObjectIdentifier(current) == matchID else { return }
-            self.onPayload?(body, from)
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let current = self.match, ObjectIdentifier(current) == matchID else { return }
+                self.onPayload?(body, from)
+            }
         }
     }
 
@@ -781,23 +799,27 @@ extension GameRoom: GKMatchDelegate {
         let matchID = ObjectIdentifier(match)
         let playerID = player.gamePlayerID
         let disconnected = state == .disconnected
-        Task { @MainActor in
-            guard let current = self.match, ObjectIdentifier(current) == matchID else { return }
-            if disconnected { self.fighterRemoteDisconnected(playerID: playerID) }
-            self.remoteChanged()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let current = self.match, ObjectIdentifier(current) == matchID else { return }
+                if disconnected { self.fighterRemoteDisconnected(playerID: playerID) }
+                self.remoteChanged()
+            }
         }
     }
 
     nonisolated func match(_ match: GKMatch, didFailWithError error: Error?) {
         let reason = error.map { GameCenter.explain($0) } ?? "连接断了"
         let matchID = ObjectIdentifier(match)
-        Task { @MainActor in
-            guard let current = self.match, ObjectIdentifier(current) == matchID else { return }
-            if self.kind == .fighter {
-                guard !self.fighterRemoteTerminal else { return }
-                self.fighterRemoteTerminal = true
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let current = self.match, ObjectIdentifier(current) == matchID else { return }
+                if self.kind == .fighter {
+                    guard !self.fighterRemoteTerminal else { return }
+                    self.fighterRemoteTerminal = true
+                }
+                self.phase = .closed(reason)
             }
-            self.phase = .closed(reason)
         }
     }
 }

@@ -8,6 +8,7 @@ final class DuelPeripheralInput {
     typealias State = DuelPhysicalInput.State
     var onState: ((String, State, Bool) -> Void)?
     var onPausePressed: (() -> Void)?
+    var onQuickThrow: (() -> Void)?
     var onControllersChanged: (([String]) -> Void)?
     var canAccept: (() -> Bool)?
     var connectedControllerNames: [String] {
@@ -21,6 +22,7 @@ final class DuelPeripheralInput {
     private var keyboard: GCKeyboard?
     private var blocked = Set<String>()
     private var menuHeld = Set<String>()
+    private var throwHeld = Set<String>()
     private static var owners: [ObjectIdentifier: UUID] = [:]
     private let ownerID = UUID()
     private var running = false
@@ -77,7 +79,7 @@ final class DuelPeripheralInput {
         observers.forEach { center.removeObserver($0) }; observers.removeAll()
         for pad in pads.values { release(pad) }
         if let keyboard { release(keyboard) }
-        pads.removeAll(); keyboard = nil; blocked.removeAll(); menuHeld.removeAll()
+        pads.removeAll(); keyboard = nil; blocked.removeAll(); menuHeld.removeAll(); throwHeld.removeAll()
         onControllersChanged?([])
     }
     /// Re-arm only after all physical controls return to neutral. A held button
@@ -116,7 +118,7 @@ final class DuelPeripheralInput {
         for (key, pad) in Array(pads) where !live.contains(key) {
             if Self.owners[key] == ownerID { onState?(id(pad), .neutral, true) }
             release(pad)
-            blocked.remove(id(pad)); menuHeld.remove(id(pad)); pads.removeValue(forKey: key)
+            blocked.remove(id(pad)); menuHeld.remove(id(pad)); throwHeld.remove(id(pad)); pads.removeValue(forKey: key)
         }
         for pad in connected where pads[ObjectIdentifier(pad)] == nil {
             pads[ObjectIdentifier(pad)] = pad
@@ -144,7 +146,7 @@ final class DuelPeripheralInput {
                 onState?("keyboard", .neutral, true)
                 release(keyboard)
             }
-            keyboard = next; blocked.insert("keyboard"); menuHeld.remove("keyboard")
+            keyboard = next; blocked.insert("keyboard"); menuHeld.remove("keyboard"); throwHeld.remove("keyboard")
             if let next {
                 Self.owners[ObjectIdentifier(next)] = ownerID
                 onState?("keyboard", .neutral, true)
@@ -181,21 +183,44 @@ final class DuelPeripheralInput {
             menuHeld.remove(key)
         }
     }
+    private func isPressed(_ slot: DuelControlPreferences.GamepadButtonSlot, on p: GCExtendedGamepad) -> Bool {
+        switch slot {
+        case .buttonX: return p.buttonX.isPressed
+        case .buttonY: return p.buttonY.isPressed
+        case .buttonA: return p.buttonA.isPressed
+        case .buttonB: return p.buttonB.isPressed
+        case .leftShoulder: return p.leftShoulder.isPressed
+        case .rightShoulder: return p.rightShoulder.isPressed
+        case .leftTrigger: return p.leftTrigger.isPressed
+        case .rightTrigger: return p.rightTrigger.isPressed
+        }
+    }
     private func sample(_ pad: GCController) {
         guard Self.owners[ObjectIdentifier(pad)] == ownerID else { return }
         let key = id(pad)
         if let p = pad.extendedGamepad {
             handleMenuButton(pressed: p.buttonMenu.isPressed, key: key)
+            let prefs = DuelControlPreferences.shared
             let dx = DuelPhysicalInput.digitalAxis(p.dpad.xAxis.value)
             let dy = DuelPhysicalInput.digitalAxis(p.dpad.yAxis.value)
             var actions = Set<DuelWeaponInput.Action>()
-            if p.buttonX.isPressed { actions.insert(.weapon) }
-            if p.buttonA.isPressed { actions.insert(.kick) }
-            if p.buttonB.isPressed || p.rightShoulder.isPressed { actions.insert(.ranged) }
-            if p.buttonY.isPressed || p.rightTrigger.isPressed { actions.insert(.shadow) }
+            if isPressed(prefs.gamepadWeaponButton, on: p) { actions.insert(.weapon) }
+            if isPressed(prefs.gamepadKickButton, on: p) { actions.insert(.kick) }
+            if isPressed(prefs.gamepadRangedButton, on: p) { actions.insert(.ranged) }
+            if isPressed(prefs.gamepadShadowButton, on: p) { actions.insert(.shadow) }
+            let guardPressed = isPressed(prefs.gamepadGuardButton, on: p) ||
+                (prefs.gamepadGuardButton == .leftShoulder && p.leftTrigger.isPressed)
+            let throwPressed = isPressed(prefs.gamepadThrowButton, on: p)
+            if throwPressed {
+                if running, active, canAccept?() == true, !blocked.contains(key), throwHeld.insert(key).inserted {
+                    onQuickThrow?()
+                }
+            } else {
+                throwHeld.remove(key)
+            }
             emit(State(x: dx == 0 ? DuelPhysicalInput.digitalAxis(p.leftThumbstick.xAxis.value) : dx,
                        y: dy == 0 ? DuelPhysicalInput.digitalAxis(p.leftThumbstick.yAxis.value) : dy,
-                       actions: actions, guardHeld: p.leftShoulder.isPressed || p.leftTrigger.isPressed), key: key)
+                       actions: actions, guardHeld: guardPressed), key: key)
         } else if let m = pad.microGamepad {
             handleMenuButton(pressed: m.buttonMenu.isPressed, key: key)
             let dx = DuelPhysicalInput.digitalAxis(m.dpad.xAxis.value)

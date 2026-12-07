@@ -761,6 +761,7 @@ private struct DuelLobbyLandscapeHeaderView: View {
     @Binding var bgmMuted: Bool
     let onDismiss: () -> Void
     @State private var showingSettingsSheet = false
+    @State private var settingsInitialTab: DuelSettingsAndStoreSheet.Tab = .controls
 
     var body: some View {
         HStack(alignment: .center) {
@@ -815,6 +816,27 @@ private struct DuelLobbyLandscapeHeaderView: View {
 
                     Button {
                         DuelHapticsEngine.shared.play(.uiTick)
+                        settingsInitialTab = .gamepadTV
+                        showingSettingsSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "tv")
+                            Text("手柄/投屏").lineLimit(1)
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.42), in: Capsule())
+                        .overlay(Capsule().stroke(bronze.opacity(0.48), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("手柄键位与电视投屏设置")
+                    .accessibilityIdentifier("duel.lobby.gamepadTVButton")
+
+                    Button {
+                        DuelHapticsEngine.shared.play(.uiTick)
+                        settingsInitialTab = .controls
                         showingSettingsSheet = true
                     } label: {
                         Image(systemName: "slider.horizontal.3")
@@ -834,7 +856,7 @@ private struct DuelLobbyLandscapeHeaderView: View {
             .layoutPriority(1)
         }
         .sheet(isPresented: $showingSettingsSheet) {
-            DuelSettingsAndStoreSheet(onDismiss: { showingSettingsSheet = false })
+            DuelSettingsAndStoreSheet(initialTab: settingsInitialTab, onDismiss: { showingSettingsSheet = false })
         }
     }
 }

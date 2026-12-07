@@ -7,7 +7,7 @@ import Foundation
 public enum DuelReplayStateEncoding {
     public static let schemaVersion: UInt16 = 29
     /// Bump when simulation semantics/constants change, even without new fields.
-    public static let rulesVersion: UInt16 = 34
+    public static let rulesVersion: UInt16 = 35
     public static let maximumBytes = 64 * 1024 * 1024
     public static let maximumStringBytes = 4096
     public static let maximumCollectionCount = 16_384
@@ -120,6 +120,8 @@ struct DuelReplayStateWriter {
         case .emperorTransform: try u8(30); case .emperorBeastShadowJump: try u8(31)
         case .legionShadowChain: try u8(32); case .legionShadowForward: try u8(33); case .legionShadowDown: try u8(34)
         case .monkeyAscensionPlunge: try u8(35); case .monkeyHeavenlyPillar: try u8(36)
+        case .shogunShunGokuSatsu: try u8(37); case .legionAbyssJudgement: try u8(38)
+        case .monkeySkyShatter: try u8(39); case .emperorVoidCataclysm: try u8(40)
         }
     }
     mutating func command(_ value: DuelWeaponCommand) throws {

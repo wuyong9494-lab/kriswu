@@ -76,6 +76,7 @@ final class DuelWorldView: SCNView {
     private var spiritOwls: [Int: DuelSpiritOwlNode] = [:]
     private var stigmataHalos: [Int: SCNNode] = [:]
     private var legionChains: [Int: DuelLegionChainNode] = [:]
+    private var legionWarhorses: [Int: DuelLegionWarhorseNode] = [:]
     private var monkeyPillars: [Int: DuelMonkeyPillarNode] = [:]
     private var hitSpark: SCNNode?
     private var hitSparkAge = 99
@@ -165,11 +166,13 @@ final class DuelWorldView: SCNView {
     private var isShadowArenaScene = false
     private var lastAudioAttackKeys: [String?] = [nil, nil]
     private var lastWarnAttackKeys: [String?] = [nil, nil]
+    private var lastPhase2UltKeys: [String?] = [nil, nil]
     private var lastFootstepTick: [Int] = [-99, -99]
     private var lastChargeLocked: [Bool] = [false, false]
     private var lastImpaleLatched: [Bool] = [false, false]
     private var introActive = false
     private var introElapsed: Double = 0
+    private var introBurstFired: [Bool] = [false, false]
     private var lastRoundNumber = 1
     private var lastIntroRoundStartTick = -1
     private var koCinematicActive = false
@@ -949,6 +952,12 @@ final class DuelWorldView: SCNView {
                 chain.root.isHidden = true
                 legionChains[index] = chain
                 world.rootNode.addChildNode(chain.root)
+
+                let horse = DuelLegionWarhorseNode()
+                horse.root.name = "duel.legion.warhorse.\(index)"
+                horse.hide()
+                legionWarhorses[index] = horse
+                world.rootNode.addChildNode(horse.root)
             }
             if session.game.monkeyKingState(index) != nil {
                 let pillar = DuelMonkeyPillarNode()
@@ -1131,7 +1140,8 @@ final class DuelWorldView: SCNView {
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         for name in [UIScreen.didConnectNotification, UIScreen.didDisconnectNotification,
-                     UIScreen.modeDidChangeNotification, UIScreen.capturedDidChangeNotification] {
+                     UIScreen.modeDidChangeNotification, UIScreen.capturedDidChangeNotification,
+                     DuelControlPreferences.didChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(updateDisplayRenderBudget), name: name, object: nil)
         }
         drawState()
@@ -1153,18 +1163,27 @@ final class DuelWorldView: SCNView {
         let casting = DuelDisplayRenderBudget.isCasting(
             externalDisplay: external, mirrored: mirrored, screenCaptured: screen.isCaptured
         )
+        let tvBoost = casting && DuelControlPreferences.shared.tvProjectionBoost
         isCastingDisplay = casting
         guard let budget = DuelDisplayRenderBudget(size: bounds.size,
             screenScale: screen.scale, casting: casting) else { return }
+        DuelPerformanceGovernor.shared.refresh()
         let perfProfile = DuelPerformanceGovernor.shared.profile
-        let targetScale: CGFloat = (isShadowArenaScene && !casting)
-            ? min(budget.scale, max(1.5, screen.scale * CGFloat(perfProfile.scaleMultiplier)))
-            : budget.scale
+        let targetScale: CGFloat = {
+            if tvBoost {
+                // Keep TV/AirPlay encoding headroom free: cap internal scale to <=1.5x (or 1.0x on external HDMI TV).
+                return external ? min(budget.scale, 1.0) : min(budget.scale, 1.5)
+            }
+            if isShadowArenaScene && !casting {
+                return min(budget.scale, max(1.5, screen.scale * CGFloat(perfProfile.scaleMultiplier)))
+            }
+            return budget.scale
+        }()
         if abs(contentScaleFactor - targetScale) > 0.01 { contentScaleFactor = targetScale }
         // A wireless mirror notification can arrive without any layout pass.
         // Apply to the actual Metal drawable immediately, not just its parent.
         triadRenderSurface?.applyRenderScale(targetScale, casting: casting)
-        let aa: SCNAntialiasingMode = (isShadowArenaScene || budget.samples == 1 || perfProfile.tier == .thermalSafe60) ? .none : .multisampling2X
+        let aa: SCNAntialiasingMode = (isShadowArenaScene || tvBoost || budget.samples == 1 || perfProfile.tier == .thermalSafe60) ? .none : .multisampling2X
         if antialiasingMode != aa { antialiasingMode = aa }
         if isShadowArenaScene {
             if let cam = pointOfView?.camera {
@@ -1173,10 +1192,11 @@ final class DuelWorldView: SCNView {
                 cam.bloomIntensity = 0.0
             }
             if let keyLight = keyLightNode?.light {
-                let dim = CGFloat(casting ? budget.shadowMapDimension : min(budget.shadowMapDimension, perfProfile.shadowMapDimension))
+                let rawDim = casting ? budget.shadowMapDimension : min(budget.shadowMapDimension, perfProfile.shadowMapDimension)
+                let dim = CGFloat(tvBoost ? min(rawDim, 512) : rawDim)
                 let target = CGSize(width: dim, height: dim)
                 if keyLight.shadowMapSize != target { keyLight.shadowMapSize = target }
-                let samples = min(budget.shadowSampleCount, 2)
+                let samples = tvBoost ? 1 : min(budget.shadowSampleCount, 2)
                 if keyLight.shadowSampleCount != samples {
                     keyLight.shadowSampleCount = samples
                 }
@@ -1568,7 +1588,7 @@ final class DuelWorldView: SCNView {
         SCNTransaction.flush()
         verifiedEffectsRoot = nil; verifiedStageRoot = nil
         sunbeamNodes.removeAll(); stagePracticalLights.removeAll(); contactShadowNodes.removeAll(); footShadowNodes.removeAll(); companionContactShadowNode = nil
-        actors.removeAll(); characterAsset = nil; characterAssets.removeAll(); originalAssets.removeAll(); weaponAssets.removeAll(); cascadeurAssets.removeAll(); shogunCompanions.removeAll(); spiritWolves.removeAll(); spiritOwls.removeAll(); stigmataHalos.removeAll(); legionChains.removeAll(); monkeyPillars.removeAll(); stageAsset = nil; bolts.removeAll(); spareBolts.removeAll(); hurtNodes.removeAll(); attackNodes.removeAll(); slamRing = nil; hitSpark = nil
+        actors.removeAll(); characterAsset = nil; characterAssets.removeAll(); originalAssets.removeAll(); weaponAssets.removeAll(); cascadeurAssets.removeAll(); shogunCompanions.removeAll(); spiritWolves.removeAll(); spiritOwls.removeAll(); stigmataHalos.removeAll(); legionChains.removeAll(); legionWarhorses.removeAll(); monkeyPillars.removeAll(); stageAsset = nil; bolts.removeAll(); spareBolts.removeAll(); hurtNodes.removeAll(); attackNodes.removeAll(); slamRing = nil; hitSpark = nil
         // Report the renderer's precise reason after releasing its resources,
         // before the terminal session signal can report generic invalidation.
         session.releaseSourceMusicWorld(self)
@@ -1584,32 +1604,41 @@ final class DuelWorldView: SCNView {
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         let isShadowCinematic = !session.setup.originalWeapons && !usesSyntheticPresentationResources && !reduceMotion
 
-        // Stage 1: Crisp 0.90s Round Intro (only triggers once phase == .fighting so Round 2/3 never fires during KO slow-mo!)
+        // Stage 1: Round-1 1.65s Dramatic 4-Hero Entrance (Xu Xiao warhorse gallop/dismount, Wu Yong shadow draw,
+        // Sun Deng golden-cloud descent, Liu Quanwei imperial violet mist) — instantly skipped on any physical input!
         if isShadowCinematic && session.setup.mode == .versus {
             let roundNum = session.game.wins[0] + session.game.wins[1] + 1
+            let introDuration: Double = (roundNum == 1) ? 1.65 : 0.90
             if session.game.phase == .fighting &&
                 ((session.game.frame == 0 && !introActive && introElapsed == 0) || roundNum != lastRoundNumber) {
                 lastRoundNumber = roundNum
                 lastIntroRoundStartTick = session.game.frame
                 introActive = true
                 introElapsed = 0
+                introBurstFired = [false, false]
                 session.cinematicBanner = "第 \(roundNum) 回合"
                 DuelOriginalSound.shared.play(.roundGong, volume: 0.72, pan: 0, pitchJitter: 0.02)
+                if roundNum == 1 && session.game.fighters.contains(where: { $0.hero == .gale }) {
+                    DuelOriginalSound.shared.play(.warhorseGallop, volume: 0.88, pan: 0, pitchJitter: 0.02)
+                }
             }
             if introActive {
                 if session.hasLocalPhysicalInput {
                     introActive = false
-                    introElapsed = 0.90
+                    introElapsed = introDuration
                     session.cinematicBanner = ""
+                    for horse in legionWarhorses.values { horse.hide() }
                 } else {
                     introElapsed += elapsed
-                    if introElapsed >= 0.50 && introElapsed < 0.88 {
+                    let fightBannerStart: Double = (roundNum == 1) ? 1.15 : 0.50
+                    if introElapsed >= fightBannerStart && introElapsed < introDuration - 0.04 {
                         if session.cinematicBanner != "交锋！" {
                             session.cinematicBanner = "交锋！"
                         }
-                    } else if introElapsed >= 0.90 {
+                    } else if introElapsed >= introDuration {
                         introActive = false
                         session.cinematicBanner = ""
+                        for horse in legionWarhorses.values { horse.hide() }
                     }
                 }
             }
@@ -1718,7 +1747,8 @@ final class DuelWorldView: SCNView {
             }
         }
 
-        let holdingOpeningIntro = introActive && introElapsed < 0.45 &&
+        let introHoldWindow: Double = (lastRoundNumber == 1) ? 1.15 : 0.45
+        let holdingOpeningIntro = introActive && introElapsed < introHoldWindow &&
             (session.game.frame < 2 || (lastIntroRoundStartTick >= 0 && session.game.frame - lastIntroRoundStartTick < 2))
         let steps: Int
         if holdingOpeningIntro {
@@ -1825,6 +1855,7 @@ final class DuelWorldView: SCNView {
             let hasShogun = session.game.shogunState(i) != nil
             shogunCompanions[i]?.setVisibility(visible: hasShogun)
             legionChains[i]?.root.isHidden = session.game.legionKingState(i) == nil
+            legionWarhorses[i]?.hide()
             monkeyPillars[i]?.root.isHidden = session.game.monkeyKingState(i) == nil
             if hasShogun, shogunCompanions[i] == nil {
                 let companion = DuelShogunCompanionNode(wuYongAsset: cascadeurAssets[.wuYong])
@@ -1839,6 +1870,13 @@ final class DuelWorldView: SCNView {
                 chain.root.isHidden = true
                 legionChains[i] = chain
                 root.addChildNode(chain.root)
+            }
+            if session.game.legionKingState(i) != nil, legionWarhorses[i] == nil {
+                let horse = DuelLegionWarhorseNode()
+                horse.root.name = "duel.legion.warhorse.\(i)"
+                horse.hide()
+                legionWarhorses[i] = horse
+                root.addChildNode(horse.root)
             }
             if session.game.monkeyKingState(i) != nil, monkeyPillars[i] == nil {
                 let pillar = DuelMonkeyPillarNode()
@@ -2025,6 +2063,100 @@ final class DuelWorldView: SCNView {
                 actors[0].root.position.z = 0
                 actors[1].root.position.z = 0
             }
+            // Dramatic Round-1 4-Hero Entrance Choreography (Xu Xiao armored warhorse gallop/dismount,
+            // Wu Yong ink-shadow stride, Sun Deng golden-cloud somersault drop, Liu Quanwei imperial violet mist)
+            // + Wu Yong Shun Goku Satsu ghostly pass-through opacity!
+            let playingRound1Intro = introActive && lastRoundNumber == 1 && !usesSyntheticPresentationResources && !UIAccessibility.isReduceMotionEnabled
+            for i in 0..<2 {
+                let fighter = session.game.fighters[i]
+                let baseX = Float(fighter.x) / 1000.0
+                let facing = Float(fighter.facing)
+                if playingRound1Intro {
+                    let t = Float(introElapsed)
+                    switch fighter.hero {
+                    case .gale:
+                        // Xu Xiao rides armored warhorse from edge -> warhorse rears -> vaulted dismount -> ember dissolve!
+                        let gallopDur: Float = 0.68
+                        let dismountDur: Float = 0.40
+                        let dissolveDur: Float = 0.52
+                        let startHorseX = baseX - facing * 3.85
+                        let stopHorseX = baseX - facing * 0.28
+                        if t < gallopDur {
+                            let u = t / gallopDur
+                            let ease = 1.0 - (1.0 - u) * (1.0 - u)
+                            let hx = startHorseX + (stopHorseX - startHorseX) * ease
+                            let bob = abs(sin(t * 20.0)) * 0.14
+                            legionWarhorses[i]?.poseGallop(x: hx, facing: facing, time: t, opacity: 1.0)
+                            actors[i].root.position.x = hx
+                            actors[i].root.position.y = 1.24 + bob
+                            actors[i].root.opacity = 1.0
+                        } else if t < gallopDur + dismountDur {
+                            let u = (t - gallopDur) / dismountDur
+                            let ease = u * u * (3.0 - 2.0 * u)
+                            legionWarhorses[i]?.poseRear(x: stopHorseX, facing: facing, progress: u, opacity: 1.0)
+                            actors[i].root.position.x = stopHorseX + (baseX - stopHorseX) * ease
+                            actors[i].root.position.y = 1.24 * (1.0 - ease) + sin(u * .pi) * 0.62
+                            actors[i].root.opacity = 1.0
+                        } else {
+                            let u = min(1.0, (t - gallopDur - dismountDur) / dissolveDur)
+                            if u < 0.98 {
+                                legionWarhorses[i]?.poseRear(x: stopHorseX, facing: facing, progress: 1.0, opacity: 1.0 - u)
+                            } else {
+                                legionWarhorses[i]?.hide()
+                            }
+                            actors[i].root.position.x = baseX
+                            actors[i].root.position.y = 0
+                            actors[i].root.opacity = 1.0
+                            if !introBurstFired[i] {
+                                introBurstFired[i] = true
+                                originalVFX?.triggerHeroEntranceBurst(hero: .gale, x: baseX, facing: facing)
+                                groundDecals.spawn(atX: baseX, kind: .stoneCrack, scale: 1.25)
+                                DuelOriginalSound.shared.play(.greatswordChime, volume: 0.72, pan: DuelOriginalSound.stereoPan(forArenaX: fighter.x))
+                            }
+                        }
+                    case .wuYong:
+                        let u = min(1.0, t / 0.82)
+                        let ease = 1.0 - pow(1.0 - u, 3.0)
+                        actors[i].root.position.x = baseX - facing * 1.35 * (1.0 - ease)
+                        actors[i].root.opacity = CGFloat(0.28 + 0.72 * ease)
+                        if t >= 0.78 && !introBurstFired[i] {
+                            introBurstFired[i] = true
+                            originalVFX?.triggerHeroEntranceBurst(hero: .wuYong, x: baseX, facing: facing)
+                            DuelOriginalSound.shared.play(.odachiSlice, volume: 0.68, pan: DuelOriginalSound.stereoPan(forArenaX: fighter.x))
+                        }
+                    case .ember:
+                        let u = min(1.0, t / 0.78)
+                        let fall = 1.0 - u * u
+                        actors[i].root.position.x = baseX - facing * 0.95 * (1.0 - u)
+                        actors[i].root.position.y = 2.95 * fall
+                        actors[i].root.opacity = 1.0
+                        if t >= 0.76 && !introBurstFired[i] {
+                            introBurstFired[i] = true
+                            originalVFX?.triggerHeroEntranceBurst(hero: .ember, x: baseX, facing: facing)
+                            groundDecals.spawn(atX: baseX, kind: .scorchRing, scale: 1.20)
+                            DuelOriginalSound.shared.play(.monkeyStaffCrack, volume: 0.74, pan: DuelOriginalSound.stereoPan(forArenaX: fighter.x))
+                        }
+                    case .liu:
+                        let u = min(1.0, t / 0.82)
+                        let ease = 1.0 - pow(1.0 - u, 3.0)
+                        actors[i].root.position.x = baseX - facing * 1.15 * (1.0 - ease)
+                        actors[i].root.opacity = CGFloat(0.26 + 0.74 * ease)
+                        if t >= 0.78 && !introBurstFired[i] {
+                            introBurstFired[i] = true
+                            originalVFX?.triggerHeroEntranceBurst(hero: .liu, x: baseX, facing: facing)
+                            DuelOriginalSound.shared.play(.shadowActivate, volume: 0.68, pan: DuelOriginalSound.stereoPan(forArenaX: fighter.x))
+                        }
+                    }
+                } else {
+                    legionWarhorses[i]?.hide()
+                    // Wu Yong Shun Goku Satsu phantom pass-through: ghost translucency while phasing through enemy torso!
+                    if let atk = fighter.attack, atk.move == .shogunShunGokuSatsu, atk.age >= 10 && atk.age <= 20 {
+                        actors[i].root.opacity = 0.24
+                    } else if actors[i].root.opacity < 0.99 {
+                        actors[i].root.opacity = 1.0
+                    }
+                }
+            }
         }
         // Pose Xu Xiao spectral chains AFTER both fighters have finalized skeleton & Z-plane transforms!
         if !legionChains.isEmpty, actors.count >= 2, session.game.fighters.count >= 2 {
@@ -2102,7 +2234,8 @@ final class DuelWorldView: SCNView {
         let anyFlameForm = (0..<session.game.fighters.count).contains { session.game.nonnaState($0)?.isInFlameForm == true }
         let anyShadow = (0..<session.game.fighters.count).contains { i in
             let move = session.game.fighters[i].attack?.move
-            let activeShadowSkill = move == .emperorBeastShadowJump || move == .legionShadowForward || move == .legionShadowDown
+            let activeShadowSkill = move == .emperorBeastShadowJump || move == .legionShadowForward ||
+                move == .legionShadowDown || (move?.isPhase2Ultimate == true)
             return session.game.shogunState(i)?.isInShadow == true ||
                 session.game.midnightState(i)?.isInShadowForm == true ||
                 (session.game.emperorState(i)?.transformBurstTicks ?? 0) > 0 ||
@@ -2336,9 +2469,10 @@ final class DuelWorldView: SCNView {
             if let flashColor { session.ultimateFlashColor = flashColor }
         }
         // Crisp 3-5 tick SF4 tactical micro slow-mo on Counters/Parries/Crits/Guard Breaks/Impale-Flings,
-        // and fuller dramatic slow-mo for ultimates.
+        // and fuller dramatic SF4 slow-motion (up to 28 ticks at 0.24x) for Phase-2 Ultimates!
         if slowTicks > 0 {
-            let cappedTicks = isUltimate ? min(slowTicks, 9) : min(slowTicks, 5)
+            let maxTicks = isUltimate ? (slowScale <= 0.28 ? 28 : 9) : 5
+            let cappedTicks = min(slowTicks, maxTicks)
             let effectiveScale = isUltimate ? slowScale : max(0.44, slowScale)
             slowMoTargetScale = min(slowMoTargetScale, effectiveScale)
             slowMoTicks = max(slowMoTicks, cappedTicks)
@@ -2396,6 +2530,37 @@ final class DuelWorldView: SCNView {
                     let key = "\(attack.move.rawValue):\(tick - attack.age)"
                     let isBeast = game.emperorState(i)?.isBeastForm == true
                     let data = DuelGame.data(attack.move, hero: f.hero, chargeTicks: attack.chargeTicks, ruleset: game.ruleset, isBeastForm: isBeast)
+                    if attack.move.isPhase2Ultimate && lastPhase2UltKeys[i] != key {
+                        lastPhase2UltKeys[i] = key
+                        let flashColor: Color
+                        let tint: DuelCinematicPostProcess.ImpactTint
+                        switch attack.move {
+                        case .shogunShunGokuSatsu:
+                            flashColor = Color(red: 0.22, green: 0.88, blue: 1.0)
+                            tint = .shadowCyan
+                            sound.play(.odachiSlice, volume: 0.84, pan: pan)
+                        case .legionAbyssJudgement:
+                            flashColor = Color(red: 0.20, green: 0.92, blue: 1.0)
+                            tint = .shadowCyan
+                            sound.play(.legionChainRattle, volume: 0.92, pan: pan)
+                        case .monkeySkyShatter:
+                            flashColor = Color(red: 1.0, green: 0.82, blue: 0.22)
+                            tint = .gold
+                            sound.play(.monkeyStaffCrack, volume: 0.90, pan: pan)
+                        case .emperorVoidCataclysm:
+                            flashColor = Color(red: 0.78, green: 0.28, blue: 1.0)
+                            tint = .crimsonBreak
+                            sound.play(.emperorVoidRoar, volume: 0.96, pan: pan)
+                        default:
+                            flashColor = Color(red: 0.42, green: 0.85, blue: 1.0)
+                            tint = .shadowCyan
+                        }
+                        sound.play(.phase2SlowMoBoom, volume: 0.96, pan: 0, pitchJitter: 0.01)
+                        triggerDramaticFocus(fighter: f, zoomTicks: 44, slowTicks: 24, slowScale: 0.24, isUltimate: true, flashColor: flashColor)
+                        postProcess.triggerImpact(chroma: 0.92, flash: 0.56, vignette: 0.62, tint: tint)
+                        DuelHapticsEngine.shared.play(.koFinishSlam, intensity: 0.96)
+                        DuelAdaptiveBGM.shared.triggerDucking(duration: 1.4)
+                    }
                     if lastWarnAttackKeys[i] != key,
                        DuelOriginalVFX.unblockableStartupProgress(game, fighter: i) != nil {
                         lastWarnAttackKeys[i] = key
@@ -2410,6 +2575,21 @@ final class DuelWorldView: SCNView {
                             sound.play(.rollClothArmor, volume: 0.44, pan: pan)
                         case .legionShadowChain:
                             sound.play(.legionChainRattle, volume: 0.78, pan: pan)
+                        case .shogunShunGokuSatsu:
+                            sound.play(.shunGokuSlash, volume: 0.98, pan: pan, pitchJitter: 0.01)
+                            postProcess.triggerImpact(chroma: 0.95, flash: 0.68, vignette: 0.64, tint: .crimsonBreak)
+                        case .legionAbyssJudgement:
+                            sound.play(.greatswordChime, volume: 0.96, pan: pan)
+                            sound.play(.criticalHit, volume: 0.92, pan: pan)
+                            groundDecals.spawn(atX: Float(f.x + f.facing * 880) / 1000.0, kind: .stoneCrack, scale: 1.65)
+                        case .monkeySkyShatter:
+                            sound.play(.monkeyStaffCrack, volume: 0.98, pan: pan)
+                            sound.play(.criticalHit, volume: 0.94, pan: pan)
+                            groundDecals.spawn(atX: Float(f.x + f.facing * 860) / 1000.0, kind: .scorchRing, scale: 1.75)
+                        case .emperorVoidCataclysm:
+                            sound.play(.emperorBeastClaw, volume: 0.96, pan: pan)
+                            sound.play(.criticalHit, volume: 0.92, pan: pan)
+                            groundDecals.spawn(atX: Float(f.x + f.facing * 920) / 1000.0, kind: .scorchRing, scale: 1.65)
                         case .heavy, .skill2, .shogunFierceReprisal, .shogunDespotism,
                              .inquisitorLightSpin, .inquisitorLightUp, .inquisitorLightForward, .inquisitorLightDown,
                              .midnightRemoval, .emperorTransform, .emperorBeastShadowJump,
@@ -2426,6 +2606,7 @@ final class DuelWorldView: SCNView {
                 } else {
                     lastAudioAttackKeys[i] = nil
                     lastWarnAttackKeys[i] = nil
+                    lastPhase2UltKeys[i] = nil
                 }
             }
             var eventImpacts: [DuelCombatCamera.Impact] = []
@@ -5283,6 +5464,287 @@ private final class DuelMonkeyPillarNode {
         // Fixed 0.68x vertical calibration aligns 2.25m pillar top to 1.53m flush beneath Sun Deng's 1.55m perch soles!
         rig.scale = SCNVector3(1.0, 0.68, 1.0)
         rig.eulerAngles = SCNVector3(0, sin(Float(frame) * 0.04) * 0.05, 0)
+    }
+}
+
+/// Sculpted 3D PBR armored shadow warhorse for King of the Legion (Xu Xiao) Round-1 entrance.
+/// Local `+X` faces forward; rotates cleanly via `eulerAngles.y` (never negative scale) so PBR normals stay crisp.
+/// Automatically zeroes particle birthRate & hides once dismount completes for zero runtime GPU overhead.
+@MainActor
+private final class DuelLegionWarhorseNode {
+    let root = SCNNode()
+    private let bodyPivot = SCNNode()
+    private let neckPivot = SCNNode()
+    private let tailPivot = SCNNode()
+    private let frontLeftUpper = SCNNode()
+    private let frontLeftLower = SCNNode()
+    private let frontRightUpper = SCNNode()
+    private let frontRightLower = SCNNode()
+    private let backLeftUpper = SCNNode()
+    private let backLeftLower = SCNNode()
+    private let backRightUpper = SCNNode()
+    private let backRightLower = SCNNode()
+    private let hoofEmbers = SCNParticleSystem()
+
+    init() {
+        root.isHidden = true
+
+        let coatMat = SCNMaterial()
+        coatMat.lightingModel = .physicallyBased
+        coatMat.diffuse.contents = UIColor(red: 0.09, green: 0.10, blue: 0.13, alpha: 1)
+        coatMat.metalness.contents = 0.18
+        coatMat.roughness.contents = 0.56
+
+        let bardingMat = SCNMaterial()
+        bardingMat.lightingModel = .physicallyBased
+        bardingMat.diffuse.contents = UIColor(red: 0.24, green: 0.27, blue: 0.34, alpha: 1)
+        bardingMat.metalness.contents = 0.86
+        bardingMat.roughness.contents = 0.28
+
+        let trimMat = SCNMaterial()
+        trimMat.lightingModel = .physicallyBased
+        trimMat.diffuse.contents = UIColor(red: 0.78, green: 0.68, blue: 0.42, alpha: 1)
+        trimMat.metalness.contents = 0.90
+        trimMat.roughness.contents = 0.24
+
+        let clothMat = SCNMaterial()
+        clothMat.lightingModel = .physicallyBased
+        clothMat.diffuse.contents = UIColor(red: 0.36, green: 0.09, blue: 0.12, alpha: 1)
+        clothMat.metalness.contents = 0.08
+        clothMat.roughness.contents = 0.78
+
+        let spectralMat = SCNMaterial()
+        spectralMat.lightingModel = .physicallyBased
+        spectralMat.diffuse.contents = UIColor(red: 0.18, green: 0.82, blue: 0.96, alpha: 1)
+        spectralMat.emission.contents = UIColor(red: 0.22, green: 0.88, blue: 1.0, alpha: 1)
+        spectralMat.emission.intensity = 1.65
+        spectralMat.roughness.contents = 0.35
+
+        // Rear pivot at hip level so rearing rotates naturally around the hind quarters
+        bodyPivot.position = SCNVector3(-0.34, 1.06, 0)
+        root.addChildNode(bodyPivot)
+
+        // Barrel torso (horizontal capsule)
+        let barrel = SCNCapsule(capRadius: 0.33, height: 1.48)
+        barrel.radialSegmentCount = 14
+        barrel.firstMaterial = coatMat
+        let barrelNode = SCNNode(geometry: barrel)
+        barrelNode.eulerAngles = SCNVector3(0, 0, Float.pi / 2)
+        barrelNode.position = SCNVector3(0.34, 0.04, 0)
+        barrelNode.castsShadow = true
+        bodyPivot.addChildNode(barrelNode)
+
+        // Muscular chest & armored breastplate (peytral)
+        let chest = SCNSphere(radius: 0.35)
+        chest.segmentCount = 12
+        chest.firstMaterial = bardingMat
+        let chestNode = SCNNode(geometry: chest)
+        chestNode.position = SCNVector3(0.82, 0.06, 0)
+        chestNode.scale = SCNVector3(1.06, 1.04, 0.92)
+        chestNode.castsShadow = true
+        bodyPivot.addChildNode(chestNode)
+
+        // Armored croup (hindquarters barding)
+        let croup = SCNSphere(radius: 0.34)
+        croup.segmentCount = 12
+        croup.firstMaterial = bardingMat
+        let croupNode = SCNNode(geometry: croup)
+        croupNode.position = SCNVector3(-0.12, 0.06, 0)
+        croupNode.scale = SCNVector3(1.10, 0.98, 0.94)
+        croupNode.castsShadow = true
+        bodyPivot.addChildNode(croupNode)
+
+        // Crimson caparison saddlecloth + forged saddle
+        let cloth = SCNBox(width: 0.72, height: 0.44, length: 0.70, chamferRadius: 0.06)
+        cloth.firstMaterial = clothMat
+        let clothNode = SCNNode(geometry: cloth)
+        clothNode.position = SCNVector3(0.34, 0.14, 0)
+        bodyPivot.addChildNode(clothNode)
+
+        let saddleTrim = SCNBox(width: 0.56, height: 0.12, length: 0.54, chamferRadius: 0.04)
+        saddleTrim.firstMaterial = trimMat
+        let saddleNode = SCNNode(geometry: saddleTrim)
+        saddleNode.position = SCNVector3(0.32, 0.37, 0)
+        bodyPivot.addChildNode(saddleNode)
+
+        // Arched neck & armored head (chanfron)
+        neckPivot.position = SCNVector3(0.86, 0.20, 0)
+        bodyPivot.addChildNode(neckPivot)
+
+        let neckGeo = SCNCapsule(capRadius: 0.17, height: 0.78)
+        neckGeo.firstMaterial = coatMat
+        let neckNode = SCNNode(geometry: neckGeo)
+        neckNode.position = SCNVector3(0.22, 0.30, 0)
+        neckNode.eulerAngles = SCNVector3(0, 0, -0.58)
+        neckNode.castsShadow = true
+        neckPivot.addChildNode(neckNode)
+
+        // Mane crest (spectral ice-cyan dark mane)
+        let mane = SCNBox(width: 0.12, height: 0.64, length: 0.07, chamferRadius: 0.03)
+        mane.firstMaterial = spectralMat
+        let maneNode = SCNNode(geometry: mane)
+        maneNode.position = SCNVector3(0.08, 0.34, 0)
+        maneNode.eulerAngles = SCNVector3(0, 0, -0.56)
+        neckPivot.addChildNode(maneNode)
+
+        // Head & armored chanfron mask
+        let headPivot = SCNNode()
+        headPivot.position = SCNVector3(0.46, 0.58, 0)
+        headPivot.eulerAngles = SCNVector3(0, 0, -0.45)
+        neckPivot.addChildNode(headPivot)
+
+        let skull = SCNCapsule(capRadius: 0.135, height: 0.50)
+        skull.firstMaterial = coatMat
+        let skullNode = SCNNode(geometry: skull)
+        skullNode.eulerAngles = SCNVector3(0, 0, Float.pi / 2)
+        skullNode.position = SCNVector3(0.14, 0, 0)
+        headPivot.addChildNode(skullNode)
+
+        let chanfron = SCNBox(width: 0.38, height: 0.14, length: 0.22, chamferRadius: 0.04)
+        chanfron.firstMaterial = bardingMat
+        let chanfronNode = SCNNode(geometry: chanfron)
+        chanfronNode.position = SCNVector3(0.14, 0.06, 0)
+        headPivot.addChildNode(chanfronNode)
+
+        // Glowing spectral eyes (left & right)
+        for zSign: Float in [-1, 1] {
+            let eye = SCNSphere(radius: 0.032)
+            eye.firstMaterial = spectralMat
+            let eyeNode = SCNNode(geometry: eye)
+            eyeNode.position = SCNVector3(0.12, 0.05, zSign * 0.115)
+            headPivot.addChildNode(eyeNode)
+
+            let ear = SCNCone(topRadius: 0.008, bottomRadius: 0.035, height: 0.13)
+            ear.firstMaterial = coatMat
+            let earNode = SCNNode(geometry: ear)
+            earNode.position = SCNVector3(-0.04, 0.16, zSign * 0.065)
+            earNode.eulerAngles = SCNVector3(0, 0, 0.22)
+            headPivot.addChildNode(earNode)
+        }
+
+        // Flowing spectral tail
+        tailPivot.position = SCNVector3(-0.36, 0.16, 0)
+        bodyPivot.addChildNode(tailPivot)
+        let tailGeo = SCNCapsule(capRadius: 0.075, height: 0.72)
+        tailGeo.firstMaterial = spectralMat
+        let tailNode = SCNNode(geometry: tailGeo)
+        tailNode.position = SCNVector3(-0.22, -0.26, 0)
+        tailNode.eulerAngles = SCNVector3(0, 0, -0.68)
+        tailPivot.addChildNode(tailNode)
+
+        // Four articulated 2-segment legs with metallic hooves
+        buildLeg(upperPivot: frontLeftUpper, lowerPivot: frontLeftLower,
+                 parent: bodyPivot, offset: SCNVector3(0.76, -0.14, 0.22), coat: coatMat, barding: bardingMat, hoof: trimMat)
+        buildLeg(upperPivot: frontRightUpper, lowerPivot: frontRightLower,
+                 parent: bodyPivot, offset: SCNVector3(0.76, -0.14, -0.22), coat: coatMat, barding: bardingMat, hoof: trimMat)
+        buildLeg(upperPivot: backLeftUpper, lowerPivot: backLeftLower,
+                 parent: bodyPivot, offset: SCNVector3(-0.12, -0.14, 0.22), coat: coatMat, barding: bardingMat, hoof: trimMat)
+        buildLeg(upperPivot: backRightUpper, lowerPivot: backRightLower,
+                 parent: bodyPivot, offset: SCNVector3(-0.12, -0.14, -0.22), coat: coatMat, barding: bardingMat, hoof: trimMat)
+
+        // Hoof spectral embers (active only while galloping!)
+        hoofEmbers.birthRate = 0
+        hoofEmbers.particleLifeSpan = 0.36
+        hoofEmbers.particleSize = 0.08
+        hoofEmbers.particleColor = UIColor(red: 0.24, green: 0.90, blue: 1.0, alpha: 0.85)
+        hoofEmbers.particleVelocity = 2.2
+        hoofEmbers.spreadingAngle = 55
+        hoofEmbers.emittingDirection = SCNVector3(-1, 0.35, 0)
+        hoofEmbers.blendMode = .additive
+        hoofEmbers.isLightingEnabled = false
+        let emberNode = SCNNode()
+        emberNode.position = SCNVector3(0, 0.14, 0)
+        emberNode.addParticleSystem(hoofEmbers)
+        root.addChildNode(emberNode)
+    }
+
+    private func buildLeg(upperPivot: SCNNode, lowerPivot: SCNNode, parent: SCNNode,
+                          offset: SCNVector3, coat: SCNMaterial, barding: SCNMaterial, hoof: SCNMaterial) {
+        upperPivot.position = offset
+        parent.addChildNode(upperPivot)
+
+        let upper = SCNCapsule(capRadius: 0.085, height: 0.50)
+        upper.firstMaterial = coat
+        let upperNode = SCNNode(geometry: upper)
+        upperNode.position = SCNVector3(0, -0.22, 0)
+        upperNode.castsShadow = true
+        upperPivot.addChildNode(upperNode)
+
+        let knee = SCNSphere(radius: 0.075)
+        knee.firstMaterial = barding
+        let kneeNode = SCNNode(geometry: knee)
+        kneeNode.position = SCNVector3(0, -0.45, 0)
+        upperPivot.addChildNode(kneeNode)
+
+        lowerPivot.position = SCNVector3(0, -0.46, 0)
+        upperPivot.addChildNode(lowerPivot)
+
+        let lower = SCNCapsule(capRadius: 0.056, height: 0.46)
+        lower.firstMaterial = coat
+        let lowerNode = SCNNode(geometry: lower)
+        lowerNode.position = SCNVector3(0, -0.21, 0)
+        lowerPivot.addChildNode(lowerNode)
+
+        let hoofGeo = SCNCylinder(radius: 0.068, height: 0.09)
+        hoofGeo.firstMaterial = hoof
+        let hoofNode = SCNNode(geometry: hoofGeo)
+        hoofNode.position = SCNVector3(0.02, -0.44, 0)
+        lowerPivot.addChildNode(hoofNode)
+    }
+
+    func poseGallop(x: Float, facing: Float, time: Float, opacity: Float) {
+        root.isHidden = false
+        root.position = SCNVector3(x, abs(sin(time * 20.0)) * 0.14, -0.06)
+        root.eulerAngles = SCNVector3(0, facing >= 0 ? 0 : Float.pi, 0)
+        root.opacity = CGFloat(opacity)
+        hoofEmbers.birthRate = 24
+
+        let phase = time * 20.0
+        bodyPivot.eulerAngles = SCNVector3(0, 0, sin(phase) * 0.11)
+        neckPivot.eulerAngles = SCNVector3(0, 0, -sin(phase - 0.5) * 0.12)
+        tailPivot.eulerAngles = SCNVector3(0, 0, 0.25 + sin(phase * 1.1) * 0.22)
+
+        frontLeftUpper.eulerAngles = SCNVector3(0, 0, sin(phase) * 0.72)
+        frontLeftLower.eulerAngles = SCNVector3(0, 0, -max(0, cos(phase)) * 0.85)
+        frontRightUpper.eulerAngles = SCNVector3(0, 0, sin(phase + 0.9) * 0.72)
+        frontRightLower.eulerAngles = SCNVector3(0, 0, -max(0, cos(phase + 0.9)) * 0.85)
+
+        backLeftUpper.eulerAngles = SCNVector3(0, 0, sin(phase + .pi) * 0.68)
+        backLeftLower.eulerAngles = SCNVector3(0, 0, max(0, cos(phase + .pi)) * 0.62)
+        backRightUpper.eulerAngles = SCNVector3(0, 0, sin(phase + .pi + 0.9) * 0.68)
+        backRightLower.eulerAngles = SCNVector3(0, 0, max(0, cos(phase + .pi + 0.9)) * 0.62)
+    }
+
+    func poseRear(x: Float, facing: Float, progress: Float, opacity: Float) {
+        root.isHidden = false
+        let u = min(1.0, max(0.0, progress))
+        let rearEase = sin(min(1.0, u * 1.15) * .pi * 0.5)
+        root.position = SCNVector3(x, 0, -0.06)
+        root.eulerAngles = SCNVector3(0, facing >= 0 ? 0 : Float.pi, 0)
+        root.opacity = CGFloat(max(0, opacity))
+        hoofEmbers.birthRate = opacity > 0.3 ? 14 : 0
+
+        bodyPivot.eulerAngles = SCNVector3(0, 0, rearEase * 0.58)
+        neckPivot.eulerAngles = SCNVector3(0, 0, -rearEase * 0.28)
+        tailPivot.eulerAngles = SCNVector3(0, 0, -0.18)
+
+        let paw = sin(u * 14.0) * 0.24
+        frontLeftUpper.eulerAngles = SCNVector3(0, 0, 0.68 + paw)
+        frontLeftLower.eulerAngles = SCNVector3(0, 0, -1.05)
+        frontRightUpper.eulerAngles = SCNVector3(0, 0, 0.52 - paw)
+        frontRightLower.eulerAngles = SCNVector3(0, 0, -0.95)
+
+        backLeftUpper.eulerAngles = SCNVector3(0, 0, -rearEase * 0.42)
+        backLeftLower.eulerAngles = SCNVector3(0, 0, rearEase * 0.24)
+        backRightUpper.eulerAngles = SCNVector3(0, 0, -rearEase * 0.42)
+        backRightLower.eulerAngles = SCNVector3(0, 0, rearEase * 0.24)
+    }
+
+    func hide() {
+        if !root.isHidden {
+            root.isHidden = true
+            hoofEmbers.birthRate = 0
+        }
     }
 }
 

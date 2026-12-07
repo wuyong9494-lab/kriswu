@@ -167,6 +167,7 @@ final class DuelSession: ObservableObject {
     private var blockBadgeUntil: [Int] = [0, 0]
     private(set) var blockPulseSerial: [Int] = [0, 0]
     private var pendingContextualThrowCommand: DuelWeaponCommand? = nil
+    private var pendingPhase2Ultimate: Bool = false
     var lastShadowControlsSig: UInt64 = .max
     private(set) var displayedCombo: [Int] = [0, 0]
     private(set) var displayedComboDamage: [Int] = [0, 0]
@@ -777,6 +778,7 @@ final class DuelSession: ObservableObject {
     func clearInput() {
         held.removeAll(); taps = []; physicalInput.reset(); weaponInput.cancelAll()
         pendingContextualThrowCommand = nil
+        pendingPhase2Ultimate = false
         // Guest touch cancellation, view teardown and local interruptions may
         // never erase the host's already accepted combo/hit-stop buffers.
         if driver == .offline { game.cancelBufferedInputs() }
@@ -1024,6 +1026,13 @@ final class DuelSession: ObservableObject {
         DuelHapticsEngine.shared.play(.uiTick, intensity: 0.72)
     }
 
+    func triggerPhase2Ultimate() {
+        guard acceptsPhysicalInput, !setup.originalWeapons,
+              game.canCastPhase2Ultimate(side: localFighterIndex) else { return }
+        pendingPhase2Ultimate = true
+        DuelHapticsEngine.shared.play(.heavyImpact, intensity: 0.90)
+    }
+
     /// One physical-input sample, in world coordinates, resolved against the
     /// local seat's current authoritative facing and airborne state. Consumes
     /// edges exactly once but never advances the simulation or clears its buffers.
@@ -1039,7 +1048,11 @@ final class DuelSession: ObservableObject {
             input = weaponInput.consume(facing: localFighter.facing, airborne: airborne)
             input.heavyHeld = weaponInput.isPressed(.weapon)
             if !taps.isEmpty { input.taps.formUnion(taps) }
-            if let contextualThrow = pendingContextualThrowCommand {
+            if pendingPhase2Ultimate {
+                pendingPhase2Ultimate = false
+                input.vertical = 1
+                input.weaponCommand = .shadow
+            } else if let contextualThrow = pendingContextualThrowCommand {
                 pendingContextualThrowCommand = nil
                 input.weaponCommand = contextualThrow
                 input.move = contextualThrow == .weaponBack ? -localFighter.facing : localFighter.facing
@@ -1188,6 +1201,18 @@ final class DuelSession: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Synchronizes a freshly mounted authoritative presentation session with early host ticks
+    /// that already arrived while 3D assets were warming up, preventing permanent tick-mismatch freeze.
+    func syncAuthoritativeCatchUp(trustedGame: DuelGame, nextTick: UInt64) {
+        guard driver == .externalAuthoritative, !ended, externalState == .running,
+              !publishingAuthoritativeStep, nextTick > nextPresentationTick else { return }
+        guard trustedGame.fighters.map(\.hero) == game.fighters.map(\.hero) else { return }
+        game = trustedGame
+        nextPresentationTick = nextTick
+        animationTick = UInt64(max(0, trustedGame.frame))
+        objectWillChange.send()
+    }
+
     /// Canonical cancellation is supplied by the coordinator AFTER it cancels
     /// its host/replay wrapper. Local physical clear/pause never fabricates it.
     /// May arrive after a local stop request, but never after session teardown.
@@ -1330,6 +1355,10 @@ final class DuelSession: ObservableObject {
                             case .skill2 where f.hero == .liu && isBeast: return "暗影裂爪"
                             case .monkeyHeavenlyPillar: return "天柱破防砸"
                             case .monkeyAscensionPlunge: return "腾云破空"
+                            case .shogunShunGokuSatsu: return "瞬狱杀 · 极影穿身"
+                            case .legionAbyssJudgement: return "军团裁决 · 暗狱锁斩"
+                            case .monkeySkyShatter: return "齐天镇狱 · 擎天金箍"
+                            case .emperorVoidCataclysm: return "暗影君威 · 虚空噬灭"
                             default: return nil
                             }
                         }()
@@ -2384,6 +2413,7 @@ private struct DuelMatchContent: View {
     @State private var showingMoveList = false
     @State private var showingPracticeDrawer = false
     @State private var showingSettingsSheet = false
+    @State private var settingsInitialTab: DuelSettingsAndStoreSheet.Tab = .controls
     @State private var recordedOutcome = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -2781,6 +2811,59 @@ private struct DuelMatchContent: View {
                     }
                 }
             }
+            if preparation == nil, !session.setup.originalWeapons,
+               session.game.canCastPhase2Ultimate(side: session.localFighterIndex) {
+                let hero = session.localFighter.hero
+                let ultTitle: String = {
+                    switch hero {
+                    case .wuYong: return "瞬狱杀!"
+                    case .gale: return "军团裁决!"
+                    case .ember: return "擎天金箍!"
+                    case .liu: return "虚空噬灭!"
+                    }
+                }()
+                let ultColors: [Color] = {
+                    switch hero {
+                    case .wuYong: return [Color(red: 0.24, green: 0.88, blue: 1.0), Color(red: 0.78, green: 0.14, blue: 0.34)]
+                    case .gale: return [Color(red: 0.22, green: 0.92, blue: 1.0), Color(red: 0.10, green: 0.34, blue: 0.68)]
+                    case .ember: return [Color(red: 1.0, green: 0.84, blue: 0.24), Color(red: 0.88, green: 0.34, blue: 0.08)]
+                    case .liu: return [Color(red: 0.80, green: 0.30, blue: 1.0), Color(red: 0.44, green: 0.08, blue: 0.64)]
+                    }
+                }()
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button {
+                            session.triggerPhase2Ultimate()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 13, weight: .black))
+                                Text(ultTitle)
+                                    .font(.system(size: 14, weight: .black, design: .rounded))
+                                    .tracking(0.8)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 9)
+                            .background(
+                                LinearGradient(colors: ultColors, startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: Capsule()
+                            )
+                            .overlay(Capsule().stroke(Color.white.opacity(0.90), lineWidth: 1.4))
+                            .shadow(color: (ultColors.first ?? .cyan).opacity(0.65), radius: 10, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("释放二段大招 \(ultTitle)")
+                        .accessibilityIdentifier("duel.contextual.phase2ult")
+                        .padding(.trailing, UIDevice.current.userInterfaceIdiom == .pad ? 36 : 22)
+                        .padding(.bottom, UIDevice.current.userInterfaceIdiom == .pad
+                                 ? (session.contextualThrowMode > 0 ? 244 : 196)
+                                 : (session.contextualThrowMode > 0 ? 204 : 158))
+                    }
+                }
+            }
             if preparation == nil, session.localFighter.hero == .wuYong,
                let fight = session.game.weaponFight, let state = fight.erlangState(session.localFighterIndex) {
                 let ability: DuelErlangFightState.Ability = state.form == .avatar ? .judgement : .hound
@@ -2820,7 +2903,7 @@ private struct DuelMatchContent: View {
                 moveListOverlay(for: session.localFighter.hero)
             }
             if showingSettingsSheet {
-                DuelSettingsAndStoreSheet(onDismiss: { showingSettingsSheet = false })
+                DuelSettingsAndStoreSheet(initialTab: settingsInitialTab, onDismiss: { showingSettingsSheet = false })
             }
         }
         .foregroundStyle(.white).preferredColorScheme(.dark)
@@ -3868,9 +3951,17 @@ private struct DuelMatchContent: View {
                 HStack(spacing: 10) {
                     martialModalButton("查看出招表", primary: false) { showingMoveList = true }
                         .accessibilityIdentifier("duel.pause.moveList")
-                    martialModalButton("操控画质 · 外观", primary: false) { showingSettingsSheet = true }
-                        .accessibilityIdentifier("duel.pause.settings")
+                    martialModalButton("操控与画质", primary: false) {
+                        settingsInitialTab = .controls
+                        showingSettingsSheet = true
+                    }
+                    .accessibilityIdentifier("duel.pause.settings")
                 }
+                martialModalButton("手柄键位 · 电视投屏设置", primary: false) {
+                    settingsInitialTab = .gamepadTV
+                    showingSettingsSheet = true
+                }
+                .accessibilityIdentifier("duel.pause.gamepadTV")
             }
             martialModalButton(onExit != nil ? "退出联机房间" : "返回角色选择", primary: false) { exitMatch() }
                 .accessibilityIdentifier("duel.exit")
@@ -4088,19 +4179,23 @@ private struct DuelMatchContent: View {
         case .wuYong:
             rows.append(.init(id: "ranged", input: "远程键", name: "死士突袭", detail: "随时召唤暗影死士切入眩晕对手，并可代死重生一次", tags: ["异步", "眩晕"]))
             rows.append(.init(id: "kickf", input: "前 + 腿", name: "无情突进踢", detail: "霸体突进踢击（冷却期间转为普通腿击）", tags: ["霸体"]))
-            rows.append(.init(id: "shadow", input: "暗影键 / 方向+暗影", name: "暗影灾变 · 霸权斩", detail: "满暗影触发暗影形态与决杀斩击，破防并巨额伤害", tags: ["暗影", "破防"]))
+            rows.append(.init(id: "shadow", input: "暗影键 / 后+暗影", name: "暗影灾变 · 霸权斩", detail: "满暗影触发暗影形态与决杀斩击，破防并巨额伤害", tags: ["暗影", "破防"]))
+            rows.append(.init(id: "phase2", input: "上 + 暗影键 / 二段大招键", name: "二段大招 · 瞬狱杀", detail: "慢动作极影直接穿过敌人身体现身背后，触发五段交叉斩与收刀引爆（无视防御）", tags: ["二段大招", "穿身", "慢动作"]))
         case .liu:
             rows.append(.init(id: "ranged", input: "远程键", name: "暗影飞镖 / 兽态暗影刺", detail: "中远距飞镖蓄影；化身为暗影兽后发射暗影尖刺", tags: ["远程", "蓄影"]))
             rows.append(.init(id: "shadow", input: "暗影键", name: "暗影兽化降临", detail: "满影引爆震波永久变身暗影兽，爪击命中与格挡均吸血", tags: ["暗影", "变身", "吸血"]))
             rows.append(.init(id: "beastjump", input: "兽态 · 暗影键", name: "兽影裂空扑杀", detail: "高速暗影飞扑破防重创对手", tags: ["暗影", "破防"]))
+            rows.append(.init(id: "phase2", input: "兽态满影 · 上 + 暗影键", name: "二段大招 · 虚空噬灭", detail: "慢动作暗影君威爆发，高速暗影兽撕裂连斩与紫雷虚空震爆（无视防御）", tags: ["二段大招", "破防", "慢动作"]))
         case .gale:
             rows.append(.init(id: "ranged", input: "远程键", name: "暗影锁链摔地", detail: "甩出铁链缠绕对手，凌空拽起并重重摔砸在地（下蹲可闪避）", tags: ["远程", "抓取", "摔砸"]))
             rows.append(.init(id: "passive", input: "被动触发", name: "暗影化身不灭", detail: "濒死自动无敌复苏 780 HP 并震退对手（每回合一次）", tags: ["复苏", "霸体"]))
             rows.append(.init(id: "shadow", input: "前/下 + 暗影键", name: "军团斩 / 暗影震地", detail: "强霸体巨剑破防斩与天降暗影震地", tags: ["暗影", "破防", "霸体"]))
+            rows.append(.init(id: "phase2", input: "满影 · 上 + 暗影键", name: "二段大招 · 军团裁决", detail: "慢动作幽蓝锁链束缚敌人，腾空巨剑暗雷裂地三段裁决（无视防御）", tags: ["二段大招", "破防", "慢动作"]))
         case .ember:
             rows.append(.init(id: "ranged", input: "远程键", name: "腾云攀棍", detail: "跃上金箍神柱凌空规避低中段攻击并积攒暗影", tags: ["凌空", "闪避"]))
             rows.append(.init(id: "plunge", input: "攀棍中 · 武器键", name: "凌空俯冲劈棍", detail: "从神柱俯冲突袭打断对手", tags: ["凌空", "突袭"]))
-            rows.append(.init(id: "shadow", input: "攀棍中 · 暗影键", name: "定海神柱天降", detail: "高空破防巨力砸击，无视自动防御", tags: ["破防", "霸体"]))
+            rows.append(.init(id: "shadow", input: "暗影键 / 攀棍中暗影", name: "定海神柱天降", detail: "高空破防巨力砸击，无视自动防御", tags: ["破防", "霸体"]))
+            rows.append(.init(id: "phase2", input: "满影 · 上 + 暗影键", name: "二段大招 · 擎天金箍", detail: "慢动作腾云翻腾跃空，擎天金箍棒流星陨落三段金波镇狱（无视防御）", tags: ["二段大招", "破防", "慢动作"]))
         }
         return rows
     }
@@ -4338,6 +4433,10 @@ struct DuelWeaponControls: UIViewRepresentable {
             } else if !session.paused, case .fighting = session.game.phase {
                 session.pause()
             }
+        }
+        view.peripheralInput.onQuickThrow = { [weak session, weak view] in
+            guard let session, let view, session.acceptsWeaponControls(view), !session.paused else { return }
+            session.triggerCloseThrow()
         }
         view.peripheralInput.onControllersChanged = { [weak view] names in
             view?.gamepadConnected = !names.isEmpty

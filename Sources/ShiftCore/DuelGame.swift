@@ -95,6 +95,7 @@ public struct DuelGame: Equatable, Sendable {
         case emperorTransform, emperorBeastShadowJump
         case legionShadowChain, legionShadowForward, legionShadowDown
         case monkeyAscensionPlunge, monkeyHeavenlyPillar
+        case shogunShunGokuSatsu, legionAbyssJudgement, monkeySkyShatter, emperorVoidCataclysm
 
         public var isRoll: Bool { self == .rollForward || self == .rollBack }
         public var isDash: Bool { self == .dashForward || self == .dashBack }
@@ -106,12 +107,21 @@ public struct DuelGame: Equatable, Sendable {
             self == .inquisitorLightUp || self == .inquisitorLightForward ||
                 self == .inquisitorLightDown || self == .inquisitorLightSpin
         }
+        public var isPhase2Ultimate: Bool {
+            switch self {
+            case .shogunShunGokuSatsu, .legionAbyssJudgement, .monkeySkyShatter, .emperorVoidCataclysm:
+                return true
+            default:
+                return false
+            }
+        }
         public var isShadowSkill: Bool {
             switch self {
             case .shogunFierceReprisal, .shogunDespotism,
                  .emperorTransform, .emperorBeastShadowJump,
                  .legionShadowChain, .legionShadowForward, .legionShadowDown,
-                 .monkeyHeavenlyPillar, .midnightRemoval:
+                 .monkeyHeavenlyPillar, .midnightRemoval,
+                 .shogunShunGokuSatsu, .legionAbyssJudgement, .monkeySkyShatter, .emperorVoidCataclysm:
                 return true
             default:
                 return false
@@ -972,9 +982,16 @@ public struct DuelGame: Equatable, Sendable {
                              knockdown: false, hitStop: 10, armorStart: 0, armorEnd: 17,
                              absorbsFrontDamage: true, guardMultiplierBps: 30000, stunTicks: 34,
                              isShadow: true, hitZone: .high, breaksBlock: true, launchVelocityY: 160, blockStunTicks: 12)
+            case .shogunShunGokuSatsu:
+                // Wu Yong Phase-2 Ultimate ("瞬狱杀 · 极影穿身"): phantom pass-through behind foe + 5-hit criss-cross Odachi detonation!
+                return .init(startup: 24, active: 15, recovery: 24, reach: 3400, damage: 78, push: 520,
+                             knockdown: true, hitStop: 10, armorStart: 0, armorEnd: 38,
+                             guardMultiplierBps: 45000, stunTicks: 30, isShadow: true, isCritical: true,
+                             breaksBlock: true, hitCount: 5, blockStunTicks: 16)
             case .ultimate, .inquisitorLightSpin, .inquisitorLightUp, .inquisitorLightForward, .inquisitorLightDown, .midnightRemoval,
                  .emperorTransform, .emperorBeastShadowJump, .legionShadowChain, .legionShadowForward, .legionShadowDown,
-                 .monkeyAscensionPlunge, .monkeyHeavenlyPillar:
+                 .monkeyAscensionPlunge, .monkeyHeavenlyPillar,
+                 .legionAbyssJudgement, .monkeySkyShatter, .emperorVoidCataclysm:
                 return .init(startup: 12, active: 10, recovery: 26, reach: 1650, damage: 210, push: 520,
                              knockdown: true, hitStop: 10, isShadow: true, breaksBlock: true)
             }
@@ -1166,8 +1183,49 @@ public struct DuelGame: Equatable, Sendable {
             return .init(startup: 16, active: 8, recovery: 24, reach: 2060,
                          damage: 215, push: 560, knockdown: true, hitStop: 12,
                          armorStart: 6, armorEnd: 22, isShadow: true, hitZone: .high, breaksBlock: true, blockStunTicks: 14)
-        case .ultimate, .shogunFierceReprisal, .shogunDespotism:
+        case .legionAbyssJudgement:
+            // Xu Xiao Phase-2 Ultimate ("军团裁决 · 暗狱锁斩"): chain bind + airborne abyssal dark-lightning execution cleave!
+            return .init(startup: 22, active: 12, recovery: 24, reach: 2850,
+                         damage: 118, push: 580, knockdown: true, hitStop: 12,
+                         armorStart: 0, armorEnd: 34, isShadow: true, isCritical: true,
+                         hitZone: .high, breaksBlock: true, hitCount: 3, blockStunTicks: 16)
+        case .monkeySkyShatter:
+            // Sun Deng Phase-2 Ultimate ("齐天镇狱 · 擎天金箍"): golden-cloud sky vault + giant Jingu Bang meteor slam!
+            return .init(startup: 22, active: 12, recovery: 24, reach: 2950,
+                         damage: 120, push: 620, knockdown: true, hitStop: 12,
+                         armorStart: 0, armorEnd: 34, isShadow: true, isCritical: true,
+                         hitZone: .high, breaksBlock: true, hitCount: 3, blockStunTicks: 16)
+        case .emperorVoidCataclysm:
+            // Liu Quanwei Phase-2 Ultimate ("暗影君威 · 虚空噬灭" — compliant dark-fantasy Shadow Beast): 4-hit abyssal void barrage!
+            return .init(startup: 20, active: 16, recovery: 24, reach: 3100,
+                         damage: 94, push: 580, knockdown: true, hitStop: 11,
+                         armorStart: 0, armorEnd: 34, isShadow: true, isCritical: true,
+                         breaksBlock: true, hitCount: 4, blockStunTicks: 16)
+        case .ultimate, .shogunFierceReprisal, .shogunDespotism, .shogunShunGokuSatsu:
             return .init(startup: 24, active: 5, recovery: 45, reach: 1050, damage: 0, push: 0, knockdown: false)
+        }
+    }
+
+    /// True when fighter `side` can unleash their Shadow Fight 4-style Phase-2 Ultimate via `Up + Shadow` or HUD tap.
+    public func canCastPhase2Ultimate(side i: Int) -> Bool {
+        guard ruleset == .shadowArena, case .fighting = phase,
+              fighters.indices.contains(i), grapple == nil else { return false }
+        let f = fighters[i]
+        guard f.health > 0, f.y == 0, f.velocityY == 0,
+              f.stun == 0, f.knockdown == 0, f.frozenTicks == 0, f.attack == nil else { return false }
+        if let shogun = shogunStates[i] {
+            return shogun.canUseShadowAbility &&
+                (shogun.shadowPhase == .cataclysm || (shogun.shadowPhase == .shadowForm && shogun.shadowEnergy >= 60))
+        }
+        switch arenaKitStates[i] {
+        case .legionKing(let lk):
+            return lk.canCastShadowAbility
+        case .monkeyKing(let mk):
+            return mk.canCastHeavenlyPillar
+        case .emperor(let emp):
+            return emp.isBeastForm && emp.canCastBeastShadow
+        default:
+            return false
         }
     }
 
@@ -1431,6 +1489,100 @@ public struct DuelGame: Equatable, Sendable {
                     arenaKitStates[i] = .legionKing(lk)
                 }
             }
+            // Phase-2 Ultimate 1 — Wu Yong "瞬狱杀 · 极影穿身": phantom dash straight THROUGH enemy body to emerge behind their back!
+            if attack.move == .shogunShunGokuSatsu {
+                let defender = 1 - i
+                let dashDir = attack.chargeTicks != 0 ? (attack.chargeTicks > 0 ? 1 : -1) : fighters[i].facing
+                if attack.age >= 10 && attack.age <= 21 {
+                    let rawBehind = fighters[defender].x + dashDir * 1160
+                    let clampedBehind = min(Self.rightWall - 220, max(Self.leftWall + 220, rawBehind))
+                    // If opponent is pinned at wall, nudge them slightly inward so Wu Yong still passes cleanly behind their back!
+                    if (clampedBehind - fighters[defender].x) * dashDir < 620 && attack.age == 17 && fighters[defender].invulnerable == 0 {
+                        fighters[defender].x = min(Self.rightWall - 920, max(Self.leftWall + 920, fighters[defender].x - dashDir * 680))
+                    }
+                    let targetBehind = min(Self.rightWall - 200, max(Self.leftWall + 200, fighters[defender].x + dashDir * 1140))
+                    let rem = max(1, 22 - attack.age)
+                    let delta = targetBehind - fighters[i].x
+                    let stepX = max(-520, min(520, delta / rem))
+                    fighters[i].x = min(Self.rightWall - 180, max(Self.leftWall + 180, fighters[i].x + stepX))
+                    fighters[i].velocityX = 0
+                    if attack.age == 16 && abs(fighters[i].x - fighters[defender].x) <= 2200 && fighters[defender].invulnerable == 0 {
+                        fighters[defender].frozenTicks = max(fighters[defender].frozenTicks, 24)
+                        fighters[defender].velocityX = 0
+                    }
+                    if attack.age == 21 {
+                        fighters[i].x = targetBehind
+                        fighters[i].facing = fighters[defender].x >= fighters[i].x ? 1 : -1
+                    }
+                }
+            }
+            // Phase-2 Ultimate 2 — Xu Xiao "军团裁决 · 暗狱锁斩": spectral chain snare + leaping dark-lightning execution!
+            if attack.move == .legionAbyssJudgement {
+                let defender = 1 - i
+                if attack.age == 4 {
+                    let dist = abs(fighters[defender].x - fighters[i].x)
+                    if case .legionKing(var lk) = arenaKitStates[i] {
+                        lk.chainActiveTicks = 24
+                        lk.chainSnagged = dist <= 3200
+                        lk.chainTargetX = fighters[defender].x
+                        arenaKitStates[i] = .legionKing(lk)
+                    }
+                    if dist <= 3200 && fighters[defender].invulnerable == 0 {
+                        fighters[defender].frozenTicks = max(fighters[defender].frozenTicks, 18)
+                        fighters[defender].velocityX = 0
+                        let signed = (fighters[defender].x - fighters[i].x) * fighters[i].facing
+                        if signed > 1050 {
+                            let pull = min(signed - 950, 720)
+                            fighters[defender].x = min(Self.rightWall, max(Self.leftWall, fighters[defender].x - fighters[i].facing * pull))
+                        }
+                    }
+                } else if attack.age == 10 {
+                    fighters[i].y = max(fighters[i].y, 160)
+                    fighters[i].velocityY = 230
+                } else if attack.age > 10 && attack.age < 21 {
+                    let targetX = min(Self.rightWall - 200, max(Self.leftWall + 200, fighters[defender].x - fighters[i].facing * 920))
+                    let delta = targetX - fighters[i].x
+                    fighters[i].x = min(Self.rightWall, max(Self.leftWall, fighters[i].x + max(-150, min(150, delta / max(1, 21 - attack.age)))))
+                } else if attack.age == 21 {
+                    fighters[i].y = 0
+                    fighters[i].velocityY = 0
+                }
+            }
+            // Phase-2 Ultimate 3 — Sun Deng "齐天镇狱 · 擎天金箍": golden-cloud sky vault + colossal Jingu meteor slam!
+            if attack.move == .monkeySkyShatter {
+                let defender = 1 - i
+                if attack.age == 3 {
+                    fighters[i].y = max(fighters[i].y, 260)
+                    fighters[i].velocityY = 265
+                } else if attack.age > 3 && attack.age <= 18 {
+                    let targetX = min(Self.rightWall - 220, max(Self.leftWall + 220, fighters[defender].x - fighters[i].facing * 860))
+                    let delta = targetX - fighters[i].x
+                    fighters[i].x = min(Self.rightWall, max(Self.leftWall, fighters[i].x + max(-165, min(165, delta / max(1, 19 - attack.age)))))
+                    if attack.age >= 11 && attack.age <= 15 {
+                        // Apex hover on golden cloud before colossal plunge
+                        fighters[i].velocityY = max(fighters[i].velocityY, 12)
+                    }
+                } else if attack.age == 19 {
+                    fighters[i].velocityY = -380
+                } else if attack.age == 21 {
+                    fighters[i].y = 0
+                    fighters[i].velocityY = 0
+                    if case .monkeyKing(var mk) = arenaKitStates[i] {
+                        mk.pillarX = fighters[i].x + fighters[i].facing * 420
+                        mk.pillarShowTicks = 44
+                        arenaKitStates[i] = .monkeyKing(mk)
+                    }
+                }
+            }
+            // Phase-2 Ultimate 4 — Liu Quanwei "暗影君威 · 虚空噬灭" (compliant dark-fantasy Shadow Beast overdrive):
+            if attack.move == .emperorVoidCataclysm {
+                let defender = 1 - i
+                if attack.age >= 10 && attack.age <= 19 {
+                    let targetX = min(Self.rightWall - 220, max(Self.leftWall + 220, fighters[defender].x - fighters[i].facing * 660))
+                    let delta = targetX - fighters[i].x
+                    fighters[i].x = min(Self.rightWall, max(Self.leftWall, fighters[i].x + max(-220, min(220, delta / max(1, 20 - attack.age)))))
+                }
+            }
             let active = attack.age >= data.startup && attack.age < data.startup + data.active
             if attack.move == .ultimate {
                 if active && !attack.connected && canGrapple(i) { grabs.append(i) }
@@ -1488,7 +1640,8 @@ public struct DuelGame: Equatable, Sendable {
                         let defender = fighters[1 - i]
                         let isJuggleable = defender.y > 0 && defender.juggleHits < 2 && defender.invulnerable == 0
                         let isGroundSlamOTGMove = attack.move == .inquisitorLightDown || attack.move == .legionShadowDown ||
-                            attack.move == .monkeyHeavenlyPillar || attack.move == .emperorBeastShadowJump
+                            attack.move == .monkeyHeavenlyPillar || attack.move == .emperorBeastShadowJump ||
+                            attack.move.isPhase2Ultimate
                         let hitsDowned = isGroundSlamOTGMove &&
                             defender.knockdown > 0 && defender.y == 0 && defender.invulnerable == 0
                         let canStrike = (defender.knockdown == 0 && defender.invulnerable == 0) || isJuggleable || hitsDowned
@@ -2923,7 +3076,10 @@ public struct DuelGame: Equatable, Sendable {
             if f.y == 0 {
                 f.velocityY = 0
                 if ruleset == .shadowArena {
-                    let keepDiveAttack = f.attack?.move == .monkeyAscensionPlunge || f.attack?.move == .monkeyHeavenlyPillar
+                    let keepDiveAttack = f.attack?.move == .monkeyAscensionPlunge ||
+                        f.attack?.move == .monkeyHeavenlyPillar ||
+                        f.attack?.move == .legionAbyssJudgement ||
+                        f.attack?.move == .monkeySkyShatter
                     if !keepDiveAttack, var airAtk = f.attack {
                         let airData = moveData(forFighter: i, move: airAtk.move, chargeTicks: airAtk.chargeTicks)
                         let midSwingAir = (airAtk.move == .weaponDown || airAtk.move == .kickUp) &&
@@ -3262,15 +3418,28 @@ public struct DuelGame: Equatable, Sendable {
                     let wantsShadowNow = (taps.contains(.ultimate) || command == .shadow) && shogun.canUseShadowAbility && f.y == 0 && f.velocityY == 0
                     if wantsShadowNow {
                         shogun.heavyChargeTicks = 0
-                        let shadowMove: Move = (input.move == -f.facing || input.vertical != 0) ? .shogunDespotism : .shogunFierceReprisal
-                        f.attack = Attack(move: shadowMove)
-                        shogun.shadowAbilityCooldown = ruleset == .shadowArena ? 110 : DuelShogunState.shadowAbilityCooldownTicks
-                        if ruleset == .shadowArena && shogun.shadowPhase == .shadowForm {
-                            shogun.shadowEnergy = max(0, shogun.shadowEnergy - 20)
-                            if shogun.shadowEnergy < 20 {
-                                shogun.shadowPhase = .normal
+                        let canShunGoku = ruleset == .shadowArena && input.vertical > 0 &&
+                            (shogun.shadowPhase == .cataclysm || (shogun.shadowPhase == .shadowForm && shogun.shadowEnergy >= 60))
+                        if canShunGoku {
+                            f.attack = Attack(move: .shogunShunGokuSatsu, chargeTicks: f.facing)
+                            f.invulnerable = max(f.invulnerable, 38)
+                            shogun.shadowAbilityCooldown = 140
+                            if shogun.shadowPhase == .shadowForm {
+                                shogun.shadowEnergy = max(0, shogun.shadowEnergy - 60)
+                                if shogun.shadowEnergy < 20 { shogun.shadowPhase = .normal }
+                                f.energy = shogun.shadowEnergy
                             }
-                            f.energy = shogun.shadowEnergy
+                        } else {
+                            let shadowMove: Move = (input.move == -f.facing || input.vertical != 0) ? .shogunDespotism : .shogunFierceReprisal
+                            f.attack = Attack(move: shadowMove)
+                            shogun.shadowAbilityCooldown = ruleset == .shadowArena ? 110 : DuelShogunState.shadowAbilityCooldownTicks
+                            if ruleset == .shadowArena && shogun.shadowPhase == .shadowForm {
+                                shogun.shadowEnergy = max(0, shogun.shadowEnergy - 20)
+                                if shogun.shadowEnergy < 20 {
+                                    shogun.shadowPhase = .normal
+                                }
+                                f.energy = shogun.shadowEnergy
+                            }
                         }
                         f.walking = false
                     } else if shogun.heavyChargeTicks > 0 {
@@ -3327,8 +3496,11 @@ public struct DuelGame: Equatable, Sendable {
                                 emp.shadowEnergy = 0
                                 arenaKitStates[i] = .emperor(emp)
                                 f.energy = 0
-                                // Directional Shadow Beast arts: Forward+Shadow = Rift-Claw Lunge (.skill2), Neutral/Up = Shadow Leap Explosion!
-                                if input.move * f.facing > 0 && input.vertical == 0 {
+                                if ruleset == .shadowArena && input.vertical > 0 {
+                                    move = .emperorVoidCataclysm
+                                    f.invulnerable = max(f.invulnerable, 28)
+                                } else if input.move * f.facing > 0 && input.vertical == 0 {
+                                    // Directional Shadow Beast arts: Forward+Shadow = Rift-Claw Lunge (.skill2), Neutral = Shadow Leap Explosion!
                                     move = .skill2
                                     f.velocityX = f.facing * 128
                                 } else {
@@ -3341,19 +3513,32 @@ public struct DuelGame: Equatable, Sendable {
                                 lk.shadowEnergy = 0
                                 arenaKitStates[i] = .legionKing(lk)
                                 f.energy = 0
-                                let explicitForward = input.move * f.facing > 0 && input.vertical >= 0
-                                let wantsDown = !explicitForward && (input.vertical < 0 || foe.knockdown > 0)
-                                move = wantsDown ? .legionShadowDown : .legionShadowForward
+                                if ruleset == .shadowArena && input.vertical > 0 {
+                                    move = .legionAbyssJudgement
+                                    f.invulnerable = max(f.invulnerable, 28)
+                                } else {
+                                    let explicitForward = input.move * f.facing > 0 && input.vertical >= 0
+                                    let wantsDown = !explicitForward && (input.vertical < 0 || foe.knockdown > 0)
+                                    move = wantsDown ? .legionShadowDown : .legionShadowForward
+                                }
                                 f.walking = false
                             }
                         } else if case .monkeyKing(var mk) = arenaKitStates[i] {
                             if mk.canCastHeavenlyPillar {
                                 mk.shadowEnergy = 0
                                 mk.pillarX = f.x
-                                mk.pillarShowTicks = 34
+                                mk.pillarShowTicks = input.vertical > 0 ? 44 : 34
+                                if input.vertical > 0 {
+                                    mk.heavenlyAuraTicks = max(mk.heavenlyAuraTicks, 360)
+                                }
                                 arenaKitStates[i] = .monkeyKing(mk)
                                 f.energy = 0
-                                move = .monkeyHeavenlyPillar
+                                if ruleset == .shadowArena && input.vertical > 0 {
+                                    move = .monkeySkyShatter
+                                    f.invulnerable = max(f.invulnerable, 28)
+                                } else {
+                                    move = .monkeyHeavenlyPillar
+                                }
                                 f.walking = false
                             }
                         } else if taps.contains(.ultimate) && f.hero == .liu && f.energy == 100 {
@@ -3668,6 +3853,7 @@ public struct DuelGame: Equatable, Sendable {
             guard let atk = $0.attack else { return false }
             if atk.move == .rollForward { return $0.invulnerable > 0 || atk.age < 18 }
             if atk.move == .dashForward { return $0.invulnerable > 0 }
+            if atk.move == .shogunShunGokuSatsu { return atk.age < 26 }
             return false
         }) { return }
         let minWidth = ruleset == .shadowArena ? Self.shadowArenaBodyWidth : Self.bodyWidth
@@ -5068,6 +5254,10 @@ public struct DuelGame: Equatable, Sendable {
         case .legionShadowDown: return 34
         case .monkeyAscensionPlunge: return 35
         case .monkeyHeavenlyPillar: return 36
+        case .shogunShunGokuSatsu: return 37
+        case .legionAbyssJudgement: return 38
+        case .monkeySkyShatter: return 39
+        case .emperorVoidCataclysm: return 40
         }
     }
 

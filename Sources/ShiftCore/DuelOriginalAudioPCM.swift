@@ -45,6 +45,11 @@ public enum DuelOriginalAudioPCM {
         case perfectParryRing
         case bladeClashGrind
         case beastRoar
+        // Phase-2 Ultimate slow-motion & dramatic entrance SFX.
+        case phase2SlowMoBoom
+        case shunGokuSlash
+        case warhorseGallop
+        case emperorVoidRoar
     }
 
     public static func samples(for cue: Cue) -> [Float] {
@@ -116,6 +121,14 @@ public enum DuelOriginalAudioPCM {
             return synthesizeBladeClashGrind()
         case .beastRoar:
             return synthesizeBeastRoar()
+        case .phase2SlowMoBoom:
+            return synthesizePhase2SlowMoBoom()
+        case .shunGokuSlash:
+            return synthesizeShunGokuSlash()
+        case .warhorseGallop:
+            return synthesizeWarhorseGallop()
+        case .emperorVoidRoar:
+            return synthesizeEmperorVoidRoar()
         }
     }
 
@@ -1014,6 +1027,132 @@ public enum DuelOriginalAudioPCM {
             let release = sec > 0.34 ? max(0.0, (duration - sec) / 0.22) : 1.0
             let shockSub = sin(sub2Phase) * 0.56 * exp(-sec * 6.0)
             out[i] = Float(tanh((y1 + y2 + y3 + shockSub) * 1.38) * attack * release)
+        }
+        return clampPeak(out, limit: 0.94)
+    }
+
+    /// SF4 cinematic slow-motion time-dilation sub-bass drop + crystalline katana resonance.
+    private static func synthesizePhase2SlowMoBoom() -> [Float] {
+        let duration = 0.62
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 81_101)
+        let sr = Double(sampleRate)
+        var subPhase = 0.0
+        var chimePhase = 0.0
+        var bp = SweptBandpass()
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let u = sec / duration
+            // Cinematic bass dive: 128 Hz -> 34 Hz
+            let subFreq = 34.0 + 94.0 * exp(-sec * 6.5)
+            subPhase += 2.0 * .pi * subFreq / sr
+            let sub = tanh(sin(subPhase) * 2.2) * 0.78 * exp(-sec * 3.1)
+            // High metallic time-freeze shimmer
+            let chimeFreq = 1680.0 - 520.0 * u
+            chimePhase += 2.0 * .pi * chimeFreq / sr
+            let shimmer = sin(chimePhase) * 0.16 * exp(-sec * 5.2)
+            let air = bp.step(Double(rng.nextFloat()), freq: 920.0 * (1.0 - 0.65 * u), q: 2.2, sampleRate: sr) * 0.34 * exp(-sec * 4.0)
+            let attack = min(1.0, sec / 0.012)
+            let release = sec > duration - 0.08 ? max(0.0, (duration - sec) / 0.08) : 1.0
+            out[i] = Float(tanh((sub + shimmer + air) * 1.25) * attack * release)
+        }
+        return clampPeak(out, limit: 0.94)
+    }
+
+    /// Wu Yong "瞬狱杀" rapid criss-cross blade tear + Odachi sheath metallic click detonation.
+    private static func synthesizeShunGokuSlash() -> [Float] {
+        let duration = 0.44
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 82_202)
+        let sr = Double(sampleRate)
+        var steel1 = ModalResonator(freq: 2420, decayRate: 18, gain: 0.75, sampleRate: sr)
+        var steel2 = ModalResonator(freq: 3860, decayRate: 24, gain: 0.55, sampleRate: sr)
+        var bp = SweptBandpass()
+        var subPhase = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let nv = Double(rng.nextFloat())
+            // Three rapid phantom blade zips at 0.00s, 0.09s, 0.18s + final sheath-click burst at 0.28s
+            var zipEnv = 0.0
+            for t0 in [0.00, 0.09, 0.18] where sec >= t0 && sec < t0 + 0.075 {
+                let dt = sec - t0
+                zipEnv += sin((dt / 0.075) * .pi)
+            }
+            let slash = bp.step(nv, freq: 2900.0 - 1400.0 * (sec / duration), q: 3.0, sampleRate: sr) * zipEnv * 0.85
+            let clickImpulse = (sec >= 0.275 && sec < 0.285) ? (nv * 0.9 + 0.8) : 0.0
+            let ring = (steel1.step(clickImpulse + zipEnv * 0.12 * nv) + steel2.step(clickImpulse)) * 0.72
+            let subBoom: Double
+            if sec >= 0.275 {
+                let dt = sec - 0.275
+                subPhase += 2.0 * .pi * (46.0 + 110.0 * exp(-dt * 22.0)) / sr
+                subBoom = tanh(sin(subPhase) * 2.0) * 0.72 * exp(-dt * 12.0)
+            } else {
+                subBoom = 0
+            }
+            let tail = sec > duration - 0.04 ? max(0.0, (duration - sec) / 0.04) : 1.0
+            out[i] = Float(tanh((slash + ring + subBoom) * 1.24) * tail)
+        }
+        return clampPeak(out, limit: 0.94)
+    }
+
+    /// Xu Xiao entrance warhorse 4-beat armored hoof gallop on courtyard stone + heavy dismount thud.
+    private static func synthesizeWarhorseGallop() -> [Float] {
+        let duration = 0.72
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 83_303)
+        let sr = Double(sampleRate)
+        var stone1 = ModalResonator(freq: 290, decayRate: 28, gain: 0.85, sampleRate: sr)
+        var armor = ModalResonator(freq: 1420, decayRate: 22, gain: 0.32, sampleRate: sr)
+        let hoofTimes = [0.02, 0.15, 0.26, 0.42, 0.56]
+        var subPhase = 0.0
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let nv = Double(rng.nextFloat())
+            var hoofExc = 0.0
+            for (idx, t0) in hoofTimes.enumerated() where sec >= t0 && sec < t0 + 0.045 {
+                let dt = sec - t0
+                let weight = idx == hoofTimes.count - 1 ? 1.35 : 0.88
+                hoofExc += exp(-dt * 65.0) * weight * (0.65 + 0.35 * nv)
+            }
+            let thud = stone1.step(hoofExc)
+            let clink = armor.step(hoofExc * 0.42)
+            subPhase += 2.0 * .pi * 68.0 / sr
+            let ground = sin(subPhase) * hoofExc * 0.48
+            let env = sec > duration - 0.05 ? max(0.0, (duration - sec) / 0.05) : 1.0
+            out[i] = Float(tanh((thud + clink + ground) * 1.32) * env)
+        }
+        return clampPeak(out, limit: 0.92)
+    }
+
+    /// Liu Quanwei Phase-2 Ultimate (compliant dark-fantasy Shadow Beast): deep resonant abyssal roar + void lightning crackle.
+    private static func synthesizeEmperorVoidRoar() -> [Float] {
+        let duration = 0.58
+        let n = Int(duration * Double(sampleRate))
+        var out = [Float](repeating: 0, count: n)
+        var rng = PRNG(state: 84_404)
+        let sr = Double(sampleRate)
+        var phase = 0.0
+        var subPhase = 0.0
+        var bp1 = SweptBandpass()
+        var bp2 = SweptBandpass()
+        var sparkBP = SweptBandpass()
+        for i in 0..<n {
+            let sec = Double(i) / sr
+            let u = sec / duration
+            let nv = Double(rng.nextFloat())
+            let f0 = max(52.0, 118.0 - 48.0 * u)
+            phase += 2.0 * .pi * f0 / sr
+            subPhase += 2.0 * .pi * (f0 * 0.5) / sr
+            let glottal = tanh(sin(phase) * 2.3 + sin(subPhase) * 1.65)
+            let roar1 = bp1.step(glottal + nv * 0.42, freq: 340.0 - 90.0 * u, q: 3.2, sampleRate: sr)
+            let roar2 = bp2.step(glottal + nv * 0.36, freq: 940.0 - 220.0 * u, q: 3.8, sampleRate: sr) * 0.72
+            let voidCrack = sparkBP.step(nv, freq: 2400.0 + 900.0 * sin(u * 18.0), q: 4.0, sampleRate: sr) * 0.38 * exp(-sec * 3.5)
+            let attack = min(1.0, sec / 0.03)
+            let release = sec > 0.38 ? max(0.0, (duration - sec) / 0.20) : 1.0
+            out[i] = Float(tanh((roar1 + roar2 + voidCrack) * 1.35) * attack * release)
         }
         return clampPeak(out, limit: 0.94)
     }

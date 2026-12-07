@@ -1542,4 +1542,61 @@ final class DuelShadowArenaTests: XCTestCase {
         XCTAssertNotNil(burstContact, "Emperor transformation shockwave must hit opponent at 2.35m matching 2.65m visual radius")
         XCTAssertEqual(emp.fighters[0].hero, .liu)
     }
+
+    func testFourHeroPhase2UltimatesAndWuYongShunGokuSatsuPassThrough() {
+        // 1. Wu Yong "瞬狱杀 · 极影穿身": charges into Shadow Form, triggers Up+Shadow -> .shogunShunGokuSatsu,
+        // genuinely dashes straight THROUGH opponent's X to emerge behind their back, flips facing, and lands multi-hit!
+        var wu = closeArena(.wuYong, opponent: .gale, seed: 43)
+        for _ in 0..<480 {
+            let gap = abs(wu.fighters[1].x - wu.fighters[0].x)
+            let cmd: DuelWeaponCommand? = (gap < 1300 && wu.fighters[0].attack == nil &&
+                wu.fighters[1].knockdown == 0 && wu.fighters[1].invulnerable == 0) ? .weapon : nil
+            wu.step(.init(move: 1, weaponCommand: cmd), opponent: .init(move: -1))
+            if wu.events.contains(.shogunShadowForm(fighter: 0)) {
+                break
+            }
+        }
+        while wu.fighters[0].attack != nil || wu.fighters[0].stun > 0 || wu.fighters[1].knockdown > 0 {
+            wu.step(.neutral, opponent: .neutral)
+        }
+        XCTAssertTrue(wu.canCastPhase2Ultimate(side: 0), "Wu Yong must be eligible for Phase-2 Shun Goku Satsu in Shadow Form")
+        let initialDir = wu.fighters[0].facing
+        let hpBefore = wu.fighters[1].health
+        let hitsBefore = wu.landedHits[0]
+        wu.step(.init(vertical: 1, weaponCommand: .shadow), opponent: .neutral)
+        XCTAssertEqual(wu.fighters[0].attack?.move, .shogunShunGokuSatsu)
+
+        var passedBehindOpponent = false
+        for _ in 0..<60 {
+            wu.step(.neutral, opponent: .neutral)
+            if (wu.fighters[0].x - wu.fighters[1].x) * initialDir > 250 {
+                passedBehindOpponent = true
+            }
+            if wu.fighters[0].attack == nil { break }
+        }
+        XCTAssertTrue(passedBehindOpponent, "Wu Yong Shun Goku Satsu must dash straight THROUGH opponent to emerge behind their back")
+        XCTAssertGreaterThan(wu.landedHits[0] - hitsBefore, 1, "Shun Goku Satsu must land multi-hit criss-cross slashes")
+        XCTAssertLessThan(wu.fighters[1].health, hpBefore, "Shun Goku Satsu must deal damage after passing through opponent")
+
+        // 2. Verify all 4 Phase-2 Ultimate collision capsules cleanly contact an opponent at combat spacing!
+        for (hero, move, isBeast) in [
+            (DuelGame.Hero.wuYong, DuelGame.Move.shogunShunGokuSatsu, false),
+            (DuelGame.Hero.gale, DuelGame.Move.legionAbyssJudgement, false),
+            (DuelGame.Hero.ember, DuelGame.Move.monkeySkyShatter, false),
+            (DuelGame.Hero.liu, DuelGame.Move.emperorVoidCataclysm, true),
+        ] {
+            XCTAssertTrue(move.isPhase2Ultimate)
+            XCTAssertTrue(move.isShadowSkill)
+            let a = DuelGame.Fighter(hero: hero, x: 4000, facing: 1)
+            let d = DuelGame.Fighter(hero: .wuYong, x: 5200, facing: -1)
+            let data = DuelGame.data(move, hero: hero, chargeTicks: 0, ruleset: .shadowArena, isBeastForm: isBeast)
+            XCTAssertTrue(data.breaksBlock, "\(move) must break guard")
+            XCTAssertGreaterThanOrEqual(data.hitCount, 3, "\(move) must be a multi-hit SF4 finisher")
+            let contact = DuelShadowArenaCollision.evaluateSweep(
+                attacker: a, defender: d, move: move,
+                chargeTicks: 0, activeAge: 2, activeDuration: data.active, isBeastForm: isBeast
+            )
+            XCTAssertNotNil(contact, "\(move) sweep capsule must hit at 1.2m range")
+        }
+    }
 }

@@ -34,6 +34,9 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
     private var guestHeartbeatTicks: Int = 0
     private var lastPeerActivityTime: CFTimeInterval = 0
     private var lastPingSentTime: CFTimeInterval = 0
+    private var hostPendingMatchID: String?
+    private var hostPendingStartTick: UInt64 = 0
+    private var hostPendingFrames: [DuelShadowArenaNetworkPacket.Frame] = []
     private let initialHero: DuelGame.Hero
 
     @MainActor
@@ -75,10 +78,9 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
             self.assetDigest = digest
             self.preparingAssets = false
             self.startedTransport = true
+            // Callback is already delivered synchronously in FIFO order on @MainActor by GameRoom.
             _ = self.room.installAuthenticatedDirect(owner: self.directOwner) { [weak self] data, senderID in
-                Task { @MainActor [weak self] in
-                    self?.handleIncoming(data: data, senderID: senderID)
-                }
+                self?.handleIncoming(data: data, senderID: senderID)
             }
             self.statusMessage = self.nearbyMode ? "正在建立面对面房间…" : "正在连接远程对战房间…"
             self.room.start()
@@ -228,7 +230,11 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
         }
         if !result.steps.isEmpty, let liveSession {
             for (stepGame, tick) in result.steps {
-                try? liveSession.publishAuthoritativeStep(trustedGame: stepGame, tick: tick)
+                if tick > liveSession.nextPresentationTick {
+                    liveSession.syncAuthoritativeCatchUp(trustedGame: stepGame, nextTick: tick + 1)
+                } else {
+                    try? liveSession.publishAuthoritativeStep(trustedGame: stepGame, tick: tick)
+                }
                 syncedTicks = tick + 1
                 if tick.isMultiple(of: 30) {
                     lastStateDigest = DuelRollbackEngine.stateHash(for: stepGame)
@@ -271,6 +277,7 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
             async let stg: Void = DuelEnvironmentAssetCache.prewarmStageAsync()
             async let vfx: Void = DuelProceduralVFXAssets.prepareAsync()
             _ = await (h0, h1, stg, vfx)
+            self.matchWarmTask = nil
             guard !Task.isCancelled, !self.closed,
                   let latest = self.engine, case .playing = latest.phase,
                   let liveGame = latest.game else { return }
@@ -279,6 +286,11 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
                     game: liveGame, localFighterIndex: localIndex
                 )
                 try session.startAuthoritativePresentation()
+                // Catch up if Host already delivered ticks while Guest warmed 3D assets.
+                if latest.nextTick > 0 {
+                    session.syncAuthoritativeCatchUp(trustedGame: liveGame, nextTick: latest.nextTick)
+                    self.syncedTicks = latest.nextTick
+                }
                 self.liveSession = session
                 self.startSyncLoop()
             } catch {
@@ -296,6 +308,7 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
         stepAccumulator = 0
         lastSentGuestInput = .neutral
         guestHeartbeatTicks = 0
+        clearHostPendingFrames()
         let link = CADisplayLink(target: DisplayTarget(self), selector: #selector(DisplayTarget.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
@@ -307,6 +320,25 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
         displayLink = nil
         lastLinkTimestamp = nil
         stepAccumulator = 0
+        clearHostPendingFrames()
+    }
+
+    private func clearHostPendingFrames() {
+        hostPendingMatchID = nil
+        hostPendingStartTick = 0
+        hostPendingFrames.removeAll(keepingCapacity: true)
+    }
+
+    private func flushHostPendingFrames(checksum: DuelShadowArenaNetworkPacket.Checksum? = nil) {
+        guard let matchID = hostPendingMatchID, !hostPendingFrames.isEmpty else { return }
+        let pkt = DuelShadowArenaNetworkPacket.hostFrames(
+            matchID: matchID,
+            startTick: hostPendingStartTick,
+            frames: hostPendingFrames,
+            checksum: checksum
+        )
+        clearHostPendingFrames()
+        send(pkt)
     }
 
     private func tearDownLiveMatch() {
@@ -331,20 +363,22 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
             engine = current
             send(pingPkt)
         }
-        let silence = max(0, timestamp - lastPeerActivityTime)
-        if let graceRemaining = current.updatePeerSilence(elapsedSeconds: silence) {
-            engine = current
-            if graceRemaining == 0 {
-                if case .closed(let reason) = current.phase {
-                    tearDownLiveMatch()
-                    errorMessage = reason
+        if matchWarmTask == nil {
+            let silence = max(0, timestamp - lastPeerActivityTime)
+            if let graceRemaining = current.updatePeerSilence(elapsedSeconds: silence) {
+                engine = current
+                if graceRemaining == 0 {
+                    if case .closed(let reason) = current.phase {
+                        tearDownLiveMatch()
+                        errorMessage = reason
+                    }
+                    return
+                } else {
+                    session.networkReconnectCountdown = graceRemaining
                 }
-                return
-            } else {
-                session.networkReconnectCountdown = graceRemaining
+            } else if session.networkReconnectCountdown != nil {
+                session.networkReconnectCountdown = nil
             }
-        } else if session.networkReconnectCountdown != nil {
-            session.networkReconnectCountdown = nil
         }
 
         guard let prev = lastLinkTimestamp else {
@@ -362,17 +396,37 @@ final class DuelShadowArenaNetworkRoomModel: ObservableObject {
 
         if current.role == .host {
             do {
-                for _ in 0..<ticksToRun {
-                    let localInput = session.consumeLocalInput()
-                    let res = try current.advanceHostTicks(count: 1, hostInput: localInput)
-                    for (stepGame, tick) in res.steps {
-                        try? session.publishAuthoritativeStep(trustedGame: stepGame, tick: tick)
-                        syncedTicks = tick + 1
+                let localInput = session.consumeLocalInput()
+                let res = try current.advanceHostTicks(count: ticksToRun, hostInput: localInput)
+                for (stepGame, tick) in res.steps {
+                    try? session.publishAuthoritativeStep(trustedGame: stepGame, tick: tick)
+                    syncedTicks = tick + 1
+                }
+                if case .hostFrames(let matchID, let startTick, let frames, let checksum) = res.packet {
+                    let hasActionEvent = frames.contains { f in
+                        !f.host.taps.isEmpty || f.host.weaponCommand != nil || f.host.dashDirection != 0
+                            || !f.guest.taps.isEmpty || f.guest.weaponCommand != nil || f.guest.dashDirection != 0
                     }
-                    if let packet = res.packet {
-                        send(packet)
+                    let isMatchOver: Bool = {
+                        if case .finished = current.phase { return true }
+                        return false
+                    }()
+                    let isContiguous = (hostPendingMatchID == matchID)
+                        && (hostPendingStartTick + UInt64(hostPendingFrames.count) == startTick)
+                        && (hostPendingFrames.count + frames.count <= DuelShadowArenaNetworkProtocol.maximumFramesPerBatch)
+                    if !hostPendingFrames.isEmpty && !isContiguous {
+                        flushHostPendingFrames()
                     }
-                    if case .matchOver = current.game?.phase { break }
+                    if hostPendingFrames.isEmpty {
+                        hostPendingMatchID = matchID
+                        hostPendingStartTick = startTick
+                    }
+                    hostPendingFrames.append(contentsOf: frames)
+                    // Coalesce neutral ticks into 2-frame (30 Hz) batches to avoid MCSession radio congestion;
+                    // flush immediately on tick 0, any attack/dash/special input, checksum boundary, or KO!
+                    if startTick == 0 || hasActionEvent || checksum != nil || isMatchOver || hostPendingFrames.count >= 2 {
+                        flushHostPendingFrames(checksum: checksum)
+                    }
                 }
                 engine = current
             } catch {
@@ -453,7 +507,9 @@ struct DuelShadowArenaNetworkRoomView: View {
             gamepad.setMenuActive(!inMatch)
         }
         .onChange(of: scenePhase) { phase in
-            if phase != .active { model.handleBackgroundInterruption() }
+            // Only tear down on true backgrounding; transient .inactive (Control Center / notification banner)
+            // must not drop an active face-to-face match.
+            if phase == .background { model.handleBackgroundInterruption() }
         }
         .onDisappear {
             gamepad.stop()

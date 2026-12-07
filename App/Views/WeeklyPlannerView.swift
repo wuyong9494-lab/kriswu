@@ -244,7 +244,12 @@ struct WeeklyPlannerView: View {
             WeeklyAdminView()
         }
         .sheet(isPresented: $showingLogin) {
-            WorkBuddyAuthSheet(urlString: store.weeklyPlanner.plannerURL, captureAndDismiss: true) { creds in
+            WorkBuddyAuthSheet(
+                urlString: store.weeklyPlanner.plannerURL,
+                captureAndDismiss: true,
+                clearStaleSession: store.weeklyPlannerNeedsRelogin,
+                rejectedAccessToken: store.weeklyPlannerNeedsRelogin ? WorkBuddySessionCredentials.loadFromKeychain()?.accessToken : nil
+            ) { creds in
                 Task { await store.completeWeeklyPlannerSignIn(creds) }
             }
         }
@@ -413,19 +418,32 @@ struct WeeklyPlannerView: View {
     private var mainWorkspaceView: some View {
         VStack(spacing: 0) {
             if store.weeklyPlannerNeedsRelogin {
-                HStack(spacing: DS.Space.xs) {
+                HStack(spacing: DS.Space.s) {
                     Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
                         .foregroundStyle(DS.Palette.warning)
-                    Text("登录状态已过期，当前显示本地缓存")
-                        .font(.caption)
-                    Spacer()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("登录状态已过期")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("当前显示本地缓存，重新登录后恢复实时同步")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: DS.Space.xs)
                     Button("重新登录") { showingLogin = true }
                         .font(.caption.weight(.semibold))
                         .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("weekly.relogin.button")
                 }
                 .padding(.horizontal, DS.Space.m)
-                .padding(.vertical, DS.Space.xs)
+                .padding(.vertical, DS.Space.s)
                 .background(DS.Palette.warning.opacity(0.14))
+                .overlay(alignment: .bottom) {
+                    Divider()
+                }
             }
 
             // 顶部周次条 + 4 标签切换

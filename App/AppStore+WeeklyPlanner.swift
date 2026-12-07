@@ -123,8 +123,7 @@ extension AppStore {
             weeklyPlanner.lastError = err.localizedDescription
             if case .sessionExpired = err {
                 weeklyPlannerNeedsRelogin = true
-            }
-            if !silent {
+            } else if !silent {
                 ToastCenter.shared.show(err.localizedDescription, style: .error)
             }
             return false
@@ -720,8 +719,11 @@ extension AppStore {
     private func handleWeeklyMutationError(_ error: Error) {
         if let err = error as? WorkBuddyPlannerError {
             weeklyPlanner.lastError = err.localizedDescription
-            if case .sessionExpired = err { weeklyPlannerNeedsRelogin = true }
-            ToastCenter.shared.show(err.localizedDescription, style: .error)
+            if case .sessionExpired = err {
+                weeklyPlannerNeedsRelogin = true
+            } else {
+                ToastCenter.shared.show(err.localizedDescription, style: .error)
+            }
         } else {
             weeklyPlanner.lastError = error.localizedDescription
             ToastCenter.shared.show("操作失败：\(error.localizedDescription)", style: .error)

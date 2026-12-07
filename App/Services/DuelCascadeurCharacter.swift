@@ -3329,6 +3329,10 @@ final class DuelCascadeurCharacterInstance {
             case .legionShadowDown: role = .legionShadowDown
             case .monkeyAscensionPlunge: role = .monkeyAscensionPlunge
             case .monkeyHeavenlyPillar: role = .monkeyHeavenlyPillar
+            case .shogunShunGokuSatsu: role = .shogunFierce
+            case .legionAbyssJudgement: role = .legionShadowDown
+            case .monkeySkyShatter: role = .monkeyHeavenlyPillar
+            case .emperorVoidCataclysm: role = .emperorBeastShadowJump
             case .weaponForward: role = .weaponForward
             case .weaponUp: role = .weaponUp
             case .weaponDown: role = .weaponDown

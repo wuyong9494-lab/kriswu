@@ -43,6 +43,46 @@ final class DuelControlPreferences: ObservableObject {
         }
     }
 
+    enum GamepadButtonSlot: String, CaseIterable, Identifiable, Sendable {
+        case buttonX = "X"
+        case buttonY = "Y"
+        case buttonA = "A"
+        case buttonB = "B"
+        case leftShoulder = "LB"
+        case rightShoulder = "RB"
+        case leftTrigger = "LT"
+        case rightTrigger = "RT"
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .buttonX: return "X / □"
+            case .buttonY: return "Y / △"
+            case .buttonA: return "A / ✕"
+            case .buttonB: return "B / ○"
+            case .leftShoulder: return "LB / L1"
+            case .rightShoulder: return "RB / R1"
+            case .leftTrigger: return "LT / L2"
+            case .rightTrigger: return "RT / R2"
+            }
+        }
+    }
+
+    enum GamepadPreset: String, CaseIterable, Identifiable, Sendable {
+        case standard = "standard"
+        case shoulderCombo = "shoulderCombo"
+        case arcadeClassic = "arcadeClassic"
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .standard: return "标准格斗"
+            case .shoulderCombo: return "肩键连招"
+            case .arcadeClassic: return "街机经典"
+            }
+        }
+    }
+
     static let shared = DuelControlPreferences()
     static let didChangeNotification = Notification.Name("com.kriswu.bladerift.controlPreferencesDidChange")
 
@@ -55,6 +95,14 @@ final class DuelControlPreferences: ObservableObject {
         static let graphicsTier = "com.kriswu.bladerift.pref.graphicsTier"
         static let bgmMuted = "com.kriswu.bladerift.pref.bgmMuted"
         static let sfxMuted = "com.kriswu.bladerift.pref.sfxMuted"
+        static let gamepadWeapon = "com.kriswu.bladerift.pref.gp.weapon"
+        static let gamepadKick = "com.kriswu.bladerift.pref.gp.kick"
+        static let gamepadRanged = "com.kriswu.bladerift.pref.gp.ranged"
+        static let gamepadShadow = "com.kriswu.bladerift.pref.gp.shadow"
+        static let gamepadGuard = "com.kriswu.bladerift.pref.gp.guard"
+        static let gamepadThrow = "com.kriswu.bladerift.pref.gp.throw"
+        static let tvProjectionBoost = "com.kriswu.bladerift.pref.tvProjectionBoost"
+        static let hideTouchOnGamepad = "com.kriswu.bladerift.pref.hideTouchOnGamepad"
     }
 
     @Published var floatingJoystick: Bool {
@@ -84,6 +132,35 @@ final class DuelControlPreferences: ObservableObject {
     @Published var sfxMuted: Bool {
         didSet { persist() }
     }
+    @Published var gamepadWeaponButton: GamepadButtonSlot {
+        didSet { persist() }
+    }
+    @Published var gamepadKickButton: GamepadButtonSlot {
+        didSet { persist() }
+    }
+    @Published var gamepadRangedButton: GamepadButtonSlot {
+        didSet { persist() }
+    }
+    @Published var gamepadShadowButton: GamepadButtonSlot {
+        didSet { persist() }
+    }
+    @Published var gamepadGuardButton: GamepadButtonSlot {
+        didSet { persist() }
+    }
+    @Published var gamepadThrowButton: GamepadButtonSlot {
+        didSet { persist() }
+    }
+    /// 投屏低延迟稳帧模式（投屏 / 外接电视自动锁定 1080p60 零超采样、关闭 MSAA、降阴影贴图与粒子）
+    @Published var tvProjectionBoost: Bool {
+        didSet {
+            persist()
+            DuelPerformanceGovernor.shared.refresh()
+        }
+    }
+    /// 连接手柄或投屏时隐藏虚拟按键（触控区仍可随时轻触唤醒）
+    @Published var hideTouchControlsOnGamepad: Bool {
+        didSet { persist() }
+    }
 
     private let defaults: UserDefaults
     private var suppressPersist = false
@@ -102,6 +179,44 @@ final class DuelControlPreferences: ObservableObject {
         self.graphicsTier = GraphicsTierPreference(rawValue: defaults.string(forKey: Keys.graphicsTier) ?? "") ?? .auto
         self.bgmMuted = defaults.bool(forKey: Keys.bgmMuted)
         self.sfxMuted = defaults.bool(forKey: Keys.sfxMuted)
+        self.gamepadWeaponButton = GamepadButtonSlot(rawValue: defaults.string(forKey: Keys.gamepadWeapon) ?? "") ?? .buttonX
+        self.gamepadKickButton = GamepadButtonSlot(rawValue: defaults.string(forKey: Keys.gamepadKick) ?? "") ?? .buttonA
+        self.gamepadRangedButton = GamepadButtonSlot(rawValue: defaults.string(forKey: Keys.gamepadRanged) ?? "") ?? .buttonB
+        self.gamepadShadowButton = GamepadButtonSlot(rawValue: defaults.string(forKey: Keys.gamepadShadow) ?? "") ?? .buttonY
+        self.gamepadGuardButton = GamepadButtonSlot(rawValue: defaults.string(forKey: Keys.gamepadGuard) ?? "") ?? .leftShoulder
+        self.gamepadThrowButton = GamepadButtonSlot(rawValue: defaults.string(forKey: Keys.gamepadThrow) ?? "") ?? .rightShoulder
+        let hasTVBoost = defaults.object(forKey: Keys.tvProjectionBoost) != nil
+        self.tvProjectionBoost = hasTVBoost ? defaults.bool(forKey: Keys.tvProjectionBoost) : true
+        self.hideTouchControlsOnGamepad = defaults.bool(forKey: Keys.hideTouchOnGamepad)
+    }
+
+    func applyGamepadPreset(_ preset: GamepadPreset) {
+        suppressPersist = true
+        switch preset {
+        case .standard:
+            gamepadWeaponButton = .buttonX
+            gamepadKickButton = .buttonA
+            gamepadRangedButton = .buttonB
+            gamepadShadowButton = .buttonY
+            gamepadGuardButton = .leftShoulder
+            gamepadThrowButton = .rightShoulder
+        case .shoulderCombo:
+            gamepadWeaponButton = .rightShoulder
+            gamepadKickButton = .buttonA
+            gamepadRangedButton = .buttonB
+            gamepadShadowButton = .rightTrigger
+            gamepadGuardButton = .leftShoulder
+            gamepadThrowButton = .buttonY
+        case .arcadeClassic:
+            gamepadWeaponButton = .buttonY
+            gamepadKickButton = .buttonB
+            gamepadRangedButton = .buttonX
+            gamepadShadowButton = .rightTrigger
+            gamepadGuardButton = .leftTrigger
+            gamepadThrowButton = .buttonA
+        }
+        suppressPersist = false
+        persist()
     }
 
     func resetDefaults() {
@@ -114,8 +229,17 @@ final class DuelControlPreferences: ObservableObject {
         graphicsTier = .auto
         bgmMuted = false
         sfxMuted = false
+        gamepadWeaponButton = .buttonX
+        gamepadKickButton = .buttonA
+        gamepadRangedButton = .buttonB
+        gamepadShadowButton = .buttonY
+        gamepadGuardButton = .leftShoulder
+        gamepadThrowButton = .rightShoulder
+        tvProjectionBoost = true
+        hideTouchControlsOnGamepad = false
         suppressPersist = false
         persist()
+        DuelPerformanceGovernor.shared.refresh()
         DuelAdaptiveBGM.shared.refreshMuteState()
     }
 
@@ -129,6 +253,14 @@ final class DuelControlPreferences: ObservableObject {
         defaults.set(graphicsTier.rawValue, forKey: Keys.graphicsTier)
         defaults.set(bgmMuted, forKey: Keys.bgmMuted)
         defaults.set(sfxMuted, forKey: Keys.sfxMuted)
+        defaults.set(gamepadWeaponButton.rawValue, forKey: Keys.gamepadWeapon)
+        defaults.set(gamepadKickButton.rawValue, forKey: Keys.gamepadKick)
+        defaults.set(gamepadRangedButton.rawValue, forKey: Keys.gamepadRanged)
+        defaults.set(gamepadShadowButton.rawValue, forKey: Keys.gamepadShadow)
+        defaults.set(gamepadGuardButton.rawValue, forKey: Keys.gamepadGuard)
+        defaults.set(gamepadThrowButton.rawValue, forKey: Keys.gamepadThrow)
+        defaults.set(tvProjectionBoost, forKey: Keys.tvProjectionBoost)
+        defaults.set(hideTouchControlsOnGamepad, forKey: Keys.hideTouchOnGamepad)
         DuelCloudSyncStore.shared.pushControlPreferences(
             floatingJoystick: floatingJoystick,
             controlStyleRaw: controlStyle.rawValue,

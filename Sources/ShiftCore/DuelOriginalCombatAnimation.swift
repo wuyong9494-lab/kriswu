@@ -66,6 +66,8 @@ public struct DuelOriginalCombatAnimation: Equatable, Sendable {
         case .legionShadowChain: return .init(clip: .spinStrike, first: 0, contact: 10, recovery: 18, last: 40)
         case .legionShadowForward, .legionShadowDown: return .init(clip: .heavy, first: 0, contact: 14, recovery: 22, last: 48)
         case .monkeyAscensionPlunge, .monkeyHeavenlyPillar: return .init(clip: .heavy, first: 0, contact: 14, recovery: 22, last: 48)
+        case .shogunShunGokuSatsu: return .init(clip: .spinStrike, first: 0, contact: 24, recovery: 39, last: 55)
+        case .legionAbyssJudgement, .monkeySkyShatter, .emperorVoidCataclysm: return .init(clip: .heavy, first: 0, contact: 20, recovery: 34, last: 55)
         }
     }
 

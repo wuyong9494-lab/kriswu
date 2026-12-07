@@ -80,6 +80,20 @@ final class DuelPerformanceGovernor: NSObject, ObservableObject {
             return makeProfile(for: .thermalSafe60)
         }
 
+        // TV / AirPlay / HDMI low-latency anti-stutter boost: keep GPU headroom free for the hardware video encoder.
+        let activeScreenMirrorOrTV = UIScreen.screens.count > 1 || UIScreen.main.isCaptured
+        if DuelControlPreferences.shared.tvProjectionBoost && activeScreenMirrorOrTV {
+            return ActiveProfile(
+                tier: .thermalSafe60,
+                preferredFramesPerSecond: 60,
+                scaleMultiplier: 0.58,
+                shadowMapDimension: 512,
+                allowsCinematicPostFX: false,
+                allowsAmbientOcclusion: false,
+                particleBirthMultiplier: 0.45
+            )
+        }
+
         let maxRefresh = UIScreen.main.maximumFramesPerSecond
         let memoryGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
 

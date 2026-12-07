@@ -770,7 +770,8 @@ final class DuelSourceControlsView: UIView {
         // Keep the existing prone treatment, but never multiply two fades.
         // Never dim touch medallions falsely when playing by touch or on Simulator!
         let overlapFade: CGFloat = obscuredActions.contains(action) ? (isHeld(action) ? 0.75 : 0.45) : 1
-        let gamepadFade: CGFloat = (gamepadConnected && !lastInputWasTouch) ? 0.78 : 1.0
+        let hideForPad = DuelControlPreferences.shared.hideTouchControlsOnGamepad && (gamepadConnected || UIScreen.screens.count > 1) && !lastInputWasTouch
+        let gamepadFade: CGFloat = hideForPad ? 0.04 : ((gamepadConnected && !lastInputWasTouch) ? 0.78 : 1.0)
         let artworkFade: CGFloat = (opponentProne ? 0.35 : overlapFade) * gamepadFade
         button.alpha = (enabled ? (state.ready ? 2.0 / 3.0 : 0.38) * (isHeld(action) ? 0.7843137 : 1) : 0.22) * artworkFade
         if sprites[action.sprite] == nil {
@@ -875,9 +876,10 @@ final class DuelSourceControlsView: UIView {
         let usesOriginalArrows = sprites["stick_arrow"] == nil
         let prefs = DuelControlPreferences.shared
         let opacityScalar: CGFloat = usesOriginalArrows ? CGFloat(max(0.45, min(1.0, prefs.hudOpacity))) : 1.0
-        let gamepadFade: CGFloat = (gamepadConnected && !lastInputWasTouch) ? 0.78 : 1.0
+        let hideForPad = prefs.hideTouchControlsOnGamepad && (gamepadConnected || UIScreen.screens.count > 1) && !lastInputWasTouch
+        let gamepadFade: CGFloat = hideForPad ? 0.04 : ((gamepadConnected && !lastInputWasTouch) ? 0.78 : 1.0)
         let activeTilt = (direction.x != 0 || direction.y != 0)
-        stick.alpha = opacityScalar
+        stick.alpha = opacityScalar * (hideForPad ? 0.04 : 1.0)
         stickKnob.alpha = (sprites["stick_circle"] != nil ? 0.572 : (activeTilt ? 0.98 : 0.90)) * gamepadFade
 
         // Glowing brushed-gold sector wedge highlights exact 60° cardinal / 30° diagonal SF4 gate (hidden in Classic style)!

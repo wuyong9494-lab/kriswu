@@ -344,6 +344,34 @@ public enum DuelShadowArenaCollision {
             startAngle = 0.68; endAngle = -0.90
             radius = 0.24
 
+        case .shogunShunGokuSatsu:
+            // Wu Yong Phase-2 Ultimate: omni-directional criss-cross Odachi execution field after phantom pass-through behind foe
+            originY = 1.08; originFwd = -0.26
+            length = 2.95
+            startAngle = 0.36; endAngle = -0.36
+            radius = 0.38
+
+        case .legionAbyssJudgement:
+            // Xu Xiao Phase-2 Ultimate: colossal abyssal dark-lightning overhead greatsword execution cleave + fissure wave
+            originY = 1.32; originFwd = 0.16
+            length = baseLen + 1.05
+            startAngle = 0.72; endAngle = -0.82
+            radius = 0.34
+
+        case .monkeySkyShatter:
+            // Sun Deng Phase-2 Ultimate: colossal blazing Jingu Bang heaven-shattering slam + radial golden shockwave
+            originY = 1.44; originFwd = 0.18
+            length = baseLen + 1.12
+            startAngle = 0.78; endAngle = -0.86
+            radius = 0.36
+
+        case .emperorVoidCataclysm:
+            // Liu Quanwei Phase-2 Ultimate (compliant dark-fantasy Shadow Beast): dark-violet void rift barrage & detonation
+            originY = 1.12; originFwd = 0.14
+            length = 2.88
+            startAngle = 0.26; endAngle = -0.34
+            radius = 0.36
+
         case .jab, .cross, .finisher:
             originY = move == .finisher ? 1.04 : 1.02; originFwd = 0.20
             if attacker.hero == .wuYong {
@@ -395,7 +423,8 @@ public enum DuelShadowArenaCollision {
             switch move {
             case .weaponForward, .heavy, .kickForward, .skill1, .skill2,
                  .legionShadowForward, .emperorBeastShadowJump, .monkeyAscensionPlunge,
-                 .shogunFierceReprisal, .monkeyHeavenlyPillar:
+                 .shogunFierceReprisal, .monkeyHeavenlyPillar,
+                 .shogunShunGokuSatsu, .legionAbyssJudgement, .monkeySkyShatter, .emperorVoidCataclysm:
                 return true
             default:
                 return false
