@@ -1327,7 +1327,7 @@ final class DuelCascadeurCharacterInstance {
 
     /// Safely merges `#pragma arguments` and body code into an existing SceneKit shader modifier
     /// while preserving `#pragma transparent` and keeping `#pragma arguments` strictly above `#pragma body`.
-    private static func mergeShaderModifier(existing: String?, arguments: String?, body: String, marker: String) -> String {
+    static func mergeShaderModifier(existing: String?, arguments: String?, body: String, marker: String) -> String {
         if let ex = existing, ex.contains(marker) { return ex }
         let base = existing ?? ""
         let prefix: String
@@ -1351,25 +1351,32 @@ final class DuelCascadeurCharacterInstance {
         return header.isEmpty ? "#pragma body\n\(bodyJoined)" : "\(header)\n#pragma body\n\(bodyJoined)"
     }
 
+    /// DirectX -Y normal-map bitangent flip snippet — ONLY attached to materials that actually carry
+    /// a `mat.normal.contents` texture (since SceneKit omits `_surface.bitangent` on non-normal-mapped shaders!).
+    private static let dxNormalFlipMarker = "// duel.dx-normal-flip-v1"
+    private static let dxNormalFlipBody = """
+    {
+        float btLen = length(_surface.bitangent);
+        if (btLen > 0.001) {
+            float3 bt = _surface.bitangent / btLen;
+            _surface.normal = normalize(_surface.normal - 2.0 * dot(_surface.normal, bt) * bt);
+        }
+    }
+    """
+
     /// Shared parameterized Metal `.surface` template for ALL SF4 armor, leather, woven cloth, and weapons.
     /// Eliminates per-material PSO duplication, kills PVC plastic shine, preserves forged-steel F0 reflectance,
-    /// fixes DirectX -Y normal maps cleanly via bitangent reflection, and removes double-AO crushing!
+    /// and removes double-AO crushing (never references `_surface.bitangent` so non-normal-mapped meshes stay safe).
     private static let sf4ArmorSurfaceArgs = """
     float uMetalMin;
     float uMetalMax;
     float uClothMin;
     float uClothMax;
     float uIsCloak;
-    float uFlipNormalY;
     """
 
     private static let sf4ArmorSurfaceBody = """
     {
-        float btLen = length(_surface.bitangent);
-        if (uFlipNormalY > 0.5 && btLen > 0.001) {
-            float3 bt = _surface.bitangent / btLen;
-            _surface.normal = normalize(_surface.normal - 2.0 * dot(_surface.normal, bt) * bt);
-        }
         float3 nSurf = normalize(_surface.normal);
         float3 vSurf = normalize(_surface.view);
         if (dot(nSurf, vSurf) < 0.0) {
@@ -1438,9 +1445,11 @@ final class DuelCascadeurCharacterInstance {
             guard let geom = node.geometry else { return }
             for mat in geom.materials {
                 guard mat.lightingModel == .physicallyBased else { continue }
+                if (mat.shaderModifiers?[.surface] ?? "").contains("// duel.face-normal-guard") { continue }
                 let mn = (mat.name ?? "").lowercased()
                 let isSF4Packed = sf4UnityPackedPrefixes.contains { mn.hasPrefix($0) }
-                let isDirectXNormal = mn.contains("monkey_king_staff") || mn.contains("legion_king_cloak") || mn.contains("tripo_mat_2d054047")
+                let isDirectXNormal = mat.normal.contents != nil &&
+                    (mn.contains("monkey_king_staff") || mn.contains("legion_king_cloak") || mn.contains("tripo_mat_2d054047"))
                 if isSF4Packed {
                     let isWeapon = mn.contains("wpn") || mn.contains("staff") || mn.contains("pillar")
                     let isCloak = mn.contains("cloak") || mn.contains("tie")
@@ -1497,6 +1506,14 @@ final class DuelCascadeurCharacterInstance {
                         mods[.surface] = Self.mergeShaderModifier(existing: mods[.surface], arguments: nil, body: beastBody, marker: sf4Marker)
                         mat.shaderModifiers = mods
                     } else {
+                        if isDirectXNormal {
+                            mods[.surface] = Self.mergeShaderModifier(
+                                existing: mods[.surface],
+                                arguments: nil,
+                                body: Self.dxNormalFlipBody,
+                                marker: Self.dxNormalFlipMarker
+                            )
+                        }
                         mods[.surface] = Self.mergeShaderModifier(
                             existing: mods[.surface],
                             arguments: Self.sf4ArmorSurfaceArgs,
@@ -1515,7 +1532,6 @@ final class DuelCascadeurCharacterInstance {
                         mat.setValue(NSNumber(value: Float(isCloak ? 0.82 : 0.78)), forKey: "uClothMin")
                         mat.setValue(NSNumber(value: Float(isCloak ? 0.95 : 0.93)), forKey: "uClothMax")
                         mat.setValue(NSNumber(value: Float(isCloak ? 1.0 : 0.0)), forKey: "uIsCloak")
-                        mat.setValue(NSNumber(value: Float(isDirectXNormal ? 1.0 : 0.0)), forKey: "uFlipNormalY")
                         mat.setValue(NSNumber(value: Float(isCloak ? 0.085 : 0.055)), forKey: "uSheenAmt")
                     }
                 } else if mat.roughness.contents != nil && !(mat.roughness.contents is NSNumber) {
@@ -1527,15 +1543,17 @@ final class DuelCascadeurCharacterInstance {
                     }
                     var mods = mat.shaderModifiers ?? [:]
                     let existing = mods[.surface] ?? ""
-                    if !existing.contains(publicClothMarker) && !existing.contains("// duel.face-normal-guard") {
-                        let publicSurfaceArgs = "float uFlipNormalY;"
+                    if !existing.contains(publicClothMarker) {
+                        if isDirectXNormal {
+                            mods[.surface] = Self.mergeShaderModifier(
+                                existing: mods[.surface],
+                                arguments: nil,
+                                body: Self.dxNormalFlipBody,
+                                marker: Self.dxNormalFlipMarker
+                            )
+                        }
                         let publicSurfaceBody = """
                         {
-                            float btLen = length(_surface.bitangent);
-                            if (uFlipNormalY > 0.5 && btLen > 0.001) {
-                                float3 bt = _surface.bitangent / btLen;
-                                _surface.normal = normalize(_surface.normal - 2.0 * dot(_surface.normal, bt) * bt);
-                            }
                             float metal = smoothstep(0.22, 0.62, _surface.metalness);
                             float dMask = 1.0 - metal;
                             _surface.roughness = mix(clamp(_surface.roughness, 0.16, 0.44), max(_surface.roughness, 0.78), dMask);
@@ -1543,7 +1561,7 @@ final class DuelCascadeurCharacterInstance {
                         """
                         mods[.surface] = Self.mergeShaderModifier(
                             existing: mods[.surface],
-                            arguments: publicSurfaceArgs,
+                            arguments: nil,
                             body: publicSurfaceBody,
                             marker: publicClothMarker
                         )
@@ -1554,7 +1572,6 @@ final class DuelCascadeurCharacterInstance {
                             marker: sf4FragMarker
                         )
                         mat.shaderModifiers = mods
-                        mat.setValue(NSNumber(value: Float(isDirectXNormal ? 1.0 : 0.0)), forKey: "uFlipNormalY")
                         mat.setValue(NSNumber(value: Float(0.050)), forKey: "uSheenAmt")
                     }
                 }
@@ -1579,12 +1596,17 @@ final class DuelCascadeurCharacterInstance {
                 return
             }
             let geomName = (geom.name ?? "").lowercased()
-            let nodeLooksHead = headKeywords.contains { nodeName.contains($0) || geomName.contains($0) }
+            // `GLTFModel.instantiate` mounts primitive geometry on an unnamed child `holder` under the named glTF node!
+            // Always inspect parent & grandparent node names so `SunDeng_CleanHead` / `LiuQuanwei_CleanHead` never miss head isolation.
+            let parentName = (node.parent?.name ?? "").lowercased()
+            let grandParentName = (node.parent?.parent?.name ?? "").lowercased()
+            let combinedNames = [nodeName, geomName, parentName, grandParentName]
+            let nodeLooksHead = headKeywords.contains { kw in combinedNames.contains { $0.contains(kw) } }
             let hasSkinMat = geom.materials.contains { mat in
                 let mn = (mat.name ?? "").lowercased()
                 if strictSkinMatKeywords.contains(where: { mn.contains($0) }) { return true }
                 // Restrict generic Blender `"material.001"` strictly to head/portrait nodes (NEVER armor bodies!).
-                if mn.contains("material.001") && (nodeLooksHead || nodeName.contains("portrait") || geomName.contains("portrait")) {
+                if mn.contains("material.001") && (nodeLooksHead || combinedNames.contains { $0.contains("portrait") }) {
                     return true
                 }
                 return false
@@ -1654,7 +1676,7 @@ final class DuelCascadeurCharacterInstance {
                     }
                 }
             } else {
-                let isWeaponSubmesh = weaponMeshKeywords.contains { nodeName.contains($0) || geomName.contains($0) }
+                let isWeaponSubmesh = weaponMeshKeywords.contains { kw in combinedNames.contains { $0.contains(kw) } }
                 node.castsShadow = !isWeaponSubmesh
                 node.categoryBitMask = DuelLightingCategory.world
             }

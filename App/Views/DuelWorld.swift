@@ -4365,18 +4365,7 @@ private final class DuelShogunCompanionNode {
         var mods = mat.shaderModifiers ?? [:]
         let existing = mods[.surface] ?? ""
         guard !existing.contains(marker) else { return }
-        let bodyContent: String
-        if let range = existing.range(of: "#pragma body") {
-            bodyContent = String(existing[range.upperBound...])
-        } else {
-            bodyContent = existing
-        }
-        let combined = """
-        #pragma arguments
-        float4 vfxRim;
-        #pragma body
-        \(bodyContent)
-        \(marker)
+        let rimBody = """
         {
             float3 nRim = normalize(_surface.normal);
             float3 vRim = normalize(_surface.view);
@@ -4385,7 +4374,12 @@ private final class DuelShogunCompanionNode {
             _surface.emission.rgb += vfxRim.rgb * (fresnelRim * vfxRim.a + 0.04 * vfxRim.a);
         }
         """
-        mods[.surface] = combined
+        mods[.surface] = DuelCascadeurCharacterInstance.mergeShaderModifier(
+            existing: existing,
+            arguments: "float4 vfxRim;",
+            body: rimBody,
+            marker: marker
+        )
         mat.shaderModifiers = mods
         mat.setValue(NSValue(scnVector4: SCNVector4(0.20, 0.86, 1.0, 0.95)), forKey: "vfxRim")
     }

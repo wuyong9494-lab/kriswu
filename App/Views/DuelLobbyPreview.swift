@@ -407,14 +407,14 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
 
         // Always isolate hero faces onto balanced symmetric portrait lights (even when `stage != nil`) so Xu Xiao's face never darkens!
         let headAmbient = SCNNode(); headAmbient.light = SCNLight(); headAmbient.light?.type = .ambient
-        headAmbient.light?.intensity = 225
+        headAmbient.light?.intensity = 185
         headAmbient.light?.color = UIColor(red: 0.94, green: 0.91, blue: 0.90, alpha: 1)
         headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
         world.rootNode.addChildNode(headAmbient)
 
         let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
         headKey.light?.castsShadow = false
-        headKey.light?.intensity = 480
+        headKey.light?.intensity = 415
         headKey.light?.color = palette.headKeyColor
         headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
         headKey.eulerAngles = SCNVector3(-0.28, -0.32, 0)
@@ -422,7 +422,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
 
         let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
         headFill.light?.castsShadow = false
-        headFill.light?.intensity = 360
+        headFill.light?.intensity = 305
         headFill.light?.color = UIColor(red: 0.93, green: 0.92, blue: 0.94, alpha: 1)
         headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
         headFill.eulerAngles = SCNVector3(-0.16, 0.34, 0)
