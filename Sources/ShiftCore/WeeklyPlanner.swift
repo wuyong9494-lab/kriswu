@@ -809,29 +809,40 @@ public enum WeeklyPlannerFormatter {
             let p = profiles.first { $0.userID == w.ownerID }
             let creator = profiles.first { $0.userID == w.createdBy }
             let gid = w.groupID ?? p?.groupID
-            let groupName = groups.first { $0.idString == gid }?.name ?? ""
+            let groupName: String = groups.first { $0.idString == gid }?.name ?? ""
             let rng = WeeklyWeek.range(of: w.weekKey)
-            let row = [
+            let startStr: String = rng?.start ?? ""
+            let endStr: String = rng?.end ?? ""
+            let ownerStr: String = w.ownerName ?? p?.displayName ?? ""
+            let roleStr: String = p?.role.label ?? ""
+            let descStr: String = w.description ?? ""
+            let plannedStr: String = w.plannedDate ?? ""
+            let completedStr: String = w.completedDate ?? ""
+            let timingStr: String = WeeklyPlannerAnalytics.timingLabel(for: w, todayISO: todayISO)
+            let carriedStr: String = w.carriedFrom.map(String.init) ?? ""
+            let meetingStr: String = w.meetingID.map(String.init) ?? ""
+            let creatorStr: String = creator?.displayName ?? ""
+            let row: [String] = [
                 String(idx + 1),
                 String(w.id),
                 w.weekKey,
-                rng?.start ?? "",
-                rng?.end ?? "",
+                startStr,
+                endStr,
                 groupName,
-                w.ownerName ?? p?.displayName ?? "",
-                p?.role.label ?? "",
+                ownerStr,
+                roleStr,
                 w.itemType.fullLabel,
                 w.title,
-                w.description ?? "",
+                descStr,
                 w.status.label,
                 String(w.progress),
-                w.plannedDate ?? "",
-                w.completedDate ?? "",
-                WeeklyPlannerAnalytics.timingLabel(for: w, todayISO: todayISO),
+                plannedStr,
+                completedStr,
+                timingStr,
                 w.priority.label,
-                w.carriedFrom.map(String.init) ?? "",
-                w.meetingID.map(String.init) ?? "",
-                creator?.displayName ?? "",
+                carriedStr,
+                meetingStr,
+                creatorStr,
                 w.createdAt,
                 w.updatedAt,
             ]
@@ -886,19 +897,28 @@ public enum WeeklyPlannerFormatter {
                                          works: [WeeklyWork], profiles: [WeeklyProfile],
                                          groups: [WeeklyGroup]) -> String {
         let headers = ["周次", "分组", "负责人", "类型", "工作内容", "进展说明", "状态", "进度(%)", "计划完成", "实际完成", "例会备注"]
-        let hostName = profiles.first { $0.userID == meeting?.hostUserID }?.displayName ?? ""
+        let hostName: String = profiles.first { $0.userID == meeting?.hostUserID }?.displayName ?? ""
+        let meetingDateStr: String = meeting?.meetingDate ?? ""
+        let locationStr: String = meeting?.location ?? ""
+        let notesStr: String = meeting?.notes ?? ""
         var lines: [String] = []
-        lines.append(["会议信息", weekKey, meeting?.meetingDate ?? "", meeting?.location ?? "", hostName, meeting?.notes ?? ""].map(csvCell).joined(separator: ","))
+        let metaRow: [String] = ["会议信息", weekKey, meetingDateStr, locationStr, hostName, notesStr]
+        lines.append(metaRow.map(csvCell).joined(separator: ","))
         lines.append(headers.map(csvCell).joined(separator: ","))
         for w in works {
             let p = profiles.first { $0.userID == w.ownerID }
             let gid = w.groupID ?? p?.groupID
-            let groupName = groups.first { $0.idString == gid }?.name ?? "未分组"
-            let row = [
-                w.weekKey, groupName, w.ownerName ?? p?.displayName ?? "未知",
-                w.itemType.shortLabel, w.title, w.description ?? "",
+            let groupName: String = groups.first { $0.idString == gid }?.name ?? "未分组"
+            let ownerStr: String = w.ownerName ?? p?.displayName ?? "未知"
+            let descStr: String = w.description ?? ""
+            let plannedStr: String = w.plannedDate ?? ""
+            let completedStr: String = w.completedDate ?? ""
+            let noteStr: String = w.meetingNote ?? ""
+            let row: [String] = [
+                w.weekKey, groupName, ownerStr,
+                w.itemType.shortLabel, w.title, descStr,
                 w.status.label, String(w.progress),
-                w.plannedDate ?? "", w.completedDate ?? "", w.meetingNote ?? "",
+                plannedStr, completedStr, noteStr,
             ]
             lines.append(row.map(csvCell).joined(separator: ","))
         }
