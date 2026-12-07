@@ -1209,7 +1209,7 @@ final class DuelSession: ObservableObject {
         guard trustedGame.fighters.map(\.hero) == game.fighters.map(\.hero) else { return }
         game = trustedGame
         nextPresentationTick = nextTick
-        animationTick = UInt64(max(0, trustedGame.frame))
+        animationTick = max(0, trustedGame.frame)
         objectWillChange.send()
     }
 

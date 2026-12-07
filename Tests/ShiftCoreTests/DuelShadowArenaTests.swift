@@ -226,7 +226,7 @@ final class DuelShadowArenaTests: XCTestCase {
     }
 
     func testOriginalAudioPCMSynthesizesAllCombatAndHeroWeaponCuesDeterministically() {
-        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 32)
+        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 36)
         for cue in DuelOriginalAudioPCM.Cue.allCases {
             let a = DuelOriginalAudioPCM.samples(for: cue)
             let b = DuelOriginalAudioPCM.samples(for: cue)

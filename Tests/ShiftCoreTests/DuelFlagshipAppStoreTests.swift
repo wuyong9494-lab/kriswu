@@ -332,7 +332,7 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
     }
 
     func testDamascusModalAndFormantAudioSynthesisPreservesContract() {
-        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 32, "Audio PCM cue contract must stay pinned at 32 cues")
+        XCTAssertEqual(DuelOriginalAudioPCM.Cue.allCases.count, 36, "Audio PCM cue contract must stay pinned at 36 cues")
         for cue: DuelOriginalAudioPCM.Cue in [.blockClang, .vocalEffortLight, .vocalHurt, .hitHeavy, .criticalHit] {
             let pcm = DuelOriginalAudioPCM.samples(for: cue)
             XCTAssertGreaterThan(pcm.count, 1000)
