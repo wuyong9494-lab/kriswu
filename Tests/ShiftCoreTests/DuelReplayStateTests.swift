@@ -173,7 +173,7 @@ final class DuelReplayStateTests: XCTestCase {
         // Schema 29 / rules 33: adds Fighter.parryEmpowerTicks (+16 B) and mechanism-changing talents.
         let fighterTail = "01" + String(repeating: "00", count: 8) + "7e04000000000000" + String(repeating: "00", count: 64)
         let hex = [
-            "4455454c535441541d00210001000000000200000000ac0d00000000000000000000000000000000000000000000010000",
+            "4455454c535441541d00220001000000000200000000ac0d00000000000000000000000000000000000000000000010000",
             "0000000000e803000000000000e803000000000000640000000000000000000000000000000000000000000000000000",
             "00000000000000000000000000000000000000000000000000",
             fighterTail,
@@ -262,7 +262,7 @@ final class DuelReplayStateTests: XCTestCase {
         try writer.string("é"); try writer.optional(nil as Int?) { try $0.int($1) }
         try writer.optional(7) { try $0.int($1) }
         XCTAssertEqual(Array(writer.data), [
-            0x44, 0x55, 0x45, 0x4c, 0x53, 0x54, 0x41, 0x54, 29, 0, 33, 0, 1,
+            0x44, 0x55, 0x45, 0x4c, 0x53, 0x54, 0x41, 0x54, 29, 0, 34, 0, 1,
             0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
             0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0x01,
             0, 0, 0, 0, 0, 0, 0xd0, 0x3f,

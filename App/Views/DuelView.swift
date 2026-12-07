@@ -1457,7 +1457,7 @@ final class DuelSession: ObservableObject {
                 else { queueHaptic(.lightTap, intensity: 0.52, priority: 1) }
             case .blocked(let defender):
                 let isLocalDefender = defender == localFighterIndex
-                let isCrouchBlock = presentedGame.fighters.indices.contains(defender) && presentedGame.fighters[defender].crouching
+                let isCrouchBlock = presentedGame.fighters.indices.contains(defender) && presentedGame.fighters[defender].isCrouching
                 feedback = isLocalDefender ? (isCrouchBlock ? "蹲防无伤" : "防御成功") : (isCrouchBlock ? "对手蹲防格挡" : "对手防御成功")
                 if (0..<2).contains(defender) {
                     blockPulseSerial[defender] &+= 1
@@ -2206,7 +2206,7 @@ private struct DuelPreparingOriginalMatch: View {
         let canFastEnter = allHeroesCached && stageCached && DuelProceduralVFXAssets.isPrepared && allPortraitsCached
         if canFastEnter {
             DuelGroundDecalPool.prewarmTextures()
-            DuelAdaptiveBGM.shared.prewarmAsync(theme: setup.stageTheme)
+            DuelAdaptiveBGM.shared.setStageTheme(setup.stageTheme)
         }
         _ready = State(initialValue: canFastEnter)
     }

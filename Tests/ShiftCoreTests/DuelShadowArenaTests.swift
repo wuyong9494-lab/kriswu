@@ -551,7 +551,7 @@ final class DuelShadowArenaTests: XCTestCase {
 
         // 3. Multi-Hit Weapon String
         var multiGame = closeArena(.ember, opponent: .liu, seed: 93)
-        for _ in 0..<12 { multiGame.step(.init(move: -1), opponent: .neutral) }
+        for _ in 0..<14 { multiGame.step(.init(move: -1), opponent: .neutral) }
         XCTAssertGreaterThan(abs(multiGame.fighters[1].x - multiGame.fighters[0].x), DuelGame.throwMaxDistance)
         multiGame.step(.init(weaponCommand: .weaponForward), opponent: .init(move: -1))
         XCTAssertEqual(multiGame.fighters[0].attack?.move, .weaponForward)
