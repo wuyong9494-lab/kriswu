@@ -1831,12 +1831,14 @@ final class DuelWorldView: SCNView {
         let subframeAlpha: Float = (!session.setup.originalWeapons && !reduceMotion) ? currentSubframeAlpha : 1.0
         let activeFrame = koCinematicActive ? koVisualTick : session.animationTick
         let activeImpale = session.game.activeWuYongImpale()
+        let activeImpaleVictim: Int? = activeImpale.map { 1 - $0.attacker }
         let poseOrder: [Int] = {
             let indices = Array(0..<actors.count)
-            guard let imp = activeImpale, indices.contains(imp.attacker), indices.contains(imp.victim) else {
+            guard let imp = activeImpale, let victim = activeImpaleVictim,
+                  indices.contains(imp.attacker), indices.contains(victim) else {
                 return indices
             }
-            return [imp.attacker, imp.victim]
+            return [imp.attacker, victim]
         }()
         var liveImpaleAnchor: (point: SIMD3<Float>, tangent: SIMD3<Float>, attackerFacing: Int)?
         for i in poseOrder {
@@ -1853,7 +1855,7 @@ final class DuelWorldView: SCNView {
                 : 0
             let opp = session.game.fighters[1 - i]
             let oppWorldPos = SIMD3<Float>(Float(opp.x) / 1000.0, Float(opp.y) / 1000.0 + 1.38, 0)
-            let anchorForThisFighter = (activeImpale?.victim == i) ? liveImpaleAnchor : nil
+            let anchorForThisFighter = (activeImpaleVictim == i) ? liveImpaleAnchor : nil
             actors[i].pose(fighter, frame: activeFrame, grapple: session.game.grapple, index: i, phase: session.game.phase, shadow: session.game.weaponFight?.shadowVisual(i),
                            sourceTrailActive: sourceWeaponSkinsEnabled && session.game.weaponFight?.weaponTrailIsActive(i) == true,
                            sourceTrailEnabled: sourceWeaponSkinsEnabled,
