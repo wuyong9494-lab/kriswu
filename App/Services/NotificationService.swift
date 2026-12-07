@@ -123,18 +123,20 @@ enum NotificationService {
     /// 周一早上 9 点提醒我负责的、还没解决的周会问题（周会前看一眼进展）。
     /// 周会问题一变、重排提醒时重新登记；没有就取消。
     /// 必须是每周重复触发，否则 App 一周没打开就只提醒一次。
-    static func scheduleMeetingReminder(_ issues: [MeetingIssue]) async {
+    static func scheduleMeetingReminder(_ issues: [MeetingIssue], route: String = "meetingMine") async {
         let id = "meeting-mine"
         guard !issues.isEmpty else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return
         }
         let content = UNMutableNotificationContent()
-        content.title = "📝 你负责的周会问题还有 \(issues.count) 个没解决"
+        content.title = route == "weeklyPlanner"
+            ? "📋 本周部门周工作台还有 \(issues.count) 项待推进"
+            : "📝 你负责的周会问题还有 \(issues.count) 个没解决"
         content.body = issues.prefix(3).map { "· " + $0.text }.joined(separator: "\n")
             + (issues.count > 3 ? "\n· 还有 \(issues.count - 3) 个" : "")
         content.sound = .default
-        content.userInfo = ["route": "meetingMine"]
+        content.userInfo = ["route": route]
         let trigger = UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 9, minute: 0, weekday: 2), repeats: true)
         try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
     }

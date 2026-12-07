@@ -178,10 +178,21 @@ extension AppStore {
         MeetingInsights.mine(meeting.issues, names: settings.aliases)
     }
 
-    /// 周一早上提醒我负责的（没开、没有就取消）
+    /// 周一早上提醒我负责的（优先同步部门周工作台待推进事项，其次旧版周会问题；没开或没有就取消）
     func scheduleMeetingReminder() async {
-        let open = settings.meetingMineReminder && !Self.isDemo ? myMeetingIssues.filter { $0.status == .open } : []
-        await NotificationService.scheduleMeetingReminder(open)
+        guard settings.meetingMineReminder && !Self.isDemo else {
+            await NotificationService.scheduleMeetingReminder([])
+            return
+        }
+        let thisWeek = WeeklyWeek.weekKey(of: Date())
+        let todayISO = WeeklyWeek.todayISO()
+        let wbOpen = myWeeklyPlannerReminderIssues(weekKey: thisWeek, todayISO: todayISO)
+        if !wbOpen.isEmpty {
+            await NotificationService.scheduleMeetingReminder(wbOpen, route: "weeklyPlanner")
+            return
+        }
+        let open = myMeetingIssues.filter { $0.status == .open }
+        await NotificationService.scheduleMeetingReminder(open, route: "meetingMine")
     }
 
     /// 这一周的文档读到了、还没发过：把各组挂着的问题发到微信（一周一次）

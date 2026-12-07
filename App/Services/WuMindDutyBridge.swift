@@ -99,10 +99,36 @@ enum WuMindDutyBridge {
             return "当前数传计划共 \(session.rows.count) 条、分成 \(groups.count) 家，已发送/确认 \(sent) 家。"
         }()
 
-        let openMeetings = store.meeting.issues
-            .filter { $0.status == .open }
-            .prefix(8)
-            .map { "[\($0.group)] \($0.text)（首见 \($0.firstWeek.description)）" }
+        let openMeetings: [String] = {
+            let wbSnap = store.weeklyPlanner.snapshot
+            let thisWeek = WeeklyWeek.weekKey(of: now)
+            let todayISO = WeeklyWeek.todayISO(now)
+            let weekWorks = wbSnap.works.filter { $0.weekKey == thisWeek }
+            if !weekWorks.isEmpty {
+                let kpi = WeeklyPlannerAnalytics.kpi(for: weekWorks, todayISO: todayISO)
+                var summaries: [String] = [
+                    "【部门周工作台 \(thisWeek)】共 \(kpi.total) 项（已完成 \(kpi.done) · 进行中 \(kpi.inProgress) · 延期 \(kpi.delayed) · 按时完成率 \(kpi.planCompletionRate)%）"
+                ]
+                let active = weekWorks
+                    .filter { WeeklyPlannerAnalytics.isPending($0) }
+                    .sorted { a, b in
+                        let ao = WeeklyPlannerAnalytics.isOverdue(a, todayISO: todayISO)
+                        let bo = WeeklyPlannerAnalytics.isOverdue(b, todayISO: todayISO)
+                        if ao != bo { return ao }
+                        return a.progress < b.progress
+                    }
+                for w in active.prefix(7) {
+                    let group = wbSnap.groupName(for: w.groupID ?? wbSnap.profile(for: w.ownerID)?.groupID) ?? "未分组"
+                    let owner = w.ownerName ?? wbSnap.profile(for: w.ownerID)?.displayName ?? "未知"
+                    summaries.append("[\(group)] \(w.title)（\(owner) · \(w.status.label) \(w.progress)%）")
+                }
+                return summaries
+            }
+            return store.meeting.issues
+                .filter { $0.status == .open }
+                .prefix(8)
+                .map { "[\($0.group)] \($0.text)（首见 \($0.firstWeek.description)）" }
+        }()
 
         return WuMindDutyQueryEngine.DutyDataSnapshot(
             permission: .authorized(roleTitle: store.role.title),

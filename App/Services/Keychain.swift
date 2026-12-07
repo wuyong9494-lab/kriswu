@@ -23,6 +23,8 @@ enum Keychain {
         case tripoAPIKey
         case wumindPendingIAPQueue
         case aihubmixAPIKey
+        /// WorkBuddy 部门周工作台登录凭证（仅本机存储）
+        case workBuddyPlannerSession
     }
 
     private static func chatKey(_ provider: AIProvider) -> Key {
@@ -241,7 +243,8 @@ enum Keychain {
         case .deepSeekPlanAPIKey, .openAIChatAPIKey, .geminiChatAPIKey, .claudeChatAPIKey, .grokChatAPIKey,
              .githubPAT, .wumindGatewayUserToken, .wumindGatewayAdminSecret, .externalAuthToken,
              .volcengineArkAPIKey, .klingAccessKey, .klingSecretKey,
-             .douyinOpenID, .douyinAccessToken, .tripoAPIKey, .wumindPendingIAPQueue, .aihubmixAPIKey:
+             .douyinOpenID, .douyinAccessToken, .tripoAPIKey, .wumindPendingIAPQueue, .aihubmixAPIKey,
+             .workBuddyPlannerSession:
             return true
         default: return false
         }

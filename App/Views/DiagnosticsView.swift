@@ -196,6 +196,17 @@ struct DiagnosticsView: View {
         list.append(Check(name: "全员排班", status: store.roster.isEmpty ? .warn : .ok,
                           detail: store.roster.isEmpty ? "还没读到全员排班（找人换班、工作量要用）" : rosterSummary))
 
+        if !store.isWeeklyPlannerSignedIn {
+            list.append(Check(name: "部门周工作台", status: .off, detail: "未登录（今天页「部门周工作台」里完成一次登录即可双向同步）"))
+        } else {
+            let err = store.weeklyPlanner.lastError
+            let recent = store.weeklyPlanner.lastSync.map { Date().timeIntervalSince($0) < 3 * 86_400 } ?? false
+            let st: Check.Status = store.weeklyPlannerNeedsRelogin ? .fail : (err != nil ? .warn : (recent ? .ok : .warn))
+            let detail = err ?? (store.weeklyPlanner.lastSync.map {
+                "已连接（\(store.weeklyPlanner.snapshot.works.count) 条工作，更新于 \($0.formatted(.relative(presentation: .named)))）"
+            } ?? "已登录，等待首次同步")
+            list.append(Check(name: "部门周工作台", status: st, detail: detail))
+        }
         let link = store.meeting.docURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if link.isEmpty {
             list.append(Check(name: "周会文档", status: .off, detail: "没设置（今天页「周会问题」里导入）"))
@@ -240,13 +251,22 @@ struct DiagnosticsView: View {
         return list.map { tested[$0.name] ?? $0 }
     }
 
-    /// 当场测一遍：同步网站、下载周会表格、测写回脚本、看通知权限
+    /// 当场测一遍：同步网站、同步工作台、下载周会表格、测写回脚本、看通知权限
     private func runChecks() async {
         tested = [:]
         checking = "值班网站"
         let ok = await store.sync(full: false, userInitiated: true, source: "自检")
         tested["值班网站"] = Check(name: "值班网站", status: ok ? .ok : .fail,
                                     detail: (ok ? "刚才同步成功：" : "刚才同步失败：") + (store.settings.lastSyncMessage ?? ""))
+        if store.isWeeklyPlannerSignedIn {
+            checking = "部门周工作台"
+            let wbOK = await store.refreshWeeklyPlanner(silent: true)
+            tested["部门周工作台"] = Check(
+                name: "部门周工作台",
+                status: wbOK ? .ok : .fail,
+                detail: wbOK ? "刚才同步成功：共 \(store.weeklyPlanner.snapshot.works.count) 条工作" : (store.weeklyPlanner.lastError ?? "同步失败")
+            )
+        }
         let link = store.meeting.docURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: link), DocDownload.isSupported(url) {
             checking = "周会表格自动下载"

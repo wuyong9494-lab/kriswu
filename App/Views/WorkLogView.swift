@@ -508,6 +508,15 @@ struct WorkLogDetailView: View {
                 } else {
                     ShareLink(item: entry.note) { Label("分享文字", systemImage: "square.and.arrow.up") }
                 }
+                Button {
+                    var current = entry
+                    if let transcriptDraft { current.transcript = transcriptDraft }
+                    Task {
+                        _ = await AppStore.shared.createWeeklyWorkFromWorkLog(current)
+                    }
+                } label: {
+                    Label("转为本周周报（部门周工作台）", systemImage: "rectangle.3.group.bubble")
+                }
                 Button("删除这条", role: .destructive) { confirmDelete = true }
             }
         }

@@ -64,7 +64,7 @@ public enum AppAccessBoundary {
         if lower.hasPrefix("day:") || lower.hasPrefix("managed-calendar") { return false }
         let internalOnly: Set<String> = [
             "worklog", "record", "note", "rosterlog", "teamchanges",
-            "notices", "meeting", "meetingmine", "passplan"
+            "notices", "meeting", "meetingmine", "weeklyplanner", "passplan"
         ]
         return !internalOnly.contains(lower)
     }

@@ -57,6 +57,7 @@ struct AllFeaturesView: View {
                 feature("排班规律", "网站怎么排遥测、推算准不准", "wand.and.stars", keywords: "规律 推法", access: .manager) { SchedulePatternsView() },
             ]),
             FeatureGroup(title: "工作", features: [
+                feature("部门周工作台", "WorkBuddy 周报看板、我的工作、部门总览与周例会", "rectangle.3.group.bubble", keywords: "周报 周工作台 workbuddy 计划 看板 例会 部门") { WeeklyPlannerView() },
                 feature("周会问题", "各组提的问题解决了没有", "doc.text.magnifyingglass", keywords: "周会 金山文档 会议 问题") { MeetingIssuesView() },
                 feature("我负责的周会问题", "负责人里有我的、还没解决的", "person.crop.circle", keywords: "周会 我的 负责人") { MeetingIssuesView(mineOnly: true) },
                 feature("周会各组趋势", "每周各组还挂着几个、解决得快不快", "chart.xyaxis.line", keywords: "周会 趋势 统计 图表") { MeetingTrendView() },

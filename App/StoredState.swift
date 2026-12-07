@@ -21,6 +21,16 @@ struct MeetingState: Codable, Equatable {
     var pushedWeek: DayKey?
 }
 
+/// WorkBuddy「部门周工作台」本地状态与离线缓存（单独存在 weekly-planner.json）
+struct WeeklyPlannerState: Codable, Equatable, Sendable {
+    var plannerURL: String = WeeklyPlannerEndpoint.defaultURLString
+    var snapshot: WeeklyPlannerSnapshot = WeeklyPlannerSnapshot()
+    var lastSync: Date?
+    var lastError: String?
+    /// 已推送到微信的周次（YYYY-Www）
+    var pushedWeekKey: String?
+}
+
 /// 会越攒越多的记录：同步记录、「排班有更新」、清单历史。单独存在 records.json（以前在设置里）
 struct RecordsState: Codable, Equatable {
     /// 最近的同步记录（诊断页看后台同步有没有在跑）

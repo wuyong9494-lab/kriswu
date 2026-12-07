@@ -33,76 +33,13 @@ private func ageColor(_ weeks: Int) -> Color {
     weeks >= 4 ? DS.Palette.danger : weeks >= 2 ? DS.Palette.warning : DS.Palette.accent
 }
 
-/// 今天页：还有几个没解决、各组几个、挂得最久的三条；没设置时是导入入口
+/// 今天页：默认展示新版 WorkBuddy「部门周工作台」卡片（含看板完成率与个人待推进事项），旧版金山周会归档可在工作台内及全部功能中查看
 struct MeetingCard: View {
     @EnvironmentObject private var store: AppStore
     let today: DayKey
 
     var body: some View {
-        let issues = store.meeting.issues
-        let week = MeetingTracker.monday(of: today)
-        let open = issues.filter { $0.status == .open }.sorted(by: meetingOrder)
-        let quiet = issues.filter { $0.status == .quiet }.count
-        let groups = Dictionary(grouping: open, by: \.group).map { ($0.key, $0.value.count) }
-            .sorted { ($1.1, $0.0) < ($0.1, $1.0) }
-        let mine = store.myMeetingIssues.filter { $0.status == .open }
-        NavigationLink { MeetingIssuesView(mineOnly: !mine.isEmpty) } label: {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                HStack {
-                    Label("周会问题", systemImage: "doc.text.magnifyingglass")
-                        .font(DS.Font.overline).kerning(0.6).foregroundStyle(.secondary)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                if store.meeting.docURL.isEmpty && issues.isEmpty {
-                    Text("导入每周一更新的周会文档，跟进各组提的问题有没有解决")
-                        .font(DS.Font.body)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading)
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.xxs) {
-                        Text("\(open.count)").font(DS.Font.number)
-                            .foregroundStyle(open.isEmpty ? DS.Palette.success : DS.Palette.warning)
-                        Text("个没解决").font(DS.Font.headline).foregroundStyle(.primary)
-                        if quiet > 0 {
-                            Text("· \(quiet) 个待确认").font(DS.Font.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if !groups.isEmpty {
-                        Text(groups.map { "\($0.0) \($0.1)" }.joined(separator: " · "))
-                            .font(DS.Font.caption).foregroundStyle(.secondary)
-                            .lineLimit(2).multilineTextAlignment(.leading)
-                    }
-                    if !mine.isEmpty {
-                        Label("我负责的 \(mine.count) 个", systemImage: "person.crop.circle")
-                            .font(DS.Font.caption.weight(.semibold))
-                            .foregroundStyle(DS.Palette.accent)
-                    }
-                    // 有我负责的：先列我的
-                    ForEach(Array((mine + open.filter { o in !mine.contains { $0.id == o.id } }).prefix(3))) { issue in
-                        let weeks = issue.weeks(through: week)
-                        HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
-                            Circle().fill(ageColor(weeks)).frame(width: 6, height: 6)
-                            Text(issue.text).font(DS.Font.caption).foregroundStyle(.primary).lineLimit(1)
-                            Spacer(minLength: 0)
-                            if weeks >= 2 {
-                                Text("第 \(weeks) 周").font(DS.Font.caption).foregroundStyle(ageColor(weeks))
-                            } else if let owner = issue.owners.first {
-                                Text(owner).font(DS.Font.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if let date = store.meeting.lastImport {
-                        Text("文档 \(date.formatted(.dateTime.month().day())) 更新")
-                            .font(DS.Font.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .card()
-        }
-        .buttonStyle(PressableStyle())
+        WeeklyPlannerHomeCard()
     }
 }
 

@@ -47,8 +47,9 @@ struct ShiftApp: App {
                     await store.refreshHolidaysIfNeeded()
                     await store.syncIfStale()
                     await store.sendDueWeChatReminders()
-                    // 周会文档每周一更新：这周还没读到新的就读一次
+                    // 周会文档每周一更新：这周还没读到新的就读一次；部门周工作台如已登录超过 10 分钟静默同步一次
                     await store.refreshMeetingIfDue()
+                    await store.refreshWeeklyPlannerIfDue()
                     await store.rescheduleNotifications()
                     store.autoBackupIfNeeded()
                     store.flushSave(wait: true)
@@ -197,7 +198,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     enum RootSheet: String, Identifiable {
-        case workLog, record, note, rosterLog, teamChanges, whatsNew, notices, meeting, meetingMine, passPlan
+        case workLog, record, note, rosterLog, teamChanges, whatsNew, notices, meeting, meetingMine, weeklyPlanner, passPlan
         var id: String { rawValue }
     }
 
@@ -878,6 +879,11 @@ private struct RootSheetContentView: View {
                 MeetingIssuesView(mineOnly: sheet == .meetingMine)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
             }
+        case .weeklyPlanner:
+            NavigationStack {
+                WeeklyPlannerView(initialTab: .mine)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
         case .rosterLog, .teamChanges:
             NavigationStack {
                 Group {
@@ -958,6 +964,9 @@ enum ScreenCatalog {
         case "meetingEdit": MeetingIssuesView(editing: "调度组")
         case "meetingSource": MeetingSourceView()
         case "meetingTrend": MeetingTrendView()
+        case "weeklyPlanner": WeeklyPlannerView()
+        case "weeklyPlannerHistory": WeeklyHistoryAndLogsView()
+        case "weeklyPlannerAdmin": WeeklyAdminView()
         case "todayLayout": TodayLayoutView()
         case "years": MultiYearStatsView()
         case "passPlan": PassPlanView(reading: PassPlan.Reading(rows: PassPlanView.demoRows, layout: nil))

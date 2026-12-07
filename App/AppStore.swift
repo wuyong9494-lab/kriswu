@@ -99,17 +99,36 @@ final class AppStore: ObservableObject {
             if meeting.issues != oldValue.issues { Task { await scheduleMeetingReminder() } }
         }
     }
+    /// WorkBuddy「部门周工作台」离线缓存与同步状态（单独存在 weekly-planner.json）
+    @Published var weeklyPlanner = WeeklyPlannerState() {
+        didSet {
+            guard weeklyPlanner != oldValue else { return }
+            saveSide(weeklyPlanner, to: Self.weeklyPlannerURL, blocked: weeklyPlannerBlocked)
+            if weeklyPlanner.snapshot.works != oldValue.snapshot.works {
+                Task { await scheduleMeetingReminder() }
+            }
+        }
+    }
+    /// 部门周工作台正在同步或写入云端
+    @Published var isSyncingWeeklyPlanner = false
+    /// WorkBuddy 会话已过期，需要重新登录
+    @Published var weeklyPlannerNeedsRelogin = false
     /// 同步记录、「排班有更新」、清单历史（单独存在 records.json）
     @Published var records = RecordsState() {
         didSet { if records != oldValue { saveSide(records, to: Self.recordsURL, blocked: recordsBlocked) } }
     }
-    /// 这两份文件在、却读不出来（手机还没解锁过）：这次不写，免得用空的盖掉
+    /// 这几份文件在、却读不出来（手机还没解锁过）：这次不写，免得用空的盖掉
     private var meetingBlocked = false
+    private var weeklyPlannerBlocked = false
     private var recordsBlocked = false
 
     private static let meetingURL: URL = {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("meeting.json")
+    }()
+    private static let weeklyPlannerURL: URL = {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("weekly-planner.json")
     }()
     private static let recordsURL: URL = {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -237,6 +256,10 @@ final class AppStore: ObservableObject {
                                           names: LegacySettings.meeting, defaults: MeetingState(), migrationFailed: &migrationFailed)
         meeting = loadedMeeting.0
         meetingBlocked = loadedMeeting.blocked
+        let loadedWeekly = Self.loadSide(WeeklyPlannerState.self, url: Self.weeklyPlannerURL, legacySettings: nil,
+                                         names: [:], defaults: WeeklyPlannerState(), migrationFailed: &migrationFailed)
+        weeklyPlanner = loadedWeekly.0
+        weeklyPlannerBlocked = loadedWeekly.blocked
         let loadedRecords = Self.loadSide(RecordsState.self, url: Self.recordsURL, legacySettings: legacy,
                                           names: LegacySettings.records, defaults: RecordsState(), migrationFailed: &migrationFailed)
         records = loadedRecords.0
@@ -315,6 +338,10 @@ final class AppStore: ObservableObject {
                                           names: LegacySettings.meeting, defaults: MeetingState(), migrationFailed: &migrationFailed)
         meetingBlocked = loadedMeeting.blocked
         meeting = loadedMeeting.0
+        let loadedWeekly = Self.loadSide(WeeklyPlannerState.self, url: Self.weeklyPlannerURL, legacySettings: nil,
+                                         names: [:], defaults: WeeklyPlannerState(), migrationFailed: &migrationFailed)
+        weeklyPlannerBlocked = loadedWeekly.blocked
+        weeklyPlanner = loadedWeekly.0
         let loadedRecords = Self.loadSide(RecordsState.self, url: Self.recordsURL, legacySettings: state?["settings"],
                                           names: LegacySettings.records, defaults: RecordsState(), migrationFailed: &migrationFailed)
         recordsBlocked = loadedRecords.blocked
@@ -382,6 +409,10 @@ final class AppStore: ObservableObject {
         records.yearArchives = Self.demoYearArchives(people: people, today: today)
         meeting = MeetingState(docURL: "https://www.kdocs.cn/l/demo", issues: Self.demoMeetingIssues(week: MeetingTracker.monday(of: today)),
                                lastImport: Date().addingTimeInterval(-3 * 3600), week: MeetingTracker.monday(of: today))
+        weeklyPlanner = WeeklyPlannerState(plannerURL: WeeklyPlannerEndpoint.defaultURLString,
+                                           snapshot: WeeklyPlannerFormatter.demoSnapshot(),
+                                           lastSync: Date().addingTimeInterval(-300),
+                                           lastError: nil, pushedWeekKey: nil)
         settings = s
         roster = r
         schedule = r[me] ?? [:]

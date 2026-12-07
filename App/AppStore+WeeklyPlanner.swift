@@ -1,0 +1,744 @@
+import Foundation
+
+/// WorkBuddy「部门周工作台」全量业务桥接：同步、增删改查、顺延、例会、组织审批、留痕转换与微信推送
+@MainActor
+extension AppStore {
+    /// 是否已登录 WorkBuddy 工作台（演示模式默认已登录）
+    var isWeeklyPlannerSignedIn: Bool {
+        if Self.isDemo { return true }
+        return WorkBuddySessionCredentials.loadFromKeychain()?.isUsable == true
+    }
+
+    /// 当前登录人的档案（未完善资料时为 nil）
+    var weeklyPlannerMe: WeeklyProfile? {
+        weeklyPlanner.snapshot.currentProfile
+    }
+
+    /// 首页卡片是否优先展示部门周工作台（已登录、有本地缓存、或处于演示模式且尚未切到旧表）
+    var prefersWeeklyPlannerCard: Bool {
+        Self.isDemo || isWeeklyPlannerSignedIn || !weeklyPlanner.snapshot.works.isEmpty || !weeklyPlanner.snapshot.profiles.isEmpty
+    }
+
+    /// 我的本周待推进工作（按延期/超期优先，再按进度升序）
+    func myPendingWeeklyWorks(weekKey: String = WeeklyWeek.weekKey(of: Date()),
+                              todayISO: String = WeeklyWeek.todayISO()) -> [WeeklyWork] {
+        let snap = weeklyPlanner.snapshot
+        let weekWorks = snap.works.filter { $0.weekKey == weekKey && WeeklyPlannerAnalytics.isPending($0) }
+        let mine: [WeeklyWork]
+        if let me = snap.currentProfile {
+            mine = weekWorks.filter { $0.ownerID == me.userID }
+        } else if !settings.aliases.isEmpty {
+            let names = Set(settings.aliases.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+            mine = weekWorks.filter { w in
+                let owner = (w.ownerName ?? snap.profile(for: w.ownerID)?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return names.contains(owner)
+            }
+        } else {
+            mine = []
+        }
+        return mine.sorted { a, b in
+            let ao = WeeklyPlannerAnalytics.isOverdue(a, todayISO: todayISO)
+            let bo = WeeklyPlannerAnalytics.isOverdue(b, todayISO: todayISO)
+            if ao != bo { return ao }
+            if a.priority != b.priority {
+                let rank: (WeeklyPriority) -> Int = { $0 == .high ? 0 : ($0 == .normal ? 1 : 2) }
+                return rank(a.priority) < rank(b.priority)
+            }
+            return a.progress < b.progress
+        }
+    }
+
+    /// 供周一本地提醒使用的我的 WorkBuddy 待办投影
+    func myWeeklyPlannerReminderIssues(weekKey: String, todayISO: String) -> [MeetingIssue] {
+        let snap = weeklyPlanner.snapshot
+        let projected = WeeklyPlannerFormatter.projectedMeetingIssues(from: snap, weekKey: weekKey, todayISO: todayISO)
+        guard !projected.isEmpty else { return [] }
+        let openProjected = projected.filter { $0.status == .open }
+        if let me = snap.currentProfile {
+            let myIDs = Set(snap.works.filter { $0.weekKey == weekKey && $0.ownerID == me.userID }.map { "wb-\($0.id)" })
+            return openProjected.filter { myIDs.contains($0.id) }
+        }
+        if !settings.aliases.isEmpty {
+            return MeetingInsights.mine(openProjected, names: settings.aliases)
+        }
+        return []
+    }
+
+    // MARK: - 会话与链接配置
+
+    func completeWeeklyPlannerSignIn(_ creds: WorkBuddySessionCredentials) async {
+        await WorkBuddyPlannerClient.shared.setCredentials(creds)
+        weeklyPlannerNeedsRelogin = false
+        if let ep = WeeklyPlannerEndpoint.parse(weeklyPlanner.plannerURL), ep.origin != creds.origin {
+            weeklyPlanner.plannerURL = WeeklyPlannerEndpoint(origin: creds.origin, sharecode: creds.sharecode).shareURLString
+        }
+        _ = await refreshWeeklyPlanner(silent: false)
+    }
+
+    func signOutWeeklyPlanner() async {
+        await WorkBuddyPlannerClient.shared.setCredentials(nil)
+        weeklyPlannerNeedsRelogin = false
+        weeklyPlanner.snapshot = WeeklyPlannerSnapshot()
+        weeklyPlanner.lastSync = nil
+        weeklyPlanner.lastError = nil
+        ToastCenter.shared.show("已退出部门周工作台登录", style: .info)
+    }
+
+    @discardableResult
+    func updateWeeklyPlannerURL(_ raw: String) -> Bool {
+        guard let parsed = WeeklyPlannerEndpoint.parse(raw) else {
+            ToastCenter.shared.show("链接格式不对，需要以 https:// 开头", style: .error)
+            return false
+        }
+        weeklyPlanner.plannerURL = parsed.shareURLString
+        ToastCenter.shared.show("已保存工作台地址", style: .success)
+        return true
+    }
+
+    // MARK: - 同步拉取
+
+    @discardableResult
+    func refreshWeeklyPlanner(silent: Bool = false) async -> Bool {
+        if Self.isDemo {
+            weeklyPlanner.lastSync = Date()
+            weeklyPlanner.lastError = nil
+            return true
+        }
+        guard isWeeklyPlannerSignedIn else { return false }
+        guard !isSyncingWeeklyPlanner else { return false }
+        isSyncingWeeklyPlanner = true
+        defer { isSyncingWeeklyPlanner = false }
+
+        do {
+            let snap = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            var next = weeklyPlanner
+            next.snapshot = snap
+            next.lastSync = Date()
+            next.lastError = nil
+            weeklyPlanner = next
+            weeklyPlannerNeedsRelogin = false
+            await pushWeeklyPlannerToWeChatIfDue(force: false)
+            return true
+        } catch let err as WorkBuddyPlannerError {
+            weeklyPlanner.lastError = err.localizedDescription
+            if case .sessionExpired = err {
+                weeklyPlannerNeedsRelogin = true
+            }
+            if !silent {
+                ToastCenter.shared.show(err.localizedDescription, style: .error)
+            }
+            return false
+        } catch {
+            weeklyPlanner.lastError = error.localizedDescription
+            if !silent {
+                ToastCenter.shared.show("同步失败：\(error.localizedDescription)", style: .error)
+            }
+            return false
+        }
+    }
+
+    /// 回到前台时若超过 10 分钟未同步，静默刷新一次
+    func refreshWeeklyPlannerIfDue() async {
+        guard !Self.isDemo, isWeeklyPlannerSignedIn else { return }
+        if let last = weeklyPlanner.lastSync, Date().timeIntervalSince(last) < 600 { return }
+        _ = await refreshWeeklyPlanner(silent: true)
+    }
+
+    // MARK: - 工作项增删改查
+
+    @discardableResult
+    func saveWeeklyWork(editingID: Int?, payload: WorkBuddyWorkWritePayload) async -> Bool {
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            let nowISO = ISO8601DateFormatter().string(from: Date())
+            if let editingID, let idx = snap.works.firstIndex(where: { $0.id == editingID }) {
+                var w = snap.works[idx]
+                w.ownerID = payload.ownerID
+                w.ownerName = payload.ownerName
+                w.groupID = payload.groupID
+                w.weekKey = payload.weekKey
+                w.itemType = payload.itemType
+                w.title = payload.title
+                w.description = payload.description
+                w.status = payload.status
+                w.plannedDate = payload.plannedDate
+                w.completedDate = payload.completedDate
+                w.progress = payload.progress
+                w.priority = payload.priority
+                w.updatedAt = nowISO
+                snap.works[idx] = w
+                appendDemoLog(&snap, action: "更新工作", target: payload.title, detail: "\(payload.status.label) \(payload.progress)%")
+            } else {
+                let nextID = (snap.works.map(\.id).max() ?? 100) + 1
+                let created = WeeklyWork(
+                    id: nextID, ownerID: payload.ownerID, ownerName: payload.ownerName,
+                    groupID: payload.groupID, weekKey: payload.weekKey, itemType: payload.itemType,
+                    title: payload.title, description: payload.description, meetingNote: nil,
+                    status: payload.status, plannedDate: payload.plannedDate, completedDate: payload.completedDate,
+                    progress: payload.progress, priority: payload.priority, carriedFrom: nil, meetingID: nil,
+                    createdBy: payload.createdBy, createdAt: nowISO, updatedAt: nowISO
+                )
+                snap.works.insert(created, at: 0)
+                appendDemoLog(&snap, action: "新增工作", target: payload.title, detail: payload.weekKey)
+            }
+            weeklyPlanner.snapshot = snap
+            ToastCenter.shared.show(editingID == nil ? "已新增工作项" : "已保存修改", style: .success)
+            return true
+        }
+
+        isSyncingWeeklyPlanner = true
+        defer { isSyncingWeeklyPlanner = false }
+        do {
+            if let editingID {
+                try await WorkBuddyPlannerClient.shared.updateWork(id: editingID, payload: payload)
+                await WorkBuddyPlannerClient.shared.logAction(action: "更新工作", target: payload.title, detail: "\(payload.status.label) \(payload.progress)%")
+            } else {
+                try await WorkBuddyPlannerClient.shared.addWork(payload)
+                await WorkBuddyPlannerClient.shared.logAction(action: "新增工作", target: payload.title, detail: payload.weekKey)
+            }
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            weeklyPlanner.lastError = nil
+            ToastCenter.shared.show(editingID == nil ? "已同步新增到工作台" : "已同步修改到工作台", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func quickUpdateWeeklyWork(_ work: WeeklyWork, status: WeeklyWorkStatus? = nil, progress: Int? = nil) async -> Bool {
+        let newStatus = status ?? work.status
+        var newProgress = progress ?? work.progress
+        var completedDatePatch: String?? = nil
+
+        if let status {
+            if status == .completed {
+                newProgress = 100
+                completedDatePatch = .some(work.completedDate ?? WeeklyWeek.todayISO())
+            } else if work.status == .completed {
+                if newProgress == 100 && progress == nil { newProgress = 50 }
+                completedDatePatch = .some(nil)
+            }
+        } else if let progress {
+            if progress >= 100 && work.status != .completed {
+                completedDatePatch = .some(work.completedDate ?? WeeklyWeek.todayISO())
+            }
+        }
+        let effectiveStatus: WeeklyWorkStatus = (status == nil && progress == 100) ? .completed : newStatus
+
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            if let idx = snap.works.firstIndex(where: { $0.id == work.id }) {
+                snap.works[idx].status = effectiveStatus
+                snap.works[idx].progress = max(0, min(100, newProgress))
+                if let patchedDate = completedDatePatch {
+                    snap.works[idx].completedDate = patchedDate
+                }
+                snap.works[idx].updatedAt = ISO8601DateFormatter().string(from: Date())
+                appendDemoLog(&snap, action: "更新进度", target: work.title, detail: "\(effectiveStatus.label) \(newProgress)%")
+                weeklyPlanner.snapshot = snap
+            }
+            return true
+        }
+
+        let patch = WorkBuddyWorkPatch(
+            status: effectiveStatus,
+            progress: max(0, min(100, newProgress)),
+            completedDate: completedDatePatch
+        )
+        do {
+            try await WorkBuddyPlannerClient.shared.updateWork(id: work.id, patch: patch)
+            await WorkBuddyPlannerClient.shared.logAction(action: "更新进度", target: work.title, detail: "\(effectiveStatus.label) \(newProgress)%")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            weeklyPlanner.lastError = nil
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func saveWeeklyWorkMeetingNote(_ work: WeeklyWork, note: String) async -> Bool {
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value: String? = trimmed.isEmpty ? nil : trimmed
+
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            if let idx = snap.works.firstIndex(where: { $0.id == work.id }) {
+                snap.works[idx].meetingNote = value
+                snap.works[idx].updatedAt = ISO8601DateFormatter().string(from: Date())
+                appendDemoLog(&snap, action: "周会备注", target: work.title, detail: value ?? "清空")
+                weeklyPlanner.snapshot = snap
+            }
+            ToastCenter.shared.show("已保存例会备注", style: .success)
+            return true
+        }
+
+        do {
+            try await WorkBuddyPlannerClient.shared.updateWork(
+                id: work.id,
+                patch: WorkBuddyWorkPatch(meetingNote: .some(value))
+            )
+            await WorkBuddyPlannerClient.shared.logAction(action: "周会备注", target: work.title, detail: value ?? "清空")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已同步例会备注", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func deleteWeeklyWork(_ work: WeeklyWork) async -> Bool {
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            snap.works.removeAll { $0.id == work.id }
+            appendDemoLog(&snap, action: "删除工作", target: work.title, detail: work.weekKey)
+            weeklyPlanner.snapshot = snap
+            ToastCenter.shared.show("已删除工作项", style: .info)
+            return true
+        }
+
+        do {
+            try await WorkBuddyPlannerClient.shared.deleteWork(id: work.id)
+            await WorkBuddyPlannerClient.shared.logAction(action: "删除工作", target: work.title, detail: work.weekKey)
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已删除工作项", style: .info)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    // MARK: - 顺延、周例会与资料建档
+
+    func carryOverWeeklyWorks(fromWeek: String, toWeek: String) async -> Int? {
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            let candidates = snap.works.filter {
+                $0.weekKey == fromWeek && ($0.status == .inProgress || $0.status == .delayed)
+            }
+            let existingCarried = Set(snap.works.filter { $0.weekKey == toWeek }.compactMap(\.carriedFrom))
+            var added = 0
+            var nextID = (snap.works.map(\.id).max() ?? 100) + 1
+            let nowISO = ISO8601DateFormatter().string(from: Date())
+            for w in candidates where !existingCarried.contains(w.id) {
+                var copy = w
+                copy.id = nextID
+                nextID += 1
+                copy.weekKey = toWeek
+                copy.carriedFrom = w.id
+                copy.createdAt = nowISO
+                copy.updatedAt = nowISO
+                snap.works.insert(copy, at: 0)
+                added += 1
+            }
+            if added > 0 {
+                appendDemoLog(&snap, action: "顺延工作", target: toWeek, detail: "从 \(fromWeek) 顺延 \(added) 项")
+                weeklyPlanner.snapshot = snap
+            }
+            ToastCenter.shared.show(added > 0 ? "已顺延 \(added) 项未完成工作到 \(toWeek)" : "\(fromWeek) 没有需要顺延的未完成项", style: added > 0 ? .success : .info)
+            return added
+        }
+
+        isSyncingWeeklyPlanner = true
+        defer { isSyncingWeeklyPlanner = false }
+        do {
+            let count = try await WorkBuddyPlannerClient.shared.carryOverWorks(fromWeek: fromWeek, toWeek: toWeek)
+            if count > 0 {
+                await WorkBuddyPlannerClient.shared.logAction(action: "顺延工作", target: toWeek, detail: "从 \(fromWeek) 顺延 \(count) 项")
+            }
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show(count > 0 ? "已顺延 \(count) 项工作到 \(toWeek)" : "\(fromWeek) 没有需要顺延的未完成项", style: count > 0 ? .success : .info)
+            return count
+        } catch {
+            handleWeeklyMutationError(error)
+            return nil
+        }
+    }
+
+    @discardableResult
+    func saveWeeklyMeeting(weekKey: String, meetingDate: String?, location: String?,
+                           hostUserID: String?, notes: String?) async -> Bool {
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            if let idx = snap.meetings.firstIndex(where: { $0.weekKey == weekKey }) {
+                snap.meetings[idx].meetingDate = meetingDate
+                snap.meetings[idx].location = location
+                snap.meetings[idx].hostUserID = hostUserID
+                snap.meetings[idx].notes = notes
+            } else {
+                let nextID = (snap.meetings.map(\.id).max() ?? 0) + 1
+                snap.meetings.insert(WeeklyMeeting(id: nextID, weekKey: weekKey, meetingDate: meetingDate,
+                                                   location: location, hostUserID: hostUserID, notes: notes), at: 0)
+            }
+            appendDemoLog(&snap, action: "保存周会信息", target: weekKey, detail: location ?? "")
+            weeklyPlanner.snapshot = snap
+            ToastCenter.shared.show("已保存周例会信息", style: .success)
+            return true
+        }
+
+        do {
+            try await WorkBuddyPlannerClient.shared.saveMeeting(
+                weekKey: weekKey, meetingDate: meetingDate, location: location,
+                hostUserID: hostUserID, notes: notes
+            )
+            await WorkBuddyPlannerClient.shared.logAction(action: "保存周会信息", target: weekKey, detail: location ?? "")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已同步周例会信息", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func bootstrapWeeklyProfile(displayName: String, groupID: String?) async -> Bool {
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            ToastCenter.shared.show("请先填写您的姓名", style: .error)
+            return false
+        }
+        if Self.isDemo {
+            ToastCenter.shared.show("演示模式下已登录为吴庸", style: .info)
+            return true
+        }
+        do {
+            try await WorkBuddyPlannerClient.shared.bootstrapProfile(displayName: name, groupID: groupID)
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("资料已提交，等待管理员审批或直接进入", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    // MARK: - 组织管理（成员审批 / 角色 / 分组）
+
+    @discardableResult
+    func approveWeeklyMember(_ profile: WeeklyProfile, pass: Bool) async -> Bool {
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            if let idx = snap.profiles.firstIndex(where: { $0.userID == profile.userID }) {
+                if pass {
+                    snap.profiles[idx].approved = true
+                } else {
+                    snap.profiles.remove(at: idx)
+                }
+                appendDemoLog(&snap, action: pass ? "批准成员" : "拒绝成员", target: profile.displayName, detail: "")
+                weeklyPlanner.snapshot = snap
+            }
+            ToastCenter.shared.show(pass ? "已批准 \(profile.displayName) 加入" : "已拒绝 \(profile.displayName)", style: .success)
+            return true
+        }
+        do {
+            try await WorkBuddyPlannerClient.shared.approveMember(targetUID: profile.userID, pass: pass)
+            await WorkBuddyPlannerClient.shared.logAction(action: pass ? "批准成员" : "拒绝成员", target: profile.displayName, detail: "")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show(pass ? "已批准 \(profile.displayName) 加入" : "已拒绝 \(profile.displayName)", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func updateWeeklyMember(_ profile: WeeklyProfile, displayName: String, role: WeeklyRole,
+                            groupID: String?, managedGroupIDs: [String]) async -> Bool {
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return false }
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            if let idx = snap.profiles.firstIndex(where: { $0.userID == profile.userID }) {
+                snap.profiles[idx].displayName = trimmedName
+                snap.profiles[idx].role = role
+                snap.profiles[idx].groupID = groupID
+                snap.profiles[idx].managedGroupIDs = managedGroupIDs
+                appendDemoLog(&snap, action: "修改成员", target: trimmedName, detail: role.label)
+                weeklyPlanner.snapshot = snap
+            }
+            ToastCenter.shared.show("已更新成员资料", style: .success)
+            return true
+        }
+        do {
+            if trimmedName != profile.displayName {
+                try await WorkBuddyPlannerClient.shared.renameMember(targetUID: profile.userID, newName: trimmedName)
+            }
+            try await WorkBuddyPlannerClient.shared.setMemberProfile(
+                targetUID: profile.userID, role: role, groupID: groupID, managedGroupIDs: managedGroupIDs
+            )
+            await WorkBuddyPlannerClient.shared.logAction(action: "修改成员", target: trimmedName, detail: role.label)
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已同步成员设置", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func deleteWeeklyMember(_ profile: WeeklyProfile) async -> Bool {
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            if let idx = snap.profiles.firstIndex(where: { $0.userID == profile.userID }) {
+                snap.profiles[idx].deleted = true
+                appendDemoLog(&snap, action: "移出成员", target: profile.displayName, detail: "")
+                weeklyPlanner.snapshot = snap
+            }
+            ToastCenter.shared.show("已将 \(profile.displayName) 移出（可在已移出列表恢复）", style: .info)
+            return true
+        }
+        do {
+            try await WorkBuddyPlannerClient.shared.deleteMember(targetUID: profile.userID)
+            await WorkBuddyPlannerClient.shared.logAction(action: "移出成员", target: profile.displayName, detail: "")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已移出 \(profile.displayName)", style: .info)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func restoreWeeklyMember(_ profile: WeeklyProfile) async -> Bool {
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            if let idx = snap.profiles.firstIndex(where: { $0.userID == profile.userID }) {
+                snap.profiles[idx].deleted = false
+                appendDemoLog(&snap, action: "恢复成员", target: profile.displayName, detail: "")
+                weeklyPlanner.snapshot = snap
+            }
+            ToastCenter.shared.show("已恢复 \(profile.displayName)", style: .success)
+            return true
+        }
+        do {
+            try await WorkBuddyPlannerClient.shared.restoreMember(targetUID: profile.userID)
+            await WorkBuddyPlannerClient.shared.logAction(action: "恢复成员", target: profile.displayName, detail: "")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已恢复 \(profile.displayName)", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func addWeeklyGroup(name: String, description: String?) async -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            let nextID = (snap.groups.map(\.id).max() ?? 0) + 1
+            snap.groups.append(WeeklyGroup(id: nextID, name: trimmed, description: description))
+            appendDemoLog(&snap, action: "新建分组", target: trimmed, detail: "")
+            weeklyPlanner.snapshot = snap
+            ToastCenter.shared.show("已新建分组「\(trimmed)」", style: .success)
+            return true
+        }
+        do {
+            try await WorkBuddyPlannerClient.shared.addGroup(name: trimmed, description: description)
+            await WorkBuddyPlannerClient.shared.logAction(action: "新建分组", target: trimmed, detail: "")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已新建分组「\(trimmed)」", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func updateWeeklyGroup(_ group: WeeklyGroup, name: String, description: String?) async -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            if let idx = snap.groups.firstIndex(where: { $0.id == group.id }) {
+                snap.groups[idx].name = trimmed
+                snap.groups[idx].description = description
+                appendDemoLog(&snap, action: "修改分组", target: trimmed, detail: "")
+                weeklyPlanner.snapshot = snap
+            }
+            ToastCenter.shared.show("已保存分组修改", style: .success)
+            return true
+        }
+        do {
+            try await WorkBuddyPlannerClient.shared.updateGroup(id: group.id, name: trimmed, description: description)
+            await WorkBuddyPlannerClient.shared.logAction(action: "修改分组", target: trimmed, detail: "")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已同步分组修改", style: .success)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func deleteWeeklyGroup(_ group: WeeklyGroup) async -> Bool {
+        if Self.isDemo {
+            var snap = weeklyPlanner.snapshot
+            snap.groups.removeAll { $0.id == group.id }
+            appendDemoLog(&snap, action: "删除分组", target: group.name, detail: "")
+            weeklyPlanner.snapshot = snap
+            ToastCenter.shared.show("已删除分组「\(group.name)」", style: .info)
+            return true
+        }
+        do {
+            try await WorkBuddyPlannerClient.shared.deleteGroup(id: group.id)
+            await WorkBuddyPlannerClient.shared.logAction(action: "删除分组", target: group.name, detail: "")
+            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            weeklyPlanner.snapshot = fresh
+            weeklyPlanner.lastSync = Date()
+            ToastCenter.shared.show("已删除分组「\(group.name)」", style: .info)
+            return true
+        } catch {
+            handleWeeklyMutationError(error)
+            return false
+        }
+    }
+
+    // MARK: - 工作留痕一键转为周工作项
+
+    @discardableResult
+    func createWeeklyWorkFromWorkLog(_ entry: WorkLogEntry,
+                                     weekKey: String = WeeklyWeek.weekKey(of: Date()),
+                                     itemType: WeeklyItemType = .work,
+                                     priority: WeeklyPriority = .normal) async -> Bool {
+        guard isWeeklyPlannerSignedIn, let me = weeklyPlannerMe, me.approved else {
+            ToastCenter.shared.show("请先在「部门周工作台」完成登录并审批后再转为周报", style: .warning)
+            return false
+        }
+        let rawTitle = !entry.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? entry.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            : (entry.transcript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? entry.transcript!.trimmingCharacters(in: .whitespacesAndNewlines)
+                : "\(entry.kind.title)记录（\(entry.date.formatted(date: .abbreviated, time: .shortened))）")
+        let title = String(rawTitle.prefix(60))
+        var descParts: [String] = []
+        if rawTitle.count > 60 { descParts.append(rawTitle) }
+        if let transcript = entry.transcript?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !transcript.isEmpty, transcript != rawTitle {
+            descParts.append("录音转写：\(transcript)")
+        }
+        if let shift = entry.shift, !shift.isEmpty {
+            descParts.append("来源：工作留痕 · \(entry.date.formatted(date: .abbreviated, time: .shortened))（\(shift)）")
+        } else {
+            descParts.append("来源：工作留痕 · \(entry.date.formatted(date: .abbreviated, time: .shortened))")
+        }
+        let payload = WorkBuddyWorkWritePayload(
+            ownerID: me.userID,
+            ownerName: me.displayName,
+            groupID: me.groupID,
+            weekKey: weekKey,
+            itemType: itemType,
+            title: title,
+            description: descParts.joined(separator: "\n"),
+            status: .inProgress,
+            plannedDate: WeeklyWeek.range(of: weekKey)?.end,
+            completedDate: nil,
+            progress: 20,
+            priority: priority,
+            createdBy: me.userID
+        )
+        return await saveWeeklyWork(editingID: nil, payload: payload)
+    }
+
+    // MARK: - 微信周报摘要推送
+
+    @discardableResult
+    func pushWeeklyPlannerToWeChatIfDue(force: Bool = false, weekKey: String? = nil) async -> Bool {
+        let targetWeek = weekKey ?? WeeklyWeek.weekKey(of: Date())
+        let snap = weeklyPlanner.snapshot
+        let weekWorks = snap.works.filter { $0.weekKey == targetWeek }
+        guard !weekWorks.isEmpty else {
+            if force { ToastCenter.shared.show("本周工作台暂无工作项可推送", style: .warning) }
+            return false
+        }
+        guard !Self.isDemo else {
+            if force { ToastCenter.shared.show("演示模式下不发送真实微信消息", style: .info) }
+            return false
+        }
+        guard settings.weChatEnabled else {
+            if force { ToastCenter.shared.show("请先在「设置 › 微信推送」开启并配置 Token", style: .warning) }
+            return false
+        }
+        if !force {
+            guard settings.meetingWeChat, weeklyPlanner.pushedWeekKey != targetWeek else { return false }
+        }
+        let prev = weeklyPlanner.pushedWeekKey
+        weeklyPlanner.pushedWeekKey = targetWeek
+        let digest = WeeklyPlannerFormatter.wechatDigest(snapshot: snap, weekKey: targetWeek, todayISO: WeeklyWeek.todayISO())
+        let sent = await pushToWeChat(title: "📋 部门周工作台摘要（\(targetWeek)）", content: digest, force: force)
+        if !sent {
+            weeklyPlanner.pushedWeekKey = prev
+            if force { ToastCenter.shared.show("微信推送失败，请检查 Token", style: .error) }
+        } else if force {
+            ToastCenter.shared.show("已将本周摘要推送到微信", style: .success)
+        }
+        return sent
+    }
+
+    // MARK: - Helpers
+
+    private func handleWeeklyMutationError(_ error: Error) {
+        if let err = error as? WorkBuddyPlannerError {
+            weeklyPlanner.lastError = err.localizedDescription
+            if case .sessionExpired = err { weeklyPlannerNeedsRelogin = true }
+            ToastCenter.shared.show(err.localizedDescription, style: .error)
+        } else {
+            weeklyPlanner.lastError = error.localizedDescription
+            ToastCenter.shared.show("操作失败：\(error.localizedDescription)", style: .error)
+        }
+    }
+
+    private func appendDemoLog(_ snap: inout WeeklyPlannerSnapshot, action: String, target: String, detail: String) {
+        let nextID = (snap.logs.map(\.id).max() ?? 0) + 1
+        let me = snap.currentProfile
+        snap.logs.insert(WeeklyAuditLog(
+            id: nextID,
+            actorID: me?.userID ?? "u-wu",
+            actorName: me?.displayName ?? "吴庸",
+            action: action,
+            target: target,
+            detail: detail,
+            createdAt: ISO8601DateFormatter().string(from: Date())
+        ), at: 0)
+    }
+}
