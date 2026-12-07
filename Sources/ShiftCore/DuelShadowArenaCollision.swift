@@ -21,7 +21,7 @@ public enum DuelShadowArenaCollision {
     public static func weaponLengthMeters(for hero: DuelGame.Hero, isBeastForm: Bool = false) -> Double {
         switch hero {
         case .wuYong: return 1.62   // Shogun Odachi (1.545m blade + grip/arm reach)
-        case .liu: return isBeastForm ? 1.38 : 1.06  // Emperor Gauntlets vs 1.08x Shadow Beast Claws
+        case .liu: return isBeastForm ? 1.26 : 1.06  // Emperor Gauntlets vs 1.08x Shadow Beast Claws
         case .gale: return 1.64     // King of the Legion Two-Handed Greatsword (1.331m blade + arm reach)
         case .ember: return 1.66    // Monkey King Extendable Jingu Staff (1.869m double-ended staff)
         }
@@ -330,11 +330,11 @@ public enum DuelShadowArenaCollision {
             }
 
         case .monkeyAscensionPlunge:
-            // Descending Jingu staff plunge from Ascension perch
-            originY = 1.38; originFwd = 0.24
-            length = baseLen + 0.48
-            startAngle = 0.18; endAngle = -0.68
-            radius = 0.16
+            // Descending Jingu staff plunge from Ascension perch — angles cleanly downward into standing/moving foes!
+            originY = 0.95; originFwd = 0.16
+            length = baseLen + 0.44
+            startAngle = 0.05; endAngle = -0.82
+            radius = 0.20
 
         case .monkeyHeavenlyPillar:
             // Giant Jingu Pillar overhead slam
@@ -345,7 +345,7 @@ public enum DuelShadowArenaCollision {
 
         case .jab, .cross, .finisher:
             originY = move == .finisher ? 1.04 : 1.02; originFwd = 0.20
-            if move == .jab && (attacker.hero == .wuYong || (attacker.hero == .liu && isBeastForm)) {
+            if move == .jab && attacker.hero == .wuYong {
                 length = baseLen * 1.10
             } else if move == .finisher && attacker.hero == .ember {
                 length = baseLen * 1.18

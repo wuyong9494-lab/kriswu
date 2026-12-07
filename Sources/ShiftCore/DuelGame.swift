@@ -3260,7 +3260,15 @@ public struct DuelGame: Equatable, Sendable {
                         if attack.move == .emperorBeastShadowJump, attack.age >= 5 && attack.age < 19 { f.x += f.facing * (ruleset == .shadowArena ? 105 : 130) }
                         if attack.move == .legionShadowForward, attack.age >= 6 && attack.age < 22 { f.x += f.facing * (ruleset == .shadowArena ? 96 : 118) }
                         if attack.move == .monkeyAscensionPlunge, attack.age < 20 {
-                            f.x += attack.chargeTicks == 1 ? (-f.facing * 88) : (f.facing * (ruleset == .shadowArena ? 116 : 142))
+                            if attack.chargeTicks == 1 {
+                                f.x -= f.facing * 88
+                            } else {
+                                let gapToFoe = (fighters[1 - i].x - f.x) * f.facing
+                                let step = ruleset == .shadowArena ? 116 : 142
+                                if gapToFoe > 560 {
+                                    f.x += f.facing * min(step, gapToFoe - 520)
+                                }
+                            }
                         }
                         if attack.move == .monkeyHeavenlyPillar, attack.age >= 5 && attack.age < 18 { f.x += f.facing * (ruleset == .shadowArena ? 78 : 92) }
                         if ruleset == .shadowArena, attack.move == .heavy, f.hero == .ember, attack.age >= 6 && attack.age < 22 { f.x += f.facing * 88 }

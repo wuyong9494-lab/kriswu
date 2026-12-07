@@ -122,7 +122,8 @@ final class DuelLegionKingPhase3Tests: XCTestCase {
         XCTAssertEqual(state.reviveTriggerCount, 1)
 
         // Second lethal blow MUST defeat King of the Legion (no second revive!)
-        let step3 = state.applyIncomingDamage(700)
+        let secondLethal = DuelLegionKingPhase3.CombatParameters.standard.darkIncarnationReviveHP + 180
+        let step3 = state.applyIncomingDamage(secondLethal)
         XCTAssertFalse(step3.triggeredDarkIncarnation)
         XCTAssertEqual(step3.resultingHP, 0)
         XCTAssertTrue(step3.isDefeated)
