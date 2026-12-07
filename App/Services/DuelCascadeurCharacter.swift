@@ -1710,13 +1710,14 @@ final class DuelCascadeurCharacterInstance {
         // that previously shrunk Xu Xiao down to 0.932!), then apply subtle SF4 heroic martial-arts mass!
         let (minB, maxB) = instance.root.boundingBox
         let rawBoxHeight = maxB.y - minB.y
-        let headCrownHeight: Float? = {
-            guard let hIdx = asset.headNodeIndex, instance.nodes.indices.contains(hIdx) else { return nil }
+        var headCrownHeight: Float?
+        if let hIdx = asset.headNodeIndex, instance.nodes.indices.contains(hIdx) {
             let headY = instance.nodes[hIdx].simdConvertPosition(.zero, to: instance.root).y
             let measured = (headY + 0.14) - minB.y
-            guard measured.isFinite, rawBoxHeight > 0.01, measured > rawBoxHeight * 0.72, measured <= rawBoxHeight * 1.05 else { return nil }
-            return measured
-        }()
+            if measured.isFinite, rawBoxHeight > 0.01, measured > rawBoxHeight * 0.72, measured <= rawBoxHeight * 1.05 {
+                headCrownHeight = measured
+            }
+        }
         let rawHeight = headCrownHeight ?? rawBoxHeight
         let targetHeight = asset.config.heightMeters ?? 1.82
         if rawHeight.isFinite && rawHeight > 0.01 && (rawHeight < 0.7 || rawHeight > 3.2 || asset.config.heightMeters != nil) {
