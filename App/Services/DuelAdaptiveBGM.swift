@@ -715,41 +715,62 @@ final class DuelAdaptiveBGM: NSObject {
         }
 
         // True stereo Freeverb courtyard hall (4 damped parallel comb filters + 2 series allpass diffusers, wrapped seamlessly!)
-        func applyFreeverbHall(_ L: inout [Float], _ R: inout [Float], wet: Double, maxPeak: Float) {
+        func applyFreeverbHall(_ L: inout [Float], _ R: inout [Float], wet: Float, maxPeak: Float) {
             let combDelaysL = [1116, 1188, 1277, 1356]
             let combDelaysR = [1139, 1211, 1300, 1379]
             let apDelays = [225, 556]
-            let fb = 0.72
-            let damp = 0.32
+            let fb: Float = 0.72
+            let damp: Float = 0.32
+            let invDamp: Float = 1.0 - damp
+            // 1.6s warm-up from loop tail primes reverb buffers cleanly across the 16s seam in 1.1x work instead of 2x!
+            let warmStart = max(0, totalSamples - Int(1.6 * sr))
 
-            func processChannel(_ src: [Float], combDelays: [Int]) -> [Double] {
-                var acc = [Double](repeating: 0, count: totalSamples)
-                for delay in combDelays {
-                    var buf = [Double](repeating: 0, count: delay)
-                    var lp = 0.0
-                    var idx = 0
-                    // Two passes so reverb tail wraps seamlessly across the 16s loop boundary!
-                    for pass in 0..<2 {
-                        for i in 0..<totalSamples {
-                            let delayed = buf[idx]
-                            lp = delayed * (1.0 - damp) + lp * damp
-                            buf[idx] = Double(src[i]) + lp * fb
-                            idx = (idx + 1) % delay
-                            if pass == 1 { acc[i] += delayed * 0.25 }
+            func processChannel(_ src: [Float], combDelays: [Int]) -> [Float] {
+                var acc = [Float](repeating: 0, count: totalSamples)
+                src.withUnsafeBufferPointer { srcPtr in
+                    acc.withUnsafeMutableBufferPointer { accPtr in
+                        for delay in combDelays {
+                            var buf = [Float](repeating: 0, count: delay)
+                            var lp: Float = 0
+                            var idx = 0
+                            buf.withUnsafeMutableBufferPointer { bPtr in
+                                for i in warmStart..<totalSamples {
+                                    let delayed = bPtr[idx]
+                                    lp = delayed * invDamp + lp * damp
+                                    bPtr[idx] = srcPtr[i] + lp * fb
+                                    idx += 1
+                                    if idx == delay { idx = 0 }
+                                }
+                                for i in 0..<totalSamples {
+                                    let delayed = bPtr[idx]
+                                    lp = delayed * invDamp + lp * damp
+                                    bPtr[idx] = srcPtr[i] + lp * fb
+                                    idx += 1
+                                    if idx == delay { idx = 0 }
+                                    accPtr[i] += delayed * 0.25
+                                }
+                            }
                         }
-                    }
-                }
-                for delay in apDelays {
-                    var buf = [Double](repeating: 0, count: delay)
-                    var idx = 0
-                    for pass in 0..<2 {
-                        for i in 0..<totalSamples {
-                            let x = acc[i]
-                            let d = buf[idx]
-                            let y = -x + d
-                            buf[idx] = x + d * 0.5
-                            idx = (idx + 1) % delay
-                            if pass == 1 { acc[i] = y }
+                        for delay in apDelays {
+                            var buf = [Float](repeating: 0, count: delay)
+                            var idx = 0
+                            buf.withUnsafeMutableBufferPointer { bPtr in
+                                for i in warmStart..<totalSamples {
+                                    let x = accPtr[i]
+                                    let d = bPtr[idx]
+                                    bPtr[idx] = x + d * 0.5
+                                    idx += 1
+                                    if idx == delay { idx = 0 }
+                                }
+                                for i in 0..<totalSamples {
+                                    let x = accPtr[i]
+                                    let d = bPtr[idx]
+                                    accPtr[i] = -x + d
+                                    bPtr[idx] = x + d * 0.5
+                                    idx += 1
+                                    if idx == delay { idx = 0 }
+                                }
+                            }
                         }
                     }
                 }
@@ -761,13 +782,15 @@ final class DuelAdaptiveBGM: NSObject {
             var outL = [Float](repeating: 0, count: totalSamples)
             var outR = [Float](repeating: 0, count: totalSamples)
             var peak: Float = 0
-            let dry = 1.0 - wet * 0.35
+            let dry: Float = 1.0 - wet * 0.35
+            let crossWet: Float = wet * 0.22
             for i in 0..<totalSamples {
-                let lv = Float(Double(L[i]) * dry + wetL[i] * wet + wetR[i] * wet * 0.22)
-                let rv = Float(Double(R[i]) * dry + wetR[i] * wet + wetL[i] * wet * 0.22)
+                let lv = L[i] * dry + wetL[i] * wet + wetR[i] * crossWet
+                let rv = R[i] * dry + wetR[i] * wet + wetL[i] * crossWet
                 outL[i] = lv
                 outR[i] = rv
-                peak = max(peak, max(abs(lv), abs(rv)))
+                let m = max(abs(lv), abs(rv))
+                if m > peak { peak = m }
             }
             if peak > maxPeak && peak > 0 {
                 let scale = maxPeak / peak

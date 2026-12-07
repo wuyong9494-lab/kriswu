@@ -3138,28 +3138,28 @@ final class DuelWorldView: SCNView {
                 }
             }
 
-            // Practical stage brazier / lantern omni accents that bathe nearby armor plates in warm bounce light.
+            // Practical stage brazier / lantern omni accents calibrated to warm hearth bounce without blowing out stonework.
             let practicalSpecs: [(pos: SCNVector3, color: UIColor, intensity: CGFloat)]
             switch theme {
             case .sanctuary:
                 practicalSpecs = [
-                    (SCNVector3(1.6, 1.55, -2.05), UIColor(red: 1.0, green: 0.62, blue: 0.26, alpha: 1), 420),
-                    (SCNVector3(8.4, 1.55, -2.05), UIColor(red: 1.0, green: 0.62, blue: 0.26, alpha: 1), 420),
+                    (SCNVector3(1.6, 1.80, -2.15), UIColor(red: 1.0, green: 0.50, blue: 0.16, alpha: 1), 105),
+                    (SCNVector3(8.4, 1.80, -2.15), UIColor(red: 1.0, green: 0.50, blue: 0.16, alpha: 1), 105),
                 ]
             case .bambooShrine:
                 practicalSpecs = [
-                    (SCNVector3(1.9, 1.48, -1.95), UIColor(red: 1.0, green: 0.72, blue: 0.34, alpha: 1), 480),
-                    (SCNVector3(8.1, 1.48, -1.95), UIColor(red: 1.0, green: 0.72, blue: 0.34, alpha: 1), 480),
+                    (SCNVector3(1.9, 1.72, -2.05), UIColor(red: 1.0, green: 0.62, blue: 0.24, alpha: 1), 130),
+                    (SCNVector3(8.1, 1.72, -2.05), UIColor(red: 1.0, green: 0.62, blue: 0.24, alpha: 1), 130),
                 ]
             case .crimsonCliff:
                 practicalSpecs = [
-                    (SCNVector3(2.0, 1.42, -1.95), UIColor(red: 1.0, green: 0.44, blue: 0.16, alpha: 1), 540),
-                    (SCNVector3(8.0, 1.42, -1.95), UIColor(red: 1.0, green: 0.44, blue: 0.16, alpha: 1), 540),
+                    (SCNVector3(2.0, 1.68, -2.05), UIColor(red: 1.0, green: 0.40, blue: 0.14, alpha: 1), 165),
+                    (SCNVector3(8.0, 1.68, -2.05), UIColor(red: 1.0, green: 0.40, blue: 0.14, alpha: 1), 165),
                 ]
             case .frostBridge:
                 practicalSpecs = [
-                    (SCNVector3(1.8, 1.52, -1.95), UIColor(red: 1.0, green: 0.68, blue: 0.34, alpha: 1), 460),
-                    (SCNVector3(8.2, 1.52, -1.95), UIColor(red: 1.0, green: 0.68, blue: 0.34, alpha: 1), 460),
+                    (SCNVector3(1.8, 1.74, -2.05), UIColor(red: 1.0, green: 0.58, blue: 0.24, alpha: 1), 125),
+                    (SCNVector3(8.2, 1.74, -2.05), UIColor(red: 1.0, green: 0.58, blue: 0.24, alpha: 1), 125),
                 ]
             }
             for spec in practicalSpecs {
@@ -3168,8 +3168,8 @@ final class DuelWorldView: SCNView {
                 light.type = .omni
                 light.color = spec.color
                 light.intensity = spec.intensity
-                light.attenuationStartDistance = 0.6
-                light.attenuationEndDistance = 4.6
+                light.attenuationStartDistance = 0.35
+                light.attenuationEndDistance = 3.2
                 light.attenuationFalloffExponent = 2.0
                 light.castsShadow = false
                 light.categoryBitMask = DuelLightingCategory.world
@@ -4166,7 +4166,7 @@ private final class DuelShogunCompanionNode {
                     let trailColor = crimsonAura
                         ? UIColor(red: 1.0, green: 0.24, blue: 0.22, alpha: 0.98)
                         : UIColor(red: 0.28, green: 0.88, blue: 1.0, alpha: 0.98)
-                    bladeRibbon.push(base: seg.base, tip: seg.tip, color: trailColor, hdrBoost: 1.92)
+                    bladeRibbon.push(base: seg.base, tip: seg.tip, color: trailColor, hdrBoost: 1.48)
                 }
             } else if shogun.companionPhase == .recover {
                 if !isHitStop { bladeRibbon.fadeTail() }

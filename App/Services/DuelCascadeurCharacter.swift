@@ -1633,29 +1633,38 @@ final class DuelCascadeurCharacterInstance {
         }
         self.footIKSolver = primarySolePairs.isEmpty ? nil : DuelFootIKSolver(footNodes: primarySolePairs)
 
-        // Recessed inner-cranium shadow proxy: sits safely inside the sculpted skull mesh (100% occluded in camera view)
-        // while casting a complete headed silhouette into the world directional shadow map (zero self-shadowing on faces!).
-        let attachHeadShadowProxy: (SCNNode, Float) -> Void = { headBone, scale in
-            let r = CGFloat(0.084 / max(0.25, scale))
+        // Compact inner-cranium shadow proxy: strictly inscribed inside the upper skull
+        // (4.6cm radius = 9.2cm diameter vs >=14cm temple/cheek width across all 4 heroes) with color writes disabled,
+        // guaranteeing zero black poke-through on cheeks/ears at any camera or hit-flash angle while grounding the shadow.
+        func attachHeadShadowProxy(_ headBone: SCNNode, in container: SCNNode, scale: Float) {
+            let r = CGFloat(0.046 / max(0.25, scale))
             let cranium = SCNSphere(radius: r)
             cranium.segmentCount = 10
             let mat = SCNMaterial()
             mat.lightingModel = .constant
-            mat.diffuse.contents = UIColor.black
+            mat.diffuse.contents = UIColor(white: 0.14, alpha: 1.0)
+            mat.colorBufferWriteMask = []
             cranium.materials = [mat]
             let proxy = SCNNode(geometry: cranium)
             proxy.name = "duel.head.shadowProxy"
-            proxy.position = SCNVector3(0, Float(r) * 0.42, 0)
+            // Convert world-space cranium center (+6.2cm up, +0.8cm forward from head pivot in modelContainer meters)
+            // into headBone local space so pitched head bones (-20°/-56°) never push the sphere toward the cheek/ear!
+            let headInContainer = headBone.simdConvertPosition(.zero, to: container)
+            let centerInContainer = SIMD3<Float>(headInContainer.x, headInContainer.y + 0.062, headInContainer.z + 0.008)
+            let localPos = headBone.simdConvertPosition(centerInContainer, from: container)
+            proxy.simdPosition = (localPos.x.isFinite && localPos.y.isFinite && localPos.z.isFinite)
+                ? localPos
+                : SIMD3<Float>(0, Float(r) * 0.65, 0)
             proxy.castsShadow = true
             proxy.categoryBitMask = DuelLightingCategory.world
             headBone.addChildNode(proxy)
         }
         if let hIdx = asset.headNodeIndex, instance.nodes.indices.contains(hIdx) {
-            attachHeadShadowProxy(instance.nodes[hIdx], baseScale)
+            attachHeadShadowProxy(instance.nodes[hIdx], in: modelContainer, scale: baseScale)
         }
         if let altInst = alternateInstance, let altHIdx = asset.alternateHeadNodeIndex,
            altInst.nodes.indices.contains(altHIdx) {
-            attachHeadShadowProxy(altInst.nodes[altHIdx], alternateBaseScale)
+            attachHeadShadowProxy(altInst.nodes[altHIdx], in: modelContainer, scale: alternateBaseScale)
         }
     }
 

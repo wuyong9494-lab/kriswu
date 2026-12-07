@@ -1045,7 +1045,7 @@ final class DuelOriginalVFX {
     }
 
     static func makeHDRGlowMaterial(texture: UIImage, color: UIColor, hdrBoost: Float = 0.96) -> SCNMaterial {
-        let clamped = min(hdrBoost, 2.40)
+        let clamped = min(hdrBoost, 1.85)
         let mat = SCNMaterial()
         mat.diffuse.contents = texture
         mat.lightingModel = .constant
@@ -2109,7 +2109,7 @@ final class DuelOriginalVFX {
             var isImpaleRibbon = false
             let enhanced = isHeroEnhanced(game, index: i)
             var color = heroEnergyColor(f.hero, enhanced: enhanced)
-            var hdrBoost: Float = enhanced ? 1.72 : 1.38
+            var hdrBoost: Float = enhanced ? 1.48 : 1.18
             let suppressWuYongUnarmedUppercut = f.hero == .wuYong && f.attack?.move == .weaponUp
             if let attack = f.attack, !Self.isKickOrThrow(attack.move), !suppressWuYongUnarmedUppercut {
                 let trailKey = "\(attack.move.rawValue):\(tick - attack.age)"
@@ -2136,22 +2136,22 @@ final class DuelOriginalVFX {
                         attack.move == .skill2
                     if isImpaleFling {
                         color = UIColor(red: 1.0, green: 0.28, blue: 0.22, alpha: 0.98)
-                        hdrBoost = 2.05
+                        hdrBoost = 1.68
                     } else if game.shogunState(i)?.isCataclysm == true {
                         color = UIColor(red: 1.0, green: 0.24, blue: 0.22, alpha: 0.98)
-                        hdrBoost = 1.95
+                        hdrBoost = 1.62
                     } else if data.breaksBlock || (f.parryEmpowerTicks > 0 && !attack.move.isKick) {
                         color = UIColor(red: 1.0, green: 0.34, blue: 0.16, alpha: 0.96)
-                        hdrBoost = 1.92
+                        hdrBoost = 1.60
                     } else if game.midnightState(i)?.isNocturneReady == true {
                         color = UIColor(red: 0.62, green: 0.44, blue: 1.0, alpha: 0.96)
-                        hdrBoost = 1.85
+                        hdrBoost = 1.56
                     } else if signature || enhanced {
                         color = heroEnergyColor(f.hero, enhanced: true)
-                        hdrBoost = 1.85
+                        hdrBoost = 1.56
                     } else if attack.move == .heavy {
                         color = UIColor(red: 1.0, green: 0.88, blue: 0.48, alpha: 0.92)
-                        hdrBoost = 1.62
+                        hdrBoost = 1.36
                     }
                 }
             } else {

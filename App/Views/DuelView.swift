@@ -2108,10 +2108,12 @@ private struct DuelPreparingOriginalMatch: View {
         let stageName = setup.stageTheme.glbResourceName
         let stageCached = DuelEnvironmentAssetCache.bundledResourceURL(name: stageName, ext: "glb") == nil ||
             DuelEnvironmentAssetCache.preloadedStage(theme: setup.stageTheme) != nil
-        let canFastEnter = allHeroesCached && stageCached && DuelProceduralVFXAssets.isPrepared
+        let allPortraitsCached = heroes.allSatisfy { hero in
+            DuelHeroPortraitRenderer.shared.portrait(for: hero) != nil &&
+                (hero != .liu || DuelHeroPortraitRenderer.shared.portrait(for: hero, alternateForm: true) != nil)
+        }
+        let canFastEnter = allHeroesCached && stageCached && DuelProceduralVFXAssets.isPrepared && allPortraitsCached
         if canFastEnter {
-            // Fast-entry skips `.task`, so ensure 3D hero portraits & ground decals are prewarmed before Frame 0!
-            DuelHeroPortraitRenderer.shared.prewarm(heroes: Array(heroes))
             DuelGroundDecalPool.prewarmTextures()
         }
         _ready = State(initialValue: canFastEnter)
@@ -3327,14 +3329,12 @@ private struct DuelMatchContent: View {
                 // Left side: cascading damage received by left fighter (0) + combo landed by right fighter (1)
                 VStack(alignment: .leading, spacing: 2) {
                     if !session.sideDamagePopupHistory[0].isEmpty {
-                        ZStack(alignment: .topLeading) {
-                            if session.sideDamagePopupHistory[0].count > 1 {
-                                sf4DamageNumberView(session.sideDamagePopupHistory[0][1])
-                                    .scaleEffect(0.66, anchor: .topLeading)
-                                    .opacity(0.46)
-                                    .offset(x: 24, y: -6)
-                            }
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
                             sf4DamageNumberView(session.sideDamagePopupHistory[0][0])
+                            if session.sideDamagePopupHistory[0].count > 1 {
+                                sf4DamageNumberView(session.sideDamagePopupHistory[0][1], compact: true)
+                                    .opacity(0.56)
+                            }
                         }
                     } else if let popup = session.sideDamagePopups[0] {
                         sf4DamageNumberView(popup)
@@ -3348,12 +3348,10 @@ private struct DuelMatchContent: View {
                 // Right side: cascading damage received by right fighter (1) + combo landed by left fighter (0)
                 VStack(alignment: .trailing, spacing: 2) {
                     if !session.sideDamagePopupHistory[1].isEmpty {
-                        ZStack(alignment: .topTrailing) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
                             if session.sideDamagePopupHistory[1].count > 1 {
-                                sf4DamageNumberView(session.sideDamagePopupHistory[1][1])
-                                    .scaleEffect(0.66, anchor: .topTrailing)
-                                    .opacity(0.46)
-                                    .offset(x: -24, y: -6)
+                                sf4DamageNumberView(session.sideDamagePopupHistory[1][1], compact: true)
+                                    .opacity(0.56)
                             }
                             sf4DamageNumberView(session.sideDamagePopupHistory[1][0])
                         }
@@ -3406,10 +3404,10 @@ private struct DuelMatchContent: View {
         .fixedSize(horizontal: true, vertical: false)
         .transition(.opacity.combined(with: .scale(scale: 1.08)))
     }
-    private func sf4DamageNumberView(_ popup: DuelDamagePopup) -> some View {
+    private func sf4DamageNumberView(_ popup: DuelDamagePopup, compact: Bool = false) -> some View {
         let gradient: LinearGradient
         let glowColor: Color
-        let size: CGFloat
+        let baseSize: CGFloat
         switch popup.kind {
         case .critical, .headshot:
             gradient = LinearGradient(
@@ -3417,34 +3415,35 @@ private struct DuelMatchContent: View {
                 startPoint: .top, endPoint: .bottom
             )
             glowColor = Color(red: 1.0, green: 0.56, blue: 0.12).opacity(0.65)
-            size = 36
+            baseSize = 36
         case .shadow:
             gradient = LinearGradient(
                 colors: [Color(red: 0.86, green: 0.98, blue: 1.0), Color(red: 0.42, green: 0.88, blue: 1.0), Color(red: 0.36, green: 0.46, blue: 0.96)],
                 startPoint: .top, endPoint: .bottom
             )
             glowColor = Color(red: 0.36, green: 0.78, blue: 1.0).opacity(0.60)
-            size = 33
+            baseSize = 33
         case .chip:
             gradient = LinearGradient(
                 colors: [Color(red: 0.90, green: 0.93, blue: 0.96), Color(red: 0.68, green: 0.74, blue: 0.82)],
                 startPoint: .top, endPoint: .bottom
             )
             glowColor = Color.clear
-            size = 24
+            baseSize = 24
         case .normal:
             gradient = LinearGradient(
                 colors: [Color.white, Color(red: 0.95, green: 0.90, blue: 0.78)],
                 startPoint: .top, endPoint: .bottom
             )
             glowColor = Color.black.opacity(0.35)
-            size = 30
+            baseSize = 30
         }
+        let size = compact ? (baseSize * 0.62) : baseSize
         return Text("\(popup.amount)")
             .font(.system(size: size, weight: .black, design: .serif).italic().monospacedDigit())
             .foregroundStyle(gradient)
-            .shadow(color: Color.black.opacity(0.95), radius: 1.2, x: 0, y: 2.2)
-            .shadow(color: glowColor, radius: 6, x: 0, y: 0)
+            .shadow(color: Color.black.opacity(0.95), radius: compact ? 0.9 : 1.2, x: 0, y: compact ? 1.4 : 2.2)
+            .shadow(color: glowColor, radius: compact ? 3 : 6, x: 0, y: 0)
             .transition(.scale(scale: 1.42).combined(with: .opacity))
             .id(popup.id)
     }
