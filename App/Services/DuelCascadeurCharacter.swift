@@ -167,6 +167,7 @@ final class DuelCascadeurCharacterAsset {
     let rightHandNodeIndex: Int?
     let leftHandNodeIndex: Int?
     let rightForearmNodeIndex: Int?
+    let leftForearmNodeIndex: Int?
     let bladeNodeIndex: Int?
     let leftFootNodeIndex: Int?
     let rightFootNodeIndex: Int?
@@ -174,6 +175,11 @@ final class DuelCascadeurCharacterAsset {
     let chestNodeIndex: Int?
     let neckNodeIndex: Int?
     let headNodeIndex: Int?
+    let scapularLNodeIndex: Int?
+    let scapularRNodeIndex: Int?
+    let clavicleLNodeIndex: Int?
+    let clavicleRNodeIndex: Int?
+    let bicepsTwistRNodeIndex: Int?
     let alternateLeftFootNodeIndex: Int?
     let alternateRightFootNodeIndex: Int?
     let alternateRightHandNodeIndex: Int?
@@ -200,6 +206,10 @@ final class DuelCascadeurCharacterAsset {
     static let rightForearmCandidates = [
         "forearm_r", "Forearm_R", "forearm.R", "RightForeArm", "mixamorig:RightForeArm",
         "Bip001 R Forearm", "J_Bip_R_LowerArm", "hand_r", "Hand_R"
+    ]
+    static let leftForearmCandidates = [
+        "forearm_l", "Forearm_L", "forearm.L", "LeftForeArm", "mixamorig:LeftForeArm",
+        "Bip001 L Forearm", "J_Bip_L_LowerArm", "hand_l", "Hand_L"
     ]
     static let leftFootCandidates = [
         "LeftFoot", "mixamorig:LeftFoot", "foot_l", "foot.L", "Foot_L", "L_Foot", "Bip001 L Foot", "J_Bip_L_Foot"
@@ -314,6 +324,7 @@ final class DuelCascadeurCharacterAsset {
         bladeTipLocal: SIMD3<Float> = SIMD3<Float>(0, 0, 0.90),
         bladeSecondaryBoneIndex: Int? = nil,
         bladeSecondaryTipLocal: SIMD3<Float>? = nil,
+        leftHandIndex: Int? = nil,
         pelvisNodeIndex: Int? = nil,
         leftFootIndex: Int? = nil,
         rightFootIndex: Int? = nil
@@ -357,9 +368,11 @@ final class DuelCascadeurCharacterAsset {
             if isNonCombatLoop { continue }
 
             let isKickClip = lowClip.contains("kick") || (lowClip.contains("sweep") && !lowClip.contains("weapon"))
+            let isLeftHandChainClip = (lowClip.contains("chain") || lowClip.contains("ranged")) && leftHandIndex != nil
+            let isVerticalPlungeClip = lowClip.contains("ultimate") || lowClip.contains("down") || lowClip.contains("pillar")
             let hasTipTracker = isKickClip
                 ? (leftFootIndex != nil || rightFootIndex != nil)
-                : (bladeBoneIndex != nil)
+                : (isLeftHandChainClip ? (leftHandIndex != nil) : (bladeBoneIndex != nil))
 
             if hasTipTracker {
                 let sampleCount = max(4, min(150, Int((span / sampleDt).rounded(.up)) + 1))
@@ -370,6 +383,7 @@ final class DuelCascadeurCharacterAsset {
                 var prevBladeB: SIMD3<Float>? = nil
                 var prevFootL: SIMD3<Float>? = nil
                 var prevFootR: SIMD3<Float>? = nil
+                var prevHandL: SIMD3<Float>? = nil
                 var maxSpeed: Float = 0
                 var maxScore: Float = 0
 
@@ -383,6 +397,7 @@ final class DuelCascadeurCharacterAsset {
                     var v: Float = 0
                     var fwdZ: Float = -10
                     var fwdVel: Float = 0
+                    var downVel: Float = 0
                     if isKickClip {
                         if let lf = leftFootIndex {
                             let p = loadedModel.worldPosition(ofLocalPoint: .zero, onNode: lf, in: scratchPose)
@@ -402,12 +417,22 @@ final class DuelCascadeurCharacterAsset {
                             }
                             prevFootR = p
                         }
+                    } else if isLeftHandChainClip, let lh = leftHandIndex {
+                        // Track Xu Xiao's left hand on shadow_ranged_chain (true chain cast throw peak at f19=0.63s!).
+                        let p = loadedModel.worldPosition(ofLocalPoint: .zero, onNode: lh, in: scratchPose)
+                        fwdZ = max(fwdZ, p.z - pelvisZ)
+                        if let prev = prevHandL {
+                            v = max(v, simd_distance(p, prev) / stepSec)
+                            fwdVel = max(fwdVel, (p.z - prev.z) / stepSec)
+                        }
+                        prevHandL = p
                     } else if let bladeIdx = bladeBoneIndex {
                         let pA = loadedModel.worldPosition(ofLocalPoint: bladeTipLocal, onNode: bladeIdx, in: scratchPose)
                         fwdZ = max(fwdZ, pA.z - pelvisZ)
                         if let prev = prevBladeA {
                             v = max(v, simd_distance(pA, prev) / stepSec)
                             fwdVel = max(fwdVel, (pA.z - prev.z) / stepSec)
+                            downVel = max(downVel, (prev.y - pA.y) / stepSec)
                         }
                         prevBladeA = pA
                         if let tipB = bladeSecondaryTipLocal, let secIdx = bladeSecondaryBoneIndex ?? bladeBoneIndex {
@@ -416,14 +441,22 @@ final class DuelCascadeurCharacterAsset {
                             if let prev = prevBladeB {
                                 v = max(v, simd_distance(pB, prev) / stepSec)
                                 fwdVel = max(fwdVel, (pB.z - prev.z) / stepSec)
+                                downVel = max(downVel, (prev.y - pB.y) / stepSec)
                             }
                             prevBladeB = pB
                         }
                     }
                     speeds[s] = v
-                    // Reward genuine forward strike extension & forward velocity (rejects backward windup cock-backs!).
-                    let reachGate: Float = fwdZ > 0.25 ? (0.45 + min(2.4, fwdZ)) : 0.15
-                    let score = (v * 0.55 + max(0, fwdVel) * 0.90) * reachGate
+                    // Reward genuine forward strike extension & forward velocity, OR vertical downward plunge on ground-slam clips!
+                    let reachGate: Float
+                    let score: Float
+                    if isVerticalPlungeClip {
+                        reachGate = 0.55 + min(2.0, max(0, fwdZ))
+                        score = (v * 0.45 + max(0, fwdVel) * 0.55 + max(0, downVel) * 0.95) * reachGate
+                    } else {
+                        reachGate = fwdZ > 0.25 ? (0.45 + min(2.4, fwdZ)) : 0.15
+                        score = (v * 0.55 + max(0, fwdVel) * 0.90) * reachGate
+                    }
                     strikeScore[s] = score
                     let offsetSec = Float(s) * stepSec
                     if offsetSec <= span * 0.78 {
@@ -541,6 +574,12 @@ final class DuelCascadeurCharacterAsset {
         return (resolved, starts, strikePeaks, followThroughEnds)
     }
 
+    private static func findExactBone(in loadedModel: GLTFModel, named exactName: String) -> Int? {
+        if let exact = loadedModel.node(named: exactName) { return exact }
+        let target = exactName.lowercased()
+        return loadedModel.names.firstIndex { $0.lowercased() == target }
+    }
+
     private static func findBone(in loadedModel: GLTFModel, customName: String?, defaults: [String]) -> Int? {
         let lowerNames = loadedModel.names.map { $0.lowercased() }
         let candidates = (customName.map { [$0] } ?? []) + defaults
@@ -604,6 +643,7 @@ final class DuelCascadeurCharacterAsset {
         self.rightHandNodeIndex = rHandIdx
         self.leftHandNodeIndex = lHandIdx
         self.rightForearmNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.rightForearmCandidates)
+        self.leftForearmNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.leftForearmCandidates)
         self.bladeNodeIndex = bNodeIdx
         self.leftFootNodeIndex = lFootIdx
         self.rightFootNodeIndex = rFootIdx
@@ -612,6 +652,11 @@ final class DuelCascadeurCharacterAsset {
         self.chestNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.chestCandidates)
         self.neckNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.neckCandidates)
         self.headNodeIndex = Self.findBone(in: loadedModel, customName: nil, defaults: Self.headCandidates)
+        self.scapularLNodeIndex = Self.findExactBone(in: loadedModel, named: "scapular_l")
+        self.scapularRNodeIndex = Self.findExactBone(in: loadedModel, named: "scapular_r")
+        self.clavicleLNodeIndex = Self.findExactBone(in: loadedModel, named: "clavicle_l")
+        self.clavicleRNodeIndex = Self.findExactBone(in: loadedModel, named: "clavicle_r")
+        self.bicepsTwistRNodeIndex = Self.findExactBone(in: loadedModel, named: "biceps_twist_r")
 
         let tipLocal: SIMD3<Float> = {
             if let to = resolvedConfig.bladeTipOffset, to.count == 3 {
@@ -646,6 +691,7 @@ final class DuelCascadeurCharacterAsset {
             bladeTipLocal: tipLocal,
             bladeSecondaryBoneIndex: secondaryBoneIdx,
             bladeSecondaryTipLocal: secondaryTipLocal,
+            leftHandIndex: lHandIdx,
             pelvisNodeIndex: pelvisIdx,
             leftFootIndex: lFootIdx,
             rightFootIndex: rFootIdx
@@ -678,6 +724,7 @@ final class DuelCascadeurCharacterAsset {
                 bladeTipLocal: SIMD3<Float>(0, -0.35, 0),
                 bladeSecondaryBoneIndex: altLHand,
                 bladeSecondaryTipLocal: altLHand != nil ? SIMD3<Float>(0, 0.35, 0) : nil,
+                leftHandIndex: altLHand,
                 pelvisNodeIndex: altPelvis,
                 leftFootIndex: altLFoot,
                 rightFootIndex: altRFoot
@@ -1220,6 +1267,10 @@ final class DuelCascadeurCharacterInstance {
     private var lastHealthValue = -1
     private var wasImpaled = false
     private var impaleStartTick = 0
+    private var wasBeingThrown = false
+    private var throwStartTick = 0
+    private var wasChainCaptured = false
+    private var chainCaptureStartTick = 0
     private var wasAirborne = false
     private var jumpStartTick = 0
     private var stunStartTick = 0
@@ -1250,6 +1301,7 @@ final class DuelCascadeurCharacterInstance {
     private var alternateSoles: [SCNNode] = []
     private let originalEmission: [Any?]
     private let alternateOriginalEmission: [Any?]
+    private let faceMaterialIndices: Set<Int>
     private let defaultBodyMultiply: UIColor
     private let baseScale: Float
     private let alternateBaseScale: Float
@@ -1273,22 +1325,122 @@ final class DuelCascadeurCharacterInstance {
         "mat_monkey_pillar"
     ]
 
+    /// Safely merges `#pragma arguments` and body code into an existing SceneKit shader modifier
+    /// while preserving `#pragma transparent` and keeping `#pragma arguments` strictly above `#pragma body`.
+    private static func mergeShaderModifier(existing: String?, arguments: String?, body: String, marker: String) -> String {
+        if let ex = existing, ex.contains(marker) { return ex }
+        let base = existing ?? ""
+        let prefix: String
+        let oldBody: String
+        if let range = base.range(of: "#pragma body") {
+            prefix = String(base[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            oldBody = String(base[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            prefix = ""
+            oldBody = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var header = prefix
+        if let args = arguments, !args.isEmpty {
+            if let argRange = header.range(of: "#pragma arguments") {
+                header.insert(contentsOf: "\n\(args)", at: argRange.upperBound)
+            } else {
+                header = header.isEmpty ? "#pragma arguments\n\(args)" : "\(header)\n#pragma arguments\n\(args)"
+            }
+        }
+        let bodyJoined = oldBody.isEmpty ? "\(marker)\n\(body)" : "\(oldBody)\n\(marker)\n\(body)"
+        return header.isEmpty ? "#pragma body\n\(bodyJoined)" : "\(header)\n#pragma body\n\(bodyJoined)"
+    }
+
+    /// Shared parameterized Metal `.surface` template for ALL SF4 armor, leather, woven cloth, and weapons.
+    /// Eliminates per-material PSO duplication, kills PVC plastic shine, preserves forged-steel F0 reflectance,
+    /// fixes DirectX -Y normal maps cleanly via bitangent reflection, and removes double-AO crushing!
+    private static let sf4ArmorSurfaceArgs = """
+    float uMetalMin;
+    float uMetalMax;
+    float uClothMin;
+    float uClothMax;
+    float uIsCloak;
+    float uFlipNormalY;
+    """
+
+    private static let sf4ArmorSurfaceBody = """
+    {
+        float btLen = length(_surface.bitangent);
+        if (uFlipNormalY > 0.5 && btLen > 0.001) {
+            float3 bt = _surface.bitangent / btLen;
+            _surface.normal = normalize(_surface.normal - 2.0 * dot(_surface.normal, bt) * bt);
+        }
+        float3 nSurf = normalize(_surface.normal);
+        float3 vSurf = normalize(_surface.view);
+        if (dot(nSurf, vSurf) < 0.0) {
+            nSurf = -nSurf;
+            _surface.normal = nSurf;
+        }
+        float metal = smoothstep(0.24, 0.68, _surface.metalness);
+        _surface.metalness = metal;
+
+        // 3-tier physical GGX roughness from Unity Smoothness (`1 - _surface.roughness`):
+        // 1) Forged metal/gold (0.12..0.42), 2) Oiled leather & lacquer plates (0.44..0.60), 3) Matte woven cloth (0.78..0.95).
+        float invRough = saturate(1.0 - _surface.roughness);
+        float metalRough = clamp(mix(uMetalMin, uMetalMax, smoothstep(0.18, 0.84, invRough)), uMetalMin, uMetalMax);
+        float leatherMask = (1.0 - smoothstep(0.45, 0.70, invRough)) * (1.0 - uIsCloak);
+        float clothRough = clamp(mix(uClothMin, uClothMax, smoothstep(0.22, 0.78, invRough)), uClothMin, uClothMax);
+        float leatherRough = mix(0.44, 0.60, saturate((invRough - 0.30) / 0.38));
+        float dielectricRough = mix(clothRough, leatherRough, leatherMask);
+        float ao = saturate(_surface.ambientOcclusion);
+        _surface.roughness = saturate(mix(dielectricRough, metalRough, metal) + (1.0 - ao) * mix(0.05, 0.14, metal));
+
+        // Preserve authentic metallic F0 reflectance (no gray-plastic darkening!) and gentle micro-cavity grounding without double-AO crush.
+        float3 c = _surface.diffuse.rgb;
+        float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+        c = mix(float3(luma), c, mix(0.90, 0.94, metal));
+        float softCrevice = mix(0.84, 1.0, smoothstep(0.04, 0.65, ao));
+        float albedoGain = mix(mix(0.94, 0.84, smoothstep(0.32, 0.82, luma)), 0.98, metal);
+        _surface.diffuse.rgb = max(c * albedoGain * softCrevice, float3(0.0));
+    }
+    """
+
+    /// Light-gated `.fragment` grazing wrap: adds subtle Estevez-Kulla Charlie velvet sheen on cloth
+    /// and crisp forged-steel bevel catchlight ONLY where real directional/IBL lighting strikes (never glows in shadows!).
+    private static let sf4ArmorFragmentArgs = """
+    float uSheenAmt;
+    """
+
+    private static let sf4ArmorFragmentBody = """
+    {
+        float litLum = dot(_output.color.rgb, float3(0.2126, 0.7152, 0.0722));
+        float lightGate = smoothstep(0.03, 0.24, litLum);
+        if (lightGate > 0.001) {
+            float ndv = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
+            float fres = 1.0 - ndv;
+            float fres2 = fres * fres;
+            float fres4 = fres2 * fres2;
+            float metal = saturate(_surface.metalness);
+            float ao = saturate(_surface.ambientOcclusion);
+            float sinTheta = sqrt(max(0.001, 1.0 - ndv * ndv));
+            float charlieSheen = pow(sinTheta, 2.8) * (1.0 - metal) * uSheenAmt * ao * lightGate;
+            float3 clothTint = _surface.diffuse.rgb * 0.45 + float3(0.045, 0.042, 0.050);
+            float steelMask = smoothstep(0.62, 0.92, metal);
+            float steelEdge = steelMask * fres4 * ao * (1.0 - saturate(_surface.roughness)) * lightGate;
+            float3 steelTint = (_surface.diffuse.rgb * 0.72 + float3(0.18, 0.17, 0.15));
+            _output.color.rgb += clothTint * charlieSheen + steelTint * steelEdge * 0.22;
+        }
+    }
+    """
+
     /// Restores authentic Shadow Fight 4 PBR material realism on Unity-ported armor, cloth, cloak,
-    /// weapon, Shadow Beast, and Jingu Pillar meshes:
-    ///   1. Binds dropped baked Ambient Occlusion from `MR.R` (`textureComponents = .red`).
-    ///   2. Inverts Unity Smoothness (`MR.G`) -> physical GGX Roughness (matte 0.76..0.96 cloth/capes,
-    ///      crisp 0.14..0.38 forged steel & gold armor/weapons — eliminating the PVC plastic sheen!).
-    ///   3. Sharpens JPEG-ringed metallic masks, applies deep AO cavity grounding, subtle woven-fabric
-    ///      grazing sheen, and double-sided normal hemisphere guarding for cloaks.
+    /// weapon, Shadow Beast, and Jingu Pillar meshes (plus public fallback armor/weapons).
     static func applySF4PBRCalibration(to root: SCNNode) {
-        let sf4Marker = "// duel.sf4-pbr-calibration"
-        let publicClothMarker = "// duel.public-cloth-floor"
+        let sf4Marker = "// duel.sf4-pbr-calibration-v2"
+        let sf4FragMarker = "// duel.sf4-pbr-frag-v2"
+        let publicClothMarker = "// duel.public-cloth-floor-v2"
         root.enumerateHierarchy { node, _ in
             guard let geom = node.geometry else { return }
             for mat in geom.materials {
                 guard mat.lightingModel == .physicallyBased else { continue }
                 let mn = (mat.name ?? "").lowercased()
                 let isSF4Packed = sf4UnityPackedPrefixes.contains { mn.hasPrefix($0) }
+                let isDirectXNormal = mn.contains("monkey_king_staff") || mn.contains("legion_king_cloak") || mn.contains("tripo_mat_2d054047")
                 if isSF4Packed {
                     let isWeapon = mn.contains("wpn") || mn.contains("staff") || mn.contains("pillar")
                     let isCloak = mn.contains("cloak") || mn.contains("tie")
@@ -1303,35 +1455,32 @@ final class DuelCascadeurCharacterInstance {
                         mat.ambientOcclusion.minificationFilter = mat.roughness.minificationFilter
                         mat.ambientOcclusion.magnificationFilter = mat.roughness.magnificationFilter
                         mat.ambientOcclusion.mipFilter = mat.roughness.mipFilter
-                        mat.ambientOcclusion.intensity = 1.0
+                        mat.ambientOcclusion.intensity = 0.85
                     }
 
                     // Enhance engraved armor & weapon relief while keeping cloth folds natural.
                     if mat.normal.contents != nil {
-                        let targetNormal: CGFloat = isWeapon ? 1.28 : (isCloak ? 1.06 : 1.22)
+                        let targetNormal: CGFloat = isWeapon ? 1.24 : (isCloak ? 1.04 : 1.18)
                         mat.normal.intensity = max(mat.normal.intensity, targetNormal)
                     }
 
-                    let shaderSnippet: String
+                    var mods = mat.shaderModifiers ?? [:]
                     if isBeast {
                         mat.metalness.contents = NSNumber(value: Float(0.0))
                         mat.metalness.intensity = 0.0
-                        shaderSnippet = """
-                        \n\(sf4Marker)
+                        let beastBody = """
                         {
                             if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
                             float invRough = saturate(1.0 - _surface.roughness);
                             float ao = saturate(_surface.ambientOcclusion);
-                            // Matte light-absorbing Shadow Matter obsidian (ZERO glossy black-latex plastic specular!).
                             _surface.metalness = 0.0;
-                            float beastRough = clamp(mix(0.84, 0.95, invRough), 0.84, 0.96);
+                            float beastRough = clamp(mix(0.82, 0.94, invRough), 0.82, 0.95);
                             _surface.roughness = saturate(beastRough + (1.0 - ao) * 0.05);
-                            float cavity = mix(0.36, 0.88, smoothstep(0.08, 0.86, ao));
+                            float cavity = mix(0.44, 0.92, smoothstep(0.08, 0.86, ao));
                             float topSculpt = max(0.0, _surface.normal.y) * ao;
-                            _surface.diffuse.rgb = max(_surface.diffuse.rgb * float3(0.56, 0.62, 0.88) * cavity, float3(0.028, 0.032, 0.064))
+                            _surface.diffuse.rgb = max(_surface.diffuse.rgb * float3(0.56, 0.62, 0.88) * cavity, float3(0.032, 0.036, 0.068))
                                 + float3(0.024, 0.026, 0.052) * topSculpt;
 
-                            // Bold pulsing cyan-violet shadow vein fissures in seamless 3D position space (zero UV island seams!) + grazing Fresnel rim!
                             float ndv = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
                             float fres = pow(1.0 - ndv, 2.7);
                             float3 sp = _surface.position.xyz * 6.5;
@@ -1340,90 +1489,73 @@ final class DuelCascadeurCharacterInstance {
                             float vein = smoothstep(0.11, 0.0, min(wave1, wave2)) * (0.55 + 0.45 * (1.0 - ao));
                             float pulse = 0.55 + 0.45 * sin(scn_frame.time * 3.2 + sp.y * 0.8);
                             float3 veinColor = mix(float3(0.48, 0.24, 1.0), float3(0.24, 0.88, 1.0), pulse);
-                            float3 veinGlow = veinColor * vein * 1.55;
-                            float3 rimGlow = mix(float3(0.42, 0.20, 0.92), float3(0.24, 0.86, 1.0), fres) * fres * 0.98;
+                            float3 veinGlow = veinColor * vein * 1.48;
+                            float3 rimGlow = mix(float3(0.42, 0.20, 0.92), float3(0.24, 0.86, 1.0), fres) * fres * 0.92;
                             _surface.emission.rgb += veinGlow + rimGlow;
                         }
                         """
-                    } else {
-                        let metalMin = isWeapon ? "0.12" : "0.16"
-                        let metalMax = isWeapon ? "0.31" : "0.38"
-                        let clothMin = isCloak ? "0.82" : "0.76"
-                        let clothMax = isCloak ? "0.97" : "0.95"
-                        let sheenAmt = isCloak ? "0.080" : "0.055"
-                        shaderSnippet = """
-                        \n\(sf4Marker)
-                        {
-                            if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
-                            float metal = smoothstep(0.22, 0.70, _surface.metalness);
-                            _surface.metalness = metal;
-
-                            float invRough = saturate(1.0 - _surface.roughness);
-                            float clothRough = clamp(mix(\(clothMin), \(clothMax), smoothstep(0.38, 0.82, invRough)), \(clothMin), \(clothMax));
-                            float metalRough = clamp(mix(\(metalMin), \(metalMax), smoothstep(0.26, 0.72, invRough)), \(metalMin), \(metalMax));
-                            float finalRough = mix(clothRough, metalRough, metal);
-
-                            float ao = saturate(_surface.ambientOcclusion);
-                            float cavity = mix(0.56, 1.0, smoothstep(0.06, 0.88, ao));
-                            _surface.roughness = saturate(finalRough + (1.0 - ao) * mix(0.08, 0.18, metal));
-
-                            float3 c = _surface.diffuse.rgb;
-                            float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
-                            c = mix(float3(luma), c, mix(0.84, 0.88, metal));
-                            float brightDamp = mix(0.90, 0.76, smoothstep(0.26, 0.76, luma));
-                            float metalDamp = mix(0.95, 0.84, smoothstep(0.30, 0.82, luma));
-                            c *= mix(brightDamp, metalDamp, metal) * cavity;
-
-                            float ndv = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
-                            float fres = 1.0 - ndv;
-                            float fres2 = fres * fres;
-                            float fres4 = fres2 * fres2;
-                            // Estevez-Kulla Charlie Sheen velvet/linen grazing wrap (strictly matte non-metal cloth).
-                            float sinTheta = sqrt(max(0.001, 1.0 - ndv * ndv));
-                            float charlieSheen = pow(sinTheta, 2.8) * (1.0 - metal) * \(sheenAmt) * ao;
-                            c += (c * 0.52 + float3(0.055, 0.052, 0.060)) * charlieSheen;
-                            _surface.diffuse.rgb = max(c, float3(0.0));
-                            // Anisotropic brushed-steel grain + forged-steel bevel catchlight (strictly metal-only, UV-locked).
-                            float steelMask = smoothstep(0.65, 0.94, metal);
-                            float brushedGrain = sin(dot(_surface.diffuseTexcoord, float2(185.0, 28.0))) * 0.042;
-                            _surface.roughness = saturate(_surface.roughness + brushedGrain * steelMask);
-                            float steelEdge = steelMask * fres4 * ao * (1.0 - finalRough);
-                            _surface.emission.rgb += (c * 0.65 + float3(0.15, 0.14, 0.11)) * steelEdge * 0.26;
-                        }
-                        """
-                    }
-                    var mods = mat.shaderModifiers ?? [:]
-                    let existing = mods[.surface] ?? ""
-                    if !existing.contains(sf4Marker) {
-                        mods[.surface] = existing.contains("#pragma body")
-                            ? existing + shaderSnippet
-                            : "#pragma body\n" + existing + shaderSnippet
+                        mods[.surface] = Self.mergeShaderModifier(existing: mods[.surface], arguments: nil, body: beastBody, marker: sf4Marker)
                         mat.shaderModifiers = mods
+                    } else {
+                        mods[.surface] = Self.mergeShaderModifier(
+                            existing: mods[.surface],
+                            arguments: Self.sf4ArmorSurfaceArgs,
+                            body: Self.sf4ArmorSurfaceBody,
+                            marker: sf4Marker
+                        )
+                        mods[.fragment] = Self.mergeShaderModifier(
+                            existing: mods[.fragment],
+                            arguments: Self.sf4ArmorFragmentArgs,
+                            body: Self.sf4ArmorFragmentBody,
+                            marker: sf4FragMarker
+                        )
+                        mat.shaderModifiers = mods
+                        mat.setValue(NSNumber(value: Float(isWeapon ? 0.12 : 0.15)), forKey: "uMetalMin")
+                        mat.setValue(NSNumber(value: Float(isWeapon ? 0.34 : 0.42)), forKey: "uMetalMax")
+                        mat.setValue(NSNumber(value: Float(isCloak ? 0.82 : 0.78)), forKey: "uClothMin")
+                        mat.setValue(NSNumber(value: Float(isCloak ? 0.95 : 0.93)), forKey: "uClothMax")
+                        mat.setValue(NSNumber(value: Float(isCloak ? 1.0 : 0.0)), forKey: "uIsCloak")
+                        mat.setValue(NSNumber(value: Float(isDirectXNormal ? 1.0 : 0.0)), forKey: "uFlipNormalY")
+                        mat.setValue(NSNumber(value: Float(isCloak ? 0.085 : 0.055)), forKey: "uSheenAmt")
                     }
                 } else if mat.roughness.contents != nil && !(mat.roughness.contents is NSNumber) {
-                    // Public fallback glTF models already store Roughness in G; enforce a matte cloth floor
-                    // on dielectric surfaces + Charlie Sheen velvet grazing while metals keep brushed-steel sheen.
-                    let clothFloorSnippet = """
-                    \n\(publicClothMarker)
-                    {
-                        float metal = smoothstep(0.20, 0.60, _surface.metalness);
-                        float dMask = 1.0 - metal;
-                        _surface.roughness = mix(_surface.roughness, max(_surface.roughness, 0.76), dMask);
-                        float ndvPub = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
-                        float sinPub = sqrt(max(0.001, 1.0 - ndvPub * ndvPub));
-                        float charliePub = pow(sinPub, 2.9) * dMask * 0.045;
-                        _surface.diffuse.rgb += (_surface.diffuse.rgb * 0.45 + float3(0.04)) * charliePub;
-                        float brushedPub = sin(dot(_surface.diffuseTexcoord, float2(175.0, 26.0))) * 0.032;
-                        _surface.roughness = saturate(_surface.roughness + brushedPub * metal);
+                    // Bind dropped MR.R AO on public Tripo armor mesh too!
+                    if mn.contains("tripo_mat_2d054047"), mat.ambientOcclusion.contents == nil, let packedMR = mat.roughness.contents {
+                        mat.ambientOcclusion.contents = packedMR
+                        mat.ambientOcclusion.textureComponents = .red
+                        mat.ambientOcclusion.intensity = 0.85
                     }
-                    """
                     var mods = mat.shaderModifiers ?? [:]
                     let existing = mods[.surface] ?? ""
                     if !existing.contains(publicClothMarker) && !existing.contains("// duel.face-normal-guard") {
-                        mods[.surface] = existing.contains("#pragma body")
-                            ? existing + clothFloorSnippet
-                            : "#pragma body\n" + existing + clothFloorSnippet
+                        let publicSurfaceArgs = "float uFlipNormalY;"
+                        let publicSurfaceBody = """
+                        {
+                            float btLen = length(_surface.bitangent);
+                            if (uFlipNormalY > 0.5 && btLen > 0.001) {
+                                float3 bt = _surface.bitangent / btLen;
+                                _surface.normal = normalize(_surface.normal - 2.0 * dot(_surface.normal, bt) * bt);
+                            }
+                            float metal = smoothstep(0.22, 0.62, _surface.metalness);
+                            float dMask = 1.0 - metal;
+                            _surface.roughness = mix(clamp(_surface.roughness, 0.16, 0.44), max(_surface.roughness, 0.78), dMask);
+                        }
+                        """
+                        mods[.surface] = Self.mergeShaderModifier(
+                            existing: mods[.surface],
+                            arguments: publicSurfaceArgs,
+                            body: publicSurfaceBody,
+                            marker: publicClothMarker
+                        )
+                        mods[.fragment] = Self.mergeShaderModifier(
+                            existing: mods[.fragment],
+                            arguments: Self.sf4ArmorFragmentArgs,
+                            body: Self.sf4ArmorFragmentBody,
+                            marker: sf4FragMarker
+                        )
                         mat.shaderModifiers = mods
+                        mat.setValue(NSNumber(value: Float(isDirectXNormal ? 1.0 : 0.0)), forKey: "uFlipNormalY")
+                        mat.setValue(NSNumber(value: Float(0.050)), forKey: "uSheenAmt")
                     }
                 }
             }
@@ -1431,11 +1563,15 @@ final class DuelCascadeurCharacterInstance {
     }
 
     /// Partitions head/face/neck meshes onto `DuelLightingCategory.characterHead` with `castsShadow = false`,
-    /// and calibrates sculpted SF4 dielectric skin PBR (albedo highlight normalization, natural 0.44-0.60 specular
-    /// roll-off, and energy-conserving hemoglobin terminator warmth).
-    private static func configureHeadAndShadowIsolation(root: SCNNode) {
+    /// eliminates flipped-winding dark shadows on Meshy/photogrammetry heads (smooth view-hemisphere bias,
+    /// NO destructive normal inversion!), separates skin vs hair via chroma/luma mask, and disables UV-gutter
+    /// mipmap bleed. Returns the exact `ObjectIdentifier` set of isolated head materials.
+    @discardableResult
+    private static func configureHeadAndShadowIsolation(root: SCNNode) -> Set<ObjectIdentifier> {
         let headKeywords = ["head", "face", "neck", "likeness", "donor"]
-        let skinMatKeywords = ["skin", "likeness", "material.001", "head", "neck"]
+        let strictSkinMatKeywords = ["skin", "likeness", "head", "neck"]
+        let weaponMeshKeywords = ["weapon", "sword", "odachi", "staff", "blade", "axe", "kunai", "spear"]
+        var faceMatIDs: Set<ObjectIdentifier> = []
         root.enumerateHierarchy { node, _ in
             let nodeName = (node.name ?? "").lowercased()
             guard let geom = node.geometry else {
@@ -1443,37 +1579,63 @@ final class DuelCascadeurCharacterInstance {
                 return
             }
             let geomName = (geom.name ?? "").lowercased()
+            let nodeLooksHead = headKeywords.contains { nodeName.contains($0) || geomName.contains($0) }
             let hasSkinMat = geom.materials.contains { mat in
                 let mn = (mat.name ?? "").lowercased()
-                return skinMatKeywords.contains { mn.contains($0) }
+                if strictSkinMatKeywords.contains(where: { mn.contains($0) }) { return true }
+                // Restrict generic Blender `"material.001"` strictly to head/portrait nodes (NEVER armor bodies!).
+                if mn.contains("material.001") && (nodeLooksHead || nodeName.contains("portrait") || geomName.contains("portrait")) {
+                    return true
+                }
+                return false
             }
-            let isHeadMesh = headKeywords.contains { nodeName.contains($0) || geomName.contains($0) } || hasSkinMat
+            let isHeadMesh = nodeLooksHead || hasSkinMat
             if isHeadMesh {
                 node.castsShadow = false
                 node.categoryBitMask = DuelLightingCategory.characterHead
-                let faceMarker = "// duel.face-normal-guard"
+                let faceMarker = "// duel.face-normal-guard-v2"
                 let faceNormalFix = """
-                \n\(faceMarker)
                 {
-                    // Smooth outward vertex normals + front-hemisphere guard eliminate any dark back-face blotches.
-                    if (dot(_surface.normal, _surface.view) < 0.0) { _surface.normal = -_surface.normal; }
-                    float ndvFace = saturate(dot(normalize(_surface.normal), normalize(_surface.view)));
+                    // Smooth view-hemisphere alignment rescues flipped Meshy/photogrammetry triangles WITHOUT
+                    // ever inverting an angled face upside-down into pure black!
+                    float3 nFace = normalize(_surface.normal);
+                    float3 vFace = normalize(_surface.view);
+                    float ndvRaw = dot(nFace, vFace);
+                    if (ndvRaw < 0.12) {
+                        float rescue = saturate((0.12 - ndvRaw) / 0.55);
+                        nFace = normalize(mix(nFace, vFace, rescue * 0.65));
+                        _surface.normal = nFace;
+                    }
+                    float ndvFace = saturate(dot(nFace, vFace));
                     float rimFace = 1.0 - ndvFace;
-                    // Gentle warm hemoglobin subsurface wrap across cheek/jaw terminator (never darkens faces!).
-                    float sssTerminator = pow(rimFace, 1.8) * (1.0 - rimFace * 0.72);
-                    _surface.diffuse.rgb += _surface.diffuse.rgb * float3(0.14, 0.055, 0.030) * sssTerminator;
-                    _surface.roughness = clamp(_surface.roughness, 0.64, 0.80);
+
+                    // Chroma/luma skin-vs-hair mask on shared photogrammetry head textures:
+                    // Skin receives soft matte warmth + subtle bounce floor; hair keeps crisp dark sheen with zero pink tint!
+                    float3 col = _surface.diffuse.rgb;
+                    float maxC = max(col.r, max(col.g, col.b));
+                    float minC = min(col.r, min(col.g, col.b));
+                    float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
+                    float warmChroma = saturate((col.r - col.b) * 3.8);
+                    float skinMask = smoothstep(0.07, 0.22, luma) * smoothstep(0.08, 0.30, warmChroma) * (1.0 - smoothstep(0.68, 0.90, maxC - minC));
+
+                    float sssTerminator = pow(rimFace, 1.8) * (1.0 - rimFace * 0.72) * skinMask;
+                    _surface.diffuse.rgb += col * float3(0.11, 0.045, 0.022) * sssTerminator;
+                    // Subtle warm skin-only shadow floor guarantees brow/jaw/3-quarter-away contours stay sculpted, never black!
+                    _surface.emission.rgb += col * float3(0.090, 0.076, 0.068) * skinMask;
+                    _surface.roughness = mix(0.44, clamp(_surface.roughness, 0.56, 0.72), skinMask);
                 }
                 """
                 for mat in geom.materials {
+                    faceMatIDs.insert(ObjectIdentifier(mat))
                     mat.isDoubleSided = true
                     var mods = mat.shaderModifiers ?? [:]
-                    let existing = mods[.surface] ?? ""
-                    if !existing.contains(faceMarker) {
-                        mods[.surface] = existing.contains("#pragma body")
-                            ? existing + faceNormalFix
-                            : "#pragma body\n" + existing + faceNormalFix
-                        mat.shaderModifiers = mods
+                    mods[.surface] = Self.mergeShaderModifier(existing: mods[.surface], arguments: nil, body: faceNormalFix, marker: faceMarker)
+                    mat.shaderModifiers = mods
+                    // Kill UV-gutter dark brown mipmap bleed on photogrammetry head textures (XuXiao_ProvidedHead)!
+                    if mat.diffuse.contents != nil && !(mat.diffuse.contents is UIColor) {
+                        mat.diffuse.mipFilter = .none
+                        mat.diffuse.minificationFilter = .linear
+                        mat.diffuse.magnificationFilter = .linear
                     }
                     // Skin is strictly dielectric; kill stray metallic texture channels that crush faces to black.
                     mat.metalness.contents = NSNumber(value: Float(0.0))
@@ -1484,19 +1646,21 @@ final class DuelCascadeurCharacterInstance {
                     mat.ambientOcclusion.contents = nil
                     mat.ambientOcclusion.intensity = 0.0
                     if let roughNum = mat.roughness.contents as? NSNumber {
-                        if roughNum.floatValue < 0.64 {
-                            mat.roughness.contents = NSNumber(value: Float(0.68))
+                        if roughNum.floatValue < 0.58 {
+                            mat.roughness.contents = NSNumber(value: Float(0.64))
                         }
                     } else if mat.roughness.contents != nil {
-                        mat.roughness.intensity = max(mat.roughness.intensity, 0.76)
+                        mat.roughness.intensity = max(mat.roughness.intensity, 0.70)
                     }
                 }
             } else {
-                node.castsShadow = true
+                let isWeaponSubmesh = weaponMeshKeywords.contains { nodeName.contains($0) || geomName.contains($0) }
+                node.castsShadow = !isWeaponSubmesh
                 node.categoryBitMask = DuelLightingCategory.world
             }
         }
         applySF4PBRCalibration(to: root)
+        return faceMatIDs
     }
 
     init(_ asset: DuelCascadeurCharacterAsset) {
@@ -1523,10 +1687,18 @@ final class DuelCascadeurCharacterInstance {
         modelContainer.name = "duel.\(asset.hero.rawValue).cascadeur"
         modelContainer.addChildNode(instance.root)
         // Bodies cast crisp directional sunlight shadows on the courtyard; heads use isolated clean face lighting.
-        Self.configureHeadAndShadowIsolation(root: instance.root)
+        let faceIDs = Self.configureHeadAndShadowIsolation(root: instance.root)
+        var resolvedFaceIndices: Set<Int> = []
+        for (idx, mat) in instance.materials.enumerated() where faceIDs.contains(ObjectIdentifier(mat)) {
+            resolvedFaceIndices.insert(idx)
+        }
+        self.faceMaterialIndices = resolvedFaceIndices
 
         // Discover non-mesh secondary joint bones (hair / cloak / sash / ribbon) for 60Hz Verlet cloth physics.
-        let swayKeywords = ["hair", "ponytail", "ribbon", "sash", "cloak", "cape", "cloth", "tail"]
+        // Exclude `"cape"` on Xu Xiao's fallback rig so heavy rear cloak bones never blow forward over his arms!
+        let swayKeywords = asset.hero == .gale
+            ? ["hair", "ponytail", "ribbon", "sash", "tail"]
+            : ["hair", "ponytail", "ribbon", "sash", "cloak", "cape", "cloth", "tail"]
         self.secondarySwayNodes = instance.nodes.filter { node in
             guard node.geometry == nil else { return false }
             let nm = (node.name ?? "").lowercased()
@@ -1534,16 +1706,27 @@ final class DuelCascadeurCharacterInstance {
         }
         self.verletCloth = self.secondarySwayNodes.isEmpty ? nil : DuelVerletClothSolver(nodes: self.secondarySwayNodes)
 
-        // Auto-normalize height to ~1.82m (handles cm-exported FBX/GLB or arbitrary Meshy scale).
+        // Normalize stature by true anatomical head-top height (ignoring tall rear collar spikes / horns
+        // that previously shrunk Xu Xiao down to 0.932!), then apply subtle SF4 heroic martial-arts mass!
         let (minB, maxB) = instance.root.boundingBox
-        let rawHeight = maxB.y - minB.y
+        let rawBoxHeight = maxB.y - minB.y
+        let headCrownHeight: Float? = {
+            guard let hIdx = asset.headNodeIndex, instance.nodes.indices.contains(hIdx) else { return nil }
+            let headY = instance.nodes[hIdx].simdConvertPosition(.zero, to: instance.root).y
+            let measured = (headY + 0.14) - minB.y
+            guard measured.isFinite, rawBoxHeight > 0.01, measured > rawBoxHeight * 0.72, measured <= rawBoxHeight * 1.05 else { return nil }
+            return measured
+        }()
+        let rawHeight = headCrownHeight ?? rawBoxHeight
         let targetHeight = asset.config.heightMeters ?? 1.82
         if rawHeight.isFinite && rawHeight > 0.01 && (rawHeight < 0.7 || rawHeight > 3.2 || asset.config.heightMeters != nil) {
             baseScale = targetHeight / rawHeight
         } else {
             baseScale = 1.0
         }
-        instance.root.scale = SCNVector3(baseScale, baseScale, baseScale)
+        let initMassXZ: Float = (asset.hero == .gale) ? 1.12 : (asset.hero == .liu ? 1.07 : 1.08)
+        let initMassY: Float = (asset.hero == .gale) ? 1.03 : (asset.hero == .wuYong ? 1.02 : 1.01)
+        instance.root.scale = SCNVector3(baseScale * initMassXZ, baseScale * initMassY, baseScale * initMassXZ)
 
         // Pre-instantiate optional alternate form (Emperor -> Shadow Beast) hidden in container so
         // mid-round form swap is instantaneous with zero shader/buffer hitch!
@@ -1556,7 +1739,7 @@ final class DuelCascadeurCharacterInstance {
             let altRawH = altMax.y - altMin.y
             let altTargetH = targetHeight * 1.08
             let altScale: Float = (altRawH.isFinite && altRawH > 0.01) ? (altTargetH / altRawH) : 1.0
-            altInst.root.scale = SCNVector3(altScale, altScale, altScale)
+            altInst.root.scale = SCNVector3(altScale * 1.10, altScale * 1.03, altScale * 1.10)
             modelContainer.addChildNode(altInst.root)
             self.alternateInstance = altInst
             self.alternatePose = altModel.restPose
@@ -1581,7 +1764,7 @@ final class DuelCascadeurCharacterInstance {
             self.alternateFootIKSolver = nil
         }
 
-        // Mount right-hand weapon socket onto resolved hand bone.
+        // Mount right-hand weapon socket onto resolved hand bone (calibrated with SF4 PBR & castsShadow=false for GPU perf!).
         if let idx = asset.rightHandNodeIndex, instance.nodes.indices.contains(idx) {
             let socket = SCNNode()
             socket.name = "duel.weapon.socket.r"
@@ -1591,6 +1774,11 @@ final class DuelCascadeurCharacterInstance {
             if asset.config.embeddedWeapons != true, let weaponModel = asset.rightWeapon {
                 let inst = weaponModel.instantiate()
                 inst.root.name = "duel.weapon.mesh.r"
+                Self.applySF4PBRCalibration(to: inst.root)
+                inst.root.enumerateHierarchy { n, _ in
+                    n.castsShadow = false
+                    n.categoryBitMask = DuelLightingCategory.world
+                }
                 socket.addChildNode(inst.root)
                 self.rightWeaponInstance = inst
             } else {
@@ -1611,6 +1799,11 @@ final class DuelCascadeurCharacterInstance {
             if asset.config.embeddedWeapons != true, let weaponModel = asset.leftWeapon {
                 let inst = weaponModel.instantiate()
                 inst.root.name = "duel.weapon.mesh.l"
+                Self.applySF4PBRCalibration(to: inst.root)
+                inst.root.enumerateHierarchy { n, _ in
+                    n.castsShadow = false
+                    n.categoryBitMask = DuelLightingCategory.world
+                }
                 socket.addChildNode(inst.root)
                 self.leftWeaponInstance = inst
             } else {
@@ -1633,9 +1826,8 @@ final class DuelCascadeurCharacterInstance {
         }
         self.footIKSolver = primarySolePairs.isEmpty ? nil : DuelFootIKSolver(footNodes: primarySolePairs)
 
-        // Compact inner-cranium shadow proxy: strictly inscribed inside the upper skull
-        // (4.6cm radius = 9.2cm diameter vs >=14cm temple/cheek width across all 4 heroes) with color writes disabled,
-        // guaranteeing zero black poke-through on cheeks/ears at any camera or hit-flash angle while grounding the shadow.
+        // Compact inner-cranium shadow proxy: strictly inscribed inside the upper skull with color AND depth writes disabled
+        // so it casts a grounded head shadow onto the floor without EVER occluding depth inside facial geometry!
         func attachHeadShadowProxy(_ headBone: SCNNode, in container: SCNNode, scale: Float) {
             let r = CGFloat(0.046 / max(0.25, scale))
             let cranium = SCNSphere(radius: r)
@@ -1644,11 +1836,10 @@ final class DuelCascadeurCharacterInstance {
             mat.lightingModel = .constant
             mat.diffuse.contents = UIColor(white: 0.14, alpha: 1.0)
             mat.colorBufferWriteMask = []
+            mat.writesToDepthBuffer = false
             cranium.materials = [mat]
             let proxy = SCNNode(geometry: cranium)
             proxy.name = "duel.head.shadowProxy"
-            // Convert world-space cranium center (+6.2cm up, +0.8cm forward from head pivot in modelContainer meters)
-            // into headBone local space so pitched head bones (-20°/-56°) never push the sphere toward the cheek/ear!
             let headInContainer = headBone.simdConvertPosition(.zero, to: container)
             let centerInContainer = SIMD3<Float>(headInContainer.x, headInContainer.y + 0.062, headInContainer.z + 0.008)
             let localPos = headBone.simdConvertPosition(centerInContainer, from: container)
@@ -1721,6 +1912,76 @@ final class DuelCascadeurCharacterInstance {
         clip.sample(at: start + span * clamped, into: &target)
     }
 
+    /// Runtime bone-space repair for SF4 Unity-exported `scapular_l`/`scapular_r` shoulder pauldrons
+    /// (which carry a corrupted 95.4° / -29.88cm parent-space offset covering Xu Xiao's & Sun Deng's arms across all clips!)
+    /// and damping of Xu Xiao's frozen +29° `biceps_twist_r` forearm pinch on neutral/chain clips.
+    private func sanitizeRigPose(_ target: inout GLTFModel.Pose, role: DuelCascadeurCharacterAsset.ClipRole, model: GLTFModel) {
+        let pairs: [(Int?, Int?)] = [
+            (asset.scapularLNodeIndex, asset.clavicleLNodeIndex),
+            (asset.scapularRNodeIndex, asset.clavicleRNodeIndex)
+        ]
+        for (scapOpt, clavOpt) in pairs {
+            guard let sIdx = scapOpt,
+                  sIdx < target.translation.count,
+                  sIdx < model.restPose.translation.count else { continue }
+            let restT = model.restPose.translation[sIdx]
+            if simd_distance(target.translation[sIdx], restT) > 0.12 {
+                target.translation[sIdx] = restT
+                let restR = model.restPose.rotation[sIdx]
+                if let cIdx = clavOpt,
+                   cIdx < target.rotation.count,
+                   cIdx < model.restPose.rotation.count {
+                    let clavDelta = target.rotation[cIdx] * model.restPose.rotation[cIdx].inverse
+                    let follow = simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), clavDelta, 0.35)
+                    target.rotation[sIdx] = simd_normalize(follow * restR)
+                } else {
+                    target.rotation[sIdx] = restR
+                }
+            }
+        }
+        if asset.hero == .gale,
+           let bIdx = asset.bicepsTwistRNodeIndex,
+           bIdx < target.rotation.count,
+           bIdx < model.restPose.rotation.count,
+           (role == .idle || role == .walk || role == .backstep || role == .guardPose || role == .legionShadowChain) {
+            target.rotation[bIdx] = simd_normalize(
+                simd_slerp(target.rotation[bIdx], model.restPose.rotation[bIdx], 0.55)
+            )
+        }
+    }
+
+    private var heroMassXZ: Float {
+        switch asset.hero {
+        case .gale: return 1.12
+        case .wuYong: return 1.08
+        case .ember: return 1.08
+        case .liu: return 1.07
+        }
+    }
+
+    private var heroMassY: Float {
+        switch asset.hero {
+        case .gale: return 1.03
+        case .wuYong: return 1.02
+        case .ember: return 1.01
+        case .liu: return 1.01
+        }
+    }
+
+    private static func lowestSoleY(in soleNodes: [SCNNode]) -> Float? {
+        var lowest: Float?
+        for node in soleNodes {
+            let y = node.worldPosition.y
+            guard y.isFinite else { continue }
+            if let cur = lowest {
+                if y < cur { lowest = y }
+            } else {
+                lowest = y
+            }
+        }
+        return lowest
+    }
+
     func applyShowroomIdle(progress: Float = 0, alternateForm: Bool = false) {
         let useAlt = alternateForm && alternateInstance != nil
         showingAlternateForm = useAlt
@@ -1734,11 +1995,12 @@ final class DuelCascadeurCharacterInstance {
             alternatePose = curAlt
         } else {
             sample(.idle, progress: progress, into: &pose, alternate: false)
+            sanitizeRigPose(&pose, role: .idle, model: asset.model)
             for nodeIndex in asset.model.animated {
                 instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
             }
-            for material in instance.materials {
-                material.multiply.contents = defaultBodyMultiply
+            for (i, material) in instance.materials.enumerated() {
+                material.multiply.contents = faceMaterialIndices.contains(i) ? UIColor.white : defaultBodyMultiply
             }
         }
         modelContainer.opacity = 1
@@ -1753,11 +2015,12 @@ final class DuelCascadeurCharacterInstance {
             sample(.idle, progress: 0, into: &transition, alternate: false)
             pose.blend(toward: transition, weight: returnWeight, nodes: asset.model.animated)
         }
+        sanitizeRigPose(&pose, role: .weaponForward, model: asset.model)
         for nodeIndex in asset.model.animated {
             instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
         }
-        for material in instance.materials {
-            material.multiply.contents = defaultBodyMultiply
+        for (i, material) in instance.materials.enumerated() {
+            material.multiply.contents = faceMaterialIndices.contains(i) ? UIColor.white : defaultBodyMultiply
         }
         modelContainer.opacity = 1
     }
@@ -1765,18 +2028,39 @@ final class DuelCascadeurCharacterInstance {
     /// Ground-clamps the showroom rig's lowest boot sole cleanly ON TOP OF the pedestal stone (+4mm).
     func clampShowroomGround(targetY: Float = 0) {
         let activeSoles = showingAlternateForm ? alternateSoles : soles
-        guard let low = activeSoles.map({ $0.worldPosition.y }).min(), low.isFinite else { return }
+        guard let low = Self.lowestSoleY(in: activeSoles) else { return }
         let delta = max(-0.35, min(0.45, (targetY + 0.004) - low))
         modelContainer.position.y += delta
     }
 
-    /// World position of the fighter's left hand (used by Legion King's 3D 28-Link Shadow Chain emitter!).
+    /// World position of the fighter's left hand (used by Legion King's 3D 18-Link Shadow Chain emitter!).
     func leftHandWorldPosition(fallback: SIMD3<Float>) -> SIMD3<Float> {
         if let idx = asset.leftHandNodeIndex, instance.nodes.indices.contains(idx) {
             let w = instance.nodes[idx].simdWorldPosition
             if w.x.isFinite && w.y.isFinite { return w }
         }
         return fallback
+    }
+
+    /// World position of the fighter's chest/torso (used by Xu Xiao's Chain Snare & Torso Shackle Rings!).
+    func chestWorldPosition(fallback: SIMD3<Float>) -> SIMD3<Float> {
+        let activeNodes = showingAlternateForm ? (alternateInstance?.nodes ?? instance.nodes) : instance.nodes
+        let idx = showingAlternateForm
+            ? (asset.alternateChestNodeIndex ?? asset.alternateSpineNodeIndex)
+            : (asset.chestNodeIndex ?? asset.spineNodeIndex)
+        if let idx, activeNodes.indices.contains(idx) {
+            let w = activeNodes[idx].simdWorldPosition
+            if w.x.isFinite && w.y.isFinite { return w }
+        }
+        return fallback
+    }
+
+    /// World positions of the fighter's left & right boot sole markers for Dual-Foot Ground Contact Shadows.
+    func footSoleWorldPositions() -> (left: SIMD3<Float>?, right: SIMD3<Float>?) {
+        let activeSoles = showingAlternateForm ? alternateSoles : soles
+        let l: SIMD3<Float>? = activeSoles.count > 0 ? activeSoles[0].simdWorldPosition : nil
+        let r: SIMD3<Float>? = activeSoles.count > 1 ? activeSoles[1].simdWorldPosition : nil
+        return (l, r)
     }
 
     /// Applies an additive world-space rotation delta onto a skeleton bone regardless of rig bind axes.
@@ -1815,6 +2099,10 @@ final class DuelCascadeurCharacterInstance {
             lastHealthValue = fighter.health
             wasImpaled = false
             impaleStartTick = 0
+            wasBeingThrown = false
+            throwStartTick = 0
+            wasChainCaptured = false
+            chainCaptureStartTick = 0
             wasAirborne = false
             jumpStartTick = 0
             lastKnockdownValue = 0
@@ -1854,12 +2142,14 @@ final class DuelCascadeurCharacterInstance {
             lastFlashValue = fighter.flash
             lastHealthValue = fighter.health
 
-            if fighter.isImpaled {
-                if !wasImpaled {
-                    impaleStartTick = tick
-                }
-            }
+            if fighter.isImpaled && !wasImpaled { impaleStartTick = tick }
             wasImpaled = fighter.isImpaled
+
+            if fighter.isBeingThrown && !wasBeingThrown { throwStartTick = tick }
+            wasBeingThrown = fighter.isBeingThrown
+
+            if fighter.isChainCaptured && !wasChainCaptured { chainCaptureStartTick = tick }
+            wasChainCaptured = fighter.isChainCaptured
 
             let isNowAirborne = fighter.y > 0 || fighter.velocityY > 0
             if isNowAirborne && !wasAirborne {
@@ -1988,6 +2278,7 @@ final class DuelCascadeurCharacterInstance {
                     pose.blend(toward: transition, weight: weight, nodes: asset.model.animated)
                 }
             }
+            sanitizeRigPose(&pose, role: role, model: asset.model)
             if let pIdx = asset.pelvisNodeIndex,
                pIdx < pose.translation.count, pIdx < asset.model.restPose.translation.count {
                 let restPos = asset.model.restPose.translation[pIdx]
@@ -2034,10 +2325,14 @@ final class DuelCascadeurCharacterInstance {
             if !useAlternateForm, case .emperor(let emp) = arenaKit, emp.isBeastForm { return true }
             return false
         }()
-        let effectiveScale = baseScale * ((nonnaTrueShape || emperorFallbackBeastScale) ? 1.14 : 1.0)
-        instance.root.scale = SCNVector3(effectiveScale, effectiveScale, effectiveScale)
+        let formBoost: Float = (nonnaTrueShape || emperorFallbackBeastScale) ? 1.14 : 1.0
+        let sxz = baseScale * heroMassXZ * formBoost
+        let sy = baseScale * heroMassY * formBoost
+        instance.root.scale = SCNVector3(sxz, sy, sxz)
         if let altInst = alternateInstance {
-            altInst.root.scale = SCNVector3(alternateBaseScale, alternateBaseScale, alternateBaseScale)
+            let altXZ = alternateBaseScale * 1.10
+            let altY = alternateBaseScale * 1.03
+            altInst.root.scale = SCNVector3(altXZ, altY, altXZ)
         }
 
         // Smooth sub-frame X/Y interpolation for silky 120fps rendering without hit-stop snap-back.
@@ -2114,6 +2409,30 @@ final class DuelCascadeurCharacterInstance {
                 let ease = u * u * (3.0 - 2.0 * u)
                 roll = -fSign * (0.62 + ease * (.pi * 0.92))
             }
+        } else if fighter.isBeingThrown {
+            // Victim gripped in Stage 1 clinch then flipped overhead across the shoulder into ground slam!
+            let throwElapsed = max(0, Float(tick - throwStartTick) + subframeOffset)
+            let fSign = Float(fighter.facing)
+            if throwElapsed < 8 {
+                let u = min(1.0, throwElapsed / 8.0)
+                roll = -fSign * (0.14 + 0.20 * u)
+            } else {
+                let u = min(1.0, (throwElapsed - 8.0) / 10.0)
+                let ease = u * u * (3.0 - 2.0 * u)
+                roll = fSign * (0.34 + ease * (.pi * 0.85))
+            }
+        } else if fighter.isChainCaptured {
+            // Victim cinched by Xu Xiao's iron chain -> hoisted upside-down overhead -> slammed face-first into stone!
+            let chainElapsed = max(0, Float(tick - chainCaptureStartTick) + subframeOffset)
+            let fSign = Float(fighter.facing)
+            if chainElapsed < 4 {
+                let u = min(1.0, chainElapsed / 4.0)
+                roll = -fSign * (0.18 + 0.16 * u)
+            } else {
+                let u = min(1.0, (chainElapsed - 4.0) / 12.0)
+                let ease = u * u * (3.0 - 2.0 * u)
+                roll = fSign * (0.28 + ease * (.pi * 0.82))
+            }
         } else if fighter.knockdown > 0 && activeClipMap[.knockdown] == activeClipMap[.idle] {
             // Fallback visual tip when knockdown clip has not been authored yet.
             roll = -Float(fighter.facing) * .pi / 2
@@ -2155,6 +2474,46 @@ final class DuelCascadeurCharacterInstance {
             }
             if let idx = asset.rightForearmNodeIndex, instance.nodes.indices.contains(idx) {
                 Self.applyAdditiveWorldRotation(node: instance.nodes[idx], angle: armPitch * 0.55, worldAxis: pitchAxis)
+                if let upperArm = instance.nodes[idx].parent {
+                    Self.applyAdditiveWorldRotation(node: upperArm, angle: armPitch * 0.65, worldAxis: pitchAxis)
+                }
+            }
+        }
+
+        // Xu Xiao Attacker Chain-Slam Choreography: brace pull (Phase 1) -> violent overhead whip-to-ground slam (Phase 2)!
+        if fighter.hero == .gale, let attack = fighter.attack, attack.spawned, attack.move == .legionShadowChain {
+            let chainElapsed = max(0, Float(attack.age - attack.chargeTicks) + subframeOffset)
+            let pitchAxis = SIMD3<Float>(0, 0, 1)
+            let backDir = Float(fighter.facing)
+            let spinePitch: Float
+            let armPitch: Float
+            if chainElapsed < 4 {
+                let u = min(1.0, chainElapsed / 4.0)
+                // Lean back taut as the chains lock around the opponent!
+                spinePitch = backDir * (0.16 + 0.16 * u)
+                armPitch = backDir * (0.28 + 0.28 * u)
+            } else {
+                let u = min(1.0, (chainElapsed - 4.0) / 12.0)
+                // First half hoists high overhead; second half whips violently forward & downward into the ground slam!
+                if u < 0.48 {
+                    let h = u / 0.48
+                    spinePitch = backDir * (0.32 + 0.16 * h)
+                    armPitch = backDir * (0.56 + 0.54 * h)
+                } else {
+                    let s = (u - 0.48) / 0.52
+                    let slamEase = s * s
+                    spinePitch = backDir * (0.48 - 0.94 * slamEase)
+                    armPitch = backDir * (1.10 - 2.15 * slamEase)
+                }
+            }
+            if let idx = asset.spineNodeIndex, instance.nodes.indices.contains(idx) {
+                Self.applyAdditiveWorldRotation(node: instance.nodes[idx], angle: spinePitch * 0.52, worldAxis: pitchAxis)
+            }
+            if let idx = asset.chestNodeIndex, instance.nodes.indices.contains(idx) {
+                Self.applyAdditiveWorldRotation(node: instance.nodes[idx], angle: spinePitch * 0.48, worldAxis: pitchAxis)
+            }
+            if let idx = asset.leftForearmNodeIndex ?? asset.leftHandNodeIndex, instance.nodes.indices.contains(idx) {
+                Self.applyAdditiveWorldRotation(node: instance.nodes[idx], angle: armPitch * 0.45, worldAxis: pitchAxis)
                 if let upperArm = instance.nodes[idx].parent {
                     Self.applyAdditiveWorldRotation(node: upperArm, angle: armPitch * 0.65, worldAxis: pitchAxis)
                 }
@@ -2305,12 +2664,13 @@ final class DuelCascadeurCharacterInstance {
 
         // Preserve authored leaping attack arcs (Sun Deng heavy/weaponBack, kickUp, Shadow Beast leaping strikes)
         // instead of slamming them downward by -25cm with full ground-clamp!
+        let isCinematicCaptured = fighter.isImpaled || fighter.isBeingThrown || fighter.isChainCaptured
         let isLeapingGroundStrike = (fighter.hero == .ember && (role == .heavy || role == .weaponBack)) ||
             role == .kickUp || role == .emperorBeastShadowJump ||
             (useAlternateForm && (role == .kickForward || role == .weaponUp || role == .skill1 || role == .cross))
-        if fighter.y == 0 && fighter.knockdown == 0 && !fighter.isImpaled && !isRolling && role != .throwMove &&
+        if fighter.y == 0 && fighter.knockdown == 0 && !isCinematicCaptured && !isRolling && role != .throwMove &&
             !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation && !isLeapingGroundStrike,
-           let low = activeSoles.map({ $0.worldPosition.y }).min() {
+           let low = Self.lowestSoleY(in: activeSoles) {
             // Keep physical boot soles flush ON TOP OF courtyard stone (+2mm) — never buried or visibly hovering!
             root.position.y += max(-0.25, min(0.5, 0.002 - low))
             if crouchBlend > 0.01 {
@@ -2323,8 +2683,8 @@ final class DuelCascadeurCharacterInstance {
                 blendWeight: max(currentFootIKWeight, crouchBlend),
                 crouchFlexionScale: 1.0 + crouchBlend * 0.95
             )
-        } else if fighter.y == 0 && !fighter.isImpaled && !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation,
-                  let low = activeSoles.map({ $0.worldPosition.y }).min(), low < 0.002 {
+        } else if fighter.y == 0 && !isCinematicCaptured && !inquisitorSoaring && !isMonkeyPerched && !isMonkeyBakedElevation,
+                  let low = Self.lowestSoleY(in: activeSoles), low < 0.002 {
             // Floor-penetration-only guard for knockdown, getUp, roll, throw, and leaping strikes:
             // lifts buried soles/limbs cleanly back onto y=0 without ever dragging airborne leaps downward!
             root.position.y += min(0.55, 0.002 - low)
@@ -2353,6 +2713,7 @@ final class DuelCascadeurCharacterInstance {
         }()
 
         // Dynamic combat feedback emission & SF4 dark-ink shadow silhouette multiply.
+        let isPureFrostStasis = fighter.frozenTicks > 0 && !fighter.isImpaled && !fighter.isBeingThrown && !fighter.isChainCaptured
         let overrideEmission: UIColor?
         let weaponEmission: UIColor
         var bodyMultiply = useAlternateForm ? UIColor.white : defaultBodyMultiply
@@ -2360,7 +2721,15 @@ final class DuelCascadeurCharacterInstance {
             // Pierced on Wu Yong's Odachi: visceral crimson-steel impact flash!
             overrideEmission = UIColor(red: 0.48, green: 0.09, blue: 0.07, alpha: 1)
             weaponEmission = UIColor.black
-        } else if fighter.frozenTicks > 0 {
+        } else if fighter.isChainCaptured {
+            // Snared in Xu Xiao's Spectral Iron Shackles: eerie legion-cyan chain tension gleam!
+            overrideEmission = UIColor(red: 0.08, green: 0.30, blue: 0.44, alpha: 1)
+            weaponEmission = UIColor.black
+        } else if fighter.isBeingThrown {
+            // Caught in close-range SF4 Throw: crisp warm impact flash without turning victim frost-blue!
+            overrideEmission = fighter.flash > 0 ? UIColor(red: 0.22, green: 0.14, blue: 0.05, alpha: 1) : nil
+            weaponEmission = UIColor.black
+        } else if isPureFrostStasis {
             // Midnight Blink Counter Freeze: crystalline shadow-frost stasis glow!
             bodyMultiply = UIColor(red: 0.68, green: 0.90, blue: 1.0, alpha: 1)
             overrideEmission = UIColor(red: 0.14, green: 0.42, blue: 0.62, alpha: 1)
@@ -2379,9 +2748,9 @@ final class DuelCascadeurCharacterInstance {
             // Quantize hit-flash into 2 discrete steps (peak vs tail) so we avoid 8 consecutive full-material loops per hit!
             let tier: CGFloat = (fighter.flash >= 5 || hitStop > 0) ? 1.0 : 0.48
             if fighter.guarding {
-                // Crisp metallic steel-blue parry glint below HDR bloom threshold (never turns fighters neon white-blue!).
-                overrideEmission = UIColor(red: 0.06 * tier, green: 0.14 * tier, blue: 0.22 * tier, alpha: 1)
-                weaponEmission = UIColor(red: 0.22 * tier, green: 0.42 * tier, blue: 0.62 * tier, alpha: 1)
+                // Unmistakable metallic steel-cyan guard parry glint on armor & weapon when blocking!
+                overrideEmission = UIColor(red: 0.10 * tier, green: 0.24 * tier, blue: 0.38 * tier, alpha: 1)
+                weaponEmission = UIColor(red: 0.38 * tier, green: 0.72 * tier, blue: 1.0 * tier, alpha: 1)
             } else {
                 // Crisp warm amber-steel armor impact glint (keeps sculpted armor crisp without HDR whiteout!).
                 let weightTier: CGFloat = impactWeight >= 1.15 ? 1.12 : (impactWeight <= 0.85 ? 0.85 : 1.0)
@@ -2466,7 +2835,7 @@ final class DuelCascadeurCharacterInstance {
             weaponEmission = UIColor.black
         }
 
-        let isBrightState = bodyMultiply == UIColor.white && fighter.frozenTicks == 0
+        let isBrightState = bodyMultiply == UIColor.white && !isPureFrostStasis
         let sameBody = (lastTintBodyMultiply == bodyMultiply)
         let sameOverride = (lastTintOverrideEmission == overrideEmission)
         let sameWeapon = (lastTintWeaponEmission == weaponEmission)
@@ -2497,21 +2866,23 @@ final class DuelCascadeurCharacterInstance {
             }
         } else {
             for (i, material) in instance.materials.enumerated() {
-                let mn = (material.name ?? "").lowercased()
-                let isFaceSkin = mn.contains("skin") || mn.contains("likeness") || mn.contains("material.001") || mn.contains("head") || mn.contains("neck")
+                let isFaceSkin = faceMaterialIndices.contains(i)
                 if isFaceSkin {
-                    // Always keep sculpted faces clean and natural — NEVER blow out faces pure white on hit, block, or hyper-armor!
-                    if let flashCol = overrideEmission, fighter.frozenTicks > 0 {
+                    // Always keep sculpted faces bright & natural — NEVER darken faces with Shadow Form multiply
+                    // or blow them pure white on hit/block/hyper-armor (only subtle frost tint on true stasis freeze!).
+                    if let flashCol = overrideEmission, isPureFrostStasis {
                         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
                         flashCol.getRed(&r, green: &g, blue: &b, alpha: &a)
                         material.emission.contents = UIColor(red: r * 0.18, green: g * 0.18, blue: b * 0.18, alpha: 1)
+                        material.multiply.contents = bodyMultiply
                     } else {
                         material.emission.contents = originalEmission[i]
+                        material.multiply.contents = UIColor.white
                     }
                 } else {
                     material.emission.contents = overrideEmission ?? originalEmission[i]
+                    material.multiply.contents = bodyMultiply
                 }
-                material.multiply.contents = bodyMultiply
             }
             for weaponInst in [rightWeaponInstance, leftWeaponInstance].compactMap({ $0 }) {
                 for material in weaponInst.materials {
@@ -2695,10 +3066,17 @@ final class DuelCascadeurCharacterInstance {
         let firstSlice = max(1, activeTicks / max(1, hitCount))
         let targetApexSec = max(0.14, (Float(max(1, startupTicks)) + min(2.0, Float(firstSlice) * 0.45)) / 60.0)
 
+        // Trim backwards-facing f0 turnaround frames on Xu Xiao's finisher / weaponBack / throw clips!
+        let minLeadInFloor: Float = {
+            if asset.hero == .gale && (role == .finisher || role == .weaponBack) { return 0.14 }
+            if role == .throwMove { return 0.10 }
+            return 0.0
+        }()
+
         guard let rawPeak = strikePeakSeconds(for: role, alternate: alternate),
               rawPeak > 0.04, rawPeak < naturalSec - 0.02 else {
             let rate = min(maxRate, max(0.88, targetEndSec / moveSec))
-            return min(1.0, (elapsedSec * rate) / naturalSec)
+            return min(1.0, (minLeadInFloor + elapsedSec * rate) / naturalSec)
         }
         let peakSec = rawPeak
         let maxWindupRate: Float = min(isBigSpecial ? 1.32 : 1.12, maxRate + (isBigSpecial ? 0.20 : 0.04))
@@ -2706,14 +3084,14 @@ final class DuelCascadeurCharacterInstance {
         let maxTrimFrac: Float = isBigSpecial ? 0.28 : (isKick ? 0.22 : 0.14)
 
         // Phase 1 — windup: preserve real martial anticipation while ensuring long shadow specials hit peak on active start!
-        var leadInSec: Float = 0
-        var windupRate = peakSec / targetApexSec
+        var leadInSec: Float = minLeadInFloor
+        var windupRate = max(0.1, peakSec - leadInSec) / targetApexSec
         if windupRate > maxWindupRate {
-            leadInSec = min(peakSec * maxTrimFrac, peakSec - maxWindupRate * targetApexSec)
-            windupRate = min(maxWindupRate, (peakSec - leadInSec) / targetApexSec)
+            leadInSec = max(minLeadInFloor, min(peakSec * maxTrimFrac, peakSec - maxWindupRate * targetApexSec))
+            windupRate = min(maxWindupRate, max(0.1, peakSec - leadInSec) / targetApexSec)
         } else if windupRate < minWindupRate {
             windupRate = minWindupRate
-            leadInSec = max(-0.02, peakSec - minWindupRate * targetApexSec)
+            leadInSec = max(minLeadInFloor, max(-0.02, peakSec - minWindupRate * targetApexSec))
         }
         if elapsedSec <= targetApexSec {
             let sample = leadInSec + elapsedSec * windupRate
@@ -2747,6 +3125,28 @@ final class DuelCascadeurCharacterInstance {
                 return ("impaled.arc.\(impaleStartTick)", .knockdown, 0.18 + 0.28 * u, 3)
             }
         }
+        if fighter.isBeingThrown {
+            // Victim caught in 3-stage Close Throw: collar clinch stagger -> airborne shoulder/suplex flip!
+            let throwElapsed = max(0, Float(tick - throwStartTick) + subframeOffset)
+            if throwElapsed < 8 {
+                let p = min(0.32, 0.20 + 0.012 * throwElapsed)
+                return ("thrown.clinch.\(throwStartTick)", .hit, p, 2)
+            } else {
+                let u = min(1.0, (throwElapsed - 8.0) / 10.0)
+                return ("thrown.arc.\(throwStartTick)", .knockdown, 0.16 + 0.36 * u, 3)
+            }
+        }
+        if fighter.isChainCaptured {
+            // Victim snared by Xu Xiao's Shadow Chain: cinched upright -> hoisted airborne whip-tumble into slam!
+            let chainElapsed = max(0, Float(tick - chainCaptureStartTick) + subframeOffset)
+            if chainElapsed < 4 {
+                let p = min(0.34, 0.22 + 0.025 * chainElapsed)
+                return ("chainCap.snare.\(chainCaptureStartTick)", .hit, p, 2)
+            } else {
+                let u = min(1.0, (chainElapsed - 4.0) / 12.0)
+                return ("chainCap.yank.\(chainCaptureStartTick)", .knockdown, 0.14 + 0.42 * u, 3)
+            }
+        }
         if fighter.knockdown > 0 {
             if fighter.knockdown <= 28 {
                 let u = min(1.0, max(0.0, (Float(28 - fighter.knockdown) + subframeOffset) / 28.0))
@@ -2764,10 +3164,11 @@ final class DuelCascadeurCharacterInstance {
             return ("result", role, p, 6)
         }
         if case .legionKing(let lk) = arenaKit, lk.reviveAnimTicks > 0 {
+            // Slice the 4.0s legion_revive clip cleanly to 0.50 -> 0.86 (rising eruption at weighty natural tempo instead of 4.57x blur!).
             let total = Float(max(1, DuelLegionKingState.darkIncarnationInvulnerableTicks))
             let elapsed = max(0, Float(DuelLegionKingState.darkIncarnationInvulnerableTicks - lk.reviveAnimTicks) + subframeOffset)
             let u = min(1.0, elapsed / total)
-            let p = 0.10 + 0.80 * u
+            let p = 0.50 + 0.36 * u
             return ("legionRevive", .legionRevive, p, 4)
         }
         if fighter.frozenTicks > 0 {
@@ -2832,6 +3233,48 @@ final class DuelCascadeurCharacterInstance {
                     let u = min(1.0, max(0.0, (8.0 - rem) / 8.0))
                     let p = 0.46 + 0.18 * u
                     return ("impale.recover.\(tick - attack.age)", .shogunDespotism, p, 4)
+                }
+            }
+            // 3-Stage Close Throw Attacker Choreography (Clinch -> Overhead Heave/Slam -> Follow-Through)!
+            if attack.move == .throwForward || attack.move == .throwBack {
+                if attack.spawned {
+                    let throwElapsed = max(0, Float(attack.age - attack.chargeTicks) + subframeOffset)
+                    if throwElapsed < 8 {
+                        let u = min(1.0, throwElapsed / 8.0)
+                        return ("throw.clinch.\(tick - attack.age)", .throwMove, 0.18 + 0.16 * u, 3)
+                    } else {
+                        let u = min(1.0, (throwElapsed - 8.0) / 10.0)
+                        return ("throw.slam.\(tick - attack.age)", .throwMove, 0.34 + 0.44 * u, 3)
+                    }
+                } else if attack.chargeTicks > 0 {
+                    let isBeast: Bool = {
+                        if case .emperor(let emp) = arenaKit { return emp.isBeastForm }
+                        return false
+                    }()
+                    let d = DuelGame.data(attack.move, hero: fighter.hero, chargeTicks: attack.chargeTicks,
+                                          ruleset: .shadowArena, isBeastForm: isBeast)
+                    let rem = max(0, Float(d.duration - attack.age) - subframeOffset)
+                    let u = min(1.0, max(0.0, (7.0 - rem) / 7.0))
+                    return ("throw.recover.\(tick - attack.age)", .throwMove, 0.78 + 0.18 * u, 4)
+                }
+            }
+            // Xu Xiao 4-Phase Shadow Chain Grab -> Overhead Whip-Yank -> Violent Ground Slam Attacker Choreography!
+            if fighter.hero == .gale && attack.move == .legionShadowChain {
+                if attack.spawned {
+                    let chainElapsed = max(0, Float(attack.age - attack.chargeTicks) + subframeOffset)
+                    if chainElapsed < 4 {
+                        let u = min(1.0, chainElapsed / 4.0)
+                        return ("chain.snare.\(tick - attack.age)", .legionShadowChain, 0.42 + 0.06 * u, 3)
+                    } else {
+                        let u = min(1.0, (chainElapsed - 4.0) / 12.0)
+                        return ("chain.whip.\(tick - attack.age)", .legionShadowChain, 0.48 + 0.32 * u, 3)
+                    }
+                } else if attack.chargeTicks > 0 {
+                    let d = DuelGame.data(attack.move, hero: fighter.hero, chargeTicks: attack.chargeTicks,
+                                          ruleset: .shadowArena, isBeastForm: false)
+                    let rem = max(0, Float(d.duration - attack.age) - subframeOffset)
+                    let u = min(1.0, max(0.0, (10.0 - rem) / 10.0))
+                    return ("chain.recover.\(tick - attack.age)", .legionShadowChain, 0.80 + 0.18 * u, 4)
                 }
             }
             let isBeast: Bool = {

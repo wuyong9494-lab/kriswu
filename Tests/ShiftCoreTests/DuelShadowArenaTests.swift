@@ -551,7 +551,7 @@ final class DuelShadowArenaTests: XCTestCase {
 
         // 3. Multi-Hit Weapon String
         var multiGame = closeArena(.ember, opponent: .liu, seed: 93)
-        for _ in 0..<6 { multiGame.step(.init(move: -1), opponent: .neutral) }
+        for _ in 0..<12 { multiGame.step(.init(move: -1), opponent: .neutral) }
         XCTAssertGreaterThan(abs(multiGame.fighters[1].x - multiGame.fighters[0].x), DuelGame.throwMaxDistance)
         multiGame.step(.init(weaponCommand: .weaponForward), opponent: .init(move: -1))
         XCTAssertEqual(multiGame.fighters[0].attack?.move, .weaponForward)
@@ -1404,7 +1404,7 @@ final class DuelShadowArenaTests: XCTestCase {
         // 2. Blockstun Perfect Parry: pressing Guard during active blockstun opens the parry window and staggers attacker 32f!
         var parryGame = closeArena(.wuYong, opponent: .ember, seed: 952)
         // Ember attacks with multi-hit weaponForward while Wu Yong blocks Hit 1, then taps Guard during blockstun for Hit 2!
-        for _ in 0..<6 { parryGame.step(.init(move: -1), opponent: .neutral) }
+        for _ in 0..<12 { parryGame.step(.init(move: -1), opponent: .neutral) }
         parryGame.step(.neutral, opponent: .init(weaponCommand: .weaponForward))
         var sawBlockStunParryWindow = false
         for _ in 0..<35 {
@@ -1417,7 +1417,7 @@ final class DuelShadowArenaTests: XCTestCase {
         }
         XCTAssertTrue(sawBlockStunParryWindow, "Fresh Guard tap during active blockstun must open the Perfect Parry window")
 
-        // 3. Xu Xiao Shadow Chain pulls snagged foe into Greatsword sweet spot (~chainPullDistance from caster)
+        // 3. Xu Xiao Shadow Chain grabs, yanks airborne, and slams victim into the ground at Greatsword sweet spot (~1.16m)
         var chainGame = DuelGame(hero: .gale, seed: 953, opponentHero: .wuYong, ruleset: .shadowArena)
         for _ in 0..<35 where abs(chainGame.fighters[1].x - chainGame.fighters[0].x) > 2200 {
             chainGame.step(.init(move: 1), opponent: .init(move: -1))
@@ -1458,5 +1458,88 @@ final class DuelShadowArenaTests: XCTestCase {
             }
         }
         XCTAssertTrue(landedCleanOnCrouch, "Airborne diving .weaponDown must act as an overhead and open up crouching guard")
+    }
+
+    func testWave10XuXiaoChainSlamReactiveThrowTechAndHitboxPrecision() {
+        // 1. Xu Xiao Chain Grab -> Overhead Airborne Yank (peak >= 1200mm) -> Ground Slam (knockdown + bounce + guard break)
+        var chain = DuelGame(hero: .gale, seed: 1001, opponentHero: .wuYong, ruleset: .shadowArena)
+        let guardBeforeChain = chain.fighters[1].guardMeter
+        chain.step(.init(weaponCommand: .ranged), opponent: .init(move: -1))
+        var sawCapture = false
+        var peakAirY = 0
+        var sawSlam = false
+        for _ in 0..<48 {
+            chain.step(.neutral, opponent: .init(move: -1))
+            if chain.activeLegionChainSlam() != nil { sawCapture = true }
+            peakAirY = max(peakAirY, chain.fighters[1].y)
+            if chain.events.contains(where: { if case .legionChainSnag(attacker: 0, _) = $0 { return true }; return false }) {
+                sawSlam = true
+                break
+            }
+        }
+        XCTAssertTrue(sawCapture, "Xu Xiao chain must enter multi-phase isChainCaptured grab before slamming")
+        XCTAssertGreaterThanOrEqual(peakAirY, 1200, "Chain yank must hoist opponent visibly airborne before ground slam")
+        XCTAssertTrue(sawSlam, "Chain grab must culminate in ground slam event")
+        XCTAssertGreaterThan(chain.fighters[1].knockdown, 30, "Chain slam must hard-knockdown victim on impact")
+        XCTAssertLessThan(chain.fighters[1].guardMeter, guardBeforeChain - 180, "Chain slam must shatter victim guard posture")
+
+        // 2. Reactive Stage-1 Throw Tech ("拆投!"): late defender press during clinch cancels throw with 0 damage!
+        var tech = DuelGame(hero: .wuYong, seed: 1002, opponentHero: .ember, ruleset: .shadowArena)
+        for _ in 0..<60 where !tech.canExecuteCloseThrow(side: 0) {
+            tech.step(.init(move: 1), opponent: .init(move: -1))
+        }
+        XCTAssertTrue(tech.canExecuteCloseThrow(side: 0))
+        let hp0 = tech.fighters[0].health, hp1 = tech.fighters[1].health
+        tech.step(.init(move: 1, weaponCommand: .weaponForward), opponent: .neutral)
+        var sawReactiveTech = false
+        for _ in 0..<25 {
+            let inClinch = tech.activeShadowArenaThrow().map { $0.attacker == 0 && $0.elapsed >= 2 } ?? false
+            tech.step(.neutral, opponent: inClinch ? .init(weaponCommand: .weaponForward) : .neutral)
+            if tech.events.contains(where: { if case .bladeClash = $0 { return true }; return false }) {
+                sawReactiveTech = true
+                break
+            }
+        }
+        XCTAssertTrue(sawReactiveTech, "Pressing weapon/throw during Stage-1 clinch must trigger reactive Throw Tech")
+        XCTAssertEqual(tech.fighters[0].health, hp0)
+        XCTAssertEqual(tech.fighters[1].health, hp1)
+
+        // 3. Sun Deng Back-Ascension Counter-Plunge connects instead of retreating out of range!
+        var mk = closeArena(.ember, opponent: .gale, seed: 1003)
+        mk.step(.init(weaponCommand: .ranged), opponent: .neutral)
+        XCTAssertTrue(mk.monkeyKingState(0)?.isPerchedOnPillar == true)
+        mk.step(.init(weaponCommand: .weaponBack), opponent: .init(move: -1))
+        var backPlungeConnected = false
+        for _ in 0..<38 {
+            mk.step(.neutral, opponent: .init(move: -1))
+            if mk.landedHits[0] > 0 { backPlungeConnected = true; break }
+        }
+        XCTAssertTrue(backPlungeConnected, "Sun Deng Back-Ascension counter-plunge must connect cleanly against advancing foe")
+
+        // 4. Xu Xiao .weaponUp hits a crouching opponent cleanly without whiffing overhead!
+        var crouchUp = closeArena(.gale, opponent: .wuYong, seed: 1004)
+        let crouchHP = crouchUp.fighters[1].health
+        crouchUp.step(.init(weaponCommand: .weaponUp), opponent: .init(move: 0, vertical: -1))
+        var hitCrouching = false
+        for _ in 0..<30 {
+            crouchUp.step(.neutral, opponent: .init(move: 0, vertical: -1))
+            if crouchUp.fighters[1].health < crouchHP || crouchUp.events.contains(.blocked(defender: 1)) {
+                hitCrouching = true
+                break
+            }
+        }
+        XCTAssertTrue(hitCrouching, "Xu Xiao .weaponUp must make contact against crouching opponents instead of whiffing")
+
+        // 5. Liu Quanwei Emperor Transformation burst hits at 2.35m (2350mm, matching 2.65m visual shockwave)!
+        let emp = DuelGame(hero: .liu, seed: 1005, opponentHero: .ember, ruleset: .shadowArena)
+        // Build energy to 100 via rapid close strikes or verify capsule sweep directly at 2350mm gap.
+        let p0 = DuelGame.Fighter(hero: .liu, x: 3500, facing: 1)
+        let p1 = DuelGame.Fighter(hero: .ember, x: 5850, facing: -1)
+        let burstContact = DuelShadowArenaCollision.evaluateSweep(
+            attacker: p0, defender: p1, move: .emperorTransform,
+            chargeTicks: 0, activeAge: 1, activeDuration: 8, isBeastForm: false
+        )
+        XCTAssertNotNil(burstContact, "Emperor transformation shockwave must hit opponent at 2.35m matching 2.65m visual radius")
+        XCTAssertEqual(emp.fighters[0].hero, .liu)
     }
 }

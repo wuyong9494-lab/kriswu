@@ -936,7 +936,9 @@ final class DuelOriginalVFX {
     private let crescentTemplateMat = SCNMaterial()
     private let hdrGlowTemplateMat = SCNMaterial()
     private let skyBeamTemplateMat = SCNMaterial()
+    private let bladeRibbonTemplateMat = SCNMaterial()
     private let shaderPrewarmNode = SCNNode()
+    private var prewarmFrames = 0
 
     private func nextUnitFloat() -> Float {
         rngState = rngState &* 6364136223846793005 &+ 1442695040888963407
@@ -1409,6 +1411,7 @@ final class DuelOriginalVFX {
         configureShaderTemplate(crescentTemplateMat, texture: DuelProceduralVFXAssets.slashCrescent, fragment: DuelVFXShaders.crescentSlashFragment)
         configureShaderTemplate(hdrGlowTemplateMat, texture: DuelProceduralVFXAssets.impactCross, fragment: DuelVFXShaders.hdrGlowFragment)
         configureShaderTemplate(skyBeamTemplateMat, texture: DuelProceduralVFXAssets.energyBeam, fragment: DuelVFXShaders.godRayBeamFragment)
+        configureShaderTemplate(bladeRibbonTemplateMat, texture: DuelProceduralVFXAssets.razorRibbon, fragment: DuelVFXShaders.bladeRibbonFragment)
 
         // Pool 1: 64 pre-allocated billboard spark needles (ZERO SCNParticleSystem attach/detach stalls!)
         sparkPool.reserveCapacity(64)
@@ -1563,13 +1566,14 @@ final class DuelOriginalVFX {
             debrisPool.append(DebrisSlot(node: node, box: box))
         }
 
-        // Tasteful localized rim accent light (NEVER bleaches the stage floor!)
+        // Tasteful localized rim accent light (NEVER bleaches the stage floor; hidden when idle!)
         let light = SCNLight()
         light.type = .omni
         light.intensity = 0
         light.attenuationStartDistance = 0.6
         light.attenuationEndDistance = 2.8
         flashLightNode.light = light
+        flashLightNode.isHidden = true
         root.addChildNode(flashLightNode)
 
         for i in 0..<2 {
@@ -1620,11 +1624,12 @@ final class DuelOriginalVFX {
             telegraphGlints[i] = (glintNode, glintMat)
         }
 
-        // Sub-pixel invisible prewarm proxy forces Metal PSO compilation on frame 0 before any strike lands!
+        // Sub-pixel invisible prewarm proxy forces Metal PSO compilation on frame 0 before any strike lands,
+        // then hides permanently after 2 rendered frames so it incurs zero ongoing draw cost!
         shaderPrewarmNode.name = "duel.vfx.shaderPrewarm"
         shaderPrewarmNode.position = SCNVector3(5.0, 0.02, 0.0)
         shaderPrewarmNode.opacity = 0.002
-        for mat in [rippleTemplateMat, crescentTemplateMat, hdrGlowTemplateMat, skyBeamTemplateMat, debrisLightMat, debrisShadowMat] {
+        for mat in [rippleTemplateMat, crescentTemplateMat, hdrGlowTemplateMat, skyBeamTemplateMat, bladeRibbonTemplateMat, debrisLightMat, debrisShadowMat] {
             let p = SCNPlane(width: 0.004, height: 0.004)
             p.materials = [mat]
             let n = SCNNode(geometry: p)
@@ -1646,6 +1651,7 @@ final class DuelOriginalVFX {
         for idx in debrisPool.indices { debrisPool[idx].active = false; debrisPool[idx].node.isHidden = true }
         flashTicks = 0
         flashLightNode.light?.intensity = 0
+        flashLightNode.isHidden = true
         lastAttackKeys = [nil, nil]
         lastTrailAttackKeys = [nil, nil]
         lastBladeTrailTick = -1
@@ -1801,7 +1807,10 @@ final class DuelOriginalVFX {
             dustPool[idx].maxAlpha = maxAlpha
             dustPool[idx].age = 0
             dustPool[idx].duration = 16 + Int(nextUnitFloat() * 6.0)
-            dustPool[idx].material.diffuse.contents = isShadow ? DuelProceduralVFXAssets.smokeWisp : DuelProceduralVFXAssets.dustCloud
+            let dustTex = isShadow ? DuelProceduralVFXAssets.smokeWisp : DuelProceduralVFXAssets.dustCloud
+            if (dustPool[idx].material.diffuse.contents as AnyObject?) !== dustTex {
+                dustPool[idx].material.diffuse.contents = dustTex
+            }
             dustPool[idx].material.multiply.contents = tint
             let node = dustPool[idx].node
             node.position = SCNVector3(fx + (nextUnitFloat() - 0.5) * 0.18, 0.08, 0.14 + (nextUnitFloat() - 0.5) * 0.10)
@@ -1815,7 +1824,7 @@ final class DuelOriginalVFX {
     /// Spawns tumbling 3D weathered basalt stone chips from pre-warmed zero-chamfer debris pool.
     private func spawnDebrisBurst(atX fx: Float, count: Int = 8, isShadow: Bool = false) {
         guard !debrisPool.isEmpty else { return }
-        let clamped = min(count, 6)
+        let clamped = min(count, 10)
         let mat = isShadow ? debrisShadowMat : debrisLightMat
         for k in 0..<clamped {
             let idx = debrisCursor
@@ -1857,7 +1866,10 @@ final class DuelOriginalVFX {
         let idx = rippleCursor
         rippleCursor = (rippleCursor + 1) % ripplePool.count
         let mat = ripplePool[idx].material
-        mat.diffuse.contents = texture ?? DuelProceduralVFXAssets.shockRipple
+        let rippleTex = texture ?? DuelProceduralVFXAssets.shockRipple
+        if (mat.diffuse.contents as AnyObject?) !== rippleTex {
+            mat.diffuse.contents = rippleTex
+        }
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         let subtleColor = UIColor(red: r, green: g, blue: b, alpha: min(0.76, a * 0.80))
@@ -1867,7 +1879,7 @@ final class DuelOriginalVFX {
 
         let node = ripplePool[idx].node
         node.position = position
-        let cappedMax = min(maxScale * 0.88, 2.05)
+        let cappedMax = min(maxScale * 0.92, 2.35)
         node.scale = SCNVector3(startScale, startScale, 1)
         node.eulerAngles = vertical ? SCNVector3Zero : SCNVector3(-Float.pi / 2, 0, 0)
         node.isHidden = false
@@ -1888,7 +1900,10 @@ final class DuelOriginalVFX {
         let idx = impactFlashCursor
         impactFlashCursor = (impactFlashCursor + 1) % impactFlashPool.count
         let mat = impactFlashPool[idx].material
-        mat.diffuse.contents = DuelProceduralVFXAssets.impactCross
+        let crossTex = DuelProceduralVFXAssets.impactCross
+        if (mat.diffuse.contents as AnyObject?) !== crossTex {
+            mat.diffuse.contents = crossTex
+        }
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: min(hdrBoost, 1.34)), forKey: "vfxHdrBoost")
 
@@ -1904,7 +1919,7 @@ final class DuelOriginalVFX {
         impactFlashPool[idx].baseHeight = 1.0
         impactFlashPool[idx].age = 0
         impactFlashPool[idx].duration = min(duration, 9)
-        impactFlashPool[idx].peakScale = min(peakScale * 0.72, 0.86)
+        impactFlashPool[idx].peakScale = min(peakScale * 0.72, 0.92)
     }
 
     /// Spawn a sharp, high-contrast SF4 cleave slash streak from pre-warmed pool.
@@ -1915,7 +1930,10 @@ final class DuelOriginalVFX {
         let idx = impactFlashCursor
         impactFlashCursor = (impactFlashCursor + 1) % impactFlashPool.count
         let mat = impactFlashPool[idx].material
-        mat.diffuse.contents = DuelProceduralVFXAssets.slashStreak
+        let streakTex = DuelProceduralVFXAssets.slashStreak
+        if (mat.diffuse.contents as AnyObject?) !== streakTex {
+            mat.diffuse.contents = streakTex
+        }
         mat.setValue(NSValue(scnVector4: Self.rgbaVector(color)), forKey: "vfxTint")
         mat.setValue(NSNumber(value: min(hdrBoost, 1.38)), forKey: "vfxHdrBoost")
 
@@ -2013,6 +2031,7 @@ final class DuelOriginalVFX {
 
     private func triggerAccentLight(at position: SCNVector3, color: UIColor, intensity: CGFloat = 340, ticks: Int = 6) {
         let scaled = min(intensity, 520) * 0.68
+        flashLightNode.isHidden = false
         flashLightNode.position = SCNVector3(position.x, position.y + 0.35, 1.05)
         flashLightNode.light?.color = color
         flashLightNode.light?.intensity = scaled
@@ -2178,7 +2197,34 @@ final class DuelOriginalVFX {
     /// Consume simulation step events & fighter states to drive punchy SF4-authentic combat & skill VFX.
     func consumeStep(_ game: DuelGame, tick: Int) {
         guard game.fighters.count == 2 else { return }
+        if !shaderPrewarmNode.isHidden {
+            prewarmFrames += 1
+            if prewarmFrames >= 2 {
+                shaderPrewarmNode.isHidden = true
+            }
+        }
         let shadowWorld = isShadowWorldActive(game)
+
+        // 0. Chain-snare latch & close-throw clinch onset glints so grabs feel immediately crisp!
+        if let slam = game.activeLegionChainSlam(), slam.elapsed == 0 {
+            let def = game.fighters[slam.victim]
+            let chestPos = SCNVector3(Float(def.x) / 1000, Float(def.y) / 1000 + 1.12, 0.34)
+            let spectralCyan = UIColor(red: 0.22, green: 0.90, blue: 1.0, alpha: 1)
+            spawnImpactCross(at: chestPos, color: spectralCyan, peakScale: 0.96, duration: 7, roll: 0.35, hdrBoost: 1.75)
+            spawnRipple(at: chestPos, color: spectralCyan, startScale: 0.20, maxScale: 1.18, duration: 9, vertical: true, hdrBoost: 1.65)
+            emitSparks(at: chestPos, color: spectralCyan, count: 18, speed: 5.6, size: 0.068, spread: 145)
+            triggerAccentLight(at: chestPos, color: spectralCyan, intensity: 360, ticks: 5)
+        }
+        if let activeThrow = game.activeShadowArenaThrow(), activeThrow.elapsed == 0 {
+            let atk = game.fighters[activeThrow.attacker]
+            let def = game.fighters[activeThrow.victim]
+            let clinchPos = SCNVector3(0.5 * (Float(atk.x) + Float(def.x)) / 1000, Float(def.y) / 1000 + 1.18, 0.34)
+            let clinchGold = UIColor(red: 1.0, green: 0.86, blue: 0.44, alpha: 1)
+            spawnImpactCross(at: clinchPos, color: clinchGold, peakScale: 0.84, duration: 7, roll: 0.25, hdrBoost: 1.55)
+            spawnRipple(at: clinchPos, color: clinchGold, startScale: 0.18, maxScale: 1.05, duration: 8, vertical: true, hdrBoost: 1.45)
+            emitSparks(at: clinchPos, color: clinchGold, count: 14, speed: 4.8, size: 0.056, spread: 120)
+            triggerAccentLight(at: clinchPos, color: clinchGold, intensity: 300, ticks: 5)
+        }
 
         // 1. Trigger footwork ground dust, knockback boot-skid dust, kick wind arcs, and signature skill VFX!
         for i in 0..<2 {
@@ -2505,16 +2551,19 @@ final class DuelOriginalVFX {
             case .blocked(let defender):
                 let def = game.fighters[defender]
                 let pos = impactPosition(defender: def, z: 0.34)
-                let steelBlue = UIColor(red: 0.68, green: 0.92, blue: 1.0, alpha: 1)
+                let steelBlue = UIColor(red: 0.56, green: 0.88, blue: 1.0, alpha: 1)
                 let facing = Float(def.facing)
-                spawnImpactCross(at: pos, color: steelBlue, peakScale: 0.74, duration: 6, roll: 0.42, hdrBoost: 1.52)
-                // Directional metallic guard-slide spark streak peeling up and away along the parrying edge.
+                // Unmistakable SF4 Guard Ward shockwave + deflection streak + bright metallic glint
+                spawnRipple(at: SCNVector3(pos.x + facing * 0.10, pos.y, pos.z),
+                            color: steelBlue, startScale: 0.22, maxScale: 1.28, duration: 9, vertical: true, hdrBoost: 1.58)
+                spawnImpactCross(at: pos, color: steelBlue, peakScale: 0.86, duration: 7, roll: 0.42, hdrBoost: 1.62)
                 spawnSlashStreak(at: SCNVector3(pos.x + facing * 0.12, pos.y + 0.08, pos.z + 0.02),
-                                 color: UIColor(red: 0.88, green: 0.96, blue: 1.0, alpha: 0.96),
-                                 length: 0.98, thickness: 0.12, roll: 0.62 * facing, duration: 6, hdrBoost: 1.55)
+                                 color: UIColor(red: 0.88, green: 0.96, blue: 1.0, alpha: 0.98),
+                                 length: 1.12, thickness: 0.14, roll: 0.62 * facing, duration: 7, hdrBoost: 1.62)
                 emitSparks(at: pos, color: UIColor(red: 0.86, green: 0.96, blue: 1.0, alpha: 1),
-                           count: 24, speed: 6.2, size: 0.075, spread: 75,
+                           count: 26, speed: 6.4, size: 0.078, spread: 80,
                            direction: SCNVector3(facing * 0.65, 0.72, 0))
+                triggerAccentLight(at: pos, color: steelBlue, intensity: 340, ticks: 5)
 
             case .guardBreak(let defender):
                 let def = game.fighters[defender]
@@ -2564,14 +2613,19 @@ final class DuelOriginalVFX {
                     spawnImpactCross(at: pos, color: crimsonGold, peakScale: 1.28, duration: 9, roll: 0.25, hdrBoost: 1.85)
                     spawnRipple(at: pos, color: crimsonGold, startScale: 0.26, maxScale: 1.85, duration: 12, vertical: true, hdrBoost: 1.65)
                     emitSparks(at: pos, color: crimsonGold, count: 32, speed: 7.4, size: 0.088, spread: 150)
-                    emitGroundDust(atX: fx, isShadow: shadowWorld, count: 16, size: 0.38, speed: 2.2)
-                    spawnDebrisBurst(atX: fx, count: 7, isShadow: shadowWorld)
+                    emitGroundDust(atX: fx, isShadow: shadowWorld, count: 18, size: 0.42, speed: 2.3)
+                    spawnDebrisBurst(atX: fx, count: 9, isShadow: shadowWorld)
                     triggerAccentLight(at: pos, color: crimsonGold, intensity: 500, ticks: 7)
                 } else {
-                    let slamDust = UIColor(red: 0.92, green: 0.84, blue: 0.66, alpha: 0.85)
-                    spawnRipple(at: SCNVector3(fx, 0.08, 0.12), color: slamDust, startScale: 0.20, maxScale: 1.35, duration: 10, vertical: false, hdrBoost: 1.15)
-                    emitGroundDust(atX: fx, isShadow: shadowWorld, count: 14, size: 0.32, speed: 1.8)
-                    spawnDebrisBurst(atX: fx, count: 6, isShadow: shadowWorld)
+                    // Visceral SF4 shoulder/suplex ground-slam crater burst!
+                    let slamGold = UIColor(red: 0.98, green: 0.84, blue: 0.56, alpha: 0.94)
+                    let groundPos = SCNVector3(fx, 0.24, 0.26)
+                    spawnRipple(at: SCNVector3(fx, 0.08, 0.14), color: slamGold, startScale: 0.26, maxScale: 2.05, duration: 13, vertical: false, hdrBoost: 1.48)
+                    spawnImpactCross(at: groundPos, color: slamGold, peakScale: 1.08, duration: 8, roll: 0.18, hdrBoost: 1.56)
+                    emitSparks(at: groundPos, color: slamGold, count: 22, speed: 6.2, size: 0.072, spread: 150, direction: SCNVector3(0, 1, 0))
+                    emitGroundDust(atX: fx, isShadow: shadowWorld, count: 22, size: 0.46, speed: 2.3)
+                    spawnDebrisBurst(atX: fx, count: 9, isShadow: shadowWorld)
+                    triggerAccentLight(at: SCNVector3(fx, 0.38, 0.28), color: slamGold, intensity: 420, ticks: 7)
                 }
 
             case .shogunShadowForm(let fighter), .shogunCataclysm(let fighter):
@@ -2775,13 +2829,22 @@ final class DuelOriginalVFX {
                            count: 6, speed: 2.0, size: 0.034, spread: 50, direction: SCNVector3(0, 1, 0))
 
             case .legionChainSnag(let attacker, _):
+                // Xu Xiao Spectral Chain Ground-Slam crater burst (shockwave + lightning + debris + dust + flash)!
                 let def = game.fighters[1 - attacker]
-                let pos = impactPosition(defender: def, z: 0.36)
-                let spectralCyan = UIColor(red: 0.34, green: 0.90, blue: 1.0, alpha: 1)
-                spawnImpactCross(at: pos, color: spectralCyan, peakScale: 0.85, duration: 7, hdrBoost: 1.40)
-                spawnRipple(at: pos, color: spectralCyan, startScale: 0.20, maxScale: 1.15, duration: 8, vertical: true, hdrBoost: 1.35)
-                emitSparks(at: pos, color: spectralCyan, count: 12, speed: 5.0, size: 0.042, spread: 135)
-                triggerAccentLight(at: pos, color: spectralCyan, intensity: 300, ticks: 5)
+                let fx = Float(def.x) / 1000
+                let facing = Float(game.fighters[attacker].facing)
+                let groundPos = SCNVector3(fx, 0.22, 0.30)
+                let spectralCyan = UIColor(red: 0.22, green: 0.90, blue: 1.0, alpha: 1)
+                let frostWhite = UIColor(red: 0.84, green: 0.97, blue: 1.0, alpha: 1)
+                spawnRipple(at: SCNVector3(fx, 0.08, 0.14), color: spectralCyan, startScale: 0.30, maxScale: 2.35, duration: 14, vertical: false, hdrBoost: 1.85)
+                spawnRipple(at: SCNVector3(fx, 0.44, 0.32), color: frostWhite, startScale: 0.24, maxScale: 1.65, duration: 10, vertical: true, hdrBoost: 1.72)
+                spawnImpactCross(at: groundPos, color: frostWhite, peakScale: 1.24, duration: 9, roll: 0.14, hdrBoost: 1.88)
+                spawnSlashStreak(at: SCNVector3(fx, 0.24, 0.32), color: spectralCyan, length: 2.25, thickness: 0.24, roll: 0.08 * facing, duration: 9, hdrBoost: 1.78)
+                spawnLightning(at: SCNVector3(fx, 0.78, 0.28), color: spectralCyan, height: 1.48, roll: 0.12 * facing, duration: 9, hdrBoost: 1.80)
+                emitGroundDust(atX: fx, isShadow: true, count: 24, size: 0.50, speed: 2.4)
+                emitSparks(at: groundPos, color: spectralCyan, count: 28, speed: 7.2, size: 0.082, spread: 165, direction: SCNVector3(0, 1, 0))
+                spawnDebrisBurst(atX: fx, count: 10, isShadow: true)
+                triggerAccentLight(at: SCNVector3(fx, 0.45, 0.28), color: spectralCyan, intensity: 480, ticks: 8)
 
             case .legionDarkIncarnation(let fighter):
                 let f = game.fighters[fighter]
@@ -3013,6 +3076,7 @@ final class DuelOriginalVFX {
             flashTicks -= 1
             if flashTicks == 0 {
                 flashLightNode.light?.intensity = 0
+                flashLightNode.isHidden = true
             } else {
                 flashLightNode.light?.intensity = flashPeakIntensity * CGFloat(flashTicks) / 9.0
             }
@@ -3326,12 +3390,19 @@ final class DuelGroundDecalPool {
     private struct DecalSlot {
         let node: SCNNode
         let material: SCNMaterial
+        var currentKind: Kind = .stoneCrack
+        var active = false
+        var age = 0
+        var peakOpacity: Float = 0.42
     }
 
     private weak var parentRoot: SCNNode?
     private var slots: [DecalSlot] = []
     private var cursor = 0
     private static let maxDecals = 8
+    private static let appearTicks = 4
+    private static let holdEndTicks = 220
+    private static let totalTicks = 316
     private static var cachedCrackTex: UIImage?
     private static var cachedScorchTex: UIImage?
 
@@ -3371,10 +3442,11 @@ final class DuelGroundDecalPool {
     }
 
     func clear() {
-        for slot in slots {
-            slot.node.removeAllActions()
-            slot.node.opacity = 0.0
-            slot.node.isHidden = true
+        for idx in slots.indices {
+            slots[idx].active = false
+            slots[idx].age = 0
+            slots[idx].node.opacity = 0.0
+            slots[idx].node.isHidden = true
         }
         cursor = 0
     }
@@ -3388,21 +3460,42 @@ final class DuelGroundDecalPool {
         guard !slots.isEmpty else { return }
         let idx = cursor
         cursor = (cursor + 1) % slots.count
-        let slot = slots[idx]
-        slot.node.removeAllActions()
-        slot.material.diffuse.contents = (kind == .stoneCrack) ? Self.crackTexture() : Self.scorchTexture()
+        if slots[idx].currentKind != kind {
+            slots[idx].currentKind = kind
+            slots[idx].material.diffuse.contents = (kind == .stoneCrack) ? Self.crackTexture() : Self.scorchTexture()
+        }
+        let peak: Float = (kind == .stoneCrack) ? 0.44 : 0.38
+        slots[idx].active = true
+        slots[idx].age = 0
+        slots[idx].peakOpacity = peak
 
-        let size = max(0.58, min(1.85, 0.96 * scale))
-        slot.node.eulerAngles = SCNVector3(-Float.pi / 2, Float(idx) * 1.17, 0)
-        slot.node.position = SCNVector3(xMeters, 0.003, 0.04)
-        slot.node.scale = SCNVector3(size, size, 1)
-        slot.node.opacity = 0.0
-        slot.node.isHidden = false
+        let size = max(0.58, min(1.95, 0.96 * scale))
+        let node = slots[idx].node
+        node.eulerAngles = SCNVector3(-Float.pi / 2, Float(idx) * 1.17, 0)
+        node.position = SCNVector3(xMeters, 0.003, 0.04)
+        node.scale = SCNVector3(size, size, 1)
+        node.opacity = CGFloat(peak * 0.25)
+        node.isHidden = false
+    }
 
-        let appear = SCNAction.fadeOpacity(to: kind == .stoneCrack ? 0.42 : 0.36, duration: 0.06)
-        let hold = SCNAction.wait(duration: 3.6)
-        let fade = SCNAction.fadeOut(duration: 1.6)
-        slot.node.runAction(.sequence([appear, hold, fade, .hide()]))
+    /// Deterministic 60Hz decal lifecycle update (ZERO SCNAction allocations!).
+    func step() {
+        for idx in slots.indices where slots[idx].active {
+            slots[idx].age += 1
+            let age = slots[idx].age
+            let peak = slots[idx].peakOpacity
+            if age >= Self.totalTicks {
+                slots[idx].active = false
+                slots[idx].node.opacity = 0.0
+                slots[idx].node.isHidden = true
+            } else if age <= Self.appearTicks {
+                let t = Float(age) / Float(Self.appearTicks)
+                slots[idx].node.opacity = CGFloat(peak * t)
+            } else if age > Self.holdEndTicks {
+                let fadeT = Float(age - Self.holdEndTicks) / Float(Self.totalTicks - Self.holdEndTicks)
+                slots[idx].node.opacity = CGFloat(peak * max(0, 1.0 - fadeT))
+            }
+        }
     }
 
     private static func crackTexture() -> UIImage {

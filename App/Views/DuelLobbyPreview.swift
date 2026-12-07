@@ -357,85 +357,85 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         if let envURL = DuelEnvironmentAssetCache.bundledHDRURL(named: stageTheme.hdrResourceName)
             ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
             world.lightingEnvironment.contents = envURL
-            world.lightingEnvironment.intensity = 1.24
+            world.lightingEnvironment.intensity = 1.02
         }
         if let cam = cameraNode?.camera {
             cam.wantsHDR = true
             cam.wantsExposureAdaptation = false
             cam.exposureOffset = -0.04
-            cam.contrast = 0.10
+            cam.contrast = 0.12
             cam.saturation = 0.96
-            cam.bloomIntensity = 0.10
+            cam.bloomIntensity = 0.08
             cam.bloomThreshold = 1.45
             cam.bloomBlurRadius = 4.2
             cam.vignettingPower = 1.15
             cam.vignettingIntensity = 0.34
             cam.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: stageTheme)
-            cam.colorGrading.intensity = 0.88
+            cam.colorGrading.intensity = 0.85
             if stage == nil {
                 cam.wantsDepthOfField = false
             }
         }
         let palette = Self.stageLightPalette(for: stageTheme)
         let ambient = SCNNode(); ambient.light = SCNLight(); ambient.light?.type = .ambient
-        ambient.light?.intensity = stage == nil ? palette.ambientIntensity : 200
+        ambient.light?.intensity = stage == nil ? palette.ambientIntensity : 175
         ambient.light?.color = palette.ambientColor
-        ambient.light?.categoryBitMask = stage == nil ? DuelLightingCategory.world : DuelLightingCategory.all
+        ambient.light?.categoryBitMask = DuelLightingCategory.world
         world.rootNode.addChildNode(ambient); ambientLightNode = ambient
         let key = SCNNode(); key.light = SCNLight(); key.light?.type = .directional
-        key.light?.intensity = stage == nil ? palette.keyIntensity : 1850; key.light?.color = palette.keyColor
+        key.light?.intensity = stage == nil ? palette.keyIntensity : 1950; key.light?.color = palette.keyColor
+        key.light?.categoryBitMask = DuelLightingCategory.world
         if stage == nil {
             key.light?.castsShadow = true
             key.light?.shadowMode = .forward
             key.light?.shadowMapSize = CGSize(width: 1024, height: 1024)
             key.light?.shadowSampleCount = 2
-            key.light?.shadowRadius = 2.6
-            key.light?.shadowBias = 0.45
-            key.light?.shadowColor = UIColor(red: 0.02, green: 0.04, blue: 0.09, alpha: 0.58)
+            key.light?.shadowRadius = 2.4
+            key.light?.shadowBias = 0.10
+            key.light?.shadowColor = UIColor(red: 0.02, green: 0.04, blue: 0.09, alpha: 0.62)
             key.light?.automaticallyAdjustsShadowProjection = false
             key.light?.orthographicScale = 3.6
             key.light?.zNear = 1.0
             key.light?.zFar = 22.0
-            key.light?.categoryBitMask = DuelLightingCategory.world
-            // Aim directional shadow frustum dead-center on the hero pedestal so shadows land right behind the boots!
-            key.position = SCNVector3(4.7 - 3.6, 8.2, -0.35 + 4.8)
+            // Aim directional shadow frustum dead-center on the hero pedestal so shadows anchor tightly to the boots!
+            key.position = SCNVector3(4.7 - 4.0, 8.0, -0.35 + 4.2)
             key.look(at: SCNVector3(4.7, 0.8, -0.35), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
         } else {
             key.eulerAngles = SCNVector3(-0.58, -0.52, 0)
         }
         world.rootNode.addChildNode(key); keyLightNode = key
-        if stage == nil {
-            // Balanced 3/4 portrait trio for hero heads/faces: natural cheek/nose modeling with zero dark patches or blown highlights!
-            let headAmbient = SCNNode(); headAmbient.light = SCNLight(); headAmbient.light?.type = .ambient
-            headAmbient.light?.intensity = 105
-            headAmbient.light?.color = UIColor(red: 0.88, green: 0.87, blue: 0.90, alpha: 1)
-            headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
-            world.rootNode.addChildNode(headAmbient)
 
-            let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
-            headKey.light?.castsShadow = false
-            headKey.light?.intensity = 620
-            headKey.light?.color = palette.headKeyColor
-            headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
-            headKey.eulerAngles = SCNVector3(-0.36, -0.36, 0)
-            world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
+        // Always isolate hero faces onto balanced symmetric portrait lights (even when `stage != nil`) so Xu Xiao's face never darkens!
+        let headAmbient = SCNNode(); headAmbient.light = SCNLight(); headAmbient.light?.type = .ambient
+        headAmbient.light?.intensity = 225
+        headAmbient.light?.color = UIColor(red: 0.94, green: 0.91, blue: 0.90, alpha: 1)
+        headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
+        world.rootNode.addChildNode(headAmbient)
 
-            let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
-            headFill.light?.castsShadow = false
-            headFill.light?.intensity = 190
-            headFill.light?.color = UIColor(red: 0.90, green: 0.89, blue: 0.90, alpha: 1)
-            headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
-            headFill.eulerAngles = SCNVector3(-0.10, 0.38, 0)
-            world.rootNode.addChildNode(headFill)
-        }
+        let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
+        headKey.light?.castsShadow = false
+        headKey.light?.intensity = 480
+        headKey.light?.color = palette.headKeyColor
+        headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
+        headKey.eulerAngles = SCNVector3(-0.28, -0.32, 0)
+        world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
+
+        let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
+        headFill.light?.castsShadow = false
+        headFill.light?.intensity = 360
+        headFill.light?.color = UIColor(red: 0.93, green: 0.92, blue: 0.94, alpha: 1)
+        headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
+        headFill.eulerAngles = SCNVector3(-0.16, 0.34, 0)
+        world.rootNode.addChildNode(headFill)
+
         let rim = SCNNode(); rim.light = SCNLight(); rim.light?.type = .directional
         rim.light?.intensity = palette.rimIntensity; rim.light?.color = palette.rimColor
-        rim.light?.categoryBitMask = stage == nil ? DuelLightingCategory.world : DuelLightingCategory.all
+        rim.light?.categoryBitMask = DuelLightingCategory.world
         rim.eulerAngles = SCNVector3(-0.36, 2.55, 0); world.rootNode.addChildNode(rim); rimLightNode = rim
         let fill = SCNNode(); fill.light = SCNLight(); fill.light?.type = .directional
-        // Cool sky-bounce fill creates authentic SF4 warm-key vs cool-shadow contrast across dark steel & cloth.
-        fill.light?.intensity = stage == nil ? palette.fillIntensity : 260; fill.light?.color = palette.fillColor
-        fill.light?.categoryBitMask = stage == nil ? DuelLightingCategory.world : DuelLightingCategory.all
+        // Restrained cool sky-bounce fill preserves sculptural SF4 warm-key vs cool-shadow armor depth!
+        fill.light?.intensity = stage == nil ? (palette.fillIntensity * 0.68) : 210; fill.light?.color = palette.fillColor
+        fill.light?.categoryBitMask = DuelLightingCategory.world
         fill.eulerAngles = SCNVector3(-0.30, 0.62, 0); world.rootNode.addChildNode(fill); fillLightNode = fill
         for name in [UIScreen.didConnectNotification, UIScreen.didDisconnectNotification,
                      UIScreen.modeDidChangeNotification, UIScreen.capturedDidChangeNotification] {
@@ -781,7 +781,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             let initialYaw: Float = {
                 switch hero {
                 case .wuYong: return 0.68
-                case .gale: return 0.94
+                case .gale: return 0.48
                 case .ember: return 0.32
                 case .liu: return 0.26
                 }
@@ -877,7 +877,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         let settledLobbyYaw: Float = {
             switch hero {
             case .wuYong: return 0.68
-            case .gale: return 0.94
+            case .gale: return 0.48
             case .ember: return 0.32
             case .liu: return 0.26
             }

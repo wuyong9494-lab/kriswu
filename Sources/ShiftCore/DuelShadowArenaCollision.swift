@@ -69,7 +69,8 @@ public enum DuelShadowArenaCollision {
         let dir = Double(attacker.facing)
         let u = min(1.0, max(0.0, t))
         let baseLen = weaponLengthMeters(for: attacker.hero, isBeastForm: isBeastForm)
-        let isAirborne = attacker.y > 0
+        let isAirborne = attacker.y > 0 ||
+            ((move == .weaponDown || move == .kickUp) && attacker.attack?.spawned == true)
 
         // Determine shoulder/hip origin, reach length, arc elevation sweep (rad), and capsule thickness
         let originY: Double
@@ -82,38 +83,38 @@ public enum DuelShadowArenaCollision {
         switch move {
         case .weaponUp:
             if attacker.hero == .wuYong {
-                // Wu Yong `weapon_up` is a swift left-hand rising uppercut (`hand_l` reaches ~0.92m) while Odachi stays guarded.
-                originY = 1.08; originFwd = 0.18
-                length = 0.96
-                startAngle = 0.08; endAngle = 0.58
-                radius = 0.14
+                // Wu Yong `weapon_up` rising anti-air & close uppercut launcher — calibrated to real blade/fist arc.
+                originY = 1.06; originFwd = 0.20
+                length = 1.24
+                startAngle = 0.02; endAngle = 0.62
+                radius = 0.15
             } else if attacker.hero == .liu && isBeastForm {
                 // Shadow Beast rising feral rending claw sweep (starts chest-high and tears upward through head).
                 originY = 0.96; originFwd = 0.20
-                length = baseLen * 0.98
+                length = baseLen * 1.02
                 startAngle = -0.08; endAngle = 0.56
-                radius = 0.14
+                radius = 0.15
             } else if attacker.hero == .ember {
                 // Sun Deng rising Jingu staff anti-air sweep (measured FK reach ~2.15m).
-                originY = 1.18; originFwd = 0.22
+                originY = 1.12; originFwd = 0.22
                 length = baseLen * 1.06
-                startAngle = 0.06; endAngle = 0.62
-                radius = 0.14
+                startAngle = 0.00; endAngle = 0.62
+                radius = 0.15
             } else {
-                // Rising diagonal uppercut slash — sweeps directly through standing & airborne HEAD!
-                originY = 1.24; originFwd = 0.18
+                // Rising diagonal uppercut slash — sweeps cleanly through crouching, standing HEAD, AND airborne targets!
+                originY = 1.10; originFwd = 0.18
                 length = baseLen * 0.98
-                startAngle = 0.08; endAngle = 0.62
-                radius = 0.13
+                startAngle = -0.02; endAngle = 0.64
+                radius = 0.16
             }
 
         case .weaponDown:
             if isAirborne {
                 // Airborne diving overhead slash — arcs cleanly downward onto standing & crouching heads!
-                originY = 0.92; originFwd = 0.20
-                length = baseLen * 0.98
+                originY = 0.94; originFwd = 0.20
+                length = baseLen * 1.02
                 startAngle = 0.10; endAngle = -0.82
-                radius = 0.15
+                radius = 0.16
             } else {
                 // Low sweeping crouch slash — calibrated to actual GLB blade reach while strictly jumpable!
                 originY = 0.30; originFwd = 0.22
@@ -122,71 +123,71 @@ public enum DuelShadowArenaCollision {
                 } else if attacker.hero == .gale {
                     length = baseLen * 1.14
                 } else if attacker.hero == .ember {
-                    length = baseLen * 0.80
+                    length = baseLen * 1.04
                 } else {
-                    length = baseLen * 0.96
+                    length = baseLen * 1.00
                 }
                 startAngle = -0.12; endAngle = 0.05
-                radius = 0.12
+                radius = 0.13
             }
 
         case .kickDown:
             // Low sweeping leg trip — strictly low height (y ~ 0.12..0.32m), jumpable!
             originY = 0.24; originFwd = 0.16
-            length = isBeastForm ? 1.08 : 0.94
+            length = isBeastForm ? 1.16 : 1.04
             startAngle = -0.10; endAngle = 0.04
-            radius = 0.12
+            radius = 0.13
 
         case .kickUp:
             if isAirborne {
                 // Jumping diving air-kick — angles downward into standing/crouching opponent instead of whiffing overhead!
                 originY = 0.68; originFwd = 0.16
-                length = isBeastForm ? 1.12 : 1.02
+                length = isBeastForm ? 1.18 : 1.08
                 startAngle = -0.22; endAngle = -0.64
-                radius = 0.16
+                radius = 0.17
             } else {
                 // Strict high roundhouse head kick — strikes standing heads while crouch cleanly ducks underneath!
                 originY = 1.32; originFwd = 0.14
-                length = isBeastForm ? 1.04 : 0.92
+                length = isBeastForm ? 1.16 : 1.06
                 startAngle = 0.08; endAngle = 0.54
-                radius = 0.12
+                radius = 0.13
             }
 
         case .kick:
             originY = 0.96; originFwd = 0.16
-            length = isBeastForm ? 1.04 : 0.92
+            length = isBeastForm ? 1.16 : 1.04
             startAngle = -0.05; endAngle = 0.10
-            radius = 0.13
+            radius = 0.14
 
         case .kickForward:
             originY = 1.00; originFwd = 0.18
-            length = attacker.hero == .wuYong ? 1.08 : (isBeastForm ? 1.08 : 0.96)
+            length = (attacker.hero == .wuYong || isBeastForm) ? 1.18 : 1.12
             startAngle = -0.06; endAngle = 0.12
-            radius = 0.13
+            radius = 0.14
 
         case .kickBack:
             // High spinning disengage kick — crouchable when anticipated!
             originY = 1.30; originFwd = 0.14
-            length = isBeastForm ? 1.04 : 0.94
+            length = isBeastForm ? 1.16 : 1.06
             startAngle = 0.04; endAngle = 0.20
-            radius = 0.12
+            radius = 0.13
 
         case .heavy:
             let chargedBonus: Double
             if attacker.hero == .wuYong {
                 let chargeRatio = min(1.0, Double(max(0, chargeTicks)) / Double(DuelShogunState.heavyFullChargeTicks))
-                chargedBonus = 0.22 + 0.42 * chargeRatio
+                chargedBonus = 0.24 + 0.44 * chargeRatio
             } else if attacker.hero == .ember {
-                chargedBonus = 0.36   // Monkey King extendable Jingu Staff heavy slam
+                chargedBonus = 0.38   // Monkey King extendable Jingu Staff heavy slam
             } else if attacker.hero == .gale {
-                chargedBonus = 0.42   // King of the Legion heavy greatsword thrust (FK reach ~2.39m)
+                chargedBonus = 0.44   // King of the Legion heavy greatsword thrust (FK reach ~2.39m)
             } else {
-                chargedBonus = 0.22
+                chargedBonus = 0.30
             }
             originY = 1.24; originFwd = 0.20
             length = baseLen + chargedBonus
             startAngle = 0.56; endAngle = -0.26
-            radius = 0.14
+            radius = 0.15
 
         case .weaponForward:
             originY = 1.12; originFwd = 0.22
@@ -195,16 +196,16 @@ public enum DuelShadowArenaCollision {
             } else if attacker.hero == .ember {
                 length = baseLen + 0.44
             } else {
-                length = baseLen + 0.18
+                length = baseLen + 0.22
             }
             startAngle = 0.05; endAngle = -0.10
-            radius = 0.13
+            radius = 0.14
 
         case .weaponBack:
             originY = 1.10; originFwd = 0.20
-            length = attacker.hero == .ember ? baseLen * 1.14 : baseLen * 1.04
+            length = attacker.hero == .ember ? baseLen * 1.14 : baseLen * 1.06
             startAngle = 0.08; endAngle = -0.14
-            radius = 0.13
+            radius = 0.14
 
         case .shogunFierceReprisal, .midnightRemoval:
             originY = 1.15; originFwd = 0.22
@@ -250,33 +251,33 @@ public enum DuelShadowArenaCollision {
             if attacker.hero == .wuYong {
                 // Wu Yong Ruthless Kick (.skill1) matches .kickForward reach 1:1!
                 originY = 1.00; originFwd = 0.18
-                length = 1.08
+                length = 1.18
                 startAngle = -0.06; endAngle = 0.12
-                radius = 0.13
+                radius = 0.14
             } else {
                 originY = 1.12; originFwd = 0.18
-                length = max(0.96, baseLen * 0.85)
+                length = max(1.00, baseLen * 0.88)
                 startAngle = 0.22; endAngle = -0.14
-                radius = 0.13
+                radius = 0.14
             }
 
         case .skill2, .ultimate:
             originY = 1.10; originFwd = 0.20
-            length = (attacker.hero == .liu && isBeastForm) ? (baseLen + 0.20) : (baseLen + 0.26)
+            length = (attacker.hero == .liu && isBeastForm) ? (baseLen + 0.24) : (baseLen + 0.28)
             startAngle = 0.24; endAngle = -0.20
             radius = 0.17
 
         case .throwForward, .throwBack:
             // Close grapple grab reach
-            originY = 1.08; originFwd = 0.12
-            length = 0.64
+            originY = 1.08; originFwd = 0.14
+            length = 0.88
             startAngle = 0.0; endAngle = 0.0
-            radius = 0.15
+            radius = 0.16
 
         case .wakeupKick:
             // Low rising ankle sweep from knockdown recovery
             originY = 0.24; originFwd = 0.16
-            length = 1.04
+            length = 1.12
             startAngle = -0.18; endAngle = 0.14
             radius = 0.14
 
@@ -288,75 +289,76 @@ public enum DuelShadowArenaCollision {
             radius = 0.01
 
         case .emperorTransform:
-            // Symmetric radial 2.60m Shadow Beast transformation shockwave centered on Emperor (±1.30m + 0.45m cap)
-            originY = 1.05; originFwd = -1.30
-            length = 2.60
+            // Symmetric radial 2.66m Shadow Beast transformation shockwave centered on Emperor (±1.95m + 0.50m cap + 0.21m torso)
+            originY = 1.05; originFwd = -1.95
+            length = 3.90
             startAngle = 0.0; endAngle = 0.0
-            radius = 0.45
+            radius = 0.50
 
         case .emperorBeastShadowJump:
             originY = 1.38; originFwd = 0.22
-            length = 1.65
+            length = 1.72
             startAngle = 0.25; endAngle = -0.75
             radius = 0.24
 
         case .legionShadowChain:
-            // 8-link forged-iron 3D Shadow Chain extending in 1:1 lockstep with visual chain (exact 4.35m cap; crouch-duckable!).
-            originY = 1.32; originFwd = 0.30
+            // 18-link forged-iron 3D Shadow Chain extending in 1:1 lockstep with visual chain (4.35m cap; true crouch-duck height bottom 1.22m > 1.15m!).
+            originY = 1.38; originFwd = 0.30
             let extendU = min(1.0, u / 0.55)
-            length = 0.24 + 3.63 * extendU
+            length = 0.26 + 3.65 * extendU
             startAngle = 0.0; endAngle = 0.0
-            radius = 0.18
+            radius = 0.16
 
         case .legionShadowForward:
             originY = 1.18; originFwd = 0.24
-            length = baseLen + 0.36
+            length = baseLen + 0.40
             startAngle = 0.24; endAngle = -0.22
-            radius = 0.16
+            radius = 0.17
 
         case .legionShadowDown:
-            // Blade plunges vertically into stone at toes, erupting a low forward seismic shockwave!
+            // Blade plunges vertically into stone, erupting a forward seismic shockwave (generous early cleave + ground wave!).
             if u < 0.35 {
-                originY = 1.05; originFwd = 0.18
-                length = 0.85
-                startAngle = -0.60; endAngle = -1.35
-                radius = 0.22
+                originY = 1.08; originFwd = 0.18
+                length = 1.45
+                startAngle = -0.38; endAngle = -1.18
+                radius = 0.24
             } else {
                 let waveU = min(1.0, (u - 0.35) / 0.55)
                 originY = 0.34; originFwd = 0.12
-                length = 0.55 + 1.55 * waveU
+                length = 0.65 + 1.55 * waveU
                 startAngle = 0.0; endAngle = 0.0
-                radius = 0.24
+                radius = 0.25
             }
 
         case .monkeyAscensionPlunge:
             // Descending Jingu staff plunge from Ascension perch — angles cleanly downward into standing/moving foes!
             originY = 0.95; originFwd = 0.16
-            length = baseLen + 0.44
+            length = baseLen + 0.48
             startAngle = 0.05; endAngle = -0.82
-            radius = 0.20
+            radius = 0.21
 
         case .monkeyHeavenlyPillar:
             // Giant Jingu Pillar overhead slam
             originY = 1.55; originFwd = 0.26
-            length = baseLen + 0.62
+            length = baseLen + 0.64
             startAngle = 0.68; endAngle = -0.90
             radius = 0.24
 
         case .jab, .cross, .finisher:
             originY = move == .finisher ? 1.04 : 1.02; originFwd = 0.20
-            if move == .jab && attacker.hero == .wuYong {
-                length = baseLen * 1.10
+            if attacker.hero == .wuYong {
+                // Monotonic Odachi 3-hit combo progression (jab < cross < finisher) so follow-ups never whiff after a hit!
+                length = baseLen * (move == .finisher ? 1.14 : move == .cross ? 1.10 : 1.06)
             } else if move == .finisher && attacker.hero == .ember {
                 length = baseLen * 1.18
             } else if move == .finisher && attacker.hero == .gale {
-                length = baseLen * 1.10
+                length = baseLen * 1.12
             } else {
-                length = baseLen * (move == .finisher ? 1.06 : move == .cross ? 1.02 : 0.96)
+                length = baseLen * (move == .finisher ? 1.10 : move == .cross ? 1.04 : 0.98)
             }
             startAngle = move == .finisher ? 0.08 : 0.02
             endAngle = move == .finisher ? -0.22 : -0.14
-            radius = 0.13
+            radius = 0.14
         }
 
         let angle = startAngle + (endAngle - startAngle) * u
@@ -387,7 +389,26 @@ public enum DuelShadowArenaCollision {
         let t0 = Double(max(0, activeAge)) / span
         let t1 = Double(min(activeDuration, activeAge + 1)) / span
 
-        let attackBefore = attackCapsule(for: attacker, move: move, chargeTicks: chargeTicks, progress: t0, isBeastForm: isBeastForm)
+        // Reconstruct attacker's previous-tick position so fast lunges never tunnel past a moving opponent!
+        var prevAttacker = attacker
+        let fastLungingMove: Bool = {
+            switch move {
+            case .weaponForward, .heavy, .kickForward, .skill1, .skill2,
+                 .legionShadowForward, .emperorBeastShadowJump, .monkeyAscensionPlunge,
+                 .shogunFierceReprisal, .monkeyHeavenlyPillar:
+                return true
+            default:
+                return false
+            }
+        }()
+        if attacker.velocityX != 0 || attacker.velocityY != 0 {
+            prevAttacker.x = max(DuelGame.leftWall, min(DuelGame.rightWall, attacker.x - max(-220, min(220, attacker.velocityX))))
+            prevAttacker.y = max(0, attacker.y - max(-220, min(220, attacker.velocityY)))
+        } else if fastLungingMove && activeAge > 0 {
+            prevAttacker.x = max(DuelGame.leftWall, min(DuelGame.rightWall, attacker.x - attacker.facing * 80))
+        }
+
+        let attackBefore = attackCapsule(for: prevAttacker, move: move, chargeTicks: chargeTicks, progress: t0, isBeastForm: isBeastForm)
         let attackAfter = attackCapsule(for: attacker, move: move, chargeTicks: chargeTicks, progress: t1, isBeastForm: isBeastForm)
         var prevDefender = defender
         if defender.velocityX != 0 || defender.velocityY != 0 {

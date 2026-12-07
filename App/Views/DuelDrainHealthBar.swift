@@ -239,13 +239,9 @@ struct DuelSlantedMeterBar: View {
                         readyGlow
                             ? fillColor.opacity(pulse ? 1.0 : 0.72)
                             : Color(red: 0.70, green: 0.76, blue: 0.84, opacity: 0.48),
-                        lineWidth: readyGlow ? (pulse ? 1.75 : 1.35) : 0.85
+                        lineWidth: readyGlow ? (pulse ? 2.0 : 1.45) : 0.85
                     )
                 }
-            )
-            .shadow(
-                color: readyGlow ? fillColor.opacity(pulse ? 0.72 : 0.36) : .clear,
-                radius: pulse ? 5.0 : 2.5, x: 0, y: 0
             )
         }
         .onAppear {
@@ -261,11 +257,15 @@ struct DuelSlantedMeterBar: View {
 }
 
 /// Crisp 5.5pt slanted Posture / Guard Integrity bar rendered below the health bar with 25/50/75% fracture dividers.
-/// Shifts from forged platinum-silver to blazing amber/crimson with reactive warning flash when nearing Guard Break (<32%).
+/// Flashes steel-cyan on every blocked impact (including 0-chip crouch blocks via `blockPulseSerial`) and shifts to
+/// blazing amber/crimson when nearing Guard Break (<32%), never animating during upward posture recovery.
 struct DuelGuardIntegrityBar: View {
     let value: Int
     let maximum: Int
     let mirrored: Bool
+    var blockPulseSerial: Int = 0
+    @State private var previousValue: Int = 1000
+    @State private var blockFlash: Double = 0
     @State private var shatterFlash: Double = 0
     @State private var dangerPulse = false
 
@@ -286,6 +286,8 @@ struct DuelGuardIntegrityBar: View {
 
     var body: some View {
         let danger = fraction > 0 && fraction <= 0.32
+        let blockFlashing = blockFlash > 0.05
+        let shatterFlashing = shatterFlash > 0.05
         return GeometryReader { geo in
             let w = geo.size.width
             let shape = DuelSlantedBarShape(slant: 4.0, mirrored: mirrored)
@@ -306,25 +308,23 @@ struct DuelGuardIntegrityBar: View {
                     }
                     Spacer(minLength: 0)
                 }
+                Color(red: 0.58, green: 0.92, blue: 1.0).opacity(blockFlash)
                 Color(red: 1.0, green: 0.28, blue: 0.18).opacity(shatterFlash)
             }
             .clipShape(shape)
             .overlay(
                 shape.stroke(
-                    danger || shatterFlash > 0.05
-                        ? Color(red: 1.0, green: 0.34, blue: 0.20, opacity: dangerPulse || shatterFlash > 0.05 ? 1.0 : 0.72)
-                        : Color.black.opacity(0.76),
-                    lineWidth: danger ? 1.3 : 0.95
+                    shatterFlashing || danger
+                        ? Color(red: 1.0, green: 0.34, blue: 0.20, opacity: (dangerPulse || shatterFlashing) ? 1.0 : 0.74)
+                        : blockFlashing
+                            ? Color(red: 0.56, green: 0.92, blue: 1.0, opacity: 0.96)
+                            : Color.black.opacity(0.76),
+                    lineWidth: (danger || blockFlashing || shatterFlashing) ? 1.45 : 0.95
                 )
-            )
-            .shadow(
-                color: danger || shatterFlash > 0.05
-                    ? Color(red: 1.0, green: 0.30, blue: 0.16, opacity: dangerPulse || shatterFlash > 0.05 ? 0.88 : 0.48)
-                    : .clear,
-                radius: dangerPulse ? 5.0 : 3.0, x: 0, y: 0
             )
         }
         .onAppear {
+            previousValue = value
             dangerPulse = danger
         }
         .onChange(of: danger) { nowDanger in
@@ -333,13 +333,24 @@ struct DuelGuardIntegrityBar: View {
             }
         }
         .onChange(of: value) { newValue in
+            let decreased = newValue < previousValue
+            previousValue = newValue
+            guard decreased else { return }
             if newValue <= 0 {
                 shatterFlash = 0.95
                 withAnimation(.easeOut(duration: 0.42)) { shatterFlash = 0 }
-            } else if newValue <= Int(Double(maximum) * 0.32) {
-                shatterFlash = 0.48
-                withAnimation(.easeOut(duration: 0.24)) { shatterFlash = 0 }
+            } else {
+                blockFlash = 0.76
+                withAnimation(.easeOut(duration: 0.20)) { blockFlash = 0 }
+                if newValue <= Int(Double(maximum) * 0.32) {
+                    shatterFlash = 0.48
+                    withAnimation(.easeOut(duration: 0.24)) { shatterFlash = 0 }
+                }
             }
+        }
+        .onChange(of: blockPulseSerial) { _ in
+            blockFlash = 0.86
+            withAnimation(.easeOut(duration: 0.22)) { blockFlash = 0 }
         }
         .accessibilityHidden(true)
     }

@@ -133,6 +133,15 @@ final class DuelAdaptiveBGM: NSObject {
         }
     }
 
+    /// Awaits background loop synthesis + audio graph installation inside the loading screen so
+    /// `AVAudioEngine.start()` NEVER fires mid-Round-1 and freezes frame rendering!
+    func prewarmAndWait(theme: DuelStageTheme) async {
+        setStageTheme(theme)
+        if let pending = synthesisTask {
+            await pending.value
+        }
+    }
+
     func setMode(_ newMode: Mode, paused: Bool = false) {
         mode = newMode
         isPaused = paused

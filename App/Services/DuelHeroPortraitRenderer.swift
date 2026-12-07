@@ -53,18 +53,22 @@ final class DuelHeroPortraitRenderer {
     private func renderOffscreen(asset: DuelCascadeurCharacterAsset, alternateForm: Bool) -> UIImage? {
         let scene = SCNScene()
         scene.background.contents = UIColor.clear
+        if let envURL = DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
+            scene.lightingEnvironment.contents = envURL
+            scene.lightingEnvironment.intensity = alternateForm ? 0.80 : 0.96
+        }
 
         let actor = DuelCascadeurCharacterInstance(asset)
         actor.applyShowroomIdle(progress: 0.05, alternateForm: alternateForm)
         actor.root.position = SCNVector3(0, 0, 0)
-        // 3/4 heroic bust angle facing slightly toward center HUD
-        actor.root.eulerAngles = SCNVector3(0, 0.28, 0)
+        // 3/4 heroic bust angle facing slightly toward center HUD (gentler angle for Xu Xiao so full likeness reads cleanly)
+        actor.root.eulerAngles = SCNVector3(0, asset.hero == .gale ? 0.22 : 0.28, 0)
         scene.rootNode.addChildNode(actor.root)
 
         let ambient = SCNNode()
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
-        ambient.light?.intensity = 240
+        ambient.light?.intensity = 220
         ambient.light?.color = UIColor(red: 0.74, green: 0.78, blue: 0.88, alpha: 1)
         ambient.light?.categoryBitMask = DuelLightingCategory.world
         scene.rootNode.addChildNode(ambient)
@@ -72,7 +76,7 @@ final class DuelHeroPortraitRenderer {
         let key = SCNNode()
         key.light = SCNLight()
         key.light?.type = .directional
-        key.light?.intensity = 2150
+        key.light?.intensity = 2050
         key.light?.color = alternateForm
             ? UIColor(red: 0.84, green: 0.68, blue: 1.0, alpha: 1)
             : UIColor(red: 1.0, green: 0.92, blue: 0.78, alpha: 1)
@@ -80,12 +84,12 @@ final class DuelHeroPortraitRenderer {
         key.eulerAngles = SCNVector3(-0.38, -0.40, 0)
         scene.rootNode.addChildNode(key)
 
-        // Balanced portrait head trio: smooth natural skin illumination with zero dark blotches or blown highlights!
+        // Symmetric balanced portrait head trio: sculpts cheekbones cleanly with zero dark shadows on either side!
         let headAmbient = SCNNode()
         headAmbient.light = SCNLight()
         headAmbient.light?.type = .ambient
-        headAmbient.light?.intensity = 115
-        headAmbient.light?.color = UIColor(red: 0.88, green: 0.87, blue: 0.90, alpha: 1)
+        headAmbient.light?.intensity = 225
+        headAmbient.light?.color = UIColor(red: 0.94, green: 0.91, blue: 0.90, alpha: 1)
         headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
         scene.rootNode.addChildNode(headAmbient)
 
@@ -93,22 +97,22 @@ final class DuelHeroPortraitRenderer {
         headKey.light = SCNLight()
         headKey.light?.type = .directional
         headKey.light?.castsShadow = false
-        headKey.light?.intensity = 640
+        headKey.light?.intensity = 480
         headKey.light?.color = alternateForm
             ? UIColor(red: 0.86, green: 0.72, blue: 1.0, alpha: 1)
-            : UIColor(red: 1.0, green: 0.92, blue: 0.83, alpha: 1)
+            : UIColor(red: 1.0, green: 0.93, blue: 0.86, alpha: 1)
         headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
-        headKey.eulerAngles = SCNVector3(-0.36, -0.36, 0)
+        headKey.eulerAngles = SCNVector3(-0.28, -0.32, 0)
         scene.rootNode.addChildNode(headKey)
 
         let headFill = SCNNode()
         headFill.light = SCNLight()
         headFill.light?.type = .directional
         headFill.light?.castsShadow = false
-        headFill.light?.intensity = 195
-        headFill.light?.color = UIColor(red: 0.90, green: 0.89, blue: 0.90, alpha: 1)
+        headFill.light?.intensity = 360
+        headFill.light?.color = UIColor(red: 0.93, green: 0.92, blue: 0.94, alpha: 1)
         headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
-        headFill.eulerAngles = SCNVector3(-0.10, 0.38, 0)
+        headFill.eulerAngles = SCNVector3(-0.16, 0.34, 0)
         scene.rootNode.addChildNode(headFill)
 
         let rim = SCNNode()

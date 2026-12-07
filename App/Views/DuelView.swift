@@ -155,8 +155,19 @@ final class DuelSession: ObservableObject {
     private(set) var feedback = "保持距离，观察出手"
     private(set) var shortCallout = ""
     private(set) var activeMoveCallout = ""
+    struct SideBlockBadge: Equatable {
+        let id: Int
+        let text: String
+        let isPerfect: Bool
+        let isZeroChip: Bool
+    }
     private(set) var sideDamagePopups: [DuelDamagePopup?] = [nil, nil]
     private(set) var sideDamagePopupHistory: [[DuelDamagePopup]] = [[], []]
+    private(set) var sideBlockBadges: [SideBlockBadge?] = [nil, nil]
+    private var blockBadgeUntil: [Int] = [0, 0]
+    private(set) var blockPulseSerial: [Int] = [0, 0]
+    private var pendingContextualThrowCommand: DuelWeaponCommand? = nil
+    var lastShadowControlsSig: UInt64 = .max
     private(set) var displayedCombo: [Int] = [0, 0]
     private(set) var displayedComboDamage: [Int] = [0, 0]
     @Published private(set) var tutorialStep = 0
@@ -192,6 +203,11 @@ final class DuelSession: ObservableObject {
         let hero1: DuelGame.Hero
         let popup0: Int
         let popup1: Int
+        let blockBadge0: Int
+        let blockBadge1: Int
+        let blockPulse0: Int
+        let blockPulse1: Int
+        let closeThrowState: Int
         let combo0: Int
         let combo1: Int
         let comboDmg0: Int
@@ -760,6 +776,7 @@ final class DuelSession: ObservableObject {
     }
     func clearInput() {
         held.removeAll(); taps = []; physicalInput.reset(); weaponInput.cancelAll()
+        pendingContextualThrowCommand = nil
         // Guest touch cancellation, view teardown and local interruptions may
         // never erase the host's already accepted combo/hit-stop buffers.
         if driver == .offline { game.cancelBufferedInputs() }
@@ -871,6 +888,9 @@ final class DuelSession: ObservableObject {
         comboLingerUntil = [0, 0]
         sideDamagePopups = [nil, nil]
         sideDamagePopupHistory = [[], []]
+        sideBlockBadges = [nil, nil]
+        blockBadgeUntil = [0, 0]
+        lastShadowControlsSig = .max
         lastFrameAdvantage = nil
         lastMoveFrameProfile = nil
         practiceInputHistory.removeAll(keepingCapacity: true)
@@ -900,6 +920,9 @@ final class DuelSession: ObservableObject {
         activeMoveCallout = ""
         sideDamagePopups = [nil, nil]
         sideDamagePopupHistory = [[], []]
+        sideBlockBadges = [nil, nil]
+        blockBadgeUntil = [0, 0]
+        lastShadowControlsSig = .max
         displayedCombo = [0, 0]
         displayedComboDamage = [0, 0]
         comboLingerUntil = [0, 0]
@@ -954,6 +977,9 @@ final class DuelSession: ObservableObject {
         activeMoveCallout = ""
         sideDamagePopups = [nil, nil]
         sideDamagePopupHistory = [[], []]
+        sideBlockBadges = [nil, nil]
+        blockBadgeUntil = [0, 0]
+        lastShadowControlsSig = .max
         displayedCombo = [0, 0]
         displayedComboDamage = [0, 0]
         comboLingerUntil = [0, 0]
@@ -978,6 +1004,26 @@ final class DuelSession: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Contextual 1-tap Throw / Throw-Tech state for Shadow Arena close-quarters grappling.
+    /// Returns: 0 = hidden, 1 = forward shoulder throw, 2 = back suplex throw, 3 = reactive throw tech!
+    var contextualThrowMode: Int {
+        guard !setup.originalWeapons, !isReplaying, !paused, game.phase == .fighting else { return 0 }
+        if let activeThrow = game.activeShadowArenaThrow(),
+           activeThrow.victim == localFighterIndex, activeThrow.elapsed <= 7 {
+            return 3
+        }
+        guard game.canExecuteCloseThrow(side: localFighterIndex) else { return 0 }
+        let relDir = currentDirectionalInput.x * localFighter.facing
+        return relDir < 0 ? 2 : 1
+    }
+
+    func triggerCloseThrow() {
+        guard acceptsPhysicalInput, !setup.originalWeapons else { return }
+        let relDir = currentDirectionalInput.x * localFighter.facing
+        pendingContextualThrowCommand = relDir < 0 ? .weaponBack : .weaponForward
+        DuelHapticsEngine.shared.play(.uiTick, intensity: 0.72)
+    }
+
     /// One physical-input sample, in world coordinates, resolved against the
     /// local seat's current authoritative facing and airborne state. Consumes
     /// edges exactly once but never advances the simulation or clears its buffers.
@@ -993,6 +1039,11 @@ final class DuelSession: ObservableObject {
             input = weaponInput.consume(facing: localFighter.facing, airborne: airborne)
             input.heavyHeld = weaponInput.isPressed(.weapon)
             if !taps.isEmpty { input.taps.formUnion(taps) }
+            if let contextualThrow = pendingContextualThrowCommand {
+                pendingContextualThrowCommand = nil
+                input.weaponCommand = contextualThrow
+                input.move = contextualThrow == .weaponBack ? -localFighter.facing : localFighter.facing
+            }
         } else {
             input = DuelGame.Input(move: (held.contains("right") ? 1 : 0) - (held.contains("left") ? 1 : 0),
                                    guardHeld: held.contains("guard"), taps: taps,
@@ -1224,17 +1275,15 @@ final class DuelSession: ObservableObject {
         func recordDamage(defender: Int, amount: Int, kind: DuelDamagePopup.Kind) {
             guard amount > 0, (0..<2).contains(defender) else { return }
             let attacker = 1 - defender
-            // Suppress tiny detached <45 chip popups so top-left HUD stays ultra-clean (health bar still drains!).
-            if kind != .chip || amount >= 45 {
-                popupSerial &+= 1
-                let popup = DuelDamagePopup(id: popupSerial, amount: amount, kind: kind)
-                sideDamagePopups[defender] = popup
-                var hist = sideDamagePopupHistory[defender]
-                hist.insert(popup, at: 0)
-                if hist.count > 2 { hist.removeLast(hist.count - 2) }
-                sideDamagePopupHistory[defender] = hist
-                popupUntil[defender] = presentedGame.frame + 54
-            }
+            // Always surface blocked chip popups (even <45) in muted steel-blue so players immediately read blocked vs whiffed strikes!
+            popupSerial &+= 1
+            let popup = DuelDamagePopup(id: popupSerial, amount: amount, kind: kind)
+            sideDamagePopups[defender] = popup
+            var hist = sideDamagePopupHistory[defender]
+            hist.insert(popup, at: 0)
+            if hist.count > 2 { hist.removeLast(hist.count - 2) }
+            sideDamagePopupHistory[defender] = hist
+            popupUntil[defender] = presentedGame.frame + (kind == .chip ? 42 : 54)
             if kind == .shadow {
                 matchStats.shadowDamage[attacker] += amount
             }
@@ -1407,8 +1456,20 @@ final class DuelSession: ObservableObject {
                 else if weight >= 5 { queueHaptic(.lightTap, intensity: 0.78, priority: 2) }
                 else { queueHaptic(.lightTap, intensity: 0.52, priority: 1) }
             case .blocked(let defender):
-                feedback = defender == localFighterIndex ? "防御成功" : "对手防御成功"
-                queueHaptic(.blockParry, intensity: 0.72, priority: 2)
+                let isLocalDefender = defender == localFighterIndex
+                let isCrouchBlock = presentedGame.fighters.indices.contains(defender) && presentedGame.fighters[defender].crouching
+                feedback = isLocalDefender ? (isCrouchBlock ? "蹲防无伤" : "防御成功") : (isCrouchBlock ? "对手蹲防格挡" : "对手防御成功")
+                if (0..<2).contains(defender) {
+                    blockPulseSerial[defender] &+= 1
+                    sideBlockBadges[defender] = SideBlockBadge(
+                        id: blockPulseSerial[defender],
+                        text: isCrouchBlock ? "蹲防 · 无伤" : "格挡",
+                        isPerfect: false,
+                        isZeroChip: isCrouchBlock
+                    )
+                    blockBadgeUntil[defender] = presentedGame.frame + 46
+                }
+                queueHaptic(isLocalDefender ? .blockParry : .enemyBlocked, intensity: isLocalDefender ? 0.74 : 0.68, priority: 2)
             case .guardBreak(let defender):
                 matchStats.guardBreaks[1 - defender] += 1
                 feedback = defender == localFighterIndex ? "防御被击破" : "击破对手防御"
@@ -1421,6 +1482,16 @@ final class DuelSession: ObservableObject {
                 matchStats.perfectParries[defender] += 1
                 feedback = defender == localFighterIndex ? "完美弹反 · 敌阵破绽！" : "遭对手完美弹反！"
                 setMajorCallout("完美弹反!")
+                if (0..<2).contains(defender) {
+                    blockPulseSerial[defender] &+= 1
+                    sideBlockBadges[defender] = SideBlockBadge(
+                        id: blockPulseSerial[defender],
+                        text: "完美弹反!",
+                        isPerfect: true,
+                        isZeroChip: true
+                    )
+                    blockBadgeUntil[defender] = presentedGame.frame + 54
+                }
                 if defender == localFighterIndex {
                     DuelGameCenterService.shared.unlockAchievement(.firstPerfectParry)
                 }
@@ -1438,10 +1509,18 @@ final class DuelSession: ObservableObject {
                 queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
                 setMajorCallout("破招!")
                 queueHaptic(.critClashDoublePulse, intensity: 0.95, priority: 5)
-            case .bladeClash:
-                matchStats.bladeClashes += 1
-                feedback = "双刃相交 · 拼刀弹开！"
-                setMajorCallout("拼刀!")
+            case .bladeClash(_, let y):
+                let isThrowTech = y == 1120 && presentedGame.fighters.count == 2 &&
+                    presentedGame.fighters[0].attack == nil && presentedGame.fighters[1].attack == nil &&
+                    presentedGame.fighters[0].stun == 8 && presentedGame.fighters[1].stun == 8
+                if isThrowTech {
+                    feedback = "成功拆投 · 双方弹开！"
+                    setMajorCallout("拆投!")
+                } else {
+                    matchStats.bladeClashes += 1
+                    feedback = "双刃相交 · 拼刀弹开！"
+                    setMajorCallout("拼刀!")
+                }
                 queueHaptic(.critClashDoublePulse, intensity: 1.0, priority: 6)
             case .wallSplat(let defender):
                 feedback = defender == localFighterIndex ? "撞墙硬直 · 露出破绽！" : "对手撞墙硬直！"
@@ -1592,11 +1671,11 @@ final class DuelSession: ObservableObject {
                     setMajorCallout("贯刺甩飞!")
                     queueHaptic(.groundBounce, intensity: 1.0, priority: 6)
                 } else {
-                    let kind = backThrow ? "过肩背投" : "近身前投"
+                    let kind = backThrow ? "背投换边" : "过肩摔"
                     feedback = attacker == localFighterIndex ? "\(kind)破防 −\(damage)!" : "遭到\(kind) −\(damage)!"
                     queueDamage(defender: 1 - attacker, amount: damage, kind: .critical)
-                    setMajorCallout(backThrow ? "背投!" : "破防投!")
-                    queueHaptic(.groundBounce, intensity: 0.92, priority: 5)
+                    setMajorCallout(backThrow ? "背投换边!" : "过肩摔!")
+                    queueHaptic(.groundBounce, intensity: 0.94, priority: 5)
                 }
             case .inquisitorSalvationEcho(let attacker, _, let damage):
                 if damage > 0 {
@@ -1615,10 +1694,10 @@ final class DuelSession: ObservableObject {
                     feedback = "暗影噬血 +\(healed)"
                 }
             case .legionChainSnag(let attacker, let damage):
-                feedback = attacker == localFighterIndex ? "暗影锁链拉扯浮空 −\(damage)!" : "被暗影锁链拽回 −\(damage)!"
+                feedback = attacker == localFighterIndex ? "暗影锁链摔地重创 −\(damage)!" : "被暗影锁链摔砸在地 −\(damage)!"
                 queueDamage(defender: 1 - attacker, amount: damage, kind: .shadow)
-                setMajorCallout("锁链拽回!")
-                queueHaptic(.heavyImpact, intensity: 0.92, priority: 5)
+                setMajorCallout("锁链摔地!")
+                queueHaptic(.groundBounce, intensity: 0.98, priority: 6)
             case .legionDarkIncarnation(let fighter):
                 feedback = fighter == localFighterIndex ? "暗影化身 · 死境重生！" : "对手触发暗影化身重生！"
                 setMajorCallout("暗影化身!")
@@ -1647,6 +1726,8 @@ final class DuelSession: ObservableObject {
                 activeMoveCallout = ""
                 sideDamagePopups = [nil, nil]
                 sideDamagePopupHistory = [[], []]
+                sideBlockBadges = [nil, nil]
+                blockBadgeUntil = [0, 0]
                 displayedCombo = [0, 0]
                 displayedComboDamage = [0, 0]
             }
@@ -1670,6 +1751,9 @@ final class DuelSession: ObservableObject {
                 sideDamagePopups[side] = nil
                 sideDamagePopupHistory[side].removeAll(keepingCapacity: true)
             }
+            if presentedGame.frame > blockBadgeUntil[side] && sideBlockBadges[side] != nil {
+                sideBlockBadges[side] = nil
+            }
             let liveCombo = presentedGame.comboCount.indices.contains(side) ? presentedGame.comboCount[side] : 0
             if liveCombo < 2 && presentedGame.frame > comboLingerUntil[side] && displayedCombo[side] > 0 {
                 displayedCombo[side] = 0
@@ -1682,7 +1766,7 @@ final class DuelSession: ObservableObject {
         }
         let snapshot = makeHUDSnapshot(for: presentedGame)
         let shouldPublish: Bool
-        if setup.originalWeapons || setup.mode == .practice {
+        if setup.originalWeapons {
             shouldPublish = serial % 6 == 0 || !presentedGame.events.isEmpty || snapshot != lastHUDSnapshot
         } else if needsAccessibilityPositionRefresh {
             shouldPublish = serial % 12 == 0 || snapshot != lastHUDSnapshot
@@ -1704,7 +1788,9 @@ final class DuelSession: ObservableObject {
         func fighterEnergyAndFlags(_ i: Int) -> (Int, Int) {
             let f = g.fighters[i]
             var energy = f.energy
-            var bits = (f.parryEmpowerTicks > 0 ? 1 : 0) | (f.guarding ? 2 : 0)
+            // Omit `f.guarding` so idle/walk guard transitions never trigger full SwiftUI HUD rebuilds;
+            // actual block events drive `blockPulseSerial` and `sideBlockBadges` deterministically!
+            var bits = (f.parryEmpowerTicks > 0 ? 1 : 0)
             if let s = g.shogunState(i) {
                 energy = s.shadowEnergy
                 if s.isInShadow { bits |= 4 }
@@ -1754,16 +1840,21 @@ final class DuelSession: ObservableObject {
             wins1: g.wins[1],
             hp0: f0.health,
             hp1: f1.health,
-            guard0: f0.guardMeter / 20,
-            guard1: f1.guardMeter / 20,
-            energy0: ef0.0,
-            energy1: ef1.0,
+            guard0: f0.guardMeter / 25,
+            guard1: f1.guardMeter / 25,
+            energy0: ef0.0 / 2,
+            energy1: ef1.0 / 2,
             formBits0: ef0.1,
             formBits1: ef1.1,
             hero0: f0.hero,
             hero1: f1.hero,
             popup0: sideDamagePopups[0]?.id ?? 0,
             popup1: sideDamagePopups[1]?.id ?? 0,
+            blockBadge0: sideBlockBadges[0]?.id ?? 0,
+            blockBadge1: sideBlockBadges[1]?.id ?? 0,
+            blockPulse0: blockPulseSerial[0],
+            blockPulse1: blockPulseSerial[1],
+            closeThrowState: contextualThrowMode,
             combo0: displayedCombo[0],
             combo1: displayedCombo[1],
             comboDmg0: displayedComboDamage[0],
@@ -2115,6 +2206,7 @@ private struct DuelPreparingOriginalMatch: View {
         let canFastEnter = allHeroesCached && stageCached && DuelProceduralVFXAssets.isPrepared && allPortraitsCached
         if canFastEnter {
             DuelGroundDecalPool.prewarmTextures()
+            DuelAdaptiveBGM.shared.prewarmAsync(theme: setup.stageTheme)
         }
         _ready = State(initialValue: canFastEnter)
     }
@@ -2140,6 +2232,7 @@ private struct DuelPreparingOriginalMatch: View {
                 DuelOriginalSound.shared.prewarmAsync()
                 let heroes = setup.allInvolvedHeroes
                 let theme = setup.stageTheme
+                async let bgmReady: Void = DuelAdaptiveBGM.shared.prewarmAndWait(theme: theme)
                 async let vfxReady: Void = DuelProceduralVFXAssets.prepareAsync()
                 async let stageReady: Void = DuelEnvironmentAssetCache.prewarmStageAsync(theme: theme)
                 async let heroesReady: Void = {
@@ -2159,7 +2252,7 @@ private struct DuelPreparingOriginalMatch: View {
                     if needsChain { _ = await DuelEnvironmentAssetCache.loadLegionChainAsync() }
                     if needsPillar { _ = await DuelEnvironmentAssetCache.loadMonkeyPillarAsync() }
                 }()
-                _ = await (vfxReady, stageReady, heroesReady, propsReady)
+                _ = await (bgmReady, vfxReady, stageReady, heroesReady, propsReady)
                 if !Task.isCancelled {
                     // Pre-cache 3D HUD portraits (including Liu Quanwei Shadow Beast) & ground decals BEFORE Frame 0!
                     DuelHeroPortraitRenderer.shared.prewarm(heroes: Array(heroes))
@@ -2645,6 +2738,49 @@ private struct DuelMatchContent: View {
                 cinematicSlashBanner(session.cinematicBanner)
                     .allowsHitTesting(false)
             }
+            if preparation == nil, !session.setup.originalWeapons, session.contextualThrowMode > 0 {
+                let throwMode = session.contextualThrowMode
+                let isTech = throwMode == 3
+                let isBack = throwMode == 2
+                let title = isTech ? "拆投!" : (isBack ? "背投" : "摔投")
+                let accentTop = isTech
+                    ? Color(red: 0.42, green: 0.94, blue: 1.0)
+                    : Color(red: 1.0, green: 0.78, blue: 0.28)
+                let accentBot = isTech
+                    ? Color(red: 0.14, green: 0.56, blue: 0.92)
+                    : Color(red: 0.88, green: 0.34, blue: 0.10)
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button {
+                            session.triggerCloseThrow()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: isTech ? "hand.raised.slash.fill" : (isBack ? "arrow.uturn.backward" : "figure.martial.arts"))
+                                    .font(.system(size: 13, weight: .black))
+                                Text(title)
+                                    .font(.system(size: 14, weight: .black, design: .rounded))
+                                    .tracking(0.8)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(
+                                LinearGradient(colors: [accentTop.opacity(0.92), accentBot.opacity(0.94)],
+                                               startPoint: .top, endPoint: .bottom),
+                                in: Capsule()
+                            )
+                            .overlay(Capsule().stroke(Color.white.opacity(0.82), lineWidth: 1.2))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isTech ? "挣脱拆投" : (isBack ? "近身背投换边" : "近身过肩摔投"))
+                        .accessibilityIdentifier("duel.contextual.throw")
+                        .padding(.trailing, UIDevice.current.userInterfaceIdiom == .pad ? 36 : 22)
+                        .padding(.bottom, UIDevice.current.userInterfaceIdiom == .pad ? 196 : 158)
+                    }
+                }
+            }
             if preparation == nil, session.localFighter.hero == .wuYong,
                let fight = session.game.weaponFight, let state = fight.erlangState(session.localFighterIndex) {
                 let ability: DuelErlangFightState.Ability = state.form == .avatar ? .judgement : .hound
@@ -3079,7 +3215,12 @@ private struct DuelMatchContent: View {
                         DuelDrainHealthBar(health: f.health, maximum: maxHP, mirrored: i == 1,
                                            tint: Color(red: 0.18, green: 0.78, blue: 0.36), slanted: true)
                             .frame(height: 14.5)
-                        DuelGuardIntegrityBar(value: f.guardMeter, maximum: 1000, mirrored: i == 1)
+                        DuelGuardIntegrityBar(
+                            value: f.guardMeter,
+                            maximum: 1000,
+                            mirrored: i == 1,
+                            blockPulseSerial: session.blockPulseSerial.indices.contains(i) ? session.blockPulseSerial[i] : 0
+                        )
                             .frame(height: 5.5)
                         if let shogun = session.game.shogunState(i) {
                             DuelSlantedMeterBar(
@@ -3326,8 +3467,11 @@ private struct DuelMatchContent: View {
         let rightComboDmg = session.displayedComboDamage.indices.contains(1) ? session.displayedComboDamage[1] : 0
         return ZStack(alignment: .top) {
             HStack(alignment: .top) {
-                // Left side: cascading damage received by left fighter (0) + combo landed by right fighter (1)
+                // Left side: cascading damage received by left fighter (0) + block badge + combo landed by right fighter (1)
                 VStack(alignment: .leading, spacing: 2) {
+                    if let badge = session.sideBlockBadges[0] {
+                        sf4BlockBadgeView(badge)
+                    }
                     if !session.sideDamagePopupHistory[0].isEmpty {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             sf4DamageNumberView(session.sideDamagePopupHistory[0][0])
@@ -3345,8 +3489,11 @@ private struct DuelMatchContent: View {
                 }
                 .padding(.leading, 48)
                 Spacer()
-                // Right side: cascading damage received by right fighter (1) + combo landed by left fighter (0)
+                // Right side: cascading damage received by right fighter (1) + block badge + combo landed by left fighter (0)
                 VStack(alignment: .trailing, spacing: 2) {
+                    if let badge = session.sideBlockBadges[1] {
+                        sf4BlockBadgeView(badge)
+                    }
                     if !session.sideDamagePopupHistory[1].isEmpty {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             if session.sideDamagePopupHistory[1].count > 1 {
@@ -3375,6 +3522,29 @@ private struct DuelMatchContent: View {
             }
         }
         .frame(minHeight: 54, alignment: .top)
+    }
+    private func sf4BlockBadgeView(_ badge: DuelSession.SideBlockBadge) -> some View {
+        let fg: Color = badge.isPerfect
+            ? Color(red: 1.0, green: 0.92, blue: 0.44)
+            : Color(red: 0.64, green: 0.92, blue: 1.0)
+        let stroke: Color = badge.isPerfect
+            ? Color(red: 1.0, green: 0.80, blue: 0.24)
+            : Color(red: 0.44, green: 0.84, blue: 1.0)
+        return HStack(spacing: 4) {
+            Image(systemName: badge.isPerfect ? "sparkles" : "shield.lefthalf.filled")
+                .font(.system(size: 10.5, weight: .black))
+                .foregroundStyle(fg)
+            Text(badge.text)
+                .font(.system(size: 11.5, weight: .black, design: .rounded))
+                .tracking(0.6)
+                .foregroundStyle(fg)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Color(red: 0.05, green: 0.09, blue: 0.14, opacity: 0.84), in: Capsule())
+        .overlay(Capsule().stroke(stroke.opacity(0.86), lineWidth: 1.0))
+        .transition(.scale(scale: 1.24).combined(with: .opacity))
+        .id(badge.id)
     }
     private func sf4MoveCalloutRibbon(_ moveName: String) -> some View {
         let isShadow = moveName.contains("暗影") || moveName.contains("裂") || moveName.contains("暴政") || moveName.contains("报复") || moveName.contains("祈祷") || moveName.contains("化兽")
@@ -3425,11 +3595,11 @@ private struct DuelMatchContent: View {
             baseSize = 33
         case .chip:
             gradient = LinearGradient(
-                colors: [Color(red: 0.90, green: 0.93, blue: 0.96), Color(red: 0.68, green: 0.74, blue: 0.82)],
+                colors: [Color(red: 0.78, green: 0.92, blue: 1.0), Color(red: 0.46, green: 0.72, blue: 0.92)],
                 startPoint: .top, endPoint: .bottom
             )
             glowColor = Color.clear
-            baseSize = 24
+            baseSize = 20
         case .normal:
             gradient = LinearGradient(
                 colors: [Color.white, Color(red: 0.95, green: 0.90, blue: 0.78)],
@@ -3438,9 +3608,10 @@ private struct DuelMatchContent: View {
             glowColor = Color.black.opacity(0.35)
             baseSize = 30
         }
-        let size = compact ? (baseSize * 0.62) : baseSize
-        return Text("\(popup.amount)")
-            .font(.system(size: size, weight: .black, design: .serif).italic().monospacedDigit())
+        let size = compact ? (baseSize * 0.66) : baseSize
+        let displayText = popup.kind == .chip ? "-\(popup.amount) 格挡" : "\(popup.amount)"
+        return Text(displayText)
+            .font(.system(size: size, weight: .black, design: popup.kind == .chip ? .rounded : .serif).italic().monospacedDigit())
             .foregroundStyle(gradient)
             .shadow(color: Color.black.opacity(0.95), radius: compact ? 0.9 : 1.2, x: 0, y: compact ? 1.4 : 2.2)
             .shadow(color: glowColor, radius: compact ? 3 : 6, x: 0, y: 0)
@@ -3499,6 +3670,7 @@ private struct DuelMatchContent: View {
         } else {
             let isHeavyCallout = trimmed.contains("爆头") || trimmed.contains("暴击")
                 || trimmed.contains("破防") || trimmed.contains("背投")
+                || trimmed.contains("过肩摔") || trimmed.contains("摔地")
                 || trimmed.contains("抹除") || trimmed.contains("灾变")
                 || trimmed.contains("决杀") || trimmed.contains("斩杀")
                 || trimmed.contains("天罚") || trimmed.contains("引爆")
@@ -3510,9 +3682,10 @@ private struct DuelMatchContent: View {
             let isShadowCallout = !isHeavyCallout && (trimmed.contains("暗影")
                 || trimmed.contains("虚化") || trimmed.contains("瞬闪")
                 || trimmed.contains("死士") || trimmed.contains("拼刀")
-                || trimmed.contains("夜曲") || trimmed.contains("锁链")
-                || trimmed.contains("化身") || trimmed.contains("腾云")
-                || trimmed.contains("凌空") || trimmed.contains("闪避"))
+                || trimmed.contains("拆投") || trimmed.contains("夜曲")
+                || trimmed.contains("锁链") || trimmed.contains("化身")
+                || trimmed.contains("腾云") || trimmed.contains("凌空")
+                || trimmed.contains("闪避"))
             let textGrad = LinearGradient(
                 colors: isHeavyCallout
                     ? [Color(red: 1.0, green: 0.96, blue: 0.76), Color(red: 1.0, green: 0.76, blue: 0.24)]
@@ -3908,7 +4081,8 @@ private struct DuelMatchContent: View {
             .init(id: "down", input: "下 + 武器", name: "下段扫击", detail: "低位牵制，压制近身站防", tags: ["低段"]),
             .init(id: "back", input: "后 + 武器", name: "撤步反斩", detail: "后撤拉开身位同时挥刃反击", tags: ["拉扯"]),
             .init(id: "heavy", input: "长按武器", name: hero == .wuYong ? "居合蓄力重斩" : "重击破势", detail: hero == .wuYong ? "蓄满必暴击并破防" : "高伤害压制，部分霸体", tags: hero == .wuYong ? ["蓄力", "必暴", "破防"] : ["重击"]),
-            .init(id: "kick", input: "方向 + 腿", name: "近身格斗腿法", detail: "近距高速反击；贴身前/后+武器可触发投技破防", tags: ["快速", "投技"]),
+            .init(id: "kick", input: "方向 + 腿", name: "近身格斗腿法", detail: "近距高速反击与低扫破下段，倒地起身可点按腿反击", tags: ["快速"]),
+            .init(id: "throw", input: "贴身 前/后+武器 或 摔投键", name: "近身摔投 / 拆投", detail: "贴身抓领过肩摔或背投换边（无视格挡并重创架势）；遭抓取瞬间按武器/摔投可拆投挣脱", tags: ["破防", "投技"]),
         ]
         switch hero {
         case .wuYong:
@@ -3920,7 +4094,7 @@ private struct DuelMatchContent: View {
             rows.append(.init(id: "shadow", input: "暗影键", name: "暗影兽化降临", detail: "满影引爆震波永久变身暗影兽，爪击命中与格挡均吸血", tags: ["暗影", "变身", "吸血"]))
             rows.append(.init(id: "beastjump", input: "兽态 · 暗影键", name: "兽影裂空扑杀", detail: "高速暗影飞扑破防重创对手", tags: ["暗影", "破防"]))
         case .gale:
-            rows.append(.init(id: "ranged", input: "远程键", name: "暗影锁链拽回", detail: "甩出铁链抓取对手并拉至身前浮空", tags: ["远程", "抓取"]))
+            rows.append(.init(id: "ranged", input: "远程键", name: "暗影锁链摔地", detail: "甩出铁链缠绕对手，凌空拽起并重重摔砸在地（下蹲可闪避）", tags: ["远程", "抓取", "摔砸"]))
             rows.append(.init(id: "passive", input: "被动触发", name: "暗影化身不灭", detail: "濒死自动无敌复苏 780 HP 并震退对手（每回合一次）", tags: ["复苏", "霸体"]))
             rows.append(.init(id: "shadow", input: "前/下 + 暗影键", name: "军团斩 / 暗影震地", detail: "强霸体巨剑破防斩与天降暗影震地", tags: ["暗影", "破防", "霸体"]))
         case .ember:
@@ -4215,6 +4389,7 @@ struct DuelWeaponControls: UIViewRepresentable {
             guard let session, let view, session.acceptsWeaponControls(view) else { return }
             DuelWeaponControls(session: session, requiresSourceArt: reqSource, onPauseOverride: pauseOverride).updateReadiness(view)
         }
+        session.lastShadowControlsSig = .max
         return true
     }
     func updateUIView(_ view: DuelSourceControlsView, context: Context) { updateReadiness(view) }
@@ -4296,6 +4471,113 @@ struct DuelWeaponControls: UIViewRepresentable {
     private func updateShadowArenaReadiness(_ view: DuelSourceControlsView, index: Int, fighter: DuelGame.Fighter) {
         let canAct = fighter.stun == 0 && fighter.knockdown == 0
         let free = canAct && fighter.attack == nil
+        let canChainAttack = fighter.attack == nil || fighter.attack?.move == .jab || fighter.attack?.move == .cross
+        let inWakeupWindow = fighter.knockdown > 0 && fighter.knockdown <= 24
+        let dir = session.currentDirectionalInput
+        let relDir = dir.x * fighter.facing
+        let vert = dir.y
+        let throwMode = session.contextualThrowMode
+
+        // Dirty-gate UIKit button badge/progress/layer mutations so steady ticks skip
+        // 4x CoreAnimation updates, while quantized cooldowns & exact second ticks still stay crisp.
+        var sig: UInt64 = 14695981039346656037
+        @inline(__always) func mix(_ v: Int) {
+            sig ^= UInt64(bitPattern: Int64(v))
+            sig &*= 1099511628211
+        }
+        @inline(__always) func mixBool(_ b: Bool) { mix(b ? 1 : 0) }
+        switch fighter.hero {
+        case .wuYong: mix(1)
+        case .gale: mix(2)
+        case .liu: mix(3)
+        case .ember: mix(4)
+        }
+        mixBool(canAct)
+        mixBool(free)
+        mixBool(canChainAttack)
+        mixBool(fighter.attack != nil)
+        mixBool(inWakeupWindow)
+        mix(relDir)
+        mix(vert)
+        mix(throwMode)
+        if let shogun = session.game.shogunState(index) {
+            mix(101)
+            mix(shogun.heavyChargeTicks / 2)
+            mixBool(shogun.isHeavyFullyCharged)
+            mixBool(shogun.isCompanionAvailable && fighter.health > 0 && fighter.knockdown == 0)
+            mixBool(shogun.companionPhase == .unconscious)
+            mix((shogun.companionCooldown + 5) / 6)
+            mix((shogun.companionCooldown + 59) / 60)
+            mixBool(shogun.agonyRemainingTicks > 0)
+            mixBool(shogun.isCataclysm)
+            mixBool(shogun.isInShadow)
+            mixBool(shogun.canUseShadowAbility)
+            mix((shogun.shadowAbilityCooldown + 5) / 6)
+            mix((shogun.shadowAbilityCooldown + 59) / 60)
+            mix(shogun.shadowEnergy)
+        } else if let emp = session.game.emperorState(index) {
+            mix(102)
+            mixBool(emp.isBeastForm)
+            mixBool(emp.canCastRanged)
+            mix((emp.rangedCooldown + 5) / 6)
+            mix((emp.rangedCooldown + 59) / 60)
+            mixBool(emp.canTransformToBeast)
+            mixBool(emp.canCastBeastShadow)
+            mix(emp.shadowEnergy)
+        } else if let lk = session.game.legionKingState(index) {
+            mix(103)
+            mixBool(lk.canCastChain)
+            mixBool(lk.chainActiveTicks > 0)
+            mix((lk.chainCooldown + 5) / 6)
+            mix((lk.chainCooldown + 59) / 60)
+            mixBool(lk.canCastShadowAbility)
+            mixBool(lk.isInDarkIncarnation)
+            mix(lk.shadowEnergy)
+        } else if let mk = session.game.monkeyKingState(index) {
+            mix(104)
+            mixBool(mk.isPerchedOnPillar)
+            mixBool(mk.canEnterAscension)
+            mix((mk.ascensionCooldown + 5) / 6)
+            mix((mk.ascensionCooldown + 59) / 60)
+            mixBool(mk.canCastHeavenlyPillar)
+            mixBool(mk.hasHeavenlyAura)
+            mix(mk.shadowEnergy)
+        } else if let nonna = session.game.nonnaState(index) {
+            mix(105)
+            mixBool(nonna.owlPhase == .latched || nonna.owlPhase == .outbound)
+            mixBool(nonna.canLaunchOwl)
+            mix((nonna.owlCooldown + 5) / 6)
+            mix((nonna.owlCooldown + 59) / 60)
+            mixBool(nonna.isInFlameForm)
+            mixBool(nonna.wolfActive)
+            mixBool(nonna.canEnterFlameForm)
+            mix(nonna.flamePower)
+        } else if let inq = session.game.inquisitorState(index) {
+            mix(106)
+            mixBool(inq.canCastSalvation)
+            mix((inq.rangedCooldown + 5) / 6)
+            mix((inq.rangedCooldown + 59) / 60)
+            mixBool(inq.isInFormOfLight)
+            mixBool(inq.canEnterFormOfLight)
+            mixBool(inq.canCastDeliverance)
+            mix((inq.deliveranceCooldown + 59) / 60)
+            mix(inq.lightPower)
+        } else if let mid = session.game.midnightState(index) {
+            mix(107)
+            mixBool(mid.canCastKunai)
+            mix((mid.rangedCooldown + 5) / 6)
+            mix((mid.rangedCooldown + 59) / 60)
+            mixBool(mid.canUseRemoval)
+            mixBool(mid.canUseBlink)
+            mix((mid.blinkCooldown + 59) / 60)
+            mix(mid.shadowEnergy)
+        } else {
+            mix(108)
+            mix(fighter.energy)
+        }
+        if sig == session.lastShadowControlsSig { return }
+        session.lastShadowControlsSig = sig
+
         let weaponTitle: String
         let weaponBadge: String
         switch fighter.hero {
@@ -4317,12 +4599,10 @@ struct DuelWeaponControls: UIViewRepresentable {
             weaponTitle = isMonkey ? "如意金箍棒" : "双短忍刀"
             weaponBadge = isMonkey ? "金箍" : "双刀"
         }
-        let dir = session.currentDirectionalInput
-        let relDir = dir.x * fighter.facing
-        let vert = dir.y
         let shadowIceCyan = UIColor(red: 0.34, green: 0.88, blue: 1.0, alpha: 1)
         let emperorViolet = UIColor(red: 0.72, green: 0.42, blue: 1.0, alpha: 1)
         let monkeyGold = UIColor(red: 1.0, green: 0.78, blue: 0.22, alpha: 1)
+        let throwAmber = UIColor(red: 1.0, green: 0.56, blue: 0.16, alpha: 1)
 
         var weaponProgress: CGFloat = 1.0
         var weaponAccent: UIColor? = nil
@@ -4333,10 +4613,22 @@ struct DuelWeaponControls: UIViewRepresentable {
             weaponAccent = shogun.isHeavyFullyCharged ? UIColor(red: 1.0, green: 0.36, blue: 0.24, alpha: 1) : monkeyGold
             weaponDynamicBadge = shogun.isHeavyFullyCharged ? "居合" : "蓄力"
             weaponDesc = shogun.isHeavyFullyCharged ? "满蓄力居合斩！" : "居合蓄力中..."
+        } else if throwMode == 3 {
+            weaponAccent = shadowIceCyan
+            weaponDynamicBadge = "拆投"
+            weaponDesc = "点击拆投挣脱！"
+        } else if throwMode == 2 && relDir < 0 {
+            weaponAccent = throwAmber
+            weaponDynamicBadge = "背投"
+            weaponDesc = "近身背投换边！"
+        } else if throwMode == 1 && relDir > 0 {
+            weaponAccent = throwAmber
+            weaponDynamicBadge = "前投"
+            weaponDesc = "近身过肩摔投！"
         }
         view.setState(.init(
             enabled: true,
-            ready: canAct && (fighter.attack == nil || fighter.attack?.move == .jab || fighter.attack?.move == .cross),
+            ready: throwMode == 3 || (canAct && canChainAttack),
             description: weaponDesc,
             accessibilityLabel: weaponTitle + "攻击",
             accentColor: weaponAccent,
@@ -4344,7 +4636,6 @@ struct DuelWeaponControls: UIViewRepresentable {
             badgeText: weaponDynamicBadge
         ), for: .weapon)
 
-        let inWakeupWindow = fighter.knockdown > 0 && fighter.knockdown <= 24
         let kickLabel = inWakeupWindow ? "起身低扫反击" : (fighter.hero == .wuYong ? "踢击 / 前+踢无情突踢" : "八方向踢击")
         view.setState(.init(
             enabled: true,

@@ -78,7 +78,7 @@ final class DuelCinematicPostProcess {
                 CATransaction.setDisableActions(true)
                 flashOverlayLayer?.opacity = 0
                 CATransaction.commit()
-                if let cam = view.pointOfView?.camera {
+                if let cam = view.pointOfView?.camera, cam.wantsHDR {
                     cam.exposureOffset = baseExposure
                     cam.vignettingIntensity = baseVignette
                 }
@@ -117,7 +117,7 @@ final class DuelCinematicPostProcess {
             }
             layer.opacity = targetFlash
             CATransaction.commit()
-            if let cam = view.pointOfView?.camera {
+            if let cam = view.pointOfView?.camera, cam.wantsHDR {
                 cam.exposureOffset = baseExposure + CGFloat(flashLevel * 0.18)
                 cam.vignettingIntensity = baseVignette + CGFloat(targetVignette * 0.48)
             }
@@ -139,7 +139,7 @@ final class DuelCinematicPostProcess {
         flashOverlayLayer?.removeFromSuperlayer()
         CATransaction.commit()
         flashOverlayLayer = nil
-        if let cam = view.pointOfView?.camera {
+        if let cam = view.pointOfView?.camera, cam.wantsHDR {
             cam.exposureOffset = -0.05
             cam.vignettingIntensity = 0.14
         }
@@ -327,11 +327,11 @@ final class DuelCinematicPostProcess {
     /// (replacing static glowing spheres with genuine animated courtyard flames).
     static func makeBrazierFlameEmitter(isVolcanic: Bool) -> SCNParticleSystem {
         let ps = SCNParticleSystem()
-        ps.warmupDuration = 1.2
-        ps.birthRate = isVolcanic ? 44 : 36
+        ps.warmupDuration = 0.6
+        ps.birthRate = isVolcanic ? 22 : 18
         ps.particleLifeSpan = isVolcanic ? 0.74 : 0.62
         ps.particleLifeSpanVariation = 0.18
-        ps.particleSize = isVolcanic ? 0.30 : 0.21
+        ps.particleSize = isVolcanic ? 0.32 : 0.23
         ps.particleSizeVariation = 0.07
         ps.particleVelocity = isVolcanic ? 0.88 : 0.66
         ps.particleVelocityVariation = 0.22
@@ -375,8 +375,8 @@ final class DuelCinematicPostProcess {
     /// Creates rising glowing sparks above braziers & torches.
     static func makeBrazierSparkEmitter(isVolcanic: Bool) -> SCNParticleSystem {
         let ps = SCNParticleSystem()
-        ps.warmupDuration = 1.5
-        ps.birthRate = isVolcanic ? 14 : 9
+        ps.warmupDuration = 0.6
+        ps.birthRate = isVolcanic ? 7 : 5
         ps.particleLifeSpan = 1.45
         ps.particleLifeSpanVariation = 0.45
         ps.particleSize = 0.026

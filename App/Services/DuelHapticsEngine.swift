@@ -2,6 +2,103 @@ import CoreHaptics
 import QuartzCore
 import UIKit
 
+/// Dedicated serial CoreHaptics worker outside `@MainActor` so `CHHapticEngine.start()`,
+/// `sendParameters`, and `player.start()` NEVER block the UI thread on `hapticd` XPC IPC.
+private final class DuelCoreHapticsWorker: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.wumind.duel.corehaptics", qos: .userInteractive)
+    private var engine: CHHapticEngine?
+    private var engineStarted = false
+    private var cachedPlayers: [DuelHapticsEngine.Pattern: CHHapticPatternPlayer] = [:]
+
+    func prepare() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.prepareEngineIfNeededLocked()
+            self.startEngineIfNeededLocked()
+            self.prewarmPlayersIfNeededLocked()
+        }
+    }
+
+    func play(_ pattern: DuelHapticsEngine.Pattern, scale: Float) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.prepareEngineIfNeededLocked()
+            self.startEngineIfNeededLocked()
+            guard let engine = self.engine, self.engineStarted else { return }
+            let dynamicIntensity = CHHapticDynamicParameter(
+                parameterID: .hapticIntensityControl,
+                value: scale,
+                relativeTime: 0
+            )
+            if let cached = self.cachedPlayers[pattern] {
+                do {
+                    try cached.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
+                    try cached.start(atTime: CHHapticTimeImmediate)
+                    return
+                } catch {
+                    self.cachedPlayers.removeValue(forKey: pattern)
+                }
+            }
+            guard let player = DuelHapticsEngine.buildCoreHapticPlayer(pattern, engine: engine, scale: 1.0) else { return }
+            self.cachedPlayers[pattern] = player
+            do {
+                try player.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
+                try player.start(atTime: CHHapticTimeImmediate)
+            } catch {
+                self.cachedPlayers.removeValue(forKey: pattern)
+            }
+        }
+    }
+
+    private func prepareEngineIfNeededLocked() {
+        guard engine == nil else { return }
+        do {
+            let hapticEngine = try CHHapticEngine()
+            hapticEngine.playsHapticsOnly = true
+            hapticEngine.isAutoShutdownEnabled = false
+            hapticEngine.stoppedHandler = { [weak self] _ in
+                guard let self else { return }
+                self.queue.async { [weak self] in
+                    self?.engineStarted = false
+                    self?.cachedPlayers.removeAll()
+                }
+            }
+            hapticEngine.resetHandler = { [weak self] in
+                guard let self else { return }
+                self.queue.async { [weak self] in
+                    guard let self else { return }
+                    self.engineStarted = false
+                    self.cachedPlayers.removeAll()
+                    self.startEngineIfNeededLocked()
+                    self.prewarmPlayersIfNeededLocked()
+                }
+            }
+            engine = hapticEngine
+        } catch {
+            engine = nil
+        }
+    }
+
+    private func startEngineIfNeededLocked() {
+        guard let engine, !engineStarted else { return }
+        do {
+            try engine.start()
+            engineStarted = true
+        } catch {
+            engineStarted = false
+        }
+    }
+
+    private func prewarmPlayersIfNeededLocked() {
+        guard let engine, engineStarted else { return }
+        for pattern in DuelHapticsEngine.Pattern.allCases where cachedPlayers[pattern] == nil {
+            if let player = DuelHapticsEngine.buildCoreHapticPlayer(pattern, engine: engine, scale: 1.0) {
+                cachedPlayers[pattern] = player
+            }
+        }
+    }
+}
+
 /// Tiered martial-arts combat haptics powered by CoreHaptics (`CHHapticEngine`) with
 /// crisp transient/continuous patterns and automatic UIKit fallback on devices or
 /// simulators where CoreHaptics is unavailable.
@@ -10,6 +107,7 @@ final class DuelHapticsEngine {
     enum Pattern: CaseIterable, Hashable, Sendable {
         case lightTap
         case blockParry
+        case enemyBlocked
         case perfectParry
         case perfectEvade
         case chargeLock
@@ -24,9 +122,8 @@ final class DuelHapticsEngine {
 
     static let shared = DuelHapticsEngine()
 
-    private var engine: CHHapticEngine?
     private let supportsHaptics: Bool
-    private var engineStarted = false
+    private let worker: DuelCoreHapticsWorker?
     private let fallbackLight = UIImpactFeedbackGenerator(style: .light)
     private let fallbackMedium = UIImpactFeedbackGenerator(style: .medium)
     private let fallbackHeavy = UIImpactFeedbackGenerator(style: .heavy)
@@ -35,8 +132,9 @@ final class DuelHapticsEngine {
     private let fallbackNotify = UINotificationFeedbackGenerator()
 
     private init() {
-        supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
-        prepareEngineIfNeeded()
+        let supported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
+        self.supportsHaptics = supported
+        self.worker = supported ? DuelCoreHapticsWorker() : nil
     }
 
     func prepare() {
@@ -47,12 +145,9 @@ final class DuelHapticsEngine {
             fallbackRigid.prepare()
             return
         }
-        prepareEngineIfNeeded()
-        startEngineIfNeeded()
-        prewarmPlayersIfNeeded()
+        worker?.prepare()
     }
 
-    private var cachedPlayers: [Pattern: CHHapticPatternPlayer] = [:]
     private var lastPlayTimestamp: CFTimeInterval = 0
     private var lastPlayPriority: Int = 0
 
@@ -62,7 +157,7 @@ final class DuelHapticsEngine {
         case .perfectParry, .guardBreakShatter: return 4
         case .critClashDoublePulse, .shadowSurge: return 3
         case .heavyImpact, .perfectEvade, .chargeLock: return 2
-        case .blockParry, .groundBounce: return 1
+        case .blockParry, .enemyBlocked, .groundBounce: return 1
         case .lightTap, .uiTick: return 0
         }
     }
@@ -78,90 +173,14 @@ final class DuelHapticsEngine {
         lastPlayTimestamp = now
         lastPlayPriority = prio
         let scale = max(0.2, min(1.0, intensity))
-        if supportsHaptics, playCoreHaptic(pattern, scale: scale) {
+        if let worker {
+            worker.play(pattern, scale: scale)
             return
         }
         playFallback(pattern, scale: scale)
     }
 
-    private func prepareEngineIfNeeded() {
-        guard supportsHaptics, engine == nil else { return }
-        do {
-            let hapticEngine = try CHHapticEngine()
-            hapticEngine.playsHapticsOnly = true
-            hapticEngine.isAutoShutdownEnabled = false
-            hapticEngine.stoppedHandler = { [weak self] _ in
-                guard let self else { return }
-                Task { @MainActor [weak self] in
-                    self?.engineStarted = false
-                    self?.cachedPlayers.removeAll()
-                }
-            }
-            hapticEngine.resetHandler = { [weak self] in
-                guard let self else { return }
-                Task { @MainActor [weak self] in
-                    self?.engineStarted = false
-                    self?.cachedPlayers.removeAll()
-                    self?.startEngineIfNeeded()
-                    self?.prewarmPlayersIfNeeded()
-                }
-            }
-            engine = hapticEngine
-        } catch {
-            engine = nil
-        }
-    }
-
-    private func startEngineIfNeeded() {
-        guard supportsHaptics, let engine, !engineStarted else { return }
-        do {
-            try engine.start()
-            engineStarted = true
-        } catch {
-            engineStarted = false
-        }
-    }
-
-    private func prewarmPlayersIfNeeded() {
-        guard supportsHaptics, let engine, engineStarted else { return }
-        for pattern in Pattern.allCases where cachedPlayers[pattern] == nil {
-            if let player = buildCoreHapticPlayer(pattern, engine: engine, scale: 1.0) {
-                cachedPlayers[pattern] = player
-            }
-        }
-    }
-
-    private func playCoreHaptic(_ pattern: Pattern, scale: Float) -> Bool {
-        prepareEngineIfNeeded()
-        startEngineIfNeeded()
-        guard let engine, engineStarted else { return false }
-        let dynamicIntensity = CHHapticDynamicParameter(
-            parameterID: .hapticIntensityControl,
-            value: scale,
-            relativeTime: 0
-        )
-        if let cached = cachedPlayers[pattern] {
-            do {
-                try cached.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
-                try cached.start(atTime: CHHapticTimeImmediate)
-                return true
-            } catch {
-                cachedPlayers.removeValue(forKey: pattern)
-            }
-        }
-        guard let player = buildCoreHapticPlayer(pattern, engine: engine, scale: 1.0) else { return false }
-        cachedPlayers[pattern] = player
-        do {
-            try player.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
-            try player.start(atTime: CHHapticTimeImmediate)
-            return true
-        } catch {
-            cachedPlayers.removeValue(forKey: pattern)
-            return false
-        }
-    }
-
-    private func buildCoreHapticPlayer(_ pattern: Pattern, engine: CHHapticEngine, scale: Float) -> CHHapticPatternPlayer? {
+    nonisolated fileprivate static func buildCoreHapticPlayer(_ pattern: Pattern, engine: CHHapticEngine, scale: Float) -> CHHapticPatternPlayer? {
         func level(_ base: Float) -> Float { max(0.08, min(1.0, base * scale)) }
         let events: [CHHapticEvent]
         var parameterCurves: [CHHapticParameterCurve] = []
@@ -176,6 +195,26 @@ final class DuelHapticsEngine {
                     ],
                     relativeTime: 0
                 )
+            ]
+        case .enemyBlocked:
+            // Dull metallic guard-recoil thud when the opponent blocks our strike (distinct from player's crisp blockParry!)
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.58)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.56),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.32)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.36),
+                    ],
+                    relativeTime: 0.026
+                ),
             ]
         case .blockParry:
             // Metallic sharp steel parry ring: crisp high-sharpness ping + quick resonance decay
@@ -507,6 +546,8 @@ final class DuelHapticsEngine {
             fallbackLight.impactOccurred(intensity: 0.56 * s)
         case .blockParry:
             fallbackRigid.impactOccurred(intensity: 0.72 * s)
+        case .enemyBlocked:
+            fallbackMedium.impactOccurred(intensity: 0.58 * s)
         case .perfectParry:
             fallbackRigid.impactOccurred(intensity: 1.0 * s)
             fallbackNotify.notificationOccurred(.success)

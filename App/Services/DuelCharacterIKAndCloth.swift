@@ -118,12 +118,12 @@ final class DuelHeadLookAtController {
             let pitchAxis = SIMD3<Float>(0, 0, facingSign >= 0 ? 1.0 : -1.0)
             let yawAxis = SIMD3<Float>(0, 1, 0)
             if let neckNode {
-                Self.applyWorldDelta(node: neckNode, angle: smoothedPitch * 0.35, worldAxis: pitchAxis)
-                Self.applyWorldDelta(node: neckNode, angle: smoothedYaw * 0.35, worldAxis: yawAxis)
+                Self.applyWorldPair(node: neckNode, angleA: smoothedPitch * 0.35, axisA: pitchAxis,
+                                    angleB: smoothedYaw * 0.35, axisB: yawAxis)
             }
             if let headNode {
-                Self.applyWorldDelta(node: headNode, angle: smoothedPitch * 0.55, worldAxis: pitchAxis)
-                Self.applyWorldDelta(node: headNode, angle: smoothedYaw * 0.55, worldAxis: yawAxis)
+                Self.applyWorldPair(node: headNode, angleA: smoothedPitch * 0.55, axisA: pitchAxis,
+                                    angleB: smoothedYaw * 0.55, axisB: yawAxis)
             }
         }
 
@@ -134,6 +134,17 @@ final class DuelHeadLookAtController {
             let pitchAxis = SIMD3<Float>(0, 0, facingSign >= 0 ? 1.0 : -1.0)
             Self.applyWorldDelta(node: chestNode, angle: breathWave, worldAxis: pitchAxis)
         }
+    }
+
+    private static func applyWorldPair(node: SCNNode, angleA: Float, axisA: SIMD3<Float>, angleB: Float, axisB: SIMD3<Float>) {
+        let useA = abs(angleA) > 0.0005
+        let useB = abs(angleB) > 0.0005
+        guard useA || useB else { return }
+        var qDelta = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+        if useB { qDelta = simd_quatf(angle: angleB, axis: simd_normalize(axisB)) * qDelta }
+        if useA { qDelta = qDelta * simd_quatf(angle: angleA, axis: simd_normalize(axisA)) }
+        let qParent = node.parent?.simdWorldOrientation ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+        node.simdOrientation = simd_normalize(qParent.inverse * qDelta * qParent * node.simdOrientation)
     }
 
     private static func applyWorldDelta(node: SCNNode, angle: Float, worldAxis: SIMD3<Float>) {
@@ -232,18 +243,15 @@ final class DuelVerletClothSolver {
         for i in nodes.indices {
             let p = states[i].anglePitch
             let r = states[i].angleRoll
-            if abs(p) > 0.003 {
-                Self.applyWorldDelta(node: nodes[i], angle: p, worldAxis: pitchAxis)
-            }
-            if abs(r) > 0.003 {
-                Self.applyWorldDelta(node: nodes[i], angle: r, worldAxis: rollAxis)
-            }
+            let useP = abs(p) > 0.003
+            let useR = abs(r) > 0.003
+            guard useP || useR else { continue }
+            var qDelta = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+            if useR { qDelta = simd_quatf(angle: r, axis: rollAxis) * qDelta }
+            if useP { qDelta = qDelta * simd_quatf(angle: p, axis: pitchAxis) }
+            let node = nodes[i]
+            let qParent = node.parent?.simdWorldOrientation ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+            node.simdOrientation = simd_normalize(qParent.inverse * qDelta * qParent * node.simdOrientation)
         }
-    }
-
-    private static func applyWorldDelta(node: SCNNode, angle: Float, worldAxis: SIMD3<Float>) {
-        let qDelta = simd_quatf(angle: angle, axis: worldAxis)
-        let qParent = node.parent?.simdWorldOrientation ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
-        node.simdOrientation = simd_normalize(qParent.inverse * qDelta * qParent * node.simdOrientation)
     }
 }

@@ -31,8 +31,19 @@ final class DuelOriginalSound: NSObject {
     private var cueRoundRobin: [DuelOriginalAudioPCM.Cue: Int] = [:]
     private var nextVoice = 0
     private var nextImpactVoice = 0
-    private static let voiceCount = 14
-    private static let impactVoiceCount = 6
+    private static let voiceCount = 10
+    private static let impactVoiceCount = 4
+    private let audioDispatchQueue = DispatchQueue(label: "com.wumind.duel.sfx.dispatch", qos: .userInteractive)
+    private struct VoicePlayPayload: @unchecked Sendable {
+        let engine: AVAudioEngine
+        let player: AVAudioPlayerNode
+        let mixer: AVAudioMixerNode
+        let varispeed: AVAudioUnitVarispeed
+        let buffer: AVAudioPCMBuffer
+        let volume: Float
+        let pan: Float
+        let rate: Float
+    }
     private static let impactCues: Set<DuelOriginalAudioPCM.Cue> = [
         .hitLight, .hitHeavy, .headHit, .criticalHit, .blockClang, .guardBreak, .throwSlam, .koFinishBoom,
         .odachiSlice, .axeCleave, .greatswordChime, .ninjatoTwinSlice,
@@ -317,13 +328,23 @@ final class DuelOriginalSound: NSObject {
         }
     }
 
+    private struct EnginePausePayload: @unchecked Sendable {
+        let engine: AVAudioEngine
+        let players: [AVAudioPlayerNode]
+    }
+
     private func pause() {
-        voices.forEach { $0.player.stop() }
-        engine.pause()
         running = false
         voicesVerifiedConnected = false
         nextVoice = 0
         nextImpactVoice = 0
+        let payload = EnginePausePayload(engine: engine, players: voices.map(\.player))
+        audioDispatchQueue.sync {
+            for player in payload.players {
+                player.stop()
+            }
+            payload.engine.pause()
+        }
     }
 
     /// Maps fighter arena millimeter X (0...10_000, center 5_000) into subtle stereo pan (-0.75...0.75).
@@ -341,7 +362,7 @@ final class DuelOriginalSound: NSObject {
 
     func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05, pitchScale: Float = 1.0) {
         guard !DuelControlPreferences.shared.sfxMuted,
-              active, !interrupted, running, voicesVerifiedConnected, engine.isRunning,
+              active, !interrupted, running, voicesVerifiedConnected,
               let variations = buffers[cue], !variations.isEmpty, !voices.isEmpty else { return }
         let rrIndex = cueRoundRobin[cue, default: 0]
         let buffer = variations[rrIndex % variations.count]
@@ -360,13 +381,26 @@ final class DuelOriginalSound: NSObject {
             voice = voices[nextVoice % voices.count]
             nextVoice = (nextVoice + 1) % voices.count
         }
-        voice.player.volume = min(1.0, max(0.0, volume))
-        voice.mixer.pan = max(-1.0, min(1.0, pan))
-        voice.varispeed.rate = max(0.5, min(2.0, nextPitchRate(jitter: pitchJitter) * pitchScale))
-        if !voice.player.isPlaying {
-            voice.player.play()
+        let payload = VoicePlayPayload(
+            engine: engine,
+            player: voice.player,
+            mixer: voice.mixer,
+            varispeed: voice.varispeed,
+            buffer: buffer,
+            volume: min(1.0, max(0.0, volume)),
+            pan: max(-1.0, min(1.0, pan)),
+            rate: max(0.5, min(2.0, nextPitchRate(jitter: pitchJitter) * pitchScale))
+        )
+        audioDispatchQueue.async {
+            guard payload.engine.isRunning else { return }
+            payload.player.volume = payload.volume
+            payload.mixer.pan = payload.pan
+            payload.varispeed.rate = payload.rate
+            if !payload.player.isPlaying {
+                payload.player.play()
+            }
+            payload.player.scheduleBuffer(payload.buffer, at: nil, options: .interrupts, completionHandler: nil)
         }
-        voice.player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
     }
 
     @objc nonisolated private func interruption(_ note: Notification) {
