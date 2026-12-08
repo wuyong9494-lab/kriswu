@@ -11,6 +11,8 @@ on:
       - '.github/workflows/testflight-promote.yml'
       - '.github/scripts/asc_promote.py'
       - '.github/scripts/test_asc_promote.py'
+      - '.github/workflows/unity-uaal-ios.yml'
+      - 'UnityDuelArena/**'
   pull_request:
   workflow_dispatch:
     inputs:

@@ -768,6 +768,18 @@ final class DuelSession: ObservableObject {
         for action in DuelWeaponInput.Action.allCases where !previous.actions.contains(action) && next.actions.contains(action) {
             weaponInput.action(action, down: true)
         }
+        if driver == .offline && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+            DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
+                moveX: next.x,
+                vertical: next.y,
+                weapon: !previous.actions.contains(.weapon) && next.actions.contains(.weapon),
+                heavy: false,
+                kick: !previous.actions.contains(.kick) && next.actions.contains(.kick),
+                ranged: !previous.actions.contains(.ranged) && next.actions.contains(.ranged),
+                shadow: !previous.actions.contains(.shadow) && next.actions.contains(.shadow),
+                guardHeld: next.guardHeld
+            ))
+        }
     }
     func cancelWeaponInput() {
         physicalInput.reset()
@@ -2417,25 +2429,36 @@ private struct DuelMatchContent: View {
     var body: some View {
         ZStack {
             // Decoupled from @ObservedObject DuelSession: HUD snapshots never trigger SwiftUI
-            // relayouts or updateUIView churn on the 3D SceneKit viewport or UIKit touch layer.
-            DuelWorld(session: session, preparation: preparation).ignoresSafeArea()
+            // relayouts or updateUIView churn on the 3D viewport or UIKit touch layer.
+            if preparation == nil && !session.setup.originalWeapons && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+                DuelUnityArenaHostView(
+                    setup: session.setup,
+                    tvCast60Mode: DuelControlPreferences.shared.tvProjectionBoost
+                ).ignoresSafeArea()
+            } else {
+                DuelWorld(session: session, preparation: preparation).ignoresSafeArea()
+            }
             DuelMatchStageControlsLayer(
                 session: session,
                 preparation: preparation,
                 onPauseOverride: onNetworkReturnToLobby != nil ? { networkMenuOpen.toggle() } : nil
             )
-            DuelMatchHUDOverlay(
-                networkMenuOpen: $networkMenuOpen,
-                session: session,
-                preparation: preparation,
-                loadingText: loadingText,
-                onExit: onExit,
-                networkRematchVoted: networkRematchVoted,
-                onNetworkRematch: onNetworkRematch,
-                onNetworkReturnToLobby: onNetworkReturnToLobby,
-                onTowerAdvance: onTowerAdvance,
-                onTowerRestart: onTowerRestart
-            )
+            if preparation == nil && !session.setup.originalWeapons && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+                DuelUnityHudOverlay(setup: session.setup, onExit: onExit)
+            } else {
+                DuelMatchHUDOverlay(
+                    networkMenuOpen: $networkMenuOpen,
+                    session: session,
+                    preparation: preparation,
+                    loadingText: loadingText,
+                    onExit: onExit,
+                    networkRematchVoted: networkRematchVoted,
+                    onNetworkRematch: onNetworkRematch,
+                    onNetworkReturnToLobby: onNetworkReturnToLobby,
+                    onTowerAdvance: onTowerAdvance,
+                    onTowerRestart: onTowerRestart
+                )
+            }
         }
         .foregroundStyle(.white).preferredColorScheme(.dark)
         .modifier(ArenaLandscape())

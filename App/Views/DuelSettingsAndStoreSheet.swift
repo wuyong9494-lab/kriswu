@@ -18,6 +18,7 @@ struct DuelSettingsAndStoreSheet: View {
     @ObservedObject private var storeKit = DuelStoreKitService.shared
     @ObservedObject private var recorder = DuelHighlightRecorder.shared
     @ObservedObject private var gameCenter = DuelGameCenterService.shared
+    @ObservedObject private var unityRuntime = DuelUnityRuntime.shared
 
     @State private var selectedTab: Tab
     @State private var connectedPads: [String] = []
@@ -269,6 +270,32 @@ struct DuelSettingsAndStoreSheet: View {
                                 )
                         }
                         .accessibilityIdentifier("duel.settings.tier.\(tier.rawValue)")
+                    }
+                }
+            }
+
+            sectionCard(title: "3D 战斗渲染引擎（路线一 · Unity URP）") {
+                if unityRuntime.isFrameworkAvailable {
+                    Toggle(isOn: $unityRuntime.preferUnityRendererWhenBundled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("启用 Unity URP 暗影格斗引擎").font(.subheadline.bold()).foregroundStyle(.white)
+                            Text("真 HDR Bloom · 屏幕折射冲击波 · 3D 弧面刀光 · 64 帧序列特效")
+                                .font(.caption2).foregroundStyle(.white.opacity(0.68))
+                        }
+                    }
+                    .tint(Color(red: 0.38, green: 0.88, blue: 1.0))
+                    .accessibilityIdentifier("duel.settings.unityEngine")
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: "cube.transparent.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(Color(red: 0.42, green: 0.88, blue: 1.0))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("当前引擎：SceneKit Metal（Wave 12 优化版）")
+                                .font(.caption.bold()).foregroundStyle(.white)
+                            Text("Unity URP UAAL 桥接已内置，配置免费 UNITY_LICENSE 后云端构建将自动启用")
+                                .font(.caption2).foregroundStyle(.white.opacity(0.68))
+                        }
                     }
                 }
             }

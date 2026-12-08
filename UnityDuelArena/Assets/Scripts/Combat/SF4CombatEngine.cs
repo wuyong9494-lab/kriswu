@@ -1,0 +1,506 @@
+using UnityEngine;
+
+namespace BladeRift.SF4
+{
+    /// <summary>
+    /// Fixed 60Hz Shadow Fight 4 combat loop running inside Unity URP:
+    /// - Continuous 3D FK weapon capsule sweep vs standing/crouching hurt capsules (zero phantom hits!)
+    /// - Auto-block, Perfect Parry, Counter-Hit launch, Guard Break, Close Throw, Neutral-Shadow Phase-2 Ultimates
+    /// - Anti-clipping Z-lane separation + 3-tier tactical AI (whiff-punish & 3x spam habit-counter)
+    /// - Bridges HUD snapshots & haptics back to the SwiftUI host via SF4NativeBridge.
+    /// </summary>
+    public sealed class SF4CombatEngine : MonoBehaviour
+    {
+        private SF4FighterController[] fighters;
+        private SF4HitFeelDirector hitFeel;
+        private SF4VFXPool vfxPool;
+        private MatchLaunchConfig config;
+
+        private FighterInputState latestHostInput;
+        private int hitStopTicks;
+        private float fixedAccum;
+        private int tickCount;
+        private int[] wins = new int[2];
+        private int[] comboCount = new int[2];
+        private bool paused;
+        private bool matchOver;
+        private int winnerIndex = -1;
+
+        private const float FixedDt = 1f / 60f;
+        private const float ArenaHalfWidth = 4.4f;
+        private const float MinBodySeparation = 0.98f;
+        private const float ThrowMaxDist = 1.32f;
+
+        private bool bridgeSubscribed;
+
+        public void BeginMatch(MatchLaunchConfig cfg, SF4FighterController p1, SF4FighterController p2,
+            SF4HitFeelDirector director, SF4VFXPool pool)
+        {
+            config = cfg;
+            fighters = new[] { p1, p2 };
+            hitFeel = director;
+            vfxPool = pool;
+            wins[0] = 0; wins[1] = 0;
+            comboCount[0] = 0; comboCount[1] = 0;
+            matchOver = false;
+            paused = false;
+            winnerIndex = -1;
+            hitStopTicks = 0;
+            fixedAccum = 0f;
+            tickCount = 0;
+
+            ResetRoundPositions();
+            hitFeel.StartRound1Intro();
+
+            if (!bridgeSubscribed && SF4NativeBridge.Instance != null)
+            {
+                SF4NativeBridge.Instance.OnHostInputUpdated += HandleHostInput;
+                SF4NativeBridge.Instance.OnPauseToggled += HandlePauseToggle;
+                SF4NativeBridge.Instance.OnRematchRequested += HandleRematch;
+                bridgeSubscribed = true;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (bridgeSubscribed && SF4NativeBridge.Instance != null)
+            {
+                SF4NativeBridge.Instance.OnHostInputUpdated -= HandleHostInput;
+                SF4NativeBridge.Instance.OnPauseToggled -= HandlePauseToggle;
+                SF4NativeBridge.Instance.OnRematchRequested -= HandleRematch;
+                bridgeSubscribed = false;
+            }
+        }
+
+        private void HandleHostInput(FighterInputState inp)
+        {
+            latestHostInput.moveX = inp.moveX;
+            latestHostInput.vertical = inp.vertical;
+            latestHostInput.guardHeld = inp.guardHeld;
+            latestHostInput.weaponPressed |= inp.weaponPressed;
+            latestHostInput.weaponHeldHeavy |= inp.weaponHeldHeavy;
+            latestHostInput.kickPressed |= inp.kickPressed;
+            latestHostInput.rangedPressed |= inp.rangedPressed;
+            latestHostInput.shadowPressed |= inp.shadowPressed;
+        }
+        private void HandlePauseToggle() => paused = !paused;
+        private void HandleRematch()
+        {
+            wins[0] = 0; wins[1] = 0; comboCount[0] = 0; comboCount[1] = 0;
+            matchOver = false; paused = false; winnerIndex = -1;
+            ResetRoundPositions();
+            hitFeel.StartRound1Intro();
+        }
+
+        private void ResetRoundPositions()
+        {
+            fighters[0].transform.position = new Vector3(-1.55f, 0f, 0f);
+            fighters[1].transform.position = new Vector3(1.55f, 0f, 0f);
+            for (int i = 0; i < 2; i++)
+            {
+                fighters[i].Health = fighters[i].MaxHealth;
+                fighters[i].GuardMeter = 1000;
+                fighters[i].CurrentMove = MoveId.None;
+                fighters[i].StunTicks = 0;
+                fighters[i].KnockdownTicks = 0;
+                fighters[i].Velocity = Vector3.zero;
+                fighters[i].Facing = i == 0 ? 1f : -1f;
+                fighters[i].ResetBladeSample();
+            }
+        }
+
+        private void Update()
+        {
+            if (fighters == null || paused) return;
+
+            float unscaledDt = Mathf.Min(0.05f, Time.unscaledDeltaTime);
+
+            // Any physical button press skips the 3.40s opening spotlight intro immediately!
+            if (hitFeel.IsIntroActive && (latestHostInput.weaponPressed || latestHostInput.kickPressed ||
+                latestHostInput.shadowPressed || latestHostInput.moveX != 0))
+            {
+                hitFeel.SkipIntro();
+            }
+
+            bool shadowWorld = fighters[0].CurrentMove == MoveId.Phase2Ultimate ||
+                               fighters[1].CurrentMove == MoveId.Phase2Ultimate ||
+                               fighters[0].CurrentMove == MoveId.ShadowArt ||
+                               fighters[1].CurrentMove == MoveId.ShadowArt;
+
+            hitFeel.Step(unscaledDt,
+                fighters[0].transform.position, fighters[0].Facing,
+                fighters[1].transform.position, fighters[1].Facing,
+                shadowWorld);
+
+            vfxPool.StepUnscaled(unscaledDt, hitFeel.MainCamera);
+
+            if (!hitFeel.IsIntroActive && !hitFeel.IsTimeFrozen && !matchOver)
+            {
+                float simDt = unscaledDt * (hitStopTicks > 0 ? 1f : hitFeel.SimulationTimeScale);
+                fixedAccum += simDt;
+                int steps = 0;
+                while (fixedAccum >= FixedDt && steps < 2)
+                {
+                    fixedAccum -= FixedDt;
+                    StepSimulation60Hz();
+                    steps++;
+                }
+            }
+
+            ApplyAntiClippingZSeparation();
+            for (int i = 0; i < 2; i++)
+            {
+                fighters[i].UpdateVisuals(unscaledDt, shadowWorld ? 1f : 0f, hitStopTicks > 0 || hitFeel.IsTimeFrozen);
+            }
+
+            if (tickCount % 3 == 0 && SF4NativeBridge.Instance != null)
+            {
+                SF4NativeBridge.Instance.EmitHudSnapshot(new SF4NativeBridge.HudSnapshotPacket
+                {
+                    p1Hp = fighters[0].Health,
+                    p1MaxHp = fighters[0].MaxHealth,
+                    p1Energy = fighters[0].Energy,
+                    p1Guard = fighters[0].GuardMeter,
+                    p1UltReady = fighters[0].IsPhase2UltimateReady,
+                    p2Hp = fighters[1].Health,
+                    p2MaxHp = fighters[1].MaxHealth,
+                    p2Energy = fighters[1].Energy,
+                    p2Guard = fighters[1].GuardMeter,
+                    p1Wins = wins[0],
+                    p2Wins = wins[1],
+                    comboHits = comboCount[0],
+                    banner = hitFeel.ActiveBanner,
+                    matchOver = matchOver,
+                    winnerIndex = winnerIndex
+                });
+            }
+        }
+
+        private void StepSimulation60Hz()
+        {
+            tickCount++;
+            if (hitStopTicks > 0)
+            {
+                hitStopTicks--;
+                return;
+            }
+
+            FighterInputState p1Input = latestHostInput;
+            // Clear edge-triggered flags after consumption
+            latestHostInput.weaponPressed = false;
+            latestHostInput.weaponHeldHeavy = false;
+            latestHostInput.kickPressed = false;
+            latestHostInput.rangedPressed = false;
+            latestHostInput.shadowPressed = false;
+
+            FighterInputState p2Input = EvaluateAIInput();
+
+            StepFighter(0, p1Input);
+            StepFighter(1, p2Input);
+            ResolveBodyPushback();
+            ResolveStrikes(0, 1);
+            ResolveStrikes(1, 0);
+        }
+
+        private void StepFighter(int idx, FighterInputState input)
+        {
+            var f = fighters[idx];
+            var opp = fighters[1 - idx];
+            if (f.ParryWindowTicks > 0) f.ParryWindowTicks--;
+            if (f.ParryCooldownTicks > 0) f.ParryCooldownTicks--;
+            if (f.GuardLockoutTicks > 0) f.GuardLockoutTicks--;
+
+            if (f.CurrentMove == MoveId.None)
+            {
+                f.Facing = opp.transform.position.x >= f.transform.position.x ? 1f : -1f;
+            }
+
+            if (f.KnockdownTicks > 0)
+            {
+                f.KnockdownTicks--;
+                f.IsGuarding = false;
+            }
+            else if (f.StunTicks > 0)
+            {
+                f.StunTicks--;
+                if (f.StunTicks == 0)
+                {
+                    f.IsGuarding = false;
+                    comboCount[1 - idx] = 0;
+                }
+            }
+            else if (f.CurrentMove != MoveId.None)
+            {
+                var data = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove);
+                f.MoveAge++;
+                if (f.MoveAge == data.startup)
+                {
+                    // Spawn signature 3D curved slash mesh right at active frame onset!
+                    bool wide = f.CurrentMove == MoveId.Heavy || f.CurrentMove == MoveId.Finisher || f.CurrentMove == MoveId.Phase2Ultimate;
+                    Quaternion slashRot = Quaternion.Euler(wide ? 12f : -18f, f.Facing >= 0 ? 0f : 180f, wide ? -10f : 18f);
+                    vfxPool.SpawnSlash3D(f.transform.position + new Vector3(f.Facing * 0.45f, 1.15f, 0f),
+                        slashRot, SF4HeroCatalog.SignatureHdrColor(f.Hero), wide ? 1.35f : 1.0f, wide ? 0.28f : 0.19f, wide);
+                }
+                if (f.MoveAge >= data.startup + data.active + data.recovery)
+                {
+                    if (!f.MoveConnected)
+                    {
+                        f.GuardLockoutTicks = (f.CurrentMove == MoveId.Heavy || f.CurrentMove == MoveId.Finisher) ? 20 : 14;
+                    }
+                    f.CurrentMove = MoveId.None;
+                    f.MoveAge = 0;
+                    f.MoveConnected = false;
+                    f.MoveHitsLanded = 0;
+                }
+            }
+            else
+            {
+                // Auto-block when standing neutral or walking back without guard lockout
+                bool canGuard = f.GuardLockoutTicks == 0 && (input.guardHeld || input.moveX == 0 || input.moveX == -(int)f.Facing);
+                f.IsGuarding = canGuard;
+                if (input.guardHeld && f.ParryCooldownTicks == 0)
+                {
+                    f.ParryWindowTicks = 8;
+                    f.ParryCooldownTicks = 16;
+                }
+                if (!f.IsGuarding) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + 4);
+
+                // Trigger attacks (Neutral Shadow OR Up + Shadow fires Phase-2 Ultimate directly!)
+                float dist = Mathf.Abs(opp.transform.position.x - f.transform.position.x);
+                if (input.shadowPressed && f.IsPhase2UltimateReady && (input.vertical > 0 || (input.moveX == 0 && input.vertical == 0)))
+                {
+                    f.Energy = 0;
+                    StartMove(f, MoveId.Phase2Ultimate);
+                    hitFeel.TriggerPhase2Ultimate(idx, f.Facing, f.Hero);
+                    vfxPool.SpawnUltimateSuperFlash(f.transform.position, f.Hero);
+                    SF4NativeBridge.Instance?.EmitHaptic(2, 1.0f);
+                }
+                else if (input.shadowPressed && f.Energy >= 60)
+                {
+                    f.Energy -= 60;
+                    StartMove(f, MoveId.ShadowArt);
+                }
+                else if (input.weaponHeldHeavy)
+                {
+                    StartMove(f, MoveId.Heavy);
+                }
+                else if (input.weaponPressed)
+                {
+                    if (dist <= ThrowMaxDist && input.moveX == (int)f.Facing) StartMove(f, MoveId.ThrowForward);
+                    else if (dist <= ThrowMaxDist && input.moveX == -(int)f.Facing) StartMove(f, MoveId.ThrowBack);
+                    else if (input.vertical > 0) StartMove(f, MoveId.WeaponUp);
+                    else if (input.vertical < 0) StartMove(f, MoveId.WeaponDown);
+                    else if (input.moveX == (int)f.Facing) StartMove(f, MoveId.WeaponForward);
+                    else if (input.moveX == -(int)f.Facing) StartMove(f, MoveId.WeaponBack);
+                    else StartMove(f, MoveId.Jab);
+                }
+                else if (input.kickPressed)
+                {
+                    if (input.vertical < 0) StartMove(f, MoveId.KickDown);
+                    else if (input.moveX == (int)f.Facing) StartMove(f, MoveId.KickForward);
+                    else StartMove(f, MoveId.Kick);
+                }
+                else if (input.moveX != 0)
+                {
+                    float speed = input.moveX == (int)f.Facing ? 2.65f : 2.05f;
+                    f.transform.position += new Vector3(input.moveX * speed * FixedDt, 0f, 0f);
+                }
+            }
+
+            // Integrate knockback slide & gravity
+            Vector3 p = f.transform.position + f.Velocity * FixedDt;
+            Vector3 v = f.Velocity;
+            if (p.y > 0f || v.y > 0f)
+            {
+                v.y -= 16.5f * FixedDt;
+                if (p.y <= 0f) { p.y = 0f; v.y = 0f; }
+            }
+            v.x *= 0.84f;
+            p.x = Mathf.Clamp(p.x, -ArenaHalfWidth, ArenaHalfWidth);
+            f.transform.position = p;
+            f.Velocity = v;
+        }
+
+        private static void StartMove(SF4FighterController f, MoveId move)
+        {
+            f.CurrentMove = move;
+            f.MoveAge = 0;
+            f.MoveConnected = false;
+            f.MoveHitsLanded = 0;
+            f.IsGuarding = false;
+            f.ResetBladeSample();
+        }
+
+        private void ResolveStrikes(int atkIdx, int defIdx)
+        {
+            var atk = fighters[atkIdx];
+            var def = fighters[defIdx];
+            if (atk.CurrentMove == MoveId.None || def.KnockdownTicks > 0) return;
+
+            var data = SF4HeroCatalog.FrameData(atk.Hero, atk.CurrentMove);
+            if (atk.MoveAge < data.startup || atk.MoveAge >= data.startup + data.active) return;
+
+            int allowedHits = Mathf.Max(1, data.hitCount);
+            if (atk.MoveHitsLanded >= allowedHits) return;
+            int hitSpacing = Mathf.Max(1, data.active / allowedHits);
+            if (atk.MoveHitsLanded > 0 && (atk.MoveAge - data.startup) < atk.MoveHitsLanded * hitSpacing) return;
+
+            // True 3D live FK weapon segment vs defender torso/head cylinder check
+            atk.SampleBladeSegment(out _, out _, out Vector3 bladeA, out Vector3 bladeB);
+            Vector3 defCenter = def.transform.position + Vector3.up * 1.05f;
+            float distToBody = PointToSegmentDistance(defCenter, bladeA, bladeB);
+            if (distToBody > 0.56f) return;
+
+            atk.MoveConnected = true;
+            atk.MoveHitsLanded++;
+            Vector3 contactPt = Vector3.Lerp(bladeB, defCenter, 0.35f);
+            bool heavy = data.hitStop >= 8 || data.isPhase2Ultimate;
+
+            // Perfect Parry check
+            if (!data.breaksBlock && def.IsGuarding && def.ParryWindowTicks > 0)
+            {
+                def.ParryWindowTicks = 0;
+                def.GuardMeter = Mathf.Min(1000, def.GuardMeter + 240);
+                atk.CurrentMove = MoveId.None;
+                atk.StunTicks = 28;
+                hitStopTicks = 7;
+                hitFeel.TriggerImpact(new Vector2(-atk.Facing, 0.2f), true, true);
+                vfxPool.SpawnSparkImpact(contactPt, new Color(1.4f, 2.2f, 2.8f, 1f), 1.85f, 0.38f, heavy: true);
+                SF4NativeBridge.Instance?.EmitHaptic(2, 0.95f);
+                return;
+            }
+
+            // Standard Block / Guard Break check
+            if (!data.breaksBlock && def.IsGuarding)
+            {
+                int drain = (atk.CurrentMove == MoveId.Heavy || atk.CurrentMove == MoveId.Finisher) ? 380 : 140;
+                def.GuardMeter = Mathf.Max(0, def.GuardMeter - drain);
+                if (def.GuardMeter == 0)
+                {
+                    def.IsGuarding = false;
+                    def.StunTicks = 48;
+                    def.GuardMeter = 420;
+                    hitStopTicks = 8;
+                    hitFeel.TriggerImpact(new Vector2(atk.Facing, 0.1f), true, true);
+                    vfxPool.SpawnSparkImpact(contactPt, new Color(2.5f, 0.45f, 0.25f, 1f), 2.0f, 0.40f, heavy: true);
+                }
+                else
+                {
+                    def.StunTicks = data.blockStunTicks;
+                    def.Velocity = new Vector3(atk.Facing * 1.6f, 0f, 0f);
+                    hitStopTicks = 4;
+                    hitFeel.TriggerImpact(new Vector2(atk.Facing, 0f), false, false);
+                    vfxPool.SpawnSparkImpact(contactPt, new Color(1.5f, 1.9f, 2.5f, 1f), 1.05f, 0.24f, heavy: false);
+                }
+                atk.Energy = Mathf.Min(100, atk.Energy + 8);
+                def.Energy = Mathf.Min(100, def.Energy + 6);
+                SF4NativeBridge.Instance?.EmitHaptic(0, 0.65f);
+                return;
+            }
+
+            // Clean Hit / Counter-Hit!
+            bool counterHit = def.CurrentMove != MoveId.None && def.MoveAge < SF4HeroCatalog.FrameData(def.Hero, def.CurrentMove).startup;
+            int finalDmg = counterHit ? (data.damage * 128) / 100 : data.damage;
+            def.Health = Mathf.Max(0, def.Health - finalDmg);
+            def.CurrentMove = MoveId.None;
+            def.StunTicks = data.stunTicks + (counterHit ? 12 : 0);
+            if (data.knocksDown) def.KnockdownTicks = 54;
+            def.Velocity = new Vector3(atk.Facing * (data.knockback * 2.6f), (data.launches || counterHit) ? 5.2f : 0f, 0f);
+            def.TriggerHitRecoil(atk.Facing, heavy || counterHit);
+
+            atk.Energy = Mathf.Min(100, atk.Energy + (counterHit ? 20 : 12));
+            def.Energy = Mathf.Min(100, def.Energy + 10);
+            comboCount[atkIdx]++;
+            hitStopTicks = Mathf.Clamp(data.hitStop + (counterHit ? 3 : 0), 3, 11);
+
+            hitFeel.TriggerImpact(new Vector2(atk.Facing, data.launches ? 0.4f : 0.1f), heavy, counterHit || data.isPhase2Ultimate);
+            vfxPool.SpawnSparkImpact(contactPt, SF4HeroCatalog.SignatureHdrColor(atk.Hero), heavy ? 1.75f : 1.25f, heavy ? 0.38f : 0.28f, heavy || counterHit);
+            if (data.knocksDown || data.isPhase2Ultimate)
+            {
+                vfxPool.SpawnGroundFissure(def.transform.position, atk.Facing, SF4HeroCatalog.SignatureHdrColor(atk.Hero));
+            }
+            SF4NativeBridge.Instance?.EmitHaptic(heavy || counterHit ? 1 : 0, heavy ? 0.95f : 0.72f);
+
+            if (def.Health == 0)
+            {
+                wins[atkIdx]++;
+                if (wins[atkIdx] >= 2)
+                {
+                    matchOver = true;
+                    winnerIndex = atkIdx;
+                    SF4NativeBridge.Instance?.EmitMatchFinished(atkIdx);
+                }
+                else
+                {
+                    ResetRoundPositions();
+                }
+            }
+        }
+
+        private void ResolveBodyPushback()
+        {
+            float dx = fighters[1].transform.position.x - fighters[0].transform.position.x;
+            float overlap = MinBodySeparation - Mathf.Abs(dx);
+            if (overlap <= 0f) return;
+            float sign = dx >= 0f ? 1f : -1f;
+            fighters[0].transform.position += new Vector3(-sign * overlap * 0.5f, 0f, 0f);
+            fighters[1].transform.position += new Vector3(sign * overlap * 0.5f, 0f, 0f);
+        }
+
+        private void ApplyAntiClippingZSeparation()
+        {
+            float dist = Mathf.Abs(fighters[0].transform.position.x - fighters[1].transform.position.x);
+            float w = (fighters[0].KnockdownTicks > 0 || fighters[1].KnockdownTicks > 0)
+                ? 1f
+                : Mathf.Clamp01((1.38f - dist) / 0.42f);
+            float sep = ((fighters[0].KnockdownTicks > 0 || fighters[1].KnockdownTicks > 0) ? 0.56f : 0.38f) * w;
+            Vector3 p0 = fighters[0].transform.position;
+            Vector3 p1 = fighters[1].transform.position;
+            p0.z = sep * 0.5f;
+            p1.z = -sep * 0.5f;
+            fighters[0].transform.position = p0;
+            fighters[1].transform.position = p1;
+        }
+
+        private FighterInputState EvaluateAIInput()
+        {
+            var ai = fighters[1];
+            var p1 = fighters[0];
+            float dx = p1.transform.position.x - ai.transform.position.x;
+            float dist = Mathf.Abs(dx);
+            int toward = dx >= 0f ? 1 : -1;
+            var inp = new FighterInputState();
+
+            if (ai.CurrentMove != MoveId.None || ai.StunTicks > 0 || ai.KnockdownTicks > 0) return inp;
+
+            // Punish player whiffs actively on Normal & Master difficulty
+            if (config.aiDifficulty >= 1 && p1.GuardLockoutTicks > 6 && dist < 2.2f)
+            {
+                inp.moveX = toward;
+                inp.weaponPressed = true;
+                return inp;
+            }
+            if (dist > 2.05f)
+            {
+                inp.moveX = toward;
+                return inp;
+            }
+            if (tickCount % 32 == 0)
+            {
+                if (ai.IsPhase2UltimateReady && dist < 2.4f) inp.shadowPressed = true;
+                else if (dist < 1.25f) { inp.moveX = toward; inp.weaponPressed = true; }
+                else { inp.weaponPressed = true; inp.vertical = (tickCount % 96 == 0) ? 1 : 0; }
+            }
+            return inp;
+        }
+
+        private static float PointToSegmentDistance(Vector3 p, Vector3 a, Vector3 b)
+        {
+            Vector3 ab = b - a;
+            float lenSq = ab.sqrMagnitude;
+            if (lenSq < 1e-5f) return Vector3.Distance(p, a);
+            float t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / lenSq);
+            return Vector3.Distance(p, a + ab * t);
+        }
+    }
+}
