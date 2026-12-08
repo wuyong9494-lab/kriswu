@@ -347,7 +347,7 @@ public struct DuelGame: Equatable, Sendable {
     public static let jumpVelocity = 235, gravity = 18
     public static let leftWall = 550, rightWall = 9450, bodyWidth = 620
     public static let shadowArenaBodyWidth = 980
-    public static let throwMaxDistance = 1420
+    public static let throwMaxDistance = 1360
     public static let autoBlockRecoveryTicks = 10
     public static let shadowArenaRoundSeconds = 99
 

@@ -101,10 +101,10 @@ public enum DuelShadowArenaCollision {
                 startAngle = -0.02; endAngle = 0.62
                 radius = 0.16
             } else if attacker.hero == .gale {
-                // Xu Xiao rising diagonal greatsword uppercut — catches crouching, standing HEAD, AND airborne targets cleanly!
-                originY = 1.00; originFwd = 0.18
+                // Xu Xiao rising diagonal greatsword uppercut — sweeps cleanly through crouching, standing HEAD & airborne targets!
+                originY = 1.10; originFwd = 0.18
                 length = baseLen * 1.06
-                startAngle = -0.14; endAngle = 0.62
+                startAngle = 0.04; endAngle = 0.64
                 radius = 0.17
             } else {
                 // Rising diagonal uppercut slash — sweeps cleanly through crouching, standing HEAD, AND airborne targets!

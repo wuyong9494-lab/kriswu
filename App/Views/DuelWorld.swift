@@ -6080,7 +6080,7 @@ private final class DuelLegionWarhorseNode {
         // 5 overlapping curved steel crinet lames cascading along the neck crest
         for step in 0..<5 {
             let frac = Float(step) / 4.0
-            let plate = SCNBox(width: 0.15, height: 0.14, length: 0.34 - frac * 0.08, chamferRadius: 0.03)
+            let plate = SCNBox(width: 0.15, height: 0.14, length: 0.34 - CGFloat(frac) * 0.08, chamferRadius: 0.03)
             plate.firstMaterial = (step % 2 == 0) ? bardingMat : darkSteelMat
             let plateNode = SCNNode(geometry: plate)
             plateNode.position = SCNVector3(0.09 + frac * 0.32, 0.14 + frac * 0.44, 0)
@@ -6091,7 +6091,7 @@ private final class DuelLegionWarhorseNode {
         // Flowing spectral mane ribbons streaming back off the crinet
         for m in 0..<3 {
             let fm = Float(m)
-            let mane = SCNBox(width: 0.16, height: 0.62 - fm * 0.08, length: 0.05, chamferRadius: 0.02)
+            let mane = SCNBox(width: 0.16, height: 0.62 - CGFloat(fm) * 0.08, length: 0.05, chamferRadius: 0.02)
             mane.firstMaterial = spectralMat
             let maneNode = SCNNode(geometry: mane)
             maneNode.position = SCNVector3(0.02 + fm * 0.06, 0.34 + fm * 0.08, (fm - 1.0) * 0.045)
@@ -6167,7 +6167,7 @@ private final class DuelLegionWarhorseNode {
         bodyPivot.addChildNode(tailPivot)
         for s in 0..<3 {
             let fs = Float(s)
-            let tailGeo = SCNCapsule(capRadius: 0.068 - fs * 0.012, height: 0.84 - fs * 0.08)
+            let tailGeo = SCNCapsule(capRadius: 0.068 - CGFloat(fs) * 0.012, height: 0.84 - CGFloat(fs) * 0.08)
             tailGeo.firstMaterial = spectralMat
             let tailNode = SCNNode(geometry: tailGeo)
             tailNode.position = SCNVector3(-0.24 - fs * 0.05, -0.28 - fs * 0.04, (fs - 1.0) * 0.055)
