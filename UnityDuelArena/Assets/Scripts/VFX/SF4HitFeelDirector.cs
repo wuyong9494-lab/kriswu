@@ -24,6 +24,10 @@ namespace BladeRift.SF4
         private Vignette vignette;
         private ColorAdjustments colorAdjust;
         private Tonemapping tonemapping;
+        private DepthOfField depthOfField;
+        private SplitToning splitToning;
+
+        private static readonly int GlobalShadowWorldProp = Shader.PropertyToID("_SF4GlobalShadowWorld");
 
         private float shadowWorldBlend;
         private float impactPulse;
@@ -61,6 +65,8 @@ namespace BladeRift.SF4
             camData.renderPostProcessing = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
 
+            Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
+
             var volGo = new GameObject("SF4_URP_GlobalVolume");
             volGo.transform.SetParent(transform, false);
             postVolume = volGo.AddComponent<Volume>();
@@ -72,24 +78,46 @@ namespace BladeRift.SF4
             tonemapping.mode.Override(TonemappingMode.ACES);
 
             bloom = profile.Add<Bloom>(true);
-            bloom.threshold.Override(1.18f);
-            bloom.intensity.Override(0.40f);
-            bloom.scatter.Override(0.62f);
+            bloom.threshold.Override(1.04f);
+            bloom.intensity.Override(0.52f);
+            bloom.scatter.Override(0.68f);
             bloom.highQualityFiltering.Override(true);
 
             chroma = profile.Add<ChromaticAberration>(true);
             chroma.intensity.Override(0f);
 
             vignette = profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.14f);
-            vignette.smoothness.Override(0.45f);
+            vignette.intensity.Override(0.24f);
+            vignette.smoothness.Override(0.48f);
+
+            // SF4 cinema lens depth separation: fighters at Z=0 stay 100% razor-sharp while distant ruins/bamboo soften cleanly!
+            depthOfField = profile.Add<DepthOfField>(true);
+            depthOfField.mode.Override(DepthOfFieldMode.Gaussian);
+            depthOfField.gaussianStart.Override(6.8f);
+            depthOfField.gaussianEnd.Override(17.5f);
+            depthOfField.gaussianMaxRadius.Override(1.15f);
+            depthOfField.highQualitySampling.Override(true);
+
+            // Warm sunlit highlights + rich cool slate shadows (SF4 signature cinema color grading!)
+            splitToning = profile.Add<SplitToning>(true);
+            splitToning.shadows.Override(new Color(0.42f, 0.50f, 0.64f, 1f));
+            splitToning.highlights.Override(new Color(0.66f, 0.58f, 0.46f, 1f));
+            splitToning.balance.Override(-12f);
 
             colorAdjust = profile.Add<ColorAdjustments>(true);
-            colorAdjust.postExposure.Override(-0.04f);
-            colorAdjust.contrast.Override(8f);
-            colorAdjust.saturation.Override(6f);
+            colorAdjust.postExposure.Override(0.02f);
+            colorAdjust.contrast.Override(14f);
+            colorAdjust.saturation.Override(8f);
 
             postVolume.sharedProfile = profile;
+        }
+
+        public void SetDepthOfFieldForCameraDistance(float camDistToFighters)
+        {
+            if (depthOfField == null) return;
+            float d = Mathf.Clamp(camDistToFighters, 2.2f, 9.0f);
+            depthOfField.gaussianStart.Override(d + 1.55f);
+            depthOfField.gaussianEnd.Override(d + 11.8f);
         }
 
         public void StartRound1Intro()
@@ -187,9 +215,11 @@ namespace BladeRift.SF4
                 }
             }
 
-            // 3. Drive live URP Global Volume (Real HDR Bloom + Chromatic Aberration + Shadow-World Drama!)
+            // 3. Drive live URP Global Volume + Global Shadow-World Stage Plunge!
             float targetShadow = (shadowWorldActive || ultimateOrbitActive) ? 1f : 0f;
             shadowWorldBlend = Mathf.Lerp(shadowWorldBlend, targetShadow, 1f - Mathf.Exp(-9f * unscaledDt));
+            Shader.SetGlobalFloat(GlobalShadowWorldProp, shadowWorldBlend);
+
             impactPulse = Mathf.MoveTowards(impactPulse, 0f, unscaledDt * 3.8f);
             chromaPulse = Mathf.MoveTowards(chromaPulse, 0f, unscaledDt * 4.2f);
             shakeAmp = Mathf.MoveTowards(shakeAmp, 0f, unscaledDt * 1.15f);
@@ -198,20 +228,21 @@ namespace BladeRift.SF4
 
             if (bloom != null)
             {
-                bloom.intensity.Override(0.40f + impactPulse * 0.72f + shadowWorldBlend * 0.30f);
-                bloom.threshold.Override(Mathf.Lerp(1.18f, 0.86f, Mathf.Max(impactPulse, shadowWorldBlend * 0.55f)));
+                bloom.intensity.Override(0.52f + impactPulse * 0.78f + shadowWorldBlend * 0.42f);
+                bloom.threshold.Override(Mathf.Lerp(1.04f, 0.76f, Mathf.Max(impactPulse, shadowWorldBlend * 0.65f)));
             }
             if (chroma != null) chroma.intensity.Override(Mathf.Clamp01(chromaPulse));
-            if (vignette != null) vignette.intensity.Override(0.14f + shadowWorldBlend * 0.24f + impactPulse * 0.20f);
+            if (vignette != null) vignette.intensity.Override(0.24f + shadowWorldBlend * 0.22f + impactPulse * 0.16f);
             if (colorAdjust != null)
             {
-                colorAdjust.saturation.Override(Mathf.Lerp(6f, -44f, shadowWorldBlend));
-                colorAdjust.contrast.Override(8f + shadowWorldBlend * 16f + impactPulse * 10f);
-                colorAdjust.postExposure.Override(-0.04f - shadowWorldBlend * 0.14f + impactPulse * 0.16f);
+                colorAdjust.saturation.Override(Mathf.Lerp(8f, -38f, shadowWorldBlend));
+                colorAdjust.contrast.Override(14f + shadowWorldBlend * 14f + impactPulse * 10f);
+                colorAdjust.postExposure.Override(0.02f - shadowWorldBlend * 0.12f + impactPulse * 0.14f);
             }
 
             // 4. Camera Framing (Battle / Dual-Spotlight Intro / 3-Phase Ultimate Orbit)
             UpdateCamera(unscaledDt, p1Pos, p1Facing, p2Pos, p2Facing);
+            SetDepthOfFieldForCameraDistance(Mathf.Abs(MainCamera.transform.position.z));
         }
 
         private void UpdateCamera(float dt, Vector3 p1, float f1, Vector3 p2, float f2)

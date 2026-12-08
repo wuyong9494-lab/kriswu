@@ -73,36 +73,37 @@ Shader "BladeRift/URP/SF4_BladeSlash3D"
             half4 frag(Varyings IN) : SV_Target
             {
                 // U runs along the curved 3D blade sweep [0..1]; V runs inner edge (0) -> sharp outer blade tip (1).
-                float2 scrollUV1 = IN.uv * float2(1.8, 1.0) + _ScrollSpeed.xy * _Progress;
-                float2 scrollUV2 = IN.uv * float2(3.2, 1.6) - _ScrollSpeed.xy * (_Progress * 0.7);
+                float2 scrollUV1 = IN.uv * float2(2.2, 1.1) + _ScrollSpeed.xy * _Progress;
+                float2 scrollUV2 = IN.uv * float2(4.0, 1.8) - _ScrollSpeed.xy * (_Progress * 0.75);
                 half3 n1 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, scrollUV1).rgb;
                 half3 n2 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, scrollUV2).rgb;
 
-                // Travelling arc window that slices forward then erodes from the tail via turbulent FBM noise!
-                half head = saturate(_Progress * 1.45h);
-                half tail = saturate((_Progress - 0.16h) * 1.25h);
-                half headMask = smoothstep(head + 0.04h, head - 0.12h, IN.uv.x);
-                half tailErode = smoothstep(tail - _DissolveSoftness, tail + _DissolveSoftness, IN.uv.x + (n1.g - 0.5h) * 0.28h);
-                half arcMask = headMask * tailErode;
+                // Travelling arc window + smooth end-tip taper (eliminates hard straight polygon edges!)
+                half head = saturate(_Progress * 1.45h + 0.18h);
+                half tail = saturate((_Progress - 0.14h) * 1.25h);
+                half headMask = smoothstep(head + 0.06h, head - 0.14h, IN.uv.x);
+                half tailErode = smoothstep(tail - _DissolveSoftness, tail + _DissolveSoftness, IN.uv.x + (n1.g - 0.5h) * 0.32h);
+                half endTaper = smoothstep(0.02h, 0.22h, IN.uv.x) * smoothstep(0.99h, 0.78h, IN.uv.x);
+                half arcMask = headMask * tailErode * endTaper;
 
-                // Razor-bright outer blade edge + streaky inner wake
-                half bladeEdge = smoothstep(0.68h, 0.96h, IN.uv.y) * (0.75h + 0.45h * n1.r);
-                half bodyWake = smoothstep(0.05h, 0.52h, IN.uv.y) * smoothstep(1.0h, 0.92h, IN.uv.y) * (n1.r * 0.65h + n2.g * 0.55h);
+                // Razor-thin hot forged-steel leading edge + wispy aerodynamic filament wake
+                half bladeEdge = smoothstep(0.80h, 0.96h, IN.uv.y) * smoothstep(1.0h, 0.96h, IN.uv.y) * (0.85h + 0.45h * n1.r);
+                half bodyWake = smoothstep(0.18h, 0.68h, IN.uv.y) * smoothstep(0.99h, 0.88h, IN.uv.y) * pow(saturate(n1.r * 0.65h + n2.g * 0.55h), 1.45h);
 
                 // Dissolve fade near end of lifetime
-                half lifeFade = smoothstep(1.0h, 0.72h, _Progress);
-                half alpha = saturate((bladeEdge * 1.15h + bodyWake * 0.85h) * arcMask * lifeFade * IN.color.a);
+                half lifeFade = smoothstep(1.0h, 0.68h, _Progress);
+                half alpha = saturate((bladeEdge * 1.25h + bodyWake * 0.72h) * arcMask * lifeFade * IN.color.a);
 
-                // Depth soft fade softens floor intersections without erasing the slash arc across fighters
+                // Depth soft fade softens floor intersections cleanly
                 float2 screenUV = IN.screenPos.xy / max(IN.screenPos.w, 1e-5);
                 float rawDepth = SampleSceneDepth(screenUV);
                 float sceneEyeZ = LinearEyeDepth(rawDepth, _ZBufferParams);
                 float fragEyeZ = IN.screenPos.w;
-                half depthFade = lerp(0.55h, 1.0h, saturate((sceneEyeZ - fragEyeZ) / max(_SoftFade, 0.01h)));
+                half depthFade = lerp(0.42h, 1.0h, saturate((sceneEyeZ - fragEyeZ) / max(_SoftFade, 0.01h)));
                 alpha *= depthFade;
 
-                // Premultiplied HDR output triggers genuine URP Dual-Kawase Bloom on hot core!
-                half coreMask = saturate(bladeEdge * 1.25h + pow(bodyWake, 2.2h) * 0.55h);
+                // Premultiplied HDR output triggers genuine URP Dual-Kawase Bloom on razor-hot blade core!
+                half coreMask = saturate(bladeEdge * 1.45h + pow(max(1e-4h, bodyWake), 2.4h) * 0.40h);
                 half3 hdrCol = lerp(_EdgeColor.rgb, _CoreColor.rgb, coreMask) * IN.color.rgb;
                 return half4(hdrCol * alpha, alpha);
             }

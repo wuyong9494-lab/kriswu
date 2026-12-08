@@ -23,8 +23,10 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _AnisoHighlight ("Armor Anisotropic Glint", Range(0, 1)) = 0.0
         _SkinWrap ("Portrait Skin Subsurface Wrap", Range(0, 0.5)) = 0.0
         _RimColor ("Hero / Shadow-World Rim", Color) = (0.65, 0.78, 0.95, 1)
-        _RimPower ("Rim Power", Range(1.2, 6.0)) = 3.2
+        _RimPower ("Rim Power", Range(1.2, 6.0)) = 3.6
         _RimIntensity ("Rim Intensity", Range(0, 2.0)) = 0.0
+        _IsStage ("Is Stage Environment", Float) = 0.0
+        _FloorSheen ("Stage Floor Wet/Worn Specular Glaze", Range(0, 1)) = 0.0
 
         [Header(Combat Dynamic Flash)]
         [HDR] _ImpactFlashColor ("Impact / Armor Flash", Color) = (1.35, 1.05, 0.55, 1)
@@ -46,6 +48,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         TEXTURE2D(_OcclusionMap);     SAMPLER(sampler_OcclusionMap);
         TEXTURE2D(_EmissionMap);      SAMPLER(sampler_EmissionMap);
 
+        float _SF4GlobalShadowWorld;
+
         // Shared byte-identical float32 UnityPerMaterial CBUFFER across all passes for 100% URP 14 SRP Batcher compatibility
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseMap_ST;
@@ -65,6 +69,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _SkinWrap;
             float  _RimPower;
             float  _RimIntensity;
+            float  _IsStage;
+            float  _FloorSheen;
             float  _ImpactFlash;
             float  _ShadowWorldBlend;
         CBUFFER_END
@@ -81,9 +87,11 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -116,7 +124,6 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 float3 nWS = SafeNormalize(TransformObjectToWorldNormal(IN.normalOS));
                 OUT.normalWS = nWS;
 
-                // Only transform tangent if mesh actually carries a valid TANGENT stream (avoid 0-vector NaN)
                 float rawTanLenSq = dot(IN.tangentOS.xyz, IN.tangentOS.xyz);
                 if (rawTanLenSq > 1e-4)
                 {
@@ -149,10 +156,6 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half aoTex = SAMPLE_TEXTURE2D(_OcclusionMap, sampler_OcclusionMap, IN.uv).r;
                 half ao = lerp(1.0h, aoTex, (half)_OcclusionStrength);
 
-                // Respect glTF PBR roughness faithfully without turning cloth/skin into chrome
-                half metalMask = smoothstep(0.30h, 0.70h, metallic);
-                half smoothness = saturate(1.0h - clamp(roughness, 0.12h, 0.96h));
-
                 half3 V = (half3)SafeNormalize(GetWorldSpaceViewDir(IN.positionWS));
                 half3 geoN = (half3)SafeNormalize(IN.normalWS);
                 geoN = IS_FRONT_VFACE(facing, geoN, -geoN);
@@ -165,7 +168,6 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 float tanLenSq = dot(IN.tangentWS.xyz, IN.tangentWS.xyz);
                 half3 safeT = (tanLenSq > 0.01) ? (half3)SafeNormalize(IN.tangentWS.xyz) : half3(1.0h, 0.0h, 0.0h);
-                // Re-orthogonalize T against geoN so cross(geoN, T) can NEVER degenerate to zero
                 safeT = (half3)SafeNormalize(safeT - geoN * dot(geoN, safeT));
                 half3 rawB = cross(geoN, safeT);
                 half3 safeB = (dot(rawB, rawB) > 1e-4h)
@@ -175,19 +177,32 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half useNormal = ((_HasNormalMap > 0.5) && (tanLenSq > 0.01) && (dot(mappedN, geoN) > 0.05h)) ? 1.0h : 0.0h;
                 half3 N = (half3)SafeNormalize(lerp(geoN, mappedN, useNormal));
 
+                // Stage floor wet/worn stone specular glaze (SF4-signature grazing reflections across courtyard flagstones!)
+                half floorMask = saturate((half)_FloorSheen * smoothstep(0.72h, 0.96h, geoN.y));
+                float puddleWave = sin(IN.positionWS.x * 0.72 + IN.positionWS.z * 0.58) * cos(IN.positionWS.x * 0.41 - IN.positionWS.z * 0.89);
+                float puddleDetail = sin(IN.positionWS.x * 2.15 - IN.positionWS.z * 1.75) * 0.5 + 0.5;
+                half wetPatch = smoothstep(-0.15h, 0.65h, (half)(puddleWave * 0.65 + puddleDetail * 0.35)) * floorMask;
+                roughness = lerp(roughness, min(roughness, 0.24h), wetPatch * 0.82h);
+
+                half metalMask = smoothstep(0.30h, 0.70h, metallic);
+                half smoothness = saturate(1.0h - clamp(roughness, 0.10h, 0.95h));
+
                 // Unconditional screen-space derivatives (NEVER inside a pixel-varying branch!)
                 half3 dNdx = ddx(N);
                 half3 dNdy = ddy(N);
                 half curvature = saturate((length(dNdx) + length(dNdy)) * 3.2h);
                 half edgeWear = curvature * metalMask * (half)_EdgeWearStrength * ao;
-                half3 albedo = albedoTex.rgb + edgeWear * half3(0.18h, 0.20h, 0.24h);
+                half3 albedo = albedoTex.rgb * lerp(1.0h, 0.78h, wetPatch * 0.55h) + edgeWear * half3(0.18h, 0.20h, 0.24h);
 
-                // URP PBR lighting + soft shadows + additional lights + custom HDR reflection cubemap IBL
-                // Combine SampleSH(N) with analytic Trilight Hemisphere ambient so unbaked scenes ALWAYS have lush sculptural GI!
+                // Dramatic SF4 Shadow-World plunge on stage geometry (arena sinks into deep indigo shadow while heroes blaze!)
+                half stageShadowDim = saturate((half)_SF4GlobalShadowWorld) * step(0.5h, (half)_IsStage);
+                albedo = lerp(albedo, albedo * half3(0.24h, 0.30h, 0.44h), stageShadowDim * 0.86h);
+
+                // Sculpted Trilight Hemisphere GI (restrained so cast shadows & SSAO stay deep and cinematic!)
                 half upFactor = saturate(N.y * 0.5h + 0.5h);
                 half3 hemiBottom = lerp((half3)unity_AmbientGround.rgb, (half3)unity_AmbientEquator.rgb, saturate(N.y + 1.0h));
                 half3 hemiAmbient = lerp(hemiBottom, (half3)unity_AmbientSky.rgb, upFactor);
-                half3 gi = max(SampleSH(N), hemiAmbient);
+                half3 gi = max(SampleSH(N), hemiAmbient) * lerp(1.0h, 0.28h, stageShadowDim);
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = IN.positionWS;
@@ -212,32 +227,50 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 Light mainLight = GetMainLight(inputData.shadowCoord);
                 half ndl = dot(N, (half3)mainLight.direction);
+                half shadowVis = mainLight.shadowAttenuation * mainLight.distanceAttenuation;
 
-                // Sculpted 3/4 portrait subsurface wrap on skin (warm natural faces, zero washed-out white)
+                // Crisp SF4 sculptural cast-shadow contrast on the courtyard floor so fighter shadows pop clearly!
+                lit.rgb *= lerp(1.0h, lerp(0.52h, 1.0h, shadowVis), floorMask * 0.72h);
+
+                // Sculpted 3/4 warm portrait subsurface wrap on human skin (lifelike warm cinema faces)
                 half skinWrap = max(0.0h, (half)_SkinWrap);
                 half wrap = saturate((ndl + max(skinWrap, 0.001h)) / (1.0h + max(skinWrap, 0.001h)));
-                half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.85h;
-                lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.44h, 0.30h) * subScatter * ao;
+                half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.95h;
+                lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.40h, 0.22h) * subScatter * ao * (0.45h + 0.55h * shadowVis);
 
-                // Forged steel anisotropic catchlight band across armor & weapons (strictly guarded pow!)
+                // Forged steel anisotropic catchlight band across armor & weapons
                 half3 H = (half3)SafeNormalize((half3)mainLight.direction + V);
                 half anisoBase = max(1e-4h, saturate(1.0h - abs(dot(safeT, H))));
-                half aniso = pow(anisoBase, 12.0h) * max(0.0h, ndl) * ((tanLenSq > 0.01) ? 1.0h : 0.0h);
-                lit.rgb += (half3)mainLight.color * aniso * metalMask * (half)_AnisoHighlight * ao * 0.45h;
+                half aniso = pow(anisoBase, 14.0h) * max(0.0h, ndl) * shadowVis * ((tanLenSq > 0.01) ? 1.0h : 0.0h);
+                lit.rgb += (half3)mainLight.color * aniso * metalMask * (half)_AnisoHighlight * ao * 0.55h;
 
-                // Controlled silhouette rim in normal combat; crisp Fresnel HDR aura during Shadow World / Hit-Flash
-                half rimPow = max(0.5h, (half)_RimPower);
+                // Grazing Fresnel sky/sun reflection glaze on damp/worn stone flagstones
                 half fresnelBase = max(1e-4h, 1.0h - saturate(dot(N, V)));
+                half floorGlaze = pow(fresnelBase, 4.2h) * wetPatch * (0.35h + 0.65h * shadowVis);
+                lit.rgb += lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.45h) * floorGlaze * 0.42h;
+
+                // Controlled silhouette rim in normal combat; razor-focused HDR energy edge during Shadow World / Hit-Flash
+                half rimPow = max(1.2h, (half)_RimPower);
                 half fresnel = pow(fresnelBase, rimPow);
                 half3 subtleRimCol = (half3)SafeNormalize(max((half3)_RimColor.rgb, half3(0.05h, 0.05h, 0.05h)));
-                lit.rgb += subtleRimCol * fresnel * (half)_RimIntensity * (0.40h + 0.60h * metalMask);
-                lit.rgb += (half3)_RimColor.rgb * fresnel * ((half)_ShadowWorldBlend * 0.72h);
+                lit.rgb += subtleRimCol * fresnel * (half)_RimIntensity * (0.35h + 0.65h * metalMask);
+                lit.rgb += (half3)_RimColor.rgb * pow(fresnelBase, rimPow + 0.6h) * ((half)_ShadowWorldBlend * 0.85h);
                 lit.rgb += (half3)_ImpactFlashColor.rgb * (0.16h + 0.55h * fresnel) * ((half)_ImpactFlash * 0.65h);
 
-                // Final NaN/Inf safety guard (mathematically prevents black-NaN pixels on any GPU)
+                // SF4 Height-Exponential Atmospheric Depth Haze + Sun Mie Glow (keeps Z=0 fighters 100% razor sharp, separates midground!)
+                float camDist = length(_WorldSpaceCameraPos - IN.positionWS);
+                float depthPastArena = max(0.0, camDist - 6.2);
+                float heightAtten = exp(-max(0.0, IN.positionWS.y + 0.15) * 0.24);
+                half aerialMist = (half)saturate((1.0 - exp(-depthPastArena * 0.075)) * (0.55 + 0.45 * heightAtten));
+                half sunAlign = pow(max(1e-4h, saturate(dot(-V, (half3)mainLight.direction))), 6.0h);
+                half3 hazeCol = lerp((half3)unity_FogColor.rgb * 1.35h, (half3)mainLight.color * 0.55h, sunAlign * 0.48h);
+                hazeCol = lerp(hazeCol, half3(0.03h, 0.07h, 0.14h), stageShadowDim * 0.88h);
+                lit.rgb = lerp(lit.rgb, hazeCol, aerialMist * 0.62h);
+
+                // Final NaN/Inf safety guard
                 if (any(isnan(lit.rgb)) || any(isinf(lit.rgb)))
                 {
-                    lit.rgb = albedo * max(hemiAmbient, half3(0.18h, 0.16h, 0.14h)) + surf.emission;
+                    lit.rgb = albedo * max(hemiAmbient, half3(0.14h, 0.12h, 0.11h)) + surf.emission;
                 }
 
                 lit.rgb = MixFog(lit.rgb, IN.fogFactor);
@@ -259,10 +292,12 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma target 3.5
             #pragma vertex ShadowVert
             #pragma fragment ShadowFrag
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             float3 _LightDirection;
+            float3 _LightPosition;
 
             struct ShadowAttributes
             {
@@ -282,7 +317,12 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 ShadowVaryings OUT;
                 float3 posWS = TransformObjectToWorld(IN.positionOS.xyz);
                 float3 normWS = SafeNormalize(TransformObjectToWorldNormal(IN.normalOS));
-                float4 posCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, _LightDirection));
+                #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                    float3 lightDirWS = SafeNormalize(_LightPosition - posWS);
+                #else
+                    float3 lightDirWS = _LightDirection;
+                #endif
+                float4 posCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, lightDirWS));
                 #if UNITY_REVERSED_Z
                     posCS.z = min(posCS.z, UNITY_NEAR_CLIP_VALUE);
                 #else
@@ -346,6 +386,53 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                     clip(alpha - (half)_Cutoff);
                 }
                 return 0;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            ZWrite On
+            Cull [_Cull]
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex DepthNormVert
+            #pragma fragment DepthNormFrag
+
+            struct DepthNormAttributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS   : NORMAL;
+                float2 uv         : TEXCOORD0;
+            };
+
+            struct DepthNormVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 normalWS   : TEXCOORD0;
+                float2 uv         : TEXCOORD1;
+            };
+
+            DepthNormVaryings DepthNormVert(DepthNormAttributes IN)
+            {
+                DepthNormVaryings OUT;
+                OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
+                OUT.normalWS = SafeNormalize(TransformObjectToWorldNormal(IN.normalOS));
+                OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
+                return OUT;
+            }
+
+            half4 DepthNormFrag(DepthNormVaryings IN) : SV_Target
+            {
+                half alpha = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv).a * (half)_BaseColor.a;
+                if (_AlphaClip > 0.5)
+                {
+                    clip(alpha - (half)_Cutoff);
+                }
+                return half4(SafeNormalize(IN.normalWS), 0.0h);
             }
             ENDHLSL
         }

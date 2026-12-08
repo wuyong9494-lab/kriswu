@@ -44,7 +44,8 @@ namespace BladeRift.SF4.Editor
             "BladeRift/URP/SF4_BladeSlash3D",
             "BladeRift/URP/SF4_ShockwaveDistortion",
             "BladeRift/URP/SF4_FlipbookVFX",
-            "BladeRift/URP/SF4_ShadowMistDissolve"
+            "BladeRift/URP/SF4_ShadowMistDissolve",
+            "BladeRift/URP/SF4_VolumetricBeam"
         };
 
         [MenuItem("BladeRift SF4/1. Setup URP Pipeline & Main Scene")]
@@ -65,7 +66,7 @@ namespace BladeRift.SF4.Editor
             }
 
             // CRITICAL: Populate built-in URP 14 shaders & PostProcessData (Bloom, ACES Tonemapping, Vignette,
-            // Chromatic Aberration, Blit, CopyColor, CopyDepth) so URP renders full HDR post-processing on iPhone!
+            // Depth of Field, Split Toning, Chromatic Aberration, Blit, CopyColor, CopyDepth) for flagship iOS look!
             PostProcessData ppData = AssetDatabase.LoadAssetAtPath<PostProcessData>($"{UrpPackagePath}/Runtime/Data/PostProcessData.asset");
             if (ppData == null)
             {
@@ -82,6 +83,7 @@ namespace BladeRift.SF4.Editor
             rendererData.opaqueLayerMask = -1;
             rendererData.transparentLayerMask = -1;
             ResourceReloader.ReloadAllNullIn(rendererData, UrpPackagePath);
+            AttachSSAOFeature(rendererData);
 
             var pipelineAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(pipelinePath);
             if (pipelineAsset == null)
@@ -91,22 +93,28 @@ namespace BladeRift.SF4.Editor
             }
             ResourceReloader.ReloadAllNullIn(pipelineAsset, UrpPackagePath);
 
-            // Configure mobile-flagship SF4 quality (matches iPhone A14-A18 60fps thermal budget)
+            // Configure mobile-flagship SF4 cinema quality (2048 soft shadows + SSAO + HDR + Per-Pixel Point Lights!)
             pipelineAsset.supportsHDR = true;
             pipelineAsset.msaaSampleCount = 2;
             pipelineAsset.renderScale = 1.0f;
             pipelineAsset.supportsCameraOpaqueTexture = true;  // Required for SF4_ShockwaveDistortion!
-            pipelineAsset.supportsCameraDepthTexture = true;   // Required for soft depth-faded slashes & flipbooks!
+            pipelineAsset.supportsCameraDepthTexture = true;   // Required for SSAO, DoF, God Rays & soft particles!
             pipelineAsset.maxAdditionalLightsCount = 4;
-            pipelineAsset.shadowDistance = 26f;
+            pipelineAsset.shadowDistance = 24f;
             pipelineAsset.shadowCascadeCount = 2;
+
             var pipeSO = new SerializedObject(pipelineAsset);
-            var addLightsProp = pipeSO.FindProperty("m_AdditionalLightsRenderingMode");
-            if (addLightsProp != null)
-            {
-                addLightsProp.intValue = (int)LightRenderingMode.PerPixel;
-                pipeSO.ApplyModifiedPropertiesWithoutUndo();
-            }
+            SetSerializedBool(pipeSO, "m_MainLightShadowsSupported", true);
+            SetSerializedInt(pipeSO, "m_MainLightShadowmapResolution", 2048);
+            SetSerializedBool(pipeSO, "m_SoftShadowsSupported", true);
+            SetSerializedInt(pipeSO, "m_SoftShadowQuality", 2);
+            SetSerializedInt(pipeSO, "m_MainLightRenderingMode", (int)LightRenderingMode.PerPixel);
+            SetSerializedInt(pipeSO, "m_AdditionalLightsRenderingMode", (int)LightRenderingMode.PerPixel);
+            SetSerializedInt(pipeSO, "m_AdditionalLightsPerObjectLimit", 4);
+            SetSerializedFloat(pipeSO, "m_Cascade2Split", 0.34f);
+            SetSerializedFloat(pipeSO, "m_ShadowDepthBias", 0.35f);
+            SetSerializedFloat(pipeSO, "m_ShadowNormalBias", 0.55f);
+            pipeSO.ApplyModifiedPropertiesWithoutUndo();
 
             EditorUtility.SetDirty(rendererData);
             EditorUtility.SetDirty(pipelineAsset);
@@ -563,6 +571,86 @@ namespace BladeRift.SF4.Editor
             pbx.WriteToFile(pbxPath);
             Debug.Log("[SF4iOSFrameworkBuilder] Patched Unity-iPhone.xcodeproj for UnityFramework.xcframework UAAL packaging.");
 #endif
+        }
+
+        private static void AttachSSAOFeature(UniversalRendererData rendererData)
+        {
+            if (rendererData == null) return;
+            foreach (var existing in rendererData.rendererFeatures)
+            {
+                if (existing != null && existing.GetType().Name.Contains("ScreenSpaceAmbientOcclusion"))
+                {
+                    existing.SetActive(true);
+                    ResourceReloader.ReloadAllNullIn(existing, UrpPackagePath);
+                    return;
+                }
+            }
+
+            Type ssaoType = typeof(UniversalRendererData).Assembly.GetType("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
+            if (ssaoType == null)
+            {
+                Debug.LogWarning("[SF4iOSFrameworkBuilder] URP ScreenSpaceAmbientOcclusion type not found; skipping SSAO mount.");
+                return;
+            }
+
+            var ssao = ScriptableObject.CreateInstance(ssaoType) as ScriptableRendererFeature;
+            if (ssao == null) return;
+            ssao.name = "SF4_ScreenSpaceAmbientOcclusion";
+            ssao.SetActive(true);
+            ResourceReloader.ReloadAllNullIn(ssao, UrpPackagePath);
+
+            var ssaoSO = new SerializedObject(ssao);
+            var settings = ssaoSO.FindProperty("m_Settings");
+            if (settings != null)
+            {
+                var intensity = settings.FindPropertyRelative("Intensity");
+                if (intensity != null) intensity.floatValue = 0.85f;
+                var radius = settings.FindPropertyRelative("Radius");
+                if (radius != null) radius.floatValue = 0.42f;
+                var direct = settings.FindPropertyRelative("DirectLightingStrength");
+                if (direct != null) direct.floatValue = 0.24f;
+                var source = settings.FindPropertyRelative("Source");
+                if (source != null) source.intValue = 0; // Depth (fast & works cleanly on iPhone + OpenGLCore!)
+                var downsample = settings.FindPropertyRelative("Downsample");
+                if (downsample != null) downsample.boolValue = false;
+                var afterOpaque = settings.FindPropertyRelative("AfterOpaque");
+                if (afterOpaque != null) afterOpaque.boolValue = false;
+                ssaoSO.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            AssetDatabase.AddObjectToAsset(ssao, rendererData);
+            var rdSO = new SerializedObject(rendererData);
+            var featuresProp = rdSO.FindProperty("m_RendererFeatures");
+            var mapProp = rdSO.FindProperty("m_RendererFeatureMap");
+            if (featuresProp != null && mapProp != null)
+            {
+                int idx = featuresProp.arraySize;
+                featuresProp.InsertArrayElementAtIndex(idx);
+                featuresProp.GetArrayElementAtIndex(idx).objectReferenceValue = ssao;
+                mapProp.InsertArrayElementAtIndex(idx);
+                mapProp.GetArrayElementAtIndex(idx).longValue = ssao.GetInstanceID();
+                rdSO.ApplyModifiedPropertiesWithoutUndo();
+            }
+            rendererData.SetDirty();
+            Debug.Log("[SF4iOSFrameworkBuilder] Mounted URP 14 ScreenSpaceAmbientOcclusion (Intensity=0.85, Radius=0.42) on SF4_URP_Renderer.");
+        }
+
+        private static void SetSerializedBool(SerializedObject so, string propName, bool val)
+        {
+            var p = so.FindProperty(propName);
+            if (p != null) p.boolValue = val;
+        }
+
+        private static void SetSerializedInt(SerializedObject so, string propName, int val)
+        {
+            var p = so.FindProperty(propName);
+            if (p != null) p.intValue = val;
+        }
+
+        private static void SetSerializedFloat(SerializedObject so, string propName, float val)
+        {
+            var p = so.FindProperty(propName);
+            if (p != null) p.floatValue = val;
         }
 
         private static void EnsureDirectory(string assetRelativePath)

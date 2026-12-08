@@ -4,10 +4,12 @@ using UnityEngine;
 namespace BladeRift.SF4
 {
     /// <summary>
-    /// Zero-GC pre-allocated URP VFX pool driving genuine 3D curved slash meshes,
-    /// screen-space shockwave refraction domes (_CameraOpaqueTexture), 8x8 flipbook bursts
-    /// (forged-steel sparks, shadow ink, dark lightning, golden somersault clouds),
-    /// 3D erupted ground fissures, and volumetric Phase-2 Ultimate sky beams.
+    /// Zero-GC pre-allocated URP 14 VFX pool driving:
+    /// - True GPU Stretched-Billboard Forged-Steel Spark Showers (flying streaks + gravity + crisp HDR core — NO paper stars!)
+    /// - True GPU Billowing Shadow Smoke & Abyssal Energy Wisps (Shadow World & Shadow Beast aura)
+    /// - Genuine 3D tapered curved blade slash meshes (`SF4_BladeSlash3D`)
+    /// - Screen-space shockwave refraction ripples (`_CameraOpaqueTexture`)
+    /// - 8x8 flipbooks (shadow ink, dark lightning, golden somersault clouds), ground fissures, and volumetric sky beams.
     /// </summary>
     public sealed class SF4VFXPool : MonoBehaviour
     {
@@ -34,15 +36,23 @@ namespace BladeRift.SF4
 
         private Material slashMat;
         private Material distortionMat;
-        private Material sparkFlipbookMat;
+        private Material flashCoreMat;
         private Material inkFlipbookMat;
         private Material lightningFlipbookMat;
         private Material cloudFlipbookMat;
         private Material beamMat;
 
+        private ParticleSystem gpuSparkSystem;
+        private ParticleSystem gpuShadowSmokeSystem;
+        private ParticleSystem gpuShadowEmberSystem;
+        private Material gpuSparkMat;
+        private Material gpuSmokeMat;
+        private Texture2D sparkStreakTex;
+        private Texture2D softSmokeTex;
+
         private readonly List<ActiveInstance> slashPool = new();
         private readonly List<ActiveInstance> distortPool = new();
-        private readonly List<ActiveInstance> sparkPool = new();
+        private readonly List<ActiveInstance> flashCorePool = new();
         private readonly List<ActiveInstance> inkPool = new();
         private readonly List<ActiveInstance> lightningPool = new();
         private readonly List<ActiveInstance> cloudPool = new();
@@ -67,14 +77,16 @@ namespace BladeRift.SF4
 
             var slashNoise = Resources.Load<Texture2D>("VFX/Textures/T_VFX_SlashNoiseFlow");
             var shockNormal = Resources.Load<Texture2D>("VFX/Textures/T_VFX_ShockwaveNormal");
-            var sparkAtlas = Resources.Load<Texture2D>("VFX/Textures/T_VFX_SparkBurst_8x8");
             var inkAtlas = Resources.Load<Texture2D>("VFX/Textures/T_VFX_InkShadow_8x8");
             var lightningAtlas = Resources.Load<Texture2D>("VFX/Textures/T_VFX_Lightning_8x8");
             var cloudAtlas = Resources.Load<Texture2D>("VFX/Textures/T_VFX_GoldenCloud_8x8");
 
+            sparkStreakTex = BuildSparkStreakTexture(64);
+            softSmokeTex = BuildSoftRadialSmokeTexture(64);
+
             slashMat = MakeMaterial("BladeRift/URP/SF4_BladeSlash3D", "_NoiseTex", slashNoise);
             distortionMat = MakeMaterial("BladeRift/URP/SF4_ShockwaveDistortion", "_DistortNormal", shockNormal);
-            sparkFlipbookMat = MakeFlipbookMaterial(sparkAtlas, additive: true);
+            flashCoreMat = MakeSingleFrameParticleMat(softSmokeTex, additive: true);
             inkFlipbookMat = MakeFlipbookMaterial(inkAtlas, additive: false);
             lightningFlipbookMat = MakeFlipbookMaterial(lightningAtlas, additive: true);
             cloudFlipbookMat = MakeFlipbookMaterial(cloudAtlas, additive: false);
@@ -82,12 +94,125 @@ namespace BladeRift.SF4
 
             AllocatePool(slashPool, "Slash3D", crescentMesh, slashMat, 12);
             AllocatePool(distortPool, "ShockwaveDistort", shockwaveDomeMesh, distortionMat, 8);
-            AllocatePool(sparkPool, "SparkFlipbook", quadMesh, sparkFlipbookMat, 16);
+            AllocatePool(flashCorePool, "ImpactFlashCore", quadMesh, flashCoreMat, 12);
             AllocatePool(inkPool, "InkFlipbook", quadMesh, inkFlipbookMat, 18);
             AllocatePool(lightningPool, "LightningFlipbook", quadMesh, lightningFlipbookMat, 10);
             AllocatePool(cloudPool, "CloudFlipbook", quadMesh, cloudFlipbookMat, 16);
             AllocatePool(beamPool, "SkyBeam3D", skyBeamMesh, beamMat, 4);
             AllocatePool(fissurePool, "GroundFissure3D", fissureMesh, slashMat, 6);
+
+            BuildGpuSparkShowerSystem();
+            BuildGpuShadowAuraSystems();
+        }
+
+        private void BuildGpuSparkShowerSystem()
+        {
+            gpuSparkMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
+            gpuSparkMat.SetColor(TintProp, new Color(3.4f, 3.0f, 2.5f, 1f));
+            var go = new GameObject("SF4_GPU_SteelSparks");
+            go.transform.SetParent(transform, false);
+            gpuSparkSystem = go.AddComponent<ParticleSystem>();
+
+            var main = gpuSparkSystem.main;
+            main.playOnAwake = false;
+            main.loop = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.24f, 0.56f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(5.2f, 13.5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.035f, 0.085f);
+            main.gravityModifier = 1.95f;
+            main.maxParticles = 240;
+
+            var emission = gpuSparkSystem.emission;
+            emission.enabled = false;
+
+            var shape = gpuSparkSystem.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.08f;
+
+            var colOverLife = gpuSparkSystem.colorOverLifetime;
+            colOverLife.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1.0f, 0.96f, 0.85f), 0f),
+                    new GradientColorKey(new Color(1.0f, 0.65f, 0.22f), 0.55f),
+                    new GradientColorKey(new Color(0.9f, 0.25f, 0.05f), 1f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(1f, 0f),
+                    new GradientAlphaKey(0.95f, 0.55f),
+                    new GradientAlphaKey(0f, 1f)
+                }
+            );
+            colOverLife.color = new ParticleSystem.MinMaxGradient(grad);
+
+            var psr = go.GetComponent<ParticleSystemRenderer>();
+            psr.renderMode = ParticleSystemRenderMode.Stretch;
+            psr.lengthScale = 3.6f;
+            psr.velocityScale = 0.14f;
+            psr.sharedMaterial = gpuSparkMat;
+            psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            psr.receiveShadows = false;
+        }
+
+        private void BuildGpuShadowAuraSystems()
+        {
+            gpuSmokeMat = MakeSingleFrameParticleMat(softSmokeTex, additive: false);
+
+            // 1. Billowing dark obsidian shadow smoke (authentic SF4 Shadow Form & Beast aura!)
+            var smokeGo = new GameObject("SF4_GPU_ShadowSmoke");
+            smokeGo.transform.SetParent(transform, false);
+            gpuShadowSmokeSystem = smokeGo.AddComponent<ParticleSystem>();
+            var smMain = gpuShadowSmokeSystem.main;
+            smMain.playOnAwake = false;
+            smMain.loop = false;
+            smMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            smMain.startLifetime = new ParticleSystem.MinMaxCurve(0.55f, 1.15f);
+            smMain.startSpeed = new ParticleSystem.MinMaxCurve(0.45f, 1.35f);
+            smMain.startSize = new ParticleSystem.MinMaxCurve(0.38f, 0.85f);
+            smMain.gravityModifier = -0.35f; // rises smoothly like dark ink vapor
+            smMain.maxParticles = 160;
+            var smEm = gpuShadowSmokeSystem.emission;
+            smEm.enabled = false;
+            var smCol = gpuShadowSmokeSystem.colorOverLifetime;
+            smCol.enabled = true;
+            var sGrad = new Gradient();
+            sGrad.SetKeys(
+                new[] { new GradientColorKey(new Color(0.04f, 0.06f, 0.12f), 0f), new GradientColorKey(new Color(0.02f, 0.03f, 0.07f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.72f, 0.22f), new GradientAlphaKey(0f, 1f) }
+            );
+            smCol.color = new ParticleSystem.MinMaxGradient(sGrad);
+            var smR = smokeGo.GetComponent<ParticleSystemRenderer>();
+            smR.sharedMaterial = gpuSmokeMat;
+            smR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            smR.receiveShadows = false;
+
+            // 2. Glowing abyssal energy wisps rising inside the dark shadow smoke
+            var emberGo = new GameObject("SF4_GPU_ShadowWisps");
+            emberGo.transform.SetParent(transform, false);
+            gpuShadowEmberSystem = emberGo.AddComponent<ParticleSystem>();
+            var emMain = gpuShadowEmberSystem.main;
+            emMain.playOnAwake = false;
+            emMain.loop = false;
+            emMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            emMain.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.95f);
+            emMain.startSpeed = new ParticleSystem.MinMaxCurve(0.8f, 2.2f);
+            emMain.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.12f);
+            emMain.gravityModifier = -0.55f;
+            emMain.maxParticles = 140;
+            var emEm = gpuShadowEmberSystem.emission;
+            emEm.enabled = false;
+            var emR = emberGo.GetComponent<ParticleSystemRenderer>();
+            emR.renderMode = ParticleSystemRenderMode.Stretch;
+            emR.lengthScale = 2.4f;
+            emR.velocityScale = 0.09f;
+            emR.sharedMaterial = gpuSparkMat;
+            emR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            emR.receiveShadows = false;
         }
 
         private void AllocatePool(List<ActiveInstance> list, string prefix, Mesh mesh, Material mat, int count)
@@ -117,12 +242,12 @@ namespace BladeRift.SF4
             // so the crescent arc always projects FORWARD in front of the attacker's blade!
             inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.22f), rot * Quaternion.Euler(0f, 180f, 0f));
             inst.startScale = scale * 0.88f;
-            inst.endScale = scale * 1.18f;
+            inst.endScale = scale * 1.14f;
             inst.duration = duration;
             inst.age = 0f;
             inst.faceCamera = false;
             inst.velocity = Vector3.zero;
-            inst.mpb.SetColor(CoreColorProp, Color.white * 2.8f);
+            inst.mpb.SetColor(CoreColorProp, new Color(3.2f, 2.95f, 2.45f, 1f));
             inst.mpb.SetColor(EdgeColorProp, hdrEdge);
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
@@ -135,7 +260,6 @@ namespace BladeRift.SF4
         {
             var inst = Acquire(distortPool);
             if (inst == null) return;
-            // Point the hemisphere +Y pole toward the -Z camera so it reads as a crisp circular spatial ripple
             inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.14f), Quaternion.Euler(-90f, 0f, 0f));
             inst.startScale = 0.16f;
             inst.endScale = Mathf.Min(maxScale, 2.0f);
@@ -143,7 +267,7 @@ namespace BladeRift.SF4
             inst.age = 0f;
             inst.faceCamera = false;
             inst.velocity = Vector3.zero;
-            inst.mpb.SetColor(RingTintProp, hdrTint * 0.28f);
+            inst.mpb.SetColor(RingTintProp, hdrTint * 0.24f);
             inst.mpb.SetFloat(DistortStrengthProp, strength);
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
@@ -154,22 +278,84 @@ namespace BladeRift.SF4
 
         public void SpawnSparkImpact(Vector3 pos, Color hdrTint, float scale = 1.35f, float duration = 0.34f, bool heavy = false)
         {
-            // Blend forged-steel hot white-gold core with hero signature tint for authentic metallic clash sparks
-            Color sparkTint = Color.Lerp(hdrTint, new Color(2.85f, 2.25f, 1.30f, 1f), 0.58f);
-            SpawnFlipbook(sparkPool, pos + new Vector3(0f, 0f, -0.26f), sparkTint * (heavy ? 1.55f : 1.25f), scale * 0.65f, scale * 1.05f, duration, Vector3.zero);
+            Vector3 burstPos = pos + new Vector3(0f, 0f, -0.22f);
+
+            // 1. Real GPU Stretched-Billboard Forged-Steel Spark Shower (NO cartoon white star!)
+            if (gpuSparkSystem != null)
+            {
+                Color hotSteel = Color.Lerp(new Color(2.9f, 2.15f, 1.10f, 1f), hdrTint, 0.28f);
+                int count = heavy ? 42 : 24;
+                var emitParams = new ParticleSystem.EmitParams
+                {
+                    position = burstPos,
+                    startColor = hotSteel,
+                    applyShapeToPosition = true
+                };
+                for (int i = 0; i < count; i++)
+                {
+                    Vector3 dir = Random.onUnitSphere;
+                    dir.y = Mathf.Abs(dir.y) * 0.85f + 0.15f; // bias slightly upward for realistic steel arc
+                    dir.z *= 0.45f;
+                    emitParams.velocity = dir.normalized * Random.Range(heavy ? 4.8f : 3.2f, heavy ? 12.8f : 8.2f);
+                    emitParams.startSize = Random.Range(0.032f, heavy ? 0.075f : 0.055f);
+                    emitParams.startLifetime = Random.Range(0.22f, heavy ? 0.52f : 0.34f);
+                    gpuSparkSystem.Emit(emitParams, 1);
+                }
+            }
+
+            // 2. Tight hot incandescent steel-contact flash core (compact 0.22m..0.42m HDR pinpoint glow)
+            Color coreGlow = Color.Lerp(new Color(3.4f, 2.75f, 1.85f, 1f), hdrTint, 0.30f);
+            SpawnFlipbook(flashCorePool, burstPos, coreGlow, 0.18f, heavy ? 0.42f : 0.28f, 0.14f, Vector3.zero);
+
+            // 3. Subtle spatial heat-refraction ripple
             if (heavy)
             {
-                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.88f, strength: 0.040f, duration: 0.20f);
+                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.85f, strength: 0.042f, duration: 0.20f);
             }
             else
             {
-                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.56f, strength: 0.022f, duration: 0.14f);
+                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.52f, strength: 0.022f, duration: 0.14f);
             }
         }
 
         public void SpawnInkCloud(Vector3 pos, Color tint, float scale = 1.2f, float duration = 0.55f, Vector3 velocity = default)
         {
-            SpawnFlipbook(inkPool, pos, tint, scale * 0.65f, scale * 1.45f, duration, velocity);
+            SpawnShadowSmokePlume(pos, tint, smokeCount: 16, emberCount: 22, spreadRadius: 0.55f * Mathf.Clamp(scale, 0.7f, 1.8f));
+            SpawnFlipbook(inkPool, pos, new Color(0.06f, 0.08f, 0.14f, 0.78f), scale * 0.55f, scale * 1.25f, duration, velocity);
+        }
+
+        public void SpawnShadowSmokePlume(Vector3 center, Color energyHdrTint, int smokeCount = 18, int emberCount = 24, float spreadRadius = 0.55f)
+        {
+            if (gpuShadowSmokeSystem != null)
+            {
+                var p = new ParticleSystem.EmitParams();
+                for (int i = 0; i < smokeCount; i++)
+                {
+                    Vector3 off = Random.insideUnitSphere * spreadRadius;
+                    off.z *= 0.45f;
+                    p.position = center + off;
+                    p.velocity = new Vector3(Random.Range(-0.55f, 0.55f), Random.Range(0.45f, 1.45f), Random.Range(-0.25f, 0.25f));
+                    p.startSize = Random.Range(0.42f, 0.92f);
+                    p.startLifetime = Random.Range(0.55f, 1.15f);
+                    p.startColor = new Color(0.04f, 0.06f, 0.11f, 0.72f);
+                    gpuShadowSmokeSystem.Emit(p, 1);
+                }
+            }
+            if (gpuShadowEmberSystem != null)
+            {
+                var e = new ParticleSystem.EmitParams();
+                for (int i = 0; i < emberCount; i++)
+                {
+                    Vector3 off = Random.insideUnitSphere * (spreadRadius * 0.9f);
+                    off.z *= 0.45f;
+                    e.position = center + off;
+                    e.velocity = new Vector3(Random.Range(-0.9f, 0.9f), Random.Range(0.9f, 2.6f), Random.Range(-0.3f, 0.3f));
+                    e.startSize = Random.Range(0.04f, 0.095f);
+                    e.startLifetime = Random.Range(0.35f, 0.85f);
+                    e.startColor = energyHdrTint * 1.35f;
+                    gpuShadowEmberSystem.Emit(e, 1);
+                }
+            }
         }
 
         public void SpawnGoldenCloud(Vector3 pos, float scale = 1.45f, float duration = 0.58f, Vector3 velocity = default)
@@ -185,7 +371,6 @@ namespace BladeRift.SF4
         public void SpawnUltimateSuperFlash(Vector3 casterPos, HeroId hero)
         {
             Color sig = SF4HeroCatalog.SignatureHdrColor(hero);
-            // 1. Towering volumetric HDR sky beam (triggers real URP Bloom!)
             var beam = Acquire(beamPool);
             if (beam != null)
             {
@@ -202,11 +387,9 @@ namespace BladeRift.SF4
                 beam.go.SetActive(true);
                 beam.active = true;
             }
-            // 2. Crisp screen-space spatial warp shockwave
             SpawnShockwaveDistortion(casterPos + Vector3.up * 1.15f, sig, maxScale: 1.95f, strength: 0.068f, duration: 0.36f);
-            // 3. Radial spark detonation + dark ink swirl
-            SpawnSparkImpact(casterPos + Vector3.up * 1.18f, sig, scale: 2.35f, duration: 0.45f, heavy: true);
-            SpawnInkCloud(casterPos + Vector3.up * 1.0f, sig * 0.65f, scale: 2.4f, duration: 0.62f);
+            SpawnSparkImpact(casterPos + Vector3.up * 1.18f, sig, scale: 1.85f, duration: 0.45f, heavy: true);
+            SpawnShadowSmokePlume(casterPos + Vector3.up * 1.0f, sig, smokeCount: 24, emberCount: 36, spreadRadius: 0.85f);
             if (hero == HeroId.XuXiao || hero == HeroId.LiuQuanwei)
             {
                 SpawnLightning(casterPos + Vector3.up * 1.35f, sig, heightScale: 2.9f, duration: 0.38f);
@@ -217,7 +400,6 @@ namespace BladeRift.SF4
         {
             var inst = Acquire(fissurePool);
             if (inst == null) return;
-            // Compensate OBJ X-flip so ground fissures erupt forward in front of the slam
             inst.go.transform.SetPositionAndRotation(
                 new Vector3(groundPos.x, 0.02f, groundPos.z),
                 Quaternion.Euler(0f, facing >= 0 ? 180f : 0f, 0f));
@@ -235,17 +417,21 @@ namespace BladeRift.SF4
             inst.active = true;
         }
 
-        /// <summary>Steps all VFX pools using unscaled deltaTime so super-flash bursts animate at 60 FPS during 0.42s Time-Freeze!</summary>
+        /// <summary>Steps all VFX pools + GPU particles using unscaled deltaTime so super-flash bursts animate smoothly at 60 FPS!</summary>
         public void StepUnscaled(float unscaledDt, Camera cam)
         {
             StepList(slashPool, unscaledDt, cam);
             StepList(distortPool, unscaledDt, cam);
-            StepList(sparkPool, unscaledDt, cam);
+            StepList(flashCorePool, unscaledDt, cam);
             StepList(inkPool, unscaledDt, cam);
             StepList(lightningPool, unscaledDt, cam);
             StepList(cloudPool, unscaledDt, cam);
             StepList(beamPool, unscaledDt, cam);
             StepList(fissurePool, unscaledDt, cam);
+
+            if (gpuSparkSystem != null) gpuSparkSystem.Simulate(unscaledDt, true, false, false);
+            if (gpuShadowSmokeSystem != null) gpuShadowSmokeSystem.Simulate(unscaledDt, true, false, false);
+            if (gpuShadowEmberSystem != null) gpuShadowEmberSystem.Simulate(unscaledDt, true, false, false);
         }
 
         private static void StepList(List<ActiveInstance> list, float dt, Camera cam)
@@ -327,15 +513,79 @@ namespace BladeRift.SF4
             return mat;
         }
 
+        private static Material MakeSingleFrameParticleMat(Texture2D tex, bool additive)
+        {
+            var shader = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var mat = new Material(shader);
+            if (tex != null) mat.SetTexture("_MainTex", tex);
+            mat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
+            mat.SetFloat("_Progress", 0f);
+            mat.SetColor("_Tint", Color.white);
+            mat.SetFloat("_SoftFade", 0.14f);
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)(additive ? UnityEngine.Rendering.BlendMode.One : UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
+            return mat;
+        }
+
+        private static Texture2D BuildSparkStreakTexture(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            Color[] cols = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y + 0.5f) / size * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x + 0.5f) / size * 2f - 1f;
+                    // Razor-sharp glowing needle streak along Y (stretched by velocity in ParticleSystem!)
+                    float dist = Mathf.Sqrt(dx * dx * 5.5f + dy * dy);
+                    float a = Mathf.Pow(Mathf.Clamp01(1f - dist), 2.1f);
+                    cols[y * size + x] = new Color(1f, 0.98f, 0.92f, a);
+                }
+            }
+            tex.SetPixels(cols);
+            tex.Apply(false, true);
+            return tex;
+        }
+
+        private static Texture2D BuildSoftRadialSmokeTexture(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            Color[] cols = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y + 0.5f) / size * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x + 0.5f) / size * 2f - 1f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(1f - r);
+                    a = a * a * (3f - 2f * a);
+                    cols[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(cols);
+            tex.Apply(false, true);
+            return tex;
+        }
+
         private static Mesh BuildFallbackQuad()
         {
             var m = new Mesh { name = "SF4_Quad" };
             m.vertices = new[]
             {
                 new Vector3(-0.5f, -0.5f, 0f),
-                new Vector3(0.5f, -0.5f, 0f),
-                new Vector3(0.5f, 0.5f, 0f),
-                new Vector3(-0.5f, 0.5f, 0f)
+                new Vector3( 0.5f, -0.5f, 0f),
+                new Vector3( 0.5f,  0.5f, 0f),
+                new Vector3(-0.5f,  0.5f, 0f)
             };
             m.uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
             m.triangles = new[] { 0, 2, 1, 0, 3, 2 };

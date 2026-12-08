@@ -103,41 +103,41 @@ namespace BladeRift.SF4
 
             var sunGo = new GameObject("SF4_KeySunLight");
             sunGo.transform.SetParent(transform, false);
-            sunGo.transform.rotation = Quaternion.Euler(38f, -34f, 0f);
+            sunGo.transform.rotation = Quaternion.Euler(28f, -44f, 0f);
             keySunLight = sunGo.AddComponent<Light>();
             keySunLight.type = LightType.Directional;
-            keySunLight.color = new Color(1.00f, 0.93f, 0.84f);
-            keySunLight.intensity = 1.65f;
+            keySunLight.color = new Color(1.00f, 0.90f, 0.72f);
+            keySunLight.intensity = 2.55f;
             keySunLight.shadows = LightShadows.Soft;
-            keySunLight.shadowStrength = 0.72f;
-            keySunLight.shadowBias = 0.03f;
-            keySunLight.shadowNormalBias = 0.35f;
+            keySunLight.shadowStrength = 0.88f;
+            keySunLight.shadowBias = 0.02f;
+            keySunLight.shadowNormalBias = 0.28f;
 
             var fillGo = new GameObject("SF4_PortraitFillLight");
             fillGo.transform.SetParent(transform, false);
-            fillGo.transform.rotation = Quaternion.Euler(20f, 42f, 0f);
+            fillGo.transform.rotation = Quaternion.Euler(18f, 48f, 0f);
             fillLight = fillGo.AddComponent<Light>();
             fillLight.type = LightType.Directional;
-            fillLight.color = new Color(0.84f, 0.90f, 1.00f);
-            fillLight.intensity = 0.78f;
+            fillLight.color = new Color(0.76f, 0.86f, 1.00f);
+            fillLight.intensity = 0.30f;
             fillLight.shadows = LightShadows.None;
 
             var rimGo = new GameObject("SF4_RimKickerLight");
             rimGo.transform.SetParent(transform, false);
-            rimGo.transform.rotation = Quaternion.Euler(24f, 160f, 0f);
+            rimGo.transform.rotation = Quaternion.Euler(20f, 158f, 0f);
             rimLight = rimGo.AddComponent<Light>();
             rimLight.type = LightType.Directional;
-            rimLight.color = new Color(1.00f, 0.88f, 0.72f);
-            rimLight.intensity = 0.75f;
+            rimLight.color = new Color(1.00f, 0.86f, 0.64f);
+            rimLight.intensity = 1.35f;
             rimLight.shadows = LightShadows.None;
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.46f, 0.48f, 0.56f);
-            RenderSettings.ambientEquatorColor = new Color(0.34f, 0.31f, 0.30f);
-            RenderSettings.ambientGroundColor = new Color(0.20f, 0.17f, 0.15f);
+            RenderSettings.ambientSkyColor = new Color(0.28f, 0.30f, 0.36f);
+            RenderSettings.ambientEquatorColor = new Color(0.20f, 0.18f, 0.17f);
+            RenderSettings.ambientGroundColor = new Color(0.11f, 0.10f, 0.09f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogDensity = 0.006f;
+            RenderSettings.fogDensity = 0.008f;
             DynamicGI.UpdateEnvironment();
         }
 
@@ -207,40 +207,48 @@ namespace BladeRift.SF4
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    keySunLight.color = new Color(0.88f, 0.96f, 1.00f);
-                    keySunLight.intensity = 1.65f;
-                    RenderSettings.ambientSkyColor = new Color(0.34f, 0.48f, 0.54f);
-                    RenderSettings.ambientEquatorColor = new Color(0.24f, 0.34f, 0.36f);
-                    RenderSettings.ambientGroundColor = new Color(0.14f, 0.18f, 0.17f);
-                    mainCamera.backgroundColor = new Color(0.05f, 0.09f, 0.12f, 1f);
-                    RenderSettings.fogColor = new Color(0.08f, 0.14f, 0.18f, 1f);
+                    keySunLight.color = new Color(0.76f, 0.90f, 1.00f);
+                    keySunLight.intensity = 2.25f;
+                    rimLight.color = new Color(0.62f, 0.88f, 1.00f);
+                    rimLight.intensity = 1.40f;
+                    RenderSettings.ambientSkyColor = new Color(0.18f, 0.30f, 0.40f);
+                    RenderSettings.ambientEquatorColor = new Color(0.12f, 0.20f, 0.24f);
+                    RenderSettings.ambientGroundColor = new Color(0.07f, 0.10f, 0.11f);
+                    mainCamera.backgroundColor = new Color(0.04f, 0.08f, 0.12f, 1f);
+                    RenderSettings.fogColor = new Color(0.09f, 0.18f, 0.24f, 1f);
                     break;
                 case StageThemeId.CrimsonCliff:
-                    keySunLight.color = new Color(1.00f, 0.80f, 0.58f);
-                    keySunLight.intensity = 1.92f;
-                    RenderSettings.ambientSkyColor = new Color(0.64f, 0.42f, 0.32f);
-                    RenderSettings.ambientEquatorColor = new Color(0.48f, 0.30f, 0.22f);
-                    RenderSettings.ambientGroundColor = new Color(0.26f, 0.16f, 0.14f);
-                    mainCamera.backgroundColor = new Color(0.14f, 0.06f, 0.05f, 1f);
-                    RenderSettings.fogColor = new Color(0.22f, 0.09f, 0.07f, 1f);
+                    keySunLight.color = new Color(1.00f, 0.68f, 0.40f);
+                    keySunLight.intensity = 2.85f;
+                    rimLight.color = new Color(1.00f, 0.50f, 0.22f);
+                    rimLight.intensity = 1.55f;
+                    RenderSettings.ambientSkyColor = new Color(0.36f, 0.20f, 0.16f);
+                    RenderSettings.ambientEquatorColor = new Color(0.26f, 0.14f, 0.11f);
+                    RenderSettings.ambientGroundColor = new Color(0.14f, 0.07f, 0.06f);
+                    mainCamera.backgroundColor = new Color(0.12f, 0.04f, 0.03f, 1f);
+                    RenderSettings.fogColor = new Color(0.30f, 0.11f, 0.07f, 1f);
                     break;
                 case StageThemeId.FrostBridge:
-                    keySunLight.color = new Color(0.88f, 0.95f, 1.00f);
-                    keySunLight.intensity = 1.70f;
-                    RenderSettings.ambientSkyColor = new Color(0.42f, 0.54f, 0.68f);
-                    RenderSettings.ambientEquatorColor = new Color(0.32f, 0.40f, 0.50f);
-                    RenderSettings.ambientGroundColor = new Color(0.20f, 0.25f, 0.32f);
+                    keySunLight.color = new Color(0.86f, 0.94f, 1.00f);
+                    keySunLight.intensity = 2.40f;
+                    rimLight.color = new Color(0.72f, 0.92f, 1.00f);
+                    rimLight.intensity = 1.35f;
+                    RenderSettings.ambientSkyColor = new Color(0.28f, 0.40f, 0.54f);
+                    RenderSettings.ambientEquatorColor = new Color(0.20f, 0.28f, 0.38f);
+                    RenderSettings.ambientGroundColor = new Color(0.12f, 0.17f, 0.23f);
                     mainCamera.backgroundColor = new Color(0.08f, 0.13f, 0.19f, 1f);
-                    RenderSettings.fogColor = new Color(0.14f, 0.22f, 0.30f, 1f);
+                    RenderSettings.fogColor = new Color(0.20f, 0.30f, 0.40f, 1f);
                     break;
-                default: // Sanctuary
-                    keySunLight.color = new Color(1.00f, 0.93f, 0.80f);
-                    keySunLight.intensity = 1.80f;
-                    RenderSettings.ambientSkyColor = new Color(0.52f, 0.48f, 0.46f);
-                    RenderSettings.ambientEquatorColor = new Color(0.38f, 0.32f, 0.28f);
-                    RenderSettings.ambientGroundColor = new Color(0.22f, 0.18f, 0.15f);
-                    mainCamera.backgroundColor = new Color(0.10f, 0.09f, 0.09f, 1f);
-                    RenderSettings.fogColor = new Color(0.16f, 0.14f, 0.13f, 1f);
+                default: // Sanctuary golden-hour raking sun
+                    keySunLight.color = new Color(1.00f, 0.89f, 0.68f);
+                    keySunLight.intensity = 2.65f;
+                    rimLight.color = new Color(1.00f, 0.84f, 0.58f);
+                    rimLight.intensity = 1.40f;
+                    RenderSettings.ambientSkyColor = new Color(0.30f, 0.30f, 0.34f);
+                    RenderSettings.ambientEquatorColor = new Color(0.22f, 0.18f, 0.16f);
+                    RenderSettings.ambientGroundColor = new Color(0.12f, 0.10f, 0.09f);
+                    mainCamera.backgroundColor = new Color(0.08f, 0.07f, 0.07f, 1f);
+                    RenderSettings.fogColor = new Color(0.24f, 0.19f, 0.15f, 1f);
                     break;
             }
             DynamicGI.UpdateEnvironment();
@@ -499,21 +507,62 @@ namespace BladeRift.SF4
             modelRoot.localPosition = Vector3.zero;
             Physics.SyncTransforms();
 
-            var renderers = modelRoot.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0) return;
-
-            Bounds bounds = renderers[0].bounds;
-            for (int i = 1; i < renderers.Length; i++)
-            {
-                bounds.Encapsulate(renderers[i].bounds);
-            }
-            float h = Mathf.Max(0.25f, bounds.size.y);
+            if (!TryComputeExactWorldVerticalSpan(modelRoot, out float minY, out float maxY)) return;
+            float h = Mathf.Max(0.25f, maxY - minY);
             float scale = Mathf.Clamp(targetHeight / h, 0.15f, 6.0f);
             modelRoot.localScale = Vector3.one * scale;
+            Physics.SyncTransforms();
 
-            float rootWorldY = modelRoot.parent != null ? modelRoot.parent.position.y : 0f;
-            float localMinY = bounds.min.y - rootWorldY;
-            modelRoot.localPosition = new Vector3(0f, -localMinY * scale, 0f);
+            if (TryComputeExactWorldVerticalSpan(modelRoot, out float scaledMinY, out _))
+            {
+                float rootWorldY = modelRoot.parent != null ? modelRoot.parent.position.y : 0f;
+                modelRoot.localPosition = new Vector3(0f, rootWorldY - scaledMinY, 0f);
+            }
+        }
+
+        private static bool TryComputeExactWorldVerticalSpan(Transform root, out float minY, out float maxY)
+        {
+            minY = float.MaxValue;
+            maxY = float.MinValue;
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0) return false;
+
+            Mesh tempBake = null;
+            try
+            {
+                foreach (var r in renderers)
+                {
+                    if (r == null || !r.enabled) continue;
+                    if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
+                    {
+                        if (tempBake == null) tempBake = new Mesh();
+                        smr.BakeMesh(tempBake, true);
+                        var verts = tempBake.vertices;
+                        Matrix4x4 l2w = smr.transform.localToWorldMatrix;
+                        for (int i = 0; i < verts.Length; i++)
+                        {
+                            float wy = l2w.MultiplyPoint3x4(verts[i]).y;
+                            if (wy < minY) minY = wy;
+                            if (wy > maxY) maxY = wy;
+                        }
+                    }
+                    else
+                    {
+                        Bounds b = r.bounds;
+                        if (b.min.y < minY) minY = b.min.y;
+                        if (b.max.y > maxY) maxY = b.max.y;
+                    }
+                }
+            }
+            finally
+            {
+                if (tempBake != null)
+                {
+                    if (Application.isPlaying) Destroy(tempBake);
+                    else DestroyImmediate(tempBake);
+                }
+            }
+            return minY < maxY;
         }
 
         private static void BuildFallbackSilhouetteRig(Transform parent, HeroId hero)

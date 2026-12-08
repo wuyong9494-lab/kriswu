@@ -39,6 +39,8 @@ namespace BladeRift.SF4
         private static readonly int AnisoId = Shader.PropertyToID("_AnisoHighlight");
         private static readonly int SkinWrapId = Shader.PropertyToID("_SkinWrap");
         private static readonly int RimIntensityId = Shader.PropertyToID("_RimIntensity");
+        private static readonly int IsStageId = Shader.PropertyToID("_IsStage");
+        private static readonly int FloorSheenId = Shader.PropertyToID("_FloorSheen");
 
         public SF4GltfMaterialGenerator(bool isHero)
         {
@@ -137,11 +139,37 @@ namespace BladeRift.SF4
                 || lower.Contains("hand")
                 || (lower.StartsWith("material.") && metallic <= 0.05f && gltfMaterial.NormalTexture == null)
             );
+            bool isBeast = isHero && lower.Contains("beast");
+            bool isMonkeyPillar = lower.Contains("monkey_pillar") || lower.Contains("pillar");
+            bool isStageFloor = !isHero && (
+                lower.Contains("floor") || lower.Contains("slate") || lower.Contains("basalt")
+                || lower.Contains("deck") || lower.Contains("flagstone") || lower.Contains("ground")
+            );
+
             if (isSkin)
             {
-                // Keep human portraits matte & warm (never metallic chrome!)
-                metallic = Mathf.Min(metallic, 0.04f);
-                roughness = Mathf.Max(roughness, 0.64f);
+                // Keep human portraits matte & warm-toned (never metallic chrome or cool wax!)
+                metallic = Mathf.Min(metallic, 0.03f);
+                roughness = Mathf.Max(roughness, 0.66f);
+                baseColor = new Color(
+                    Mathf.Min(1f, baseColor.r * 1.05f),
+                    baseColor.g * 0.96f,
+                    baseColor.b * 0.90f,
+                    baseColor.a
+                );
+            }
+            else if (isBeast)
+            {
+                // Authentic SF4 Shadow Beast: deep obsidian-indigo shadow body with sleek dark chitin specular!
+                baseColor = new Color(baseColor.r * 0.58f, baseColor.g * 0.62f, baseColor.b * 0.72f, baseColor.a);
+                roughness = Mathf.Clamp(roughness * 0.68f, 0.22f, 0.58f);
+            }
+            else if (isMonkeyPillar)
+            {
+                // Rich antiqued bronze-gold relief on the Monkey King Pillar (prevent pale cream washout!)
+                baseColor = new Color(baseColor.r * 0.92f, baseColor.g * 0.80f, baseColor.b * 0.55f, baseColor.a);
+                metallic = Mathf.Max(metallic, 0.78f);
+                roughness = Mathf.Clamp(roughness * 0.65f, 0.28f, 0.55f);
             }
 
             mat.SetColor(BaseColorId, baseColor);
@@ -167,14 +195,17 @@ namespace BladeRift.SF4
 
             Color emissive = ReadSafeEmissive(gltfMaterial);
             bool hasEmissiveColor = emissive.r > 0.001f || emissive.g > 0.001f || emissive.b > 0.001f;
+            bool isFireOrLantern = lower.Contains("ember") || lower.Contains("lantern") || lower.Contains("glow") || lower.Contains("fire");
             if (gltfMaterial.EmissiveTexture != null && gltfMaterial.EmissiveTexture.index >= 0)
             {
                 AssignTexture(mat, EmissionMapId, gltfMaterial.EmissiveTexture.index, gltf, applyST: false);
-                mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * 1.45f : Color.white * 1.25f);
+                mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * (isFireOrLantern ? 1.8f : 1.15f) : Color.white);
             }
             else if (hasEmissiveColor)
             {
-                mat.SetColor(EmissionColorId, new Color(emissive.r * 1.85f, emissive.g * 1.85f, emissive.b * 1.85f, 1f));
+                // Only boost genuine fire/lantern emitters; keep subtle sculpted props (like Monkey Pillar) rich & shaded!
+                float boost = isFireOrLantern ? 2.6f : (isMonkeyPillar ? 0.35f : 0.85f);
+                mat.SetColor(EmissionColorId, new Color(emissive.r * boost, emissive.g * boost, emissive.b * boost, 1f));
             }
             else
             {
@@ -188,20 +219,22 @@ namespace BladeRift.SF4
                 mat.renderQueue = (int)RenderQueue.AlphaTest;
             }
 
-            // Explicitly initialize dynamic combat uniforms so stage & hero materials share clean state
+            // Explicitly initialize dynamic combat & stage uniforms so stage & hero materials share clean state
             mat.SetColor("_RimColor", new Color(0.65f, 0.78f, 0.95f, 1f));
-            mat.SetFloat("_RimPower", 3.2f);
+            mat.SetFloat("_RimPower", isBeast ? 4.4f : 3.5f);
             mat.SetColor("_ImpactFlashColor", new Color(1.35f, 1.05f, 0.55f, 1f));
             mat.SetFloat("_ImpactFlash", 0f);
             mat.SetFloat("_ShadowWorldBlend", 0f);
+            mat.SetFloat(IsStageId, isHero ? 0.0f : 1.0f);
+            mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);
 
-            // Sculptural SF4 hero enhancements (subtle in normal combat; vivid rim surges during Shadow World)
+            // Sculptural SF4 hero enhancements (subtle in normal combat; crisp rim surges during Shadow World)
             if (isHero)
             {
-                mat.SetFloat(SkinWrapId, isSkin ? 0.28f : 0.0f);
-                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : 0.20f);
-                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.22f);
-                mat.SetFloat(RimIntensityId, isSkin ? 0.05f : 0.11f);
+                mat.SetFloat(SkinWrapId, isSkin ? 0.32f : 0.0f);
+                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : (isMonkeyPillar ? 0.30f : 0.24f));
+                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.28f);
+                mat.SetFloat(RimIntensityId, isSkin ? 0.06f : (isBeast ? 0.18f : 0.14f));
             }
             else
             {
@@ -240,7 +273,8 @@ namespace BladeRift.SF4
             float g = Mathf.Max(0f, e[1]);
             float b = Mathf.Max(0f, e[2]);
             if (r < 0.001f && g < 0.001f && b < 0.001f) return Color.black;
-            return new Color(r, g, b, 1f).gamma;
+            // Preserve faithful linear emissive intensity (do NOT gamma-inflate small linear factors!)
+            return new Color(r, g, b, 1f);
         }
 
         private static bool AssignTexture(UnityEngine.Material mat, int propId, int texIndex, IGltfReadable gltf, bool applyST)
