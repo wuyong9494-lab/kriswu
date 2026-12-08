@@ -53,6 +53,9 @@ namespace BladeRift.SF4
 
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")]
+        private static extern void BladeRiftUnity_OnBridgeReady();
+
+        [DllImport("__Internal")]
         private static extern void BladeRiftUnity_OnHudSnapshot(string json);
 
         [DllImport("__Internal")]
@@ -114,6 +117,13 @@ namespace BladeRift.SF4
 
         public void TogglePause(string _) => OnPauseToggled?.Invoke();
         public void RequestRematch(string _) => OnRematchRequested?.Invoke();
+
+        public void NotifyBridgeReady()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            BladeRiftUnity_OnBridgeReady();
+#endif
+        }
 
         public void EmitHudSnapshot(HudSnapshotPacket snapshot)
         {

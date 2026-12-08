@@ -62,6 +62,8 @@ namespace BladeRift.SF4
                     glbRootPath = ""
                 });
             }
+#else
+            SF4NativeBridge.Instance?.NotifyBridgeReady();
 #endif
         }
 

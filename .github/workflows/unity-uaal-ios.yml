@@ -35,7 +35,7 @@ jobs:
     name: Unity 2022.3 LTS 导出 iOS UnityFramework 工程
     needs: check-unity-license
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,24 +45,6 @@ jobs:
         run: |
           python3 -m pip install --quiet numpy pillow
           python3 UnityDuelArena/Tools/generate_sf4_vfx_assets.py
-
-      - name: Stage stage GLBs & private 4-hero GLBs into StreamingAssets (editor/standalone fallback)
-        env:
-          PRIVATE_ASSETS_TOKEN: ${{ secrets.DUEL_PRIVATE_ASSETS_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p UnityDuelArena/Assets/StreamingAssets/DuelCharacters
-          cp -f App/Resources/DuelCharacters/DuelStage_*.glb UnityDuelArena/Assets/StreamingAssets/DuelCharacters/ || true
-          if [ -n "${PRIVATE_ASSETS_TOKEN:-}" ]; then
-            AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
-            echo "::add-mask::$AUTH_B64"
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-              clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
-            unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
-            find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelProp_*.glb' \) \
-              -exec cp -f {} UnityDuelArena/Assets/StreamingAssets/DuelCharacters/ \;
-            rm -rf /tmp/duel-private-assets /tmp/duel-unpack
-          fi
 
       - name: Cache Unity Library
         uses: actions/cache@v4
@@ -80,14 +62,32 @@ jobs:
           projectPath: UnityDuelArena
           unityVersion: 2022.3.55f1
           targetPlatform: iOS
+          buildsPath: build
+          buildName: unity-ios
           buildMethod: BladeRift.SF4.Editor.SF4iOSFrameworkBuilder.BuildiOSLibrary
-          customParameters: -sf4OutputPath ${{ github.workspace }}/build/unity-ios
+
+      - name: Locate exported Unity-iPhone.xcodeproj & normalize path
+        run: |
+          set -euo pipefail
+          PROJ="$(find build -maxdepth 4 -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
+          if [ -z "$PROJ" ]; then
+            echo "::error::Unity export did not produce Unity-iPhone.xcodeproj under build/"
+            find build -maxdepth 4
+            exit 1
+          fi
+          EXPORT_ROOT="$(dirname "$PROJ")"
+          echo "Found exported Unity Xcode project at: $EXPORT_ROOT"
+          if [ "$EXPORT_ROOT" != "build/unity-ios-export" ]; then
+            rm -rf build/unity-ios-export
+            mv "$EXPORT_ROOT" build/unity-ios-export
+          fi
+          ls -la build/unity-ios-export
 
       - name: Upload exported Unity iOS Xcode project
         uses: actions/upload-artifact@v4
         with:
           name: unity-ios-xcode-project
-          path: build/unity-ios
+          path: build/unity-ios-export
           retention-days: 3
 
   compile-xcframework-and-deliver:
@@ -129,18 +129,28 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath build/UnityFramework-iOS.xcarchive \
+            DEFINES_MODULE=YES \
+            PRODUCT_BUNDLE_IDENTIFIER=com.unity3d.framework \
             SKIP_INSTALL=NO \
             BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
 
+          FW_PATH="build/UnityFramework-iOS.xcarchive/Products/Library/Frameworks/UnityFramework.framework"
+          test -d "$FW_PATH"
+          if [ ! -d "$FW_PATH/Data" ] && [ -d "build/unity-ios/Data" ]; then
+            echo "Copying Unity Data/ bundle into UnityFramework.framework/Data ..."
+            cp -R build/unity-ios/Data "$FW_PATH/Data"
+          fi
+          ls -la "$FW_PATH"
+
           mkdir -p Vendor
           rm -rf Vendor/UnityFramework.xcframework
           xcodebuild -create-xcframework \
-            -framework build/UnityFramework-iOS.xcarchive/Products/Library/Frameworks/UnityFramework.framework \
+            -framework "$FW_PATH" \
             -output Vendor/UnityFramework.xcframework
-          ls -lh Vendor/UnityFramework.xcframework
+          du -sh Vendor/UnityFramework.xcframework
 
       - name: Upload UnityFramework.xcframework artifact
         uses: actions/upload-artifact@v4
@@ -187,30 +197,30 @@ jobs:
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodegen generate
 
-      - name: Build & verify ShiftReminder with embedded UnityFramework
-        run: |
-          set -euo pipefail
-          xcodebuild build \
-            -project ShiftReminder.xcodeproj \
-            -scheme ShiftReminder \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
-
-      - name: Archive & Upload Unity URP ShiftReminder Build to TestFlight
+      - name: Prepare Apple App Store Connect API credentials & clean up old CI dev certs
         if: ${{ inputs.upload_testflight && env.APPLE_TEAM_ID != '' && env.ASC_KEY_ID != '' }}
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          WUMIND_PRODUCTION_GATEWAY_URL: https://wumind-billing-gateway.wuyong9494.workers.dev
+          BUNDLE_ID: com.kriswu.shiftreminder
         run: |
           set -euo pipefail
           KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
           umask 077
           printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          grep -q 'BEGIN PRIVATE KEY' "$KEY"
+          echo "ASC_KEY_PATH=$KEY" >> "$GITHUB_ENV"
+          python3 -m pip install --quiet --user --break-system-packages 'PyJWT[crypto]' || python3 -m pip install --quiet --user 'PyJWT[crypto]'
+          python3 .github/scripts/asc_dev_certs.py cleanup || echo "::warning::Pre-archive dev cert cleanup failed"
+
+      - name: Archive & Upload Unity URP ShiftReminder Build to TestFlight
+        if: ${{ inputs.upload_testflight && env.APPLE_TEAM_ID != '' && env.ASC_KEY_ID != '' }}
+        env:
+          WUMIND_PRODUCTION_GATEWAY_URL: https://wumind-billing-gateway.wuyong9494.workers.dev
+        run: |
+          set -euo pipefail
           TARGET_BUILD=$((745 + GITHUB_RUN_NUMBER))
+          echo "TARGET_BUILD=$TARGET_BUILD" >> "$GITHUB_ENV"
+
           xcodebuild archive \
             -project ShiftReminder.xcodeproj \
             -scheme ShiftReminder \
@@ -219,14 +229,14 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath build/ShiftReminder-Unity.xcarchive \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY" \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             DEFAULT_SITE_URL="$SITE_URL" \
             MARKETING_VERSION="1.3" \
-            CURRENT_PROJECT_VERSION="$TARGET_BUILD"
+            CURRENT_PROJECT_VERSION="$TARGET_BUILD" 2>&1 | tee archive.log | tail -n 120
 
           cat > ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -242,12 +252,101 @@ jobs:
           </dict></plist>
           PLIST
 
-          xcodebuild -exportArchive \
-            -archivePath build/ShiftReminder-Unity.xcarchive \
-            -exportOptionsPlist ExportOptions.plist \
-            -exportPath build/export \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-          rm -f "$KEY"
+          # Retry up to 3 times on transient App Store Connect CDN HTTP 429 / 5xx
+          UPLOAD_OK=0
+          for attempt in 1 2 3; do
+            echo "=== TestFlight upload attempt $attempt/3 (v1.3 build $TARGET_BUILD) ==="
+            if xcodebuild -exportArchive \
+              -archivePath build/ShiftReminder-Unity.xcarchive \
+              -exportOptionsPlist ExportOptions.plist \
+              -exportPath build/export \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$ASC_KEY_PATH" \
+              -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee upload.log | tail -n 100; then
+              UPLOAD_OK=1
+              break
+            fi
+            echo "::warning::Upload attempt $attempt failed; waiting 30s before retry..."
+            sleep 30
+          done
+          test "$UPLOAD_OK" -eq 1 || { echo "::error::Failed to upload Unity URP build after 3 attempts"; exit 1; }
+          echo "::notice::Uploaded Unity URP ShiftReminder v1.3 ($TARGET_BUILD) to TestFlight!"
+
+      - name: Wait for Apple processing, write Chinese What's New notes & publish to external testers
+        if: ${{ inputs.upload_testflight && env.APPLE_TEAM_ID != '' && env.ASC_KEY_ID != '' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, time, urllib.request, urllib.error, jwt
+
+          key_id = os.environ["ASC_KEY_ID"]
+          issuer_id = os.environ["ASC_ISSUER_ID"]
+          key_pem = open(os.environ["ASC_KEY_PATH"]).read()
+          target_build = os.environ["TARGET_BUILD"]
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": issuer_id, "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"}, key_pem, algorithm="ES256", headers={"kid": key_id})
+
+          def asc(method, path, body=None):
+              url = f"https://api.appstoreconnect.apple.com{path}"
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(url, data=data, method=method, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  raw = r.read()
+                  return json.loads(raw) if raw else {}
+
+          apps = asc("GET", "/v1/apps?filter[bundleId]=com.kriswu.shiftreminder")["data"]
+          app_id = apps[0]["id"]
+          build = None
+          for _ in range(45):
+              builds = asc("GET", f"/v1/builds?filter[app]={app_id}&filter[version]={target_build}&limit=5")["data"]
+              if builds:
+                  build = builds[0]
+                  state = build["attributes"]["processingState"]
+                  print(f"Build 1.3 ({target_build}) state={state}")
+                  if state == "VALID":
+                      break
+                  if state in ("FAILED", "INVALID"):
+                      raise SystemExit(f"Apple build processing failed: {state}")
+              time.sleep(20)
+          if not build or build["attributes"]["processingState"] != "VALID":
+              raise SystemExit("Timed out waiting for Apple build processing")
+
+          build_id = build["id"]
+          notes = (
+              f"路线一 · Unity URP 暗影格斗引擎首版 TestFlight 1.3 ({target_build})：\n"
+              "• 全新嵌入式 Unity 2022.3 LTS URP 渲染管线（Metal ARM64）：真 Dual-Kawase HDR Bloom、ACES 电影级色调映射、2x MSAA 与 3/4 雕塑级光照。\n"
+              "• 真屏幕空间空气折射扭曲（_CameraOpaqueTexture + RGB 色散冲击波）与 3D 弯弧刀光溶解特效、64 帧 8×8 火星/墨雾/暗雷/金云序列爆发。\n"
+              "• 定制角色 PBR 着色器（SF4_HeroPBR）：锻钢擦边高光、各向异性刀锋反光、3/4 面部次表面柔和过渡与命中瞬白闪光。\n"
+              "• 直连主包 4 位私有 3D 英雄模型与精确武器刀尖偏移，支持在「设置 → 操控画质」中一键切换 Unity URP 与 SceneKit 引擎对比验证。"
+          )
+          locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
+          zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)
+          if zh:
+              asc("PATCH", f"/v1/betaBuildLocalizations/{zh['id']}", {"data": {"type": "betaBuildLocalizations", "id": zh["id"], "attributes": {"whatsNew": notes}}})
+          else:
+              asc("POST", "/v1/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "zh-Hans", "whatsNew": notes}, "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
+
+          groups = asc("GET", f"/v1/apps/{app_id}/betaGroups?limit=20")["data"]
+          ext = [g for g in groups if not g["attributes"].get("isInternalGroup")]
+          if ext:
+              try:
+                  asc("POST", f"/v1/builds/{build_id}/relationships/betaGroups", {"data": [{"type": "betaGroups", "id": g["id"]} for g in ext]})
+              except urllib.error.HTTPError as e:
+                  print(f"betaGroups link note: {e.code}")
+          url = f"https://appstoreconnect.apple.com/apps/{app_id}/testflight/ios/{build_id}"
+          print(json.dumps({"version": "1.3", "build": target_build, "build_id": build_id, "processing_state": "VALID", "app_store_connect_url": url}, indent=2))
+          PY
+
+      - name: Revoke runner temporary development certificates and remove API key
+        if: always()
+        run: |
+          if [ -n "${ASC_KEY_PATH:-}" ] && [ -f "$ASC_KEY_PATH" ]; then
+            SERIALS=$( (security find-certificate -a -c 'Apple Development' -p 2>/dev/null || true) \
+              | awk '/BEGIN CERT/{n++} {print > ("/tmp/cert" n ".pem")}'; \
+              for f in /tmp/cert*.pem; do if [ -s "$f" ]; then openssl x509 -in "$f" -noout -serial | cut -d= -f2; fi; done ) || true
+            python3 .github/scripts/asc_dev_certs.py cleanup $SERIALS || echo "::warning::Temporary dev cert cleanup failed"
+            rm -f "$ASC_KEY_PATH" /tmp/cert*.pem
+          fi

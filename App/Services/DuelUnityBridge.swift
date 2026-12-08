@@ -100,6 +100,8 @@ final class DuelUnityRuntime: ObservableObject {
 
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    private var isSceneReady = false
+    private var pendingLaunchPayload: DuelUnityLaunchPayload?
 
 #if canImport(UnityFramework)
     private var ufw: UnityFramework?
@@ -127,13 +129,19 @@ final class DuelUnityRuntime: ObservableObject {
         return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
-    /// Boots UnityFramework lazily on first match and returns its host view controller.
-    func ensureRootViewController() -> UIViewController? {
+    /// Boots UnityFramework lazily, hides Unity's own takeover UIWindow so SwiftUI touch controls
+    /// and HUD remain interactive on top, and returns Unity's live Metal rootView for embedding.
+    func ensureRootView() -> UIView? {
 #if canImport(UnityFramework)
         guard let frameworkURL = Self.unityFrameworkBundleURL,
               let bundle = Bundle(url: frameworkURL) else {
             return nil
         }
+        let hostWindow = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+
         if !bundle.isLoaded {
             bundle.load()
         }
@@ -147,7 +155,12 @@ final class DuelUnityRuntime: ObservableObject {
             ufw.runEmbedded(withArgc: CommandLine.argc, argv: CommandLine.unsafeArgv, appLaunchOpts: nil)
             isBooted = true
         }
-        return ufw.appController()?.rootViewController
+        if let unityWindow = ufw.appController()?.window {
+            unityWindow.isHidden = true
+            unityWindow.isUserInteractionEnabled = false
+        }
+        hostWindow?.makeKeyAndVisible()
+        return ufw.appController()?.rootView
 #else
         return nil
 #endif
@@ -155,8 +168,29 @@ final class DuelUnityRuntime: ObservableObject {
 
     func launchMatch(setup: DuelSetup, tvCast60Mode: Bool) {
         let payload = DuelUnityLaunchPayload(setup: setup, tvCast60Mode: tvCast60Mode)
-        guard let json = encodeJSON(payload) else { return }
+        pendingLaunchPayload = payload
+        latestHud = nil
+        lastMatchWinnerIndex = nil
+        if isSceneReady {
+            flushPendingLaunch()
+        } else {
+            // Fallback retry in case Unity completed Start() before Swift subscribed
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                if self.pendingLaunchPayload != nil {
+                    self.flushPendingLaunch()
+                }
+            }
+        }
+    }
+
+    private func flushPendingLaunch() {
+        guard let payload = pendingLaunchPayload,
+              let json = encodeJSON(payload) else { return }
         sendMessage(object: "SF4NativeBridge", method: "LaunchMatchJson", message: json)
+        if isSceneReady {
+            pendingLaunchPayload = nil
+        }
     }
 
     func pushInput(_ input: DuelUnityInputPayload) {
@@ -199,11 +233,18 @@ final class DuelUnityRuntime: ObservableObject {
 
     // MARK: - Callbacks from Unity C# `[DllImport("__Internal")]`
 
+    fileprivate func handleBridgeReady() {
+        isSceneReady = true
+        flushPendingLaunch()
+    }
+
     fileprivate func handleHudSnapshotJSON(_ json: String) {
         guard let data = json.data(using: .utf8),
               let snapshot = try? decoder.decode(DuelUnityHudSnapshot.self, from: data) else {
             return
         }
+        isSceneReady = true
+        pendingLaunchPayload = nil
         latestHud = snapshot
     }
 
@@ -219,25 +260,35 @@ final class DuelUnityRuntime: ObservableObject {
     }
 }
 
-/// SwiftUI bridge hosting the embedded Unity URP Metal viewport inside `DuelView`.
-struct DuelUnityArenaHostView: UIViewControllerRepresentable {
+/// SwiftUI view embedding Unity's Metal `rootView` cleanly beneath SwiftUI controls and HUD.
+struct DuelUnityArenaHostView: UIViewRepresentable {
     let setup: DuelSetup
     let tvCast60Mode: Bool
 
-    func makeUIViewController(context: Context) -> UIViewController {
-        if let unityVC = DuelUnityRuntime.shared.ensureRootViewController() {
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView(frame: UIScreen.main.bounds)
+        container.backgroundColor = .black
+        container.isUserInteractionEnabled = false
+
+        if let unityView = DuelUnityRuntime.shared.ensureRootView() {
+            unityView.removeFromSuperview()
+            unityView.frame = container.bounds
+            unityView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            unityView.isUserInteractionEnabled = false
+            container.addSubview(unityView)
             DuelUnityRuntime.shared.pauseUnity(false)
             DuelUnityRuntime.shared.launchMatch(setup: setup, tvCast60Mode: tvCast60Mode)
-            return unityVC
         }
-        let placeholder = UIViewController()
-        placeholder.view.backgroundColor = .black
-        return placeholder
+        return container
     }
 
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+    func updateUIView(_ uiView: UIView, context: Context) {
+        for sub in uiView.subviews where sub.frame != uiView.bounds {
+            sub.frame = uiView.bounds
+        }
+    }
 
-    static func dismantleUIViewController(_ uiViewController: UIViewController, coordinator: ()) {
+    static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
         DuelUnityRuntime.shared.pauseUnity(true)
     }
 }
@@ -428,6 +479,13 @@ struct DuelUnityHudOverlay: View {
 }
 
 // MARK: - C ABI Exports for Unity IL2CPP `[DllImport("__Internal")]`
+
+@_cdecl("BladeRiftUnity_OnBridgeReady")
+public func BladeRiftUnity_OnBridgeReady() {
+    Task { @MainActor in
+        DuelUnityRuntime.shared.handleBridgeReady()
+    }
+}
 
 @_cdecl("BladeRiftUnity_OnHudSnapshot")
 public func BladeRiftUnity_OnHudSnapshot(_ jsonPtr: UnsafePointer<CChar>?) {

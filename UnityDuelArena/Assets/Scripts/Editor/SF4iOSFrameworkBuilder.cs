@@ -17,16 +17,17 @@ namespace BladeRift.SF4.Editor
 {
     /// <summary>
     /// Headless Unity batchmode builder for Route 1 (Unity Personal Free + URP + UAAL UnityFramework):
-    /// 1. Programmatically generates the URP Pipeline Asset (HDR ON, 2x MSAA, _CameraOpaqueTexture ON for
-    ///    shockwave refraction distortion, _CameraDepthTexture ON for soft blade slashes, 2048px soft shadows).
-    /// 2. Registers all 5 custom `BladeRift/URP/SF4_*` HLSL shaders in `Always Included Shaders` so IL2CPP
-    ///    never strips them on iPhone.
-    /// 3. Builds `Assets/Scenes/SF4Arena.unity` and exports an iOS ARM64 Metal Xcode project configured for
-    ///    Unity-as-a-Library (`UnityFramework.xcframework` with Data folder bound to UnityFramework target!).
+    /// 1. Programmatically creates UniversalRendererData with populated PostProcessData + URP 14 built-in shaders
+    ///    (via ResourceReloader.ReloadAllNullIn) and UniversalRenderPipelineAsset (HDR ON, 2x MSAA,
+    ///    _CameraOpaqueTexture ON for shockwave refraction distortion, _CameraDepthTexture ON for soft slashes).
+    /// 2. Assigns the URP asset across GraphicsSettings AND every QualitySettings level so iOS never falls back.
+    /// 3. Registers all 5 custom `BladeRift/URP/SF4_*` HLSL shaders in `Always Included Shaders`.
+    /// 4. Exports an iOS ARM64 Metal Xcode project configured for `UnityFramework.xcframework` UAAL embedding.
     /// </summary>
     public static class SF4iOSFrameworkBuilder
     {
         private const string UrpFolder = "Assets/Settings";
+        private const string UrpPackagePath = "Packages/com.unity.render-pipelines.universal";
         private const string ScenePath = "Assets/Scenes/SF4Arena.unity";
         private static readonly string[] RequiredShaders =
         {
@@ -35,7 +36,8 @@ namespace BladeRift.SF4.Editor
             "BladeRift/URP/SF4_ShockwaveDistortion",
             "BladeRift/URP/SF4_FlipbookVFX",
             "BladeRift/URP/SF4_ShadowMistDissolve",
-            "Universal Render Pipeline/Lit"
+            "Universal Render Pipeline/Lit",
+            "Universal Render Pipeline/Unlit"
         };
 
         [MenuItem("BladeRift SF4/1. Setup URP Pipeline & Main Scene")]
@@ -54,14 +56,34 @@ namespace BladeRift.SF4.Editor
                 AssetDatabase.CreateAsset(rendererData, rendererPath);
             }
 
+            // CRITICAL: Populate built-in URP 14 shaders & PostProcessData (Bloom, ACES Tonemapping, Vignette,
+            // Chromatic Aberration, Blit, CopyColor, CopyDepth) so URP renders full HDR post-processing on iPhone!
+            PostProcessData ppData = AssetDatabase.LoadAssetAtPath<PostProcessData>($"{UrpPackagePath}/Runtime/Data/PostProcessData.asset");
+            if (ppData == null)
+            {
+                string[] guids = AssetDatabase.FindAssets("t:PostProcessData");
+                if (guids.Length > 0)
+                {
+                    ppData = AssetDatabase.LoadAssetAtPath<PostProcessData>(AssetDatabase.GUIDToAssetPath(guids[0]));
+                }
+            }
+            if (ppData != null)
+            {
+                rendererData.postProcessData = ppData;
+            }
+            rendererData.opaqueLayerMask = -1;
+            rendererData.transparentLayerMask = -1;
+            ResourceReloader.ReloadAllNullIn(rendererData, UrpPackagePath);
+
             var pipelineAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(pipelinePath);
             if (pipelineAsset == null)
             {
                 pipelineAsset = UniversalRenderPipelineAsset.Create(rendererData);
                 AssetDatabase.CreateAsset(pipelineAsset, pipelinePath);
             }
+            ResourceReloader.ReloadAllNullIn(pipelineAsset, UrpPackagePath);
 
-            // Configure mobile-flagship SF4 quality (matches real iPhone A14-A18 60fps budget)
+            // Configure mobile-flagship SF4 quality (matches iPhone A14-A18 60fps thermal budget)
             pipelineAsset.supportsHDR = true;
             pipelineAsset.msaaSampleCount = 2;
             pipelineAsset.renderScale = 1.0f;
@@ -73,7 +95,15 @@ namespace BladeRift.SF4.Editor
             EditorUtility.SetDirty(rendererData);
             EditorUtility.SetDirty(pipelineAsset);
 
+            // Bind URP asset to GraphicsSettings AND every QualitySettings level so iOS never picks a null fallback
             GraphicsSettings.defaultRenderPipeline = pipelineAsset;
+            int prevQuality = QualitySettings.GetQualityLevel();
+            for (int q = 0; q < QualitySettings.names.Length; q++)
+            {
+                QualitySettings.SetQualityLevel(q, false);
+                QualitySettings.renderPipeline = pipelineAsset;
+            }
+            QualitySettings.SetQualityLevel(prevQuality, false);
             QualitySettings.renderPipeline = pipelineAsset;
 
             RegisterAlwaysIncludedShaders();
@@ -81,7 +111,7 @@ namespace BladeRift.SF4.Editor
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("[SF4iOSFrameworkBuilder] URP Pipeline, Always-Included Shaders, and SF4Arena.unity ready.");
+            Debug.Log("[SF4iOSFrameworkBuilder] URP Pipeline (with PostProcessData + built-in shaders), Always-Included Shaders, and SF4Arena.unity ready.");
         }
 
         [MenuItem("BladeRift SF4/2. Export iOS UnityFramework Xcode Project")]
@@ -89,12 +119,13 @@ namespace BladeRift.SF4.Editor
         {
             SetupURPAndMainScene();
 
-            string outputDir = GetCommandLineArg("-sf4OutputPath")
-                ?? GetCommandLineArg("-customBuildPath")
-                ?? Path.GetFullPath("Build/iOS");
+            // GameCI passes -customBuildPath (inside container workspace); support -sf4OutputPath too
+            string outputDir = GetCommandLineArg("-customBuildPath")
+                ?? GetCommandLineArg("-sf4OutputPath")
+                ?? Path.GetFullPath("../build/iOS/unity-ios");
             Directory.CreateDirectory(outputDir);
+            Debug.Log($"[SF4iOSFrameworkBuilder] Exporting iOS UAAL Xcode project to: {outputDir}");
 
-            // Switch to iOS ARM64 Metal + IL2CPP (iOS 16.2+ matching ShiftReminder deployment target)
             EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS);
             PlayerSettings.companyName = "WuMind";
             PlayerSettings.productName = "BladeRiftSF4Unity";
@@ -127,7 +158,7 @@ namespace BladeRift.SF4.Editor
             }
 
             PatchXcodeProjectForUAAL(outputDir);
-            Debug.Log($"[SF4iOSFrameworkBuilder] iOS UnityFramework Xcode project exported to: {outputDir}");
+            Debug.Log($"[SF4iOSFrameworkBuilder] iOS UnityFramework Xcode project exported cleanly to: {outputDir}");
         }
 
         private static void BuildMainArenaScene()
@@ -208,7 +239,9 @@ namespace BladeRift.SF4.Editor
                 pbx.AddFileToBuild(unityFrameworkGuid, dataFileGuid);
             }
 
-            // Enable bitcode off + module stability + library distribution for XCFramework packaging
+            // Guarantee Swift `import UnityFramework`, stable bundle ID, and XCFramework distribution
+            pbx.SetBuildProperty(unityFrameworkGuid, "DEFINES_MODULE", "YES");
+            pbx.SetBuildProperty(unityFrameworkGuid, "PRODUCT_BUNDLE_IDENTIFIER", "com.unity3d.framework");
             pbx.SetBuildProperty(unityFrameworkGuid, "ENABLE_BITCODE", "NO");
             pbx.SetBuildProperty(unityFrameworkGuid, "BUILD_LIBRARY_FOR_DISTRIBUTION", "YES");
             pbx.SetBuildProperty(unityFrameworkGuid, "SKIP_INSTALL", "NO");
