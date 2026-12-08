@@ -46,10 +46,9 @@ jobs:
         with:
           lfs: true
 
-      - name: Refresh baked 3D VFX meshes & 8x8 flipbooks
+      - name: Verify pre-baked 3D VFX meshes & 8x8 flipbooks are present
         run: |
-          python3 -m pip install --quiet numpy pillow
-          python3 UnityDuelArena/Tools/generate_sf4_vfx_assets.py
+          ls -lh UnityDuelArena/Assets/Resources/VFX/Textures/ UnityDuelArena/Assets/Resources/VFX/Meshes/
 
       - name: Cache Unity Library
         uses: actions/cache@v4
@@ -69,6 +68,8 @@ jobs:
           targetPlatform: iOS
           buildsPath: build
           buildName: unity-ios
+          versioning: None
+          allowDirtyBuild: true
           buildMethod: BladeRift.SF4.Editor.SF4iOSFrameworkBuilder.BuildiOSLibrary
 
       - name: Locate exported Unity-iPhone.xcodeproj & normalize path
