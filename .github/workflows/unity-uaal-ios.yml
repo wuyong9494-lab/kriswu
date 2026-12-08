@@ -80,9 +80,10 @@ jobs:
           allowDirtyBuild: true
           buildMethod: BladeRift.SF4.Editor.SF4iOSFrameworkBuilder.BuildiOSLibrary
 
-      - name: Locate exported Unity-iPhone.xcodeproj & normalize path
+      - name: Fix Docker file ownership & verify exported Unity-iPhone.xcodeproj
         run: |
           set -euo pipefail
+          sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           PROJ="$(find build -maxdepth 4 -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
           if [ -z "$PROJ" ]; then
             echo "::error::Unity export did not produce Unity-iPhone.xcodeproj under build/"
@@ -91,24 +92,21 @@ jobs:
           fi
           EXPORT_ROOT="$(dirname "$PROJ")"
           echo "Found exported Unity Xcode project at: $EXPORT_ROOT"
-          if [ "$EXPORT_ROOT" != "build/unity-ios-export" ]; then
-            rm -rf build/unity-ios-export
-            mv "$EXPORT_ROOT" build/unity-ios-export
-          fi
-          ls -la build/unity-ios-export
+          echo "EXPORT_ROOT=$EXPORT_ROOT" >> "$GITHUB_ENV"
+          ls -la "$EXPORT_ROOT"
 
       - name: Upload exported Unity iOS Xcode project
         uses: actions/upload-artifact@v4
         with:
           name: unity-ios-xcode-project
-          path: build/unity-ios-export
+          path: ${{ env.EXPORT_ROOT }}
           retention-days: 3
 
   compile-xcframework-and-deliver:
     name: 编译 UnityFramework.xcframework 并合入 ShiftReminder
     needs: export-unity-ios-project
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 85
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
@@ -133,25 +131,26 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
-      - name: Archive UnityFramework for iOS ARM64 & wrap as XCFramework
+      - name: Build UnityFramework for iOS ARM64 & wrap as XCFramework
         run: |
           set -euo pipefail
-          xcodebuild archive \
+          find build/unity-ios -type f \( -name '*.sh' -o -name 'MapFileParser*' \) -exec chmod +x {} + || true
+          xcodebuild build \
             -project build/unity-ios/Unity-iPhone.xcodeproj \
-            -scheme UnityFramework \
+            -target UnityFramework \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -archivePath build/UnityFramework-iOS.xcarchive \
+            SYMROOT="$PWD/build/ufw-out" \
             DEFINES_MODULE=YES \
             PRODUCT_BUNDLE_IDENTIFIER=com.unity3d.framework \
             SKIP_INSTALL=NO \
             BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" 2>&1 | tee ufw_build.log | tail -n 120
 
-          FW_PATH="build/UnityFramework-iOS.xcarchive/Products/Library/Frameworks/UnityFramework.framework"
+          FW_PATH="$PWD/build/ufw-out/Release-iphoneos/UnityFramework.framework"
           test -d "$FW_PATH"
           if [ ! -d "$FW_PATH/Data" ] && [ -d "build/unity-ios/Data" ]; then
             echo "Copying Unity Data/ bundle into UnityFramework.framework/Data ..."
