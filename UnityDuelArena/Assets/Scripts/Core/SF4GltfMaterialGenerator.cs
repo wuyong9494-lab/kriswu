@@ -82,9 +82,7 @@ namespace BladeRift.SF4
             if (isSkyOrUnlit && unlitShader != null)
             {
                 var unlitMat = new UnityEngine.Material(unlitShader) { name = matName };
-                Color baseCol = gltfMaterial.PbrMetallicRoughness != null
-                    ? gltfMaterial.PbrMetallicRoughness.BaseColor
-                    : Color.white;
+                Color baseCol = ReadSafeBaseColor(gltfMaterial.PbrMetallicRoughness);
                 unlitMat.SetColor(BaseColorId, baseCol);
                 if (gltfMaterial.PbrMetallicRoughness?.BaseColorTexture != null)
                 {
@@ -106,11 +104,12 @@ namespace BladeRift.SF4
             float metallic = 0.0f;
             float roughness = 0.85f;
             Color baseColor = Color.white;
+            bool hasMRTex = false;
 
             var pbr = gltfMaterial.PbrMetallicRoughness;
             if (pbr != null)
             {
-                baseColor = pbr.BaseColor;
+                baseColor = ReadSafeBaseColor(pbr);
                 metallic = Mathf.Clamp01(pbr.metallicFactor);
                 roughness = Mathf.Clamp01(pbr.roughnessFactor);
 
@@ -120,8 +119,16 @@ namespace BladeRift.SF4
                 }
                 if (pbr.MetallicRoughnessTexture != null)
                 {
-                    AssignTexture(mat, MetallicGlossMapId, pbr.MetallicRoughnessTexture.index, gltf, applyST: false);
+                    hasMRTex = AssignTexture(mat, MetallicGlossMapId, pbr.MetallicRoughnessTexture.index, gltf, applyST: false);
                 }
+            }
+
+            // Safety fallback: if a material expected a metallicRoughness texture that wasn't present,
+            // prevent glTF's default metallicFactor=1.0 from turning it into untextured chrome.
+            if (!hasMRTex && pbr?.MetallicRoughnessTexture != null)
+            {
+                metallic = Mathf.Min(metallic, isHero ? 0.35f : 0.08f);
+                roughness = Mathf.Max(roughness, 0.58f);
             }
 
             bool isSkin = isHero && (
@@ -133,7 +140,7 @@ namespace BladeRift.SF4
             {
                 // Keep human portraits matte & warm (never metallic chrome!)
                 metallic = Mathf.Min(metallic, 0.04f);
-                roughness = Mathf.Max(roughness, 0.62f);
+                roughness = Mathf.Max(roughness, 0.64f);
             }
 
             mat.SetColor(BaseColorId, baseColor);
@@ -157,17 +164,16 @@ namespace BladeRift.SF4
                 }
             }
 
-            Color emissive = gltfMaterial.Emissive;
+            Color emissive = ReadSafeEmissive(gltfMaterial);
             bool hasEmissiveColor = emissive.r > 0.001f || emissive.g > 0.001f || emissive.b > 0.001f;
             if (gltfMaterial.EmissiveTexture != null && gltfMaterial.EmissiveTexture.index >= 0)
             {
                 AssignTexture(mat, EmissionMapId, gltfMaterial.EmissiveTexture.index, gltf, applyST: false);
-                mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * 1.55f : Color.white * 1.35f);
+                mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * 1.45f : Color.white * 1.25f);
             }
             else if (hasEmissiveColor)
             {
-                // Boost glowing braziers, lanterns & embers slightly above Bloom threshold for atmospheric glow
-                mat.SetColor(EmissionColorId, new Color(emissive.r * 2.1f, emissive.g * 2.1f, emissive.b * 2.1f, 1f));
+                mat.SetColor(EmissionColorId, new Color(emissive.r * 1.85f, emissive.g * 1.85f, emissive.b * 1.85f, 1f));
             }
             else
             {
@@ -181,13 +187,13 @@ namespace BladeRift.SF4
                 mat.renderQueue = (int)RenderQueue.AlphaTest;
             }
 
-            // Sculptural SF4 hero enhancements (disabled on stage stone/foliage for natural lighting)
+            // Sculptural SF4 hero enhancements (subtle in normal combat; vivid rim surges during Shadow World)
             if (isHero)
             {
                 mat.SetFloat(SkinWrapId, isSkin ? 0.28f : 0.0f);
-                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : 0.24f);
+                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : 0.20f);
                 mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.22f);
-                mat.SetFloat(RimIntensityId, isSkin ? 0.14f : 0.20f);
+                mat.SetFloat(RimIntensityId, isSkin ? 0.05f : 0.11f);
             }
             else
             {
@@ -200,11 +206,40 @@ namespace BladeRift.SF4
             return mat;
         }
 
+        private static Color ReadSafeBaseColor(PbrMetallicRoughnessBase pbr)
+        {
+            if (pbr == null) return Color.white;
+            float[] f = pbr.baseColorFactor;
+            if (f == null || f.Length < 3)
+            {
+                return Color.white;
+            }
+            float r = Mathf.Clamp01(f[0]);
+            float g = Mathf.Clamp01(f[1]);
+            float b = Mathf.Clamp01(f[2]);
+            float a = f.Length >= 4 ? Mathf.Clamp01(f[3]) : 1f;
+            // glTF baseColorFactor is specified in linear space; Unity Material.SetColor expects gamma sRGB
+            // and automatically converts to linear on GPU upload when PlayerSettings.colorSpace == Linear.
+            return new Color(r, g, b, a).gamma;
+        }
+
+        private static Color ReadSafeEmissive(MaterialBase mat)
+        {
+            if (mat == null) return Color.black;
+            float[] e = mat.emissiveFactor;
+            if (e == null || e.Length < 3) return Color.black;
+            float r = Mathf.Max(0f, e[0]);
+            float g = Mathf.Max(0f, e[1]);
+            float b = Mathf.Max(0f, e[2]);
+            if (r < 0.001f && g < 0.001f && b < 0.001f) return Color.black;
+            return new Color(r, g, b, 1f).gamma;
+        }
+
         private static bool AssignTexture(UnityEngine.Material mat, int propId, int texIndex, IGltfReadable gltf, bool applyST)
         {
             if (texIndex < 0) return false;
             Texture2D tex = gltf.GetTexture(texIndex);
-            if (tex == null) return false;
+            if (tex == null || tex.width <= 0 || tex.height <= 0) return false;
             mat.SetTexture(propId, tex);
             if (applyST)
             {

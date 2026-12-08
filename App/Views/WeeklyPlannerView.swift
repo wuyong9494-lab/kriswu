@@ -264,6 +264,12 @@ struct WeeklyPlannerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if store.isSyncingWeeklyPlanner {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("正在同步部门周工作台")
+                }
+
                 if store.isWeeklyPlannerSignedIn && (me?.approved == true || AppStore.isDemo) {
                     Button {
                         editorContext = WorkEditorContext(editing: nil, itemType: .plan, ownerID: me?.userID)
@@ -275,7 +281,7 @@ struct WeeklyPlannerView: View {
 
                 Menu {
                     Button {
-                        Task { _ = await store.refreshWeeklyPlanner(silent: false) }
+                        Task { _ = await store.refreshWeeklyPlanner(silent: false, force: true) }
                     } label: {
                         Label("立即刷新同步", systemImage: "arrow.clockwise")
                     }
@@ -502,7 +508,7 @@ struct WeeklyPlannerView: View {
                     message: "您的申请（\(profile.displayName)）已提交，管理员或主任批准后即可进入工作台。"
                 )
                 AppPrimaryCTA(title: "刷新审批状态", icon: "arrow.clockwise") {
-                    Task { _ = await store.refreshWeeklyPlanner(silent: false) }
+                    Task { _ = await store.refreshWeeklyPlanner(silent: false, force: true) }
                 }
             }
             .padding(DS.Space.m)
@@ -712,7 +718,7 @@ struct WeeklyPlannerView: View {
             }
             Spacer()
             Button {
-                Task { _ = await store.refreshWeeklyPlanner(silent: false) }
+                Task { _ = await store.refreshWeeklyPlanner(silent: false, force: true) }
             } label: {
                 HStack(spacing: 5) {
                     if store.isSyncingWeeklyPlanner {
@@ -1026,7 +1032,7 @@ private struct WeeklyDashboardTab: View {
                 .frame(maxWidth: .infinity)
             }
             .refreshable {
-                _ = await store.refreshWeeklyPlanner(silent: false)
+                await store.refreshWeeklyPlannerDetached(silent: false)
             }
         }
     }
@@ -1452,7 +1458,7 @@ private struct WeeklyDashboardTab: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("计划清单")
                     .font(DS.Font.headline)
-                Text("计划完成时间未到、当前尚未完成的工作（按人员统计）")
+                Text("计划完成时间未到、当前尚未完成的工作（进度 100% 或标为已完成即自动移出）")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -1478,11 +1484,16 @@ private struct WeeklyDashboardTab: View {
                     onDrillDownOwner(r.ownerID, effectiveEndWeek)
                 } label: {
                     HStack(spacing: 8) {
-                        Text(r.name)
-                            .font(DS.Font.callout)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.name)
+                                .font(DS.Font.callout)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text("均进度 \(r.avgProgress)%")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Text("\(r.total)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -1639,7 +1650,7 @@ private struct WeeklyMyWorksTab: View {
         }
         .appList()
         .refreshable {
-            _ = await store.refreshWeeklyPlanner(silent: false)
+            await store.refreshWeeklyPlannerDetached(silent: false)
         }
     }
 
@@ -1880,7 +1891,7 @@ private struct WeeklyDepartmentTab: View {
         .searchable(text: $query, prompt: "搜部门成员、标题或进展")
         .appList()
         .refreshable {
-            _ = await store.refreshWeeklyPlanner(silent: false)
+            await store.refreshWeeklyPlannerDetached(silent: false)
         }
     }
 
@@ -2084,7 +2095,7 @@ private struct WeeklyMeetingTab: View {
             ActivityView(items: [box.text])
         }
         .refreshable {
-            _ = await store.refreshWeeklyPlanner(silent: false)
+            await store.refreshWeeklyPlannerDetached(silent: false)
         }
     }
 
@@ -2298,8 +2309,14 @@ private struct WeeklyWorkRowView: View {
                         } label: {
                             Text("+20%")
                                 .font(.caption2.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(DS.Palette.accentSoft, in: Capsule())
+                                .foregroundStyle(DS.Palette.accent)
+                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("进度加 20%")
                     }
                     Menu {
                         ForEach(WeeklyWorkStatus.allCases, id: \.self) { st in
@@ -2312,16 +2329,31 @@ private struct WeeklyWorkRowView: View {
                     } label: {
                         Text("状态")
                             .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(DS.Palette.accentSoft, in: Capsule())
+                            .foregroundStyle(DS.Palette.accent)
+                            .contentShape(Capsule())
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("修改工作状态")
 
-                    Button("编辑", action: onTapEdit)
-                        .font(.caption2.weight(.semibold))
-                        .buttonStyle(.bordered)
+                    Button {
+                        onTapEdit()
+                    } label: {
+                        Text("编辑")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(DS.Palette.accentSoft, in: Capsule())
+                            .foregroundStyle(DS.Palette.accent)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("编辑工作项")
                 }
             }
         }
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
     }
 }

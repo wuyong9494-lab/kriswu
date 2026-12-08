@@ -129,18 +129,19 @@ namespace BladeRift.SF4
             inst.active = true;
         }
 
-        public void SpawnShockwaveDistortion(Vector3 pos, Color hdrTint, float maxScale = 2.4f, float strength = 0.055f, float duration = 0.28f)
+        public void SpawnShockwaveDistortion(Vector3 pos, Color hdrTint, float maxScale = 1.45f, float strength = 0.048f, float duration = 0.24f)
         {
             var inst = Acquire(distortPool);
             if (inst == null) return;
+            // Point the hemisphere +Y pole toward the -Z camera so it reads as a crisp circular shockwave ripple
             inst.go.transform.SetPositionAndRotation(pos, Quaternion.Euler(-90f, 0f, 0f));
-            inst.startScale = 0.22f;
-            inst.endScale = maxScale;
+            inst.startScale = 0.18f;
+            inst.endScale = Mathf.Min(maxScale, 1.55f);
             inst.duration = duration;
             inst.age = 0f;
-            inst.faceCamera = true;
+            inst.faceCamera = false;
             inst.velocity = Vector3.zero;
-            inst.mpb.SetColor(RingTintProp, hdrTint);
+            inst.mpb.SetColor(RingTintProp, hdrTint * 0.72f);
             inst.mpb.SetFloat(DistortStrengthProp, strength);
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
@@ -151,14 +152,14 @@ namespace BladeRift.SF4
 
         public void SpawnSparkImpact(Vector3 pos, Color hdrTint, float scale = 1.35f, float duration = 0.34f, bool heavy = false)
         {
-            SpawnFlipbook(sparkPool, pos, hdrTint * (heavy ? 2.4f : 1.75f), scale * 0.72f, scale * 1.12f, duration, Vector3.zero);
+            SpawnFlipbook(sparkPool, pos, hdrTint * (heavy ? 2.1f : 1.55f), scale * 0.72f, scale * 1.12f, duration, Vector3.zero);
             if (heavy)
             {
-                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 2.35f, strength: 0.062f, duration: 0.26f);
+                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 1.45f, strength: 0.052f, duration: 0.24f);
             }
             else
             {
-                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 1.25f, strength: 0.032f, duration: 0.18f);
+                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.92f, strength: 0.028f, duration: 0.16f);
             }
         }
 

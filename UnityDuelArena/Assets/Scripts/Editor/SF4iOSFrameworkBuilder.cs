@@ -1,7 +1,12 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using GLTFast;
+using GLTFast.Logging;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
@@ -21,8 +26,10 @@ namespace BladeRift.SF4.Editor
     ///    (via ResourceReloader.ReloadAllNullIn) and UniversalRenderPipelineAsset (HDR ON, 2x MSAA,
     ///    _CameraOpaqueTexture ON for shockwave refraction distortion, _CameraDepthTexture ON for soft slashes).
     /// 2. Assigns the URP asset across GraphicsSettings AND every QualitySettings level so iOS never falls back.
-    /// 3. Registers all 5 custom `BladeRift/URP/SF4_*` HLSL shaders in `Always Included Shaders`.
-    /// 4. Exports an iOS ARM64 Metal Xcode project configured for `UnityFramework.xcframework` UAAL embedding.
+    /// 3. Registers all 7 custom `BladeRift/URP/SF4_*` HLSL shaders in `Always Included Shaders` with zero-error gate.
+    /// 4. Runs mandatory preflight GLB texture/material self-test inside Unity batchmode before exporting Xcode.
+    /// 5. Exports an iOS ARM64 Metal Xcode project configured for `UnityFramework.xcframework` UAAL embedding
+    ///    with AutoRotation (all 4 orientations allowed) so host portrait<->landscape transitions NEVER crash.
     /// </summary>
     public static class SF4iOSFrameworkBuilder
     {
@@ -138,12 +145,20 @@ namespace BladeRift.SF4.Editor
             PlayerSettings.SetGraphicsAPIs(BuildTarget.iOS, new[] { GraphicsDeviceType.Metal });
             PlayerSettings.iOS.targetOSVersionString = "16.2";
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
-            PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
-            PlayerSettings.allowedAutorotateToPortrait = false;
-            PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
+
+            // CRITICAL UAAL FIX: ShiftReminder is a Portrait+Landscape host app. Unity's internal hidden UIWindow
+            // MUST allow ALL 4 orientations so exiting a landscape duel back to portrait NEVER throws
+            // NSInternalInconsistencyException in -[UIViewController __supportedInterfaceOrientations]!
+            PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
+            PlayerSettings.allowedAutorotateToPortrait = true;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown = true;
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
-            PlayerSettings.stripEngineCode = false; // Keep glTFast & dynamic URP components intact
+            PlayerSettings.stripEngineCode = false; // Keep glTFast, ImageConversion & dynamic URP components intact
+
+            // Mandatory automated preflight: verify ImageConversion JPEG/PNG decoding, glTFast materials,
+            // non-black BaseColor & orientation settings BEFORE wasting time on Xcode archive!
+            RunPreflightAssetVerification();
 
             var buildOptions = new BuildPlayerOptions
             {
@@ -161,6 +176,257 @@ namespace BladeRift.SF4.Editor
 
             PatchXcodeProjectForUAAL(outputDir);
             Debug.Log($"[SF4iOSFrameworkBuilder] iOS UnityFramework Xcode project exported cleanly to: {outputDir}");
+        }
+
+        private static void RunPreflightAssetVerification()
+        {
+            if (PlayerSettings.defaultInterfaceOrientation != UIOrientation.AutoRotation ||
+                !PlayerSettings.allowedAutorotateToPortrait ||
+                !PlayerSettings.allowedAutorotateToLandscapeLeft ||
+                !PlayerSettings.allowedAutorotateToLandscapeRight)
+            {
+                throw new Exception("[SF4Preflight] FAILED: Unity UAAL PlayerSettings MUST enable AutoRotation across Portrait & Landscape!");
+            }
+
+            // Verify Unity ImageConversion module is compiled in (required by glTFast 6.x to decode GLB JPEG/PNG textures!)
+            var testTex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            try
+            {
+                byte[] whitePng = Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==");
+                if (!ImageConversion.LoadImage(testTex, whitePng) || testTex.width != 1 || testTex.height != 1)
+                {
+                    throw new Exception("[SF4Preflight] FAILED: ImageConversion.LoadImage failed to decode PNG!");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(testTex);
+            }
+
+            VerifyGlbAsset(
+                Path.GetFullPath("../App/Resources/DuelCharacters/DuelStage_Sanctuary.glb"),
+                isHero: false,
+                minDecodedTextures: 10,
+                requireSkyAndFloor: true
+            );
+
+            VerifyGlbAsset(
+                Path.GetFullPath("../App/Resources/DuelCharacters/DuelChar_wuYong.glb"),
+                isHero: true,
+                minDecodedTextures: 6,
+                requireSkyAndFloor: false
+            );
+        }
+
+        private static void VerifyGlbAsset(string glbPath, bool isHero, int minDecodedTextures, bool requireSkyAndFloor)
+        {
+            if (!File.Exists(glbPath))
+            {
+                throw new Exception($"[SF4Preflight] FAILED: Required GLB missing at {glbPath}");
+            }
+
+            string fileName = Path.GetFileName(glbPath);
+            var matGen = new SF4GltfMaterialGenerator(isHero: isHero);
+            var deferAgent = new UninterruptedDeferAgent();
+            var gltf = new GltfImport(deferAgent: deferAgent, materialGenerator: matGen, logger: new ConsoleLogger());
+            var settings = new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true };
+            byte[] glbBytes = File.ReadAllBytes(glbPath);
+
+            bool loaded = RunSyncOnMainThread(() => gltf.LoadGltfBinary(glbBytes, new Uri(glbPath), settings), timeoutSeconds: 45);
+            if (!loaded)
+            {
+                gltf.Dispose();
+                throw new Exception($"[SF4Preflight] FAILED: glTFast could not load {fileName}!");
+            }
+
+            int decodedCount = 0;
+            int maxDim = 0;
+            for (int i = 0; i < gltf.TextureCount; i++)
+            {
+                Texture2D t = gltf.GetTexture(i);
+                if (t != null && t.width >= 64 && t.height >= 64)
+                {
+                    decodedCount++;
+                    maxDim = Mathf.Max(maxDim, Mathf.Max(t.width, t.height));
+                }
+            }
+            if (decodedCount < minDecodedTextures)
+            {
+                gltf.Dispose();
+                throw new Exception($"[SF4Preflight] FAILED: {fileName} only decoded {decodedCount}/{gltf.TextureCount} valid textures (expected >= {minDecodedTextures})! Check com.unity.modules.imageconversion!");
+            }
+
+            var tempRoot = new GameObject($"SF4_PreflightTemp_{fileName}");
+            try
+            {
+                bool instantiated = RunSyncOnMainThread(() => gltf.InstantiateMainSceneAsync(tempRoot.transform), timeoutSeconds: 30);
+                if (!instantiated)
+                {
+                    throw new Exception($"[SF4Preflight] FAILED: InstantiateMainSceneAsync failed for {fileName}!");
+                }
+
+                int checkedMats = 0;
+                int texturedMats = 0;
+                bool verifiedSky = false;
+                bool verifiedFloor = false;
+                foreach (Renderer r in tempRoot.GetComponentsInChildren<Renderer>(true))
+                {
+                    foreach (Material m in r.sharedMaterials)
+                    {
+                        if (m == null) continue;
+                        checkedMats++;
+                        string shName = m.shader != null ? m.shader.name : "null";
+                        if (shName.Contains("InternalErrorShader"))
+                        {
+                            throw new Exception($"[SF4Preflight] FAILED: {fileName} material '{m.name}' fell back to pink InternalErrorShader!");
+                        }
+                        if (m.HasProperty("_BaseColor"))
+                        {
+                            Color bc = m.GetColor("_BaseColor");
+                            if (bc.maxColorComponent < 0.05f)
+                            {
+                                throw new Exception($"[SF4Preflight] FAILED: {fileName} material '{m.name}' has near-black _BaseColor={bc}!");
+                            }
+                        }
+                        Texture baseTex = m.HasProperty("_BaseMap") ? m.GetTexture("_BaseMap") : null;
+                        if (baseTex != null && baseTex.width >= 64)
+                        {
+                            texturedMats++;
+                        }
+                        if (requireSkyAndFloor && m.name.IndexOf("Sky", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            if (baseTex == null || baseTex.width < 256)
+                            {
+                                throw new Exception($"[SF4Preflight] FAILED: Sky material '{m.name}' missing decoded _BaseMap texture!");
+                            }
+                            verifiedSky = true;
+                        }
+                        if (requireSkyAndFloor && m.name.IndexOf("CourtyardFloor", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            if (baseTex == null || baseTex.width < 256)
+                            {
+                                throw new Exception($"[SF4Preflight] FAILED: Floor material '{m.name}' missing decoded _BaseMap texture!");
+                            }
+                            verifiedFloor = true;
+                        }
+                    }
+                }
+
+                if (requireSkyAndFloor && (!verifiedSky || !verifiedFloor))
+                {
+                    throw new Exception($"[SF4Preflight] FAILED: {fileName} missing Sky ({verifiedSky}) or CourtyardFloor ({verifiedFloor}) verification!");
+                }
+                if (texturedMats < 4)
+                {
+                    throw new Exception($"[SF4Preflight] FAILED: {fileName} only had {texturedMats}/{checkedMats} textured materials!");
+                }
+
+                Debug.Log($"[SF4Preflight] PASSED ({fileName}): Decoded {decodedCount}/{gltf.TextureCount} real GLB textures (max {maxDim}px), verified {checkedMats} materials ({texturedMats} textured, Sky={verifiedSky}, Floor={verifiedFloor}, 0 pink, 0 black BaseColor), AutoRotation=ALL.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempRoot);
+                gltf.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Pumps async/await continuations on the Unity main thread inside headless batchmode `-executeMethod`
+        /// (same pattern as glTFast's own GltfImporter) so glTFast tasks never deadlock UnitySynchronizationContext.
+        /// </summary>
+        private static T RunSyncOnMainThread<T>(Func<Task<T>> taskFactory, int timeoutSeconds)
+        {
+            SynchronizationContext oldContext = SynchronizationContext.Current;
+            var synch = new SingleThreadSyncContext();
+            SynchronizationContext.SetSynchronizationContext(synch);
+            T result = default;
+            try
+            {
+                synch.Post(async _ =>
+                {
+                    try
+                    {
+                        result = await taskFactory();
+                    }
+                    catch (Exception e)
+                    {
+                        synch.InnerException = e;
+                    }
+                    finally
+                    {
+                        synch.EndMessageLoop();
+                    }
+                }, null);
+                synch.BeginMessageLoop(TimeSpan.FromSeconds(timeoutSeconds));
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(oldContext);
+            }
+            return result;
+        }
+
+        private sealed class SingleThreadSyncContext : SynchronizationContext
+        {
+            private readonly AutoResetEvent workItemsWaiting = new AutoResetEvent(false);
+            private readonly Queue<Tuple<SendOrPostCallback, object>> items = new Queue<Tuple<SendOrPostCallback, object>>();
+            private bool done;
+            public Exception InnerException { get; set; }
+
+            public override void Send(SendOrPostCallback d, object state)
+            {
+                throw new NotSupportedException("Cannot synchronously send to SingleThreadSyncContext");
+            }
+
+            public override void Post(SendOrPostCallback d, object state)
+            {
+                lock (items)
+                {
+                    items.Enqueue(Tuple.Create(d, state));
+                }
+                workItemsWaiting.Set();
+            }
+
+            public void EndMessageLoop()
+            {
+                Post(_ => done = true, null);
+            }
+
+            public void BeginMessageLoop(TimeSpan timeout)
+            {
+                DateTime deadline = DateTime.UtcNow + timeout;
+                while (!done)
+                {
+                    Tuple<SendOrPostCallback, object> task = null;
+                    lock (items)
+                    {
+                        if (items.Count > 0)
+                        {
+                            task = items.Dequeue();
+                        }
+                    }
+
+                    if (task != null)
+                    {
+                        task.Item1(task.Item2);
+                        if (InnerException != null)
+                        {
+                            throw new AggregateException("SF4Preflight async task threw an exception", InnerException);
+                        }
+                    }
+                    else
+                    {
+                        if (DateTime.UtcNow > deadline)
+                        {
+                            throw new TimeoutException($"SF4Preflight timed out after {timeout.TotalSeconds:F0}s waiting for async glTFast completion.");
+                        }
+                        workItemsWaiting.WaitOne(25);
+                    }
+                }
+            }
+
+            public override SynchronizationContext CreateCopy() => this;
         }
 
         private static void BuildMainArenaScene()

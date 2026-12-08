@@ -207,6 +207,15 @@ final class DuelUnityRuntime: ObservableObject {
     private var ufw: UnityFramework?
     private var isBooted = false
 #endif
+    private weak var unityWindowRef: UIWindow?
+
+    /// Returns true if `window` is UnityFramework's internal hidden takeover window.
+    /// Returning `.all` for Unity's hidden window prevents UIKit's `-[UIViewController __supportedInterfaceOrientations]`
+    /// from throwing `NSInternalInconsistencyException` when transitioning back from landscape duel to portrait app.
+    func isUnityWindow(_ window: UIWindow?) -> Bool {
+        guard let window, let unityWindowRef else { return false }
+        return window === unityWindowRef
+    }
 
     private var observers: [NSObjectProtocol] = []
 
@@ -316,8 +325,10 @@ final class DuelUnityRuntime: ObservableObject {
             isBooted = true
         }
         if let unityWindow = ufw.appController()?.window {
+            unityWindowRef = unityWindow
             unityWindow.isHidden = true
             unityWindow.isUserInteractionEnabled = false
+            unityWindow.windowLevel = .normal - 1
         }
         hostWindow?.makeKeyAndVisible()
         return ufw.appController()?.rootView

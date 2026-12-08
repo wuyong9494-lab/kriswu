@@ -248,6 +248,8 @@ actor WorkBuddyPlannerClient {
         cfg.timeoutIntervalForRequest = 25
         cfg.timeoutIntervalForResource = 45
         cfg.httpShouldSetCookies = false
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.urlCache = nil
         self.session = URLSession(configuration: cfg)
     }
 
@@ -481,32 +483,51 @@ actor WorkBuddyPlannerClient {
         _ = try await restRequest(method: "POST", path: "/works", query: [], body: body, returnRepresentation: true)
     }
 
-    func updateWork(id: Int, patch: WorkBuddyWorkPatch) async throws {
+    @discardableResult
+    func updateWork(id: Int, patch: WorkBuddyWorkPatch) async throws -> WeeklyWork? {
         var outgoing = patch
         outgoing.updatedAt = ISO8601DateFormatter().string(from: Date())
         let body = try JSONEncoder().encode(outgoing)
-        _ = try await restRequest(
+        let data = try await restRequest(
             method: "PATCH",
             path: "/works",
             query: [URLQueryItem(name: "id", value: "eq.\(id)")],
             body: body,
             returnRepresentation: true
         )
+        return try verifyPatchedWorkResponse(data)
     }
 
-    func updateWork(id: Int, payload: WorkBuddyWorkWritePayload) async throws {
+    @discardableResult
+    func updateWork(id: Int, payload: WorkBuddyWorkWritePayload) async throws -> WeeklyWork? {
         let envelope = WorkBuddyWorkUpdateEnvelope(
             payload: payload,
             updatedAt: ISO8601DateFormatter().string(from: Date())
         )
         let body = try JSONEncoder().encode(envelope)
-        _ = try await restRequest(
+        let data = try await restRequest(
             method: "PATCH",
             path: "/works",
             query: [URLQueryItem(name: "id", value: "eq.\(id)")],
             body: body,
             returnRepresentation: true
         )
+        return try verifyPatchedWorkResponse(data)
+    }
+
+    /// PostgREST 在 RLS 拒绝写权限时仍可能返回 HTTP 200 + `[]`；显式校验至少更新了一行并返回权威记录。
+    private func verifyPatchedWorkResponse(_ data: Data) throws -> WeeklyWork? {
+        guard !data.isEmpty else { return nil }
+        if let rows = try? JSONDecoder().decode([WeeklyWork].self, from: data) {
+            if rows.isEmpty {
+                throw WorkBuddyPlannerError.serverError(403, "云端未更新该记录（请确认您有编辑权限或重新登录）")
+            }
+            return rows.first
+        }
+        if let rawArray = try? JSONSerialization.jsonObject(with: data) as? [Any], rawArray.isEmpty {
+            throw WorkBuddyPlannerError.serverError(403, "云端未更新该记录（请确认您有编辑权限或重新登录）")
+        }
+        return nil
     }
 
     func deleteWork(id: Int) async throws {
@@ -660,6 +681,7 @@ actor WorkBuddyPlannerClient {
 
         var req = URLRequest(url: url)
         req.httpMethod = method
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.httpBody = body
         req.setValue(creds.publishableKey, forHTTPHeaderField: "x-wb-webapp-access-key")
         req.setValue("Bearer \(creds.accessToken)", forHTTPHeaderField: "Authorization")
@@ -680,6 +702,9 @@ actor WorkBuddyPlannerClient {
         do {
             (data, response) = try await session.data(for: req)
         } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
             throw WorkBuddyPlannerError.networkError(error.localizedDescription)
         }
 
@@ -789,6 +814,9 @@ actor WorkBuddyPlannerClient {
             do {
                 (data, response) = try await session.data(for: req)
             } catch {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw CancellationError()
+                }
                 lastNonAuthRefreshFailure = (creds.refreshToken, Date())
                 lastError = WorkBuddyPlannerError.networkError(error.localizedDescription)
                 break

@@ -741,6 +741,7 @@ public enum WeeklyPlannerAnalytics {
         public var total: Int
         public var matched: Int
         public var delayed: Int
+        public var progressSum: Int = 0
 
         public var ratio: Double {
             guard total > 0 else { return 0 }
@@ -749,6 +750,11 @@ public enum WeeklyPlannerAnalytics {
 
         public var ratioPercent: Int {
             Int((ratio * 100.0).rounded())
+        }
+
+        public var avgProgress: Int {
+            guard total > 0 else { return 0 }
+            return Int((Double(progressSum) / Double(total)).rounded())
         }
     }
 
@@ -926,9 +932,10 @@ public enum WeeklyPlannerAnalytics {
             var entry = map[w.ownerID] ?? PersonRollup(
                 ownerID: w.ownerID,
                 name: (w.ownerName?.isEmpty == false ? w.ownerName! : "未知"),
-                total: 0, matched: 0, delayed: 0
+                total: 0, matched: 0, delayed: 0, progressSum: 0
             )
             entry.total += 1
+            entry.progressSum += max(0, min(100, w.progress))
             if predicate(w) {
                 entry.matched += 1
                 if w.status == .delayed { entry.delayed += 1 }

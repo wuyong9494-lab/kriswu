@@ -137,7 +137,7 @@ struct WeeklyHistoryAndLogsView: View {
         }
         .appList()
         .refreshable {
-            _ = await store.refreshWeeklyPlanner(silent: false)
+            await store.refreshWeeklyPlannerDetached(silent: false)
         }
         .sheet(item: $shareFile) { file in
             ActivityView(items: [file.url])
@@ -600,7 +600,7 @@ struct WeeklyAdminView: View {
         }
         .appList()
         .refreshable {
-            _ = await store.refreshWeeklyPlanner(silent: false)
+            await store.refreshWeeklyPlannerDetached(silent: false)
         }
         .sheet(isPresented: $addingGroup) {
             WeeklyGroupEditorSheet(group: nil)

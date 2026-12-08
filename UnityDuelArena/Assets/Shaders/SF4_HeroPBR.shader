@@ -163,6 +163,12 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 albedo = albedoTex.rgb + edgeWear * half3(0.18h, 0.20h, 0.24h);
 
                 // URP PBR lighting + soft shadows + additional lights + custom HDR reflection cubemap IBL
+                // Combine SampleSH(N) with analytic Trilight Hemisphere ambient so unbaked scenes ALWAYS have lush sculptural GI!
+                half upFactor = saturate(N.y * 0.5h + 0.5h);
+                half3 hemiBottom = lerp(unity_AmbientGround.rgb, unity_AmbientEquator.rgb, saturate(N.y + 1.0h));
+                half3 hemiAmbient = lerp(hemiBottom, unity_AmbientSky.rgb, upFactor);
+                half3 gi = max(SampleSH(N), hemiAmbient);
+
                 InputData inputData = (InputData)0;
                 inputData.positionWS = IN.positionWS;
                 inputData.positionCS = IN.positionCS;
@@ -170,7 +176,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 inputData.viewDirectionWS = V;
                 inputData.shadowCoord = TransformWorldToShadowCoord(IN.positionWS);
                 inputData.fogCoord = IN.fogFactor;
-                inputData.bakedGI = SampleSH(N) * ao;
+                inputData.bakedGI = gi * ao;
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(IN.positionCS);
 
                 SurfaceData surf = (SurfaceData)0;
@@ -196,12 +202,12 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half aniso = pow(saturate(1.0h - abs(dot(safeT, H))), 12.0h) * max(0.0h, ndl) * step(1e-4h, (half)tanLenSq);
                 lit.rgb += mainLight.color * aniso * metalMask * _AnisoHighlight * ao * 0.45h;
 
-                // Controlled silhouette rim in normal combat; vivid HDR aura surge during Shadow World / Hit-Flash
+                // Controlled silhouette rim in normal combat; crisp Fresnel HDR aura during Shadow World / Hit-Flash
                 half fresnel = pow(1.0h - saturate(dot(N, V)), _RimPower);
                 half3 subtleRimCol = normalize(max(_RimColor.rgb, half3(0.05h, 0.05h, 0.05h)));
-                lit.rgb += subtleRimCol * fresnel * _RimIntensity * (0.45h + 0.55h * metalMask);
-                lit.rgb += _RimColor.rgb * fresnel * (_ShadowWorldBlend * 1.15h);
-                lit.rgb += _ImpactFlashColor.rgb * (0.35h + 0.65h * fresnel) * _ImpactFlash;
+                lit.rgb += subtleRimCol * fresnel * _RimIntensity * (0.40h + 0.60h * metalMask);
+                lit.rgb += _RimColor.rgb * fresnel * (_ShadowWorldBlend * 0.72h);
+                lit.rgb += _ImpactFlashColor.rgb * (0.16h + 0.55h * fresnel) * (_ImpactFlash * 0.65h);
 
                 lit.rgb = MixFog(lit.rgb, IN.fogFactor);
                 return half4(lit.rgb, 1.0h);

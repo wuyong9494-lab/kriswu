@@ -111,11 +111,23 @@ extension AppStore {
 
     // MARK: - 同步拉取
 
+    /// 专供 SwiftUI `.refreshable` 调用：使用非结构化任务执行拉取，避免下拉手势回弹或切换标签时被系统取消而误报「网络连接失败：已取消」。
+    func refreshWeeklyPlannerDetached(silent: Bool = false) async {
+        let task = Task { @MainActor in
+            _ = await self.refreshWeeklyPlanner(silent: silent, force: true)
+        }
+        _ = await task.value
+    }
+
     @discardableResult
     func refreshWeeklyPlanner(silent: Bool = false, force: Bool = false) async -> Bool {
         if Self.isDemo {
             weeklyPlanner.lastSync = Date()
             weeklyPlanner.lastError = nil
+            if !silent {
+                Haptics.success()
+                ToastCenter.shared.show("已刷新同步（共 \(weeklyPlanner.snapshot.works.count) 项工作）", style: .success)
+            }
             return true
         }
         if !weeklyPlannerSignedIn, WorkBuddySessionCredentials.loadFromKeychain()?.isUsable == true {
@@ -140,8 +152,16 @@ extension AppStore {
             next.lastError = nil
             weeklyPlanner = next
             weeklyPlannerNeedsRelogin = false
+            if !silent {
+                Haptics.success()
+                ToastCenter.shared.show("已刷新同步（共 \(snap.works.count) 项工作）", style: .success)
+            }
             await pushWeeklyPlannerToWeChatIfDue(force: false)
             return true
+        } catch is CancellationError {
+            return false
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            return false
         } catch let err as WorkBuddyPlannerError {
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastError = err.localizedDescription
@@ -234,54 +254,92 @@ extension AppStore {
 
     @discardableResult
     func quickUpdateWeeklyWork(_ work: WeeklyWork, status: WeeklyWorkStatus? = nil, progress: Int? = nil) async -> Bool {
-        let newStatus = status ?? work.status
-        var newProgress = progress ?? work.progress
+        let currentWork = weeklyPlanner.snapshot.works.first(where: { $0.id == work.id }) ?? work
+        let newStatus = status ?? currentWork.status
+        var newProgress = progress ?? currentWork.progress
         var completedDatePatch: String?? = nil
 
         if let status {
             if status == .completed {
                 newProgress = 100
-                completedDatePatch = .some(work.completedDate ?? WeeklyWeek.todayISO())
-            } else if work.status == .completed {
+                completedDatePatch = .some(currentWork.completedDate ?? WeeklyWeek.todayISO())
+            } else if currentWork.status == .completed {
                 if newProgress == 100 && progress == nil { newProgress = 50 }
                 completedDatePatch = .some(nil)
             }
         } else if let progress {
-            if progress >= 100 && work.status != .completed {
-                completedDatePatch = .some(work.completedDate ?? WeeklyWeek.todayISO())
+            if progress >= 100 && currentWork.status != .completed {
+                completedDatePatch = .some(currentWork.completedDate ?? WeeklyWeek.todayISO())
             }
         }
-        let effectiveStatus: WeeklyWorkStatus = (status == nil && progress == 100) ? .completed : newStatus
+        let clampedProgress = max(0, min(100, newProgress))
+        let effectiveStatus: WeeklyWorkStatus = (status == nil && clampedProgress >= 100) ? .completed : newStatus
+        let nowISO = ISO8601DateFormatter().string(from: Date())
 
         if Self.isDemo {
             var snap = weeklyPlanner.snapshot
-            if let idx = snap.works.firstIndex(where: { $0.id == work.id }) {
+            if let idx = snap.works.firstIndex(where: { $0.id == currentWork.id }) {
                 snap.works[idx].status = effectiveStatus
-                snap.works[idx].progress = max(0, min(100, newProgress))
+                snap.works[idx].progress = clampedProgress
                 if let patchedDate = completedDatePatch {
                     snap.works[idx].completedDate = patchedDate
                 }
-                snap.works[idx].updatedAt = ISO8601DateFormatter().string(from: Date())
-                appendDemoLog(&snap, action: "更新进度", target: work.title, detail: "\(effectiveStatus.label) \(newProgress)%")
+                snap.works[idx].updatedAt = nowISO
+                appendDemoLog(&snap, action: "更新进度", target: currentWork.title, detail: "\(effectiveStatus.label) \(clampedProgress)%")
                 weeklyPlanner.snapshot = snap
             }
+            Haptics.success()
+            ToastCenter.shared.show(
+                effectiveStatus == .completed ? "已完成（100%），看板已更新" : "已更新：\(effectiveStatus.label) · \(clampedProgress)%",
+                style: .success
+            )
             return true
         }
 
+        // 先行乐观更新，确保「我的」与「看板」立即响应，且连续点 +20% 不会发送旧进度
+        let previousSnapshot = weeklyPlanner.snapshot
+        var optimistic = previousSnapshot
+        if let idx = optimistic.works.firstIndex(where: { $0.id == currentWork.id }) {
+            optimistic.works[idx].status = effectiveStatus
+            optimistic.works[idx].progress = clampedProgress
+            if let patchedDate = completedDatePatch {
+                optimistic.works[idx].completedDate = patchedDate
+            }
+            optimistic.works[idx].updatedAt = nowISO
+            weeklyPlanner.snapshot = optimistic
+        }
+        Haptics.tap()
+
         let patch = WorkBuddyWorkPatch(
             status: effectiveStatus,
-            progress: max(0, min(100, newProgress)),
+            progress: clampedProgress,
             completedDate: completedDatePatch
         )
         do {
-            try await WorkBuddyPlannerClient.shared.updateWork(id: work.id, patch: patch)
-            await WorkBuddyPlannerClient.shared.logAction(action: "更新进度", target: work.title, detail: "\(effectiveStatus.label) \(newProgress)%")
-            let fresh = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
-            weeklyPlanner.snapshot = fresh
+            let confirmed = try await WorkBuddyPlannerClient.shared.updateWork(id: currentWork.id, patch: patch)
+            if let confirmed {
+                var merged = weeklyPlanner.snapshot
+                if let idx = merged.works.firstIndex(where: { $0.id == confirmed.id }) {
+                    merged.works[idx] = confirmed
+                    weeklyPlanner.snapshot = merged
+                }
+            }
             weeklyPlanner.lastSync = Date()
             weeklyPlanner.lastError = nil
+            Haptics.success()
+            ToastCenter.shared.show(
+                effectiveStatus == .completed ? "已同步：已完成（100%），看板已更新" : "已同步：\(effectiveStatus.label) · \(clampedProgress)%",
+                style: .success
+            )
+            await WorkBuddyPlannerClient.shared.logAction(action: "更新进度", target: currentWork.title, detail: "\(effectiveStatus.label) \(clampedProgress)%")
+            // 后台拉取全量快照确保团队统计一致；若此次跟随拉取因切页被取消，保留已确认的云端记录
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
+                weeklyPlanner.snapshot = fresh
+                weeklyPlanner.lastSync = Date()
+            }
             return true
         } catch {
+            weeklyPlanner.snapshot = previousSnapshot
             handleWeeklyMutationError(error)
             return false
         }
@@ -742,6 +800,9 @@ extension AppStore {
     // MARK: - Helpers
 
     private func handleWeeklyMutationError(_ error: Error) {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled {
+            return
+        }
         if let err = error as? WorkBuddyPlannerError {
             weeklyPlanner.lastError = err.localizedDescription
             if case .sessionExpired = err {
