@@ -72,22 +72,22 @@ namespace BladeRift.SF4
             tonemapping.mode.Override(TonemappingMode.ACES);
 
             bloom = profile.Add<Bloom>(true);
-            bloom.threshold.Override(0.92f);
-            bloom.intensity.Override(0.55f);
-            bloom.scatter.Override(0.68f);
+            bloom.threshold.Override(1.18f);
+            bloom.intensity.Override(0.40f);
+            bloom.scatter.Override(0.62f);
             bloom.highQualityFiltering.Override(true);
 
             chroma = profile.Add<ChromaticAberration>(true);
             chroma.intensity.Override(0f);
 
             vignette = profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.16f);
+            vignette.intensity.Override(0.14f);
             vignette.smoothness.Override(0.45f);
 
             colorAdjust = profile.Add<ColorAdjustments>(true);
-            colorAdjust.postExposure.Override(0.05f);
-            colorAdjust.contrast.Override(14f);
-            colorAdjust.saturation.Override(4f);
+            colorAdjust.postExposure.Override(-0.04f);
+            colorAdjust.contrast.Override(8f);
+            colorAdjust.saturation.Override(6f);
 
             postVolume.sharedProfile = profile;
         }
@@ -198,16 +198,16 @@ namespace BladeRift.SF4
 
             if (bloom != null)
             {
-                bloom.intensity.Override(0.55f + impactPulse * 0.85f + shadowWorldBlend * 0.35f);
-                bloom.threshold.Override(Mathf.Lerp(0.92f, 0.76f, impactPulse));
+                bloom.intensity.Override(0.40f + impactPulse * 0.72f + shadowWorldBlend * 0.30f);
+                bloom.threshold.Override(Mathf.Lerp(1.18f, 0.86f, Mathf.Max(impactPulse, shadowWorldBlend * 0.55f)));
             }
             if (chroma != null) chroma.intensity.Override(Mathf.Clamp01(chromaPulse));
-            if (vignette != null) vignette.intensity.Override(0.16f + shadowWorldBlend * 0.24f + impactPulse * 0.22f);
+            if (vignette != null) vignette.intensity.Override(0.14f + shadowWorldBlend * 0.24f + impactPulse * 0.20f);
             if (colorAdjust != null)
             {
-                colorAdjust.saturation.Override(Mathf.Lerp(4f, -46f, shadowWorldBlend));
-                colorAdjust.contrast.Override(14f + shadowWorldBlend * 18f + impactPulse * 12f);
-                colorAdjust.postExposure.Override(0.05f - shadowWorldBlend * 0.16f + impactPulse * 0.22f);
+                colorAdjust.saturation.Override(Mathf.Lerp(6f, -44f, shadowWorldBlend));
+                colorAdjust.contrast.Override(8f + shadowWorldBlend * 16f + impactPulse * 10f);
+                colorAdjust.postExposure.Override(-0.04f - shadowWorldBlend * 0.14f + impactPulse * 0.16f);
             }
 
             // 4. Camera Framing (Battle / Dual-Spotlight Intro / 3-Phase Ultimate Orbit)

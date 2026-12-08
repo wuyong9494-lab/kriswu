@@ -1,0 +1,218 @@
+using GLTFast;
+using GLTFast.Logging;
+using GLTFast.Materials;
+using GLTFast.Schema;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace BladeRift.SF4
+{
+    /// <summary>
+    /// Custom glTFast 6.x IMaterialGenerator that maps every glTF 2.0 material directly onto our
+    /// always-included `BladeRift/URP/SF4_HeroPBR` and `BladeRift/URP/SF4_Unlit` HLSL shaders.
+    /// Eliminates stripped glTFast ShaderGraph pink/magenta fallback errors and preserves 100% of
+    /// embedded baseColor, normal, metallicRoughness, occlusion, emission, doubleSided & alphaMask data.
+    /// </summary>
+    public sealed class SF4GltfMaterialGenerator : IMaterialGenerator
+    {
+        private readonly bool isHero;
+        private readonly Shader pbrShader;
+        private readonly Shader unlitShader;
+        private ICodeLogger logger;
+
+        private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
+        private static readonly int BumpScaleId = Shader.PropertyToID("_BumpScale");
+        private static readonly int HasNormalMapId = Shader.PropertyToID("_HasNormalMap");
+        private static readonly int MetallicGlossMapId = Shader.PropertyToID("_MetallicGlossMap");
+        private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
+        private static readonly int RoughnessId = Shader.PropertyToID("_Roughness");
+        private static readonly int OcclusionMapId = Shader.PropertyToID("_OcclusionMap");
+        private static readonly int OcclusionStrengthId = Shader.PropertyToID("_OcclusionStrength");
+        private static readonly int EmissionMapId = Shader.PropertyToID("_EmissionMap");
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly int AlphaClipId = Shader.PropertyToID("_AlphaClip");
+        private static readonly int CutoffId = Shader.PropertyToID("_Cutoff");
+        private static readonly int CullId = Shader.PropertyToID("_Cull");
+        private static readonly int EdgeWearId = Shader.PropertyToID("_EdgeWearStrength");
+        private static readonly int AnisoId = Shader.PropertyToID("_AnisoHighlight");
+        private static readonly int SkinWrapId = Shader.PropertyToID("_SkinWrap");
+        private static readonly int RimIntensityId = Shader.PropertyToID("_RimIntensity");
+
+        public SF4GltfMaterialGenerator(bool isHero)
+        {
+            this.isHero = isHero;
+            pbrShader = Shader.Find("BladeRift/URP/SF4_HeroPBR")
+                ?? Shader.Find("Universal Render Pipeline/Lit")
+                ?? Shader.Find("Standard");
+            unlitShader = Shader.Find("BladeRift/URP/SF4_Unlit")
+                ?? Shader.Find("Universal Render Pipeline/Unlit")
+                ?? pbrShader;
+        }
+
+        public void SetLogger(ICodeLogger logger)
+        {
+            this.logger = logger;
+        }
+
+        public UnityEngine.Material GetDefaultMaterial(bool pointsSupport = false)
+        {
+            var mat = new UnityEngine.Material(pbrShader) { name = "SF4_DefaultGltfMaterial" };
+            mat.SetColor(BaseColorId, new Color(0.55f, 0.55f, 0.58f, 1f));
+            mat.SetFloat(MetallicId, 0.0f);
+            mat.SetFloat(RoughnessId, 0.82f);
+            mat.SetFloat(CullId, (float)CullMode.Back);
+            return mat;
+        }
+
+        public UnityEngine.Material GenerateMaterial(MaterialBase gltfMaterial, IGltfReadable gltf, bool pointsSupport = false)
+        {
+            if (gltfMaterial == null)
+            {
+                return GetDefaultMaterial(pointsSupport);
+            }
+
+            string matName = string.IsNullOrEmpty(gltfMaterial.name) ? "SF4_GltfMat" : gltfMaterial.name;
+            string lower = matName.ToLowerInvariant();
+            bool isSkyOrUnlit = (gltfMaterial.Extensions != null && gltfMaterial.Extensions.KHR_materials_unlit != null)
+                || lower.Contains("sky")
+                || lower.Contains("panorama");
+
+            if (isSkyOrUnlit && unlitShader != null)
+            {
+                var unlitMat = new UnityEngine.Material(unlitShader) { name = matName };
+                Color baseCol = gltfMaterial.PbrMetallicRoughness != null
+                    ? gltfMaterial.PbrMetallicRoughness.BaseColor
+                    : Color.white;
+                unlitMat.SetColor(BaseColorId, baseCol);
+                if (gltfMaterial.PbrMetallicRoughness?.BaseColorTexture != null)
+                {
+                    AssignTexture(unlitMat, BaseMapId, gltfMaterial.PbrMetallicRoughness.BaseColorTexture.index, gltf, applyST: true);
+                }
+                unlitMat.SetFloat(CullId, (float)(gltfMaterial.doubleSided || isSkyOrUnlit ? CullMode.Off : CullMode.Back));
+                if (gltfMaterial.GetAlphaMode() == MaterialBase.AlphaMode.Mask)
+                {
+                    unlitMat.SetFloat(AlphaClipId, 1f);
+                    unlitMat.SetFloat(CutoffId, gltfMaterial.alphaCutoff);
+                    unlitMat.renderQueue = (int)RenderQueue.AlphaTest;
+                }
+                return unlitMat;
+            }
+
+            var mat = new UnityEngine.Material(pbrShader) { name = matName };
+            mat.SetFloat(CullId, (float)(gltfMaterial.doubleSided ? CullMode.Off : CullMode.Back));
+
+            float metallic = 0.0f;
+            float roughness = 0.85f;
+            Color baseColor = Color.white;
+
+            var pbr = gltfMaterial.PbrMetallicRoughness;
+            if (pbr != null)
+            {
+                baseColor = pbr.BaseColor;
+                metallic = Mathf.Clamp01(pbr.metallicFactor);
+                roughness = Mathf.Clamp01(pbr.roughnessFactor);
+
+                if (pbr.BaseColorTexture != null)
+                {
+                    AssignTexture(mat, BaseMapId, pbr.BaseColorTexture.index, gltf, applyST: true);
+                }
+                if (pbr.MetallicRoughnessTexture != null)
+                {
+                    AssignTexture(mat, MetallicGlossMapId, pbr.MetallicRoughnessTexture.index, gltf, applyST: false);
+                }
+            }
+
+            bool isSkin = isHero && (
+                lower.Contains("skin") || lower.Contains("head") || lower.Contains("face")
+                || lower.Contains("neck") || lower.Contains("likeness") || lower.Contains("portrait")
+                || lower.Contains("hand")
+            );
+            if (isSkin)
+            {
+                // Keep human portraits matte & warm (never metallic chrome!)
+                metallic = Mathf.Min(metallic, 0.04f);
+                roughness = Mathf.Max(roughness, 0.62f);
+            }
+
+            mat.SetColor(BaseColorId, baseColor);
+            mat.SetFloat(MetallicId, metallic);
+            mat.SetFloat(RoughnessId, roughness);
+
+            if (gltfMaterial.NormalTexture != null && gltfMaterial.NormalTexture.index >= 0)
+            {
+                if (AssignTexture(mat, BumpMapId, gltfMaterial.NormalTexture.index, gltf, applyST: false))
+                {
+                    mat.SetFloat(HasNormalMapId, 1f);
+                    mat.SetFloat(BumpScaleId, Mathf.Clamp(gltfMaterial.NormalTexture.scale, 0.1f, 2.2f));
+                }
+            }
+
+            if (gltfMaterial.OcclusionTexture != null && gltfMaterial.OcclusionTexture.index >= 0)
+            {
+                if (AssignTexture(mat, OcclusionMapId, gltfMaterial.OcclusionTexture.index, gltf, applyST: false))
+                {
+                    mat.SetFloat(OcclusionStrengthId, Mathf.Clamp01(gltfMaterial.OcclusionTexture.strength));
+                }
+            }
+
+            Color emissive = gltfMaterial.Emissive;
+            bool hasEmissiveColor = emissive.r > 0.001f || emissive.g > 0.001f || emissive.b > 0.001f;
+            if (gltfMaterial.EmissiveTexture != null && gltfMaterial.EmissiveTexture.index >= 0)
+            {
+                AssignTexture(mat, EmissionMapId, gltfMaterial.EmissiveTexture.index, gltf, applyST: false);
+                mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * 1.55f : Color.white * 1.35f);
+            }
+            else if (hasEmissiveColor)
+            {
+                // Boost glowing braziers, lanterns & embers slightly above Bloom threshold for atmospheric glow
+                mat.SetColor(EmissionColorId, new Color(emissive.r * 2.1f, emissive.g * 2.1f, emissive.b * 2.1f, 1f));
+            }
+            else
+            {
+                mat.SetColor(EmissionColorId, Color.black);
+            }
+
+            if (gltfMaterial.GetAlphaMode() == MaterialBase.AlphaMode.Mask)
+            {
+                mat.SetFloat(AlphaClipId, 1f);
+                mat.SetFloat(CutoffId, Mathf.Clamp(gltfMaterial.alphaCutoff, 0.05f, 0.95f));
+                mat.renderQueue = (int)RenderQueue.AlphaTest;
+            }
+
+            // Sculptural SF4 hero enhancements (disabled on stage stone/foliage for natural lighting)
+            if (isHero)
+            {
+                mat.SetFloat(SkinWrapId, isSkin ? 0.28f : 0.0f);
+                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : 0.24f);
+                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.22f);
+                mat.SetFloat(RimIntensityId, isSkin ? 0.14f : 0.20f);
+            }
+            else
+            {
+                mat.SetFloat(SkinWrapId, 0.0f);
+                mat.SetFloat(EdgeWearId, 0.0f);
+                mat.SetFloat(AnisoId, 0.0f);
+                mat.SetFloat(RimIntensityId, 0.0f);
+            }
+
+            return mat;
+        }
+
+        private static bool AssignTexture(UnityEngine.Material mat, int propId, int texIndex, IGltfReadable gltf, bool applyST)
+        {
+            if (texIndex < 0) return false;
+            Texture2D tex = gltf.GetTexture(texIndex);
+            if (tex == null) return false;
+            mat.SetTexture(propId, tex);
+            if (applyST)
+            {
+                bool flipY = gltf.IsTextureYFlipped(texIndex);
+                mat.SetTextureScale(propId, flipY ? new Vector2(1f, -1f) : Vector2.one);
+                mat.SetTextureOffset(propId, flipY ? new Vector2(0f, 1f) : Vector2.zero);
+            }
+            return true;
+        }
+    }
+}

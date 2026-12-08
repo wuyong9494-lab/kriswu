@@ -32,10 +32,13 @@ namespace BladeRift.SF4.Editor
         private static readonly string[] RequiredShaders =
         {
             "BladeRift/URP/SF4_HeroPBR",
+            "BladeRift/URP/SF4_Unlit",
             "BladeRift/URP/SF4_BladeSlash3D",
             "BladeRift/URP/SF4_ShockwaveDistortion",
             "BladeRift/URP/SF4_FlipbookVFX",
-            "BladeRift/URP/SF4_ShadowMistDissolve"
+            "BladeRift/URP/SF4_ShadowMistDissolve",
+            "Universal Render Pipeline/Lit",
+            "Universal Render Pipeline/Unlit"
         };
 
         [MenuItem("BladeRift SF4/1. Setup URP Pipeline & Main Scene")]
@@ -125,6 +128,7 @@ namespace BladeRift.SF4.Editor
             Debug.Log($"[SF4iOSFrameworkBuilder] Exporting iOS UAAL Xcode project to: {outputDir}");
 
             EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS);
+            PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.companyName = "WuMind";
             PlayerSettings.productName = "BladeRiftSF4Unity";
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.iOS, "com.kriswu.bladerift.unity");
@@ -182,13 +186,23 @@ namespace BladeRift.SF4.Editor
             SerializedProperty prop = serialized.FindProperty("m_AlwaysIncludedShaders");
             if (prop == null) return;
 
+            int addedCount = 0;
             foreach (string shaderName in RequiredShaders)
             {
                 Shader shader = Shader.Find(shaderName);
                 if (shader == null)
                 {
-                    Debug.LogWarning($"[SF4iOSFrameworkBuilder] Shader not found during registration: {shaderName}");
+                    if (shaderName.StartsWith("BladeRift/", StringComparison.Ordinal))
+                    {
+                        throw new Exception($"[SF4iOSFrameworkBuilder] Critical custom shader missing: {shaderName}");
+                    }
+                    Debug.LogWarning($"[SF4iOSFrameworkBuilder] Optional fallback shader not found during registration: {shaderName}");
                     continue;
+                }
+
+                if (shaderName.StartsWith("BladeRift/", StringComparison.Ordinal) && ShaderUtil.ShaderHasError(shader))
+                {
+                    throw new Exception($"[SF4iOSFrameworkBuilder] Critical custom shader has HLSL compilation errors: {shaderName}");
                 }
 
                 bool alreadyPresent = false;
@@ -205,11 +219,13 @@ namespace BladeRift.SF4.Editor
                     int idx = prop.arraySize;
                     prop.InsertArrayElementAtIndex(idx);
                     prop.GetArrayElementAtIndex(idx).objectReferenceValue = shader;
+                    addedCount++;
                 }
             }
 
             serialized.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(graphicsSettingsObj);
+            Debug.Log($"[SF4iOSFrameworkBuilder] Verified all BladeRift/URP/SF4_* shaders (zero HLSL errors; added {addedCount} to AlwaysIncludedShaders, total={prop.arraySize}).");
         }
 
         private static void PatchXcodeProjectForUAAL(string outputDir)

@@ -2,6 +2,6 @@
   "channel": "testflight-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 6,
-  "note": "First cloud Unity Personal + URP + UAAL UnityFramework.xcframework TestFlight build (1.2)"
+  "trigger_seq": 7,
+  "note": "Fix Unity URP magenta stage/T-pose/chrome washout + iPad login + 无分工 UI + 是兄弟就来啃我 custom hub art + Weekly Planner Web parity (1.2)"
 }

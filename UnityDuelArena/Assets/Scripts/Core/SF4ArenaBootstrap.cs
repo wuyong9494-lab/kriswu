@@ -9,11 +9,12 @@ namespace BladeRift.SF4
 {
     /// <summary>
     /// Scene bootstrapper for the Unity URP SF4-parity combat engine:
-    /// - Configures URP Main Camera, 3/4 sculptural raking directional sun + portrait face fill/rim lights,
-    ///   ambient hemisphere fill, and ACES + HDR Bloom post-processing.
-    /// - Loads hero GLBs and stage GLBs asynchronously via free Khronos glTFast from either the iOS host's
-    ///   shared app bundle (`glbRootPath`) or `Application.streamingAssetsPath/DuelCharacters/` with zero duplicate bloat.
-    /// - Provides a stylized articulated fallback rig when previewed standalone without external GLB packs.
+    /// - Configures URP Main Camera, calibrated 3-point sculptural lighting, and ACES + HDR Bloom post-processing.
+    /// - Loads stage GLBs and hero GLBs asynchronously via glTFast using our custom `SF4GltfMaterialGenerator`
+    ///   (100% real PBR + unlit sky cyclorama textures, ZERO stripped pink/magenta error shaders).
+    /// - Aligns SceneKit-authored stage GLBs (centered at glTF X=+5, sky at glTF -Z) into Unity arena space
+    ///   (`pos=(-5,0,0), rot=Euler(0,180,0)`) so the temple ruins, braziers & painted sky panorama frame both fighters.
+    /// - Uses `GameObjectInstantiator` + `AnimationMethod.Legacy` so all 34–37 embedded martial arts clips play smoothly.
     /// </summary>
     public sealed class SF4ArenaBootstrap : MonoBehaviour
     {
@@ -97,48 +98,48 @@ namespace BladeRift.SF4
             mainCamera.clearFlags = CameraClearFlags.SolidColor;
             mainCamera.backgroundColor = new Color(0.08f, 0.10f, 0.14f, 1f);
             mainCamera.nearClipPlane = 0.12f;
-            mainCamera.farClipPlane = 160f;
+            mainCamera.farClipPlane = 180f;
 
-            // Shadow Fight 4 sculptural 3/4 raking key sunlight (warm golden-amber with crisp 2048px soft shadows)
+            // Calibrated 3/4 sculptural key sunlight (warm directional highlights + grounded soft shadows, zero white washout)
             var sunGo = new GameObject("SF4_KeySunLight");
             sunGo.transform.SetParent(transform, false);
-            sunGo.transform.rotation = Quaternion.Euler(36f, -38f, 0f);
+            sunGo.transform.rotation = Quaternion.Euler(38f, -34f, 0f);
             keySunLight = sunGo.AddComponent<Light>();
             keySunLight.type = LightType.Directional;
-            keySunLight.color = new Color(1.00f, 0.93f, 0.82f);
-            keySunLight.intensity = 2.35f;
+            keySunLight.color = new Color(1.00f, 0.93f, 0.84f);
+            keySunLight.intensity = 1.65f;
             keySunLight.shadows = LightShadows.Soft;
-            keySunLight.shadowStrength = 0.78f;
+            keySunLight.shadowStrength = 0.72f;
             keySunLight.shadowBias = 0.03f;
             keySunLight.shadowNormalBias = 0.35f;
 
-            // Cool steel-sky 3/4 portrait face fill light (eliminates muddy/dark faces without flattening muscle depth)
+            // Cool steel-sky 3/4 portrait face fill light (natural readable faces without flattening depth)
             var fillGo = new GameObject("SF4_PortraitFillLight");
             fillGo.transform.SetParent(transform, false);
-            fillGo.transform.rotation = Quaternion.Euler(18f, 44f, 0f);
+            fillGo.transform.rotation = Quaternion.Euler(20f, 42f, 0f);
             fillLight = fillGo.AddComponent<Light>();
             fillLight.type = LightType.Directional;
-            fillLight.color = new Color(0.72f, 0.84f, 1.00f);
-            fillLight.intensity = 0.85f;
+            fillLight.color = new Color(0.76f, 0.86f, 1.00f);
+            fillLight.intensity = 0.48f;
             fillLight.shadows = LightShadows.None;
 
-            // Back-edge forged-steel rim kicker separating fighter silhouettes cleanly against dark stages
+            // Subtle back-edge rim kicker separating fighter silhouettes cleanly against temple ruins
             var rimGo = new GameObject("SF4_RimKickerLight");
             rimGo.transform.SetParent(transform, false);
-            rimGo.transform.rotation = Quaternion.Euler(24f, 162f, 0f);
+            rimGo.transform.rotation = Quaternion.Euler(24f, 160f, 0f);
             rimLight = rimGo.AddComponent<Light>();
             rimLight.type = LightType.Directional;
-            rimLight.color = new Color(0.95f, 0.84f, 0.68f);
-            rimLight.intensity = 1.20f;
+            rimLight.color = new Color(0.96f, 0.86f, 0.72f);
+            rimLight.intensity = 0.65f;
             rimLight.shadows = LightShadows.None;
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.28f, 0.34f, 0.44f);
-            RenderSettings.ambientEquatorColor = new Color(0.20f, 0.19f, 0.22f);
-            RenderSettings.ambientGroundColor = new Color(0.11f, 0.10f, 0.12f);
+            RenderSettings.ambientSkyColor = new Color(0.36f, 0.40f, 0.48f);
+            RenderSettings.ambientEquatorColor = new Color(0.24f, 0.24f, 0.27f);
+            RenderSettings.ambientGroundColor = new Color(0.14f, 0.13f, 0.14f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogDensity = 0.012f;
+            RenderSettings.fogDensity = 0.008f;
         }
 
         private void SetupSubsystems()
@@ -164,7 +165,7 @@ namespace BladeRift.SF4
             isLoadingMatch = true;
             try
             {
-                Application.targetFrameRate = cfg.tvCast60Mode ? 60 : 60;
+                Application.targetFrameRate = 60;
                 ApplyStageLightingPreset(cfg.stageTheme);
 
                 if (stageContainer != null) Destroy(stageContainer);
@@ -197,25 +198,25 @@ namespace BladeRift.SF4
             {
                 case StageThemeId.BambooShrine:
                     keySunLight.color = new Color(0.84f, 0.94f, 1.00f);
-                    keySunLight.intensity = 2.05f;
+                    keySunLight.intensity = 1.45f;
                     mainCamera.backgroundColor = new Color(0.05f, 0.09f, 0.12f, 1f);
                     RenderSettings.fogColor = new Color(0.08f, 0.14f, 0.18f, 1f);
                     break;
                 case StageThemeId.CrimsonCliff:
-                    keySunLight.color = new Color(1.00f, 0.72f, 0.50f);
-                    keySunLight.intensity = 2.45f;
+                    keySunLight.color = new Color(1.00f, 0.74f, 0.54f);
+                    keySunLight.intensity = 1.72f;
                     mainCamera.backgroundColor = new Color(0.14f, 0.06f, 0.05f, 1f);
                     RenderSettings.fogColor = new Color(0.22f, 0.09f, 0.07f, 1f);
                     break;
                 case StageThemeId.FrostBridge:
-                    keySunLight.color = new Color(0.82f, 0.92f, 1.00f);
-                    keySunLight.intensity = 2.20f;
+                    keySunLight.color = new Color(0.84f, 0.93f, 1.00f);
+                    keySunLight.intensity = 1.55f;
                     mainCamera.backgroundColor = new Color(0.08f, 0.13f, 0.19f, 1f);
                     RenderSettings.fogColor = new Color(0.14f, 0.22f, 0.30f, 1f);
                     break;
                 default: // Sanctuary
-                    keySunLight.color = new Color(1.00f, 0.92f, 0.80f);
-                    keySunLight.intensity = 2.40f;
+                    keySunLight.color = new Color(1.00f, 0.93f, 0.82f);
+                    keySunLight.intensity = 1.65f;
                     mainCamera.backgroundColor = new Color(0.10f, 0.09f, 0.09f, 1f);
                     RenderSettings.fogColor = new Color(0.16f, 0.14f, 0.13f, 1f);
                     break;
@@ -244,15 +245,51 @@ namespace BladeRift.SF4
             _ => "DuelStage_Sanctuary.glb"
         };
 
+        private static string StandaloneWeaponGlbName(HeroId hero, bool leftHand) => (hero, leftHand) switch
+        {
+            (HeroId.WuYong, false) => "DuelWeapon_wuYong.glb",
+            (HeroId.XuXiao, false) => "DuelWeapon_xuXiao.glb",
+            (HeroId.SunDeng, false) => "DuelWeapon_sunDeng.glb",
+            (HeroId.SunDeng, true) => "DuelWeaponL_sunDeng.glb",
+            (HeroId.LiuQuanwei, false) => "DuelWeapon_liuQuanwei.glb",
+            _ => null
+        };
+
         private async Task LoadStageAsync(StageThemeId theme, string assetRoot, Transform parent)
         {
             string stagePath = FindGlbPath(assetRoot, StageGlbName(theme));
             if (!string.IsNullOrEmpty(stagePath))
             {
-                var gltf = new GltfImport();
-                bool ok = await gltf.Load(ToFileUri(stagePath));
+                var matGen = new SF4GltfMaterialGenerator(isHero: false);
+                var gltf = new GltfImport(materialGenerator: matGen);
+                var importSettings = new ImportSettings
+                {
+                    AnimationMethod = AnimationMethod.None,
+                    GenerateMipMaps = true,
+                    AnisotropicFilterLevel = 4
+                };
+                bool ok = await gltf.Load(ToFileUri(stagePath), importSettings);
                 if (ok && await gltf.InstantiateMainSceneAsync(parent))
                 {
+                    // CRITICAL COORDINATE ALIGNMENT:
+                    // Stage GLBs are authored in right-handed glTF centered at X=+5 with the temple/braziers/sky at -Z.
+                    // glTFast converts right-handed -> left-handed by negating X (center -> -5, sky stays -Z).
+                    // Rotating 180 deg around Y maps (-x_g, y_g, z_g) -> (+x_g, y_g, -z_g), and shifting X by -5
+                    // places stage center cleanly at (0, 0, 0) with braziers (+3), cloister (+10) & sky panorama (+15..+22)
+                    // directly behind the fighters for our camera at Z = -5.15 looking toward +Z!
+                    parent.position = new Vector3(-5.0f, 0f, 0f);
+                    parent.rotation = Quaternion.Euler(0f, 180f, 0f);
+
+                    // Prevent sky cyclorama from casting shadows across the sunlit arena floor
+                    foreach (Renderer r in parent.GetComponentsInChildren<Renderer>(true))
+                    {
+                        string rn = r.name.ToLowerInvariant();
+                        if (rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern"))
+                        {
+                            r.shadowCastingMode = ShadowCastingMode.Off;
+                            r.receiveShadows = false;
+                        }
+                    }
                     return;
                 }
             }
@@ -270,8 +307,9 @@ namespace BladeRift.SF4
                 if (lit != null)
                 {
                     var m = new Material(lit);
-                    m.SetColor("_BaseColor", new Color(0.18f, 0.17f, 0.18f, 1f));
-                    m.SetFloat("_Smoothness", 0.35f);
+                    m.SetColor("_BaseColor", new Color(0.22f, 0.21f, 0.22f, 1f));
+                    m.SetFloat("_Metallic", 0.0f);
+                    m.SetFloat("_Roughness", 0.82f);
                     mr.sharedMaterial = m;
                 }
             }
@@ -284,9 +322,13 @@ namespace BladeRift.SF4
             var ctrl = rootGo.AddComponent<SF4FighterController>();
 
             GameObject modelHolder = new GameObject("Model");
+            modelHolder.transform.SetParent(rootGo.transform, false);
+
             string glbName = SF4HeroCatalog.GlbFileName(hero);
             string heroPath = FindGlbPath(assetRoot, glbName);
             SF4FighterController.HeroRigMetadata rigMeta = null;
+            Animation legacyAnim = null;
+            AnimationClip[] clips = null;
             bool loaded = false;
 
             if (!string.IsNullOrEmpty(heroPath))
@@ -294,14 +336,41 @@ namespace BladeRift.SF4
                 string metaPath = Path.ChangeExtension(heroPath, ".json");
                 if (File.Exists(metaPath))
                 {
-                    try { rigMeta = JsonUtility.FromJson<SF4FighterController.HeroRigMetadata>(File.ReadAllText(metaPath)); }
-                    catch (Exception ex) { Debug.LogWarning($"[SF4ArenaBootstrap] Rig metadata parse skipped: {ex.Message}"); }
+                    try
+                    {
+                        string rawJson = File.ReadAllText(metaPath);
+                        rigMeta = JsonUtility.FromJson<SF4FighterController.HeroRigMetadata>(rawJson);
+                        // JSON without explicit "embeddedWeapons" key belongs to standalone-weapon pack
+                        if (rigMeta != null && !rawJson.Contains("embeddedWeapons"))
+                        {
+                            rigMeta.embeddedWeapons = false;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogWarning($"[SF4ArenaBootstrap] Rig metadata parse skipped: {ex.Message}");
+                    }
                 }
 
-                var gltf = new GltfImport();
-                if (await gltf.Load(ToFileUri(heroPath)))
+                var matGen = new SF4GltfMaterialGenerator(isHero: true);
+                var gltf = new GltfImport(materialGenerator: matGen);
+                var importSettings = new ImportSettings
                 {
-                    loaded = await gltf.InstantiateMainSceneAsync(modelHolder.transform);
+                    AnimationMethod = AnimationMethod.Legacy,
+                    GenerateMipMaps = true,
+                    AnisotropicFilterLevel = 4
+                };
+                if (await gltf.Load(ToFileUri(heroPath), importSettings))
+                {
+                    var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = true };
+                    var instantiator = new GameObjectInstantiator(gltf, modelHolder.transform, null, instSettings);
+                    loaded = await gltf.InstantiateMainSceneAsync(instantiator);
+                    if (loaded)
+                    {
+                        legacyAnim = instantiator.SceneInstance?.LegacyAnimation
+                            ?? modelHolder.GetComponentInChildren<Animation>(true);
+                        clips = gltf.GetAnimationClips();
+                    }
                 }
             }
 
@@ -309,15 +378,76 @@ namespace BladeRift.SF4
             {
                 BuildFallbackSilhouetteRig(modelHolder.transform, hero);
             }
+            else if (rigMeta != null && !rigMeta.embeddedWeapons)
+            {
+                await TryAttachStandaloneWeaponAsync(hero, false, rigMeta.rightWeapon, assetRoot, modelHolder.transform);
+                if (rigMeta.leftWeapon != null)
+                {
+                    await TryAttachStandaloneWeaponAsync(hero, true, rigMeta.leftWeapon, assetRoot, modelHolder.transform);
+                }
+            }
+
+            // Initialize animations FIRST (sampling idle stance) so height normalization measures combat stance, not T-pose!
+            ctrl.Initialize(hero, sideIndex, modelHolder, legacyAnim, clips, rigMeta);
 
             float targetHeight = (rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f;
-            NormalizeHeroHeight(modelHolder.transform, targetHeight);
-            ctrl.Initialize(hero, sideIndex, modelHolder, rigMeta);
+            NormalizeHeroHeightAndGround(modelHolder.transform, targetHeight);
             return ctrl;
         }
 
-        private static void NormalizeHeroHeight(Transform modelRoot, float targetHeight)
+        private async Task TryAttachStandaloneWeaponAsync(
+            HeroId hero,
+            bool leftHand,
+            SF4FighterController.WeaponSocketConfig cfg,
+            string assetRoot,
+            Transform modelRoot)
         {
+            string wpnFile = StandaloneWeaponGlbName(hero, leftHand);
+            if (string.IsNullOrEmpty(wpnFile)) return;
+            string wpnPath = FindGlbPath(assetRoot, wpnFile);
+            if (string.IsNullOrEmpty(wpnPath)) return;
+
+            string boneName = (cfg != null && !string.IsNullOrWhiteSpace(cfg.boneName))
+                ? cfg.boneName
+                : (leftHand ? "weapon_socket_l" : "weapon_socket_r");
+
+            Transform socket = null;
+            foreach (Transform t in modelRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (string.Equals(t.name, boneName, StringComparison.OrdinalIgnoreCase))
+                {
+                    socket = t;
+                    break;
+                }
+            }
+            if (socket == null) return;
+
+            var holder = new GameObject(leftHand ? "SF4_Weapon_L" : "SF4_Weapon_R").transform;
+            holder.SetParent(socket, false);
+            if (cfg != null)
+            {
+                if (cfg.position != null && cfg.position.Length == 3)
+                    holder.localPosition = new Vector3(-cfg.position[0], cfg.position[1], cfg.position[2]);
+                if (cfg.eulerDeg != null && cfg.eulerDeg.Length == 3)
+                    holder.localRotation = Quaternion.Euler(cfg.eulerDeg[0], -cfg.eulerDeg[1], -cfg.eulerDeg[2]);
+                float sc = cfg.scale > 0.05f ? cfg.scale : 1f;
+                holder.localScale = Vector3.one * sc;
+            }
+
+            var matGen = new SF4GltfMaterialGenerator(isHero: true);
+            var gltf = new GltfImport(materialGenerator: matGen);
+            if (await gltf.Load(ToFileUri(wpnPath), new ImportSettings { AnimationMethod = AnimationMethod.None }))
+            {
+                await gltf.InstantiateMainSceneAsync(holder);
+            }
+        }
+
+        private static void NormalizeHeroHeightAndGround(Transform modelRoot, float targetHeight)
+        {
+            modelRoot.localScale = Vector3.one;
+            modelRoot.localPosition = Vector3.zero;
+            Physics.SyncTransforms();
+
             var renderers = modelRoot.GetComponentsInChildren<Renderer>(true);
             if (renderers.Length == 0) return;
 
@@ -330,29 +460,29 @@ namespace BladeRift.SF4
             float scale = Mathf.Clamp(targetHeight / h, 0.15f, 6.0f);
             modelRoot.localScale = Vector3.one * scale;
 
-            // Ground feet cleanly at Y = 0
-            bounds = renderers[0].bounds;
-            for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
-            modelRoot.localPosition -= new Vector3(0f, bounds.min.y, 0f);
+            // Compute grounded Y offset mathematically from pre-scaled minY (immune to stale SkinnedMeshRenderer bounds!)
+            float rootWorldY = modelRoot.parent != null ? modelRoot.parent.position.y : 0f;
+            float localMinY = bounds.min.y - rootWorldY;
+            modelRoot.localPosition = new Vector3(0f, -localMinY * scale, 0f);
         }
 
         private static void BuildFallbackSilhouetteRig(Transform parent, HeroId hero)
         {
-            Color tint = SF4HeroCatalog.SignatureHdrColor(hero) * 0.32f;
+            Color tint = SF4HeroCatalog.SignatureHdrColor(hero) * 0.25f;
             tint.a = 1f;
             var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.name = "Spine2_FallbackTorso";
+            body.name = "chest";
             body.transform.SetParent(parent, false);
             body.transform.localPosition = new Vector3(0f, 0.96f, 0f);
             body.transform.localScale = new Vector3(0.46f, 0.72f, 0.34f);
 
             var head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            head.name = "Head_Fallback";
+            head.name = "head";
             head.transform.SetParent(body.transform, false);
             head.transform.localPosition = new Vector3(0f, 1.05f, 0f);
             head.transform.localScale = new Vector3(0.55f, 0.36f, 0.72f);
 
-            var hand = new GameObject("RightHand_WeaponSocket").transform;
+            var hand = new GameObject("weapon_r").transform;
             hand.SetParent(body.transform, false);
             hand.localPosition = new Vector3(0.45f, 0.2f, 0.35f);
 
@@ -367,8 +497,8 @@ namespace BladeRift.SF4
             {
                 var mat = new Material(lit);
                 mat.SetColor("_BaseColor", tint);
-                mat.SetFloat("_Metallic", 0.65f);
-                mat.SetFloat("_Smoothness", 0.58f);
+                mat.SetFloat("_Metallic", 0.55f);
+                mat.SetFloat("_Roughness", 0.42f);
                 foreach (var r in parent.GetComponentsInChildren<Renderer>(true))
                 {
                     r.sharedMaterial = mat;

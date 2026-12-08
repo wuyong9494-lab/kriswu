@@ -36,6 +36,7 @@ namespace BladeRift.SF4
         KickDown,
         ThrowForward,
         ThrowBack,
+        Ranged,
         ShadowArt,
         Phase2Ultimate
     }
@@ -117,20 +118,22 @@ namespace BladeRift.SF4
         {
             return move switch
             {
-                MoveId.Jab => new MoveFrameData { move = move, startup = 12, active = 6, recovery = 16, damage = 260, hitStop = 6, stunTicks = 24, blockStunTicks = 15, hitCount = 1, knockback = 0.55f },
-                MoveId.Cross => new MoveFrameData { move = move, startup = 14, active = 6, recovery = 18, damage = 320, hitStop = 7, stunTicks = 26, blockStunTicks = 16, hitCount = 1, knockback = 0.72f },
-                MoveId.Finisher => new MoveFrameData { move = move, startup = 16, active = 7, recovery = 26, damage = 440, hitStop = 9, stunTicks = 34, blockStunTicks = 12, hitCount = 1, knockback = 1.45f, knocksDown = true },
-                MoveId.Heavy => new MoveFrameData { move = move, startup = 20, active = 7, recovery = 28, damage = 520, hitStop = 10, stunTicks = 36, blockStunTicks = 11, hitCount = 1, knockback = 1.65f, knocksDown = true, breaksBlock = true },
-                MoveId.WeaponForward => new MoveFrameData { move = move, startup = 16, active = 16, recovery = 22, damage = 190, hitStop = 7, stunTicks = 26, blockStunTicks = 14, hitCount = hero == HeroId.WuYong ? 1 : 3, knockback = 0.85f },
-                MoveId.WeaponUp => new MoveFrameData { move = move, startup = 15, active = 6, recovery = 20, damage = 350, hitStop = 8, stunTicks = 30, blockStunTicks = 14, hitCount = 1, knockback = 0.65f, launches = true, isHigh = true },
-                MoveId.WeaponDown => new MoveFrameData { move = move, startup = 16, active = 8, recovery = 22, damage = 310, hitStop = 7, stunTicks = 28, blockStunTicks = 13, hitCount = 1, knockback = 0.75f, knocksDown = true, isLow = true },
-                MoveId.WeaponBack => new MoveFrameData { move = move, startup = 15, active = 7, recovery = 20, damage = 340, hitStop = 8, stunTicks = 28, blockStunTicks = 14, hitCount = 1, knockback = 1.05f },
-                MoveId.Kick => new MoveFrameData { move = move, startup = 10, active = 5, recovery = 14, damage = 180, hitStop = 6, stunTicks = 20, blockStunTicks = 14, hitCount = 1, knockback = 0.50f },
-                MoveId.KickForward => new MoveFrameData { move = move, startup = 13, active = 6, recovery = 18, damage = 240, hitStop = 7, stunTicks = 24, blockStunTicks = 13, hitCount = 1, knockback = 0.90f },
-                MoveId.KickDown => new MoveFrameData { move = move, startup = 12, active = 6, recovery = 19, damage = 210, hitStop = 6, stunTicks = 24, blockStunTicks = 12, hitCount = 1, knockback = 0.60f, knocksDown = true, isLow = true },
-                MoveId.ThrowForward or MoveId.ThrowBack => new MoveFrameData { move = move, startup = 7, active = 4, recovery = 24, damage = 480, hitStop = 9, stunTicks = 44, blockStunTicks = 0, hitCount = 1, knockback = 1.95f, knocksDown = true, breaksBlock = true },
-                MoveId.ShadowArt => new MoveFrameData { move = move, startup = 15, active = 14, recovery = 24, damage = 580, hitStop = 10, stunTicks = 38, blockStunTicks = 15, hitCount = 2, knockback = 1.60f, breaksBlock = true },
-                MoveId.Phase2Ultimate => new MoveFrameData { move = move, startup = 12, active = 22, recovery = 24, damage = 280, hitStop = 11, stunTicks = 46, blockStunTicks = 0, hitCount = 5, knockback = 2.35f, knocksDown = true, breaksBlock = true, isPhase2Ultimate = true },
+                MoveId.Jab => new MoveFrameData { move = move, startup = 10, active = 6, recovery = 15, damage = 260, hitStop = 6, stunTicks = 24, blockStunTicks = 15, hitCount = 1, knockback = 0.55f },
+                MoveId.Cross => new MoveFrameData { move = move, startup = 12, active = 6, recovery = 17, damage = 320, hitStop = 7, stunTicks = 26, blockStunTicks = 16, hitCount = 1, knockback = 0.72f },
+                MoveId.Finisher => new MoveFrameData { move = move, startup = 14, active = 7, recovery = 24, damage = 440, hitStop = 9, stunTicks = 34, blockStunTicks = 12, hitCount = 1, knockback = 1.45f, knocksDown = true },
+                MoveId.Heavy => new MoveFrameData { move = move, startup = 18, active = 7, recovery = 26, damage = 520, hitStop = 10, stunTicks = 36, blockStunTicks = 11, hitCount = 1, knockback = 1.65f, knocksDown = true, breaksBlock = true },
+                MoveId.WeaponForward => new MoveFrameData { move = move, startup = 14, active = 16, recovery = 20, damage = 190, hitStop = 7, stunTicks = 26, blockStunTicks = 14, hitCount = hero == HeroId.WuYong ? 1 : 3, knockback = 0.85f },
+                MoveId.WeaponUp => new MoveFrameData { move = move, startup = 13, active = 6, recovery = 19, damage = 350, hitStop = 8, stunTicks = 30, blockStunTicks = 14, hitCount = 1, knockback = 0.65f, launches = true, isHigh = true },
+                MoveId.WeaponDown => new MoveFrameData { move = move, startup = 14, active = 8, recovery = 20, damage = 310, hitStop = 7, stunTicks = 28, blockStunTicks = 13, hitCount = 1, knockback = 0.75f, knocksDown = true, isLow = true },
+                MoveId.WeaponBack => new MoveFrameData { move = move, startup = 13, active = 7, recovery = 19, damage = 340, hitStop = 8, stunTicks = 28, blockStunTicks = 14, hitCount = 1, knockback = 1.05f },
+                MoveId.Kick => new MoveFrameData { move = move, startup = 9, active = 5, recovery = 13, damage = 180, hitStop = 6, stunTicks = 20, blockStunTicks = 14, hitCount = 1, knockback = 0.50f },
+                MoveId.KickForward => new MoveFrameData { move = move, startup = 11, active = 6, recovery = 16, damage = 240, hitStop = 7, stunTicks = 24, blockStunTicks = 13, hitCount = 1, knockback = 0.90f },
+                MoveId.KickUp => new MoveFrameData { move = move, startup = 11, active = 6, recovery = 17, damage = 230, hitStop = 7, stunTicks = 24, blockStunTicks = 13, hitCount = 1, knockback = 0.60f, isHigh = true },
+                MoveId.KickDown => new MoveFrameData { move = move, startup = 10, active = 6, recovery = 17, damage = 210, hitStop = 6, stunTicks = 24, blockStunTicks = 12, hitCount = 1, knockback = 0.60f, knocksDown = true, isLow = true },
+                MoveId.ThrowForward or MoveId.ThrowBack => new MoveFrameData { move = move, startup = 7, active = 4, recovery = 22, damage = 480, hitStop = 9, stunTicks = 44, blockStunTicks = 0, hitCount = 1, knockback = 1.95f, knocksDown = true, breaksBlock = true },
+                MoveId.Ranged => new MoveFrameData { move = move, startup = 14, active = 10, recovery = 20, damage = 310, hitStop = 8, stunTicks = 32, blockStunTicks = 15, hitCount = 1, knockback = hero == HeroId.XuXiao ? -1.45f : 1.05f, launches = hero == HeroId.SunDeng },
+                MoveId.ShadowArt => new MoveFrameData { move = move, startup = 13, active = 14, recovery = 22, damage = 580, hitStop = 10, stunTicks = 38, blockStunTicks = 15, hitCount = 2, knockback = 1.60f, breaksBlock = true },
+                MoveId.Phase2Ultimate => new MoveFrameData { move = move, startup = 12, active = 22, recovery = 22, damage = 280, hitStop = 11, stunTicks = 46, blockStunTicks = 0, hitCount = 5, knockback = 2.35f, knocksDown = true, breaksBlock = true, isPhase2Ultimate = true },
                 _ => default
             };
         }
