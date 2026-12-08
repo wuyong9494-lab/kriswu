@@ -108,7 +108,53 @@ final class DuelUnityRuntime: ObservableObject {
     private var isBooted = false
 #endif
 
-    private init() {}
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(
+            forName: Notification.Name("BladeRiftUnity.OnBridgeReady"),
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                DuelUnityRuntime.shared.handleBridgeReady()
+            }
+        })
+        observers.append(nc.addObserver(
+            forName: Notification.Name("BladeRiftUnity.OnHudSnapshot"),
+            object: nil,
+            queue: .main
+        ) { note in
+            let json = note.userInfo?["json"] as? String
+            Task { @MainActor in
+                if let json {
+                    DuelUnityRuntime.shared.handleHudSnapshotJSON(json)
+                }
+            }
+        })
+        observers.append(nc.addObserver(
+            forName: Notification.Name("BladeRiftUnity.OnHapticEvent"),
+            object: nil,
+            queue: .main
+        ) { note in
+            let style = (note.userInfo?["style"] as? NSNumber)?.intValue ?? 0
+            let intensity = (note.userInfo?["intensity"] as? NSNumber)?.floatValue ?? 0.7
+            Task { @MainActor in
+                DuelUnityRuntime.shared.handleHapticEvent(style: style, intensity: intensity)
+            }
+        })
+        observers.append(nc.addObserver(
+            forName: Notification.Name("BladeRiftUnity.OnMatchFinished"),
+            object: nil,
+            queue: .main
+        ) { note in
+            let winner = (note.userInfo?["winnerIndex"] as? NSNumber)?.intValue ?? 0
+            Task { @MainActor in
+                DuelUnityRuntime.shared.handleMatchFinished(winnerIndex: winner)
+            }
+        })
+    }
 
     /// True only when `UnityFramework.xcframework` was linked and embedded into this app bundle.
     var isFrameworkAvailable: Bool {
@@ -475,40 +521,5 @@ struct DuelUnityHudOverlay: View {
                     .frame(width: 7, height: 7)
             }
         }
-    }
-}
-
-// MARK: - C ABI Exports for Unity IL2CPP `[DllImport("__Internal")]`
-
-@_cdecl("BladeRiftUnity_OnBridgeReady")
-public func BladeRiftUnity_OnBridgeReady() {
-    Task { @MainActor in
-        DuelUnityRuntime.shared.handleBridgeReady()
-    }
-}
-
-@_cdecl("BladeRiftUnity_OnHudSnapshot")
-public func BladeRiftUnity_OnHudSnapshot(_ jsonPtr: UnsafePointer<CChar>?) {
-    guard let jsonPtr else { return }
-    let json = String(cString: jsonPtr)
-    Task { @MainActor in
-        DuelUnityRuntime.shared.handleHudSnapshotJSON(json)
-    }
-}
-
-@_cdecl("BladeRiftUnity_OnHapticEvent")
-public func BladeRiftUnity_OnHapticEvent(_ style: Int32, _ intensity: Float) {
-    let capturedStyle = Int(style)
-    let capturedIntensity = intensity
-    Task { @MainActor in
-        DuelUnityRuntime.shared.handleHapticEvent(style: capturedStyle, intensity: capturedIntensity)
-    }
-}
-
-@_cdecl("BladeRiftUnity_OnMatchFinished")
-public func BladeRiftUnity_OnMatchFinished(_ winnerIndex: Int32) {
-    let capturedWinner = Int(winnerIndex)
-    Task { @MainActor in
-        DuelUnityRuntime.shared.handleMatchFinished(winnerIndex: capturedWinner)
     }
 }
