@@ -60,8 +60,8 @@ struct WeeklyPlannerHomeCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
                         Text("\(kpi.planCompletionRate)%")
                             .font(DS.Font.number)
-                            .foregroundStyle(kpi.planCompletionRate >= 80 ? DS.Palette.success : (kpi.planCompletionRate >= 50 ? DS.Palette.warning : DS.Palette.danger))
-                        Text("按时完成率")
+                            .foregroundStyle(kpi.planCompletionRate >= 80 ? DS.Palette.success : (kpi.planCompletionRate >= 50 ? DS.Palette.accent : DS.Palette.danger))
+                        Text("计划完成率")
                             .font(DS.Font.headline)
                             .foregroundStyle(.primary)
                         Spacer(minLength: 0)
@@ -69,6 +69,15 @@ struct WeeklyPlannerHomeCard: View {
                             .font(DS.Font.caption)
                             .foregroundStyle(kpi.delayed > 0 ? DS.Palette.danger : .secondary)
                     }
+
+                    // 4 项紧凑 KPI 速览条（与网页版总览 100% 同口径）
+                    HStack(spacing: DS.Space.xs) {
+                        homeMiniMetric(label: "已完成", value: "\(kpi.done)", extra: "\(kpi.overallRate)%", color: DS.Palette.success)
+                        homeMiniMetric(label: "计划中", value: "\(kpi.planningCount)", extra: nil, color: DS.Palette.accent)
+                        homeMiniMetric(label: "应统计", value: "\(kpi.actualDoneCount)/\(kpi.dueCount)", extra: nil, color: .indigo)
+                        homeMiniMetric(label: "未来计划", value: "\(kpi.futurePlanCount)", extra: nil, color: .secondary)
+                    }
+                    .padding(.vertical, 4)
 
                     if !myPending.isEmpty {
                         let myDelayed = myPending.filter { WeeklyPlannerAnalytics.isOverdue($0, todayISO: todayISO) }.count
@@ -99,7 +108,7 @@ struct WeeklyPlannerHomeCard: View {
                     }
 
                     if let sync = store.weeklyPlanner.lastSync {
-                        Text("WorkBuddy 同步于 \(sync.formatted(.dateTime.month().day().hour().minute()))")
+                        Text("截至 \(todayISO) · 同步于 \(sync.formatted(.dateTime.month().day().hour().minute()))")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -111,9 +120,32 @@ struct WeeklyPlannerHomeCard: View {
         }
         .buttonStyle(PressableStyle())
     }
+
+    private func homeMiniMetric(label: String, value: String, extra: String?, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value)
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(color)
+                if let extra {
+                    Text(extra)
+                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(DS.Palette.surfaceSunken.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
 }
 
-// MARK: - 主视图：部门周工作台（看板 / 我的 / 部门 / 周例会）
+// MARK: - 主视图：部门周工作台（6 大网页级模块 + iPad 侧边栏分栏）
 
 struct WeeklyPlannerView: View {
     enum PlannerTab: String, CaseIterable, Identifiable {
@@ -121,14 +153,49 @@ struct WeeklyPlannerView: View {
         case mine = "我的"
         case department = "部门"
         case meeting = "周例会"
+        case history = "历史"
+        case organization = "组织"
 
         var id: String { rawValue }
+
+        var fullTitle: String {
+            switch self {
+            case .dashboard: return "完成情况看板"
+            case .mine: return "我的工作"
+            case .department: return "部门工作总览"
+            case .meeting: return "周例会现场"
+            case .history: return "历史与记录"
+            case .organization: return "组织与权限"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .dashboard: return "chart.bar.xaxis"
+            case .mine: return "doc.text"
+            case .department: return "person.2"
+            case .meeting: return "calendar"
+            case .history: return "clock.arrow.circlepath"
+            case .organization: return "gearshape"
+            }
+        }
+
+        var sidebarSection: String {
+            switch self {
+            case .dashboard: return "概览"
+            case .mine, .department, .meeting: return "工作"
+            case .history, .organization: return "管理"
+            }
+        }
     }
 
     @EnvironmentObject private var store: AppStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @State private var activeTab: PlannerTab = .mine
+    @State private var activeTab: PlannerTab = .dashboard
     @State private var weekKey: String = WeeklyWeek.weekKey(of: Date())
+    @State private var deptGroupFilter: String = ""
+    @State private var deptOwnerFilter: String = ""
     @State private var showingLogin = false
     @State private var forceClearLogin = false
     @State private var showingWebFallback = false
@@ -136,8 +203,7 @@ struct WeeklyPlannerView: View {
     @State private var showingWorkLogImport = false
     @State private var editorContext: WorkEditorContext?
     @State private var workToDelete: WeeklyWork?
-    @State private var showingHistory = false
-    @State private var showingAdmin = false
+    @State private var confirmingSignOut = false
 
     // 首次建档表单状态
     @State private var onboardName = ""
@@ -159,6 +225,10 @@ struct WeeklyPlannerView: View {
     private var me: WeeklyProfile? { store.weeklyPlannerMe }
     private var pendingApprovalCount: Int {
         snap.profiles.filter { !$0.deleted && !$0.approved }.count
+    }
+
+    private var showsWeekNavigator: Bool {
+        activeTab == .mine || activeTab == .department || activeTab == .meeting
     }
 
     var body: some View {
@@ -212,20 +282,18 @@ struct WeeklyPlannerView: View {
 
                     if store.isWeeklyPlannerSignedIn {
                         Button {
-                            showingHistory = true
+                            activeTab = .history
                         } label: {
-                            Label("历史工作与 22 列 CSV 导出", systemImage: "clock.arrow.circlepath")
+                            Label("历史与记录（22 列 CSV）", systemImage: "clock.arrow.circlepath")
                         }
 
-                        if WeeklyPermissions.canManageSettings(me: me) {
-                            Button {
-                                showingAdmin = true
-                            } label: {
-                                Label(
-                                    pendingApprovalCount > 0 ? "组织与权限管理（\(pendingApprovalCount) 待审）" : "组织与权限管理",
-                                    systemImage: "person.3.sequence"
-                                )
-                            }
+                        Button {
+                            activeTab = .organization
+                        } label: {
+                            Label(
+                                pendingApprovalCount > 0 ? "组织与权限（\(pendingApprovalCount) 待审）" : "组织与权限",
+                                systemImage: "person.3.sequence"
+                            )
                         }
 
                         Button {
@@ -253,12 +321,6 @@ struct WeeklyPlannerView: View {
                 }
                 .accessibilityLabel("工作台更多选项")
             }
-        }
-        .navigationDestination(isPresented: $showingHistory) {
-            WeeklyHistoryAndLogsView()
-        }
-        .navigationDestination(isPresented: $showingAdmin) {
-            WeeklyAdminView()
         }
         .sheet(isPresented: $showingLogin) {
             WorkBuddyAuthSheet(
@@ -316,6 +378,12 @@ struct WeeklyPlannerView: View {
         } message: {
             Text("删除「\(workToDelete?.title ?? "")」后会同步从 WorkBuddy 云端移除。")
         }
+        .confirmationDialog("退出部门周工作台登录？", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+            Button("确认退出", role: .destructive) {
+                Task { await store.signOutWeeklyPlanner() }
+            }
+            Button("取消", role: .cancel) {}
+        }
         .task {
             if store.isWeeklyPlannerSignedIn && !AppStore.isDemo {
                 await store.refreshWeeklyPlannerIfDue()
@@ -330,17 +398,17 @@ struct WeeklyPlannerView: View {
             VStack(spacing: DS.Space.m) {
                 DutySecondaryBanner(
                     title: "部门周工作台 · WorkBuddy 双向同步",
-                    subtitle: "一次登录即可在值班 App 内原生使用看板、个人周计划、部门总览、周例会纪要与组织审批，数据与网页版实时互通。",
+                    subtitle: "一次登录即可在值班 App 内原生使用完成情况看板、我的工作、部门工作总览、周例会现场、历史与记录以及组织与权限，数据与网页版实时互通。",
                     icon: "rectangle.3.group.bubble.fill",
                     color: DS.Palette.accent,
-                    badge: "新版模式"
+                    badge: "网页级同口径"
                 )
 
                 VStack(alignment: .leading, spacing: DS.Space.s) {
-                    featureBullet(icon: "chart.bar.xaxis", title: "工作看板", detail: "按时完成率、各组进度与延期预警一目了然")
+                    featureBullet(icon: "chart.bar.xaxis", title: "完成情况看板", detail: "起始/结束周与日期双向联动、5 张 KPI 卡、状态饼图、按周趋势、各分组与人员计划清单")
                     featureBullet(icon: "checklist", title: "我的工作 & 留痕直转", detail: "左滑延期、右滑完成，值班工作留痕一键转为周报")
-                    featureBullet(icon: "person.3.fill", title: "部门总览 & 周例会现场", detail: "按组筛选、会议现场记备注、一键顺延未完成项与导出纪要")
-                    featureBullet(icon: "lock.shield", title: "零密码留存 · 离线可看", detail: "会话凭证仅保存在本机钥匙串，断网也可随时查阅缓存")
+                    featureBullet(icon: "person.3.fill", title: "部门总览 & 周例会现场", detail: "按组/人/类型/状态筛选、会议现场记备注、一键顺延未完成项与导出纪要")
+                    featureBullet(icon: "clock.arrow.circlepath", title: "历史与记录 · 组织架构", detail: "全量历史筛选与 22 列 CSV 导出，查看部门分组与角色权限")
                 }
                 .card()
 
@@ -471,69 +539,296 @@ struct WeeklyPlannerView: View {
         }
     }
 
-    // MARK: - 已登录主工作台
+    // MARK: - 已登录主工作台（iPad 侧边分栏 + iPhone 顶部 6 模块胶囊条）
 
     private var mainWorkspaceView: some View {
-        VStack(spacing: 0) {
-            // 顶部周次条 + 4 标签切换
-            VStack(spacing: DS.Space.xs) {
-                weekNavigatorBar
-                Picker("工作台模块", selection: $activeTab) {
-                    ForEach(PlannerTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+        GeometryReader { geo in
+            let useSidebar = horizontalSizeClass == .regular && geo.size.width >= 760
+            if useSidebar {
+                HStack(spacing: 0) {
+                    ipadSidebar
+                        .frame(width: 224)
+                    Divider()
+                    VStack(spacing: 0) {
+                        ipadContentHeader
+                        Divider()
+                        if showsWeekNavigator {
+                            weekNavigatorBar
+                                .padding(.horizontal, DS.Space.m)
+                                .padding(.vertical, DS.Space.xs)
+                                .background(DS.Palette.cardSurface)
+                            Divider()
+                        }
+                        activeTabContent
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .pickerStyle(.segmented)
-            }
-            .padding(.horizontal, DS.Space.m)
-            .padding(.vertical, DS.Space.xs)
-            .background(DS.Palette.cardSurface)
+            } else {
+                VStack(spacing: 0) {
+                    VStack(spacing: DS.Space.xs) {
+                        if showsWeekNavigator {
+                            weekNavigatorBar
+                        }
+                        compactTabStrip
+                    }
+                    .padding(.horizontal, DS.Space.m)
+                    .padding(.vertical, DS.Space.xs)
+                    .background(DS.Palette.cardSurface)
 
-            Divider()
+                    Divider()
 
-            // 主内容区
-            switch activeTab {
-            case .dashboard:
-                WeeklyDashboardTab(weekKey: weekKey)
-            case .mine:
-                WeeklyMyWorksTab(
-                    weekKey: weekKey,
-                    onAdd: { itemType in
-                        editorContext = WorkEditorContext(editing: nil, itemType: itemType, ownerID: me?.userID)
-                    },
-                    onEdit: { work in
-                        editorContext = WorkEditorContext(editing: work, itemType: work.itemType, ownerID: work.ownerID)
-                    },
-                    onDelete: { work in
-                        workToDelete = work
-                    },
-                    onImportWorkLog: {
-                        showingWorkLogImport = true
-                    }
-                )
-            case .department:
-                WeeklyDepartmentTab(
-                    weekKey: weekKey,
-                    onAddForOthers: {
-                        editorContext = WorkEditorContext(editing: nil, itemType: .work, ownerID: me?.userID)
-                    },
-                    onEdit: { work in
-                        editorContext = WorkEditorContext(editing: work, itemType: work.itemType, ownerID: work.ownerID)
-                    },
-                    onDelete: { work in
-                        workToDelete = work
-                    }
-                )
-            case .meeting:
-                WeeklyMeetingTab(
-                    weekKey: weekKey,
-                    onEditWork: { work in
-                        editorContext = WorkEditorContext(editing: work, itemType: work.itemType, ownerID: work.ownerID)
-                    }
-                )
+                    activeTabContent
+                }
             }
         }
         .appBackground()
+    }
+
+    private var ipadSidebar: some View {
+        let sections: [(title: String, tabs: [PlannerTab])] = [
+            ("概览", [.dashboard]),
+            ("工作", [.mine, .department, .meeting]),
+            ("管理", [.history, .organization]),
+        ]
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(DS.Palette.accent)
+                    .frame(width: 34, height: 34)
+                    .overlay(
+                        Image(systemName: "square.grid.2x2.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                    )
+                Text("部门周工作台")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 18)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(sections, id: \.title) { sec in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(sec.title)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.white.opacity(0.45))
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, 2)
+                            ForEach(sec.tabs) { tab in
+                                let selected = activeTab == tab
+                                Button {
+                                    Haptics.tap()
+                                    activeTab = tab
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: tab.icon)
+                                            .font(.subheadline.weight(.semibold))
+                                            .frame(width: 20)
+                                        Text(tab.fullTitle)
+                                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                                        Spacer()
+                                        if tab == .organization && pendingApprovalCount > 0 && WeeklyPermissions.canManageSettings(me: me) {
+                                            Text("\(pendingApprovalCount)")
+                                                .font(.caption2.weight(.bold).monospacedDigit())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(DS.Palette.warning, in: Capsule())
+                                                .foregroundStyle(.black)
+                                        }
+                                    }
+                                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.76))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(selected ? DS.Palette.accent : Color.clear)
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Divider().overlay(Color.white.opacity(0.12))
+                if let me {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(DS.Palette.accent)
+                            .frame(width: 32, height: 32)
+                            .overlay(
+                                Text(String(me.displayName.prefix(1)))
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                            )
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(me.displayName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                            Text(me.role.label)
+                                .font(.caption2)
+                                .foregroundStyle(Color.white.opacity(0.60))
+                        }
+                        Spacer()
+                    }
+                }
+                if !AppStore.isDemo {
+                    Button {
+                        confirmingSignOut = true
+                    } label: {
+                        Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+        }
+        .background(Color(red: 0.08, green: 0.10, blue: 0.16))
+    }
+
+    private var ipadContentHeader: some View {
+        let currentWeek = WeeklyWeek.weekKey(of: Date())
+        let roleText = me.map { "\($0.displayName)（\($0.role.label)）" } ?? ""
+        return HStack(spacing: DS.Space.m) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activeTab.fullTitle)
+                    .font(.title3.weight(.bold))
+                Text("当前周次 \(currentWeek)" + (roleText.isEmpty ? "" : " · \(roleText)"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                Task { _ = await store.refreshWeeklyPlanner(silent: false) }
+            } label: {
+                HStack(spacing: 5) {
+                    if store.isSyncingWeeklyPlanner {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    Text("刷新")
+                }
+                .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .disabled(store.isSyncingWeeklyPlanner)
+        }
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, DS.Space.s)
+        .background(DS.Palette.cardSurface)
+    }
+
+    private var compactTabStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(PlannerTab.allCases) { tab in
+                    let selected = activeTab == tab
+                    Button {
+                        Haptics.tap()
+                        activeTab = tab
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.icon)
+                                .font(.caption2.weight(.semibold))
+                            Text(tab.rawValue)
+                                .font(.caption.weight(.semibold))
+                            if tab == .organization && pendingApprovalCount > 0 && WeeklyPermissions.canManageSettings(me: me) {
+                                Text("\(pendingApprovalCount)")
+                                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(selected ? Color.white.opacity(0.28) : DS.Palette.warning, in: Capsule())
+                                    .foregroundStyle(selected ? .white : .black)
+                            }
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(selected ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
+                        .foregroundStyle(selected ? Color.white : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private var activeTabContent: some View {
+        switch activeTab {
+        case .dashboard:
+            WeeklyDashboardTab(
+                anchorWeekKey: weekKey,
+                onDrillDownGroup: { gid, targetWeek in
+                    weekKey = targetWeek
+                    deptGroupFilter = gid
+                    deptOwnerFilter = ""
+                    activeTab = .department
+                },
+                onDrillDownOwner: { ownerID, targetWeek in
+                    weekKey = targetWeek
+                    deptGroupFilter = ""
+                    deptOwnerFilter = ownerID
+                    activeTab = .department
+                }
+            )
+        case .mine:
+            WeeklyMyWorksTab(
+                weekKey: weekKey,
+                onAdd: { itemType in
+                    editorContext = WorkEditorContext(editing: nil, itemType: itemType, ownerID: me?.userID)
+                },
+                onEdit: { work in
+                    editorContext = WorkEditorContext(editing: work, itemType: work.itemType, ownerID: work.ownerID)
+                },
+                onDelete: { work in
+                    workToDelete = work
+                },
+                onImportWorkLog: {
+                    showingWorkLogImport = true
+                }
+            )
+        case .department:
+            WeeklyDepartmentTab(
+                weekKey: weekKey,
+                selectedGroupID: $deptGroupFilter,
+                selectedOwnerID: $deptOwnerFilter,
+                onAddForOthers: {
+                    editorContext = WorkEditorContext(editing: nil, itemType: .work, ownerID: me?.userID)
+                },
+                onEdit: { work in
+                    editorContext = WorkEditorContext(editing: work, itemType: work.itemType, ownerID: work.ownerID)
+                },
+                onDelete: { work in
+                    workToDelete = work
+                }
+            )
+        case .meeting:
+            WeeklyMeetingTab(
+                weekKey: weekKey,
+                onEditWork: { work in
+                    editorContext = WorkEditorContext(editing: work, itemType: work.itemType, ownerID: work.ownerID)
+                }
+            )
+        case .history:
+            WeeklyHistoryAndLogsView(embedded: true)
+        case .organization:
+            WeeklyAdminView(embedded: true)
+        }
     }
 
     private var weekNavigatorBar: some View {
@@ -587,39 +882,69 @@ struct WeeklyPlannerView: View {
     }
 }
 
-// MARK: - Tab 1: 工作看板（Swift Charts + 按时完成率 + 各组/按人汇总）
+// MARK: - Tab 1: 完成情况看板（100% 对齐 WorkBuddy 网页版：周次日期双向联动 + 5 张 KPI 卡 + 状态饼图 + 按周趋势 + 分组完成表 + 人员计划清单）
 
 private struct WeeklyDashboardTab: View {
-    enum RangePreset: Int, CaseIterable, Identifiable {
-        case thisWeek = 1
-        case fourWeeks = 4
-        case eightWeeks = 8
-        case twelveWeeks = 12
-
-        var id: Int { rawValue }
-        var label: String {
-            switch self {
-            case .thisWeek: return "本周"
-            case .fourWeeks: return "近4周"
-            case .eightWeeks: return "近8周"
-            case .twelveWeeks: return "近12周"
-            }
-        }
-    }
-
     @EnvironmentObject private var store: AppStore
-    let weekKey: String
-    @State private var preset: RangePreset = .thisWeek
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    let anchorWeekKey: String
+    let onDrillDownGroup: (String, String) -> Void
+    let onDrillDownOwner: (String, String) -> Void
+
+    @State private var startWeekKey: String
+    @State private var endWeekKey: String
+
+    init(anchorWeekKey: String,
+         onDrillDownGroup: @escaping (String, String) -> Void,
+         onDrillDownOwner: @escaping (String, String) -> Void) {
+        self.anchorWeekKey = anchorWeekKey
+        self.onDrillDownGroup = onDrillDownGroup
+        self.onDrillDownOwner = onDrillDownOwner
+        _startWeekKey = State(initialValue: anchorWeekKey)
+        _endWeekKey = State(initialValue: anchorWeekKey)
+    }
 
     private var snap: WeeklyPlannerSnapshot { store.weeklyPlanner.snapshot }
     private var todayISO: String { WeeklyWeek.todayISO() }
+    private var currentWeekKey: String { WeeklyWeek.weekKey(of: Date()) }
 
-    private var weekFrom: String {
-        preset == .thisWeek ? weekKey : WeeklyWeek.shift(weekKey, by: -(preset.rawValue - 1))
+    private var effectiveStartWeek: String { min(startWeekKey, endWeekKey) }
+    private var effectiveEndWeek: String { max(startWeekKey, endWeekKey) }
+
+    private var weekChoices: [String] {
+        var set = Set(WeeklyWeek.availableWeeks(from: snap.works, around: currentWeekKey))
+        set.insert(startWeekKey)
+        set.insert(endWeekKey)
+        return set.sorted(by: >)
     }
 
     private var scopedWorks: [WeeklyWork] {
-        WeeklyPlannerAnalytics.worksInRange(snap.works, from: weekFrom, to: weekKey)
+        WeeklyPlannerAnalytics.worksInRange(snap.works, from: effectiveStartWeek, to: effectiveEndWeek)
+    }
+
+    private var startDateBinding: Binding<Date> {
+        Binding(
+            get: { WeeklyWeek.mondayDate(of: startWeekKey) ?? Date() },
+            set: { newDate in
+                let wk = WeeklyWeek.weekKey(of: newDate)
+                guard !wk.isEmpty else { return }
+                startWeekKey = wk
+                if endWeekKey < wk { endWeekKey = wk }
+            }
+        )
+    }
+
+    private var endDateBinding: Binding<Date> {
+        Binding(
+            get: { WeeklyWeek.sundayDate(of: endWeekKey) ?? Date() },
+            set: { newDate in
+                let wk = WeeklyWeek.weekKey(of: newDate)
+                guard !wk.isEmpty else { return }
+                endWeekKey = wk
+                if startWeekKey > wk { startWeekKey = wk }
+            }
+        )
     }
 
     var body: some View {
@@ -627,227 +952,596 @@ private struct WeeklyDashboardTab: View {
         let groupStats = WeeklyPlannerAnalytics.groupStats(
             works: scopedWorks, groups: snap.groups, profiles: snap.profiles, todayISO: todayISO
         )
-        let weekList = WeeklyWeek.weeksBetween(from: weekFrom, to: weekKey)
+        let weekList = WeeklyWeek.weeksBetween(from: effectiveStartWeek, to: effectiveEndWeek)
         let weeklyStats = WeeklyPlannerAnalytics.weeklyStats(works: scopedWorks, weekList: weekList, todayISO: todayISO)
         let overduePeople = WeeklyPlannerAnalytics.personRollups(works: scopedWorks) {
             WeeklyPlannerAnalytics.isOverdue($0, todayISO: todayISO)
         }
         let planningPeople = WeeklyPlannerAnalytics.personRollups(works: scopedWorks) {
-            WeeklyPlannerAnalytics.isPending($0) && !WeeklyPlannerAnalytics.isOverdue($0, todayISO: todayISO)
+            WeeklyPlannerAnalytics.isPendingFuturePlan($0, todayISO: todayISO)
         }
 
-        ScrollView {
-            VStack(spacing: DS.Space.m) {
-                // 统计跨度切换
-                Picker("统计区间", selection: $preset) {
-                    ForEach(RangePreset.allCases) { p in
-                        Text(p.label).tag(p)
+        GeometryReader { geo in
+            let isWide = horizontalSizeClass == .regular && geo.size.width >= 680
+
+            ScrollView {
+                VStack(spacing: DS.Space.m) {
+                    // 1. 周次与日期双向联动筛选卡（单周 / 跨周）
+                    dateWeekRangeCard(isWide: isWide)
+
+                    // 2. 部门工作完成情况看板区间横幅
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("部门工作完成情况看板")
+                            .font(DS.Font.headline)
+                        Text("统计区间：\(WeeklyWeek.rangeSummaryText(from: effectiveStartWeek, to: effectiveEndWeek)) · 共 \(kpi.total) 项工作")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card()
+
+                    // 3. 网页版同口径 5 张 KPI 指标卡
+                    kpiGrid(kpi: kpi, isWide: isWide)
+
+                    // 4. 状态分布饼图 + 按周趋势柱状图（iPad 并排，iPhone 堆叠）
+                    if kpi.total > 0 {
+                        if isWide {
+                            HStack(alignment: .top, spacing: DS.Space.m) {
+                                statusPieCard(kpi: kpi)
+                                    .frame(maxWidth: .infinity)
+                                weeklyTrendCard(stats: weeklyStats)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            statusPieCard(kpi: kpi)
+                            if !weeklyStats.isEmpty {
+                                weeklyTrendCard(stats: weeklyStats)
+                            }
+                        }
+                    } else {
+                        AppEmptyStateCard(
+                            icon: "chart.bar.xaxis",
+                            title: "该区间暂无工作记录",
+                            message: "调整上方起始/结束周次或日期，或在「我的工作」中新增本周计划。"
+                        )
+                    }
+
+                    // 5. 各分组完成情况明细表（含工作总数 / 已完成 / 应统计 / 实际完成 / 完成率 / 进度条）
+                    if !groupStats.isEmpty {
+                        groupStatsTableCard(stats: groupStats)
+                    }
+
+                    // 6. 计划清单（按人员统计：人员 / 承担工作 / 待执行计划 / 计划占比）
+                    if !planningPeople.isEmpty {
+                        planChecklistCard(rollups: planningPeople)
+                    }
+
+                    // 7. 应完成未完成 / 延期清单（按人员统计）
+                    if !overduePeople.isEmpty {
+                        overduePeopleCard(rollups: overduePeople)
                     }
                 }
-                .pickerStyle(.segmented)
+                .padding(DS.Space.m)
+                .frame(maxWidth: isWide ? 1140 : DS.readableWidth)
+                .frame(maxWidth: .infinity)
+            }
+            .refreshable {
+                _ = await store.refreshWeeklyPlanner(silent: false)
+            }
+        }
+    }
 
-                // 核心 KPI 网格
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: DS.Space.s) {
-                    kpiCard(
-                        title: "按时完成率",
-                        value: "\(kpi.planCompletionRate)%",
-                        subtitle: kpi.dueCount > 0 ? "按时 \(kpi.onTimeCount) / 应完成 \(kpi.dueCount)" : "暂无到期项",
-                        color: kpi.planCompletionRate >= 80 ? DS.Palette.success : (kpi.planCompletionRate >= 50 ? DS.Palette.warning : DS.Palette.danger)
-                    )
-                    kpiCard(
-                        title: "工作总数",
-                        value: "\(kpi.total)",
-                        subtitle: "已完成 \(kpi.done) · 计划中 \(kpi.planningCount)",
-                        color: DS.Palette.accent
-                    )
-                    kpiCard(
-                        title: "进行中",
-                        value: "\(kpi.inProgress)",
-                        subtitle: "总体完成 \(kpi.overallRate)%",
-                        color: DS.Palette.info
-                    )
-                    kpiCard(
-                        title: "延期项",
-                        value: "\(kpi.delayed)",
-                        subtitle: kpi.lateDoneCount > 0 ? "另有超期完成 \(kpi.lateDoneCount)" : "按期推进良好",
-                        color: kpi.delayed > 0 ? DS.Palette.danger : DS.Palette.success
-                    )
-                }
+    // MARK: - 周次与日期双向联动筛选卡
 
-                // 状态分布图（iOS 16.2 原生 Swift Charts）
-                if kpi.total > 0 {
-                    statusDistributionCard(kpi: kpi)
-                } else {
-                    AppEmptyStateCard(
-                        icon: "chart.bar.xaxis",
-                        title: "该区间暂无工作记录",
-                        message: "切换周次范围或在「我的」标签新增工作项。"
-                    )
-                }
-
-                // 多周趋势图
-                if weeklyStats.count >= 2 {
-                    weeklyTrendCard(stats: weeklyStats)
-                }
-
-                // 各组按时完成率
-                if !groupStats.isEmpty {
-                    groupStatsCard(stats: groupStats)
-                }
-
-                // 应完成未完成 / 延期按人汇总
-                if !overduePeople.isEmpty {
-                    personRollupCard(
-                        title: "应完成未完成 / 延期（按人汇总）",
-                        icon: "exclamationmark.triangle.fill",
-                        tint: DS.Palette.danger,
-                        rollups: overduePeople
-                    )
-                }
-
-                // 计划中按人汇总
-                if !planningPeople.isEmpty {
-                    personRollupCard(
-                        title: "计划推进中（按人汇总）",
-                        icon: "calendar.badge.clock",
-                        tint: DS.Palette.accent,
-                        rollups: planningPeople
-                    )
+    private func dateWeekRangeCard(isWide: Bool) -> some View {
+        let presets: [(label: String, span: Int)] = [("本周", 1), ("近4周", 4), ("近8周", 8), ("近12周", 12)]
+        return VStack(alignment: .leading, spacing: DS.Space.s) {
+            // 快捷区间按钮条
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(presets, id: \.span) { p in
+                        let targetStart = p.span == 1 ? currentWeekKey : WeeklyWeek.shift(currentWeekKey, by: -(p.span - 1))
+                        let active = effectiveStartWeek == targetStart && effectiveEndWeek == currentWeekKey
+                        Button {
+                            Haptics.tap()
+                            startWeekKey = targetStart
+                            endWeekKey = currentWeekKey
+                        } label: {
+                            Text(p.label)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
+                                .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
+                                .foregroundStyle(active ? Color.white : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
-            .padding(DS.Space.m)
+
+            if isWide {
+                HStack(spacing: DS.Space.s) {
+                    weekPickerBlock(title: "起始周", selection: $startWeekKey, onChange: { newStart in
+                        if endWeekKey < newStart { endWeekKey = newStart }
+                    })
+                    datePickerBlock(title: "起始日期", selection: startDateBinding)
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 16)
+                    weekPickerBlock(title: "结束周", selection: $endWeekKey, onChange: { newEnd in
+                        if startWeekKey > newEnd { startWeekKey = newEnd }
+                    })
+                    datePickerBlock(title: "结束日期", selection: endDateBinding)
+                }
+            } else {
+                VStack(spacing: DS.Space.xs) {
+                    HStack(spacing: DS.Space.s) {
+                        weekPickerBlock(title: "起始周", selection: $startWeekKey, onChange: { newStart in
+                            if endWeekKey < newStart { endWeekKey = newStart }
+                        })
+                        datePickerBlock(title: "起始日期", selection: startDateBinding)
+                    }
+                    HStack(spacing: DS.Space.s) {
+                        weekPickerBlock(title: "结束周", selection: $endWeekKey, onChange: { newEnd in
+                            if startWeekKey > newEnd { startWeekKey = newEnd }
+                        })
+                        datePickerBlock(title: "结束日期", selection: endDateBinding)
+                    }
+                }
+            }
+
+            Text("周次与日期双向联动，可单周或跨周筛选")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
-        .refreshable {
-            _ = await store.refreshWeeklyPlanner(silent: false)
+        .card()
+    }
+
+    private func weekPickerBlock(title: String, selection: Binding<String>, onChange: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Menu {
+                ForEach(weekChoices, id: \.self) { wk in
+                    let lbl = WeeklyWeek.range(of: wk).map { "\(wk) (\($0.label))" } ?? wk
+                    Button(lbl) {
+                        selection.wrappedValue = wk
+                        onChange(wk)
+                    }
+                }
+            } label: {
+                let wk = selection.wrappedValue
+                let display = WeeklyWeek.range(of: wk).map { "\(wk) (\($0.label))" } ?? wk
+                HStack(spacing: 4) {
+                    Text(display)
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func datePickerBlock(title: String, selection: Binding<Date>) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            DatePicker(title, selection: selection, displayedComponents: .date)
+                .labelsHidden()
+                .datePickerStyle(.compact)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - 5 张 KPI 指标卡（完全对齐网页版）
+
+    private func kpiGrid(kpi: WeeklyPlannerAnalytics.KPI, isWide: Bool) -> some View {
+        let cols = isWide
+            ? [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
+            : [GridItem(.flexible()), GridItem(.flexible())]
+
+        return VStack(spacing: DS.Space.s) {
+            LazyVGrid(columns: cols, spacing: DS.Space.s) {
+                kpiCard(
+                    title: "工作总数",
+                    value: "\(kpi.total)",
+                    subtitle: "区间内全部工作项",
+                    color: .primary
+                )
+                kpiCard(
+                    title: "已完成",
+                    value: "\(kpi.done)",
+                    subtitle: "占全部工作 \(kpi.overallRate)%",
+                    color: DS.Palette.success
+                )
+                kpiCard(
+                    title: "计划中",
+                    value: "\(kpi.planningCount)",
+                    subtitle: "计划时间未到，不计入完成率",
+                    color: .primary
+                )
+                kpiCard(
+                    title: "延期",
+                    value: "\(kpi.delayed)",
+                    subtitle: "需重点关注",
+                    color: DS.Palette.danger
+                )
+            }
+
+            // 第 5 张核心指标卡：计划完成率（完整呈现截至日期 + 统计项 + 已实际完成 + 未来计划不计）
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("计划完成率")
+                        .font(DS.Font.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("截至 \(todayISO)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                    Text("\(kpi.planCompletionRate)%")
+                        .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(kpi.planCompletionRate >= 80 ? DS.Palette.success : (kpi.planCompletionRate >= 50 ? DS.Palette.accent : DS.Palette.danger))
+                    Text("统计 \(kpi.dueCount) 项，已实际完成 \(kpi.actualDoneCount) 项，未来计划 \(kpi.futurePlanCount) 项不计")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card(padding: DS.Space.m)
         }
     }
 
     private func kpiCard(title: String, value: String, subtitle: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(DS.Font.caption)
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(DS.Font.number)
+                .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(color)
             Text(subtitle)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
         .card(padding: DS.Space.s)
     }
 
-    private struct StatusSegment: Identifiable {
+    // MARK: - 状态分布饼图（兼容 iOS 16.2+）
+
+    private struct PieSlice: Identifiable {
         let id: String
         let count: Int
         let color: Color
     }
 
-    private func statusDistributionCard(kpi: WeeklyPlannerAnalytics.KPI) -> some View {
-        let segments: [StatusSegment] = [
-            StatusSegment(id: "已完成", count: kpi.done, color: DS.Palette.success),
-            StatusSegment(id: "进行中", count: kpi.inProgress, color: DS.Palette.accent),
-            StatusSegment(id: "延期", count: kpi.delayed, color: DS.Palette.danger),
-            StatusSegment(id: "停止", count: kpi.stopped, color: Color.secondary),
+    private func statusPieCard(kpi: WeeklyPlannerAnalytics.KPI) -> some View {
+        let slices: [PieSlice] = [
+            PieSlice(id: "进行中", count: kpi.inProgress, color: Color(red: 0.16, green: 0.44, blue: 0.96)),
+            PieSlice(id: "已完成", count: kpi.done, color: Color(red: 0.12, green: 0.68, blue: 0.34)),
+            PieSlice(id: "延期", count: kpi.delayed, color: DS.Palette.danger),
+            PieSlice(id: "停止", count: kpi.stopped, color: Color(red: 0.58, green: 0.62, blue: 0.69)),
         ].filter { $0.count > 0 }
+        let total = max(1, slices.reduce(0) { $0 + $1.count })
 
-        return VStack(alignment: .leading, spacing: DS.Space.s) {
+        return VStack(alignment: .leading, spacing: DS.Space.m) {
             Text("状态分布")
                 .font(DS.Font.headline)
 
-            Chart(segments) { seg in
-                BarMark(
-                    x: .value("数量", seg.count),
-                    y: .value("状态", seg.id)
-                )
-                .foregroundStyle(seg.color)
-                .cornerRadius(6)
-                .annotation(position: .trailing) {
-                    Text("\(seg.count)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: DS.Space.m) {
+                Canvas { ctx, size in
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let radius = min(size.width, size.height) * 0.46
+                    var startAngle = -Double.pi / 2.0
+                    for slice in slices {
+                        let sweep = (Double(slice.count) / Double(total)) * 2.0 * Double.pi
+                        let endAngle = startAngle + sweep
+                        var path = Path()
+                        path.move(to: center)
+                        path.addArc(center: center, radius: radius,
+                                    startAngle: .radians(startAngle),
+                                    endAngle: .radians(endAngle),
+                                    clockwise: false)
+                        path.closeSubpath()
+                        ctx.fill(path, with: .color(slice.color))
+                        if slices.count > 1 {
+                            ctx.stroke(path, with: .color(Color(.systemBackground).opacity(0.9)), lineWidth: 1.5)
+                        }
+                        startAngle = endAngle
+                    }
                 }
+                .frame(width: 146, height: 146)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(slices) { s in
+                        let pct = Int((Double(s.count) / Double(total) * 100.0).rounded())
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(s.color)
+                                .frame(width: 10, height: 10)
+                            Text(s.id)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 4)
+                            Text("\(s.count)")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(s.color)
+                            Text("(\(pct)%)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
             }
-            .chartXAxis(.hidden)
-            .frame(height: CGFloat(max(segments.count, 1)) * 34 + 12)
+            .frame(minHeight: 162)
         }
         .card()
+    }
+
+    // MARK: - 按周趋势分组柱状图（总数 / 完成 / 延期，单周与跨周均展示）
+
+    private struct TrendBarPoint: Identifiable {
+        let id: String
+        let weekKey: String
+        let series: String
+        let count: Int
     }
 
     private func weeklyTrendCard(stats: [WeeklyPlannerAnalytics.WeekStat]) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
+        let points: [TrendBarPoint] = stats.flatMap { item -> [TrendBarPoint] in
+            let label = stats.count <= 2 ? item.weekKey : String(item.weekKey.suffix(3))
+            return [
+                TrendBarPoint(id: "\(item.weekKey)-total", weekKey: label, series: "总数", count: item.total),
+                TrendBarPoint(id: "\(item.weekKey)-done", weekKey: label, series: "完成", count: item.done),
+                TrendBarPoint(id: "\(item.weekKey)-delayed", weekKey: label, series: "延期", count: item.delayed),
+            ]
+        }
+        let maxVal = max(4, (stats.map(\.total).max() ?? 4))
+
+        return VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack {
-                Text("周度完成率趋势")
+                Text("按周趋势")
                     .font(DS.Font.headline)
                 Spacer()
-                Text("\(weekFrom) – \(weekKey)")
-                    .font(.caption2.monospacedDigit())
+                HStack(spacing: 10) {
+                    legendDot("总数", Color(red: 0.64, green: 0.69, blue: 0.76))
+                    legendDot("完成", Color(red: 0.12, green: 0.68, blue: 0.34))
+                    legendDot("延期", DS.Palette.danger)
+                }
+            }
+
+            Chart(points) { pt in
+                BarMark(
+                    x: .value("周次", pt.weekKey),
+                    y: .value("数量", pt.count)
+                )
+                .foregroundStyle(by: .value("系列", pt.series))
+                .position(by: .value("系列", pt.series))
+                .cornerRadius(4)
+            }
+            .chartForegroundStyleScale([
+                "总数": Color(red: 0.64, green: 0.69, blue: 0.76),
+                "完成": Color(red: 0.12, green: 0.68, blue: 0.34),
+                "延期": DS.Palette.danger,
+            ])
+            .chartLegend(.hidden)
+            .chartYScale(domain: 0...(maxVal + max(2, maxVal / 8)))
+            .frame(height: 162)
+        }
+        .card()
+    }
+
+    private func legendDot(_ title: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(color)
+                .frame(width: 8, height: 8)
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - 各分组完成情况明细表（含工作总数 / 已完成 / 应统计 / 实际完成 / 完成率 / 进度条）
+
+    private func groupStatsTableCard(stats: [WeeklyPlannerAnalytics.GroupStat]) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("各分组完成情况")
+                    .font(DS.Font.headline)
+                Text("完成率 = 实际完成（完成时间 ≤ 今天） ÷ 应统计，计划时间晚于今天的不计入")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // 表头
+            HStack(spacing: 6) {
+                Text("分组")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("总数")
+                    .frame(width: 30, alignment: .trailing)
+                Text("完成")
+                    .frame(width: 30, alignment: .trailing)
+                Text("应统计")
+                    .frame(width: 38, alignment: .trailing)
+                Text("实完")
+                    .frame(width: 30, alignment: .trailing)
+                Text("完成率")
+                    .frame(width: 44, alignment: .trailing)
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, 2)
+
+            Divider()
+
+            ForEach(stats) { gs in
+                let barColor: Color = gs.completionRate >= 80
+                    ? Color(red: 0.12, green: 0.68, blue: 0.34)
+                    : (gs.completionRate >= 50 ? Color(red: 0.16, green: 0.44, blue: 0.96) : DS.Palette.danger)
+
+                Button {
+                    Haptics.tap()
+                    onDrillDownGroup(String(gs.id), effectiveEndWeek)
+                } label: {
+                    VStack(spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(gs.name)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text("\(gs.total)")
+                                .frame(width: 30, alignment: .trailing)
+                            Text("\(gs.done)")
+                                .frame(width: 30, alignment: .trailing)
+                            Text("\(gs.due)")
+                                .frame(width: 38, alignment: .trailing)
+                            Text("\(gs.actualDone)")
+                                .frame(width: 30, alignment: .trailing)
+                            Text("\(gs.completionRate)%")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(barColor)
+                                .frame(width: 44, alignment: .trailing)
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+
+                        ProgressView(value: Double(gs.completionRate), total: 100)
+                            .tint(barColor)
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if gs.id != stats.last?.id {
+                    Divider()
+                }
+            }
+        }
+        .card()
+    }
+
+    // MARK: - 计划清单（按人员统计：人员 / 承担工作 / 待执行计划 / 计划占比）
+
+    private func planChecklistCard(rollups: [WeeklyPlannerAnalytics.PersonRollup]) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("计划清单")
+                    .font(DS.Font.headline)
+                Text("计划完成时间未到、当前尚未完成的工作（按人员统计）")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
             }
 
-            Chart(stats) { item in
-                BarMark(
-                    x: .value("周次", String(item.weekKey.suffix(3))),
-                    y: .value("按时完成率", item.completionRate)
-                )
-                .foregroundStyle(DS.Palette.accent.gradient)
-                .cornerRadius(5)
-                .annotation(position: .top) {
-                    Text("\(item.completionRate)%")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
+            HStack(spacing: 8) {
+                Text("人员")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("承担工作")
+                    .frame(width: 54, alignment: .center)
+                Text("待执行计划")
+                    .frame(width: 64, alignment: .center)
+                Text("计划占比")
+                    .frame(width: 86, alignment: .leading)
             }
-            .chartYScale(domain: 0...105)
-            .frame(height: 170)
-        }
-        .card()
-    }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
 
-    private func groupStatsCard(stats: [WeeklyPlannerAnalytics.GroupStat]) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            Text("各组按时完成率")
-                .font(DS.Font.headline)
-            ForEach(stats) { gs in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(gs.name)
-                            .font(DS.Font.callout)
-                        Spacer()
-                        Text("\(gs.completionRate)%")
-                            .font(DS.Font.callout.monospacedDigit())
-                            .foregroundStyle(gs.completionRate >= 80 ? DS.Palette.success : (gs.completionRate >= 50 ? DS.Palette.warning : DS.Palette.danger))
-                        Text("（已完成 \(gs.done)/\(gs.total) · 按时 \(gs.onTime)/\(gs.due)）")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    ProgressView(value: Double(gs.completionRate), total: 100)
-                        .tint(gs.completionRate >= 80 ? DS.Palette.success : (gs.completionRate >= 50 ? DS.Palette.warning : DS.Palette.danger))
-                }
-                .padding(.vertical, 2)
-            }
-        }
-        .card()
-    }
+            Divider()
 
-    private func personRollupCard(title: String, icon: String, tint: Color,
-                                  rollups: [WeeklyPlannerAnalytics.PersonRollup]) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
-            Label(title, systemImage: icon)
-                .font(DS.Font.headline)
-                .foregroundStyle(tint)
             ForEach(rollups) { r in
-                HStack {
-                    Text(r.name)
-                        .font(DS.Font.callout)
-                    Spacer()
-                    Text("\(r.matched) 项" + (r.delayed > 0 ? "（含延期 \(r.delayed)）" : ""))
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(tint)
+                Button {
+                    Haptics.tap()
+                    onDrillDownOwner(r.ownerID, effectiveEndWeek)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(r.name)
+                            .font(DS.Font.callout)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("\(r.total)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 54, alignment: .center)
+                        Text("\(r.matched)")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(DS.Palette.accent)
+                            .frame(minWidth: 24, minHeight: 22)
+                            .padding(.horizontal, 6)
+                            .background(DS.Palette.accentSoft, in: Capsule())
+                            .frame(width: 64, alignment: .center)
+                        HStack(spacing: 5) {
+                            ProgressView(value: r.ratio, total: 1.0)
+                                .tint(Color(red: 0.16, green: 0.44, blue: 0.96))
+                            Text("\(r.ratioPercent)%")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, alignment: .trailing)
+                        }
+                        .frame(width: 86, alignment: .leading)
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 2)
+                .buttonStyle(.plain)
+
+                if r.id != rollups.last?.id {
+                    Divider()
+                }
+            }
+        }
+        .card()
+    }
+
+    // MARK: - 应完成未完成 / 延期（按人汇总）
+
+    private func overduePeopleCard(rollups: [WeeklyPlannerAnalytics.PersonRollup]) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Label("应完成未完成 / 延期（按人统计）", systemImage: "exclamationmark.triangle.fill")
+                .font(DS.Font.headline)
+                .foregroundStyle(DS.Palette.danger)
+            ForEach(rollups) { r in
+                Button {
+                    Haptics.tap()
+                    onDrillDownOwner(r.ownerID, effectiveEndWeek)
+                } label: {
+                    HStack {
+                        Text(r.name)
+                            .font(DS.Font.callout)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("共 \(r.total) 项 · 未闭环 \(r.matched) 项" + (r.delayed > 0 ? "（含延期 \(r.delayed)）" : ""))
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(DS.Palette.danger)
+                    }
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .card()
@@ -1001,17 +1695,26 @@ private struct WeeklyDepartmentTab: View {
     @EnvironmentObject private var store: AppStore
 
     let weekKey: String
+    @Binding var selectedGroupID: String
+    @Binding var selectedOwnerID: String
     let onAddForOthers: () -> Void
     let onEdit: (WeeklyWork) -> Void
     let onDelete: (WeeklyWork) -> Void
 
-    @State private var selectedGroupID: String = ""
-    @State private var selectedOwnerID: String = ""
     @State private var selectedStatus: WeeklyWorkStatus? = nil
+    @State private var selectedItemType: WeeklyItemType? = nil
     @State private var query = ""
 
     private var snap: WeeklyPlannerSnapshot { store.weeklyPlanner.snapshot }
     private var me: WeeklyProfile? { store.weeklyPlannerMe }
+
+    private var hasActiveFilter: Bool {
+        !selectedGroupID.isEmpty
+            || !selectedOwnerID.isEmpty
+            || selectedStatus != nil
+            || selectedItemType != nil
+            || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private var weekWorks: [WeeklyWork] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1021,6 +1724,7 @@ private struct WeeklyDepartmentTab: View {
             if !selectedGroupID.isEmpty && effGroup != selectedGroupID { return false }
             if !selectedOwnerID.isEmpty && w.ownerID != selectedOwnerID { return false }
             if let selectedStatus, w.status != selectedStatus { return false }
+            if let selectedItemType, w.itemType != selectedItemType { return false }
             if !q.isEmpty {
                 let hay = [w.title, w.description ?? "", w.ownerName ?? snap.profile(for: w.ownerID)?.displayName ?? ""]
                 if !hay.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return false }
@@ -1039,6 +1743,8 @@ private struct WeeklyDepartmentTab: View {
 
     var body: some View {
         let activeMembers = snap.profiles.filter { !$0.deleted && $0.approved }.sorted { $0.displayName < $1.displayName }
+        let todayISO = WeeklyWeek.todayISO()
+        let filteredKPI = WeeklyPlannerAnalytics.kpi(for: weekWorks, todayISO: todayISO)
 
         List {
             Section {
@@ -1064,6 +1770,17 @@ private struct WeeklyDepartmentTab: View {
                     .padding(.vertical, 2)
                 }
 
+                // 类型筛选条（全部 / 计划 / 任务）
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: DS.Space.xs) {
+                        chip("全部类型", active: selectedItemType == nil) { selectedItemType = nil }
+                        ForEach(WeeklyItemType.allCases, id: \.self) { tp in
+                            chip(tp.shortLabel, active: selectedItemType == tp) { selectedItemType = tp }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
                 HStack {
                     Picker("人员", selection: $selectedOwnerID) {
                         Text("全部成员").tag("")
@@ -1073,6 +1790,17 @@ private struct WeeklyDepartmentTab: View {
                     }
                     .pickerStyle(.menu)
                     Spacer()
+                    if hasActiveFilter {
+                        Button("重置筛选") {
+                            selectedGroupID = ""
+                            selectedOwnerID = ""
+                            selectedStatus = nil
+                            selectedItemType = nil
+                            query = ""
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                    }
                     if WeeklyPermissions.canAddForOthers(me: me) {
                         Button(action: onAddForOthers) {
                             Label("代为新增", systemImage: "person.badge.plus")
@@ -1080,6 +1808,22 @@ private struct WeeklyDepartmentTab: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
+                }
+
+                // 实时筛选汇总条（与网页版同口径）
+                HStack(spacing: DS.Space.s) {
+                    Text("共 \(filteredKPI.total) 项")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                    Text("已完成 \(filteredKPI.done)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DS.Palette.success)
+                    Text("计划中 \(filteredKPI.planningCount)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DS.Palette.accent)
+                    Spacer(minLength: 4)
+                    Text("计划完成率 \(filteredKPI.planCompletionRate)%")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(filteredKPI.planCompletionRate >= 80 ? DS.Palette.success : DS.Palette.accent)
                 }
             }
 
@@ -1487,6 +2231,7 @@ private struct WeeklyWorkRowView: View {
         let overdue = WeeklyPlannerAnalytics.isOverdue(work, todayISO: todayISO)
         let owner = work.ownerName ?? snapshot.profile(for: work.ownerID)?.displayName ?? "未知"
         let timing = WeeklyPlannerAnalytics.timingLabel(for: work, todayISO: todayISO)
+        let dateText = WeeklyPlannerAnalytics.dateDisplayText(for: work)
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 6) {
@@ -1519,7 +2264,7 @@ private struct WeeklyWorkRowView: View {
                     .lineLimit(2)
             }
 
-            // 进度条 + 元数据
+            // 进度条 + 元数据（与网页版「计划 / 完成」日期口径一致）
             HStack(spacing: DS.Space.xs) {
                 ProgressView(value: Double(work.progress), total: 100)
                     .tint(WeeklyPlannerStyle.color(for: work.status))
@@ -1533,10 +2278,11 @@ private struct WeeklyWorkRowView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                if let planned = work.plannedDate {
-                    Text("计划 \(planned.suffix(5))")
+                if dateText != "—" {
+                    Text(dateText)
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(overdue ? DS.Palette.danger : .secondary)
+                        .lineLimit(1)
                 }
             }
 

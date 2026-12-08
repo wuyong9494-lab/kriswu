@@ -20,10 +20,10 @@ struct WorkspaceLauncherHomeView: View {
     private var dutyMicroStatus: String? {
         guard showLiveStatus, !AppStore.isDemo, !account.isExternalRestricted else { return nil }
         let today = DayKey(date: Date(), calendar: .app)
-        guard let raw = appStore.shift(on: today) else { return nil }
-        let name = appStore.matcher.displayName(raw)
-        guard !name.isEmpty else { return nil }
-        return "今日 · \(name)"
+        guard let display = ShiftDisplay.resolved(raw: appStore.shift(on: today), covered: appStore.isCovered(today), matcher: appStore.matcher) else {
+            return nil
+        }
+        return "今日 · \(display.name)"
     }
 
     private var wumindMicroStatus: String? {
@@ -37,7 +37,7 @@ struct WorkspaceLauncherHomeView: View {
 
     private var gamesMicroStatus: String? {
         guard showLiveStatus, !AppStore.isDemo else { return nil }
-        return "勇者乱斗 · 裂隙对决 · 星了个星"
+        return "是兄弟就来啃我 · 勇者乱斗 · 星了个星"
     }
 
     var body: some View {

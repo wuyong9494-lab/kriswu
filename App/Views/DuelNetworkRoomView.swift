@@ -113,7 +113,7 @@ struct DuelNetworkEntryView: View {
                 Image(systemName: "bolt.shield.fill")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Color(red: 0.95, green: 0.80, blue: 0.44))
-                Text("裂隙对决 · 联机大厅")
+                Text("\(DuelBrandIdentity.displayTitle) · 联机大厅")
                     .font(.system(size: 16, weight: .black, design: .serif))
                     .tracking(1.2)
                     .foregroundStyle(
@@ -364,7 +364,7 @@ private struct DuelNetworkLobbyContent: View {
             .accessibilityIdentifier("duel.network.leave")
             Spacer()
             VStack(spacing: 2) {
-                Text(owner.nearbyCombat ? "裂隙对决 · 面对面对战" : "裂隙对决 · 远程对战").font(.headline)
+                Text(owner.nearbyCombat ? "\(DuelBrandIdentity.displayTitle) · 面对面对战" : "\(DuelBrandIdentity.displayTitle) · 远程对战").font(.headline)
                 Text(room.code.map { "远程房间 \($0)" } ?? "面对面房间")
                     .font(.caption).foregroundStyle(.white.opacity(0.65))
             }

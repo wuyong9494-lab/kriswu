@@ -55,43 +55,122 @@ final class WeeklyPlannerTests: XCTestCase {
     func testDashboardKPIMatchesWorkBuddyFormula() {
         let today = "2026-12-10"
         let works: [WeeklyWork] = [
-            // 1. On-time completed (due <= today, completed <= planned) -> counts in due & onTime
+            // 1. On-time completed (planned <= today, completed <= today) -> counts in due & actualDone & onTime
             WeeklyWork(id: 1, ownerID: "u1", ownerName: "甲", groupID: "1", weekKey: "2026-W50",
                        itemType: .work, title: "按时项", status: .completed,
                        plannedDate: "2026-12-09", completedDate: "2026-12-08", progress: 100),
-            // 2. Late completed (due <= today, completed > planned) -> counts in due & lateDone, NOT onTime
+            // 2. Late completed (planned <= today, completed <= today) -> counts in due & actualDone & lateDone
             WeeklyWork(id: 2, ownerID: "u1", ownerName: "甲", groupID: "1", weekKey: "2026-W50",
                        itemType: .work, title: "超期完成项", status: .completed,
                        plannedDate: "2026-12-08", completedDate: "2026-12-10", progress: 100),
-            // 3. Delayed overdue (due <= today, status delayed) -> counts in due & delayed & overdue
+            // 3. Delayed overdue (planned <= today, status delayed) -> counts in due & delayed & overdue
             WeeklyWork(id: 3, ownerID: "u2", ownerName: "乙", groupID: "2", weekKey: "2026-W50",
                        itemType: .work, title: "延期项", status: .delayed,
                        plannedDate: "2026-12-09", progress: 40),
-            // 4. Future planning item (planned > today) -> NOT in due denominator!
+            // 4. Future planning item (planned > today) -> NOT in due denominator, counted in futurePlanCount & planningCount!
             WeeklyWork(id: 4, ownerID: "u2", ownerName: "乙", groupID: "2", weekKey: "2026-W50",
                        itemType: .plan, title: "未来计划", status: .inProgress,
                        plannedDate: "2026-12-12", progress: 20),
-            // 5. Stopped item -> excluded from due and pending
+            // 5. Stopped item -> excluded from due, futurePlanCount, and pending
             WeeklyWork(id: 5, ownerID: "u1", ownerName: "甲", groupID: "1", weekKey: "2026-W50",
                        itemType: .plan, title: "取消项", status: .stopped,
                        plannedDate: "2026-12-08", progress: 0),
+            // 6. No planned date + inProgress -> counts in due AND planningCount (matches Web)
+            WeeklyWork(id: 6, ownerID: "u2", ownerName: "乙", groupID: "2", weekKey: "2026-W50",
+                       itemType: .plan, title: "未填计划时间进行中", status: .inProgress,
+                       plannedDate: nil, progress: 10),
         ]
 
         let kpi = WeeklyPlannerAnalytics.kpi(for: works, todayISO: today)
-        XCTAssertEqual(kpi.total, 5)
+        XCTAssertEqual(kpi.total, 6)
         XCTAssertEqual(kpi.done, 2)
-        XCTAssertEqual(kpi.overallRate, 40)
-        XCTAssertEqual(kpi.planningCount, 1)
+        XCTAssertEqual(kpi.overallRate, 33)
+        XCTAssertEqual(kpi.planningCount, 2)     // #4 & #6
         XCTAssertEqual(kpi.delayed, 1)
-        XCTAssertEqual(kpi.dueCount, 3)      // #1, #2, #3 (excludes #4 future & #5 stopped)
-        XCTAssertEqual(kpi.onTimeCount, 1)   // #1 only
-        XCTAssertEqual(kpi.lateDoneCount, 1) // #2 only
-        XCTAssertEqual(kpi.planCompletionRate, 33) // round(1/3*100)
+        XCTAssertEqual(kpi.stopped, 1)
+        XCTAssertEqual(kpi.futurePlanCount, 1)   // #4 only
+        XCTAssertEqual(kpi.dueCount, 4)          // #1, #2, #3, #6 (excludes #4 future & #5 stopped)
+        XCTAssertEqual(kpi.actualDoneCount, 2)   // #1 & #2
+        XCTAssertEqual(kpi.onTimeCount, 1)       // #1 only
+        XCTAssertEqual(kpi.lateDoneCount, 1)     // #2 only
+        XCTAssertEqual(kpi.planCompletionRate, 50) // round(2/4*100)
         XCTAssertEqual(WeeklyPlannerAnalytics.timingLabel(for: works[0], todayISO: today), "按时完成")
         XCTAssertEqual(WeeklyPlannerAnalytics.timingLabel(for: works[1], todayISO: today), "超期完成")
         XCTAssertEqual(WeeklyPlannerAnalytics.timingLabel(for: works[2], todayISO: today), "应完成未完成")
         XCTAssertEqual(WeeklyPlannerAnalytics.timingLabel(for: works[3], todayISO: today), "计划中")
         XCTAssertEqual(WeeklyPlannerAnalytics.timingLabel(for: works[4], todayISO: today), "已停止")
+        XCTAssertEqual(WeeklyPlannerAnalytics.dateDisplayText(for: works[0]), "12-09 → 2026-12-08")
+        XCTAssertEqual(WeeklyPlannerAnalytics.dateDisplayText(for: works[3]), "2026-12-12")
+        XCTAssertEqual(WeeklyPlannerAnalytics.dateDisplayText(for: works[5]), "—")
+    }
+
+    func testWebDashboardW50ExactParity() {
+        let today = "2026-12-08"
+        let groups = [
+            WeeklyGroup(id: 1, name: "任务规划系统组"),
+            WeeklyGroup(id: 2, name: "地面站网组"),
+            WeeklyGroup(id: 3, name: "算法组"),
+            WeeklyGroup(id: 4, name: "调度组"),
+            WeeklyGroup(id: 5, name: "遥测遥控系统组"),
+            WeeklyGroup(id: 6, name: "长管组"),
+        ]
+        var nextID = 1
+        var works: [WeeklyWork] = []
+        func add(group: String, count: Int, status: WeeklyWorkStatus, planned: String?, completed: String?) {
+            for _ in 0..<count {
+                works.append(WeeklyWork(
+                    id: nextID, ownerID: "u-\(group)", ownerName: "成员\(group)", groupID: group,
+                    weekKey: "2026-W50", itemType: .plan, title: "项\(nextID)",
+                    status: status, plannedDate: planned, completedDate: completed,
+                    progress: status == .completed ? 100 : 30
+                ))
+                nextID += 1
+            }
+        }
+        // Reproduce exact Web 2026-W50 breakdown:
+        // G1 任务规划系统组: total 16, done 7, due 9, actual 7 (78%) -> 7 done, 2 due-inProg (no plan), 7 future-inProg
+        add(group: "1", count: 7, status: .completed, planned: "2026-12-08", completed: "2026-12-08")
+        add(group: "1", count: 2, status: .inProgress, planned: nil, completed: nil)
+        add(group: "1", count: 7, status: .inProgress, planned: "2026-12-12", completed: nil)
+        // G2 地面站网组: total 32, done 5, due 10, actual 5 (50%) -> 5 done, 5 due-inProg (1 planned<=today, 4 nil), 21 future-inProg, 1 stopped
+        add(group: "2", count: 5, status: .completed, planned: nil, completed: "2026-12-07")
+        add(group: "2", count: 1, status: .inProgress, planned: "2026-12-08", completed: nil)
+        add(group: "2", count: 4, status: .inProgress, planned: nil, completed: nil)
+        add(group: "2", count: 21, status: .inProgress, planned: "2026-12-12", completed: nil)
+        add(group: "2", count: 1, status: .stopped, planned: nil, completed: nil)
+        // G3 算法组: total 15, done 7, due 10, actual 7 (70%) -> 7 done, 3 due-inProg (nil), 5 future-inProg
+        add(group: "3", count: 7, status: .completed, planned: "2026-12-07", completed: "2026-12-07")
+        add(group: "3", count: 3, status: .inProgress, planned: nil, completed: nil)
+        add(group: "3", count: 5, status: .inProgress, planned: "2026-12-11", completed: nil)
+        // G4 调度组: total 11, done 6, due 6, actual 6 (100%) -> 6 done, 5 future-inProg
+        add(group: "4", count: 6, status: .completed, planned: "2026-12-08", completed: "2026-12-08")
+        add(group: "4", count: 5, status: .inProgress, planned: "2026-12-12", completed: nil)
+        // G5 遥测遥控系统组: total 11, done 4, due 5, actual 4 (80%) -> 4 done, 1 due-inProg (nil), 6 future-inProg
+        add(group: "5", count: 4, status: .completed, planned: "2026-12-08", completed: "2026-12-08")
+        add(group: "5", count: 1, status: .inProgress, planned: nil, completed: nil)
+        add(group: "5", count: 6, status: .inProgress, planned: "2026-12-13", completed: nil)
+        // G6 长管组: total 10, done 3 (incl. 1 early-completed with planned 12-13 > today!), due 2, actual 2 (100%) -> 2 done, 1 future-done, 7 future-inProg
+        add(group: "6", count: 2, status: .completed, planned: nil, completed: "2026-12-04")
+        add(group: "6", count: 1, status: .completed, planned: "2026-12-13", completed: "2026-12-08")
+        add(group: "6", count: 7, status: .inProgress, planned: "2026-12-12", completed: nil)
+
+        let kpi = WeeklyPlannerAnalytics.kpi(for: works, todayISO: today)
+        XCTAssertEqual(kpi.total, 95)
+        XCTAssertEqual(kpi.done, 32)
+        XCTAssertEqual(kpi.overallRate, 34)
+        XCTAssertEqual(kpi.inProgress, 62)
+        XCTAssertEqual(kpi.planningCount, 61)
+        XCTAssertEqual(kpi.delayed, 0)
+        XCTAssertEqual(kpi.stopped, 1)
+        XCTAssertEqual(kpi.dueCount, 42)
+        XCTAssertEqual(kpi.actualDoneCount, 31)
+        XCTAssertEqual(kpi.futurePlanCount, 52)
+        XCTAssertEqual(kpi.planCompletionRate, 74)
+
+        let stats = WeeklyPlannerAnalytics.groupStats(works: works, groups: groups, profiles: [], todayISO: today)
+        XCTAssertEqual(stats.map(\.completionRate), [78, 50, 70, 100, 80, 100])
+        XCTAssertEqual(stats.map(\.due), [9, 10, 10, 6, 5, 2])
+        XCTAssertEqual(stats.map(\.actualDone), [7, 5, 7, 6, 4, 2])
     }
 
     func testRolePermissions() {
@@ -129,7 +208,7 @@ final class WeeklyPlannerTests: XCTestCase {
 
         let digest = WeeklyPlannerFormatter.wechatDigest(snapshot: snap, weekKey: wk, todayISO: today)
         XCTAssertTrue(digest.contains("部门周工作台"))
-        XCTAssertTrue(digest.contains("按时完成率"))
+        XCTAssertTrue(digest.contains("计划完成率"))
 
         let projected = WeeklyPlannerFormatter.projectedMeetingIssues(from: snap, weekKey: wk, todayISO: today)
         XCTAssertFalse(projected.isEmpty)

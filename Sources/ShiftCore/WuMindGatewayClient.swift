@@ -802,22 +802,22 @@ public struct WuMindGatewayClient: Sendable {
         registeredRole: String = "user"
     ) async throws -> WuMindRegistration {
         let url = try makeURL(base: gatewayURL, path: "/v1/account/register")
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
             "displayName": displayName,
             "registeredRole": registeredRole,
         ])
-        return try await performJSON(req)
+        return try await performJSON(req, retryOnTransientNetworkError: usesDefaultTransport)
     }
 
     public func fetchAccountStatus(gatewayURL: String, userToken: String) async throws -> WuMindAccountStatus {
         let url = try makeURL(base: gatewayURL, path: "/v1/account/me")
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         req.httpMethod = "GET"
         req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        return try await performJSON(req)
+        return try await performJSON(req, retryOnTransientNetworkError: usesDefaultTransport)
     }
 
     public func redeemVoucher(gatewayURL: String, userToken: String, code: String) async throws -> WuMindAccountStatus {
@@ -1175,13 +1175,13 @@ public struct WuMindGatewayClient: Sendable {
 
     public func claimPairingCode(gatewayURL: String, code: String) async throws -> WuMindRegistration {
         let url = try makeURL(base: gatewayURL, path: "/v1/sync/pair/claim")
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
             "code": code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         ])
-        return try await performJSON(req)
+        return try await performJSON(req, retryOnTransientNetworkError: usesDefaultTransport)
     }
 
     // MARK: - Automated Payment Orders & StoreKit 2 Apple IAP Verification
@@ -1366,21 +1366,37 @@ public struct WuMindGatewayClient: Sendable {
         }
     }
 
-    internal func performJSON<T: Decodable>(_ request: URLRequest, maxBytes: Int = 8 * 1024 * 1024) async throws -> T {
-        let data: Data
-        let response: URLResponse
-        do {
-            try Task.checkCancellation()
-            (data, response) = try await dataTransport(request)
-            try Task.checkCancellation()
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw GatewayError.network
+    internal func performJSON<T: Decodable>(
+        _ request: URLRequest,
+        maxBytes: Int = 8 * 1024 * 1024,
+        retryOnTransientNetworkError: Bool = false
+    ) async throws -> T {
+        let maxAttempts = retryOnTransientNetworkError ? 2 : 1
+        var data = Data()
+        var response: URLResponse?
+        for attempt in 1...maxAttempts {
+            do {
+                try Task.checkCancellation()
+                let result = try await dataTransport(request)
+                try Task.checkCancellation()
+                data = result.0
+                response = result.1
+                break
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if attempt < maxAttempts, Self.isTransientNetworkError(error) {
+                    try? await Task.sleep(nanoseconds: 650_000_000)
+                    continue
+                }
+                WuMindGatewayDiagnostics.recordNetworkError(error, host: request.url?.host)
+                throw GatewayError.network
+            }
         }
 
         guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
         if (200..<300).contains(http.statusCode) {
+            WuMindGatewayDiagnostics.clearNetworkError()
             guard data.count <= maxBytes,
                   let decoded = try? JSONDecoder().decode(T.self, from: data) else {
                 throw GatewayError.invalidResponse
@@ -1388,6 +1404,17 @@ public struct WuMindGatewayClient: Sendable {
             return decoded
         }
         throw Self.mapHTTPError(statusCode: http.statusCode, data: data)
+    }
+
+    internal static func isTransientNetworkError(_ error: Error) -> Bool {
+        guard let urlErr = error as? URLError else { return false }
+        switch urlErr.code {
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost, .dnsLookupFailed,
+             .cannotFindHost, .secureConnectionFailed, .notConnectedToInternet:
+            return true
+        default:
+            return false
+        }
     }
 
     private struct WireStreamError: Decodable {
@@ -1544,6 +1571,10 @@ public struct WuMindGatewayClient: Sendable {
         config.urlCache = nil
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 300
+        #if canImport(Darwin)
+        config.allowsConstrainedNetworkAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        #endif
         let session = URLSession(configuration: config, delegate: GatewayBlockRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
@@ -1602,13 +1633,76 @@ private enum WuMindGatewaySession {
         config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
-        config.timeoutIntervalForResource = 45
+        config.timeoutIntervalForRequest = 25
+        config.timeoutIntervalForResource = 60
+        #if canImport(Darwin)
+        config.allowsConstrainedNetworkAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        config.waitsForConnectivity = false
+        #endif
         return URLSession(configuration: config, delegate: GatewayBlockRedirects(), delegateQueue: nil)
     }()
 }
 
+/// Thread-safe network transport diagnostic snapshot so login/registration UI can explain
+/// why a request failed (e.g. Cloudflare `workers.dev` TLS/DNS block on Wi-Fi/hotspot) without altering `GatewayError`.
+public enum WuMindGatewayDiagnostics {
+    private final class Box: @unchecked Sendable {
+        let lock = NSLock()
+        var lastMessage: String?
+    }
+
+    private static let box = Box()
+
+    public static var lastNetworkErrorHint: String? {
+        box.lock.lock()
+        defer { box.lock.unlock() }
+        return box.lastMessage
+    }
+
+    public static func clearNetworkError() {
+        box.lock.lock()
+        box.lastMessage = nil
+        box.lock.unlock()
+    }
+
+    public static func recordNetworkError(_ error: Error, host: String?) {
+        let hint = formatHint(for: error, host: host)
+        box.lock.lock()
+        box.lastMessage = hint
+        box.lock.unlock()
+    }
+
+    public static func formatHint(for error: Error, host: String?) -> String {
+        let isWorkersDev = (host ?? "").lowercased().hasSuffix(".workers.dev")
+        guard let urlErr = error as? URLError else {
+            return isWorkersDev
+                ? "当前网络无法直连内置服务（*.workers.dev 可能被当前 Wi-Fi/运营商拦截），可切换网络或先以本机模式进入。"
+                : "网络请求失败，请检查网络连接后重试，或先以本机模式进入。"
+        }
+        switch urlErr.code {
+        case .notConnectedToInternet, .dataNotAllowed:
+            return "设备当前未连接网络，请检查 Wi-Fi 或移动网络权限，或先以本机模式进入。"
+        case .timedOut:
+            return isWorkersDev
+                ? "连接内置服务超时（当前网络可能限制访问 *.workers.dev）。可切换网络/开启代理后重试，或先以本机模式进入。"
+                : "连接内置服务超时，请稍后重试或先以本机模式进入。"
+        case .cannotFindHost, .dnsLookupFailed:
+            return isWorkersDev
+                ? "域名解析失败（当前网络 DNS 无法解析 *.workers.dev）。可切换网络或先以本机模式进入。"
+                : "无法解析内置服务域名，请检查网络 DNS 后重试。"
+        case .secureConnectionFailed, .serverCertificateUntrusted, .networkConnectionLost, .cannotConnectToHost:
+            return isWorkersDev
+                ? "与内置服务的 HTTPS 连接被中断（*.workers.dev 在部分网络下可能受限）。可切换网络/代理后重试，或先以本机模式进入。"
+                : "与内置服务的 HTTPS 连接中断（错误码 \(urlErr.code.rawValue)），请重试或先以本机模式进入。"
+        default:
+            return "连接内置服务失败（错误码 \(urlErr.code.rawValue)），可重试或先以本机模式进入。"
+        }
+    }
+}
+
 /// Dedicated session for streamed work-asset uploads. The shared JSON session caps whole-request time at
-/// 45 s, which made 50–100 MB uploads on slower networks fail deterministically.
+/// 60 s, which made 50–100 MB uploads on slower networks fail deterministically.
 internal enum WuMindGatewayUploadSession {
     static let shared: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -1618,6 +1712,10 @@ internal enum WuMindGatewayUploadSession {
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = 15 * 60
+        #if canImport(Darwin)
+        config.allowsConstrainedNetworkAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        #endif
         return URLSession(configuration: config, delegate: GatewayBlockRedirects(), delegateQueue: nil)
     }()
 }

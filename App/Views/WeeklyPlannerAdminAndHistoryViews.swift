@@ -4,13 +4,17 @@ import SwiftUI
 
 struct WeeklyHistoryAndLogsView: View {
     enum Mode: String, CaseIterable {
-        case history = "按人员历史"
+        case history = "历史工作"
         case logs = "操作记录"
     }
 
+    var embedded: Bool = false
+
     @EnvironmentObject private var store: AppStore
     @State private var mode: Mode = .history
+    @State private var selectedGroupID: String = ""
     @State private var selectedOwnerID: String = ""
+    @State private var selectedItemType: WeeklyItemType? = nil
     @State private var selectedStatus: WeeklyWorkStatus? = nil
     @State private var query = ""
     @State private var shareFile: WeeklyShareFile?
@@ -29,7 +33,10 @@ struct WeeklyHistoryAndLogsView: View {
     private var filteredWorks: [WeeklyWork] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return snap.works.filter { w in
+            let effGroup = w.groupID ?? snap.profile(for: w.ownerID)?.groupID ?? ""
+            if !selectedGroupID.isEmpty && effGroup != selectedGroupID { return false }
             if !selectedOwnerID.isEmpty && w.ownerID != selectedOwnerID { return false }
+            if let selectedItemType, w.itemType != selectedItemType { return false }
             if let selectedStatus, w.status != selectedStatus { return false }
             if !q.isEmpty {
                 let hay = [
@@ -38,6 +45,7 @@ struct WeeklyHistoryAndLogsView: View {
                     w.meetingNote ?? "",
                     w.weekKey,
                     w.ownerName ?? snap.profile(for: w.ownerID)?.displayName ?? "",
+                    snap.groupName(for: effGroup) ?? "",
                 ]
                 if !hay.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return false }
             }
@@ -45,6 +53,7 @@ struct WeeklyHistoryAndLogsView: View {
         }
         .sorted {
             if $0.weekKey != $1.weekKey { return $0.weekKey > $1.weekKey }
+            if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
             return $0.createdAt > $1.createdAt
         }
     }
@@ -54,17 +63,70 @@ struct WeeklyHistoryAndLogsView: View {
         return dict.keys.sorted(by: >).map { ($0, dict[$0] ?? []) }
     }
 
+    private var hasActiveFilters: Bool {
+        !selectedGroupID.isEmpty || !selectedOwnerID.isEmpty || selectedItemType != nil || selectedStatus != nil || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
-        List {
+        let listView = List {
             Section {
-                Picker("视图", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { m in
-                        Text(m.rawValue).tag(m)
+                HStack(spacing: DS.Space.s) {
+                    Picker("视图", selection: $mode) {
+                        ForEach(Mode.allCases, id: \.self) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if embedded {
+                        Menu {
+                            Button {
+                                exportCSV(works: filteredWorks, label: selectedOwnerID.isEmpty ? "筛选结果" : (snap.profile(for: selectedOwnerID)?.displayName ?? "个人"))
+                            } label: {
+                                Label("导出当前筛选（22 列 CSV）", systemImage: "tablecells")
+                            }
+                            .disabled(filteredWorks.isEmpty)
+
+                            Button {
+                                exportCSV(works: snap.works, label: "部门全量")
+                            } label: {
+                                Label("导出全部历史（22 列 CSV）", systemImage: "square.and.arrow.up")
+                            }
+                            .disabled(snap.works.isEmpty)
+                        } label: {
+                            Label("导出", systemImage: "square.and.arrow.up")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(DS.Palette.accentSoft, in: Capsule())
+                                .foregroundStyle(DS.Palette.accent)
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 .listRowBackground(Color.clear)
+            }
+
+            if embedded {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField(mode == .history ? "搜工作内容、人员、分组或周次" : "搜操作人、动作或目标", text: $query)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                        if !query.isEmpty {
+                            Button {
+                                query = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("清除搜索词")
+                        }
+                    }
+                }
             }
 
             if mode == .history {
@@ -73,34 +135,43 @@ struct WeeklyHistoryAndLogsView: View {
                 logsContent
             }
         }
-        .searchable(text: $query, prompt: mode == .history ? "搜工作内容、备注或周次" : "搜操作人、动作或目标")
         .appList()
-        .hidesFloatingTabBar()
-        .navigationTitle("历史与导出")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Menu {
-                    Button {
-                        exportCSV(works: filteredWorks, label: selectedOwnerID.isEmpty ? "筛选结果" : (snap.profile(for: selectedOwnerID)?.displayName ?? "个人"))
-                    } label: {
-                        Label("导出当前筛选（22 列 CSV）", systemImage: "tablecells")
-                    }
-                    .disabled(filteredWorks.isEmpty)
-
-                    Button {
-                        exportCSV(works: snap.works, label: "部门全量")
-                    } label: {
-                        Label("导出全部历史（22 列 CSV）", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(snap.works.isEmpty)
-                } label: {
-                    Label("导出 CSV", systemImage: "square.and.arrow.up")
-                }
-            }
+        .refreshable {
+            _ = await store.refreshWeeklyPlanner(silent: false)
         }
         .sheet(item: $shareFile) { file in
             ActivityView(items: [file.url])
+        }
+
+        if embedded {
+            listView
+        } else {
+            listView
+                .searchable(text: $query, prompt: mode == .history ? "搜工作内容、人员、分组或周次" : "搜操作人、动作或目标")
+                .hidesFloatingTabBar()
+                .navigationTitle("历史与记录")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Menu {
+                            Button {
+                                exportCSV(works: filteredWorks, label: selectedOwnerID.isEmpty ? "筛选结果" : (snap.profile(for: selectedOwnerID)?.displayName ?? "个人"))
+                            } label: {
+                                Label("导出当前筛选（22 列 CSV）", systemImage: "tablecells")
+                            }
+                            .disabled(filteredWorks.isEmpty)
+
+                            Button {
+                                exportCSV(works: snap.works, label: "部门全量")
+                            } label: {
+                                Label("导出全部历史（22 列 CSV）", systemImage: "square.and.arrow.up")
+                            }
+                            .disabled(snap.works.isEmpty)
+                        } label: {
+                            Label("导出 CSV", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
         }
     }
 
@@ -109,16 +180,26 @@ struct WeeklyHistoryAndLogsView: View {
         let kpi = WeeklyPlannerAnalytics.kpi(for: filteredWorks, todayISO: todayISO)
 
         Section {
-            Picker("人员筛选", selection: $selectedOwnerID) {
-                Text("全部人员").tag("")
-                ForEach(allMembers) { m in
-                    Text(m.deleted ? "\(m.displayName)（已移出）" : m.displayName).tag(m.userID)
-                }
-            }
-
+            // 分组筛选
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.Space.xs) {
-                    filterChip(title: "全部", active: selectedStatus == nil) { selectedStatus = nil }
+                    filterChip(title: "全部分组", active: selectedGroupID.isEmpty) { selectedGroupID = "" }
+                    ForEach(snap.groups) { g in
+                        filterChip(title: g.name, active: selectedGroupID == g.idString) { selectedGroupID = g.idString }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            // 类型 + 状态筛选
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DS.Space.xs) {
+                    filterChip(title: "全部类型", active: selectedItemType == nil) { selectedItemType = nil }
+                    ForEach(WeeklyItemType.allCases, id: \.self) { t in
+                        filterChip(title: t.shortLabel, active: selectedItemType == t) { selectedItemType = t }
+                    }
+                    Divider().frame(height: 16)
+                    filterChip(title: "全部状态", active: selectedStatus == nil) { selectedStatus = nil }
                     ForEach(WeeklyWorkStatus.allCases, id: \.self) { st in
                         filterChip(title: st.label, active: selectedStatus == st) { selectedStatus = st }
                     }
@@ -126,11 +207,35 @@ struct WeeklyHistoryAndLogsView: View {
                 .padding(.vertical, 2)
             }
 
+            HStack {
+                Picker("人员筛选", selection: $selectedOwnerID) {
+                    Text("全部人员").tag("")
+                    ForEach(allMembers) { m in
+                        Text(m.deleted ? "\(m.displayName)（已移出）" : m.displayName).tag(m.userID)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Spacer()
+
+                if hasActiveFilters {
+                    Button("重置筛选") {
+                        selectedGroupID = ""
+                        selectedOwnerID = ""
+                        selectedItemType = nil
+                        selectedStatus = nil
+                        query = ""
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                }
+            }
+
             HStack(spacing: DS.Space.m) {
-                statPill(label: "匹配", value: "\(kpi.total)", color: DS.Palette.accent)
+                statPill(label: "匹配总数", value: "\(kpi.total)", color: DS.Palette.accent)
                 statPill(label: "已完成", value: "\(kpi.done)", color: DS.Palette.success)
-                statPill(label: "延期", value: "\(kpi.delayed)", color: DS.Palette.danger)
-                statPill(label: "按时率", value: "\(kpi.planCompletionRate)%", color: .indigo)
+                statPill(label: "计划中", value: "\(kpi.planningCount)", color: DS.Palette.info)
+                statPill(label: "计划完成率", value: "\(kpi.planCompletionRate)%", color: .indigo)
             }
             .padding(.vertical, 2)
         }
@@ -140,7 +245,7 @@ struct WeeklyHistoryAndLogsView: View {
                 AppEmptyStateCard(
                     icon: "clock.arrow.circlepath",
                     title: "没有匹配的历史工作",
-                    message: "调整人员、状态或关键词后再试。"
+                    message: "调整分组、人员、类型、状态或关键词后再试。"
                 )
             }
         } else {
@@ -160,42 +265,59 @@ struct WeeklyHistoryAndLogsView: View {
     @ViewBuilder
     private func historyRow(_ w: WeeklyWork) -> some View {
         let owner = w.ownerName ?? snap.profile(for: w.ownerID)?.displayName ?? "未知"
-        let grp = snap.groupName(for: w.groupID ?? snap.profile(for: w.ownerID)?.groupID)
+        let grp = snap.groupName(for: w.groupID ?? snap.profile(for: w.ownerID)?.groupID) ?? "未分组"
         let timing = WeeklyPlannerAnalytics.timingLabel(for: w, todayISO: todayISO)
+        let dateText = WeeklyPlannerAnalytics.dateDisplayText(for: w)
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: DS.Space.xs) {
-                WeeklyTagPill(text: w.itemType.shortLabel, color: WeeklyPlannerStyle.color(for: w.itemType))
-                Text(w.title)
-                    .font(DS.Font.callout)
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 4)
-                WeeklyStatusBadge(status: w.status)
-            }
-            if let desc = w.description, !desc.isEmpty {
-                Text(desc)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-            }
-            if let note = w.meetingNote, !note.isEmpty {
-                Label("例会备注：\(note)", systemImage: "text.bubble")
-                    .font(.caption)
-                    .foregroundStyle(DS.Palette.accent)
-            }
-            HStack(spacing: DS.Space.xs) {
-                Text(grp.map { "\(owner) · \($0)" } ?? owner)
-                Text("· \(w.progress)%")
-                Text("· \(timing)")
-                Spacer(minLength: 0)
-                if let planned = w.plannedDate {
-                    Text("计划 \(planned.suffix(5))")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(owner)
+                        .font(DS.Font.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(grp)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
+                .frame(minWidth: 68, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(w.title)
+                        .font(DS.Font.callout)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let desc = w.description, !desc.isEmpty {
+                        Text(desc)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                    }
+                    if let note = w.meetingNote, !note.isEmpty {
+                        Label("例会备注：\(note)", systemImage: "text.bubble")
+                            .font(.caption)
+                            .foregroundStyle(DS.Palette.accent)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+
+            HStack(spacing: DS.Space.xs) {
+                WeeklyTagPill(text: w.itemType.shortLabel, color: WeeklyPlannerStyle.color(for: w.itemType))
+                WeeklyStatusBadge(status: w.status)
+                Text("\(w.progress)%")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text("· \(timing)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(dateText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder
@@ -277,9 +399,11 @@ struct WeeklyHistoryAndLogsView: View {
     }
 }
 
-// MARK: - 组织与权限管理（对应 WorkBuddy Admin.tsx：待审批 / 分组 / 成员 / 移出恢复）
+// MARK: - 组织与权限管理（对应 WorkBuddy Admin.tsx：全员可看组织架构 + 管理员审批/增删改）
 
 struct WeeklyAdminView: View {
+    var embedded: Bool = false
+
     @EnvironmentObject private var store: AppStore
 
     @State private var editingGroup: WeeklyGroup?
@@ -290,6 +414,7 @@ struct WeeklyAdminView: View {
 
     private var snap: WeeklyPlannerSnapshot { store.weeklyPlanner.snapshot }
     private var me: WeeklyProfile? { store.weeklyPlannerMe }
+    private var canManage: Bool { WeeklyPermissions.canManageSettings(me: me) }
 
     private var pendingMembers: [WeeklyProfile] {
         snap.profiles.filter { !$0.deleted && !$0.approved }
@@ -309,68 +434,77 @@ struct WeeklyAdminView: View {
     }
 
     var body: some View {
-        List {
-            if !WeeklyPermissions.canManageSettings(me: me) {
+        let listContent = List {
+            if !canManage {
                 Section {
-                    AppEmptyStateCard(
-                        icon: "lock.shield",
-                        title: "仅管理员 / 主任 / 副主任可管理组织设置",
-                        message: "当前角色：\(me?.role.label ?? "未建档")。"
-                    )
-                }
-            } else {
-                // 1. 待审批成员
-                if !pendingMembers.isEmpty {
-                    Section {
-                        ForEach(pendingMembers) { p in
-                            HStack(spacing: DS.Space.s) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(p.displayName)
-                                        .font(DS.Font.callout)
-                                    Text("申请加入：\(snap.groupName(for: p.groupID) ?? "未选择分组")")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button("拒绝", role: .destructive) {
-                                    Task { await store.approveWeeklyMember(p, pass: false) }
-                                }
-                                .buttonStyle(.bordered)
-                                .font(.caption.weight(.semibold))
-
-                                Button("批准") {
-                                    Task { await store.approveWeeklyMember(p, pass: true) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(DS.Palette.success)
-                                .font(.caption.weight(.semibold))
-                            }
-                            .padding(.vertical, 2)
+                    HStack(spacing: DS.Space.s) {
+                        Image(systemName: "person.badge.shield.checkmark")
+                            .foregroundStyle(DS.Palette.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("当前角色：\(me?.role.label ?? "未建档")（只读查看组织架构）")
+                                .font(DS.Font.callout)
+                            Text("分组调整、角色授权与新成员审批由管理员 / 主任 / 副主任操作。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                    } header: {
-                        Label("待审批新成员（\(pendingMembers.count)）", systemImage: "person.badge.clock")
-                            .foregroundStyle(DS.Palette.warning)
                     }
+                    .padding(.vertical, 2)
                 }
+            }
 
-                // 2. 分组管理
+            // 1. 待审批成员（管理员可见）
+            if canManage && !pendingMembers.isEmpty {
                 Section {
-                    ForEach(snap.groups) { g in
-                        let count = activeMembers.filter { $0.groupID == g.idString }.count
+                    ForEach(pendingMembers) { p in
                         HStack(spacing: DS.Space.s) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(g.name)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(p.displayName)
                                     .font(DS.Font.callout)
-                                if let desc = g.description, !desc.isEmpty {
-                                    Text(desc)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                                Text("申请加入：\(snap.groupName(for: p.groupID) ?? "未选择分组")")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("\(count) 人")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            Button("拒绝", role: .destructive) {
+                                Task { await store.approveWeeklyMember(p, pass: false) }
+                            }
+                            .buttonStyle(.bordered)
+                            .font(.caption.weight(.semibold))
+
+                            Button("批准") {
+                                Task { await store.approveWeeklyMember(p, pass: true) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(DS.Palette.success)
+                            .font(.caption.weight(.semibold))
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Label("待审批新成员（\(pendingMembers.count)）", systemImage: "person.badge.clock")
+                        .foregroundStyle(DS.Palette.warning)
+                }
+            }
+
+            // 2. 分组架构（全员可见，管理员可增删改）
+            Section {
+                ForEach(snap.groups) { g in
+                    let count = activeMembers.filter { $0.groupID == g.idString }.count
+                    HStack(spacing: DS.Space.s) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(g.name)
+                                .font(DS.Font.callout)
+                            if let desc = g.description, !desc.isEmpty {
+                                Text(desc)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Text("\(count) 人")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if canManage {
                             Button {
                                 editingGroup = g
                             } label: {
@@ -381,7 +515,9 @@ struct WeeklyAdminView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("编辑分组\(g.name)")
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if canManage {
                             Button(role: .destructive) {
                                 groupToDelete = g
                             } label: {
@@ -389,92 +525,83 @@ struct WeeklyAdminView: View {
                             }
                         }
                     }
+                }
 
+                if canManage {
                     Button {
                         addingGroup = true
                     } label: {
                         Label("新建分组", systemImage: "plus.circle.fill")
                     }
-                } header: {
-                    Text("部门分组（\(snap.groups.count)）")
                 }
+            } header: {
+                Text("部门分组（\(snap.groups.count)）")
+            }
 
-                // 3. 在职成员
-                Section {
-                    ForEach(activeMembers) { member in
-                        let isSelf = member.userID == me?.userID
-                        let groupName = snap.groupName(for: member.groupID) ?? "未分组"
-                        let managedLabel = WeeklyPermissions.managedGroupsLabel(for: member, groups: snap.groups)
+            // 3. 在职成员（全员可见，管理员可编辑与移出）
+            Section {
+                ForEach(activeMembers) { member in
+                    let isSelf = member.userID == me?.userID
+                    let groupName = snap.groupName(for: member.groupID) ?? "未分组"
+                    let managedLabel = WeeklyPermissions.managedGroupsLabel(for: member, groups: snap.groups)
 
-                        Button {
-                            editingMember = member
-                        } label: {
-                            HStack(spacing: DS.Space.s) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(member.displayName)
-                                            .font(DS.Font.callout)
-                                            .foregroundStyle(.primary)
-                                        if isSelf {
-                                            WeeklyTagPill(text: "我", color: DS.Palette.accent)
-                                        }
-                                        WeeklyTagPill(text: member.role.label, color: WeeklyPlannerStyle.color(for: member.role))
-                                    }
-                                    Text("所属：\(groupName)" + (managedLabel != "—" ? " · 分管：\(managedLabel)" : ""))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
+                    Group {
+                        if canManage {
+                            Button {
+                                editingMember = member
+                            } label: {
+                                memberRowBody(member: member, isSelf: isSelf, groupName: groupName, managedLabel: managedLabel, showChevron: true)
                             }
+                        } else {
+                            memberRowBody(member: member, isSelf: isSelf, groupName: groupName, managedLabel: managedLabel, showChevron: false)
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if WeeklyPermissions.canRemoveMember(me: me) && !isSelf {
-                                Button(role: .destructive) {
-                                    memberToDelete = member
-                                } label: {
-                                    Label("移出", systemImage: "person.badge.minus")
-                                }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if canManage && WeeklyPermissions.canRemoveMember(me: me) && !isSelf {
+                            Button(role: .destructive) {
+                                memberToDelete = member
+                            } label: {
+                                Label("移出", systemImage: "person.badge.minus")
                             }
                         }
                     }
-                } header: {
-                    Text("在职成员（\(activeMembers.count)）")
-                } footer: {
+                }
+            } header: {
+                Text("在职成员（\(activeMembers.count)）")
+            } footer: {
+                if canManage {
                     Text("点击成员可修改姓名、职务、所属分组及分管分组；管理员/主任左滑可软删除移出，历史工作记录完整保留。")
                 }
+            }
 
-                // 4. 已移出成员（可恢复）
-                if !deletedMembers.isEmpty {
-                    Section("已移出成员（\(deletedMembers.count)）") {
-                        ForEach(deletedMembers) { member in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(member.displayName)
-                                        .font(DS.Font.callout)
-                                        .foregroundStyle(.secondary)
-                                    Text(member.role.label)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button("恢复") {
-                                    Task { await store.restoreWeeklyMember(member) }
-                                }
-                                .buttonStyle(.bordered)
-                                .font(.caption.weight(.semibold))
+            // 4. 已移出成员（管理员可见）
+            if canManage && !deletedMembers.isEmpty {
+                Section("已移出成员（\(deletedMembers.count)）") {
+                    ForEach(deletedMembers) { member in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(member.displayName)
+                                    .font(DS.Font.callout)
+                                    .foregroundStyle(.secondary)
+                                Text(member.role.label)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
+                            Spacer()
+                            Button("恢复") {
+                                Task { await store.restoreWeeklyMember(member) }
+                            }
+                            .buttonStyle(.bordered)
+                            .font(.caption.weight(.semibold))
                         }
                     }
                 }
             }
         }
         .appList()
-        .hidesFloatingTabBar()
-        .navigationTitle("组织与权限管理")
-        .navigationBarTitleDisplayMode(.inline)
+        .refreshable {
+            _ = await store.refreshWeeklyPlanner(silent: false)
+        }
         .sheet(isPresented: $addingGroup) {
             WeeklyGroupEditorSheet(group: nil)
         }
@@ -509,6 +636,42 @@ struct WeeklyAdminView: View {
             Button("取消", role: .cancel) { memberToDelete = nil }
         } message: {
             Text("移出后该成员的历史周报仍完整保留，随时可在下方「已移出成员」中恢复。")
+        }
+
+        if embedded {
+            listContent
+        } else {
+            listContent
+                .hidesFloatingTabBar()
+                .navigationTitle("组织与权限")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    @ViewBuilder
+    private func memberRowBody(member: WeeklyProfile, isSelf: Bool, groupName: String,
+                               managedLabel: String, showChevron: Bool) -> some View {
+        HStack(spacing: DS.Space.s) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(member.displayName)
+                        .font(DS.Font.callout)
+                        .foregroundStyle(.primary)
+                    if isSelf {
+                        WeeklyTagPill(text: "我", color: DS.Palette.accent)
+                    }
+                    WeeklyTagPill(text: member.role.label, color: WeeklyPlannerStyle.color(for: member.role))
+                }
+                Text("所属：\(groupName)" + (managedLabel != "—" ? " · 分管：\(managedLabel)" : ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if showChevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
         }
     }
 }

@@ -411,4 +411,30 @@ final class WuMindGatewayAndAttachmentTests: XCTestCase {
         XCTAssertEqual(MultiProviderAIClient.parseSSELine(provider: .claude, line: claudeThink).reasoning, "深度推演")
         XCTAssertEqual(MultiProviderAIClient.parseSSELine(provider: .claude, line: claudeText).content, "最终回答")
     }
+
+    func testGatewayDiagnosticsExplainsWorkersDevAndOfflineHints() {
+        WuMindGatewayDiagnostics.clearNetworkError()
+        XCTAssertNil(WuMindGatewayDiagnostics.lastNetworkErrorHint)
+
+        let workersHint = WuMindGatewayDiagnostics.formatHint(
+            for: URLError(.timedOut),
+            host: "wumind-billing-gateway.wuyong9494.workers.dev"
+        )
+        XCTAssertTrue(workersHint.contains("*.workers.dev"))
+        XCTAssertTrue(workersHint.contains("本机模式"))
+
+        let offlineHint = WuMindGatewayDiagnostics.formatHint(
+            for: URLError(.notConnectedToInternet),
+            host: "wumind-billing-gateway.wuyong9494.workers.dev"
+        )
+        XCTAssertTrue(offlineHint.contains("未连接网络"))
+
+        WuMindGatewayDiagnostics.recordNetworkError(
+            URLError(.cannotFindHost),
+            host: "wumind-billing-gateway.wuyong9494.workers.dev"
+        )
+        XCTAssertTrue(WuMindGatewayDiagnostics.lastNetworkErrorHint?.contains("DNS") == true)
+        WuMindGatewayDiagnostics.clearNetworkError()
+        XCTAssertNil(WuMindGatewayDiagnostics.lastNetworkErrorHint)
+    }
 }

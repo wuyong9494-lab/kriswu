@@ -37,14 +37,50 @@ struct ShiftDisplay {
     var symbol: String
     var color: Color
 
+    init(name: String, emoji: String, symbol: String, color: Color) {
+        self.name = name
+        self.emoji = emoji
+        self.symbol = symbol
+        self.color = color
+    }
+
     init?(raw: String?, matcher: ShiftMatcher) {
         guard let raw, !raw.isEmpty else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "未排班" || trimmed == "未排" || trimmed == "无分工" {
+            self = Self.offDutyUnassigned(matcher: matcher)
+            return
+        }
         let type = matcher.match(raw)
         // 和通知用同一套规则：简写（"白"）显示类型名，"组D"、"调休" 等照原文显示
-        name = matcher.displayName(raw)
+        let resolvedName = matcher.displayName(raw)
+        if resolvedName == "未排班" || resolvedName == "未排" || resolvedName == "无分工" {
+            self = Self.offDutyUnassigned(matcher: matcher)
+            return
+        }
+        name = resolvedName
         emoji = type?.emoji ?? "📌"
         symbol = type?.symbol ?? "pin.fill"
         color = type.map { Color(hex: $0.colorHex) } ?? .gray
+    }
+
+    /// 统一「未排 / 未排班 / 无分工」的绿色休息态视觉（颜色与图标 100% 对齐网站「无分工」）
+    static func offDutyUnassigned(matcher: ShiftMatcher) -> ShiftDisplay {
+        let off = matcher.match("无分工")
+        return ShiftDisplay(
+            name: "无分工",
+            emoji: off?.emoji ?? "🛌",
+            symbol: off?.symbol ?? "bed.double.fill",
+            color: off.map { Color(hex: $0.colorHex) } ?? Color(hex: "#7ED321")
+        )
+    }
+
+    /// 优先展示当日排班；若当日已被排班表覆盖但未分配岗位（nil / 未排 / 未排班），统一展示为绿色「无分工」
+    static func resolved(raw: String?, covered: Bool, matcher: ShiftMatcher) -> ShiftDisplay? {
+        if let direct = ShiftDisplay(raw: raw, matcher: matcher) {
+            return direct
+        }
+        return covered ? offDutyUnassigned(matcher: matcher) : nil
     }
 }
 

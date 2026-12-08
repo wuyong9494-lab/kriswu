@@ -1218,6 +1218,16 @@ final class WuMindStore: ObservableObject {
 
         // Offline / gateway-not-yet-configured fallback: create local registration profile so user can use Own API
         // and auto-bind to D1 once gateway URL is configured.
+        registerLocalWuMindProfile(displayName: cleanName, role: resolvedRole)
+        return ""
+    }
+
+    /// Creates a local-only WuMind profile (`WM-LOC-*`) so users can enter WuMind immediately
+    /// (for Own API keys, offline drafts, or later cloud binding) when the built-in gateway is unreachable.
+    func registerLocalWuMindProfile(displayName: String, role: String? = nil) {
+        let cleanName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else { return }
+        let resolvedRole = role ?? (AppAccountManager.shared.isExternalRestricted ? "external" : "internal_duty")
         registeredDisplayName = cleanName
         registeredRole = resolvedRole
         if managedAccountID.isEmpty {
@@ -1230,7 +1240,6 @@ final class WuMindStore: ObservableObject {
             WuMindWorksStore.shared.reloadForCurrentAccount()
         }
         scheduleSave()
-        return ""
     }
 
     @discardableResult
@@ -4878,6 +4887,21 @@ final class WuMindStore: ObservableObject {
         }
         managedAccountID = reg.userID
         managedBalanceYuan = reg.balanceYuan
+        if let name = reg.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            registeredDisplayName = name
+        } else if registeredDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            registeredDisplayName = AppStore.shared.myRosterName ?? reg.userID
+        }
+        if let role = reg.registeredRole, !role.isEmpty {
+            registeredRole = role
+        } else if registeredRole.isEmpty {
+            registeredRole = AppAccountManager.shared.isExternalRestricted ? "external" : "internal_duty"
+        }
+        if activeStorageOwnerID != currentStorageOwnerID {
+            reloadForCurrentAccount()
+        } else {
+            WuMindWorksStore.shared.reloadForCurrentAccount()
+        }
         scheduleSave()
         try? await refreshManagedAccount()
         return reg

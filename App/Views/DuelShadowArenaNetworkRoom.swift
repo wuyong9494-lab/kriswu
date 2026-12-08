@@ -597,7 +597,7 @@ struct DuelShadowArenaNetworkRoomView: View {
             .accessibilityIdentifier("duel.network.leave")
             Spacer()
             VStack(spacing: 2) {
-                Text(model.nearbyMode ? "裂隙对决 · 面对面联机" : "裂隙对决 · 远程联机").font(.headline)
+                Text(model.nearbyMode ? "\(DuelBrandIdentity.displayTitle) · 面对面联机" : "\(DuelBrandIdentity.displayTitle) · 远程联机").font(.headline)
                 Text(room.code.map { "房间号 \($0)" } ?? "本地局域网 / 蓝牙")
                     .font(.caption).foregroundStyle(.white.opacity(0.7))
             }
@@ -726,7 +726,7 @@ struct DuelShadowArenaNetworkRoomView: View {
                 .tint(.orange)
         case .browsing, .joining:
             if room.rooms.isEmpty {
-                ProgressView("正在搜索附近的裂隙对决房间…").tint(.orange)
+                ProgressView("正在搜索附近的\(DuelBrandIdentity.displayTitle)房间…").tint(.orange)
             }
             ForEach(room.rooms) { nearby in
                 Button {

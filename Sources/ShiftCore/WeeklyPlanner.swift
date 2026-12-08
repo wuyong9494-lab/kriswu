@@ -576,6 +576,27 @@ public enum WeeklyWeek {
         return out
     }
 
+    public static func sundayDate(of weekKey: String) -> Date? {
+        guard let mon = mondayDate(of: weekKey) else { return nil }
+        return isoCalendar.date(byAdding: .day, value: 6, to: mon)
+    }
+
+    public static func availableWeeks(from works: [WeeklyWork], around anchorWeek: String) -> [String] {
+        var set = Set(works.map(\.weekKey).filter { !$0.isEmpty })
+        for delta in -8...4 {
+            let wk = shift(anchorWeek, by: delta)
+            if !wk.isEmpty { set.insert(wk) }
+        }
+        return set.sorted(by: >)
+    }
+
+    public static func rangeSummaryText(from weekFrom: String, to weekTo: String) -> String {
+        let start = range(of: weekFrom)?.start ?? weekFrom
+        let end = range(of: weekTo)?.end ?? weekTo
+        let span = (weekFrom == weekTo) ? weekFrom : "\(weekFrom) ~ \(weekTo)"
+        return "\(start) ~ \(end) (\(span))"
+    }
+
     public static func todayISO(_ date: Date = Date(), timeZone: TimeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current) -> String {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
@@ -643,11 +664,49 @@ public enum WeeklyPlannerAnalytics {
         public var delayed: Int
         public var stopped: Int
         public var overallRate: Int
+        /// 计划中：未完成且未延期/未到期（与网页版「计划中」卡片完全一致）
         public var planningCount: Int
+        /// 应统计：非停止项中排除计划时间晚于今天的项（包含无计划时间项与计划时间 ≤ 今天项）
         public var dueCount: Int
+        /// 实际完成（完成时间 ≤ 今天）：应统计范围内已完成且完成时间 ≤ 今天（无完成时间按已完成计）
+        public var actualDoneCount: Int
+        /// 未来计划不计：非停止项中计划时间晚于今天的项（不计入完成率分母）
+        public var futurePlanCount: Int
+        /// 按时完成数（计划时间与完成时间均存在且 完成时间 ≤ 计划时间），供明细与旧调用兼容
         public var onTimeCount: Int
         public var lateDoneCount: Int
+        /// 计划完成率 = round(actualDoneCount / dueCount * 100)，与网页版 100% 一致
         public var planCompletionRate: Int
+
+        public init(
+            total: Int,
+            done: Int,
+            inProgress: Int,
+            delayed: Int,
+            stopped: Int,
+            overallRate: Int,
+            planningCount: Int,
+            dueCount: Int,
+            actualDoneCount: Int,
+            futurePlanCount: Int,
+            onTimeCount: Int,
+            lateDoneCount: Int,
+            planCompletionRate: Int
+        ) {
+            self.total = total
+            self.done = done
+            self.inProgress = inProgress
+            self.delayed = delayed
+            self.stopped = stopped
+            self.overallRate = overallRate
+            self.planningCount = planningCount
+            self.dueCount = dueCount
+            self.actualDoneCount = actualDoneCount
+            self.futurePlanCount = futurePlanCount
+            self.onTimeCount = onTimeCount
+            self.lateDoneCount = lateDoneCount
+            self.planCompletionRate = planCompletionRate
+        }
     }
 
     public struct GroupStat: Equatable, Identifiable, Sendable {
@@ -655,7 +714,11 @@ public enum WeeklyPlannerAnalytics {
         public var name: String
         public var total: Int
         public var done: Int
+        /// 应统计（排除停止与计划时间 > 今天）
         public var due: Int
+        /// 实际完成（完成时间 ≤ 今天，属应统计范围）
+        public var actualDone: Int
+        /// 兼容旧调用点（等同于 actualDone）
         public var onTime: Int
         public var completionRate: Int
     }
@@ -666,6 +729,8 @@ public enum WeeklyPlannerAnalytics {
         public var total: Int
         public var done: Int
         public var delayed: Int
+        public var due: Int
+        public var actualDone: Int
         public var completionRate: Int
     }
 
@@ -676,6 +741,15 @@ public enum WeeklyPlannerAnalytics {
         public var total: Int
         public var matched: Int
         public var delayed: Int
+
+        public var ratio: Double {
+            guard total > 0 else { return 0 }
+            return min(1.0, max(0.0, Double(matched) / Double(total)))
+        }
+
+        public var ratioPercent: Int {
+            Int((ratio * 100.0).rounded())
+        }
     }
 
     public static func isPending(_ w: WeeklyWork) -> Bool {
@@ -689,9 +763,26 @@ public enum WeeklyPlannerAnalytics {
         return false
     }
 
-    public static func isDue(_ w: WeeklyWork, todayISO: String) -> Bool {
+    /// 计划时间晚于今天（非停止项）：网页版统计为「未来计划 X 项不计」，不进入完成率分母。
+    public static func isFuturePlanned(_ w: WeeklyWork, todayISO: String) -> Bool {
         guard w.status != .stopped, let planned = w.plannedDate, !planned.isEmpty else { return false }
-        return planned <= todayISO
+        return planned > todayISO
+    }
+
+    /// 应统计项（与 WorkBuddy Dashboard.tsx 100% 同口径）：
+    /// 非停止项中，排除计划时间晚于今天的未来计划项（无计划时间或计划时间 ≤ 今天均计入应统计）。
+    public static func isDue(_ w: WeeklyWork, todayISO: String) -> Bool {
+        guard w.status != .stopped else { return false }
+        return !isFuturePlanned(w, todayISO: todayISO)
+    }
+
+    /// 实际完成（完成时间 ≤ 今天）：属于应统计范围、状态已完成，且完成时间未晚于今天（无完成时间则按已完成计）。
+    public static func isActualCompleted(_ w: WeeklyWork, todayISO: String) -> Bool {
+        guard isDue(w, todayISO: todayISO), w.status == .completed else { return false }
+        if let completed = w.completedDate, !completed.isEmpty {
+            return completed <= todayISO
+        }
+        return true
     }
 
     public static func isOnTimeCompleted(_ w: WeeklyWork) -> Bool {
@@ -699,6 +790,11 @@ public enum WeeklyPlannerAnalytics {
               let planned = w.plannedDate, !planned.isEmpty,
               let completed = w.completedDate, !completed.isEmpty else { return false }
         return completed <= planned
+    }
+
+    /// 计划清单命中判定：计划完成时间未到、当前尚未完成的工作（对应网页版「计划清单」）。
+    public static func isPendingFuturePlan(_ w: WeeklyWork, todayISO: String) -> Bool {
+        isPending(w) && !isOverdue(w, todayISO: todayISO)
     }
 
     public static func timingLabel(for w: WeeklyWork, todayISO: String) -> String {
@@ -713,6 +809,25 @@ public enum WeeklyPlannerAnalytics {
             guard let planned = w.plannedDate, !planned.isEmpty else { return "计划中（未填计划时间）" }
             return planned <= todayISO ? "应完成未完成" : "计划中"
         }
+    }
+
+    /// 日期变更展示文本（与网页版「历史与记录」一致，如 `12-13 → 2026-12-08`、`— → 2026-12-04`、`2026-12-11`、`—`）
+    public static func dateDisplayText(for w: WeeklyWork) -> String {
+        let planned = w.plannedDate?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let completed = w.completedDate?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasP = (planned?.isEmpty == false)
+        let hasC = (completed?.isEmpty == false)
+        if hasP, let p = planned, hasC, let c = completed {
+            let shortP = p.count >= 10 ? String(p.suffix(5)) : p
+            return "\(shortP) → \(c)"
+        }
+        if hasC, let c = completed {
+            return "— → \(c)"
+        }
+        if hasP, let p = planned {
+            return p
+        }
+        return "—"
     }
 
     public static func worksInRange(_ works: [WeeklyWork], from weekFrom: String, to weekTo: String) -> [WeeklyWork] {
@@ -732,11 +847,15 @@ public enum WeeklyPlannerAnalytics {
         }
         let overallRate = total > 0 ? Int((Double(done) / Double(total) * 100.0).rounded()) : 0
         let dueItems = works.filter { isDue($0, todayISO: todayISO) }
+        let futurePlanCount = works.filter { isFuturePlanned($0, todayISO: todayISO) }.count
+        let actualDone = dueItems.filter { isActualCompleted($0, todayISO: todayISO) }.count
         let onTime = dueItems.filter { isOnTimeCompleted($0) }.count
-        let doneInDue = dueItems.filter { $0.status == .completed }.count
-        let lateDone = max(0, doneInDue - onTime)
-        let planRate = dueItems.isEmpty ? 0 : Int((Double(onTime) / Double(dueItems.count) * 100.0).rounded())
-        let planningCount = works.filter { isPending($0) && !isOverdue($0, todayISO: todayISO) }.count
+        let doneWithPlanInDue = dueItems.filter {
+            $0.status == .completed && ($0.plannedDate?.isEmpty == false) && ($0.completedDate?.isEmpty == false)
+        }.count
+        let lateDone = max(0, doneWithPlanInDue - onTime)
+        let planRate = dueItems.isEmpty ? 0 : Int((Double(actualDone) / Double(dueItems.count) * 100.0).rounded())
+        let planningCount = works.filter { isPendingFuturePlan($0, todayISO: todayISO) }.count
 
         return KPI(
             total: total,
@@ -747,6 +866,8 @@ public enum WeeklyPlannerAnalytics {
             overallRate: overallRate,
             planningCount: planningCount,
             dueCount: dueItems.count,
+            actualDoneCount: actualDone,
+            futurePlanCount: futurePlanCount,
             onTimeCount: onTime,
             lateDoneCount: lateDone,
             planCompletionRate: planRate
@@ -757,18 +878,24 @@ public enum WeeklyPlannerAnalytics {
                                   profiles: [WeeklyProfile], todayISO: String) -> [GroupStat] {
         groups.compactMap { g in
             let memberIDs = Set(profiles.filter { !$0.deleted && $0.groupID == g.idString }.map(\.userID))
-            let ws = works.filter { $0.groupID == g.idString || memberIDs.contains($0.ownerID) }
+            let ws = works.filter { w in
+                if let gid = w.groupID, !gid.isEmpty {
+                    return gid == g.idString
+                }
+                return memberIDs.contains(w.ownerID)
+            }
             guard !ws.isEmpty else { return nil }
             let due = ws.filter { isDue($0, todayISO: todayISO) }
-            let onTime = due.filter { isOnTimeCompleted($0) }.count
-            let rate = due.isEmpty ? 0 : Int((Double(onTime) / Double(due.count) * 100.0).rounded())
+            let actualDone = due.filter { isActualCompleted($0, todayISO: todayISO) }.count
+            let rate = due.isEmpty ? 0 : Int((Double(actualDone) / Double(due.count) * 100.0).rounded())
             return GroupStat(
                 id: g.id,
                 name: g.name,
                 total: ws.count,
                 done: ws.filter { $0.status == .completed }.count,
                 due: due.count,
-                onTime: onTime,
+                actualDone: actualDone,
+                onTime: actualDone,
                 completionRate: rate
             )
         }
@@ -779,13 +906,15 @@ public enum WeeklyPlannerAnalytics {
             let ws = works.filter { $0.weekKey == wk }
             guard !ws.isEmpty else { return nil }
             let due = ws.filter { isDue($0, todayISO: todayISO) }
-            let onTime = due.filter { isOnTimeCompleted($0) }.count
-            let rate = due.isEmpty ? 0 : Int((Double(onTime) / Double(due.count) * 100.0).rounded())
+            let actualDone = due.filter { isActualCompleted($0, todayISO: todayISO) }.count
+            let rate = due.isEmpty ? 0 : Int((Double(actualDone) / Double(due.count) * 100.0).rounded())
             return WeekStat(
                 weekKey: wk,
                 total: ws.count,
                 done: ws.filter { $0.status == .completed }.count,
                 delayed: ws.filter { $0.status == .delayed }.count,
+                due: due.count,
+                actualDone: actualDone,
                 completionRate: rate
             )
         }
@@ -808,7 +937,7 @@ public enum WeeklyPlannerAnalytics {
         }
         return map.values
             .filter { $0.matched > 0 }
-            .sorted { ($0.matched, $0.delayed, $1.name) > ($1.matched, $1.delayed, $0.name) }
+            .sorted { ($0.matched, $0.delayed, $0.total, $1.name) > ($1.matched, $1.delayed, $1.total, $0.name) }
     }
 }
 
@@ -962,16 +1091,16 @@ public enum WeeklyPlannerFormatter {
         let rng = WeeklyWeek.range(of: weekKey)?.label ?? weekKey
         var lines: [String] = [
             "部门周工作台（\(weekKey) · \(rng)）",
-            "共 \(kpi.total) 项：已完成 \(kpi.done) · 进行中 \(kpi.inProgress) · 延期 \(kpi.delayed) · 按时完成率 \(kpi.planCompletionRate)%",
+            "共 \(kpi.total) 项：已完成 \(kpi.done)（\(kpi.overallRate)%）· 计划中 \(kpi.planningCount) · 延期 \(kpi.delayed) · 计划完成率 \(kpi.planCompletionRate)%（\(kpi.actualDoneCount)/\(kpi.dueCount)）",
         ]
         let groupStats = WeeklyPlannerAnalytics.groupStats(
             works: weekWorks, groups: snapshot.groups, profiles: snapshot.profiles, todayISO: todayISO
         )
         if !groupStats.isEmpty {
             lines.append("")
-            lines.append("【各组按时完成率】")
+            lines.append("【各分组完成情况】")
             for gs in groupStats {
-                lines.append("· \(gs.name)：\(gs.completionRate)%（已完成 \(gs.done)/\(gs.total)，按时 \(gs.onTime)/应完成 \(gs.due)）")
+                lines.append("· \(gs.name)：\(gs.completionRate)%（已完成 \(gs.done)/\(gs.total)，实际完成 \(gs.actualDone)/应统计 \(gs.due)）")
             }
         }
         let overdue = weekWorks.filter { WeeklyPlannerAnalytics.isOverdue($0, todayISO: todayISO) }

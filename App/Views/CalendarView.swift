@@ -31,8 +31,8 @@ struct CalendarView: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: DS.Space.xxs) {
                                         Text(day.dateText).font(DS.Font.headline)
-                                        Text(ShiftDisplay(raw: store.shift(on: day), matcher: store.matcher)?.name
-                                             ?? (store.isCovered(day) ? "未排班" : "暂无数据"))
+                                        Text(ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)?.name
+                                             ?? "暂无数据")
                                             .font(DS.Font.body)
                                             .foregroundStyle(.secondary)
                                         if store.settings.dayMemos[day.description] != nil {
@@ -65,7 +65,7 @@ struct CalendarView: View {
                             }
                             HStack(spacing: 4) {
                                 Image(systemName: "hand.tap")
-                                Text("格子里是你自己的班，小点是那天没给你排。点一天看全员分工、谁值遥测")
+                                Text("格子里是你自己的班，未安排岗位统一显示绿色「无分工」。点一天看全员分工、谁值遥测")
                             }
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -222,9 +222,7 @@ private struct DayCell: View {
     let isToday: Bool
 
     var body: some View {
-        let display = ShiftDisplay(raw: store.shift(on: day), matcher: store.matcher)
-        // 取到过结果但没给我排班：淡淡一个点；还没取到数据的日子：留空
-        let unassigned = display == nil && store.isCovered(day)
+        let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)
         let holiday = ChinaHolidays.isHoliday(day)
         VStack(spacing: DS.Space.xxs) {
             Text("\(day.day)")
@@ -248,9 +246,6 @@ private struct DayCell: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-            } else if unassigned {
-                Circle().fill(DS.Palette.iconSecondary.opacity(0.5)).frame(width: 4, height: 4).padding(.top, DS.Space.xxs)
-                Spacer(minLength: 0)
             } else {
                 Spacer(minLength: 0)
             }
@@ -275,7 +270,7 @@ private struct MonthSummary: View {
     let days: [DayKey]
 
     var body: some View {
-        let counts = Dictionary(grouping: days.compactMap { ShiftDisplay(raw: store.shift(on: $0), matcher: store.matcher) },
+        let counts = Dictionary(grouping: days.compactMap { ShiftDisplay.resolved(raw: store.shift(on: $0), covered: store.isCovered($0), matcher: store.matcher) },
                                 by: \.name)
             .map { (name: $0.key, symbol: $0.value[0].symbol, color: $0.value[0].color, count: $0.value.count) }
             .sorted { $0.count > $1.count }
@@ -335,14 +330,17 @@ struct DayEditor: View {
 
     var body: some View {
         let current = store.shift(on: day)
+        let resolvedDisplay = ShiftDisplay.resolved(raw: current, covered: store.isCovered(day), matcher: store.matcher)
         NavigationStack {
             List {
-                if let current {
+                if let resolvedDisplay {
                     Section("我的班") {
-                        Text(store.matcher.displayName(current)).font(DS.Font.headline)
+                        ShiftLabel(display: resolvedDisplay, font: DS.Font.headline)
                         // 这个组这天要做什么
-                        ForEach(store.notes(for: current), id: \.group) { n in
-                            GroupNoteView(group: n.group, note: n.note)
+                        if let current {
+                            ForEach(store.notes(for: current), id: \.group) { n in
+                                GroupNoteView(group: n.group, note: n.note)
+                            }
                         }
                     }
                 }

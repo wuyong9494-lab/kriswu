@@ -446,6 +446,7 @@ private struct WuMindWorkspaceCanvasLayer: View {
             // Mandatory WUMIND user registration gate for ALL users (internal duty staff & external users alike)
             if store.requiresWuMindRegistration {
                 WuMindMandatoryRegistrationView(
+                    store: store,
                     canvasBackground: canvasBackground,
                     regNameDraft: $regNameDraft,
                     regBusy: regBusy,
@@ -3212,6 +3213,7 @@ private struct WuMindHistoryDrawerActionRow: View {
 // MARK: - Mandatory Registration Overlay, Archive Undo Banner & Keyboard Shortcuts
 
 private struct WuMindMandatoryRegistrationView: View {
+    @ObservedObject var store: WuMindStore
     let canvasBackground: Color
     @Binding var regNameDraft: String
     let regBusy: Bool
@@ -3220,40 +3222,153 @@ private struct WuMindMandatoryRegistrationView: View {
     let onReturnHome: (() -> Void)?
     let onClose: (() -> Void)?
 
+    @State private var showPairingSection = false
+    @State private var pairingCodeDraft = ""
+    @State private var pairingBusy = false
+    @State private var pairingError: String? = nil
+
+    private var trimmedName: String {
+        regNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.m) {
-                Text("创建 WuMind 账号").font(DS.Font.title)
-                Text("用昵称保存个人作品和账单。")
-                    .font(DS.Font.body)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: DS.Space.s) {
+                    if let onReturnHome {
+                        Button(action: onReturnHome) {
+                            Label("返回首页", systemImage: "chevron.left")
+                                .font(DS.Font.callout)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("wumind.registration.backHome")
+                    } else if let onClose {
+                        Button(action: onClose) {
+                            Label("返回上一页", systemImage: "chevron.left")
+                                .font(DS.Font.callout)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Spacer()
+                }
+
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text("创建或登录 WuMind 账号").font(DS.Font.title)
+                    Text("用昵称保存个人作品和账单；若已在手机端注册，可直接用跨设备配对码登录。")
+                        .font(DS.Font.body)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 TextField("姓名或常用昵称", text: $regNameDraft)
                     .textFieldStyle(.roundedBorder)
                     .textContentType(.nickname)
                     .submitLabel(.done)
+                    .onSubmit {
+                        if !trimmedName.isEmpty && !regBusy { onSubmit() }
+                    }
                     .accessibilityIdentifier("wumind.registration.nameInput")
-                if let regError { AppErrorBannerCard(message: regError) }
+
+                if let regError {
+                    AppErrorBannerCard(message: regError)
+                    Button {
+                        Haptics.tap()
+                        let name = trimmedName.isEmpty ? (AppStore.shared.myRosterName ?? "WuMind 用户") : trimmedName
+                        store.registerLocalWuMindProfile(displayName: name)
+                        ToastCenter.shared.show("已以本机模式进入 WuMind（网络恢复后可在钱包一键连接云端）", style: .info)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "ipad.and.iphone")
+                            Text("先以本机模式进入 WuMind（支持自有 API）")
+                                .font(DS.Font.callout)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("wumind.registration.offlineFallback")
+                }
+
                 AppPrimaryCTA(
                     title: "注册并进入 WuMind",
                     isLoading: regBusy,
-                    isDisabled: regNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    isDisabled: trimmedName.isEmpty || pairingBusy,
                     action: onSubmit
                 )
                 .accessibilityIdentifier("wumind.registration.submit")
-                if let onReturnHome {
-                    Button("返回首页", action: onReturnHome)
-                        .accessibilityIdentifier("wumind.registration.backHome")
-                } else if let onClose {
-                    Button("返回上一页", action: onClose)
+
+                Divider().padding(.vertical, DS.Space.xxs)
+
+                DisclosureGroup(isExpanded: $showPairingSection) {
+                    VStack(alignment: .leading, spacing: DS.Space.s) {
+                        Text("在已登录的 iPhone 端打开 WuMind › 侧边栏 › 跨设备同步，生成配对码后输入下方即可同步账号与余额。")
+                            .font(DS.Font.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        TextField("输入配对码（如 SYNC-XXXX-XXXX）", text: $pairingCodeDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled(true)
+                            .accessibilityIdentifier("wumind.registration.pairingInput")
+                        if let pairingError {
+                            AppErrorBannerCard(message: pairingError)
+                        }
+                        Button {
+                            claimPairingCode()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if pairingBusy {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "link.badge.plus")
+                                }
+                                Text(pairingBusy ? "正在验证配对码…" : "用配对码登录已有账号")
+                                    .font(DS.Font.callout)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(pairingBusy || regBusy || pairingCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("wumind.registration.pairingSubmit")
+                    }
+                    .padding(.top, DS.Space.xs)
+                } label: {
+                    Label("已有 WuMind 账号？使用跨设备配对码登录", systemImage: "qrcode.viewfinder")
+                        .font(DS.Font.callout)
+                        .foregroundStyle(.primary)
                 }
+                .accessibilityIdentifier("wumind.registration.pairingToggle")
             }
-            .frame(maxWidth: 480, alignment: .leading)
+            .frame(maxWidth: 500, alignment: .leading)
             .padding(DS.Space.l)
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(canvasBackground.ignoresSafeArea())
         .accessibilityIdentifier("wumind.registration.gate")
+    }
+
+    private func claimPairingCode() {
+        let code = pairingCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else { return }
+        pairingBusy = true
+        pairingError = nil
+        Task { @MainActor in
+            defer { pairingBusy = false }
+            do {
+                _ = try await store.claimDevicePairingCode(code)
+                ToastCenter.shared.show("已同步并登录已有 WuMind 账号", style: .success)
+                if store.channel == .managed {
+                    try? await store.syncManagedGatewayConfig()
+                }
+            } catch WuMindGatewayClient.GatewayError.network {
+                pairingError = WuMindGatewayDiagnostics.lastNetworkErrorHint
+                    ?? WuMindGatewayClient.GatewayError.network.errorDescription
+            } catch {
+                pairingError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
     }
 }
 

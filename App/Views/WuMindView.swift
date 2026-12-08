@@ -758,6 +758,9 @@ struct WuMindWorkspaceView: View {
                 } else {
                     ToastCenter.shared.show("本机资料已保存。内置服务尚未配置，请联系管理员。", style: .info)
                 }
+            } catch WuMindGatewayClient.GatewayError.network {
+                regError = WuMindGatewayDiagnostics.lastNetworkErrorHint
+                    ?? WuMindGatewayClient.GatewayError.network.errorDescription
             } catch {
                 regError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }

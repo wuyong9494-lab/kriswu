@@ -669,8 +669,8 @@ struct SettingsView: View {
                 Task {
                     await NotificationService.requestAuthorization()
                     let today = DayKey.today
-                    let name = ShiftDisplay(raw: store.shift(on: today), matcher: store.matcher)
-                    await NotificationService.sendTest(title: "\(name.map { $0.emoji + " " } ?? "")今天：\(name?.name ?? "未排班")",
+                    let name = ShiftDisplay.resolved(raw: store.shift(on: today), covered: store.isCovered(today), matcher: store.matcher)
+                    await NotificationService.sendTest(title: "\(name.map { $0.emoji + " " } ?? "")今天：\(name?.name ?? "无分工")",
                                                        body: "这是一条测试通知，3 秒后出现")
                     await refreshStatus()
                 }
@@ -719,8 +719,8 @@ struct SettingsView: View {
                     sendingWeChatTest = true
                     Task {
                         let today = DayKey.today
-                        let name = ShiftDisplay(raw: store.shift(on: today), matcher: store.matcher)
-                        await store.pushToWeChat(title: "\(name.map { $0.emoji + " " } ?? "")今天：\(name?.name ?? "未排班")",
+                        let name = ShiftDisplay.resolved(raw: store.shift(on: today), covered: store.isCovered(today), matcher: store.matcher)
+                        await store.pushToWeChat(title: "\(name.map { $0.emoji + " " } ?? "")今天：\(name?.name ?? "无分工")",
                                                  content: "这是一条来自「值班提醒」的测试消息", force: true)
                         sendingWeChatTest = false
                     }
@@ -1058,7 +1058,7 @@ struct VoicePickerView: View {
     @State private var voices: [AVSpeechSynthesisVoice] = []
 
     static func sample(_ store: AppStore) -> String {
-        let name = ShiftDisplay(raw: store.shift(on: .today), matcher: store.matcher)?.name ?? "未排班"
+        let name = ShiftDisplay.resolved(raw: store.shift(on: .today), covered: store.isCovered(.today), matcher: store.matcher)?.name ?? "无分工"
         return "今天，\(name.replacingOccurrences(of: "+", with: "和"))"
     }
 

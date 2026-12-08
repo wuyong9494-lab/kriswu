@@ -11,7 +11,7 @@ enum DuelBrandIdentity {
     static let showsDismissButton = false
     #else
     static let isStandaloneGame = false
-    static let displayTitle = "裂隙对决"
+    static let displayTitle = "是兄弟就来啃我"
     static let englishTitle = "RIFT DUEL"
     static let bundleIdentifier = "com.kriswu.shiftreminder"
     static let showsDismissButton = true

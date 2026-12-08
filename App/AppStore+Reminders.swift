@@ -20,13 +20,13 @@ extension AppStore {
         return p
     }
 
-    /// 提醒用的排班：已经取到数据、但没给我排班的日子补上「未排班」，这样每天都会提醒。
+    /// 提醒用的排班：已经取到数据、但没给我排班的日子补上「无分工」，这样每天都会提醒。
     var reminderSchedule: [DayKey: String] {
         var s = mySchedule
         let today = DayKey.today
-        // 网站还没排到的日子不提醒「未排班」
+        // 网站还没排到的日子不提醒「无分工」
         if settings.remindUnassigned {
-            for day in covered where day >= today && s[day] == nil && isCovered(day) { s[day] = "未排班" }
+            for day in covered where day >= today && s[day] == nil && isCovered(day) { s[day] = "无分工" }
         }
         return s
     }
@@ -140,14 +140,21 @@ extension AppStore {
         // 小组件上勾过、App 还没合并的先合并，免得后台刷新时用旧的勾选把小组件上的勾冲掉
         applyPendingTaskToggles()
         let today = DayKey.today
+        let offType = matcher.match("无分工")
+        let offHex = offType?.colorHex ?? "#7ED321"
+        let offEmoji = offType?.emoji ?? "🛌"
         let days = (-1...31).compactMap { offset -> WidgetDay? in
             let day = today.adding(days: offset)
             guard let raw = shift(on: day) else {
-                // 取到过、但没给我排班
-                return isCovered(day) ? WidgetDay(date: day.description, title: "未排班", emoji: "", colorHex: "#8E8E93") : nil
+                // 取到过、但没给我排班：统一显示绿色「无分工」
+                return isCovered(day) ? WidgetDay(date: day.description, title: "无分工", emoji: offEmoji, colorHex: offHex) : nil
+            }
+            let displayName = matcher.displayName(raw)
+            if displayName == "未排班" || displayName == "未排" || displayName == "无分工" {
+                return WidgetDay(date: day.description, title: "无分工", emoji: offEmoji, colorHex: offHex)
             }
             let type = matcher.match(raw)
-            return WidgetDay(date: day.description, title: matcher.displayName(raw),
+            return WidgetDay(date: day.description, title: displayName,
                              emoji: type?.emoji ?? "📌", colorHex: type?.colorHex ?? "#8E8E93")
         }
         // 下次遥测：和今天页同一个结果（网站排好的，或者按顺序推算的），小组件不再自己另算

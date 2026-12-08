@@ -216,12 +216,12 @@ private struct TodayHero: View {
 
     var body: some View {
         let raw = store.shift(on: day)
-        let display = ShiftDisplay(raw: raw, matcher: store.matcher)
-        // 没排班也用主题色，不再是一块灰
+        let display = ShiftDisplay.resolved(raw: raw, covered: store.isCovered(day), matcher: store.matcher)
+        // 无排班数据时使用主题色；已覆盖但未分配岗位时统一用绿色「无分工」
         let color = display?.color ?? DS.Palette.accent
         let tomorrow = day.adding(days: 1)
         let tomorrowRaw = store.shift(on: tomorrow)
-        let nextDisplay = ShiftDisplay(raw: tomorrowRaw, matcher: store.matcher)
+        let nextDisplay = ShiftDisplay.resolved(raw: tomorrowRaw, covered: store.isCovered(tomorrow), matcher: store.matcher)
         let isDuty = raw.map { WorkloadCounter.isDuty(store.matcher.displayName($0)) } ?? false
         let notes = store.notes(for: raw)
         let tomorrowNotes = store.notes(for: tomorrowRaw)
@@ -243,7 +243,7 @@ private struct TodayHero: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                        Text(display?.name ?? (store.isCovered(day) ? "未排班" : "暂无数据"))
+                        Text(display?.name ?? "暂无数据")
                             .font(DS.Font.hero)
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
@@ -280,7 +280,7 @@ private struct TodayHero: View {
                             Image(systemName: nextDisplay.symbol).font(.system(size: 12, weight: .semibold))
                             Text(nextDisplay.name).font(DS.Font.callout)
                         } else {
-                            Text(store.isCovered(tomorrow) ? "未排班" : "—").font(DS.Font.callout)
+                            Text("—").font(DS.Font.callout)
                         }
                         Spacer()
                         if store.settings.eveningEnabled {
@@ -344,7 +344,7 @@ private struct WeekStrip: View {
             HStack(spacing: DS.Space.xs) {
                 ForEach(1...7, id: \.self) { i in
                     let day = from.adding(days: i)
-                    let display = ShiftDisplay(raw: store.shift(on: day), matcher: store.matcher)
+                    let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)
                     let holiday = ChinaHolidays.isHoliday(day)
                     let tint = display?.color
                     let tileFill = tint.map { DS.Palette.cardSurface.blended(with: $0, scheme == .dark ? 0.22 : 0.12) }
@@ -359,7 +359,7 @@ private struct WeekStrip: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(display?.color ?? DS.Palette.iconSecondary)
                                 .frame(height: 16)
-                            Text(display?.name ?? (store.isCovered(day) ? "未排" : "—"))
+                            Text(display?.name ?? "—")
                                 .font(DS.Font.caption)
                                 .foregroundStyle(display == nil ? .secondary : .primary)
                                 .lineLimit(1)
@@ -552,7 +552,7 @@ private struct UpcomingList: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(0..<count, id: \.self) { i in
                     let day = from.adding(days: i)
-                    let display = ShiftDisplay(raw: store.shift(on: day), matcher: store.matcher)
+                    let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)
                     Button { onTap(day) } label: {
                         HStack {
                             Text(day.dateText)
@@ -560,12 +560,6 @@ private struct UpcomingList: View {
                             Spacer()
                             if let display {
                                 ShiftLabel(display: display, font: DS.Font.callout)
-                            } else if store.isCovered(day) {
-                                Text("未排班")
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Color.gray.opacity(0.18), in: Capsule())
                             } else {
                                 Text("—").foregroundStyle(.tertiary)
                             }
@@ -729,8 +723,8 @@ private struct FavoritesCard: View {
                             Avatar(name: name, size: 28)
                             Text(name)
                             Spacer()
-                            post("今天", store.roster[name]?[today])
-                            post("明天", store.roster[name]?[today.adding(days: 1)])
+                            post("今天", store.roster[name]?[today], day: today)
+                            post("明天", store.roster[name]?[today.adding(days: 1)], day: today.adding(days: 1))
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }
                         .padding(.vertical, 8)
@@ -744,8 +738,8 @@ private struct FavoritesCard: View {
         }
     }
 
-    private func post(_ label: String, _ raw: String?) -> some View {
-        let display = ShiftDisplay(raw: raw, matcher: store.matcher)
+    private func post(_ label: String, _ raw: String?, day: DayKey) -> some View {
+        let display = ShiftDisplay.resolved(raw: raw, covered: store.isCovered(day), matcher: store.matcher)
         return HStack(spacing: DS.Space.xxs) {
             Text(label).foregroundStyle(.secondary)
             if let display {

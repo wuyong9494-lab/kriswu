@@ -273,6 +273,17 @@ jobs:
             MARKETING_VERSION="1.2" \
             CURRENT_PROJECT_VERSION="$TARGET_BUILD" 2>&1 | tee archive.log | tail -n 120
 
+          python3 - <<'PY'
+          import os, plistlib
+          path = "build/ShiftReminder-Unity.xcarchive/Products/Applications/ShiftReminder.app/Info.plist"
+          with open(path, "rb") as f:
+              actual = plistlib.load(f).get("WuMindGatewayURL")
+          expected = os.environ["WUMIND_PRODUCTION_GATEWAY_URL"].strip()
+          if actual != expected:
+              raise SystemExit(f"::error::Signed Unity app WuMindGatewayURL mismatch: actual={actual!r}, expected={expected!r}")
+          print(f"Verified Unity app WuMindGatewayURL: {actual}")
+          PY
+
           cat > ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

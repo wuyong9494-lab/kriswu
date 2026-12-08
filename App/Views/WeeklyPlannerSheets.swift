@@ -322,7 +322,7 @@ struct WeeklyWorkEditorSheet: View {
                 } header: {
                     Text("时间节点")
                 } footer: {
-                    Text("按时完成率统计规则：实际完成时间 ≤ 计划完成时间计为按时完成；未到期计划项不计入分母。")
+                    Text("计划完成率规则：完成率 = 实际完成（完成时间 ≤ 今天） ÷ 应统计，计划时间晚于今天的不计入。")
                 }
             }
             .navigationTitle(editing == nil ? "新增\(itemType.shortLabel)" : "编辑工作项")

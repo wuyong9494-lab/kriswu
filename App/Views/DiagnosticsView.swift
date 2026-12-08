@@ -308,7 +308,7 @@ struct DiagnosticsView: View {
         let hasPassword = !(Keychain.get(.sourcePassword) ?? "").isEmpty
         let hasToken = !(Keychain.get(.pushPlusToken) ?? "").isEmpty
         let fmt: (Date) -> String = { $0.formatted(date: .abbreviated, time: .shortened) }
-        let today = store.shift(on: .today).map(store.matcher.displayName) ?? "未排班"
+        let today = ShiftDisplay.resolved(raw: store.shift(on: .today), covered: store.isCovered(.today), matcher: store.matcher)?.name ?? "无分工"
 
         var appRows = [Row(label: "版本", value: version, ok: nil)]
         let days = SigningInfo.daysLeft

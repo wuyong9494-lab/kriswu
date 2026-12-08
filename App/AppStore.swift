@@ -1631,20 +1631,24 @@ final class AppStore: ObservableObject {
         var lines: [String] = []
         for day in days {
             if let raw = schedule[day] {
-                let name = matcher.displayName(raw)
+                let rawName = matcher.displayName(raw)
+                let name = (rawName == "未排班" || rawName == "未排") ? "无分工" : rawName
                 if tally[name] == nil { order.append(name) }
                 tally[name, default: 0] += 1
                 lines.append("\(day.dateText)  \(name)")
             } else if isCovered(day) {
                 unassigned += 1
-                lines.append("\(day.dateText)  未排班")
+                lines.append("\(day.dateText)  无分工")
             } else {
                 unknown += 1
             }
         }
         var text = "\(year)年\(month)月排班统计\n"
+        if unassigned > 0 {
+            if tally["无分工"] == nil { order.append("无分工") }
+            tally["无分工", default: 0] += unassigned
+        }
         for name in order.sorted(by: { tally[$0]! > tally[$1]! }) { text += "\(name)：\(tally[name]!) 天\n" }
-        if unassigned > 0 { text += "未排班：\(unassigned) 天\n" }
         if unknown > 0 { text += "暂无数据：\(unknown) 天\n" }
         text += "\n" + lines.joined(separator: "\n")
         return text
