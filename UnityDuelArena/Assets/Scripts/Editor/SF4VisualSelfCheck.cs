@@ -299,9 +299,9 @@ namespace BladeRift.SF4.Editor
                 vfx.transform.SetParent(root.transform, false);
                 vfx.Initialize();
                 Color sig = SF4HeroCatalog.SignatureHdrColor(p1Hero);
-                Vector3 hitPoint = new Vector3(0.42f, 1.18f, 0f);
-                vfx.SpawnSlash3D(new Vector3(-0.35f, 1.16f, 0f), Quaternion.Euler(14f, 0f, -22f), sig, scale: 1.15f, duration: 0.24f, wide: false);
-                vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.55f, duration: 0.34f, heavy: true);
+                Vector3 hitPoint = new Vector3(0.58f, 1.16f, 0f);
+                vfx.SpawnSlash3D(new Vector3(-0.68f, 1.15f, 0f), Quaternion.Euler(10f, 0f, -12f), sig, scale: 0.90f, duration: 0.24f, wide: false);
+                vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.35f, duration: 0.34f, heavy: true);
                 if (shadowWorld)
                 {
                     vfx.SpawnInkCloud(new Vector3(-fighterHalfSep, 1.05f, 0.1f), sig * 0.72f, 1.75f, 0.55f);

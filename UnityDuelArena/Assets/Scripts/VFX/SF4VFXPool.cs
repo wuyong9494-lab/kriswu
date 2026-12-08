@@ -113,7 +113,9 @@ namespace BladeRift.SF4
             if (inst == null) return;
             var mf = inst.go.GetComponent<MeshFilter>();
             if (mf != null) mf.sharedMesh = wide ? wideArcMesh : crescentMesh;
-            inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.22f), rot);
+            // Unity's OBJ importer negates X (right-handed -> left-handed), so rotate 180 deg around Y
+            // so the crescent arc always projects FORWARD in front of the attacker's blade!
+            inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.22f), rot * Quaternion.Euler(0f, 180f, 0f));
             inst.startScale = scale * 0.88f;
             inst.endScale = scale * 1.18f;
             inst.duration = duration;
@@ -152,7 +154,9 @@ namespace BladeRift.SF4
 
         public void SpawnSparkImpact(Vector3 pos, Color hdrTint, float scale = 1.35f, float duration = 0.34f, bool heavy = false)
         {
-            SpawnFlipbook(sparkPool, pos + new Vector3(0f, 0f, -0.26f), hdrTint * (heavy ? 2.2f : 1.65f), scale * 0.72f, scale * 1.15f, duration, Vector3.zero);
+            // Blend forged-steel hot white-gold core with hero signature tint for authentic metallic clash sparks
+            Color sparkTint = Color.Lerp(hdrTint, new Color(2.85f, 2.25f, 1.30f, 1f), 0.58f);
+            SpawnFlipbook(sparkPool, pos + new Vector3(0f, 0f, -0.26f), sparkTint * (heavy ? 1.55f : 1.25f), scale * 0.65f, scale * 1.05f, duration, Vector3.zero);
             if (heavy)
             {
                 SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.88f, strength: 0.040f, duration: 0.20f);
@@ -213,9 +217,10 @@ namespace BladeRift.SF4
         {
             var inst = Acquire(fissurePool);
             if (inst == null) return;
+            // Compensate OBJ X-flip so ground fissures erupt forward in front of the slam
             inst.go.transform.SetPositionAndRotation(
                 new Vector3(groundPos.x, 0.02f, groundPos.z),
-                Quaternion.Euler(0f, facing >= 0 ? 0f : 180f, 0f));
+                Quaternion.Euler(0f, facing >= 0 ? 180f : 0f, 0f));
             inst.startScale = scale;
             inst.endScale = scale;
             inst.duration = duration;
