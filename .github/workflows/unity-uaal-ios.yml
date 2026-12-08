@@ -1,6 +1,11 @@
 name: Unity URP SF4 iOS Build & TestFlight
 
 on:
+  push:
+    branches:
+      - codex/wumind-flagship-next
+    paths:
+      - '.github/releases/unity-uaal-ios.json'
   workflow_dispatch:
     inputs:
       upload_testflight:
