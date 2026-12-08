@@ -187,6 +187,13 @@ namespace BladeRift.SF4
                 mat.renderQueue = (int)RenderQueue.AlphaTest;
             }
 
+            // Explicitly initialize dynamic combat uniforms so stage & hero materials share clean state
+            mat.SetColor("_RimColor", new Color(0.65f, 0.78f, 0.95f, 1f));
+            mat.SetFloat("_RimPower", 3.2f);
+            mat.SetColor("_ImpactFlashColor", new Color(1.35f, 1.05f, 0.55f, 1f));
+            mat.SetFloat("_ImpactFlash", 0f);
+            mat.SetFloat("_ShadowWorldBlend", 0f);
+
             // Sculptural SF4 hero enhancements (subtle in normal combat; vivid rim surges during Shadow World)
             if (isHero)
             {

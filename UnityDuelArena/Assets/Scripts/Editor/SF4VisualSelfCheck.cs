@@ -39,6 +39,7 @@ namespace BladeRift.SF4.Editor
             string assetRoot = Path.GetFullPath("../App/Resources/DuelCharacters");
             string outDir = Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(outDir);
+            var failures = new System.Collections.Generic.List<string>();
 
             // Render all 7 verification shots using the EXACT runtime pipeline, lighting, shaders & real GLBs!
             RenderScenario(
@@ -55,7 +56,9 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.14f
+                minMeanLuma: 0.14f,
+                failures: failures,
+                logStageDiagnostics: true
             );
 
             RenderScenario(
@@ -73,6 +76,7 @@ namespace BladeRift.SF4.Editor
                 shadowWorld: false,
                 spawnRetainer: false,
                 minMeanLuma: 0.14f,
+                failures: failures,
                 fighterHalfSep: 0.72f
             );
 
@@ -91,6 +95,7 @@ namespace BladeRift.SF4.Editor
                 shadowWorld: false,
                 spawnRetainer: false,
                 minMeanLuma: 0.14f,
+                failures: failures,
                 fighterHalfSep: 1.05f
             );
 
@@ -109,6 +114,7 @@ namespace BladeRift.SF4.Editor
                 shadowWorld: true,
                 spawnRetainer: true,
                 minMeanLuma: 0.08f,
+                failures: failures,
                 fighterHalfSep: 1.35f
             );
 
@@ -126,7 +132,8 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.11f
+                minMeanLuma: 0.11f,
+                failures: failures
             );
 
             RenderScenario(
@@ -143,7 +150,8 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.10f
+                minMeanLuma: 0.10f,
+                failures: failures
             );
 
             RenderScenario(
@@ -160,11 +168,16 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.14f
+                minMeanLuma: 0.14f,
+                failures: failures
             );
 
             // Restore clean main scene afterwards
             EditorSceneManager.OpenScene("Assets/Scenes/SF4Arena.unity", OpenSceneMode.Single);
+            if (failures.Count > 0)
+            {
+                throw new Exception("[SF4VisualSelfCheck] Visual quality gate failed:\n" + string.Join("\n", failures));
+            }
             Debug.Log($"[SF4VisualSelfCheck] ALL 7 IN-GAME SCREENSHOTS RENDERED & VERIFIED at {outDir}");
         }
 
@@ -183,7 +196,9 @@ namespace BladeRift.SF4.Editor
             bool shadowWorld,
             bool spawnRetainer,
             float minMeanLuma,
-            float fighterHalfSep = 1.48f)
+            System.Collections.Generic.List<string> failures,
+            float fighterHalfSep = 1.48f,
+            bool logStageDiagnostics = false)
         {
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             _ = scene;
@@ -296,6 +311,12 @@ namespace BladeRift.SF4.Editor
 
             Physics.SyncTransforms();
 
+            if (logStageDiagnostics)
+            {
+                LogRendererDiagnostics("STAGE", stageGo, 20);
+                LogRendererDiagnostics("HERO_P1", p1.gameObject, 4);
+            }
+
             // Render through URP 14 into an sRGB RenderTexture so ACES tonemapping + linear->sRGB matches iPhone output!
             var rt = new RenderTexture(ShotWidth, ShotHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             rt.antiAliasing = 1;
@@ -314,7 +335,8 @@ namespace BladeRift.SF4.Editor
                 byte[] png = readTex.EncodeToPNG();
                 File.WriteAllBytes(outPath, png);
 
-                AnalyzeAndAssertShot(Path.GetFileName(outPath), readTex, minMeanLuma);
+                float minFloor = shadowWorld ? 0.012f : 0.030f;
+                AnalyzeAndAssertShot(Path.GetFileName(outPath), readTex, minMeanLuma, minFloor, failures);
             }
             finally
             {
@@ -326,6 +348,40 @@ namespace BladeRift.SF4.Editor
                 UnityEngine.Object.DestroyImmediate(root);
                 foreach (var g in disposables) g.Dispose();
                 _ = (p1, p2, vfx);
+            }
+        }
+
+        private static void LogRendererDiagnostics(string tag, GameObject root, int maxRenderers)
+        {
+            Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR");
+            int shaderMsgCount = pbr != null ? ShaderUtil.GetShaderMessageCount(pbr) : -1;
+            Debug.Log($"[SF4Diag:{tag}] SRPBatcher={GraphicsSettings.useScriptableRenderPipelineBatching}, SF4_HeroPBR_Msgs={shaderMsgCount}");
+            if (pbr != null && shaderMsgCount > 0)
+            {
+                foreach (var msg in ShaderUtil.GetShaderMessages(pbr))
+                {
+                    Debug.Log($"[SF4Diag:ShaderMsg] {msg.severity} L{msg.line}: {msg.message}");
+                }
+            }
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            int count = Mathf.Min(renderers.Length, maxRenderers);
+            for (int i = 0; i < count; i++)
+            {
+                Renderer r = renderers[i];
+                Material m = r.sharedMaterial;
+                Mesh mesh = null;
+                if (r is MeshRenderer && r.TryGetComponent<MeshFilter>(out var mf)) mesh = mf.sharedMesh;
+                else if (r is SkinnedMeshRenderer smr) mesh = smr.sharedMesh;
+                string shName = m != null && m.shader != null ? m.shader.name : "NULL";
+                Color bc = (m != null && m.HasProperty("_BaseColor")) ? m.GetColor("_BaseColor") : Color.magenta;
+                Texture bm = (m != null && m.HasProperty("_BaseMap")) ? m.GetTexture("_BaseMap") : null;
+                Texture nm = (m != null && m.HasProperty("_BumpMap")) ? m.GetTexture("_BumpMap") : null;
+                float hasNm = (m != null && m.HasProperty("_HasNormalMap")) ? m.GetFloat("_HasNormalMap") : -1f;
+                float met = (m != null && m.HasProperty("_Metallic")) ? m.GetFloat("_Metallic") : -1f;
+                float rgh = (m != null && m.HasProperty("_Roughness")) ? m.GetFloat("_Roughness") : -1f;
+                float occ = (m != null && m.HasProperty("_OcclusionStrength")) ? m.GetFloat("_OcclusionStrength") : -1f;
+                Color em = (m != null && m.HasProperty("_EmissionColor")) ? m.GetColor("_EmissionColor") : Color.black;
+                Debug.Log($"[SF4Diag:{tag}] {r.name} ({r.GetType().Name}) mat={m?.name} sh={shName} baseCol=({bc.r:F2},{bc.g:F2},{bc.b:F2}) baseMap={(bm ? $"{bm.width}x{bm.height}" : "none")} bump={(nm ? $"{nm.width}x{nm.height}" : "none")} hasNm={hasNm} met={met:F2} rgh={rgh:F2} occ={occ:F2} em=({em.r:F2},{em.g:F2},{em.b:F2}) verts={mesh?.vertexCount ?? 0} norms={mesh?.normals?.Length ?? 0} tans={mesh?.tangents?.Length ?? 0} uvs={mesh?.uv?.Length ?? 0} bounds={r.bounds}");
             }
         }
 
@@ -578,7 +634,12 @@ namespace BladeRift.SF4.Editor
             _ => "DuelStage_Sanctuary.glb"
         };
 
-        private static void AnalyzeAndAssertShot(string fileName, Texture2D tex, float minMeanLuma)
+        private static void AnalyzeAndAssertShot(
+            string fileName,
+            Texture2D tex,
+            float minMeanLuma,
+            float minFloorLuma,
+            System.Collections.Generic.List<string> failures)
         {
             Color32[] pixels = tex.GetPixels32();
             int total = pixels.Length;
@@ -619,11 +680,11 @@ namespace BladeRift.SF4.Editor
 
             if (magentaPct > 0.01f)
             {
-                throw new Exception($"[SF4VisualSelfCheck] FAILED {fileName}: Detected {magentaPct * 100f:F2}% pink/magenta pixels (broken shader)!");
+                failures.Add($"{fileName}: Detected {magentaPct * 100f:F2}% pink/magenta pixels (broken shader)!");
             }
-            if (meanLuma < minMeanLuma || nonBlackPct < 0.65f)
+            if (meanLuma < minMeanLuma || nonBlackPct < 0.65f || floorLuma < minFloorLuma)
             {
-                throw new Exception($"[SF4VisualSelfCheck] FAILED {fileName}: Image too dark! meanLuma={meanLuma:F3} (min {minMeanLuma:F3}), nonBlack={nonBlackPct * 100f:F1}%");
+                failures.Add($"{fileName}: Too dark! meanLuma={meanLuma:F3} (min {minMeanLuma:F3}), floorBot={floorLuma:F3} (min {minFloorLuma:F3}), nonBlack={nonBlackPct * 100f:F1}%");
             }
         }
     }
