@@ -2307,7 +2307,24 @@ final class DuelOriginalVFX {
                     } else {
                         glintPos = SCNVector3(fx + facing * 0.24, fy + 1.24, 0.34)
                     }
-                    if data.breaksBlock || data.isShadow {
+                    if attack.move.isPhase2Ultimate {
+                        let ultCol: UIColor
+                        switch attack.move {
+                        case .shogunShunGokuSatsu: ultCol = UIColor(red: 0.24, green: 0.90, blue: 1.0, alpha: 0.98)
+                        case .legionAbyssJudgement: ultCol = UIColor(red: 0.22, green: 0.92, blue: 1.0, alpha: 0.98)
+                        case .monkeySkyShatter: ultCol = UIColor(red: 1.0, green: 0.84, blue: 0.22, alpha: 0.98)
+                        case .emperorVoidCataclysm: ultCol = UIColor(red: 0.80, green: 0.28, blue: 1.0, alpha: 0.98)
+                        default: ultCol = UIColor(red: 0.42, green: 0.90, blue: 1.0, alpha: 0.98)
+                        }
+                        let flashCenter = SCNVector3(fx, fy + 1.18, 0.34)
+                        spawnSkyBeam(atX: fx, color: ultCol, width: 1.15, duration: 22)
+                        spawnImpactCross(at: flashCenter, color: ultCol, peakScale: 1.55, duration: 16, roll: 0.24, hdrBoost: 2.0)
+                        spawnImpactCross(at: flashCenter, color: UIColor.white, peakScale: 1.20, duration: 13, roll: -0.54, hdrBoost: 2.0)
+                        spawnRipple(at: flashCenter, color: ultCol, startScale: 0.20, maxScale: 2.80, duration: 18, vertical: true, hdrBoost: 1.95)
+                        spawnRipple(at: SCNVector3(fx, 0.08, 0.16), color: ultCol, startScale: 0.28, maxScale: 3.10, duration: 20, vertical: false, hdrBoost: 1.95)
+                        emitSparks(at: flashCenter, color: ultCol, count: 44, speed: 7.8, size: 0.092, spread: 175)
+                        triggerAccentLight(at: flashCenter, color: ultCol, intensity: 720, ticks: 14)
+                    } else if data.breaksBlock || data.isShadow {
                         let crimson = data.isShadow
                             ? UIColor(red: 0.42, green: 0.88, blue: 1.0, alpha: 0.96)
                             : UIColor(red: 1.0, green: 0.24, blue: 0.16, alpha: 0.96)
@@ -2321,10 +2338,55 @@ final class DuelOriginalVFX {
                     let silverSteel = UIColor(red: 0.86, green: 0.93, blue: 1.0, alpha: 0.96)
                     spawnRipple(at: SCNVector3(fx, fy + 1.12, 0.30), color: silverSteel, startScale: 0.24, maxScale: 1.28, duration: 9, vertical: true, hdrBoost: 1.68)
                 }
+                // Staggered multi-hit SF4 execution VFX bursts throughout Phase-2 Ultimate active frames!
+                if attack.move.isPhase2Ultimate {
+                    let activeOffset = attack.age - data.startup
+                    if activeOffset > 0 && activeOffset < data.active && activeOffset % 4 == 0 {
+                        let target = game.fighters[1 - i]
+                        let tx = Float(target.x) / 1000
+                        let ty = Float(target.y) / 1000 + 1.08
+                        let tPos = SCNVector3(tx, ty, 0.34)
+                        let fSign = Float(f.facing)
+                        let stepIdx = activeOffset / 4
+                        switch attack.move {
+                        case .shogunShunGokuSatsu:
+                            let col = (stepIdx % 2 == 0)
+                                ? UIColor(red: 0.24, green: 0.92, blue: 1.0, alpha: 0.98)
+                                : UIColor(red: 1.0, green: 0.22, blue: 0.34, alpha: 0.98)
+                            let roll: Float = (stepIdx % 2 == 0 ? 0.58 : -0.68) + Float(stepIdx % 3) * 0.18
+                            spawnSlashStreak(at: tPos, color: col, length: 3.15, thickness: 0.28, roll: roll, duration: 12, hdrBoost: 2.0)
+                            spawnImpactCross(at: tPos, color: col, peakScale: 1.18, duration: 9, roll: roll, hdrBoost: 1.95)
+                            emitSparks(at: tPos, color: col, count: 20, speed: 7.0, size: 0.082, spread: 160)
+                        case .legionAbyssJudgement:
+                            let col = UIColor(red: 0.22, green: 0.92, blue: 1.0, alpha: 0.98)
+                            spawnLightning(at: SCNVector3(tx + (stepIdx % 2 == 0 ? -0.24 : 0.24), 1.12, 0.30),
+                                           color: col, height: 2.05, roll: (stepIdx % 2 == 0 ? 0.18 : -0.18) * fSign, duration: 10, hdrBoost: 2.0)
+                            spawnRipple(at: SCNVector3(tx, 0.08, 0.16), color: col, startScale: 0.28, maxScale: 2.45, duration: 13, vertical: false, hdrBoost: 1.90)
+                            emitSparks(at: tPos, color: col, count: 22, speed: 6.8, size: 0.082, spread: 155)
+                        case .monkeySkyShatter:
+                            let gold = UIColor(red: 1.0, green: 0.82, blue: 0.22, alpha: 0.98)
+                            let flame = UIColor(red: 1.0, green: 0.46, blue: 0.14, alpha: 0.96)
+                            spawnSlashStreak(at: tPos, color: gold, length: 2.85, thickness: 0.32, roll: (-0.72 + Float(stepIdx % 2) * 1.25) * fSign, duration: 11, hdrBoost: 2.0)
+                            spawnRipple(at: SCNVector3(tx, 0.08, 0.16), color: stepIdx % 2 == 0 ? gold : flame, startScale: 0.30, maxScale: 2.75, duration: 14, vertical: false, hdrBoost: 1.95)
+                            emitSparks(at: tPos, color: gold, count: 24, speed: 7.2, size: 0.085, spread: 165)
+                        case .emperorVoidCataclysm:
+                            let violet = UIColor(red: 0.80, green: 0.28, blue: 1.0, alpha: 0.98)
+                            let crimson = UIColor(red: 0.98, green: 0.22, blue: 0.54, alpha: 0.96)
+                            let col = stepIdx % 2 == 0 ? violet : crimson
+                            spawnLightning(at: tPos, color: col, height: 1.95, roll: (stepIdx % 2 == 0 ? 0.22 : -0.22), duration: 10, hdrBoost: 1.95)
+                            spawnSlashStreak(at: tPos, color: col, length: 2.75, thickness: 0.28, roll: (stepIdx % 2 == 0 ? 0.42 : -0.46) * fSign, duration: 11, hdrBoost: 2.0)
+                            emitSparks(at: tPos, color: col, count: 22, speed: 7.0, size: 0.084, spread: 165)
+                        default:
+                            break
+                        }
+                        triggerAccentLight(at: tPos, color: UIColor.white, intensity: 480, ticks: 5)
+                    }
+                }
                 if attack.age >= data.startup && lastAttackKeys[i] != key {
                     lastAttackKeys[i] = key
                     let enhanced = isHeroEnhanced(game, index: i)
-                    let hasCustomSkillVFX = attack.move == .shogunDespotism || attack.move == .shogunFierceReprisal ||
+                    let hasCustomSkillVFX = attack.move.isPhase2Ultimate ||
+                        attack.move == .shogunDespotism || attack.move == .shogunFierceReprisal ||
                         attack.move == .inquisitorLightSpin || attack.move == .inquisitorLightUp ||
                         attack.move == .inquisitorLightForward || attack.move == .inquisitorLightDown ||
                         attack.move == .midnightRemoval || attack.move == .emperorTransform ||
@@ -2530,22 +2592,24 @@ final class DuelOriginalVFX {
                     : (shadowWorld
                         ? UIColor(red: 0.56, green: 0.94, blue: 1.0, alpha: 1)
                         : (heavy ? UIColor(red: 1.0, green: 0.80, blue: 0.34, alpha: 1) : UIColor(red: 1.0, green: 0.92, blue: 0.66, alpha: 1)))
-                emitSparks(at: pos, color: sparkCol, count: isImpalePierce ? 32 : (heavy ? 28 : 16), speed: heavy ? 6.6 : 5.0,
-                           size: heavy ? 0.088 : 0.070, spread: isImpalePierce ? 140 : 105, direction: SCNVector3(dir, 0.35, 0))
+                emitSparks(at: pos, color: sparkCol, count: isImpalePierce ? 36 : (heavy ? 32 : 22), speed: heavy ? 6.8 : 5.4,
+                           size: heavy ? 0.092 : 0.076, spread: isImpalePierce ? 145 : 115, direction: SCNVector3(dir, 0.35, 0))
                 spawnImpactCross(at: pos, color: sparkCol,
-                                 peakScale: isImpalePierce ? 1.24 : (heavy ? 1.04 : 0.68), duration: heavy ? 8 : 6,
-                                 roll: Float(tick % 7) * 0.14 - 0.35, hdrBoost: heavy ? 1.78 : 1.48)
+                                 peakScale: isImpalePierce ? 1.32 : (heavy ? 1.14 : 0.84), duration: heavy ? 9 : 7,
+                                 roll: Float(tick % 7) * 0.14 - 0.35, hdrBoost: heavy ? 1.88 : 1.62)
                 // Crisp directional slash gash aligned to blade direction so every steel strike reads visibly!
                 let gashRoll: Float = isImpalePierce ? (-0.12 * dir) : ((heavy ? -0.42 : 0.34) * dir)
                 spawnSlashStreak(at: pos, color: sparkCol,
-                                 length: isImpalePierce ? 1.85 : (heavy ? 1.52 : 1.04),
-                                 thickness: isImpalePierce ? 0.22 : (heavy ? 0.17 : 0.12),
-                                 roll: gashRoll, duration: heavy ? 7 : 5, hdrBoost: heavy ? 1.72 : 1.45)
-                if heavy {
-                    spawnRipple(at: pos, color: sparkCol, startScale: 0.18, maxScale: isImpalePierce ? 1.55 : 1.18,
-                                duration: isImpalePierce ? 10 : 8, vertical: true, hdrBoost: 1.55)
-                    triggerAccentLight(at: pos, color: sparkCol, intensity: isImpalePierce ? 480 : 400, ticks: 6)
-                }
+                                 length: isImpalePierce ? 1.95 : (heavy ? 1.66 : 1.24),
+                                 thickness: isImpalePierce ? 0.24 : (heavy ? 0.20 : 0.16),
+                                 roll: gashRoll, duration: heavy ? 8 : 6, hdrBoost: heavy ? 1.82 : 1.58)
+                spawnRipple(at: pos, color: sparkCol, startScale: 0.16,
+                            maxScale: isImpalePierce ? 1.62 : (heavy ? 1.32 : 0.94),
+                            duration: isImpalePierce ? 10 : (heavy ? 9 : 7), vertical: true,
+                            hdrBoost: heavy ? 1.68 : 1.45)
+                triggerAccentLight(at: pos, color: sparkCol,
+                                   intensity: isImpalePierce ? 520 : (heavy ? 440 : 280),
+                                   ticks: heavy ? 6 : 4)
 
             case .counterHit(let attacker, _):
                 let def = game.fighters[1 - attacker]
@@ -2945,10 +3009,16 @@ final class DuelOriginalVFX {
         }
 
         // 3. Advance all pooled billboard bursts & shader-driven effects smoothly at 60 Hz (ZERO allocations)!
+        stepVisualPools(hitStopFrozen: game.hitStop > 0)
+    }
+
+    /// Advances active VFX billboard pools, sparks, shockwaves, beams & dynamic flash light by one 60Hz frame.
+    /// Called automatically from `consumeStep` during normal combat, AND directly from `DuelWorld.tick`
+    /// during Round-1 entrances and Phase-2 Ultimate time-freeze super-flashes so visual impacts expand smoothly!
+    func stepVisualPools(hitStopFrozen: Bool) {
         // During hit-stop, let brand-new bursts bloom for 2 ticks into peak silhouette and then HOLD frozen
         // until hit-stop releases so impact flashes & steel sparks explode WITH the knockback instead of dying early!
         let dtStep: Float = 1.0 / 60.0
-        let hitStopFrozen = game.hitStop > 0
         for idx in sparkPool.indices where sparkPool[idx].active {
             if hitStopFrozen && sparkPool[idx].age >= 2 { continue }
             sparkPool[idx].age += 1
@@ -3464,6 +3534,45 @@ final class DuelOriginalVFX {
             spawnRipple(at: SCNVector3(x, 0.08, 0.14), color: imperialViolet, startScale: 0.26, maxScale: 2.10, duration: 15, vertical: false, hdrBoost: 1.75)
             emitWisps(at: origin, color: UIColor(red: 0.16, green: 0.05, blue: 0.28, alpha: 0.72), count: 22, size: 0.44, speed: 2.5, life: 0.44, spread: 145)
             triggerAccentLight(at: origin, color: imperialViolet, intensity: 460, ticks: 8)
+        }
+    }
+
+    /// Emits lightweight pooled continuous motion trails during the 3.4s dual-spotlight Round-1 entrances
+    /// (Sun Deng billowing golden somersault cloud `筋斗云`, Xu Xiao spectral hoof frost embers,
+    /// Wu Yong drifting ink mist, Liu Quanwei imperial violet shadow sparks).
+    func triggerEntranceTrail(hero: DuelGame.Hero, x: Float, y: Float, facing: Float) {
+        switch hero {
+        case .gale:
+            let frost = UIColor(red: 0.24, green: 0.92, blue: 1.0, alpha: 0.95)
+            emitSparks(at: SCNVector3(x - facing * 0.28, max(0.14, y * 0.15), 0.14),
+                       color: frost, count: 4, speed: 3.4, size: 0.054, spread: 55,
+                       direction: SCNVector3(-facing * 0.9, 0.45, 0))
+            emitGroundDust(atX: x - facing * 0.25, isShadow: true, count: 3, size: 0.34, speed: 1.5,
+                           direction: SCNVector3(-facing * 0.85, 0.45, 0))
+        case .ember:
+            // Billowing golden-white somersault cloud (筋斗云) cushions Sun Deng's descent!
+            let cloudGold = UIColor(red: 1.0, green: 0.90, blue: 0.56, alpha: 0.88)
+            let cloudWhite = UIColor(red: 1.0, green: 0.97, blue: 0.84, alpha: 0.82)
+            let footPos = SCNVector3(x, max(0.18, y + 0.08), 0.16)
+            emitWisps(at: footPos, color: cloudWhite, count: 5, size: 0.52, speed: 1.35, life: 0.38, spread: 95)
+            emitWisps(at: SCNVector3(x - facing * 0.16, max(0.14, y + 0.02), 0.12),
+                      color: cloudGold, count: 3, size: 0.40, speed: 1.65, life: 0.34, spread: 110)
+            emitSparks(at: footPos, color: UIColor(red: 1.0, green: 0.84, blue: 0.26, alpha: 1),
+                       count: 4, speed: 2.8, size: 0.048, spread: 130)
+        case .wuYong:
+            let ink = UIColor(red: 0.04, green: 0.10, blue: 0.22, alpha: 0.64)
+            let cyan = UIColor(red: 0.26, green: 0.90, blue: 1.0, alpha: 0.92)
+            emitWisps(at: SCNVector3(x - facing * 0.18, y + 0.85, 0.16),
+                      color: ink, count: 4, size: 0.38, speed: 1.5, life: 0.36, spread: 90)
+            emitSparks(at: SCNVector3(x + facing * 0.12, y + 1.05, 0.22),
+                       color: cyan, count: 3, speed: 2.6, size: 0.044, spread: 100)
+        case .liu:
+            let voidMist = UIColor(red: 0.18, green: 0.06, blue: 0.34, alpha: 0.68)
+            let violet = UIColor(red: 0.78, green: 0.34, blue: 1.0, alpha: 0.95)
+            emitWisps(at: SCNVector3(x, y + 0.92, 0.16),
+                      color: voidMist, count: 4, size: 0.40, speed: 1.6, life: 0.38, spread: 115)
+            emitSparks(at: SCNVector3(x, y + 1.08, 0.22),
+                       color: violet, count: 4, speed: 3.1, size: 0.050, spread: 145)
         }
     }
 }

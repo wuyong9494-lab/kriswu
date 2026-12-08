@@ -61,8 +61,8 @@ public enum DuelOriginalAudioPCM {
         case .kickWhoosh:
             return synthesizeWhoosh(duration: 0.10, startFreq: 2500, endFreq: 860, gain: 0.30, seed: 303)
         case .hitLight:
-            return synthesizeImpact(duration: 0.13, bodyStart: 165, bodyEnd: 46, bodyGain: 0.62,
-                                    snapGain: 0.34, ringFreqs: [], ringGain: 0, seed: 404)
+            return synthesizeImpact(duration: 0.15, bodyStart: 185, bodyEnd: 42, bodyGain: 0.72,
+                                    snapGain: 0.52, ringFreqs: [960, 1820], ringGain: 0.14, seed: 404)
         case .hitHeavy:
             return synthesizeImpact(duration: 0.24, bodyStart: 128, bodyEnd: 32, bodyGain: 0.80,
                                     snapGain: 0.45, ringFreqs: [820, 1480], ringGain: 0.12, seed: 505)

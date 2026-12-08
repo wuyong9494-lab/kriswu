@@ -35,6 +35,16 @@ final class DuelCinematicPostProcess {
         // a single GPU-composited radial CAGradientLayer deliver crisp edge-framed impact punch at <0.02ms/frame!
     }
 
+    /// Pre-creates the GPU radial flash overlay at view initialization so the first combat impact
+    /// never pays a CoreAnimation layer-tree creation hitch.
+    func prewarm(on view: SCNView) {
+        let layer = ensureFlashLayer(on: view)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = 0
+        CATransaction.commit()
+    }
+
     /// Triggers a short, punchy GPU post-process pulse on major combat events.
     func triggerImpact(chroma: Float, flash: Float, vignette: Float = 0.55, tint: ImpactTint = .gold) {
         chromaLevel = max(chromaLevel, min(1.0, chroma))
@@ -91,7 +101,7 @@ final class DuelCinematicPostProcess {
             return
         }
 
-        let targetFlash = min(0.42, flashLevel * 0.40)
+        let targetFlash = min(0.65, flashLevel * 0.60)
         let targetVignette = min(1.0, vignetteLevel)
         if abs(targetFlash - lastAppliedFlash) > 0.006 || abs(targetVignette - lastAppliedVignette) > 0.015 || tintMode != lastAppliedTintMode {
             let layer = ensureFlashLayer(on: view)
@@ -109,24 +119,24 @@ final class DuelCinematicPostProcess {
                 // Keep fighters in the center 100% crisp while framing the screen perimeter with vibrant radial tint!
                 layer.colors = [
                     edgeColor.withAlphaComponent(0.0).cgColor,
-                    edgeColor.withAlphaComponent(0.03).cgColor,
-                    edgeColor.withAlphaComponent(0.36).cgColor,
-                    edgeColor.withAlphaComponent(0.82).cgColor
+                    edgeColor.withAlphaComponent(0.05).cgColor,
+                    edgeColor.withAlphaComponent(0.42).cgColor,
+                    edgeColor.withAlphaComponent(0.88).cgColor
                 ]
                 lastAppliedTintMode = tintMode
             }
             layer.opacity = targetFlash
             CATransaction.commit()
             if let cam = view.pointOfView?.camera, cam.wantsHDR {
-                cam.exposureOffset = baseExposure + CGFloat(flashLevel * 0.18)
-                cam.vignettingIntensity = baseVignette + CGFloat(targetVignette * 0.48)
+                cam.exposureOffset = baseExposure + CGFloat(flashLevel * 0.26)
+                cam.vignettingIntensity = baseVignette + CGFloat(targetVignette * 0.58)
             }
             lastAppliedFlash = targetFlash
             lastAppliedVignette = targetVignette
         }
-        chromaLevel *= 0.72
-        flashLevel *= 0.66
-        vignetteLevel *= 0.78
+        chromaLevel *= 0.76
+        flashLevel *= 0.72
+        vignetteLevel *= 0.82
     }
 
     func detach(from view: SCNView) {

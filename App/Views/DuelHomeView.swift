@@ -1943,7 +1943,10 @@ private struct DuelLobbyPrewarmModifier: ViewModifier {
                     DuelMetal3Engine.shared.prewarmPipelinesAsync()
                     DuelOriginalSound.shared.prewarmAsync()
                     DuelAdaptiveBGM.shared.prewarmAsync()
+                    DuelHapticsEngine.shared.prepare()
                     DuelProceduralVFXAssets.startPrewarm()
+                    DuelGroundDecalPool.prewarmTextures()
+                    DuelHeroPortraitRenderer.shared.prewarm(heroes: [hero, selectedOpponent])
                     DuelCascadeurCharacterAsset.prewarm(heroes: [hero, selectedOpponent])
                     return
                 }

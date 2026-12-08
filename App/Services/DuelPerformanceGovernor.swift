@@ -109,7 +109,7 @@ final class DuelPerformanceGovernor: NSObject, ObservableObject {
             chosen = .thermalSafe60
         case .auto:
             if thermal == .fair {
-                chosen = .balanced60
+                chosen = .high60
             } else if maxRefresh >= 120 && memoryGB >= 5.5 {
                 chosen = .ultra120
             } else if memoryGB >= 3.8 {
@@ -124,46 +124,46 @@ final class DuelPerformanceGovernor: NSObject, ObservableObject {
     private static func makeProfile(for tier: Tier) -> ActiveProfile {
         switch tier {
         case .ultra120:
-            // Lock SceneKit strictly to 60Hz matching the 60Hz combat clock so ProMotion never wastes
-            // 50% GPU rendering duplicate poses or drifting into 80/48Hz beat-frequency judder!
+            // Lock SceneKit strictly to 60Hz matching the 60Hz combat clock while preserving razor-crisp
+            // near-native resolution (0.94x) and high-resolution 1536pxPCF shadows!
             return ActiveProfile(
                 tier: .ultra120,
                 preferredFramesPerSecond: 60,
-                scaleMultiplier: 0.78,
-                shadowMapDimension: 1024,
+                scaleMultiplier: 0.94,
+                shadowMapDimension: 1536,
                 allowsCinematicPostFX: true,
                 allowsAmbientOcclusion: false,
-                particleBirthMultiplier: 0.90
+                particleBirthMultiplier: 0.95
             )
         case .high60:
             return ActiveProfile(
                 tier: .high60,
                 preferredFramesPerSecond: 60,
-                scaleMultiplier: 0.74,
-                shadowMapDimension: 1024,
+                scaleMultiplier: 0.88,
+                shadowMapDimension: 1536,
                 allowsCinematicPostFX: true,
                 allowsAmbientOcclusion: false,
-                particleBirthMultiplier: 0.80
+                particleBirthMultiplier: 0.85
             )
         case .balanced60:
             return ActiveProfile(
                 tier: .balanced60,
                 preferredFramesPerSecond: 60,
-                scaleMultiplier: 0.68,
+                scaleMultiplier: 0.80,
                 shadowMapDimension: 1024,
-                allowsCinematicPostFX: false,
+                allowsCinematicPostFX: true,
                 allowsAmbientOcclusion: false,
-                particleBirthMultiplier: 0.60
+                particleBirthMultiplier: 0.65
             )
         case .thermalSafe60:
             return ActiveProfile(
                 tier: .thermalSafe60,
                 preferredFramesPerSecond: 60,
-                scaleMultiplier: 0.60,
-                shadowMapDimension: 512,
+                scaleMultiplier: 0.68,
+                shadowMapDimension: 768,
                 allowsCinematicPostFX: false,
                 allowsAmbientOcclusion: false,
-                particleBirthMultiplier: 0.35
+                particleBirthMultiplier: 0.40
             )
         }
     }

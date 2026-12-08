@@ -186,15 +186,24 @@ final class DuelHapticsEngine {
         var parameterCurves: [CHHapticParameterCurve] = []
         switch pattern {
         case .lightTap:
+            // Visceral blade-on-armor crisp snap + 18ms chest-thud body impact!
             events = [
                 CHHapticEvent(
                     eventType: .hapticTransient,
                     parameters: [
-                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.54)),
-                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.48),
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.74)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.66),
                     ],
                     relativeTime: 0
-                )
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.42)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.28),
+                    ],
+                    relativeTime: 0.018
+                ),
             ]
         case .enemyBlocked:
             // Dull metallic guard-recoil thud when the opponent blocks our strike (distinct from player's crisp blockParry!)

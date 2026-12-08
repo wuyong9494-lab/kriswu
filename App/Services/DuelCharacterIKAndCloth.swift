@@ -70,6 +70,24 @@ final class DuelFootIKSolver {
         }
     }
 
+    /// Seats a fighter astride a warhorse saddle (thighs pitched forward, knees splayed around barrel, shins dropped into stirrups).
+    func applyMountedStraddlePose(weight: Float, facingSign: Float) {
+        let w = max(0, min(1, weight))
+        guard w > 0.01, !chains.isEmpty else { return }
+        let pitchAxis = SIMD3<Float>(0, 0, facingSign >= 0 ? 1.0 : -1.0)
+        let splayAxis = SIMD3<Float>(facingSign >= 0 ? 1.0 : -1.0, 0, 0)
+        // Determine left vs right leg from world Z relative to the average hip center.
+        let avgZ = chains.reduce(Float(0)) { $0 + $1.hip.simdWorldPosition.z } / Float(chains.count)
+        for (idx, chain) in chains.enumerated() {
+            let dz = chain.hip.simdWorldPosition.z - avgZ
+            let sideSign: Float = abs(dz) > 0.01 ? (dz >= 0 ? 1.0 : -1.0) : (idx == 0 ? 1.0 : -1.0)
+            // Pitch thigh forward (-0.76 rad), splay outward around saddle barrel (±0.42 rad), drop knee down (+0.86 rad).
+            Self.applyWorldDelta(node: chain.hip, angle: -0.76 * w, worldAxis: pitchAxis)
+            Self.applyWorldDelta(node: chain.hip, angle: sideSign * 0.42 * w, worldAxis: splayAxis)
+            Self.applyWorldDelta(node: chain.knee, angle: 0.86 * w, worldAxis: pitchAxis)
+        }
+    }
+
     private static func applyWorldDelta(node: SCNNode, angle: Float, worldAxis: SIMD3<Float>) {
         guard abs(angle) > 0.0005 else { return }
         let qDelta = simd_quatf(angle: angle, axis: simd_normalize(worldAxis))
@@ -197,7 +215,8 @@ final class DuelVerletClothSolver {
     }
 
     /// Integrates 60Hz Verlet angular cloth/cape/hair momentum driven by fighter acceleration,
-    /// jump/landing impulse, and multi-harmonic courtyard wind gusts.
+    /// jump/landing impulse, and multi-harmonic courtyard wind gusts, with an asymmetric torso/thigh
+    /// anti-clip clamp preventing capes from swinging forward through the fighter's body.
     func stepAndApply(
         tick: Int,
         continuousTick: Float,
@@ -208,6 +227,10 @@ final class DuelVerletClothSolver {
     ) {
         guard !nodes.isEmpty else { return }
         if tick < lastSimTick { reset() }
+        let dirSign: Float = facingSign >= 0 ? 1.0 : -1.0
+        // Trailing behind the spine is `-dirSign` (up to 0.36 rad); swinging forward toward thighs/torso is clamped to <= 0.06 rad!
+        let minPitch: Float = dirSign > 0 ? -0.36 : -0.06
+        let maxPitch: Float = dirSign > 0 ? 0.06 : 0.36
         if tick != lastSimTick {
             let dtSteps = max(1, min(3, lastSimTick < 0 ? 1 : (tick - lastSimTick)))
             let accelX = max(-0.45, min(0.45, (velX - prevVelX) * 6.0))
@@ -220,20 +243,21 @@ final class DuelVerletClothSolver {
             for _ in 0..<dtSteps {
                 for i in states.indices {
                     let phase = continuousTick * 0.085 + states[i].phaseOffset
-                    let gustPitch = (sin(phase) * 0.042 + sin(phase * 2.31) * 0.018) * facingSign
+                    let gustPitch = (sin(phase) * 0.042 + sin(phase * 2.31) * 0.018) * (-dirSign)
                     let gustRoll = cos(phase * 1.37) * 0.025
-                    let targetPitch = max(-0.32, min(0.32, -velX * 2.6 - accelX * 0.65 + gustPitch + attackSurge * 0.14 * facingSign))
-                    let targetRoll = max(-0.18, min(0.18, accelY * 0.40 + gustRoll))
+                    let rawTarget = -velX * 2.6 - accelX * 0.65 + gustPitch - attackSurge * 0.14 * dirSign
+                    let targetPitch = max(minPitch, min(maxPitch, rawTarget))
+                    let targetRoll = max(-0.16, min(0.16, accelY * 0.36 + gustRoll))
 
                     let curP = states[i].anglePitch
                     let nextP = curP + (curP - states[i].prevAnglePitch) * damping + (targetPitch - curP) * states[i].stiffness
                     states[i].prevAnglePitch = curP
-                    states[i].anglePitch = max(-0.34, min(0.34, nextP))
+                    states[i].anglePitch = max(minPitch, min(maxPitch, nextP))
 
                     let curR = states[i].angleRoll
                     let nextR = curR + (curR - states[i].prevAngleRoll) * damping + (targetRoll - curR) * states[i].stiffness
                     states[i].prevAngleRoll = curR
-                    states[i].angleRoll = max(-0.22, min(0.22, nextR))
+                    states[i].angleRoll = max(-0.18, min(0.18, nextR))
                 }
             }
         }
@@ -241,7 +265,7 @@ final class DuelVerletClothSolver {
         let pitchAxis = SIMD3<Float>(0, 0, 1)
         let rollAxis = SIMD3<Float>(1, 0, 0)
         for i in nodes.indices {
-            let p = states[i].anglePitch
+            let p = max(minPitch, min(maxPitch, states[i].anglePitch))
             let r = states[i].angleRoll
             let useP = abs(p) > 0.003
             let useR = abs(r) > 0.003

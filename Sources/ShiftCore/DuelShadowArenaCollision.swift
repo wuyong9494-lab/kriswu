@@ -20,10 +20,10 @@ public enum DuelShadowArenaCollision {
     /// (including arm extension + weapon length so every visible blade contact registers cleanly!).
     public static func weaponLengthMeters(for hero: DuelGame.Hero, isBeastForm: Bool = false) -> Double {
         switch hero {
-        case .wuYong: return 1.62   // Shogun Odachi (1.545m blade + grip/arm reach)
-        case .liu: return isBeastForm ? 1.26 : 1.06  // Emperor Gauntlets vs 1.08x Shadow Beast Claws
-        case .gale: return 1.64     // King of the Legion Two-Handed Greatsword (1.331m blade + arm reach)
-        case .ember: return 1.66    // Monkey King Extendable Jingu Staff (1.869m double-ended staff)
+        case .wuYong: return 1.78   // Shogun Odachi (1.545m blade + extended grip/arm reach)
+        case .liu: return isBeastForm ? 1.34 : 1.04  // Emperor Gauntlets vs Shadow Beast Claws
+        case .gale: return 1.86     // King of the Legion Two-Handed Greatsword (full 2H extension)
+        case .ember: return 1.84    // Monkey King Extendable Jingu Staff (1.869m double-ended staff)
         }
     }
 
@@ -84,27 +84,33 @@ public enum DuelShadowArenaCollision {
         case .weaponUp:
             if attacker.hero == .wuYong {
                 // Wu Yong `weapon_up` rising anti-air & close uppercut launcher — calibrated to real blade/fist arc.
-                originY = 1.06; originFwd = 0.20
-                length = 1.24
-                startAngle = 0.02; endAngle = 0.62
-                radius = 0.15
+                originY = 1.04; originFwd = 0.20
+                length = 1.42
+                startAngle = -0.02; endAngle = 0.64
+                radius = 0.16
             } else if attacker.hero == .liu && isBeastForm {
                 // Shadow Beast rising feral rending claw sweep (starts chest-high and tears upward through head).
                 originY = 0.96; originFwd = 0.20
-                length = baseLen * 1.02
+                length = baseLen * 1.06
                 startAngle = -0.08; endAngle = 0.56
-                radius = 0.15
+                radius = 0.16
             } else if attacker.hero == .ember {
                 // Sun Deng rising Jingu staff anti-air sweep (measured FK reach ~2.15m).
-                originY = 1.12; originFwd = 0.22
+                originY = 1.10; originFwd = 0.22
+                length = baseLen * 1.08
+                startAngle = -0.02; endAngle = 0.62
+                radius = 0.16
+            } else if attacker.hero == .gale {
+                // Xu Xiao rising diagonal greatsword uppercut — catches crouching, standing HEAD, AND airborne targets cleanly!
+                originY = 1.00; originFwd = 0.18
                 length = baseLen * 1.06
-                startAngle = 0.00; endAngle = 0.62
-                radius = 0.15
+                startAngle = -0.14; endAngle = 0.62
+                radius = 0.17
             } else {
                 // Rising diagonal uppercut slash — sweeps cleanly through crouching, standing HEAD, AND airborne targets!
-                originY = 1.10; originFwd = 0.18
-                length = baseLen * 0.98
-                startAngle = -0.02; endAngle = 0.64
+                originY = 1.08; originFwd = 0.18
+                length = baseLen * 1.02
+                startAngle = -0.04; endAngle = 0.64
                 radius = 0.16
             }
 
@@ -112,29 +118,29 @@ public enum DuelShadowArenaCollision {
             if isAirborne {
                 // Airborne diving overhead slash — arcs cleanly downward onto standing & crouching heads!
                 originY = 0.94; originFwd = 0.20
-                length = baseLen * 1.02
+                length = baseLen * 1.06
                 startAngle = 0.10; endAngle = -0.82
                 radius = 0.16
             } else {
                 // Low sweeping crouch slash — calibrated to actual GLB blade reach while strictly jumpable!
                 originY = 0.30; originFwd = 0.22
                 if attacker.hero == .wuYong {
-                    length = baseLen * 1.18
+                    length = baseLen * 1.24
                 } else if attacker.hero == .gale {
-                    length = baseLen * 1.14
+                    length = baseLen * 1.18
                 } else if attacker.hero == .ember {
-                    length = baseLen * 1.04
+                    length = baseLen * 1.12
                 } else {
-                    length = baseLen * 1.00
+                    length = baseLen * 1.06
                 }
                 startAngle = -0.12; endAngle = 0.05
                 radius = 0.13
             }
 
         case .kickDown:
-            // Low sweeping leg trip — strictly low height (y ~ 0.12..0.32m), jumpable!
+            // Low sweeping leg trip — strictly low height (y ~ 0.12..0.32m), jumpable & true boot reach!
             originY = 0.24; originFwd = 0.16
-            length = isBeastForm ? 1.16 : 1.04
+            length = isBeastForm ? 0.98 : 0.90
             startAngle = -0.10; endAngle = 0.04
             radius = 0.13
 
@@ -142,33 +148,33 @@ public enum DuelShadowArenaCollision {
             if isAirborne {
                 // Jumping diving air-kick — angles downward into standing/crouching opponent instead of whiffing overhead!
                 originY = 0.68; originFwd = 0.16
-                length = isBeastForm ? 1.18 : 1.08
+                length = isBeastForm ? 1.04 : 0.96
                 startAngle = -0.22; endAngle = -0.64
-                radius = 0.17
+                radius = 0.16
             } else {
                 // Strict high roundhouse head kick — strikes standing heads while crouch cleanly ducks underneath!
                 originY = 1.32; originFwd = 0.14
-                length = isBeastForm ? 1.16 : 1.06
+                length = isBeastForm ? 0.98 : 0.90
                 startAngle = 0.08; endAngle = 0.54
                 radius = 0.13
             }
 
         case .kick:
             originY = 0.96; originFwd = 0.16
-            length = isBeastForm ? 1.16 : 1.04
+            length = isBeastForm ? 0.96 : 0.88
             startAngle = -0.05; endAngle = 0.10
             radius = 0.14
 
         case .kickForward:
             originY = 1.00; originFwd = 0.18
-            length = (attacker.hero == .wuYong || isBeastForm) ? 1.18 : 1.12
+            length = (attacker.hero == .wuYong || isBeastForm) ? 1.04 : 0.98
             startAngle = -0.06; endAngle = 0.12
             radius = 0.14
 
         case .kickBack:
             // High spinning disengage kick — crouchable when anticipated!
             originY = 1.30; originFwd = 0.14
-            length = isBeastForm ? 1.16 : 1.06
+            length = isBeastForm ? 0.98 : 0.90
             startAngle = 0.04; endAngle = 0.20
             radius = 0.13
 
@@ -176,36 +182,46 @@ public enum DuelShadowArenaCollision {
             let chargedBonus: Double
             if attacker.hero == .wuYong {
                 let chargeRatio = min(1.0, Double(max(0, chargeTicks)) / Double(DuelShogunState.heavyFullChargeTicks))
-                chargedBonus = 0.24 + 0.44 * chargeRatio
+                chargedBonus = 0.34 + 0.48 * chargeRatio
             } else if attacker.hero == .ember {
-                chargedBonus = 0.38   // Monkey King extendable Jingu Staff heavy slam
+                chargedBonus = 0.50   // Monkey King extendable Jingu Staff heavy slam
             } else if attacker.hero == .gale {
-                chargedBonus = 0.44   // King of the Legion heavy greatsword thrust (FK reach ~2.39m)
+                chargedBonus = 0.56   // King of the Legion heavy greatsword thrust (exact FK reach!)
             } else {
-                chargedBonus = 0.30
+                chargedBonus = 0.38
             }
             originY = 1.24; originFwd = 0.20
             length = baseLen + chargedBonus
             startAngle = 0.56; endAngle = -0.26
-            radius = 0.15
+            radius = 0.17
 
         case .weaponForward:
             originY = 1.12; originFwd = 0.22
             if attacker.hero == .wuYong {
-                length = baseLen + 0.36   // FK Odachi forward thrust reaches +2.31m
+                length = baseLen + 0.42   // FK Odachi forward thrust
             } else if attacker.hero == .ember {
-                length = baseLen + 0.44
+                length = baseLen + 0.54   // FK Jingu staff forward spin
+            } else if attacker.hero == .gale {
+                length = baseLen + 0.42   // FK Legion greatsword advancing cleave
             } else {
-                length = baseLen + 0.22
+                length = baseLen + 0.30
             }
             startAngle = 0.05; endAngle = -0.10
-            radius = 0.14
+            radius = 0.16
 
         case .weaponBack:
             originY = 1.10; originFwd = 0.20
-            length = attacker.hero == .ember ? baseLen * 1.14 : baseLen * 1.06
+            if attacker.hero == .gale {
+                length = baseLen * 1.20
+            } else if attacker.hero == .ember {
+                length = baseLen * 1.18
+            } else if attacker.hero == .wuYong {
+                length = baseLen * 1.14
+            } else {
+                length = baseLen * 1.08
+            }
             startAngle = 0.08; endAngle = -0.14
-            radius = 0.14
+            radius = 0.16
 
         case .shogunFierceReprisal, .midnightRemoval:
             originY = 1.15; originFwd = 0.22
@@ -277,7 +293,7 @@ public enum DuelShadowArenaCollision {
         case .wakeupKick:
             // Low rising ankle sweep from knockdown recovery
             originY = 0.24; originFwd = 0.16
-            length = 1.12
+            length = 0.98
             startAngle = -0.18; endAngle = 0.14
             radius = 0.14
 
@@ -375,18 +391,20 @@ public enum DuelShadowArenaCollision {
         case .jab, .cross, .finisher:
             originY = move == .finisher ? 1.04 : 1.02; originFwd = 0.20
             if attacker.hero == .wuYong {
-                // Monotonic Odachi 3-hit combo progression (jab < cross < finisher) so follow-ups never whiff after a hit!
-                length = baseLen * (move == .finisher ? 1.14 : move == .cross ? 1.10 : 1.06)
-            } else if move == .finisher && attacker.hero == .ember {
-                length = baseLen * 1.18
-            } else if move == .finisher && attacker.hero == .gale {
-                length = baseLen * 1.12
+                // Monotonic Odachi 3-hit combo progression (jab < cross < finisher) matching real 3D FK blade arc!
+                length = baseLen * (move == .finisher ? 1.24 : move == .cross ? 1.18 : 1.14)
+            } else if attacker.hero == .gale {
+                // Legion King 2H Greatsword: matches full two-handed cleave reach without visual blade pass-through!
+                length = baseLen * (move == .finisher ? 1.26 : move == .cross ? 1.20 : 1.16)
+            } else if attacker.hero == .ember {
+                // Monkey King extendable Jingu Staff combo reach (finisher swings full staff length!)
+                length = baseLen * (move == .finisher ? 1.28 : move == .cross ? 1.18 : 1.12)
             } else {
-                length = baseLen * (move == .finisher ? 1.10 : move == .cross ? 1.04 : 0.98)
+                length = baseLen * (move == .finisher ? 1.16 : move == .cross ? 1.08 : 0.98)
             }
             startAngle = move == .finisher ? 0.08 : 0.02
             endAngle = move == .finisher ? -0.22 : -0.14
-            radius = 0.14
+            radius = 0.16
         }
 
         let angle = startAngle + (endAngle - startAngle) * u

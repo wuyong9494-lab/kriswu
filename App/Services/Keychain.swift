@@ -288,6 +288,12 @@ enum Keychain {
         setDeviceOnly(value, for: .deepSeekPlanAPIKey)
     }
 
+    /// WorkBuddy 周工作台会话：允许首次解锁后后台/前台无缝读取，且仅限本机存储。
+    @discardableResult
+    static func setWorkBuddySession(_ value: String) -> Bool {
+        setDeviceOnly(value, for: .workBuddyPlannerSession)
+    }
+
     private static func setDeviceOnly(_ value: String, for key: Key) -> Bool {
         var q = query(key)
         q[kSecAttrSynchronizable as String] = false
@@ -295,9 +301,12 @@ enum Keychain {
             let status = SecItemDelete(q as CFDictionary)
             return status == errSecSuccess || status == errSecItemNotFound
         }
+        let accessibility: CFString = (key == .workBuddyPlannerSession)
+            ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let attributes: [String: Any] = [
             kSecValueData as String: Data(value.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrAccessible as String: accessibility,
         ]
         let status = SecItemUpdate(q as CFDictionary, attributes as CFDictionary)
         if status == errSecSuccess { return true }

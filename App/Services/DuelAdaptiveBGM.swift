@@ -205,8 +205,28 @@ final class DuelAdaptiveBGM: NSObject {
         engine.connect(intensePlayer, to: mixNode, format: fmt)
         engine.connect(mixNode, to: eq, format: fmt)
         engine.connect(eq, to: engine.mainMixerNode, format: fmt)
-        engine.prepare()
+        let prep = BGMStopPayload(engine: engine, basePlayer: basePlayer, intensePlayer: intensePlayer)
+        bgmQueue.async {
+            prep.engine.prepare()
+        }
         applyMixParameters()
+    }
+
+    private let bgmQueue = DispatchQueue(label: "com.wumind.duel.bgm.engine", qos: .userInitiated)
+    private var lifecycleEpoch: UInt64 = 0
+
+    private struct BGMStartPayload: @unchecked Sendable {
+        let engine: AVAudioEngine
+        let basePlayer: AVAudioPlayerNode
+        let intensePlayer: AVAudioPlayerNode
+        let baseBuffer: AVAudioPCMBuffer
+        let intenseBuffer: AVAudioPCMBuffer
+    }
+
+    private struct BGMStopPayload: @unchecked Sendable {
+        let engine: AVAudioEngine
+        let basePlayer: AVAudioPlayerNode
+        let intensePlayer: AVAudioPlayerNode
     }
 
     private func makeStereoBuffer(left: [Float], right: [Float], format: AVAudioFormat) -> AVAudioPCMBuffer? {
@@ -251,40 +271,69 @@ final class DuelAdaptiveBGM: NSObject {
               graphInstalled, let baseBuffer, let intenseBuffer,
               !engine.outputConnectionPoints(for: basePlayer, outputBus: 0).isEmpty,
               !engine.outputConnectionPoints(for: intensePlayer, outputBus: 0).isEmpty else { return }
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.ambient, mode: .default)
-            try session.setActive(true)
-            guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else {
-                running = false
-                return
+        applyMixParameters()
+        lifecycleEpoch &+= 1
+        let epoch = lifecycleEpoch
+        let payload = BGMStartPayload(
+            engine: engine,
+            basePlayer: basePlayer,
+            intensePlayer: intensePlayer,
+            baseBuffer: baseBuffer,
+            intenseBuffer: intenseBuffer
+        )
+        bgmQueue.async { [weak self] in
+            var started = false
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.ambient, mode: .default)
+                try session.setActive(true)
+                if payload.engine.outputNode.outputFormat(forBus: 0).channelCount > 0 {
+                    payload.engine.prepare()
+                    try payload.engine.start()
+                    if payload.engine.isRunning {
+                        payload.basePlayer.stop()
+                        payload.intensePlayer.stop()
+                        payload.basePlayer.scheduleBuffer(payload.baseBuffer, at: nil, options: .loops, completionHandler: nil)
+                        payload.intensePlayer.scheduleBuffer(payload.intenseBuffer, at: nil, options: .loops, completionHandler: nil)
+                        payload.basePlayer.play()
+                        payload.intensePlayer.play()
+                        started = true
+                    }
+                }
+            } catch {
+                started = false
             }
-            applyMixParameters()
-            engine.prepare()
-            try engine.start()
-            guard engine.isRunning else {
-                running = false
-                return
+            let didStart = started
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard self.lifecycleEpoch == epoch,
+                      self.mode != .stopped, !self.isPaused, !self.interrupted,
+                      !DuelControlPreferences.shared.bgmMuted else {
+                    if didStart {
+                        let stop = BGMStopPayload(engine: payload.engine, basePlayer: payload.basePlayer, intensePlayer: payload.intensePlayer)
+                        self.bgmQueue.async {
+                            stop.basePlayer.stop()
+                            stop.intensePlayer.stop()
+                            stop.engine.pause()
+                        }
+                    }
+                    return
+                }
+                self.running = didStart
             }
-            basePlayer.stop()
-            intensePlayer.stop()
-            basePlayer.scheduleBuffer(baseBuffer, at: nil, options: .loops, completionHandler: nil)
-            intensePlayer.scheduleBuffer(intenseBuffer, at: nil, options: .loops, completionHandler: nil)
-            basePlayer.play()
-            intensePlayer.play()
-            running = true
-        } catch {
-            running = false
         }
     }
 
     private func stopPlayback() {
-        if graphInstalled {
-            basePlayer.stop()
-            intensePlayer.stop()
-            engine.pause()
-        }
+        lifecycleEpoch &+= 1
         running = false
+        guard graphInstalled else { return }
+        let payload = BGMStopPayload(engine: engine, basePlayer: basePlayer, intensePlayer: intensePlayer)
+        bgmQueue.async {
+            payload.basePlayer.stop()
+            payload.intensePlayer.stop()
+            payload.engine.pause()
+        }
     }
 
     @objc nonisolated private func interruption(_ note: Notification) {

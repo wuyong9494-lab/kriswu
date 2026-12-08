@@ -1598,5 +1598,33 @@ final class DuelShadowArenaTests: XCTestCase {
             )
             XCTAssertNotNil(contact, "\(move) sweep capsule must hit at 1.2m range")
         }
+
+        // 3. Neutral Shadow (no awkward Up-hold!) triggers Phase-2 Ultimate directly, and isPhase2UltimateCharged stays stable during attacks.
+        var wuNeutral = closeArena(.wuYong, opponent: .gale, seed: 44)
+        for _ in 0..<480 {
+            let gap = abs(wuNeutral.fighters[1].x - wuNeutral.fighters[0].x)
+            let cmd: DuelWeaponCommand? = (gap < 1300 && wuNeutral.fighters[0].attack == nil &&
+                wuNeutral.fighters[1].knockdown == 0 && wuNeutral.fighters[1].invulnerable == 0) ? .weapon : nil
+            wuNeutral.step(.init(move: 1, weaponCommand: cmd), opponent: .init(move: -1))
+            if wuNeutral.events.contains(.shogunShadowForm(fighter: 0)) { break }
+        }
+        while wuNeutral.fighters[0].attack != nil || wuNeutral.fighters[0].stun > 0 || wuNeutral.fighters[1].knockdown > 0 {
+            wuNeutral.step(.neutral, opponent: .neutral)
+        }
+        XCTAssertTrue(wuNeutral.isPhase2UltimateCharged(side: 0))
+        wuNeutral.step(.init(weaponCommand: .shadow), opponent: .neutral)
+        XCTAssertEqual(wuNeutral.fighters[0].attack?.move, .shogunShunGokuSatsu,
+                       "Neutral Shadow must directly unleash Phase-2 Ultimate without awkward Up-hold")
+
+        // 4. Whiffed jab in open air must NOT chain into cross (kills mindless button-mashing).
+        var whiffMash = DuelGame(hero: .wuYong, seed: 91, opponentHero: .gale, ruleset: .shadowArena)
+        whiffMash.step(.init(weaponCommand: .weapon), opponent: .neutral)
+        XCTAssertEqual(whiffMash.fighters[0].attack?.move, .jab)
+        var chainedOnWhiff = false
+        for _ in 0..<45 {
+            whiffMash.step(.init(weaponCommand: .weapon), opponent: .neutral)
+            if whiffMash.fighters[0].attack?.move == .cross { chainedOnWhiff = true }
+        }
+        XCTAssertFalse(chainedOnWhiff, "Whiffed jab must not free-chain into cross")
     }
 }

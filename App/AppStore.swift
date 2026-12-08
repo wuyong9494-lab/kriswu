@@ -113,6 +113,12 @@ final class AppStore: ObservableObject {
     @Published var isSyncingWeeklyPlanner = false
     /// WorkBuddy 会话已过期，需要重新登录
     @Published var weeklyPlannerNeedsRelogin = false
+    /// WorkBuddy 是否存在可用本机登录态（由 Keychain 同步驱动，避免每次视图刷新同步读钥匙串）
+    @Published var weeklyPlannerSignedIn: Bool = WorkBuddySessionCredentials.loadFromKeychain()?.isUsable == true
+    /// WorkBuddy 会话代际：登录/登出时递增，彻底隔离旧的在途刷新请求覆盖新登录态
+    var weeklyPlannerSessionEpoch: Int = 0
+    /// 登录弹窗是否正处于打开态：防止从微信/短信切回前台时静默同步旧失效凭证抢占状态
+    var isWeeklyPlannerLoginPresented: Bool = false
     /// 同步记录、「排班有更新」、清单历史（单独存在 records.json）
     @Published var records = RecordsState() {
         didSet { if records != oldValue { saveSide(records, to: Self.recordsURL, blocked: recordsBlocked) } }

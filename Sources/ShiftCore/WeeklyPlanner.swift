@@ -186,6 +186,20 @@ public struct WeeklyGroup: Codable, Equatable, Hashable, Identifiable, Sendable 
         self.description = description
         self.leaderUserID = leaderUserID
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let intID = try? c.decode(Int.self, forKey: .id) {
+            self.id = intID
+        } else if let strID = try? c.decode(String.self, forKey: .id), let intID = Int(strID) {
+            self.id = intID
+        } else {
+            self.id = 0
+        }
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
+        self.leaderUserID = try? c.decodeIfPresent(String.self, forKey: .leaderUserID)
+    }
 }
 
 public struct WeeklyWork: Codable, Equatable, Hashable, Identifiable, Sendable {
@@ -335,6 +349,22 @@ public struct WeeklyMeeting: Codable, Equatable, Hashable, Identifiable, Sendabl
         self.location = location
         self.hostUserID = hostUserID
         self.notes = notes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let intID = try? c.decode(Int.self, forKey: .id) {
+            self.id = intID
+        } else if let strID = try? c.decode(String.self, forKey: .id), let intID = Int(strID) {
+            self.id = intID
+        } else {
+            self.id = 0
+        }
+        self.weekKey = (try? c.decodeIfPresent(String.self, forKey: .weekKey)) ?? ""
+        self.meetingDate = try? c.decodeIfPresent(String.self, forKey: .meetingDate)
+        self.location = try? c.decodeIfPresent(String.self, forKey: .location)
+        self.hostUserID = try? c.decodeIfPresent(String.self, forKey: .hostUserID)
+        self.notes = try? c.decodeIfPresent(String.self, forKey: .notes)
     }
 }
 

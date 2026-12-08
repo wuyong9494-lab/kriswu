@@ -47,6 +47,10 @@ final class DuelSourceControlsView: UIView {
         var progress: CGFloat = 1.0
         /// Optional crisp 2–3 character label tucked inside the bottom rim of original vector buttons.
         var badgeText: String? = nil
+        /// True when a hero's Phase-2 Ultimate is charged and ready — transforms the `.shadow` medallion in-place with a pulsing aura.
+        var ultimateReady: Bool = false
+        /// Hero-themed blazing accent color for the Phase-2 Ultimate aura & outer ring.
+        var ultimateAccent: UIColor? = nil
     }
 
     struct Layout {
@@ -152,6 +156,8 @@ final class DuelSourceControlsView: UIView {
     private var buttonBackdrops: [Action: UIImageView] = [:]
     private var progressTrackLayers: [Action: CAShapeLayer] = [:]
     private var progressFillLayers: [Action: CAShapeLayer] = [:]
+    private var ultimateAuraLayers: [Action: CAShapeLayer] = [:]
+    private var ultimateOuterRings: [Action: CAShapeLayer] = [:]
     private var badgeLabels: [Action: UILabel] = [:]
     private var accessibilityGuardHeld = false
     private let stick = DuelSourceTouchControl(type: .custom)
@@ -279,6 +285,24 @@ final class DuelSourceControlsView: UIView {
                 fill.isHidden = (action == .weapon || action == .kick)
                 button.layer.addSublayer(fill)
                 progressFillLayers[action] = fill
+
+                if action == .shadow {
+                    let aura = CAShapeLayer()
+                    aura.fillColor = UIColor.clear.cgColor
+                    aura.strokeColor = UIColor(red: 0.30, green: 0.90, blue: 1.0, alpha: 0.48).cgColor
+                    aura.lineWidth = 6.5
+                    aura.isHidden = true
+                    button.layer.insertSublayer(aura, at: 0)
+                    ultimateAuraLayers[action] = aura
+
+                    let outerRing = CAShapeLayer()
+                    outerRing.fillColor = UIColor.clear.cgColor
+                    outerRing.strokeColor = UIColor(red: 0.98, green: 0.94, blue: 0.80, alpha: 0.96).cgColor
+                    outerRing.lineWidth = 2.2
+                    outerRing.isHidden = true
+                    button.layer.addSublayer(outerRing)
+                    ultimateOuterRings[action] = outerRing
+                }
 
                 let badge = UILabel()
                 badge.font = .systemFont(ofSize: 8.5, weight: .heavy)
@@ -421,6 +445,26 @@ final class DuelSourceControlsView: UIView {
                 ).cgPath
                 progressTrackLayers[action]?.path = ringPath
                 progressFillLayers[action]?.path = ringPath
+                if let aura = ultimateAuraLayers[action] {
+                    aura.frame = button.bounds
+                    aura.path = UIBezierPath(
+                        arcCenter: CGPoint(x: frame.width * 0.5, y: frame.height * 0.5),
+                        radius: ringRadius + 3.5,
+                        startAngle: 0,
+                        endAngle: .pi * 2,
+                        clockwise: true
+                    ).cgPath
+                }
+                if let outerRing = ultimateOuterRings[action] {
+                    outerRing.frame = button.bounds
+                    outerRing.path = UIBezierPath(
+                        arcCenter: CGPoint(x: frame.width * 0.5, y: frame.height * 0.5),
+                        radius: ringRadius + 2.2,
+                        startAngle: 0,
+                        endAngle: .pi * 2,
+                        clockwise: true
+                    ).cgPath
+                }
                 let badgeH: CGFloat = max(11, visualRect.height * 0.22)
                 if let badge = badgeLabels[action] {
                     badge.frame = CGRect(
@@ -779,30 +823,55 @@ final class DuelSourceControlsView: UIView {
             let isClassic = prefs.controlStyle == .classic
             let brushedGold = UIColor(red: 0.92, green: 0.78, blue: 0.46, alpha: 0.92)
             let warmIvory = UIColor(red: 0.98, green: 0.94, blue: 0.86, alpha: 0.98)
-            let accent = state.accentColor ?? brushedGold
+            let accent = state.ultimateReady ? (state.ultimateAccent ?? state.accentColor ?? brushedGold) : (state.accentColor ?? brushedGold)
             let held = isHeld(action)
             let isSkillSlot = (action == .ranged || action == .shadow)
-            let highlighted = !isClassic && state.ready && state.accentColor != nil
+            let highlighted = (!isClassic && state.ready && state.accentColor != nil) || (action == .shadow && state.ultimateReady)
+            let ultBlazing = (action == .shadow) && state.ultimateReady && enabled
             let clampedProgress = max(0, min(1, state.progress))
             let showWeaponCharge = (action == .weapon) && (clampedProgress > 0.01 && clampedProgress < 0.999 || highlighted)
 
             if let backdrop = buttonBackdrops[action] {
                 backdrop.layer.borderColor = (held
                     ? warmIvory
-                    : (highlighted ? accent : (isSkillSlot ? (state.ready ? brushedGold : UIColor(red: 0.76, green: 0.68, blue: 0.52, alpha: 0.48)) : brushedGold.withAlphaComponent(0.84)))).cgColor
-                backdrop.layer.borderWidth = held ? 2.4 : (highlighted ? 2.0 : 1.50)
+                    : (ultBlazing ? UIColor.white : (highlighted ? accent : (isSkillSlot ? (state.ready ? brushedGold : UIColor(red: 0.76, green: 0.68, blue: 0.52, alpha: 0.48)) : brushedGold.withAlphaComponent(0.84))))).cgColor
+                backdrop.layer.borderWidth = held ? 2.6 : (ultBlazing ? 2.5 : (highlighted ? 2.0 : 1.50))
                 backdrop.backgroundColor = held
-                    ? accent.withAlphaComponent(0.28)
-                    : (highlighted ? accent.withAlphaComponent(0.16) : .clear)
+                    ? accent.withAlphaComponent(ultBlazing ? 0.42 : 0.28)
+                    : (ultBlazing ? accent.withAlphaComponent(0.28) : (highlighted ? accent.withAlphaComponent(0.16) : .clear))
             }
             button.layer.shadowColor = (highlighted ? accent : UIColor.black).cgColor
-            button.layer.shadowOpacity = highlighted ? 0.78 : 0.58
-            button.layer.shadowRadius = highlighted ? 8 : 6
+            button.layer.shadowOpacity = ultBlazing ? 0.96 : (highlighted ? 0.78 : 0.58)
+            button.layer.shadowRadius = ultBlazing ? 12 : (highlighted ? 8 : 6)
 
             button.tintColor = held
                 ? UIColor.white
-                : (highlighted ? accent : (isSkillSlot ? (state.ready ? warmIvory : UIColor(white: 0.82, alpha: 0.76)) : warmIvory))
+                : (ultBlazing ? UIColor.white : (highlighted ? accent : (isSkillSlot ? (state.ready ? warmIvory : UIColor(white: 0.82, alpha: 0.76)) : warmIvory)))
             button.backgroundColor = .clear
+
+            if let aura = ultimateAuraLayers[action], let outerRing = ultimateOuterRings[action] {
+                aura.isHidden = !ultBlazing
+                outerRing.isHidden = !ultBlazing
+                if ultBlazing {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    aura.strokeColor = accent.withAlphaComponent(0.55).cgColor
+                    outerRing.strokeColor = UIColor.white.withAlphaComponent(0.92).cgColor
+                    CATransaction.commit()
+                    if aura.animation(forKey: "ultPulse") == nil {
+                        let pulse = CABasicAnimation(keyPath: "opacity")
+                        pulse.fromValue = 0.42
+                        pulse.toValue = 1.0
+                        pulse.duration = 0.62
+                        pulse.autoreverses = true
+                        pulse.repeatCount = .infinity
+                        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                        aura.add(pulse, forKey: "ultPulse")
+                    }
+                } else {
+                    aura.removeAnimation(forKey: "ultPulse")
+                }
+            }
 
             if let track = progressTrackLayers[action], let fill = progressFillLayers[action] {
                 let showRing = (isSkillSlot && (clampedProgress < 0.999 || highlighted)) || showWeaponCharge
@@ -811,9 +880,9 @@ final class DuelSourceControlsView: UIView {
                 if showRing {
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
-                    fill.strokeEnd = clampedProgress
-                    fill.strokeColor = (state.accentColor ?? UIColor(red: 0.44, green: 0.88, blue: 1.0, alpha: 0.88)).cgColor
-                    fill.lineWidth = highlighted ? 3.4 : 2.8
+                    fill.strokeEnd = ultBlazing ? 1.0 : clampedProgress
+                    fill.strokeColor = (ultBlazing ? accent : (state.accentColor ?? UIColor(red: 0.44, green: 0.88, blue: 1.0, alpha: 0.88))).cgColor
+                    fill.lineWidth = ultBlazing ? 3.8 : (highlighted ? 3.4 : 2.8)
                     CATransaction.commit()
                 }
             }
@@ -822,16 +891,18 @@ final class DuelSourceControlsView: UIView {
                 let labelText = state.badgeText
                 badge.text = labelText
                 badge.isHidden = (labelText?.isEmpty != false)
-                badge.textColor = highlighted
+                badge.textColor = (highlighted || ultBlazing)
                     ? UIColor.white
                     : (isSkillSlot ? (state.ready ? warmIvory : UIColor(red: 0.90, green: 0.86, blue: 0.76, alpha: 0.88)) : UIColor(red: 0.96, green: 0.88, blue: 0.68, alpha: 0.96))
             }
 
             let opacityScalar = CGFloat(max(0.45, min(1.0, prefs.hudOpacity)))
             let scalePref = CGFloat(max(0.85, min(1.25, prefs.buttonScale)))
-            let readinessAlpha: CGFloat = highlighted
-                ? 0.96
-                : (isSkillSlot ? (state.ready ? 0.92 : 0.76) : (state.ready ? 0.94 : 0.84))
+            let readinessAlpha: CGFloat = ultBlazing
+                ? 0.98
+                : (highlighted
+                    ? 0.96
+                    : (isSkillSlot ? (state.ready ? 0.92 : 0.76) : (state.ready ? 0.94 : 0.84)))
             // Keep exact 0.7843137 held multiplier so DuelSourceControlsTests occlusion invariants stay 100% consistent!
             button.alpha = (enabled ? readinessAlpha * (held ? 0.7843137 : 1.0) : 0.34) * artworkFade * opacityScalar
             let targetScale: CGFloat = ((enabled && held) ? 0.91 : 1.0) * scalePref

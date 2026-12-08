@@ -56,12 +56,31 @@ final class DuelOriginalSound: NSObject {
     private var active = false
     private var interrupted = false
     private(set) var running = false
+    private var lifecycleEpoch: UInt64 = 0
     private var prewarmTask: Task<Void, Never>?
+
+    private struct ReverbConfigPayload: @unchecked Sendable {
+        let reverb: AVAudioUnitReverb
+        let preset: AVAudioUnitReverbPreset
+        let wetDryMix: Float
+    }
+
+    private struct EngineStartPayload: @unchecked Sendable {
+        let engine: AVAudioEngine
+        let players: [AVAudioPlayerNode]
+        let mixers: [AVAudioMixerNode]
+        let varispeeds: [AVAudioUnitVarispeed]
+        let voiceBusMixer: AVAudioMixerNode
+        let stageReverb: AVAudioUnitReverb
+    }
 
     override init() {
         super.init()
-        stageReverb.loadFactoryPreset(.mediumHall)
-        stageReverb.wetDryMix = 11
+        let initReverb = ReverbConfigPayload(reverb: stageReverb, preset: .mediumHall, wetDryMix: 11)
+        audioDispatchQueue.async {
+            initReverb.reverb.loadFactoryPreset(initReverb.preset)
+            initReverb.reverb.wetDryMix = initReverb.wetDryMix
+        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interruption(_:)),
                            name: AVAudioSession.interruptionNotification, object: nil)
@@ -73,21 +92,24 @@ final class DuelOriginalSound: NSObject {
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
-    /// Tunes subtle environmental space acoustics to match the active combat courtyard.
+    /// Tunes subtle environmental space acoustics to match the active combat courtyard off the main thread.
     func setStageTheme(_ theme: DuelStageTheme) {
+        let preset: AVAudioUnitReverbPreset
+        let mix: Float
         switch theme {
         case .sanctuary:
-            stageReverb.loadFactoryPreset(.mediumHall)
-            stageReverb.wetDryMix = 11
+            preset = .mediumHall; mix = 11
         case .bambooShrine:
-            stageReverb.loadFactoryPreset(.smallRoom)
-            stageReverb.wetDryMix = 8
+            preset = .smallRoom; mix = 8
         case .crimsonCliff:
-            stageReverb.loadFactoryPreset(.largeHall)
-            stageReverb.wetDryMix = 14
+            preset = .largeHall; mix = 14
         case .frostBridge:
-            stageReverb.loadFactoryPreset(.mediumHall2)
-            stageReverb.wetDryMix = 12
+            preset = .mediumHall2; mix = 12
+        }
+        let payload = ReverbConfigPayload(reverb: stageReverb, preset: preset, wetDryMix: mix)
+        audioDispatchQueue.async {
+            payload.reverb.loadFactoryPreset(payload.preset)
+            payload.reverb.wetDryMix = payload.wetDryMix
         }
     }
 
@@ -263,7 +285,10 @@ final class DuelOriginalSound: NSObject {
             player.volume = 0.72
             voices.append(Voice(player: player, mixer: mixer, varispeed: varispeed))
         }
-        engine.prepare()
+        let prepEngine = EnginePausePayload(engine: engine, players: [])
+        audioDispatchQueue.async {
+            prepEngine.engine.prepare()
+        }
     }
 
     private func loadIfNeeded() {
@@ -285,47 +310,68 @@ final class DuelOriginalSound: NSObject {
 
     private var voicesVerifiedConnected = false
 
-    private func isVoiceConnected(_ voice: Voice) -> Bool {
-        !engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty
-            && !engine.outputConnectionPoints(for: voice.mixer, outputBus: 0).isEmpty
-            && !engine.outputConnectionPoints(for: voice.varispeed, outputBus: 0).isEmpty
-            && !engine.outputConnectionPoints(for: voiceBusMixer, outputBus: 0).isEmpty
-            && !engine.outputConnectionPoints(for: stageReverb, outputBus: 0).isEmpty
-    }
-
     private func startEngine() {
         guard active, !interrupted, !running, !voices.isEmpty else { return }
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.ambient, mode: .default)
-            // 12ms IO buffer cuts real-time audio interrupts by 2.4x while staying sub-frame responsive (<16.7ms).
-            try? session.setPreferredIOBufferDuration(0.012)
-            try session.setActive(true)
-            guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else {
-                running = false
-                voicesVerifiedConnected = false
-                return
-            }
-            engine.prepare()
-            try engine.start()
-            guard engine.isRunning else {
-                running = false
-                voicesVerifiedConnected = false
-                return
-            }
-            var allConnected = true
-            for voice in voices {
-                if isVoiceConnected(voice) {
-                    voice.player.play()
-                } else {
-                    allConnected = false
+        lifecycleEpoch &+= 1
+        let epoch = lifecycleEpoch
+        let payload = EngineStartPayload(
+            engine: engine,
+            players: voices.map(\.player),
+            mixers: voices.map(\.mixer),
+            varispeeds: voices.map(\.varispeed),
+            voiceBusMixer: voiceBusMixer,
+            stageReverb: stageReverb
+        )
+        audioDispatchQueue.async { [weak self] in
+            var started = false
+            var allConnected = false
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.ambient, mode: .default)
+                try? session.setPreferredIOBufferDuration(0.012)
+                try session.setActive(true)
+                if payload.engine.outputNode.outputFormat(forBus: 0).channelCount > 0 {
+                    payload.engine.prepare()
+                    try payload.engine.start()
+                    if payload.engine.isRunning {
+                        let busOK = !payload.engine.outputConnectionPoints(for: payload.voiceBusMixer, outputBus: 0).isEmpty
+                            && !payload.engine.outputConnectionPoints(for: payload.stageReverb, outputBus: 0).isEmpty
+                        allConnected = busOK
+                        for idx in payload.players.indices {
+                            let connected = busOK
+                                && !payload.engine.outputConnectionPoints(for: payload.players[idx], outputBus: 0).isEmpty
+                                && !payload.engine.outputConnectionPoints(for: payload.mixers[idx], outputBus: 0).isEmpty
+                                && !payload.engine.outputConnectionPoints(for: payload.varispeeds[idx], outputBus: 0).isEmpty
+                            if connected {
+                                payload.players[idx].play()
+                            } else {
+                                allConnected = false
+                            }
+                        }
+                        started = true
+                    }
                 }
+            } catch {
+                started = false
+                allConnected = false
             }
-            voicesVerifiedConnected = allConnected
-            running = true
-        } catch {
-            running = false
-            voicesVerifiedConnected = false
+            let didStart = started
+            let connected = allConnected
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard self.lifecycleEpoch == epoch, self.active, !self.interrupted else {
+                    if didStart {
+                        let stopPayload = EnginePausePayload(engine: payload.engine, players: payload.players)
+                        self.audioDispatchQueue.async {
+                            for p in stopPayload.players { p.stop() }
+                            stopPayload.engine.pause()
+                        }
+                    }
+                    return
+                }
+                self.voicesVerifiedConnected = connected
+                self.running = didStart
+            }
         }
     }
 
@@ -335,12 +381,13 @@ final class DuelOriginalSound: NSObject {
     }
 
     private func pause() {
+        lifecycleEpoch &+= 1
         running = false
         voicesVerifiedConnected = false
         nextVoice = 0
         nextImpactVoice = 0
         let payload = EnginePausePayload(engine: engine, players: voices.map(\.player))
-        audioDispatchQueue.sync {
+        audioDispatchQueue.async {
             for player in payload.players {
                 player.stop()
             }

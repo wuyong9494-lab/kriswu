@@ -459,21 +459,20 @@ final class DuelCascadeurCharacterAsset {
                     }
                     strikeScore[s] = score
                     let offsetSec = Float(s) * stepSec
-                    if offsetSec <= span * 0.78 {
+                    if offsetSec <= span * 0.86 {
                         if v > maxSpeed { maxSpeed = v }
-                        if offsetSec >= min(0.16, span * 0.22) && score > maxScore {
+                        if offsetSec >= min(0.14, span * 0.20) && score > maxScore {
                             maxScore = score
                         }
                     }
                 }
 
                 if maxSpeed > 1.0 && maxScore > 0.1 {
-                    // Ignore early stance-entry / backswing frames (< 0.16s on normal clips) and anchor cleanly
-                    // on the first decisive FORWARD strike cluster!
-                    let minStartSec = min(0.16, span * 0.22)
+                    // Ignore early stance-entry / backswing frames and anchor cleanly on the decisive FORWARD strike cluster!
+                    let minStartSec = min(0.14, span * 0.20)
                     let searchStart = max(1, Int((minStartSec / stepSec).rounded(.up)))
-                    let searchEnd = min(sampleCount - 1, max(searchStart, Int((span * 0.76) / stepSec)))
-                    let peakThreshold = maxScore * 0.62
+                    let searchEnd = min(sampleCount - 1, max(searchStart, Int((span * 0.85) / stepSec)))
+                    let peakThreshold = maxScore * 0.56
                     var peakIdx = searchStart
                     var peakVal: Float = 0
                     var foundFirstCluster = false
@@ -1397,13 +1396,12 @@ final class DuelCascadeurCharacterInstance {
         float ao = saturate(_surface.ambientOcclusion);
         _surface.roughness = saturate(mix(dielectricRough, metalRough, metal) + (1.0 - ao) * mix(0.05, 0.14, metal));
 
-        // Preserve authentic metallic F0 reflectance (no gray-plastic darkening!) and gentle micro-cavity grounding without double-AO crush.
+        // Preserve authentic metallic F0 reflectance (no double-AO crevice crush — native mat.ambientOcclusion handles cavities cleanly!).
         float3 c = _surface.diffuse.rgb;
         float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
-        c = mix(float3(luma), c, mix(0.90, 0.94, metal));
-        float softCrevice = mix(0.84, 1.0, smoothstep(0.04, 0.65, ao));
-        float albedoGain = mix(mix(0.94, 0.84, smoothstep(0.32, 0.82, luma)), 0.98, metal);
-        _surface.diffuse.rgb = max(c * albedoGain * softCrevice, float3(0.0));
+        c = mix(float3(luma), c, mix(0.92, 0.96, metal));
+        float albedoGain = mix(mix(0.96, 0.88, smoothstep(0.32, 0.82, luma)), 1.0, metal);
+        _surface.diffuse.rgb = max(c * albedoGain, float3(0.0));
     }
     """
 
@@ -1427,10 +1425,10 @@ final class DuelCascadeurCharacterInstance {
             float sinTheta = sqrt(max(0.001, 1.0 - ndv * ndv));
             float charlieSheen = pow(sinTheta, 2.8) * (1.0 - metal) * uSheenAmt * ao * lightGate;
             float3 clothTint = _surface.diffuse.rgb * 0.45 + float3(0.045, 0.042, 0.050);
-            float steelMask = smoothstep(0.62, 0.92, metal);
+            float steelMask = smoothstep(0.58, 0.90, metal);
             float steelEdge = steelMask * fres4 * ao * (1.0 - saturate(_surface.roughness)) * lightGate;
-            float3 steelTint = (_surface.diffuse.rgb * 0.72 + float3(0.18, 0.17, 0.15));
-            _output.color.rgb += clothTint * charlieSheen + steelTint * steelEdge * 0.22;
+            float3 steelTint = (_surface.diffuse.rgb * 0.76 + float3(0.20, 0.19, 0.17));
+            _output.color.rgb += clothTint * charlieSheen + steelTint * steelEdge * 0.32;
         }
     }
     """
@@ -1454,6 +1452,8 @@ final class DuelCascadeurCharacterInstance {
                     let isWeapon = mn.contains("wpn") || mn.contains("staff") || mn.contains("pillar")
                     let isCloak = mn.contains("cloak") || mn.contains("tie")
                     let isBeast = mn.contains("beast")
+                    let isEmperorCloak = mn.contains("emperor_cloak")
+                    let isLegionPlate = mn.contains("legion") && !isCloak
 
                     // Restore dropped studio-baked Ambient Occlusion stored in packed MR.R!
                     if mat.ambientOcclusion.contents == nil, let packedMR = mat.roughness.contents {
@@ -1464,12 +1464,14 @@ final class DuelCascadeurCharacterInstance {
                         mat.ambientOcclusion.minificationFilter = mat.roughness.minificationFilter
                         mat.ambientOcclusion.magnificationFilter = mat.roughness.magnificationFilter
                         mat.ambientOcclusion.mipFilter = mat.roughness.mipFilter
-                        mat.ambientOcclusion.intensity = 0.85
+                        mat.ambientOcclusion.intensity = isEmperorCloak ? 0.38 : 0.80
+                    } else if isEmperorCloak && mat.ambientOcclusion.contents != nil {
+                        mat.ambientOcclusion.intensity = min(mat.ambientOcclusion.intensity, 0.38)
                     }
 
                     // Enhance engraved armor & weapon relief while keeping cloth folds natural.
                     if mat.normal.contents != nil {
-                        let targetNormal: CGFloat = isWeapon ? 1.24 : (isCloak ? 1.04 : 1.18)
+                        let targetNormal: CGFloat = isWeapon ? 1.28 : (isCloak ? 1.06 : 1.22)
                         mat.normal.intensity = max(mat.normal.intensity, targetNormal)
                     }
 
@@ -1527,8 +1529,8 @@ final class DuelCascadeurCharacterInstance {
                             marker: sf4FragMarker
                         )
                         mat.shaderModifiers = mods
-                        mat.setValue(NSNumber(value: Float(isWeapon ? 0.12 : 0.15)), forKey: "uMetalMin")
-                        mat.setValue(NSNumber(value: Float(isWeapon ? 0.34 : 0.42)), forKey: "uMetalMax")
+                        mat.setValue(NSNumber(value: Float(isWeapon ? 0.12 : 0.14)), forKey: "uMetalMin")
+                        mat.setValue(NSNumber(value: Float(isWeapon ? 0.30 : (isLegionPlate ? 0.32 : 0.38))), forKey: "uMetalMax")
                         mat.setValue(NSNumber(value: Float(isCloak ? 0.82 : 0.78)), forKey: "uClothMin")
                         mat.setValue(NSNumber(value: Float(isCloak ? 0.95 : 0.93)), forKey: "uClothMax")
                         mat.setValue(NSNumber(value: Float(isCloak ? 1.0 : 0.0)), forKey: "uIsCloak")
@@ -1539,7 +1541,7 @@ final class DuelCascadeurCharacterInstance {
                     if mn.contains("tripo_mat_2d054047"), mat.ambientOcclusion.contents == nil, let packedMR = mat.roughness.contents {
                         mat.ambientOcclusion.contents = packedMR
                         mat.ambientOcclusion.textureComponents = .red
-                        mat.ambientOcclusion.intensity = 0.85
+                        mat.ambientOcclusion.intensity = 0.82
                     }
                     var mods = mat.shaderModifiers ?? [:]
                     let existing = mods[.surface] ?? ""
@@ -1556,7 +1558,7 @@ final class DuelCascadeurCharacterInstance {
                         {
                             float metal = smoothstep(0.22, 0.62, _surface.metalness);
                             float dMask = 1.0 - metal;
-                            _surface.roughness = mix(clamp(_surface.roughness, 0.16, 0.44), max(_surface.roughness, 0.78), dMask);
+                            _surface.roughness = mix(clamp(_surface.roughness, 0.15, 0.36), max(_surface.roughness, 0.78), dMask);
                         }
                         """
                         mods[.surface] = Self.mergeShaderModifier(
@@ -1580,9 +1582,8 @@ final class DuelCascadeurCharacterInstance {
     }
 
     /// Partitions head/face/neck meshes onto `DuelLightingCategory.characterHead` with `castsShadow = false`,
-    /// eliminates flipped-winding dark shadows on Meshy/photogrammetry heads (smooth view-hemisphere bias,
-    /// NO destructive normal inversion!), separates skin vs hair via chroma/luma mask, and disables UV-gutter
-    /// mipmap bleed. Returns the exact `ObjectIdentifier` set of isolated head materials.
+    /// rescues only genuinely flipped backfacing triangles (preserving full 3D nose/cheek/jaw curvature!),
+    /// separates skin vs hair via chroma/luma mask, and enables crisp linear mipmaps + 4x anisotropy.
     @discardableResult
     private static func configureHeadAndShadowIsolation(root: SCNNode) -> Set<ObjectIdentifier> {
         let headKeywords = ["head", "face", "neck", "likeness", "donor"]
@@ -1618,21 +1619,21 @@ final class DuelCascadeurCharacterInstance {
                 let faceMarker = "// duel.face-normal-guard-v2"
                 let faceNormalFix = """
                 {
-                    // Smooth view-hemisphere alignment rescues flipped Meshy/photogrammetry triangles WITHOUT
-                    // ever inverting an angled face upside-down into pure black!
+                    // Rescue ONLY genuinely flipped backfacing triangles (`ndvRaw < 0.0`) at subtle 0.32 weight
+                    // so 3/4 cheekbones, nose bridge, and brow ridges retain authentic 3D sculptural shading!
                     float3 nFace = normalize(_surface.normal);
                     float3 vFace = normalize(_surface.view);
                     float ndvRaw = dot(nFace, vFace);
-                    if (ndvRaw < 0.12) {
-                        float rescue = saturate((0.12 - ndvRaw) / 0.55);
-                        nFace = normalize(mix(nFace, vFace, rescue * 0.65));
+                    if (ndvRaw < 0.0) {
+                        float rescue = saturate((-ndvRaw) / 0.45);
+                        nFace = normalize(mix(nFace, vFace, rescue * 0.32));
                         _surface.normal = nFace;
                     }
                     float ndvFace = saturate(dot(nFace, vFace));
                     float rimFace = 1.0 - ndvFace;
 
                     // Chroma/luma skin-vs-hair mask on shared photogrammetry head textures:
-                    // Skin receives soft matte warmth + subtle bounce floor; hair keeps crisp dark sheen with zero pink tint!
+                    // Skin receives natural subsurface terminator warmth + light bounce floor; hair keeps crisp dark sheen!
                     float3 col = _surface.diffuse.rgb;
                     float maxC = max(col.r, max(col.g, col.b));
                     float minC = min(col.r, min(col.g, col.b));
@@ -1640,11 +1641,11 @@ final class DuelCascadeurCharacterInstance {
                     float warmChroma = saturate((col.r - col.b) * 3.8);
                     float skinMask = smoothstep(0.07, 0.22, luma) * smoothstep(0.08, 0.30, warmChroma) * (1.0 - smoothstep(0.68, 0.90, maxC - minC));
 
-                    float sssTerminator = pow(rimFace, 1.8) * (1.0 - rimFace * 0.72) * skinMask;
-                    _surface.diffuse.rgb += col * float3(0.11, 0.045, 0.022) * sssTerminator;
-                    // Subtle warm skin-only shadow floor guarantees brow/jaw/3-quarter-away contours stay sculpted, never black!
-                    _surface.emission.rgb += col * float3(0.090, 0.076, 0.068) * skinMask;
-                    _surface.roughness = mix(0.44, clamp(_surface.roughness, 0.56, 0.72), skinMask);
+                    float sssTerminator = pow(rimFace, 2.0) * (1.0 - rimFace * 0.68) * skinMask;
+                    _surface.diffuse.rgb += col * float3(0.13, 0.052, 0.025) * sssTerminator;
+                    // Restrained warm bounce floor keeps shadows clean without flattening facial 3D contrast!
+                    _surface.emission.rgb += col * float3(0.032, 0.026, 0.022) * skinMask;
+                    _surface.roughness = mix(0.42, clamp(_surface.roughness, 0.54, 0.68), skinMask);
                 }
                 """
                 for mat in geom.materials {
@@ -1653,11 +1654,12 @@ final class DuelCascadeurCharacterInstance {
                     var mods = mat.shaderModifiers ?? [:]
                     mods[.surface] = Self.mergeShaderModifier(existing: mods[.surface], arguments: nil, body: faceNormalFix, marker: faceMarker)
                     mat.shaderModifiers = mods
-                    // Kill UV-gutter dark brown mipmap bleed on photogrammetry head textures (XuXiao_ProvidedHead)!
+                    // Crisp linear mipmaps + 4x anisotropic filtering eliminate texture shimmer & pixelation on close-ups!
                     if mat.diffuse.contents != nil && !(mat.diffuse.contents is UIColor) {
-                        mat.diffuse.mipFilter = .none
+                        mat.diffuse.mipFilter = .linear
                         mat.diffuse.minificationFilter = .linear
                         mat.diffuse.magnificationFilter = .linear
+                        mat.diffuse.maxAnisotropy = 4
                     }
                     // Skin is strictly dielectric; kill stray metallic texture channels that crush faces to black.
                     mat.metalness.contents = NSNumber(value: Float(0.0))
@@ -1973,21 +1975,65 @@ final class DuelCascadeurCharacterInstance {
         }
     }
 
+    /// Uniform orthonormal hero scale — zero non-uniform horizontal head/face stretching!
     private var heroMassXZ: Float {
         switch asset.hero {
-        case .gale: return 1.12
-        case .wuYong: return 1.08
-        case .ember: return 1.08
-        case .liu: return 1.07
+        case .gale: return 1.05
+        case .wuYong: return 1.03
+        case .ember: return 1.02
+        case .liu: return 1.02
         }
     }
 
     private var heroMassY: Float {
-        switch asset.hero {
-        case .gale: return 1.03
-        case .wuYong: return 1.02
-        case .ember: return 1.01
-        case .liu: return 1.01
+        heroMassXZ
+    }
+
+    /// Drives bespoke SF4-style 3.4s Round-1 entrance poses (including Xu Xiao seated astride his
+    /// armored gothic warhorse, Wu Yong iaido blade draw, Sun Deng golden-cloud vault flourish,
+    /// and Liu Quanwei imperial violet shadow stance).
+    func applyIntroPose(
+        clipRole: DuelCascadeurCharacterAsset.ClipRole,
+        progress: Float,
+        facing: Int,
+        riderWeight: Float = 0,
+        armRaiseRad: Float = 0,
+        torsoLeanRad: Float = 0
+    ) {
+        let clampedP = max(0, min(1, progress))
+        sample(clipRole, progress: clampedP, into: &pose, alternate: false)
+        sanitizeRigPose(&pose, role: clipRole, model: asset.model)
+        if let pIdx = asset.pelvisNodeIndex,
+           pIdx < pose.translation.count, pIdx < asset.model.restPose.translation.count {
+            let restPos = asset.model.restPose.translation[pIdx]
+            let dz = pose.translation[pIdx].z - restPos.z
+            pose.translation[pIdx].z = restPos.z + max(-0.08, min(0.08, dz))
+            let dy = pose.translation[pIdx].y - restPos.y
+            if dy > 0 && riderWeight > 0.01 {
+                pose.translation[pIdx].y = restPos.y
+            }
+        }
+        for nodeIndex in asset.model.animated {
+            instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
+        }
+        let fSign = Float(facing >= 0 ? 1 : -1)
+        if riderWeight > 0.01 {
+            footIKSolver?.applyMountedStraddlePose(weight: riderWeight, facingSign: fSign)
+        }
+        let pitchAxis = SIMD3<Float>(0, 0, fSign)
+        if abs(torsoLeanRad) > 0.002, let sIdx = asset.spineNodeIndex, instance.nodes.indices.contains(sIdx) {
+            Self.applyAdditiveWorldRotation(node: instance.nodes[sIdx], angle: torsoLeanRad, worldAxis: pitchAxis)
+        }
+        if abs(armRaiseRad) > 0.002, let rIdx = asset.rightForearmNodeIndex, instance.nodes.indices.contains(rIdx) {
+            Self.applyAdditiveWorldRotation(node: instance.nodes[rIdx], angle: armRaiseRad * 0.45, worldAxis: pitchAxis)
+            if let upperArm = instance.nodes[rIdx].parent {
+                Self.applyAdditiveWorldRotation(node: upperArm, angle: armRaiseRad * 0.72, worldAxis: pitchAxis)
+            }
+        }
+        let s = baseScale * heroMassXZ
+        let curS = instance.root.scale
+        if abs(curS.x - s) > 0.0005 || abs(curS.y - s) > 0.0005 || abs(curS.z - s) > 0.0005 {
+            instance.root.scale = SCNVector3(s, s, s)
         }
     }
 
@@ -2238,14 +2284,15 @@ final class DuelCascadeurCharacterInstance {
         }
         let simBlendElapsed = max(0, Float(tick - changedAt) + subframeOffset)
         if hitStop > 0 && isReactiveHitBlend {
-            // Let the defender ease smoothly into hit/guard recoil during hit-stop instead of
-            // staying 100% frozen in their pre-hit idle pose until hit-stop ends!
-            blendElapsedTicks = min(Float(max(1, blendTicks)), blendElapsedTicks + wallDtSec * 60.0 * 0.65)
+            // Snap rapidly into impact recoil during hit-stop so freeze frames lock on a dramatic flinch pose!
+            blendElapsedTicks = min(Float(max(1, blendTicks)), blendElapsedTicks + wallDtSec * 60.0 * 1.25)
         } else if lastKey == key {
             blendElapsedTicks = max(blendElapsedTicks, simBlendElapsed)
         }
 
-        let clampPelvisForward = fighter.attack != nil &&
+        let oppDistMeters: Float = opponentWorldPos.map { abs($0.x - currSimX) } ?? 9.0
+        let pelvisForwardCap: Float = oppDistMeters < 1.25 ? 0.08 : 0.10
+        let clampPelvisForward = fighter.y == 0 &&
             !(fighter.attack?.move.isRoll == true || fighter.attack?.move.isDash == true) &&
             !(role == .monkeyAscensionPerch || role == .monkeyAscensionPlunge || role == .monkeyHeavenlyPillar)
 
@@ -2269,7 +2316,7 @@ final class DuelCascadeurCharacterInstance {
                 let restPos = altModel.restPose.translation[pIdx]
                 if clampPelvisForward {
                     let dz = curAltPose.translation[pIdx].z - restPos.z
-                    curAltPose.translation[pIdx].z = restPos.z + max(-0.20, min(0.20, dz))
+                    curAltPose.translation[pIdx].z = restPos.z + max(-pelvisForwardCap, min(pelvisForwardCap, dz))
                 }
                 if role == .jump {
                     // Strip baked vertical jump lift so physics `interpY` is the SOLE altitude driver (fixes double-elevation!).
@@ -2307,7 +2354,7 @@ final class DuelCascadeurCharacterInstance {
                 let restPos = asset.model.restPose.translation[pIdx]
                 if clampPelvisForward {
                     let dz = pose.translation[pIdx].z - restPos.z
-                    pose.translation[pIdx].z = restPos.z + max(-0.20, min(0.20, dz))
+                    pose.translation[pIdx].z = restPos.z + max(-pelvisForwardCap, min(pelvisForwardCap, dz))
                 }
                 if role == .jump {
                     // Strip baked vertical jump lift so physics `interpY` is the SOLE altitude driver (fixes double-elevation!).
@@ -2351,11 +2398,16 @@ final class DuelCascadeurCharacterInstance {
         let formBoost: Float = (nonnaTrueShape || emperorFallbackBeastScale) ? 1.14 : 1.0
         let sxz = baseScale * heroMassXZ * formBoost
         let sy = baseScale * heroMassY * formBoost
-        instance.root.scale = SCNVector3(sxz, sy, sxz)
+        let curScale = instance.root.scale
+        if abs(curScale.x - sxz) > 0.0005 || abs(curScale.y - sy) > 0.0005 || abs(curScale.z - sxz) > 0.0005 {
+            instance.root.scale = SCNVector3(sxz, sy, sxz)
+        }
         if let altInst = alternateInstance {
-            let altXZ = alternateBaseScale * 1.10
-            let altY = alternateBaseScale * 1.03
-            altInst.root.scale = SCNVector3(altXZ, altY, altXZ)
+            let altUniform = alternateBaseScale * 1.05
+            let curAltS = altInst.root.scale
+            if abs(curAltS.x - altUniform) > 0.0005 || abs(curAltS.y - altUniform) > 0.0005 {
+                altInst.root.scale = SCNVector3(altUniform, altUniform, altUniform)
+            }
         }
 
         // Smooth sub-frame X/Y interpolation for silky 120fps rendering without hit-stop snap-back.
@@ -2375,8 +2427,8 @@ final class DuelCascadeurCharacterInstance {
             }
         }
 
-        // C1-continuous second-order impulse-spring hit recoil: smoothly whips back during hit-stop
-        // at 0.45x impact slow-mo and settles elastically at 1.0x after release (zero 0.72->0.26 snap!).
+        // C1-continuous second-order impulse-spring hit recoil: snaps immediately on Frame 1 of impact
+        // so hit-stop frames freeze on a dramatic body-rocking recoil instead of stiff upright idle!
         let isGuardingRecoil = fighter.stun > 0 && fighter.guarding
         if tick < lastRecoilTick {
             recoilSpringPos = 0
@@ -2395,13 +2447,13 @@ final class DuelCascadeurCharacterInstance {
         )
         if freshImpactOnset {
             lastRecoilImpulseStunTick = fighter.stun > 0 ? stunStartTick : knockdownStartTick
-            let weightScale = isGuardingRecoil ? min(1.00, 0.62 + 0.28 * impactWeight) : min(1.18, 0.94 * impactWeight)
-            recoilSpringPos = min(1.15, max(recoilSpringPos, 0.28 * weightScale))
-            recoilSpringVel = max(recoilSpringVel, 0.40 * weightScale)
+            let weightScale = isGuardingRecoil ? min(1.05, 0.72 + 0.30 * impactWeight) : min(1.32, 1.08 * impactWeight)
+            recoilSpringPos = min(1.35, max(recoilSpringPos, 0.52 * weightScale))
+            recoilSpringVel = max(recoilSpringVel, 0.68 * weightScale)
         } else if abs(recoilSpringPos) > 0.0001 || abs(recoilSpringVel) > 0.0001 {
-            let dtTicks = wallDtSec * 60.0 * (hitStop > 0 ? 0.45 : 1.0)
+            let dtTicks = wallDtSec * 60.0 * (hitStop > 0 ? 0.55 : 1.0)
             let k: Float = isGuardingRecoil ? 0.24 : 0.14
-            let c: Float = isGuardingRecoil ? 0.52 : 0.38
+            let c: Float = isGuardingRecoil ? 0.50 : 0.36
             let accel = -k * recoilSpringPos - c * recoilSpringVel
             recoilSpringVel += accel * dtTicks
             recoilSpringPos += recoilSpringVel * dtTicks
@@ -2557,50 +2609,54 @@ final class DuelCascadeurCharacterInstance {
 
             if isGuardingRecoil {
                 if let idx = spineIdx, nodes.indices.contains(idx) {
-                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.14 * hitReactStrength, worldAxis: pitchAxis)
+                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.22 * hitReactStrength, worldAxis: pitchAxis)
                 }
                 if let idx = chestIdx, nodes.indices.contains(idx) {
-                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.12 * hitReactStrength, worldAxis: pitchAxis)
+                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.18 * hitReactStrength, worldAxis: pitchAxis)
                 }
                 // Forearm parry shock absorption (kicks back the forearm cleanly without twisting weapon inside the wrist!).
                 if let idx = rForearmIdx, nodes.indices.contains(idx) {
-                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.24 * hitReactStrength, worldAxis: pitchAxis)
+                    Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.34 * hitReactStrength, worldAxis: pitchAxis)
                 }
             } else {
                 switch fighter.lastHitZone {
                 case .high:
                     if let idx = spineIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.10 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.22 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.16 * hitReactStrength, worldAxis: yawAxis)
                     }
                     if let idx = chestIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.16 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.28 * hitReactStrength, worldAxis: pitchAxis)
                     }
                     if let idx = neckIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.22 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.34 * hitReactStrength, worldAxis: pitchAxis)
                     }
                     if let idx = headIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.36 * hitReactStrength, worldAxis: pitchAxis)
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.16 * hitReactStrength, worldAxis: yawAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.52 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.26 * hitReactStrength, worldAxis: yawAxis)
                     }
                 case .mid:
                     if let idx = spineIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.26 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.38 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.24 * hitReactStrength, worldAxis: yawAxis)
                     }
                     if let idx = chestIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.18 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.30 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.18 * hitReactStrength, worldAxis: yawAxis)
                     }
                     if let idx = headIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.14 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.24 * hitReactStrength, worldAxis: pitchAxis)
                     }
                 case .low:
                     if let idx = spineIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.22 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.34 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: -backDir * 0.18 * hitReactStrength, worldAxis: yawAxis)
                     }
                     if let idx = chestIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.14 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.24 * hitReactStrength, worldAxis: pitchAxis)
                     }
                     if let idx = headIdx, nodes.indices.contains(idx) {
-                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.12 * hitReactStrength, worldAxis: pitchAxis)
+                        Self.applyAdditiveWorldRotation(node: nodes[idx], angle: backDir * 0.22 * hitReactStrength, worldAxis: pitchAxis)
                     }
                 }
             }
@@ -2775,13 +2831,13 @@ final class DuelCascadeurCharacterInstance {
                 overrideEmission = UIColor(red: 0.10 * tier, green: 0.24 * tier, blue: 0.38 * tier, alpha: 1)
                 weaponEmission = UIColor(red: 0.38 * tier, green: 0.72 * tier, blue: 1.0 * tier, alpha: 1)
             } else {
-                // Crisp warm amber-steel armor impact glint (keeps sculpted armor crisp without HDR whiteout!).
-                let weightTier: CGFloat = impactWeight >= 1.15 ? 1.12 : (impactWeight <= 0.85 ? 0.85 : 1.0)
-                let scale: CGFloat = fighter.hero == .gale ? 0.82 : 1.0
+                // Crisp warm amber-gold armor impact glint (readable steel impact flash without HDR whiteout!).
+                let weightTier: CGFloat = impactWeight >= 1.15 ? 1.24 : (impactWeight <= 0.85 ? 0.96 : 1.12)
+                let scale: CGFloat = fighter.hero == .gale ? 0.88 : 1.0
                 overrideEmission = UIColor(
-                    red: min(0.28, 0.22 * tier * weightTier * scale),
-                    green: min(0.15, 0.11 * tier * weightTier * scale),
-                    blue: min(0.06, 0.04 * tier * weightTier * scale),
+                    red: min(0.50, 0.40 * tier * weightTier * scale),
+                    green: min(0.30, 0.24 * tier * weightTier * scale),
+                    blue: min(0.14, 0.11 * tier * weightTier * scale),
                     alpha: 1
                 )
                 weaponEmission = UIColor.black
@@ -3102,11 +3158,11 @@ final class DuelCascadeurCharacterInstance {
             return min(1.0, (minLeadInFloor + elapsedSec * rate) / naturalSec)
         }
         let peakSec = rawPeak
-        let maxWindupRate: Float = min(isBigSpecial ? 1.32 : 1.12, maxRate + (isBigSpecial ? 0.20 : 0.04))
+        let maxWindupRate: Float = min(isBigSpecial ? 1.55 : 1.45, maxRate + (isBigSpecial ? 0.42 : 0.36))
         let minWindupRate: Float = 0.88
-        let maxTrimFrac: Float = isBigSpecial ? 0.28 : (isKick ? 0.22 : 0.14)
+        let maxTrimFrac: Float = isBigSpecial ? 0.38 : (isKick ? 0.38 : 0.35)
 
-        // Phase 1 — windup: preserve real martial anticipation while ensuring long shadow specials hit peak on active start!
+        // Phase 1 — windup: synchronize physical blade/boot apex cleanly onto hitbox active start!
         var leadInSec: Float = minLeadInFloor
         var windupRate = max(0.1, peakSec - leadInSec) / targetApexSec
         if windupRate > maxWindupRate {
@@ -3125,7 +3181,7 @@ final class DuelCascadeurCharacterInstance {
         let apexSample = min(naturalSec, leadInSec + targetApexSec * windupRate)
         let tailClipSec = max(0.10, max(targetEndSec, apexSample + 0.18) - apexSample)
         let tailSimSec = max(0.18, moveSec - targetApexSec)
-        let maxTailRate: Float = isBigSpecial ? 1.24 : (hitCount > 1 ? 1.14 : 1.10)
+        let maxTailRate: Float = isBigSpecial ? 1.28 : (hitCount > 1 ? 1.18 : 1.12)
         let tailRate = min(maxTailRate, max(0.88, tailClipSec / tailSimSec))
         let sample = apexSample + (elapsedSec - targetApexSec) * tailRate
         return min(1.0, max(0, sample / naturalSec))
@@ -3203,12 +3259,12 @@ final class DuelCascadeurCharacterInstance {
                 let guardElapsed = max(0, Float(tick - stunStartTick) + subframeOffset)
                 let ease = 1.0 - pow(1.0 - min(1.0, guardElapsed / 14.0), 2.0)
                 let guardP = 0.04 + 0.20 * ease
-                return ("guard.\(stunStartTick)", .guardPose, guardP, 3)
+                return ("guard.\(stunStartTick)", .guardPose, guardP, 2)
             }
             if fighter.y > 0 {
                 // Launched / juggled victim plays authentic mid-air tumble instead of standing stiffly upright!
                 let velNorm = max(0.0, min(1.0, Float(170 - fighter.velocityY) / 340.0))
-                return ("juggle.\(stunStartTick)", .knockdown, 0.16 + 0.28 * velNorm, 3)
+                return ("juggle.\(stunStartTick)", .knockdown, 0.16 + 0.28 * velNorm, 2)
             }
             let hitRole: DuelCascadeurCharacterAsset.ClipRole
             switch fighter.lastHitZone {
@@ -3217,8 +3273,10 @@ final class DuelCascadeurCharacterInstance {
             case .mid: hitRole = .hit
             }
             let elapsed = max(0, Float(tick - stunStartTick) + subframeOffset)
-            let p = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(16, stunTotalTicks + 1), alternate: alt, maxRate: 1.04)
-            return ("hit.\(hitRole.rawValue).\(stunStartTick)", hitRole, p, 3)
+            let rawP = realTimeProgress(for: hitRole, elapsedTicks: elapsed, totalTicks: max(16, stunTotalTicks + 1), alternate: alt, maxRate: 1.08)
+            // Skip upright t=0 lead-in frames and snap directly into the visceral impact flinch (p = 0.14+, blend = 1)!
+            let p = min(1.0, 0.14 + rawP * 0.86)
+            return ("hit.\(hitRole.rawValue).\(stunStartTick)", hitRole, p, 1)
         }
         if case .monkeyKing(let mk) = arenaKit, mk.isPerchedOnPillar, fighter.attack == nil {
             let elapsed = max(0, Float(DuelMonkeyKingState.ascensionMaxTicks - mk.ascensionTicks) + subframeOffset)

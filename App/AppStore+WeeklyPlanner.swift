@@ -6,7 +6,7 @@ extension AppStore {
     /// 是否已登录 WorkBuddy 工作台（演示模式默认已登录）
     var isWeeklyPlannerSignedIn: Bool {
         if Self.isDemo { return true }
-        return WorkBuddySessionCredentials.loadFromKeychain()?.isUsable == true
+        return weeklyPlannerSignedIn
     }
 
     /// 当前登录人的档案（未完善资料时为 nil）
@@ -67,16 +67,30 @@ extension AppStore {
     // MARK: - 会话与链接配置
 
     func completeWeeklyPlannerSignIn(_ creds: WorkBuddySessionCredentials) async {
-        await WorkBuddyPlannerClient.shared.setCredentials(creds)
+        weeklyPlannerSessionEpoch &+= 1
+        let saved = await WorkBuddyPlannerClient.shared.setCredentials(creds)
+        weeklyPlannerSignedIn = creds.isUsable
         weeklyPlannerNeedsRelogin = false
-        if let ep = WeeklyPlannerEndpoint.parse(weeklyPlanner.plannerURL), ep.origin != creds.origin {
-            weeklyPlanner.plannerURL = WeeklyPlannerEndpoint(origin: creds.origin, sharecode: creds.sharecode).shareURLString
+        weeklyPlanner.lastError = nil
+        if !saved {
+            ToastCenter.shared.show("登录态已生效（本机钥匙串写入受限，下次冷启可能需要重新登录）", style: .info)
         }
-        _ = await refreshWeeklyPlanner(silent: false)
+        let targetURL = WeeklyPlannerEndpoint(origin: creds.origin, sharecode: creds.sharecode).shareURLString
+        if weeklyPlanner.plannerURL != targetURL {
+            weeklyPlanner.plannerURL = targetURL
+        }
+        _ = await refreshWeeklyPlanner(silent: false, force: true)
     }
 
     func signOutWeeklyPlanner() async {
-        await WorkBuddyPlannerClient.shared.setCredentials(nil)
+        weeklyPlannerSessionEpoch &+= 1
+        let origin = WeeklyPlannerEndpoint.parse(weeklyPlanner.plannerURL)?.origin
+        await WorkBuddyPlannerClient.shared.signOutRemoteBestEffort()
+        _ = await WorkBuddyPlannerClient.shared.setCredentials(nil)
+        if let origin {
+            await WorkBuddyWebAuthModel.clearHostAuthStorage(origin: origin)
+        }
+        weeklyPlannerSignedIn = false
         weeklyPlannerNeedsRelogin = false
         weeklyPlanner.snapshot = WeeklyPlannerSnapshot()
         weeklyPlanner.lastSync = nil
@@ -98,19 +112,28 @@ extension AppStore {
     // MARK: - 同步拉取
 
     @discardableResult
-    func refreshWeeklyPlanner(silent: Bool = false) async -> Bool {
+    func refreshWeeklyPlanner(silent: Bool = false, force: Bool = false) async -> Bool {
         if Self.isDemo {
             weeklyPlanner.lastSync = Date()
             weeklyPlanner.lastError = nil
             return true
         }
+        if !weeklyPlannerSignedIn, WorkBuddySessionCredentials.loadFromKeychain()?.isUsable == true {
+            weeklyPlannerSignedIn = true
+        }
         guard isWeeklyPlannerSignedIn else { return false }
-        guard !isSyncingWeeklyPlanner else { return false }
+        if !force && isSyncingWeeklyPlanner { return false }
+        let startEpoch = weeklyPlannerSessionEpoch
         isSyncingWeeklyPlanner = true
-        defer { isSyncingWeeklyPlanner = false }
+        defer {
+            if weeklyPlannerSessionEpoch == startEpoch {
+                isSyncingWeeklyPlanner = false
+            }
+        }
 
         do {
             let snap = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             var next = weeklyPlanner
             next.snapshot = snap
             next.lastSync = Date()
@@ -120,6 +143,7 @@ extension AppStore {
             await pushWeeklyPlannerToWeChatIfDue(force: false)
             return true
         } catch let err as WorkBuddyPlannerError {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastError = err.localizedDescription
             if case .sessionExpired = err {
                 weeklyPlannerNeedsRelogin = true
@@ -128,6 +152,7 @@ extension AppStore {
             }
             return false
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastError = error.localizedDescription
             if !silent {
                 ToastCenter.shared.show("同步失败：\(error.localizedDescription)", style: .error)
@@ -138,7 +163,7 @@ extension AppStore {
 
     /// 回到前台时若超过 10 分钟未同步，静默刷新一次
     func refreshWeeklyPlannerIfDue() async {
-        guard !Self.isDemo, isWeeklyPlannerSignedIn else { return }
+        guard !Self.isDemo, isWeeklyPlannerSignedIn, !weeklyPlannerNeedsRelogin, !isWeeklyPlannerLoginPresented else { return }
         if let last = weeklyPlanner.lastSync, Date().timeIntervalSince(last) < 600 { return }
         _ = await refreshWeeklyPlanner(silent: true)
     }

@@ -208,7 +208,6 @@ final class DuelSession: ObservableObject {
         let blockBadge1: Int
         let blockPulse0: Int
         let blockPulse1: Int
-        let closeThrowState: Int
         let combo0: Int
         let combo1: Int
         let comboDmg0: Int
@@ -1869,10 +1868,10 @@ final class DuelSession: ObservableObject {
             wins1: g.wins[1],
             hp0: f0.health,
             hp1: f1.health,
-            guard0: f0.guardMeter / 25,
-            guard1: f1.guardMeter / 25,
-            energy0: ef0.0 / 2,
-            energy1: ef1.0 / 2,
+            guard0: f0.guardMeter / 50,
+            guard1: f1.guardMeter / 50,
+            energy0: ef0.0 / 4,
+            energy1: ef1.0 / 4,
             formBits0: ef0.1,
             formBits1: ef1.1,
             hero0: f0.hero,
@@ -1883,7 +1882,6 @@ final class DuelSession: ObservableObject {
             blockBadge1: sideBlockBadges[1]?.id ?? 0,
             blockPulse0: blockPulseSerial[0],
             blockPulse1: blockPulseSerial[1],
-            closeThrowState: contextualThrowMode,
             combo0: displayedCombo[0],
             combo1: displayedCombo[1],
             comboDmg0: displayedComboDamage[0],
@@ -2405,11 +2403,71 @@ private struct DuelNetworkMatchContent: View {
 }
 
 private struct DuelMatchContent: View {
+    let session: DuelSession
+    var preparation: DuelNetworkMatchPreparation? = nil
+    var loadingText: String? = nil
+    var onExit: (() -> Void)? = nil
+    var networkRematchVoted: Bool = false
+    var onNetworkRematch: (() -> Void)? = nil
+    var onNetworkReturnToLobby: (() -> Void)? = nil
+    var onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil
+    var onTowerRestart: (() -> Void)? = nil
+    @State private var networkMenuOpen = false
+
+    var body: some View {
+        ZStack {
+            // Decoupled from @ObservedObject DuelSession: HUD snapshots never trigger SwiftUI
+            // relayouts or updateUIView churn on the 3D SceneKit viewport or UIKit touch layer.
+            DuelWorld(session: session, preparation: preparation).ignoresSafeArea()
+            DuelMatchStageControlsLayer(
+                session: session,
+                preparation: preparation,
+                onPauseOverride: onNetworkReturnToLobby != nil ? { networkMenuOpen.toggle() } : nil
+            )
+            DuelMatchHUDOverlay(
+                session: session,
+                networkMenuOpen: $networkMenuOpen,
+                preparation: preparation,
+                loadingText: loadingText,
+                onExit: onExit,
+                networkRematchVoted: networkRematchVoted,
+                onNetworkRematch: onNetworkRematch,
+                onNetworkReturnToLobby: onNetworkReturnToLobby,
+                onTowerAdvance: onTowerAdvance,
+                onTowerRestart: onTowerRestart
+            )
+        }
+        .foregroundStyle(.white).preferredColorScheme(.dark)
+        .modifier(ArenaLandscape())
+    }
+}
+
+private struct DuelMatchStageControlsLayer: View {
+    let session: DuelSession
+    var preparation: DuelNetworkMatchPreparation? = nil
+    var onPauseOverride: (() -> Void)? = nil
+
+    var body: some View {
+        if let preparation {
+            DuelNetworkControls(preparation: preparation).ignoresSafeArea(edges: .bottom)
+        } else if session.setup.originalWeapons {
+            DuelWeaponControls(session: session).ignoresSafeArea(edges: .bottom)
+        } else {
+            DuelWeaponControls(
+                session: session,
+                requiresSourceArt: false,
+                onPauseOverride: onPauseOverride
+            ).ignoresSafeArea(edges: .bottom)
+        }
+    }
+}
+
+private struct DuelMatchHUDOverlay: View {
     @StateObject private var music = DuelMusicLease(scene: .battle)
     @StateObject private var gamepad = DuelGamepadMenuMonitor()
     @ObservedObject private var towerStore = DuelRiftTowerStore.shared
     @State private var musicVisible = false
-    @State private var networkMenuOpen = false
+    @Binding var networkMenuOpen: Bool
     @State private var showingMoveList = false
     @State private var showingPracticeDrawer = false
     @State private var showingSettingsSheet = false
@@ -2428,7 +2486,6 @@ private struct DuelMatchContent: View {
     var onTowerRestart: (() -> Void)? = nil
     var body: some View {
         ZStack {
-            DuelWorld(session: session, preparation: preparation).ignoresSafeArea()
             if let flashColor = session.ultimateFlashColor, !session.setup.originalWeapons {
                 RadialGradient(
                     colors: [Color.clear, Color.clear, flashColor.opacity(0.06), flashColor.opacity(0.16)],
@@ -2439,17 +2496,6 @@ private struct DuelMatchContent: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .transition(.opacity)
-            }
-            if let preparation {
-                DuelNetworkControls(preparation: preparation).ignoresSafeArea(edges: .bottom)
-            } else if session.setup.originalWeapons {
-                DuelWeaponControls(session: session).ignoresSafeArea(edges: .bottom)
-            } else if !session.isReplaying {
-                DuelWeaponControls(
-                    session: session,
-                    requiresSourceArt: false,
-                    onPauseOverride: onNetworkReturnToLobby != nil ? { networkMenuOpen.toggle() } : nil
-                ).ignoresSafeArea(edges: .bottom)
             }
             VStack(spacing: 4) {
                 hud
@@ -2768,102 +2814,6 @@ private struct DuelMatchContent: View {
                 cinematicSlashBanner(session.cinematicBanner)
                     .allowsHitTesting(false)
             }
-            if preparation == nil, !session.setup.originalWeapons, session.contextualThrowMode > 0 {
-                let throwMode = session.contextualThrowMode
-                let isTech = throwMode == 3
-                let isBack = throwMode == 2
-                let title = isTech ? "拆投!" : (isBack ? "背投" : "摔投")
-                let accentTop = isTech
-                    ? Color(red: 0.42, green: 0.94, blue: 1.0)
-                    : Color(red: 1.0, green: 0.78, blue: 0.28)
-                let accentBot = isTech
-                    ? Color(red: 0.14, green: 0.56, blue: 0.92)
-                    : Color(red: 0.88, green: 0.34, blue: 0.10)
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Button {
-                            session.triggerCloseThrow()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: isTech ? "hand.raised.slash.fill" : (isBack ? "arrow.uturn.backward" : "figure.martial.arts"))
-                                    .font(.system(size: 13, weight: .black))
-                                Text(title)
-                                    .font(.system(size: 14, weight: .black, design: .rounded))
-                                    .tracking(0.8)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                LinearGradient(colors: [accentTop.opacity(0.92), accentBot.opacity(0.94)],
-                                               startPoint: .top, endPoint: .bottom),
-                                in: Capsule()
-                            )
-                            .overlay(Capsule().stroke(Color.white.opacity(0.82), lineWidth: 1.2))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(isTech ? "挣脱拆投" : (isBack ? "近身背投换边" : "近身过肩摔投"))
-                        .accessibilityIdentifier("duel.contextual.throw")
-                        .padding(.trailing, UIDevice.current.userInterfaceIdiom == .pad ? 36 : 22)
-                        .padding(.bottom, UIDevice.current.userInterfaceIdiom == .pad ? 196 : 158)
-                    }
-                }
-            }
-            if preparation == nil, !session.setup.originalWeapons,
-               session.game.canCastPhase2Ultimate(side: session.localFighterIndex) {
-                let hero = session.localFighter.hero
-                let ultTitle: String = {
-                    switch hero {
-                    case .wuYong: return "瞬狱杀!"
-                    case .gale: return "军团裁决!"
-                    case .ember: return "擎天金箍!"
-                    case .liu: return "虚空噬灭!"
-                    }
-                }()
-                let ultColors: [Color] = {
-                    switch hero {
-                    case .wuYong: return [Color(red: 0.24, green: 0.88, blue: 1.0), Color(red: 0.78, green: 0.14, blue: 0.34)]
-                    case .gale: return [Color(red: 0.22, green: 0.92, blue: 1.0), Color(red: 0.10, green: 0.34, blue: 0.68)]
-                    case .ember: return [Color(red: 1.0, green: 0.84, blue: 0.24), Color(red: 0.88, green: 0.34, blue: 0.08)]
-                    case .liu: return [Color(red: 0.80, green: 0.30, blue: 1.0), Color(red: 0.44, green: 0.08, blue: 0.64)]
-                    }
-                }()
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Button {
-                            session.triggerPhase2Ultimate()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 13, weight: .black))
-                                Text(ultTitle)
-                                    .font(.system(size: 14, weight: .black, design: .rounded))
-                                    .tracking(0.8)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 9)
-                            .background(
-                                LinearGradient(colors: ultColors, startPoint: .topLeading, endPoint: .bottomTrailing),
-                                in: Capsule()
-                            )
-                            .overlay(Capsule().stroke(Color.white.opacity(0.90), lineWidth: 1.4))
-                            .shadow(color: (ultColors.first ?? .cyan).opacity(0.65), radius: 10, y: 3)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("释放二段大招 \(ultTitle)")
-                        .accessibilityIdentifier("duel.contextual.phase2ult")
-                        .padding(.trailing, UIDevice.current.userInterfaceIdiom == .pad ? 36 : 22)
-                        .padding(.bottom, UIDevice.current.userInterfaceIdiom == .pad
-                                 ? (session.contextualThrowMode > 0 ? 244 : 196)
-                                 : (session.contextualThrowMode > 0 ? 204 : 158))
-                    }
-                }
-            }
             if preparation == nil, session.localFighter.hero == .wuYong,
                let fight = session.game.weaponFight, let state = fight.erlangState(session.localFighterIndex) {
                 let ability: DuelErlangFightState.Ability = state.form == .avatar ? .judgement : .hound
@@ -2906,8 +2856,6 @@ private struct DuelMatchContent: View {
                 DuelSettingsAndStoreSheet(initialTab: settingsInitialTab, onDismiss: { showingSettingsSheet = false })
             }
         }
-        .foregroundStyle(.white).preferredColorScheme(.dark)
-        .modifier(ArenaLandscape())
         .onAppear {
             if !session.setup.originalWeapons {
                 DuelHeroPortraitRenderer.shared.prewarm(heroes: session.setup.allInvolvedHeroes)
@@ -2920,8 +2868,15 @@ private struct DuelMatchContent: View {
             syncOverlayGamepadActive()
         }
         .onChange(of: session.paused) { _ in
+            session.refreshControlsReadiness?()
             updateMusic()
             syncOverlayGamepadActive()
+        }
+        .onChange(of: session.isReplaying) { _ in
+            session.refreshControlsReadiness?()
+        }
+        .onChange(of: session.loadError) { _ in
+            session.refreshControlsReadiness?()
         }
         .onChange(of: networkMenuOpen) { _ in
             syncOverlayGamepadActive()
@@ -4494,7 +4449,8 @@ struct DuelWeaponControls: UIViewRepresentable {
     func updateUIView(_ view: DuelSourceControlsView, context: Context) { updateReadiness(view) }
     func updateReadiness(_ view: DuelSourceControlsView) {
         guard session.acceptsWeaponControls(view) else { view.inputEnabled = false; return }
-        view.inputEnabled = !session.paused && session.loadError == nil
+        view.isHidden = session.isReplaying
+        view.inputEnabled = !session.paused && !session.isReplaying && session.loadError == nil
         view.opponentProne = session.setup.originalWeapons && session.game.fighters[session.opponentFighterIndex].knockdown > 0
         let index = session.localFighterIndex
         let fighter = session.localFighter
@@ -4599,6 +4555,7 @@ struct DuelWeaponControls: UIViewRepresentable {
         mix(relDir)
         mix(vert)
         mix(throwMode)
+        mixBool(session.game.isPhase2UltimateCharged(side: index))
         if let shogun = session.game.shogunState(index) {
             mix(101)
             mix(shogun.heavyChargeTicks / 2)
@@ -4838,64 +4795,81 @@ struct DuelWeaponControls: UIViewRepresentable {
                                 badgeText: mid.rangedCooldown > 0 ? "\((mid.rangedCooldown + 59) / 60)s" : "苦无"), for: .ranged)
         }
 
-        // Shadow button: pure primary resource + live directional 搓招 hints + circular fill ring!
+        let ultCharged = session.game.isPhase2UltimateCharged(side: index)
+        let neutralShadowIntent = (relDir == 0 && vert >= 0)
+
+        // Shadow button: pure primary resource + in-place Phase-2 Ultimate transformation right under the right thumb!
         if let shogun = session.game.shogunState(index) {
             let skillReady = shogun.canUseShadowAbility
             let progress: CGFloat = shogun.isCataclysm ? 1.0
                 : (shogun.shadowAbilityCooldown > 0
                     ? max(0, 1 - CGFloat(shogun.shadowAbilityCooldown) / CGFloat(DuelShogunState.shadowAbilityCooldownTicks))
                     : min(1.0, CGFloat(shogun.shadowEnergy) / CGFloat(DuelShogunState.shadowFormThreshold)))
-            let desc = shogun.isCataclysm ? "灾变决杀！" :
+            let desc = ultCharged ? "二段奥义 · 瞬狱杀就绪！点击直放" :
                 shogun.shadowAbilityCooldown > 0 ? "暗影冷却 \((shogun.shadowAbilityCooldown + 59) / 60)s" :
                 shogun.isInShadow ? "前报复 / 后暴政" : "暗影 \(shogun.shadowEnergy)/100"
-            let dirBadge = relDir < 0 ? "暴政" : (relDir > 0 ? "报复" : "暗影技")
-            let badge = shogun.isCataclysm ? "灾变" :
+            let dirBadge = relDir < 0 ? "暴政" : (relDir > 0 ? "报复" : (ultCharged ? "瞬狱杀" : "暗影技"))
+            let badge = (ultCharged && neutralShadowIntent) ? "瞬狱杀" :
                 shogun.shadowAbilityCooldown > 0 ? "\((shogun.shadowAbilityCooldown + 59) / 60)s" :
                 shogun.isInShadow ? dirBadge : "\(min(99, shogun.shadowEnergy))%"
+            let ultColor = UIColor(red: 0.24, green: 0.90, blue: 1.0, alpha: 1.0)
             view.setState(.init(enabled: true, ready: skillReady, description: desc,
-                                accessibilityLabel: shogun.isCataclysm ? "暗影灾变决杀" : "幕府暗影技",
-                                accentColor: shogun.isCataclysm ? UIColor.systemRed : (skillReady ? shadowIceCyan : nil),
+                                accessibilityLabel: ultCharged ? "瞬狱杀二段奥义" : "幕府暗影技",
+                                accentColor: ultCharged ? ultColor : (shogun.isCataclysm ? UIColor.systemRed : (skillReady ? shadowIceCyan : nil)),
                                 progress: progress,
-                                badgeText: badge), for: .shadow)
+                                badgeText: badge,
+                                ultimateReady: ultCharged,
+                                ultimateAccent: ultCharged ? ultColor : nil), for: .shadow)
         } else if let emp = session.game.emperorState(index) {
             let skillReady = emp.canTransformToBeast || emp.canCastBeastShadow
             let progress = min(1.0, CGFloat(emp.shadowEnergy) / CGFloat(DuelEmperorState.maxShadowEnergy))
-            let desc = emp.isBeastForm
-                ? (emp.canCastBeastShadow ? "前裂爪 / 中跃爆！" : "暗影兽 · 能量 \(emp.shadowEnergy)/100")
-                : (emp.canTransformToBeast ? "满能化形暗影兽！" : "暗影 \(emp.shadowEnergy)/100")
-            let beastDirBadge = relDir > 0 ? "裂爪" : "跃爆"
+            let desc = ultCharged
+                ? "二段奥义 · 虚空噬灭就绪！点击直放"
+                : (emp.isBeastForm
+                    ? (emp.canCastBeastShadow ? "前裂爪 / 中虚空噬灭！" : "暗影兽 · 能量 \(emp.shadowEnergy)/100")
+                    : (emp.canTransformToBeast ? "满能化形暗影兽！" : "暗影 \(emp.shadowEnergy)/100"))
+            let beastDirBadge = (ultCharged && neutralShadowIntent) ? "虚空灭" : (relDir > 0 ? "裂爪" : "跃爆")
             let badge = skillReady ? (emp.isBeastForm ? beastDirBadge : "化兽") : "\(emp.shadowEnergy)%"
+            let ultColor = UIColor(red: 0.82, green: 0.34, blue: 1.0, alpha: 1.0)
             view.setState(.init(enabled: true, ready: skillReady, description: desc,
-                                accessibilityLabel: emp.isBeastForm ? (relDir > 0 ? "暗影裂爪" : "暗影跃爆") : "化形暗影兽",
-                                accentColor: skillReady ? emperorViolet : (emp.isBeastForm ? shadowIceCyan : nil),
+                                accessibilityLabel: ultCharged ? "虚空噬灭二段奥义" : (emp.isBeastForm ? (relDir > 0 ? "暗影裂爪" : "暗影跃爆") : "化形暗影兽"),
+                                accentColor: ultCharged ? ultColor : (skillReady ? emperorViolet : (emp.isBeastForm ? shadowIceCyan : nil)),
                                 progress: progress,
-                                badgeText: badge), for: .shadow)
+                                badgeText: badge,
+                                ultimateReady: ultCharged,
+                                ultimateAccent: ultCharged ? ultColor : nil), for: .shadow)
         } else if let lk = session.game.legionKingState(index) {
             let skillReady = lk.canCastShadowAbility
             let progress = min(1.0, CGFloat(lk.shadowEnergy) / CGFloat(DuelLegionKingState.maxShadowEnergy))
-            let desc = lk.canCastShadowAbility ? "中/前哀恸祈祷 · 下裂地斩！" :
+            let desc = ultCharged ? "二段奥义 · 军团裁决就绪！点击直放" :
                 lk.isInDarkIncarnation ? "暗黑化身 · 暗影 \(lk.shadowEnergy)/100" :
                 "暗影 \(lk.shadowEnergy)/100"
-            let legionDirBadge = vert < 0 ? "裂地" : "祈祷"
+            let legionDirBadge = (ultCharged && neutralShadowIntent) ? "裁决斩" : (vert < 0 ? "裂地" : "祈祷")
             let badge = skillReady ? legionDirBadge : "\(lk.shadowEnergy)%"
+            let ultColor = UIColor(red: 0.24, green: 0.92, blue: 1.0, alpha: 1.0)
             view.setState(.init(enabled: true, ready: skillReady, description: desc,
-                                accessibilityLabel: "军团暗影技",
-                                accentColor: skillReady ? shadowIceCyan : (lk.isInDarkIncarnation ? emperorViolet : nil),
+                                accessibilityLabel: ultCharged ? "军团裁决二段奥义" : "军团暗影技",
+                                accentColor: ultCharged ? ultColor : (skillReady ? shadowIceCyan : (lk.isInDarkIncarnation ? emperorViolet : nil)),
                                 progress: progress,
-                                badgeText: badge), for: .shadow)
+                                badgeText: badge,
+                                ultimateReady: ultCharged,
+                                ultimateAccent: ultCharged ? ultColor : nil), for: .shadow)
         } else if let mk = session.game.monkeyKingState(index) {
             let skillReady = mk.canCastHeavenlyPillar
             let progress: CGFloat = mk.isPerchedOnPillar ? 1.0 : min(1.0, CGFloat(mk.shadowEnergy) / CGFloat(DuelMonkeyKingState.maxShadowEnergy))
             let desc = mk.isPerchedOnPillar ? "棍顶天柱破防砸！" :
-                mk.canCastHeavenlyPillar ? "天柱破防砸就绪！" :
+                ultCharged ? "二段奥义 · 擎天金箍就绪！点击直放" :
                 mk.hasHeavenlyAura ? "斗战神威 · 暗影 \(mk.shadowEnergy)/100" :
                 "暗影 \(mk.shadowEnergy)/100"
-            let badge = skillReady ? "神柱" : "\(mk.shadowEnergy)%"
+            let badge = mk.isPerchedOnPillar ? "神柱" : (ultCharged ? "擎天棍" : (skillReady ? "神柱" : "\(mk.shadowEnergy)%"))
+            let ultColor = UIColor(red: 1.0, green: 0.84, blue: 0.22, alpha: 1.0)
             view.setState(.init(enabled: true, ready: skillReady, description: desc,
-                                accessibilityLabel: "天柱破防砸",
-                                accentColor: skillReady ? monkeyGold : nil,
+                                accessibilityLabel: ultCharged ? "擎天金箍二段奥义" : "天柱破防砸",
+                                accentColor: ultCharged ? ultColor : (skillReady ? monkeyGold : nil),
                                 progress: progress,
-                                badgeText: badge), for: .shadow)
+                                badgeText: badge,
+                                ultimateReady: ultCharged,
+                                ultimateAccent: ultCharged ? ultColor : nil), for: .shadow)
         } else if let inq = session.game.inquisitorState(index) {
             let skillReady = inq.isInFormOfLight || inq.canEnterFormOfLight || inq.canCastDeliverance
             let progress = min(1.0, CGFloat(inq.lightPower) / CGFloat(DuelInquisitorState.maxLightPower))

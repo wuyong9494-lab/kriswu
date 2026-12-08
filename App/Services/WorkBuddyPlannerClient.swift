@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import WebKit
 
 /// WorkBuddy「部门周工作台」本机安全会话凭证（保存在系统钥匙串）
@@ -23,10 +24,13 @@ struct WorkBuddySessionCredentials: Codable, Equatable, Sendable {
 
     var effectiveCookieHeader: String? {
         if let header = cookieHeader?.trimmingCharacters(in: .whitespacesAndNewlines), !header.isEmpty {
-            if !shareCookie.isEmpty && !header.contains("__wb_rsc=") {
-                return "\(header); __wb_rsc=\(shareCookie)"
-            }
-            return header
+            guard !shareCookie.isEmpty else { return header }
+            var parts = header
+                .split(separator: ";")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && !$0.hasPrefix("__wb_rsc=") }
+            parts.append("__wb_rsc=\(shareCookie)")
+            return parts.joined(separator: "; ")
         }
         return shareCookie.isEmpty ? nil : "__wb_rsc=\(shareCookie)"
     }
@@ -52,17 +56,25 @@ struct WorkBuddySessionCredentials: Codable, Equatable, Sendable {
         return decoded
     }
 
-    func saveToKeychain() {
+    @discardableResult
+    func saveToKeychain() -> Bool {
         var copy = self
         copy.expiresAtMs = Self.normalizeEpochMs(copy.expiresAtMs)
         guard let data = try? JSONEncoder().encode(copy),
-              let raw = String(data: data, encoding: .utf8) else { return }
-        Keychain.set(raw, for: .workBuddyPlannerSession)
+              let raw = String(data: data, encoding: .utf8) else { return false }
+        return Keychain.setWorkBuddySession(raw)
     }
 
     static func clearKeychain() {
-        Keychain.set("", for: .workBuddyPlannerSession)
+        _ = Keychain.setWorkBuddySession("")
     }
+}
+
+/// 实网凭证校验结果：明确区分有效、服务端明确拒签（401）与临时网络/网关抖动，绝不误删刚登录的新会话
+enum WorkBuddyVerifyResult: Sendable {
+    case valid(WorkBuddySessionCredentials)
+    case unauthorized(status: Int, detail: String)
+    case transientError(status: Int, detail: String)
 }
 
 enum WorkBuddyPlannerError: LocalizedError, Sendable {
@@ -228,6 +240,8 @@ actor WorkBuddyPlannerClient {
     private let session: URLSession
     private var cachedCreds: WorkBuddySessionCredentials?
     private var inFlightRefresh: Task<WorkBuddySessionCredentials, Error>?
+    private var sessionEpoch: Int = 0
+    private var lastNonAuthRefreshFailure: (token: String, at: Date)?
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
@@ -237,12 +251,18 @@ actor WorkBuddyPlannerClient {
         self.session = URLSession(configuration: cfg)
     }
 
-    func setCredentials(_ creds: WorkBuddySessionCredentials?) {
+    @discardableResult
+    func setCredentials(_ creds: WorkBuddySessionCredentials?) -> Bool {
+        sessionEpoch &+= 1
+        inFlightRefresh?.cancel()
+        inFlightRefresh = nil
+        lastNonAuthRefreshFailure = nil
         cachedCreds = creds
         if let creds {
-            creds.saveToKeychain()
+            return creds.saveToKeychain()
         } else {
             WorkBuddySessionCredentials.clearKeychain()
+            return true
         }
     }
 
@@ -253,47 +273,148 @@ actor WorkBuddyPlannerClient {
         return loaded
     }
 
-    /// 校验从 WebView 提取的凭证是否真实可用（防止自动拾取本地过期旧凭证导致反复弹窗）
-    func verifyCredentials(_ candidate: WorkBuddySessionCredentials) async -> WorkBuddySessionCredentials? {
+    /// 登出时尽力通知远端销毁会话，不阻塞本地退出
+    func signOutRemoteBestEffort() async {
+        guard let creds = currentCredentials(), creds.isUsable,
+              let url = URL(string: "\(creds.origin)/.cloud/auth/v1/user/signout") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(creds.publishableKey, forHTTPHeaderField: "x-wb-webapp-access-key")
+        req.setValue("Bearer \(creds.accessToken)", forHTTPHeaderField: "Authorization")
+        if let cookie = creds.effectiveCookieHeader {
+            req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        req.httpBody = Data("{}".utf8)
+        _ = try? await session.data(for: req)
+    }
+
+    /// 校验从 WebView 提取的凭证是否真实可用：
+    /// 优先调用官方 SDK 端点 `GET /.cloud/auth/v1/user/me`（匿名或过期必返 401，有效则返回用户 `sub`），
+    /// 并严格区分 401 失效与网络/5xx 临时抖动，绝不因瞬时波动误删用户刚登录的新会话。
+    func verifyCredentials(_ candidate: WorkBuddySessionCredentials) async -> WorkBuddyVerifyResult {
         var creds = candidate
         if creds.shareCookie.isEmpty, let code = creds.sharecode, !code.isEmpty {
             if let cookie = await fetchShareCookie(origin: creds.origin, sharecode: code) {
                 creds.shareCookie = cookie
             }
         }
-        let status = await probeProfilesStatus(with: creds)
-        if (200...299).contains(status) {
-            return creds
-        }
-        if status == 401 && !creds.refreshToken.isEmpty {
-            if let refreshed = try? await performRefreshAccessToken(creds, persist: false) {
-                let retryStatus = await probeProfilesStatus(with: refreshed)
-                if (200...299).contains(retryStatus) {
-                    return refreshed
-                }
+
+        let first = await probeUserMe(with: creds)
+        switch first {
+        case .valid(let verified):
+            return .valid(verified)
+        case .transientError(let st, let msg):
+            return .transientError(status: st, detail: msg)
+        case .unauthorized(let st, let msg):
+            guard !creds.refreshToken.isEmpty else {
+                return .unauthorized(status: st, detail: msg)
+            }
+            do {
+                let refreshed = try await performRefreshAccessToken(creds, persist: false)
+                return await probeUserMe(with: refreshed)
+            } catch WorkBuddyPlannerError.sessionExpired {
+                return .unauthorized(status: st, detail: msg)
+            } catch {
+                return .transientError(status: 0, detail: error.localizedDescription)
             }
         }
-        return nil
     }
 
-    private func probeProfilesStatus(with creds: WorkBuddySessionCredentials) async -> Int {
-        guard var comps = URLComponents(string: "\(creds.origin)/.cloud/database/rest/profiles") else { return 0 }
+    private func probeUserMe(with creds: WorkBuddySessionCredentials) async -> WorkBuddyVerifyResult {
+        guard let url = URL(string: "\(creds.origin)/.cloud/auth/v1/user/me") else {
+            return .transientError(status: 0, detail: "无效工作台地址")
+        }
+        // 先携带干净的 SDK 请求头（不带可能冲突的第三方 Cookie），若遇代理网关 403/502 再带 __wb_rsc Cookie 重试
+        let cookieVariants: [String?] = {
+            let cleanShare = creds.shareCookie.isEmpty ? nil : "__wb_rsc=\(creds.shareCookie)"
+            var list: [String?] = [cleanShare]
+            if let full = creds.effectiveCookieHeader, full != cleanShare {
+                list.append(full)
+            }
+            if cleanShare != nil {
+                list.append(nil)
+            }
+            return list
+        }()
+
+        var lastResult: WorkBuddyVerifyResult = .transientError(status: 0, detail: "无法连接工作台")
+        for cookieValue in cookieVariants {
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.setValue(creds.publishableKey, forHTTPHeaderField: "x-wb-webapp-access-key")
+            req.setValue("Bearer \(creds.accessToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue(creds.origin, forHTTPHeaderField: "Origin")
+            req.setValue("\(creds.origin)/", forHTTPHeaderField: "Referer")
+            if let cookieValue, !cookieValue.isEmpty {
+                req.setValue(cookieValue, forHTTPHeaderField: "Cookie")
+            }
+
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: req)
+            } catch {
+                lastResult = .transientError(status: 0, detail: error.localizedDescription)
+                continue
+            }
+
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(status) {
+                var enriched = creds
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let isAnon = (json["is_anonymous"] as? Bool == true) || ((json["scope"] as? String) == "anonymous")
+                    if isAnon {
+                        return .unauthorized(status: 401, detail: "当前为匿名访客会话")
+                    }
+                    if let uid = Self.extractUserID(from: json, jwt: creds.accessToken), !uid.isEmpty {
+                        enriched.userID = uid
+                    }
+                }
+                return .valid(enriched)
+            }
+            let msg = extractErrorMessage(from: data)
+            if status == 401 {
+                return .unauthorized(status: status, detail: msg)
+            }
+            if status == 404 {
+                // 兼容极老版本 WorkBuddy 后端：回退探查 profiles REST 接口
+                return await probeProfilesFallback(with: creds)
+            }
+            lastResult = .transientError(status: status, detail: msg.isEmpty ? "HTTP \(status)" : msg)
+        }
+        return lastResult
+    }
+
+    private func probeProfilesFallback(with creds: WorkBuddySessionCredentials) async -> WorkBuddyVerifyResult {
+        guard var comps = URLComponents(string: "\(creds.origin)/.cloud/database/rest/profiles") else {
+            return .transientError(status: 0, detail: "无效工作台地址")
+        }
         comps.queryItems = [
-            URLQueryItem(name: "select", value: "id"),
+            URLQueryItem(name: "select", value: "user_id"),
             URLQueryItem(name: "limit", value: "1"),
         ]
-        guard let url = comps.url else { return 0 }
+        guard let url = comps.url else { return .transientError(status: 0, detail: "无效工作台地址") }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue(creds.publishableKey, forHTTPHeaderField: "x-wb-webapp-access-key")
-        req.setValue(creds.publishableKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(creds.accessToken)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let cookie = creds.effectiveCookieHeader {
             req.setValue(cookie, forHTTPHeaderField: "Cookie")
         }
-        guard let (_, resp) = try? await session.data(for: req) else { return 0 }
-        return (resp as? HTTPURLResponse)?.statusCode ?? 0
+        do {
+            let (data, resp) = try await session.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(status) { return .valid(creds) }
+            let msg = extractErrorMessage(from: data)
+            if status == 401 { return .unauthorized(status: status, detail: msg) }
+            return .transientError(status: status, detail: msg.isEmpty ? "HTTP \(status)" : msg)
+        } catch {
+            return .transientError(status: 0, detail: error.localizedDescription)
+        }
     }
 
     // MARK: - 全量拉取（5 张表并行，先单次解析会话避免并发抢刷 refresh_token）
@@ -316,13 +437,22 @@ actor WorkBuddyPlannerClient {
             URLQueryItem(name: "select", value: "*"),
             URLQueryItem(name: "order", value: "week_key.desc"),
         ], preResolvedCreds: creds)
-        async let logsData = restRequest(method: "GET", path: "/audit_logs", query: [
-            URLQueryItem(name: "select", value: "*"),
-            URLQueryItem(name: "order", value: "created_at.desc"),
-            URLQueryItem(name: "limit", value: "200"),
-        ], preResolvedCreds: creds)
+        // audit_logs 对未审批新成员可能返回 403 RLS，降级为空数组但不吞掉 401 会话过期
+        async let logsDataOpt: Data? = {
+            do {
+                return try await restRequest(method: "GET", path: "/audit_logs", query: [
+                    URLQueryItem(name: "select", value: "*"),
+                    URLQueryItem(name: "order", value: "created_at.desc"),
+                    URLQueryItem(name: "limit", value: "200"),
+                ], preResolvedCreds: creds)
+            } catch WorkBuddyPlannerError.sessionExpired {
+                throw WorkBuddyPlannerError.sessionExpired
+            } catch {
+                return nil
+            }
+        }()
 
-        let (pRaw, gRaw, wRaw, mRaw, lRaw) = try await (profilesData, groupsData, worksData, meetingsData, logsData)
+        let (pRaw, gRaw, wRaw, mRaw, lRaw) = try await (profilesData, groupsData, worksData, meetingsData, logsDataOpt)
         let activeUID = cachedCreds?.userID ?? creds.userID
         let decoder = JSONDecoder()
         do {
@@ -330,7 +460,7 @@ actor WorkBuddyPlannerClient {
             let groups = try decoder.decode([WeeklyGroup].self, from: gRaw)
             let works = try decoder.decode([WeeklyWork].self, from: wRaw)
             let meetings = try decoder.decode([WeeklyMeeting].self, from: mRaw)
-            let logs = (try? decoder.decode([WeeklyAuditLog].self, from: lRaw)) ?? []
+            let logs = lRaw.flatMap { try? decoder.decode([WeeklyAuditLog].self, from: $0) } ?? []
             return WeeklyPlannerSnapshot(
                 profiles: profiles,
                 groups: groups,
@@ -532,9 +662,10 @@ actor WorkBuddyPlannerClient {
         req.httpMethod = method
         req.httpBody = body
         req.setValue(creds.publishableKey, forHTTPHeaderField: "x-wb-webapp-access-key")
-        req.setValue(creds.publishableKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(creds.accessToken)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(creds.origin, forHTTPHeaderField: "Origin")
+        req.setValue("\(creds.origin)/", forHTTPHeaderField: "Referer")
         if body != nil {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
@@ -562,15 +693,13 @@ actor WorkBuddyPlannerClient {
                     preResolvedCreds: latest
                 )
             }
-            if let refreshed = try? await coalescedRefresh(from: creds) {
-                return try await restRequest(
-                    method: method, path: path, query: query,
-                    body: body, returnRepresentation: returnRepresentation,
-                    allowRetryAfterRefresh: false,
-                    preResolvedCreds: refreshed
-                )
-            }
-            throw WorkBuddyPlannerError.sessionExpired
+            let refreshed = try await coalescedRefresh(from: creds)
+            return try await restRequest(
+                method: method, path: path, query: query,
+                body: body, returnRepresentation: returnRepresentation,
+                allowRetryAfterRefresh: false,
+                preResolvedCreds: refreshed
+            )
         }
         if (200...299).contains(status) {
             return data
@@ -589,12 +718,17 @@ actor WorkBuddyPlannerClient {
         if creds.shareCookie.isEmpty, let code = creds.sharecode, !code.isEmpty {
             if let cookie = await fetchShareCookie(origin: creds.origin, sharecode: code) {
                 creds.shareCookie = cookie
-                setCredentials(creds)
+                _ = setCredentials(creds)
             }
         }
         if creds.needsRefresh {
-            if let refreshed = try? await coalescedRefresh(from: creds) {
-                return refreshed
+            do {
+                return try await coalescedRefresh(from: creds)
+            } catch WorkBuddyPlannerError.sessionExpired {
+                throw WorkBuddyPlannerError.sessionExpired
+            } catch {
+                // 临时网络/网关抖动时不误清登录态，沿用当前凭证继续尝试
+                return creds
             }
         }
         return creds
@@ -604,26 +738,34 @@ actor WorkBuddyPlannerClient {
         if let latest = cachedCreds, latest.isUsable, latest.accessToken != creds.accessToken, !latest.needsRefresh {
             return latest
         }
+        if let fail = lastNonAuthRefreshFailure,
+           fail.token == creds.refreshToken,
+           Date().timeIntervalSince(fail.at) < 60 {
+            throw WorkBuddyPlannerError.networkError("网络波动，请稍后重试刷新会话")
+        }
         if let existing = inFlightRefresh {
             return try await existing.value
         }
+        let startEpoch = sessionEpoch
         let task = Task<WorkBuddySessionCredentials, Error> {
-            try await self.performRefreshAccessToken(creds, persist: true)
+            try await self.performRefreshAccessToken(creds, persist: true, expectedEpoch: startEpoch)
         }
         inFlightRefresh = task
         defer { inFlightRefresh = nil }
         return try await task.value
     }
 
-    private func performRefreshAccessToken(_ creds: WorkBuddySessionCredentials, persist: Bool) async throws -> WorkBuddySessionCredentials {
+    private func performRefreshAccessToken(_ creds: WorkBuddySessionCredentials, persist: Bool,
+                                           expectedEpoch: Int? = nil) async throws -> WorkBuddySessionCredentials {
         guard !creds.refreshToken.isEmpty else {
             throw WorkBuddyPlannerError.sessionExpired
         }
+        // 官方 @tencent-ai/workbuddy-cloud-sdk 端点：POST /.cloud/auth/v1/token（不带 query，JSON body 传 grant_type）
         let candidateEndpoints = [
-            "\(creds.origin)/.cloud/auth/v1/token?grant_type=refresh_token",
             "\(creds.origin)/.cloud/auth/v1/token",
+            "\(creds.origin)/.cloud/auth/v1/token?grant_type=refresh_token",
         ]
-        var lastStatus = 0
+        var lastError: Error = WorkBuddyPlannerError.networkError("刷新会话失败")
         for (idx, endpoint) in candidateEndpoints.enumerated() {
             guard let url = URL(string: endpoint) else { continue }
             var req = URLRequest(url: url)
@@ -631,7 +773,8 @@ actor WorkBuddyPlannerClient {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue(creds.publishableKey, forHTTPHeaderField: "x-wb-webapp-access-key")
-            req.setValue(creds.publishableKey, forHTTPHeaderField: "apikey")
+            req.setValue(creds.origin, forHTTPHeaderField: "Origin")
+            req.setValue("\(creds.origin)/", forHTTPHeaderField: "Referer")
             if let cookie = creds.effectiveCookieHeader {
                 req.setValue(cookie, forHTTPHeaderField: "Cookie")
             }
@@ -641,24 +784,35 @@ actor WorkBuddyPlannerClient {
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-            guard let (data, response) = try? await session.data(for: req) else {
-                continue
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: req)
+            } catch {
+                lastNonAuthRefreshFailure = (creds.refreshToken, Date())
+                lastError = WorkBuddyPlannerError.networkError(error.localizedDescription)
+                break
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            lastStatus = status
             if (200...299).contains(status),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 let newAccess = (json["access_token"] as? String) ?? (json["accessToken"] as? String) ?? ""
                 guard !newAccess.isEmpty else { throw WorkBuddyPlannerError.sessionExpired }
                 let newRefresh = (json["refresh_token"] as? String) ?? (json["refreshToken"] as? String) ?? creds.refreshToken
+                // 优先采用服务端相对 TTL (expires_in)，完全免疫 iPhone 系统时钟偏差
                 let newExpiresMs: Double = {
+                    if let sec = json["expires_in"] as? Double, sec > 0 {
+                        return Date().timeIntervalSince1970 * 1000.0 + sec * 1000.0
+                    }
+                    if let sec = json["expires_in"] as? Int, sec > 0 {
+                        return Date().timeIntervalSince1970 * 1000.0 + Double(sec) * 1000.0
+                    }
                     if let d = json["expires_at"] as? Double { return WorkBuddySessionCredentials.normalizeEpochMs(d) }
                     if let i = json["expires_at"] as? Int { return WorkBuddySessionCredentials.normalizeEpochMs(Double(i)) }
                     if let d = json["expiresAt"] as? Double { return WorkBuddySessionCredentials.normalizeEpochMs(d) }
                     if let i = json["expiresAt"] as? Int { return WorkBuddySessionCredentials.normalizeEpochMs(Double(i)) }
                     if let exp = Self.extractJWTExpMs(from: newAccess) { return exp }
-                    let expiresIn = (json["expires_in"] as? Double) ?? Double((json["expires_in"] as? Int) ?? 3600)
-                    return Date().timeIntervalSince1970 * 1000.0 + expiresIn * 1000.0
+                    return Date().timeIntervalSince1970 * 1000.0 + 3600_000.0
                 }()
                 let uid = Self.extractUserID(from: json, jwt: newAccess) ?? creds.userID
 
@@ -667,24 +821,40 @@ actor WorkBuddyPlannerClient {
                 updated.refreshToken = newRefresh
                 updated.expiresAtMs = newExpiresMs
                 updated.userID = uid
+                lastNonAuthRefreshFailure = nil
                 if persist {
-                    setCredentials(updated)
+                    // 若期间已触发新的登录/登出代际，禁止旧刷新任务覆写新凭证
+                    if expectedEpoch == nil || expectedEpoch == sessionEpoch {
+                        cachedCreds = updated
+                        _ = updated.saveToKeychain()
+                    }
                 }
                 return updated
             }
+            let msg = extractErrorMessage(from: data)
+            let lowerMsg = msg.lowercased()
+            if status == 401 || lowerMsg.contains("invalid_grant") || lowerMsg.contains("invalid_client") {
+                throw WorkBuddyPlannerError.sessionExpired
+            }
             if idx == 0 && (status == 400 || status == 404 || status == 405) {
+                lastError = WorkBuddyPlannerError.serverError(status, msg)
                 continue
             }
+            lastNonAuthRefreshFailure = (creds.refreshToken, Date())
+            lastError = WorkBuddyPlannerError.serverError(status, msg)
             break
         }
-        _ = lastStatus
-        throw WorkBuddyPlannerError.sessionExpired
+        throw lastError
     }
 
     private func fetchShareCookie(origin: String, sharecode: String) async -> String? {
-        guard let url = URL(string: "\(origin)/?sharecode=\(sharecode)") else { return nil }
+        guard var comps = URLComponents(string: origin) else { return nil }
+        comps.path = "/"
+        comps.queryItems = [URLQueryItem(name: "sharecode", value: sharecode)]
+        guard let url = comps.url else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
         guard let (_, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse else { return nil }
         let headers = http.allHeaderFields.reduce(into: [String: String]()) { acc, pair in
@@ -721,6 +891,10 @@ actor WorkBuddyPlannerClient {
     }
 
     nonisolated static func extractUserID(from json: [String: Any], jwt: String) -> String? {
+        // WorkBuddy /v1/token 与 /v1/user/me 直接把用户 ID 放在顶层 sub / uid
+        for key in ["sub", "uid", "user_id", "id"] {
+            if let s = json[key] as? String, !s.isEmpty { return s }
+        }
         if let user = json["user"] as? [String: Any] {
             for key in ["id", "uid", "sub", "user_id"] {
                 if let s = user[key] as? String, !s.isEmpty { return s }
@@ -740,58 +914,100 @@ actor WorkBuddyPlannerClient {
     }
 }
 
-// MARK: - 内置 WebView 一次登录桥接器（真实验证会话 + 清理旧缓存防死循环）
+// MARK: - 内置 WebView 一次登录桥接器（对齐官方 SDK、绝不误删 OAuth 新会话）
 
 @MainActor
-final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDelegate {
+final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
     @Published var isLoading = false
     @Published var currentTitle = "登录部门周工作台"
     @Published var statusText = "请完成微信或 WorkBuddy 登录；验证成功后将自动同步到原生工作台"
 
-    var onSessionCaptured: ((WorkBuddySessionCredentials) -> Void)?
+    var onSessionCaptured: (@MainActor (WorkBuddySessionCredentials) async -> Void)?
+    var passiveSyncOnly = false
     private var endpoint: WeeklyPlannerEndpoint?
     private(set) var didCapture = false
-    private var isProbing = false
+    private var isPurging = false
     private var didAutoReloadAfterPurge = false
     private var rejectedTokens = Set<String>()
+    private var lastSyncedAccessToken: String?
+    private var inFlightProbeTask: Task<Bool, Never>?
+
+    private static let mobileSafariUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    /// 退出登录时清理 WorkBuddy 宿主域名的本地认证缓存，绝不破坏第三方 OAuth 域或 PKCE sessionStorage
+    static func clearHostAuthStorage(origin: String) async {
+        let store = WKWebsiteDataStore.default()
+        let host = URL(string: origin)?.host?.lowercased() ?? ""
+        let types: Set<String> = [WKWebsiteDataTypeLocalStorage]
+        let records = await store.dataRecords(ofTypes: types)
+        let matching = records.filter { rec in
+            let name = rec.displayName.lowercased()
+            return !host.isEmpty && (host == name || host.hasSuffix(".\(name)") || name.hasSuffix(".\(host)"))
+        }
+        if !matching.isEmpty {
+            await store.removeData(ofTypes: types, for: matching)
+        }
+    }
 
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
-        // 被动监听前端请求头，兼容 WorkBuddy Cloud 令牌存内存或更换 localStorage key 的场景
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        // 被动监听同域 /.cloud/ 请求头（同时检查 Request.headers 与 init.headers），
+        // 仅捕获官方 SDK 头部 x-wb-webapp-access-key 与 /.cloud/ 的 Bearer Token，防止第三方 OAuth 污染
         let observerJS = """
         (() => {
           if (window.__wbHeaderObserverInstalled) return;
           window.__wbHeaderObserverInstalled = true;
           window.__wbCapturedHeaders = { accessToken: '', publishableKey: '' };
-          const capture = (k, v) => {
+          const isCloudURL = (u) => {
+            if (!u) return false;
+            const s = String(u);
+            return s.indexOf('/.cloud/') !== -1 || s.indexOf('workbuddy') !== -1;
+          };
+          const capture = (k, v, allowBearer) => {
             if (!k || !v) return;
             const lk = String(k).toLowerCase();
-            const sv = String(v);
-            if (lk === 'authorization' && sv.toLowerCase().startsWith('bearer ')) {
+            const sv = String(v).trim();
+            if (allowBearer && lk === 'authorization' && sv.toLowerCase().startsWith('bearer ')) {
               const tok = sv.slice(7).trim();
               if (tok.length > 16) window.__wbCapturedHeaders.accessToken = tok;
-            } else if (lk === 'x-wb-webapp-access-key' || lk === 'apikey') {
+            } else if (lk === 'x-wb-webapp-access-key' || (lk === 'apikey' && sv.startsWith('wbpk_'))) {
               if (sv.length > 8) window.__wbCapturedHeaders.publishableKey = sv;
             }
+          };
+          const scanHeaders = (h, allowBearer) => {
+            if (!h) return;
+            if (h instanceof Headers) { h.forEach((v, k) => capture(k, v, allowBearer)); }
+            else if (Array.isArray(h)) { h.forEach(p => { if (p && p.length >= 2) capture(p[0], p[1], allowBearer); }); }
+            else if (typeof h === 'object') { Object.keys(h).forEach(k => capture(k, h[k], allowBearer)); }
           };
           const origFetch = window.fetch;
           if (typeof origFetch === 'function') {
             window.fetch = function(input, init) {
               try {
-                const h = init && init.headers;
-                if (h instanceof Headers) { h.forEach((v, k) => capture(k, v)); }
-                else if (Array.isArray(h)) { h.forEach(p => { if (p && p.length >= 2) capture(p[0], p[1]); }); }
-                else if (h && typeof h === 'object') { Object.keys(h).forEach(k => capture(k, h[k])); }
+                const reqUrl = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+                const allowBearer = isCloudURL(reqUrl);
+                if (typeof Request !== 'undefined' && input instanceof Request && input.headers) {
+                  scanHeaders(input.headers, allowBearer);
+                }
+                if (init && init.headers) {
+                  scanHeaders(init.headers, allowBearer);
+                }
               } catch (e) {}
               return origFetch.apply(this, arguments);
             };
           }
+          const origOpen = XMLHttpRequest.prototype.open;
+          XMLHttpRequest.prototype.open = function(method, url) {
+            try { this.__wbReqUrl = url ? String(url) : ''; } catch (e) {}
+            return origOpen.apply(this, arguments);
+          };
           const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
           XMLHttpRequest.prototype.setRequestHeader = function(k, v) {
-            try { capture(k, v); } catch (e) {}
+            try { capture(k, v, isCloudURL(this.__wbReqUrl || '')); } catch (e) {}
             return origSetHeader.apply(this, arguments);
           };
         })();
@@ -801,7 +1017,9 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
         )
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+        self.webView.customUserAgent = Self.mobileSafariUA
         self.webView.navigationDelegate = self
+        self.webView.uiDelegate = self
         self.webView.allowsBackForwardNavigationGestures = true
     }
 
@@ -821,7 +1039,7 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
         if clearStaleSession {
             statusText = "正在清理过期登录态，请稍候重新完成登录…"
             Task {
-                await purgeHostWebsiteData(origin: ep.origin)
+                await purgeLocalAuthStorage(origin: ep.origin)
                 self.statusText = "请完成微信或 WorkBuddy 登录；验证成功后将自动同步到原生工作台"
                 self.webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
             }
@@ -830,53 +1048,65 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
         }
     }
 
-    /// 仅清理当前 WorkBuddy 工作台域名的本地存储与旧会话，不影响微信等第三方 OAuth 域
+    /// 仅清理当前 WorkBuddy 工作台域名的旧 localStorage 认证键（绝不清理 sessionStorage PKCE 或 __wb_rsc Cookie）
     func resetAndReload() {
         guard let ep = endpoint, let url = URL(string: ep.shareURLString) else { return }
         didCapture = false
         didAutoReloadAfterPurge = false
         statusText = "已重置页面登录缓存，请重新登录…"
         Task {
-            await purgeHostWebsiteData(origin: ep.origin)
+            await purgeLocalAuthStorage(origin: ep.origin)
             self.webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
         }
     }
 
-    private func purgeHostWebsiteData(origin: String) async {
-        let store = webView.configuration.websiteDataStore
-        let host = URL(string: origin)?.host?.lowercased() ?? ""
-        let types: Set<String> = [
-            WKWebsiteDataTypeLocalStorage,
-            WKWebsiteDataTypeSessionStorage,
-            WKWebsiteDataTypeIndexedDBDatabases,
-            WKWebsiteDataTypeCookies,
-        ]
-        let records = await store.dataRecords(ofTypes: types)
-        let matching = records.filter { rec in
-            let name = rec.displayName.lowercased()
-            return !host.isEmpty && (host.contains(name) || name.contains(host))
+    private func purgeLocalAuthStorage(origin: String) async {
+        isPurging = true
+        defer { isPurging = false }
+        let expectedHost = URL(string: origin)?.host?.lowercased() ?? ""
+        if let currentHost = webView.url?.host?.lowercased(), !expectedHost.isEmpty, currentHost == expectedHost {
+            let jsClear = """
+            (() => {
+              try {
+                const keys = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                  const k = localStorage.key(i);
+                  if (k && (k.indexOf('workbuddy-cloud.session.') === 0 || k.indexOf('sb-') === 0 || k.indexOf('supabase') !== -1)) {
+                    keys.push(k);
+                  }
+                }
+                keys.forEach(k => localStorage.removeItem(k));
+                if (window.__wbCapturedHeaders) {
+                  window.__wbCapturedHeaders = { accessToken: '', publishableKey: '' };
+                }
+              } catch (e) {}
+            })()
+            """
+            _ = try? await webView.evaluateJavaScript(jsClear)
         }
-        if !matching.isEmpty {
-            await store.removeData(ofTypes: types, for: matching)
+        await Self.clearHostAuthStorage(origin: origin)
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
         }
-        let jsClear = """
-        (() => {
-          try {
-            const keys = [];
-            for (let i = 0; i < localStorage.length; i++) {
-              const k = localStorage.key(i);
-              if (k && (k.indexOf('workbuddy-cloud.session.') === 0 || k.indexOf('sb-') === 0 || k.indexOf('supabase') !== -1)) {
-                keys.push(k);
-              }
-            }
-            keys.forEach(k => localStorage.removeItem(k));
-            if (window.__wbCapturedHeaders) {
-              window.__wbCapturedHeaders = { accessToken: '', publishableKey: '' };
-            }
-          } catch (e) {}
-        })()
-        """
-        _ = try? await webView.evaluateJavaScript(jsClear)
+        let scheme = (url.scheme ?? "").lowercased()
+        if ["http", "https", "about", "blob", "data", "javascript"].contains(scheme) || scheme.isEmpty {
+            decisionHandler(.allow)
+            return
+        }
+        // 支持跳转微信 / 企业微信 / WorkBuddy 客户端完成 App 授权登录
+        if ["weixin", "wechat", "wxwork", "mqq", "workbuddy"].contains(scheme) {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.cancel)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -886,37 +1116,133 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
         if let t = webView.title, !t.isEmpty { currentTitle = t }
-        Task { await probeSession(silent: true) }
+        Task { await probeSession(silent: true, allowPassiveSync: passiveSyncOnly) }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         isLoading = false
+        let nsErr = error as NSError
+        if nsErr.code == NSURLErrorCancelled || nsErr.code == 102 { return }
+        statusText = "页面加载受阻：\(error.localizedDescription)，可点底部刷新重试"
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         isLoading = false
+        let nsErr = error as NSError
+        if nsErr.code == NSURLErrorCancelled || nsErr.code == 102 { return }
+        statusText = "连接工作台失败：\(error.localizedDescription)，可点底部刷新重试"
     }
 
-    /// 从 WKWebView 的 localStorage、拦截请求头与 Cookie 中提取并**实网验证** WorkBuddy Cloud 会话
+    // MARK: - WKUIDelegate
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // target="_blank" 或 OAuth 弹窗直接在当前 WebView 打开，避免点击登录无响应
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable () -> Void) {
+        guard let presenter = Self.topViewController() else {
+            completionHandler()
+            return
+        }
+        let alert = UIAlertController(title: "提示", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
+        presenter.present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard let presenter = Self.topViewController() else {
+            completionHandler(false)
+            return
+        }
+        let alert = UIAlertController(title: "确认", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+        presenter.present(alert, animated: true)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let root = scenes.first(where: { $0.activationState == .foregroundActive })?.windows.first(where: \.isKeyWindow)?.rootViewController
+            ?? scenes.first?.windows.first?.rootViewController
+        var current = root
+        while let presented = current?.presentedViewController {
+            current = presented
+        }
+        return current
+    }
+
+    // MARK: - 会话探测与实网双重校验
+
+    /// 从 WKWebView 的同源 storage、拦截请求头与 Cookie 中提取并校验 WorkBuddy Cloud 会话；
+    /// 合并并发探查避免用户点击「已完成登录 · 同步到 App」被定时轮询吞掉。
     @discardableResult
-    func probeSession(silent: Bool) async -> Bool {
-        guard !didCapture, !isProbing, let ep = endpoint else { return false }
-        isProbing = true
-        defer { isProbing = false }
+    func probeSession(silent: Bool, allowPassiveSync: Bool = false) async -> Bool {
+        if let existing = inFlightProbeTask {
+            let previous = await existing.value
+            if previous || silent { return previous }
+        }
+        let task = Task<Bool, Never> { @MainActor in
+            await self.performProbeSession(silent: silent, allowPassiveSync: allowPassiveSync)
+        }
+        inFlightProbeTask = task
+        let result = await task.value
+        inFlightProbeTask = nil
+        return result
+    }
+
+    private func performProbeSession(silent: Bool, allowPassiveSync: Bool) async -> Bool {
+        guard (!didCapture || allowPassiveSync), !isPurging, let ep = endpoint else { return false }
+
+        // 1. 严格限定当前页面位于目标工作台域名，且不在 OAuth 回调兑换中（避免破坏 PKCE）
+        let expectedHost = URL(string: ep.origin)?.host?.lowercased() ?? ""
+        guard let currentURL = webView.url,
+              let currentHost = currentURL.host?.lowercased(),
+              !expectedHost.isEmpty,
+              currentHost == expectedHost else {
+            if !silent {
+                statusText = "当前正处于第三方授权页，请完成授权跳转回部门周工作台后再同步"
+            }
+            return false
+        }
+
+        if let comps = URLComponents(url: currentURL, resolvingAgainstBaseURL: false) {
+            let oauthParamNames: Set<String> = ["code", "state", "provider", "ticket", "auth_code"]
+            let inCallback = (comps.queryItems ?? []).contains { item in
+                oauthParamNames.contains(item.name.lowercased()) && !(item.value ?? "").isEmpty
+            }
+            if inCallback {
+                if !silent {
+                    statusText = "正在完成云端授权回调，请稍候 1–2 秒…"
+                }
+                return false
+            }
+        }
 
         let js = """
         (() => {
           const out = { items: [], headers: window.__wbCapturedHeaders || { accessToken: '', publishableKey: '' } };
-          try {
-            for (let i = 0; i < localStorage.length; i++) {
-              const k = localStorage.key(i);
-              if (!k) continue;
-              const v = localStorage.getItem(k) || '';
-              if (k.indexOf('workbuddy-cloud.session.') === 0 || (v.indexOf('access_token') !== -1 || v.indexOf('accessToken') !== -1)) {
-                out.items.push({ key: k, value: v });
+          const collect = (storage) => {
+            if (!storage) return;
+            try {
+              for (let i = 0; i < storage.length; i++) {
+                const k = storage.key(i);
+                if (!k) continue;
+                const v = storage.getItem(k) || '';
+                if (k.indexOf('workbuddy-cloud.session.') === 0 || (v.indexOf('access_token') !== -1 || v.indexOf('accessToken') !== -1)) {
+                  out.items.push({ key: k, value: v });
+                }
               }
-            }
-          } catch (e) {}
+            } catch (e) {}
+          };
+          collect(window.localStorage);
+          collect(window.sessionStorage);
           return JSON.stringify(out);
         })()
         """
@@ -924,7 +1250,7 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
               let data = jsonStr.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             if !silent {
-                statusText = "尚未检测到已登录状态，请先在上方页面完成登录后再点「同步登录状态」"
+                statusText = "尚未检测到已登录状态，请先在上方页面完成登录后再点「同步到 App」"
             }
             return false
         }
@@ -933,17 +1259,25 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
         let headers = (root["headers"] as? [String: String]) ?? [:]
         let prefix = "workbuddy-cloud.session."
 
-        var publishableKey = headers["publishableKey"] ?? ""
-        var accessToken = ""
-        var refreshToken = ""
-        var parsedDict: [String: Any] = [:]
+        let headerPubKey = headers["publishableKey"] ?? ""
+        let headerAccessToken = headers["accessToken"] ?? ""
 
-        // 优先匹配标准 workbuddy-cloud.session.<key> 条目
+        // 优先检查标准 workbuddy-cloud.session.<publishableKey> 条目，跳过匿名/已拒绝条目
         let orderedItems = items.sorted { a, b in
             let ap = (a["key"] ?? "").hasPrefix(prefix)
             let bp = (b["key"] ?? "").hasPrefix(prefix)
             return ap && !bp
         }
+
+        struct CandidateEntry {
+            var publishableKey: String
+            var accessToken: String
+            var refreshToken: String
+            var parsedDict: [String: Any]
+        }
+
+        var chosen: CandidateEntry?
+        var sawOnlyRejected = false
 
         for entry in orderedItems {
             guard let key = entry["key"],
@@ -953,87 +1287,216 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
             let nested = (parsed["currentSession"] as? [String: Any])
                 ?? (parsed["session"] as? [String: Any])
                 ?? parsed
+            let userObj = (nested["user"] as? [String: Any]) ?? (parsed["user"] as? [String: Any])
+            let isAnon = (nested["isAnonymous"] as? Bool == true)
+                || (nested["is_anonymous"] as? Bool == true)
+                || (userObj?["isAnonymous"] as? Bool == true)
+                || (userObj?["is_anonymous"] as? Bool == true)
+                || ((nested["scope"] as? String) == "anonymous")
+            if isAnon { continue }
+
             let tok = (nested["accessToken"] as? String) ?? (nested["access_token"] as? String) ?? ""
             if tok.isEmpty { continue }
-            accessToken = tok
-            refreshToken = (nested["refreshToken"] as? String) ?? (nested["refresh_token"] as? String) ?? ""
-            if key.hasPrefix(prefix) {
-                publishableKey = String(key.dropFirst(prefix.count))
+            if rejectedTokens.contains(tok) {
+                sawOnlyRejected = true
+                continue
             }
-            parsedDict = nested
+            let rtok = (nested["refreshToken"] as? String) ?? (nested["refresh_token"] as? String) ?? ""
+            let pk = key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : headerPubKey
+            if pk.isEmpty { continue }
+            chosen = CandidateEntry(publishableKey: pk, accessToken: tok, refreshToken: rtok, parsedDict: nested)
             break
         }
 
-        if accessToken.isEmpty, let capturedTok = headers["accessToken"], !capturedTok.isEmpty {
-            accessToken = capturedTok
+        if chosen == nil, !headerPubKey.isEmpty, !headerAccessToken.isEmpty {
+            if rejectedTokens.contains(headerAccessToken) {
+                sawOnlyRejected = true
+            } else {
+                chosen = CandidateEntry(
+                    publishableKey: headerPubKey,
+                    accessToken: headerAccessToken,
+                    refreshToken: "",
+                    parsedDict: [:]
+                )
+            }
         }
 
-        guard !publishableKey.isEmpty, !accessToken.isEmpty else {
+        guard let picked = chosen else {
             if !silent {
-                statusText = "尚未检测到已登录状态，请先在上方页面完成登录后再点「同步登录状态」"
+                statusText = sawOnlyRejected
+                    ? "上方页面仍停留在已过期的旧登录态，请先完成重新登录（或点左下角重置登录缓存）"
+                    : "尚未检测到已登录状态，请先在上方页面完成登录后再点「同步到 App」"
             }
             return false
         }
 
-        // 已明确验证失效的旧令牌，直接忽略，避免陷入反复自动关闭循环
-        if rejectedTokens.contains(accessToken) {
-            if !silent {
-                statusText = "上方页面仍停留在已过期的旧登录态，请先完成重新登录（或点左下角重置登录态）"
-            }
+        if allowPassiveSync && picked.accessToken == lastSyncedAccessToken {
             return false
         }
 
         let expiresAtMs: Double = {
-            if let d = parsedDict["expiresAt"] as? Double { return WorkBuddySessionCredentials.normalizeEpochMs(d) }
-            if let i = parsedDict["expiresAt"] as? Int { return WorkBuddySessionCredentials.normalizeEpochMs(Double(i)) }
-            if let d = parsedDict["expires_at"] as? Double { return WorkBuddySessionCredentials.normalizeEpochMs(d) }
-            if let i = parsedDict["expires_at"] as? Int { return WorkBuddySessionCredentials.normalizeEpochMs(Double(i)) }
-            if let exp = WorkBuddyPlannerClient.extractJWTExpMs(from: accessToken) { return exp }
+            if let d = picked.parsedDict["expiresAt"] as? Double { return WorkBuddySessionCredentials.normalizeEpochMs(d) }
+            if let i = picked.parsedDict["expiresAt"] as? Int { return WorkBuddySessionCredentials.normalizeEpochMs(Double(i)) }
+            if let d = picked.parsedDict["expires_at"] as? Double { return WorkBuddySessionCredentials.normalizeEpochMs(d) }
+            if let i = picked.parsedDict["expires_at"] as? Int { return WorkBuddySessionCredentials.normalizeEpochMs(Double(i)) }
+            if let exp = WorkBuddyPlannerClient.extractJWTExpMs(from: picked.accessToken) { return exp }
             return Date().timeIntervalSince1970 * 1000.0 + 3600_000.0
         }()
 
+        // 过滤已过期 Cookie 并按名称去重（精确 host / 更长 path 优先）
+        let now = Date()
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        let host = URL(string: ep.origin)?.host?.lowercased() ?? ""
-        let hostCookies = cookies.filter { c in
+        let matchingCookies = cookies.filter { c in
+            if let exp = c.expiresDate, exp <= now { return false }
             let dom = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            return host.isEmpty || host == dom || host.hasSuffix(".\(dom)")
+            return expectedHost.isEmpty || expectedHost == dom || expectedHost.hasSuffix(".\(dom)")
         }
-        let rsc = hostCookies.first { $0.name == "__wb_rsc" }?.value ?? ""
-        let cookieHeader: String? = hostCookies.isEmpty
+        var dedupByName: [String: HTTPCookie] = [:]
+        for c in matchingCookies {
+            if let existing = dedupByName[c.name] {
+                let existingExact = existing.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == expectedHost
+                let newExact = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == expectedHost
+                if (!existingExact && newExact) || (existingExact == newExact && c.path.count > existing.path.count) {
+                    dedupByName[c.name] = c
+                }
+            } else {
+                dedupByName[c.name] = c
+            }
+        }
+        let dedupedCookies = dedupByName.values.sorted { $0.name < $1.name }
+        let rsc = dedupByName["__wb_rsc"]?.value ?? ""
+        let cookieHeader: String? = dedupedCookies.isEmpty
             ? nil
-            : hostCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+            : dedupedCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
 
-        let uid = WorkBuddyPlannerClient.extractUserID(from: parsedDict, jwt: accessToken) ?? ""
+        let uid = WorkBuddyPlannerClient.extractUserID(from: picked.parsedDict, jwt: picked.accessToken) ?? ""
         let candidate = WorkBuddySessionCredentials(
             origin: ep.origin,
             sharecode: ep.sharecode,
-            publishableKey: publishableKey,
+            publishableKey: picked.publishableKey,
             shareCookie: rsc,
             cookieHeader: cookieHeader,
-            accessToken: accessToken,
-            refreshToken: refreshToken,
+            accessToken: picked.accessToken,
+            refreshToken: picked.refreshToken,
             expiresAtMs: expiresAtMs,
             userID: uid
         )
 
-        statusText = "检测到登录态，正在验证云端权限…"
-        guard let verified = await WorkBuddyPlannerClient.shared.verifyCredentials(candidate) else {
-            rejectedTokens.insert(accessToken)
-            await purgeHostWebsiteData(origin: ep.origin)
-            if silent && !didAutoReloadAfterPurge, let url = URL(string: ep.shareURLString) {
-                didAutoReloadAfterPurge = true
-                statusText = "已自动清除过期旧会话，请在页面中重新登录"
-                webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
-            } else {
-                statusText = "检测到的是过期旧会话并已清理，请在上方页面重新完成登录"
-            }
-            return false
+        if !allowPassiveSync {
+            statusText = "检测到登录态，正在验证云端权限…"
         }
 
+        let verifyResult = await WorkBuddyPlannerClient.shared.verifyCredentials(candidate)
+        switch verifyResult {
+        case .valid(let verified):
+            return await finishCapturedSession(verified, allowPassiveSync: allowPassiveSync)
+
+        case .transientError(_, let detail):
+            // 绝不把网络抖动或网关 5xx 当成过期会话，也不清缓存、不刷新页面
+            if !allowPassiveSync {
+                statusText = "已检测到登录态，但验证接口暂时波动（\(detail)），请稍候或点右下角重试"
+            }
+            return false
+
+        case .unauthorized(_, _):
+            // 二次兜底：在 WKWebView 自身上下文直接调用 /.cloud/auth/v1/user/me 交叉验证；
+            // 防止 URLSession 代理/Cookie 差异误杀刚刚登录成功的新会话！
+            let inPageCheck = await crossCheckUserMeInWebView(
+                publishableKey: candidate.publishableKey,
+                accessToken: candidate.accessToken
+            )
+            switch inPageCheck {
+            case .confirmedValid(let pageUserID):
+                var verified = candidate
+                if let pageUserID, !pageUserID.isEmpty { verified.userID = pageUserID }
+                return await finishCapturedSession(verified, allowPassiveSync: allowPassiveSync)
+
+            case .inconclusive(let detail):
+                if !allowPassiveSync {
+                    statusText = "校验暂时未能完成（\(detail)），请稍候再点右下角同步"
+                }
+                return false
+
+            case .confirmedUnauthorized:
+                if allowPassiveSync { return false }
+                rejectedTokens.insert(picked.accessToken)
+                await purgeLocalAuthStorage(origin: ep.origin)
+                if silent && !didAutoReloadAfterPurge, let url = URL(string: ep.shareURLString) {
+                    didAutoReloadAfterPurge = true
+                    statusText = "已自动清除过期旧会话，请在页面中重新登录"
+                    webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+                } else {
+                    statusText = "检测到的是过期旧会话并已清理，请在上方页面重新完成登录"
+                }
+                return false
+            }
+        }
+    }
+
+    private func finishCapturedSession(_ verified: WorkBuddySessionCredentials, allowPassiveSync: Bool) async -> Bool {
+        lastSyncedAccessToken = verified.accessToken
+        if allowPassiveSync {
+            await onSessionCaptured?(verified)
+            return true
+        }
         didCapture = true
         statusText = "验证通过，正在加载部门周工作台…"
-        onSessionCaptured?(verified)
+        await onSessionCaptured?(verified)
         return true
+    }
+
+    private enum InPageUserMeResult {
+        case confirmedValid(userID: String?)
+        case confirmedUnauthorized
+        case inconclusive(String)
+    }
+
+    /// 在 WKWebView 自身同源上下文调用官方 SDK `GET /.cloud/auth/v1/user/me` 进行二次交叉验证
+    private func crossCheckUserMeInWebView(publishableKey: String, accessToken: String) async -> InPageUserMeResult {
+        let js = """
+        const resp = await fetch('/.cloud/auth/v1/user/me', {
+          method: 'GET',
+          credentials: 'include',
+          headers: {
+            'Accept': 'application/json',
+            'x-wb-webapp-access-key': pk,
+            'Authorization': 'Bearer ' + tok
+          }
+        });
+        const text = await resp.text();
+        return JSON.stringify({ status: resp.status, body: text });
+        """
+        do {
+            let raw = try await webView.callAsyncJavaScript(
+                js,
+                arguments: ["pk": publishableKey, "tok": accessToken],
+                in: nil,
+                contentWorld: .page
+            )
+            guard let str = raw as? String,
+                  let data = str.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let status = obj["status"] as? Int else {
+                return .inconclusive("页面校验无响应")
+            }
+            if (200...299).contains(status) {
+                let bodyStr = (obj["body"] as? String) ?? ""
+                if let bodyData = bodyStr.data(using: .utf8),
+                   let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] {
+                    let isAnon = (json["is_anonymous"] as? Bool == true) || ((json["scope"] as? String) == "anonymous")
+                    if isAnon { return .confirmedUnauthorized }
+                    let uid = WorkBuddyPlannerClient.extractUserID(from: json, jwt: accessToken)
+                    return .confirmedValid(userID: uid)
+                }
+                return .confirmedValid(userID: nil)
+            }
+            if status == 401 {
+                return .confirmedUnauthorized
+            }
+            return .inconclusive("HTTP \(status)")
+        } catch {
+            return .inconclusive(error.localizedDescription)
+        }
     }
 }
 
@@ -1046,11 +1509,13 @@ struct WorkBuddyAuthSheet: View {
     var clearStaleSession: Bool = false
     /// 已知失效的旧 accessToken，拦截防止误捕获
     var rejectedAccessToken: String? = nil
-    var onSignedIn: ((WorkBuddySessionCredentials) -> Void)?
+    var onAppearanceChange: ((Bool) -> Void)? = nil
+    var onSignedIn: (@MainActor (WorkBuddySessionCredentials) async -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = WorkBuddyWebAuthModel()
     @State private var probing = false
+    @State private var hasLoadedInitialURL = false
 
     var body: some View {
         NavigationStack {
@@ -1110,9 +1575,8 @@ struct WorkBuddyAuthSheet: View {
                         Button(probing ? "验证中…" : "已完成登录 · 同步到 App") {
                             probing = true
                             Task {
-                                let ok = await model.probeSession(silent: false)
+                                _ = await model.probeSession(silent: false, allowPassiveSync: false)
                                 probing = false
-                                if ok { dismiss() }
                             }
                         }
                         .bold()
@@ -1121,24 +1585,43 @@ struct WorkBuddyAuthSheet: View {
                 }
             }
             .onAppear {
+                onAppearanceChange?(true)
+                model.passiveSyncOnly = !captureAndDismiss
                 if captureAndDismiss {
                     model.onSessionCaptured = { creds in
-                        onSignedIn?(creds)
+                        await onSignedIn?(creds)
                         dismiss()
                     }
+                } else {
+                    model.onSessionCaptured = { creds in
+                        await onSignedIn?(creds)
+                    }
                 }
+                guard !hasLoadedInitialURL else { return }
+                hasLoadedInitialURL = true
                 model.load(
                     urlString: urlString,
                     clearStaleSession: clearStaleSession,
                     rejectedAccessToken: rejectedAccessToken
                 )
             }
+            .onDisappear {
+                onAppearanceChange?(false)
+            }
             .task {
-                guard captureAndDismiss else { return }
-                while !Task.isCancelled && !model.didCapture {
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    guard !Task.isCancelled && !model.didCapture else { break }
-                    _ = await model.probeSession(silent: true)
+                if captureAndDismiss {
+                    while !Task.isCancelled && !model.didCapture {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        guard !Task.isCancelled && !model.didCapture else { break }
+                        _ = await model.probeSession(silent: true, allowPassiveSync: false)
+                    }
+                } else {
+                    // 网页版兜底模式：定期把网页端可能刷新轮换后的新令牌同步回本机钥匙串，防止原生端被踢下线
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 6_000_000_000)
+                        guard !Task.isCancelled else { break }
+                        _ = await model.probeSession(silent: true, allowPassiveSync: true)
+                    }
                 }
             }
         }

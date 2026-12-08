@@ -130,6 +130,7 @@ struct WeeklyPlannerView: View {
     @State private var activeTab: PlannerTab = .mine
     @State private var weekKey: String = WeeklyWeek.weekKey(of: Date())
     @State private var showingLogin = false
+    @State private var forceClearLogin = false
     @State private var showingWebFallback = false
     @State private var showingConnection = false
     @State private var showingWorkLogImport = false
@@ -161,15 +162,31 @@ struct WeeklyPlannerView: View {
     }
 
     var body: some View {
-        Group {
-            if !store.isWeeklyPlannerSignedIn && snap.works.isEmpty && snap.profiles.isEmpty {
-                unauthenticatedView
-            } else if store.isWeeklyPlannerSignedIn && !AppStore.isDemo && me == nil && !snap.profiles.isEmpty {
-                onboardingProfileView
-            } else if let me, !me.approved && !AppStore.isDemo {
-                pendingApprovalView(me)
-            } else {
-                mainWorkspaceView
+        VStack(spacing: 0) {
+            if store.weeklyPlannerNeedsRelogin && (store.isWeeklyPlannerSignedIn || !snap.works.isEmpty || !snap.profiles.isEmpty) {
+                reloginBanner
+            }
+
+            Group {
+                if !store.isWeeklyPlannerSignedIn && snap.works.isEmpty && snap.profiles.isEmpty {
+                    unauthenticatedView
+                } else if store.isWeeklyPlannerSignedIn && !AppStore.isDemo && store.weeklyPlanner.lastSync == nil && store.isSyncingWeeklyPlanner && snap.works.isEmpty && snap.profiles.isEmpty {
+                    VStack(spacing: DS.Space.m) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text("正在同步部门周工作台…")
+                            .font(DS.Font.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appBackground()
+                } else if store.isWeeklyPlannerSignedIn && !AppStore.isDemo && me == nil && store.weeklyPlanner.lastSync != nil && !store.weeklyPlannerNeedsRelogin {
+                    onboardingProfileView
+                } else if let me, !me.approved && !AppStore.isDemo {
+                    pendingApprovalView(me)
+                } else {
+                    mainWorkspaceView
+                }
             }
         }
         .hidesFloatingTabBar()
@@ -247,19 +264,31 @@ struct WeeklyPlannerView: View {
             WorkBuddyAuthSheet(
                 urlString: store.weeklyPlanner.plannerURL,
                 captureAndDismiss: true,
-                clearStaleSession: store.weeklyPlannerNeedsRelogin,
-                rejectedAccessToken: store.weeklyPlannerNeedsRelogin ? WorkBuddySessionCredentials.loadFromKeychain()?.accessToken : nil
+                clearStaleSession: forceClearLogin || store.weeklyPlannerNeedsRelogin,
+                rejectedAccessToken: store.weeklyPlannerNeedsRelogin ? WorkBuddySessionCredentials.loadFromKeychain()?.accessToken : nil,
+                onAppearanceChange: { presented in
+                    store.isWeeklyPlannerLoginPresented = presented
+                    if !presented { forceClearLogin = false }
+                }
             ) { creds in
-                Task { await store.completeWeeklyPlannerSignIn(creds) }
+                await store.completeWeeklyPlannerSignIn(creds)
             }
         }
         .sheet(isPresented: $showingWebFallback) {
-            WorkBuddyAuthSheet(urlString: store.weeklyPlanner.plannerURL, captureAndDismiss: false)
+            WorkBuddyAuthSheet(
+                urlString: store.weeklyPlanner.plannerURL,
+                captureAndDismiss: false
+            ) { creds in
+                await store.completeWeeklyPlannerSignIn(creds)
+            }
         }
         .sheet(isPresented: $showingConnection) {
             WeeklyPlannerConnectionSheet(
                 weekKey: weekKey,
-                onRequestLogin: { showingLogin = true },
+                onRequestLogin: {
+                    forceClearLogin = true
+                    showingLogin = true
+                },
                 onRequestWebFallback: { showingWebFallback = true }
             )
         }
@@ -413,39 +442,39 @@ struct WeeklyPlannerView: View {
         .appBackground()
     }
 
+    private var reloginBanner: some View {
+        HStack(spacing: DS.Space.s) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .foregroundStyle(DS.Palette.warning)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("登录状态已过期")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("当前显示本地缓存，重新登录后恢复实时同步")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: DS.Space.xs)
+            Button("重新登录") { showingLogin = true }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityIdentifier("weekly.relogin.button")
+        }
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.s)
+        .background(DS.Palette.warning.opacity(0.14))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
     // MARK: - 已登录主工作台
 
     private var mainWorkspaceView: some View {
         VStack(spacing: 0) {
-            if store.weeklyPlannerNeedsRelogin {
-                HStack(spacing: DS.Space.s) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(DS.Palette.warning)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("登录状态已过期")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text("当前显示本地缓存，重新登录后恢复实时同步")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: DS.Space.xs)
-                    Button("重新登录") { showingLogin = true }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .accessibilityIdentifier("weekly.relogin.button")
-                }
-                .padding(.horizontal, DS.Space.m)
-                .padding(.vertical, DS.Space.s)
-                .background(DS.Palette.warning.opacity(0.14))
-                .overlay(alignment: .bottom) {
-                    Divider()
-                }
-            }
-
             // 顶部周次条 + 4 标签切换
             VStack(spacing: DS.Space.xs) {
                 weekNavigatorBar
