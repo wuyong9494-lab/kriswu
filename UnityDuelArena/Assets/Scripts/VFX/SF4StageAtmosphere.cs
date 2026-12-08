@@ -37,11 +37,18 @@ namespace BladeRift.SF4
             shadowAccentLight.enabled = shadowBlend > 0.02f;
         }
 
+        private static void SafeDestroy(Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Destroy(obj);
+            else DestroyImmediate(obj);
+        }
+
         private void OnDestroy()
         {
-            if (activeCubemap != null) Destroy(activeCubemap);
-            if (particleMat != null) Destroy(particleMat);
-            if (softDotTex != null) Destroy(softDotTex);
+            SafeDestroy(activeCubemap);
+            SafeDestroy(particleMat);
+            SafeDestroy(softDotTex);
         }
 
         private void EnsureShadowAccentLight()
@@ -59,7 +66,7 @@ namespace BladeRift.SF4
 
         private void BuildAndBindReflectionCubemap(StageThemeId theme)
         {
-            if (activeCubemap != null) Destroy(activeCubemap);
+            SafeDestroy(activeCubemap);
 
             Color zenith, horizon, ground, sunCol;
             Vector3 sunDir;
@@ -161,7 +168,7 @@ namespace BladeRift.SF4
         {
             if (ambientParticles != null)
             {
-                Destroy(ambientParticles.gameObject);
+                SafeDestroy(ambientParticles.gameObject);
                 ambientParticles = null;
             }
 

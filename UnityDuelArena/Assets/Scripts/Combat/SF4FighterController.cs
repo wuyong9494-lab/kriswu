@@ -88,7 +88,7 @@ namespace BladeRift.SF4
         private HeroRigMetadata savedRigMeta;
 
         private readonly List<Renderer> heroRenderers = new();
-        private readonly MaterialPropertyBlock mpb = new();
+        private MaterialPropertyBlock mpb;
 
         private Animation legacyAnim;
         private Dictionary<string, string> clipLookup = new(StringComparer.OrdinalIgnoreCase);
@@ -461,6 +461,7 @@ namespace BladeRift.SF4
             impactFlashWeight = Mathf.MoveTowards(impactFlashWeight, 0f, dt * 6.5f);
             float effectiveShadow = Mathf.Max(shadowWorldBlend, IsBeastForm ? 0.42f : 0f);
             Color rim = SF4HeroCatalog.SignatureHdrColor(Hero);
+            if (mpb == null) mpb = new MaterialPropertyBlock();
             mpb.SetFloat(ImpactFlashProp, impactFlashWeight);
             mpb.SetFloat(ShadowBlendProp, effectiveShadow);
             mpb.SetColor(RimColorProp, rim);
@@ -492,7 +493,11 @@ namespace BladeRift.SF4
             var disc = GameObject.CreatePrimitive(PrimitiveType.Quad);
             disc.name = $"SF4_ContactShadow_{SideIndex}";
             var col = disc.GetComponent<Collider>();
-            if (col != null) Destroy(col);
+            if (col != null)
+            {
+                if (Application.isPlaying) Destroy(col);
+                else DestroyImmediate(col);
+            }
             disc.transform.SetParent(transform.parent != null ? transform.parent : transform, false);
             disc.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
             disc.transform.localScale = new Vector3(1.38f, 1.38f, 1f);
