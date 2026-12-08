@@ -239,17 +239,17 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.95h;
                 lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.44h, 0.26h) * subScatter * ao * (0.45h + 0.55h * shadowVis);
 
-                // Dedicated symmetric fighting-game portrait fill on human faces so P2 facing away from KeySun is NEVER dark!
+                // Dedicated symmetric fighting-game portrait fill on human faces so P2 facing away from KeySun matches P1 clarity!
                 half3 portraitDir = (half3)SafeNormalize((float3)V * 0.78 + float3(0.0, 0.36, 0.0));
-                half portraitNdl = saturate((dot(N, portraitDir) + 0.35h) / 1.35h);
+                half portraitNdl = saturate((dot(N, portraitDir) + 0.38h) / 1.38h);
                 half shadowDeficit = saturate(1.0h - max(0.0h, ndl) * shadowVis);
-                half3 portraitBounceCol = lerp(half3(1.00h, 0.86h, 0.74h), half3(0.55h, 0.76h, 1.00h), saturate((half)_SF4GlobalShadowWorld) * 0.65h);
-                half portraitStrength = isSkinMask * portraitNdl * (0.20h + 0.58h * shadowDeficit) * lerp(1.0h, 0.62h, saturate((half)_SF4GlobalShadowWorld));
+                half3 portraitBounceCol = lerp(half3(1.00h, 0.89h, 0.78h), half3(0.58h, 0.78h, 1.00h), saturate((half)_SF4GlobalShadowWorld) * 0.65h);
+                half portraitStrength = isSkinMask * portraitNdl * (0.24h + 0.84h * shadowDeficit) * lerp(1.0h, 0.68h, saturate((half)_SF4GlobalShadowWorld));
                 lit.rgb += albedo * portraitBounceCol * portraitStrength * ao;
 
                 // Soft highlight roll-off on human skin so bright key lights NEVER clip P1's forehead/cheek into cartoon orange!
                 half skinLuma = dot(lit.rgb, half3(0.2126h, 0.7152h, 0.0722h));
-                half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.72h) * 0.55h);
+                half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.68h) * 0.62h);
                 lit.rgb *= lerp(1.0h, skinRoll, isSkinMask);
 
                 // Forged steel anisotropic catchlight band across armor & weapons

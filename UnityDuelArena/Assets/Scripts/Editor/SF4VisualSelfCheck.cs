@@ -96,9 +96,9 @@ namespace BladeRift.SF4.Editor
                 p1Hero: HeroId.WuYong,
                 p2Hero: HeroId.SunDeng,
                 assetRoot: assetRoot,
-                camPos: new Vector3(-0.04f, 1.16f, -4.95f),
+                camPos: new Vector3(-0.04f, 1.16f, -5.15f),
                 camLookAt: new Vector3(0f, 1.04f, 0f),
-                fov: 34.0f,
+                fov: 34.4f,
                 p1Clip: "shogun_fierce", p1ClipTime: 0.44f,
                 p2Clip: "guard", p2ClipTime: 0.22f,
                 showSlashVfx: true,
@@ -106,7 +106,7 @@ namespace BladeRift.SF4.Editor
                 spawnRetainer: false,
                 minMeanLuma: 0.12f,
                 failures: failures,
-                fighterHalfSep: 1.18f
+                fighterHalfSep: 1.54f
             );
 
             RenderScenario(

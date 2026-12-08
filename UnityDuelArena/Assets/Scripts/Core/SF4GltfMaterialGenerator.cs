@@ -156,12 +156,12 @@ namespace BladeRift.SF4
                 bool isLiuHead = lower.StartsWith("material.") && !isDarkHeadFactor;
                 if (isDarkHeadFactor)
                 {
-                    // SunDeng_CleanHead had linear baseColorFactor (0.85, 0.81, 0.78) -> 1.10 gamma (~1.23 linear = +45% lift!)
-                    baseColor = new Color(1.10f, 1.04f, 0.98f, baseColor.a);
+                    // SunDeng_CleanHead had dark baked shadow & 0.85 factor -> lift cleanly to match WuYong's bright portrait tone!
+                    baseColor = new Color(1.24f, 1.18f, 1.12f, baseColor.a);
                 }
                 else if (isSunDengNeck)
                 {
-                    baseColor = new Color(1.16f, 1.08f, 1.00f, baseColor.a);
+                    baseColor = new Color(1.28f, 1.20f, 1.12f, baseColor.a);
                 }
                 else if (isLiuHead)
                 {
