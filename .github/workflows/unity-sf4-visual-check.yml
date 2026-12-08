@@ -62,8 +62,35 @@ jobs:
               fi
               UNITY_BIN="$(command -v unity-editor || echo /opt/unity/Editor/Unity)"
               echo "Using Unity binary: $UNITY_BIN"
-              mkdir -p /root/.local/share/unity3d/Unity
-              printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
+              mkdir -p /root/.cache/unity3d /root/.local/share/unity3d/Unity /var/lib/dbus
+
+              # GameCI personal activation: randomize machine-id & activate personal serial from UNITY_LICENSE
+              RAND_MID="$(cat /proc/sys/kernel/random/uuid | tr -d -)"
+              printf "%s\n" "$RAND_MID" > /etc/machine-id
+              printf "%s\n" "$RAND_MID" > /var/lib/dbus/machine-id
+
+              SERIAL_B64="$(printf "%s" "$UNITY_LICENSE" | grep -oE "DeveloperData Value=\"[^\"]+\"" | head -n1 | sed -E "s/DeveloperData Value=\"([^\"]+)\"/\1/" || true)"
+              if [ -n "$SERIAL_B64" ]; then
+                UNITY_SERIAL="$(printf "%s" "$SERIAL_B64" | base64 -d 2>/dev/null | tail -c +5 | tr -d "\0\r\n" || true)"
+              else
+                UNITY_SERIAL=""
+              fi
+
+              if [ -n "$UNITY_SERIAL" ]; then
+                echo "Activating Unity Personal license via account credentials..."
+                "$UNITY_BIN" -batchmode -nographics -quit \
+                  -username "$UNITY_EMAIL" \
+                  -password "$UNITY_PASSWORD" \
+                  -serial "$UNITY_SERIAL" \
+                  -logFile /tmp/unity_activate.log || {
+                    echo "License activation exited non-zero; tailing activation log:"
+                    tail -n 60 /tmp/unity_activate.log || true
+                  }
+              else
+                echo "Writing manual license file..."
+                printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
+              fi
+
               xvfb-run -a -s "-screen 0 1280x720x24" \
                 "$UNITY_BIN" \
                 -batchmode \
