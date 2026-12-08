@@ -1,0 +1,631 @@
+#if UNITY_EDITOR
+using System;
+using System.IO;
+using GLTFast;
+using GLTFast.Logging;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
+
+namespace BladeRift.SF4.Editor
+{
+    /// <summary>
+    /// Headless URP 14 in-game visual self-check renderer:
+    /// Loads the real Unity URP pipeline (ACES Tonemapping + HDR Bloom + Per-Pixel 3-Point Lighting + HDR Cubemap IBL),
+    /// instantiates the actual GLB stages, 4 heroes, weapons, Retainer prop, Contact Shadows, and 3D VFX pools,
+    /// renders 7 real 1280x720 in-game camera screenshots to PNG, and runs automated pixel luminance / magenta checks.
+    /// Runs WITHOUT uploading anything to TestFlight so screenshots can be inspected first.
+    /// </summary>
+    public static class SF4VisualSelfCheck
+    {
+        private const int ShotWidth = 1280;
+        private const int ShotHeight = 720;
+
+        [MenuItem("BladeRift SF4/3. Capture In-Game Visual Self-Check Screenshots")]
+        public static void CaptureInGameScreenshots()
+        {
+            Debug.Log($"[SF4VisualSelfCheck] Graphics device: {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), version={SystemInfo.graphicsDeviceVersion}");
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            {
+                throw new Exception("[SF4VisualSelfCheck] FAILED: GraphicsDeviceType is Null! Run Unity WITHOUT -nographics (use xvfb-run + -force-glcore).");
+            }
+
+            SF4iOSFrameworkBuilder.SetupURPAndMainScene();
+            SF4iOSFrameworkBuilder.RunPreflightAssetVerification();
+
+            string assetRoot = Path.GetFullPath("../App/Resources/DuelCharacters");
+            string outDir = Path.GetFullPath("../build/sf4-screenshots");
+            Directory.CreateDirectory(outDir);
+
+            // Render all 7 verification shots using the EXACT runtime pipeline, lighting, shaders & real GLBs!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "01_sanctuary_gameplay.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.SunDeng,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.18f, -5.25f),
+                camLookAt: new Vector3(0f, 1.00f, 0f),
+                fov: 34.8f,
+                p1Clip: "idle", p1ClipTime: 0.25f,
+                p2Clip: "idle", p2ClipTime: 0.35f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.14f
+            );
+
+            RenderScenario(
+                outPath: Path.Combine(outDir, "02_sanctuary_closeup_portrait.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.SunDeng,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.38f, -2.65f),
+                camLookAt: new Vector3(0f, 1.32f, 0f),
+                fov: 32.0f,
+                p1Clip: "idle", p1ClipTime: 0.15f,
+                p2Clip: "idle", p2ClipTime: 0.15f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.14f,
+                fighterHalfSep: 0.72f
+            );
+
+            RenderScenario(
+                outPath: Path.Combine(outDir, "03_sanctuary_combat_slash_vfx.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.SunDeng,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.14f, -4.95f),
+                camLookAt: new Vector3(0f, 1.02f, 0f),
+                fov: 33.8f,
+                p1Clip: "heavy", p1ClipTime: 0.36f,
+                p2Clip: "hit", p2ClipTime: 0.16f,
+                showSlashVfx: true,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.14f,
+                fighterHalfSep: 1.05f
+            );
+
+            RenderScenario(
+                outPath: Path.Combine(outDir, "04_sanctuary_shadow_world_retainer.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.SunDeng,
+                assetRoot: assetRoot,
+                camPos: new Vector3(-0.25f, 1.16f, -5.05f),
+                camLookAt: new Vector3(0f, 1.04f, 0f),
+                fov: 34.0f,
+                p1Clip: "shogun_fierce", p1ClipTime: 0.32f,
+                p2Clip: "guard", p2ClipTime: 0.20f,
+                showSlashVfx: true,
+                shadowWorld: true,
+                spawnRetainer: true,
+                minMeanLuma: 0.08f,
+                fighterHalfSep: 1.35f
+            );
+
+            RenderScenario(
+                outPath: Path.Combine(outDir, "05_crimson_cliff_xuxiao_vs_liu.png"),
+                stage: StageThemeId.CrimsonCliff,
+                p1Hero: HeroId.XuXiao,
+                p2Hero: HeroId.LiuQuanwei,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.18f, -5.25f),
+                camLookAt: new Vector3(0f, 1.00f, 0f),
+                fov: 34.8f,
+                p1Clip: "idle", p1ClipTime: 0.25f,
+                p2Clip: "idle", p2ClipTime: 0.25f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.11f
+            );
+
+            RenderScenario(
+                outPath: Path.Combine(outDir, "06_bamboo_shrine_stage.png"),
+                stage: StageThemeId.BambooShrine,
+                p1Hero: HeroId.SunDeng,
+                p2Hero: HeroId.WuYong,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.18f, -5.25f),
+                camLookAt: new Vector3(0f, 1.00f, 0f),
+                fov: 34.8f,
+                p1Clip: "idle", p1ClipTime: 0.20f,
+                p2Clip: "idle", p2ClipTime: 0.30f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.10f
+            );
+
+            RenderScenario(
+                outPath: Path.Combine(outDir, "07_frost_bridge_stage.png"),
+                stage: StageThemeId.FrostBridge,
+                p1Hero: HeroId.XuXiao,
+                p2Hero: HeroId.SunDeng,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.18f, -5.25f),
+                camLookAt: new Vector3(0f, 1.00f, 0f),
+                fov: 34.8f,
+                p1Clip: "idle", p1ClipTime: 0.20f,
+                p2Clip: "idle", p2ClipTime: 0.25f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.14f
+            );
+
+            // Restore clean main scene afterwards
+            EditorSceneManager.OpenScene("Assets/Scenes/SF4Arena.unity", OpenSceneMode.Single);
+            Debug.Log($"[SF4VisualSelfCheck] ALL 7 IN-GAME SCREENSHOTS RENDERED & VERIFIED at {outDir}");
+        }
+
+        private static void RenderScenario(
+            string outPath,
+            StageThemeId stage,
+            HeroId p1Hero,
+            HeroId p2Hero,
+            string assetRoot,
+            Vector3 camPos,
+            Vector3 camLookAt,
+            float fov,
+            string p1Clip, float p1ClipTime,
+            string p2Clip, float p2ClipTime,
+            bool showSlashVfx,
+            bool shadowWorld,
+            bool spawnRetainer,
+            float minMeanLuma,
+            float fighterHalfSep = 1.48f)
+        {
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            _ = scene;
+
+            var root = new GameObject("SF4_PreviewRoot");
+            var camGo = new GameObject("SF4_MainCamera");
+            camGo.tag = "MainCamera";
+            camGo.transform.SetParent(root.transform, false);
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.nearClipPlane = 0.12f;
+            cam.farClipPlane = 180f;
+            cam.fieldOfView = fov;
+            cam.allowHDR = true;
+            cam.allowMSAA = true;
+            camGo.transform.position = camPos;
+            camGo.transform.LookAt(camLookAt, Vector3.up);
+
+            // Exact runtime 3-point sculptural lighting + stage preset + HDR Reflection Cubemap IBL
+            Light keySun = CreateDirLight(root.transform, "SF4_KeySunLight", Quaternion.Euler(38f, -34f, 0f), new Color(1.00f, 0.93f, 0.80f), 1.80f, true);
+            CreateDirLight(root.transform, "SF4_PortraitFillLight", Quaternion.Euler(20f, 42f, 0f), new Color(0.84f, 0.90f, 1.00f), 0.62f, false);
+            CreateDirLight(root.transform, "SF4_RimKickerLight", Quaternion.Euler(24f, 160f, 0f), new Color(1.00f, 0.88f, 0.72f), 0.75f, false);
+            ApplyStagePreset(stage, keySun, cam);
+
+            var atmo = new GameObject("SF4_StageAtmosphere").AddComponent<SF4StageAtmosphere>();
+            atmo.transform.SetParent(root.transform, false);
+            atmo.ConfigureForStage(stage);
+            if (shadowWorld)
+            {
+                atmo.UpdateShadowLight(new Vector3(-fighterHalfSep * 0.4f, 1.0f, 0f), SF4HeroCatalog.SignatureHdrColor(p1Hero), 1.0f);
+            }
+
+            var hitFeel = new GameObject("SF4_HitFeelDirector").AddComponent<SF4HitFeelDirector>();
+            hitFeel.transform.SetParent(root.transform, false);
+            hitFeel.Initialize(cam);
+            if (shadowWorld)
+            {
+                // Apply Shadow-World URP Global Volume modulation (ACES + Bloom + Vignette + Desaturation)
+                for (int k = 0; k < 20; k++)
+                {
+                    hitFeel.Step(0.05f, new Vector3(-fighterHalfSep, 0f, 0f), 1f, new Vector3(fighterHalfSep, 0f, 0f), -1f, true);
+                }
+                // Restore requested framing camera after stepping volume
+                camGo.transform.position = camPos;
+                camGo.transform.LookAt(camLookAt, Vector3.up);
+                cam.fieldOfView = fov;
+            }
+
+            // Load real Stage GLB
+            var stageGo = new GameObject("SF4_StageRoot");
+            stageGo.transform.SetParent(root.transform, false);
+            GltfImport stageGltf = LoadGlbInto(
+                Path.Combine(assetRoot, StageGlbName(stage)),
+                stageGo.transform,
+                isHero: false,
+                legacyAnim: false,
+                out _, out _);
+            stageGo.transform.position = new Vector3(-5.0f, 0f, 0f);
+            stageGo.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+            foreach (Renderer r in stageGo.GetComponentsInChildren<Renderer>(true))
+            {
+                string rn = r.name.ToLowerInvariant();
+                if (rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern"))
+                {
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                    r.receiveShadows = false;
+                }
+            }
+
+            // Load both real Heroes + weapons + contact shadows + animation poses!
+            var fightersRoot = new GameObject("SF4_FightersRoot");
+            fightersRoot.transform.SetParent(root.transform, false);
+            var disposables = new System.Collections.Generic.List<GltfImport>();
+            if (stageGltf != null) disposables.Add(stageGltf);
+
+            SF4FighterController p1 = SpawnPreviewFighter(p1Hero, 0, -fighterHalfSep, assetRoot, fightersRoot.transform, p1Clip, p1ClipTime, shadowWorld ? 1.0f : 0f, disposables);
+            SF4FighterController p2 = SpawnPreviewFighter(p2Hero, 1, fighterHalfSep, assetRoot, fightersRoot.transform, p2Clip, p2ClipTime, shadowWorld ? 0.55f : 0f, disposables);
+
+            if (spawnRetainer)
+            {
+                string retPath = Path.Combine(assetRoot, "DuelProp_ShogunRetainer.glb");
+                if (File.Exists(retPath))
+                {
+                    var retGo = new GameObject("SF4_PreviewRetainer");
+                    retGo.transform.SetParent(root.transform, false);
+                    var rg = LoadGlbInto(retPath, retGo.transform, isHero: true, legacyAnim: false, out _, out _);
+                    if (rg != null) disposables.Add(rg);
+                    NormalizeHeight(retGo.transform, 1.82f);
+                    retGo.transform.position = new Vector3(-fighterHalfSep - 0.85f, 0f, 0.45f);
+                    retGo.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                }
+            }
+
+            SF4VFXPool vfx = null;
+            if (showSlashVfx)
+            {
+                vfx = new GameObject("SF4_VFXPool").AddComponent<SF4VFXPool>();
+                vfx.transform.SetParent(root.transform, false);
+                vfx.Initialize();
+                Color sig = SF4HeroCatalog.SignatureHdrColor(p1Hero);
+                Vector3 hitPoint = new Vector3(0.25f, 1.18f, -0.05f);
+                vfx.SpawnSlash3D(new Vector3(-0.15f, 1.18f, -0.05f), Quaternion.Euler(8f, 0f, -14f), sig, scale: 1.48f, duration: 0.24f, wide: true);
+                vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.55f, duration: 0.34f, heavy: true);
+                if (shadowWorld)
+                {
+                    vfx.SpawnInkCloud(new Vector3(-fighterHalfSep, 1.05f, 0.1f), sig * 0.72f, 1.75f, 0.55f);
+                }
+                vfx.StepUnscaled(0.08f, cam);
+            }
+
+            Physics.SyncTransforms();
+
+            // Render through URP 14 into an sRGB RenderTexture so ACES tonemapping + linear->sRGB matches iPhone output!
+            var rt = new RenderTexture(ShotWidth, ShotHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            rt.antiAliasing = 1;
+            rt.Create();
+            var prevTarget = cam.targetTexture;
+            var prevActive = RenderTexture.active;
+            var readTex = new Texture2D(ShotWidth, ShotHeight, TextureFormat.RGB24, false, false);
+            try
+            {
+                cam.targetTexture = rt;
+                cam.Render();
+                RenderTexture.active = rt;
+                readTex.ReadPixels(new Rect(0, 0, ShotWidth, ShotHeight), 0, 0);
+                readTex.Apply(false, false);
+
+                byte[] png = readTex.EncodeToPNG();
+                File.WriteAllBytes(outPath, png);
+
+                AnalyzeAndAssertShot(Path.GetFileName(outPath), readTex, minMeanLuma);
+            }
+            finally
+            {
+                cam.targetTexture = prevTarget;
+                RenderTexture.active = prevActive;
+                rt.Release();
+                UnityEngine.Object.DestroyImmediate(rt);
+                UnityEngine.Object.DestroyImmediate(readTex);
+                UnityEngine.Object.DestroyImmediate(root);
+                foreach (var g in disposables) g.Dispose();
+                _ = (p1, p2, vfx);
+            }
+        }
+
+        private static SF4FighterController SpawnPreviewFighter(
+            HeroId hero, int sideIndex, float xPos, string assetRoot, Transform parent,
+            string poseClip, float clipTime, float shadowBlend, System.Collections.Generic.List<GltfImport> disposables)
+        {
+            var rootGo = new GameObject($"SF4_PreviewFighter_{sideIndex}_{hero}");
+            rootGo.transform.SetParent(parent, false);
+            rootGo.transform.position = new Vector3(xPos, 0f, 0f);
+            var ctrl = rootGo.AddComponent<SF4FighterController>();
+
+            var modelHolder = new GameObject("Model");
+            modelHolder.transform.SetParent(rootGo.transform, false);
+
+            string heroPath = Path.Combine(assetRoot, SF4HeroCatalog.GlbFileName(hero));
+            SF4FighterController.HeroRigMetadata rigMeta = null;
+            string metaPath = Path.ChangeExtension(heroPath, ".json");
+            if (File.Exists(metaPath))
+            {
+                string rawJson = File.ReadAllText(metaPath);
+                rigMeta = JsonUtility.FromJson<SF4FighterController.HeroRigMetadata>(rawJson);
+                if (rigMeta != null && !rawJson.Contains("embeddedWeapons"))
+                {
+                    rigMeta.embeddedWeapons = false;
+                }
+            }
+
+            var heroGltf = LoadGlbInto(heroPath, modelHolder.transform, isHero: true, legacyAnim: true, out Animation anim, out AnimationClip[] clips);
+            if (heroGltf != null) disposables.Add(heroGltf);
+
+            if (rigMeta != null && !rigMeta.embeddedWeapons)
+            {
+                AttachWeapon(hero, false, rigMeta.rightWeapon, assetRoot, modelHolder.transform, disposables);
+                if (rigMeta.leftWeapon != null)
+                {
+                    AttachWeapon(hero, true, rigMeta.leftWeapon, assetRoot, modelHolder.transform, disposables);
+                }
+            }
+
+            ctrl.Initialize(hero, sideIndex, modelHolder, anim, clips, rigMeta);
+            float targetH = (rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f;
+            NormalizeHeight(modelHolder.transform, targetH);
+
+            // Pose animation clip cleanly at requested timestamp
+            if (anim != null && clips != null)
+            {
+                AnimationClip chosen = null;
+                foreach (var c in clips)
+                {
+                    if (c == null) continue;
+                    string n = c.name.ToLowerInvariant();
+                    if (n == poseClip || n.StartsWith(poseClip + "_"))
+                    {
+                        chosen = c;
+                        break;
+                    }
+                }
+                if (chosen == null && clips.Length > 0) chosen = clips[0];
+                if (chosen != null)
+                {
+                    anim.Play(chosen.name, PlayMode.StopAll);
+                    AnimationState st = anim[chosen.name];
+                    if (st != null)
+                    {
+                        st.time = Mathf.Clamp(clipTime, 0f, Mathf.Max(0.01f, chosen.length * 0.9f));
+                    }
+                    anim.Sample();
+                }
+            }
+
+            ctrl.UpdateVisuals(0.016f, shadowBlend, false, 1f);
+            return ctrl;
+        }
+
+        private static void AttachWeapon(
+            HeroId hero, bool leftHand, SF4FighterController.WeaponSocketConfig cfg,
+            string assetRoot, Transform modelRoot, System.Collections.Generic.List<GltfImport> disposables)
+        {
+            string wpnFile = (hero, leftHand) switch
+            {
+                (HeroId.WuYong, false) => "DuelWeapon_wuYong.glb",
+                (HeroId.XuXiao, false) => "DuelWeapon_xuXiao.glb",
+                (HeroId.SunDeng, false) => "DuelWeapon_sunDeng.glb",
+                (HeroId.SunDeng, true) => "DuelWeaponL_sunDeng.glb",
+                (HeroId.LiuQuanwei, false) => "DuelWeapon_liuQuanwei.glb",
+                _ => null
+            };
+            if (string.IsNullOrEmpty(wpnFile)) return;
+            string wpnPath = Path.Combine(assetRoot, wpnFile);
+            if (!File.Exists(wpnPath)) return;
+
+            string boneName = (cfg != null && !string.IsNullOrWhiteSpace(cfg.boneName))
+                ? cfg.boneName
+                : (leftHand ? "weapon_socket_l" : "weapon_socket_r");
+            Transform socket = null;
+            foreach (Transform t in modelRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (string.Equals(t.name, boneName, StringComparison.OrdinalIgnoreCase))
+                {
+                    socket = t;
+                    break;
+                }
+            }
+            if (socket == null) return;
+
+            var holder = new GameObject(leftHand ? "SF4_Weapon_L" : "SF4_Weapon_R").transform;
+            holder.SetParent(socket, false);
+            if (cfg != null)
+            {
+                if (cfg.position != null && cfg.position.Length == 3)
+                    holder.localPosition = new Vector3(-cfg.position[0], cfg.position[1], cfg.position[2]);
+                if (cfg.eulerDeg != null && cfg.eulerDeg.Length == 3)
+                    holder.localRotation = Quaternion.Euler(cfg.eulerDeg[0], -cfg.eulerDeg[1], -cfg.eulerDeg[2]);
+                holder.localScale = Vector3.one * (cfg.scale > 0.05f ? cfg.scale : 1f);
+            }
+
+            var wg = LoadGlbInto(wpnPath, holder, isHero: true, legacyAnim: false, out _, out _);
+            if (wg != null) disposables.Add(wg);
+        }
+
+        private static GltfImport LoadGlbInto(
+            string path, Transform parent, bool isHero, bool legacyAnim,
+            out Animation animOut, out AnimationClip[] clipsOut)
+        {
+            animOut = null;
+            clipsOut = null;
+            if (!File.Exists(path))
+            {
+                throw new Exception($"[SF4VisualSelfCheck] Missing GLB: {path}");
+            }
+            var matGen = new SF4GltfMaterialGenerator(isHero: isHero);
+            var gltf = new GltfImport(deferAgent: new UninterruptedDeferAgent(), materialGenerator: matGen, logger: new ConsoleLogger());
+            var settings = new ImportSettings
+            {
+                AnimationMethod = legacyAnim ? AnimationMethod.Legacy : AnimationMethod.None,
+                GenerateMipMaps = true,
+                AnisotropicFilterLevel = 4
+            };
+            byte[] bytes = File.ReadAllBytes(path);
+            bool ok = SF4iOSFrameworkBuilder.RunSyncOnMainThread(() => gltf.LoadGltfBinary(bytes, new Uri(path), settings), 45);
+            if (!ok)
+            {
+                gltf.Dispose();
+                throw new Exception($"[SF4VisualSelfCheck] Failed to load GLB: {Path.GetFileName(path)}");
+            }
+            var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = true };
+            var instantiator = new GameObjectInstantiator(gltf, parent, null, instSettings);
+            bool instOk = SF4iOSFrameworkBuilder.RunSyncOnMainThread(() => gltf.InstantiateMainSceneAsync(instantiator), 30);
+            if (!instOk)
+            {
+                gltf.Dispose();
+                throw new Exception($"[SF4VisualSelfCheck] Failed to instantiate GLB: {Path.GetFileName(path)}");
+            }
+            if (legacyAnim)
+            {
+                animOut = instantiator.SceneInstance?.LegacyAnimation ?? parent.GetComponentInChildren<Animation>(true);
+                clipsOut = gltf.GetAnimationClips();
+            }
+            return gltf;
+        }
+
+        private static void NormalizeHeight(Transform root, float targetHeight)
+        {
+            root.localScale = Vector3.one;
+            root.localPosition = Vector3.zero;
+            Physics.SyncTransforms();
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0) return;
+            Bounds b = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
+            float h = Mathf.Max(0.25f, b.size.y);
+            float sc = Mathf.Clamp(targetHeight / h, 0.15f, 6.0f);
+            root.localScale = Vector3.one * sc;
+            float rootWorldY = root.parent != null ? root.parent.position.y : 0f;
+            float localMinY = b.min.y - rootWorldY;
+            root.localPosition = new Vector3(0f, -localMinY * sc, 0f);
+        }
+
+        private static Light CreateDirLight(Transform parent, string name, Quaternion rot, Color col, float intensity, bool shadows)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.rotation = rot;
+            var l = go.AddComponent<Light>();
+            l.type = LightType.Directional;
+            l.color = col;
+            l.intensity = intensity;
+            l.shadows = shadows ? LightShadows.Soft : LightShadows.None;
+            l.shadowStrength = 0.72f;
+            l.shadowBias = 0.03f;
+            l.shadowNormalBias = 0.35f;
+            return l;
+        }
+
+        private static void ApplyStagePreset(StageThemeId theme, Light keySun, Camera cam)
+        {
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogDensity = 0.006f;
+
+            switch (theme)
+            {
+                case StageThemeId.BambooShrine:
+                    keySun.color = new Color(0.88f, 0.96f, 1.00f);
+                    keySun.intensity = 1.65f;
+                    RenderSettings.ambientSkyColor = new Color(0.34f, 0.48f, 0.54f);
+                    RenderSettings.ambientEquatorColor = new Color(0.24f, 0.34f, 0.36f);
+                    RenderSettings.ambientGroundColor = new Color(0.14f, 0.18f, 0.17f);
+                    cam.backgroundColor = new Color(0.05f, 0.09f, 0.12f, 1f);
+                    RenderSettings.fogColor = new Color(0.08f, 0.14f, 0.18f, 1f);
+                    break;
+                case StageThemeId.CrimsonCliff:
+                    keySun.color = new Color(1.00f, 0.78f, 0.56f);
+                    keySun.intensity = 1.85f;
+                    RenderSettings.ambientSkyColor = new Color(0.56f, 0.34f, 0.24f);
+                    RenderSettings.ambientEquatorColor = new Color(0.42f, 0.24f, 0.18f);
+                    RenderSettings.ambientGroundColor = new Color(0.22f, 0.12f, 0.10f);
+                    cam.backgroundColor = new Color(0.14f, 0.06f, 0.05f, 1f);
+                    RenderSettings.fogColor = new Color(0.22f, 0.09f, 0.07f, 1f);
+                    break;
+                case StageThemeId.FrostBridge:
+                    keySun.color = new Color(0.88f, 0.95f, 1.00f);
+                    keySun.intensity = 1.70f;
+                    RenderSettings.ambientSkyColor = new Color(0.42f, 0.54f, 0.68f);
+                    RenderSettings.ambientEquatorColor = new Color(0.32f, 0.40f, 0.50f);
+                    RenderSettings.ambientGroundColor = new Color(0.20f, 0.25f, 0.32f);
+                    cam.backgroundColor = new Color(0.08f, 0.13f, 0.19f, 1f);
+                    RenderSettings.fogColor = new Color(0.14f, 0.22f, 0.30f, 1f);
+                    break;
+                default:
+                    keySun.color = new Color(1.00f, 0.93f, 0.80f);
+                    keySun.intensity = 1.80f;
+                    RenderSettings.ambientSkyColor = new Color(0.52f, 0.48f, 0.46f);
+                    RenderSettings.ambientEquatorColor = new Color(0.38f, 0.32f, 0.28f);
+                    RenderSettings.ambientGroundColor = new Color(0.22f, 0.18f, 0.15f);
+                    cam.backgroundColor = new Color(0.10f, 0.09f, 0.09f, 1f);
+                    RenderSettings.fogColor = new Color(0.16f, 0.14f, 0.13f, 1f);
+                    break;
+            }
+            DynamicGI.UpdateEnvironment();
+        }
+
+        private static string StageGlbName(StageThemeId theme) => theme switch
+        {
+            StageThemeId.BambooShrine => "DuelStage_BambooShrine.glb",
+            StageThemeId.CrimsonCliff => "DuelStage_CrimsonCliff.glb",
+            StageThemeId.FrostBridge => "DuelStage_FrostBridge.glb",
+            _ => "DuelStage_Sanctuary.glb"
+        };
+
+        private static void AnalyzeAndAssertShot(string fileName, Texture2D tex, float minMeanLuma)
+        {
+            Color32[] pixels = tex.GetPixels32();
+            int total = pixels.Length;
+            int w = tex.width;
+            int h = tex.height;
+            double sumLuma = 0;
+            double topLuma = 0;
+            double botLuma = 0;
+            int topCount = 0;
+            int botCount = 0;
+            int nonBlack = 0;
+            int magenta = 0;
+
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    Color32 p = pixels[y * w + x];
+                    float r = p.r / 255f;
+                    float g = p.g / 255f;
+                    float b = p.b / 255f;
+                    float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                    sumLuma += luma;
+                    if (luma > 0.04f) nonBlack++;
+                    if (r > 0.85f && b > 0.85f && g < 0.15f) magenta++;
+                    if (y >= h * 2 / 3) { topLuma += luma; topCount++; }
+                    if (y < h / 4) { botLuma += luma; botCount++; }
+                }
+            }
+
+            float meanLuma = (float)(sumLuma / total);
+            float nonBlackPct = (float)nonBlack / total;
+            float magentaPct = (float)magenta / total;
+            float skyLuma = (float)(topLuma / Mathf.Max(1, topCount));
+            float floorLuma = (float)(botLuma / Mathf.Max(1, botCount));
+
+            Debug.Log($"[SF4VisualSelfCheck] {fileName}: meanLuma={meanLuma:F3}, skyTop={skyLuma:F3}, floorBot={floorLuma:F3}, nonBlack={nonBlackPct * 100f:F1}%, magenta={magentaPct * 100f:F2}%");
+
+            if (magentaPct > 0.01f)
+            {
+                throw new Exception($"[SF4VisualSelfCheck] FAILED {fileName}: Detected {magentaPct * 100f:F2}% pink/magenta pixels (broken shader)!");
+            }
+            if (meanLuma < minMeanLuma || nonBlackPct < 0.65f)
+            {
+                throw new Exception($"[SF4VisualSelfCheck] FAILED {fileName}: Image too dark! meanLuma={meanLuma:F3} (min {minMeanLuma:F3}), nonBlack={nonBlackPct * 100f:F1}%");
+            }
+        }
+    }
+}
+#endif

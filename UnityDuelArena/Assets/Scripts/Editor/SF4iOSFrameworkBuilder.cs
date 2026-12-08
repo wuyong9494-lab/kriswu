@@ -97,6 +97,8 @@ namespace BladeRift.SF4.Editor
             pipelineAsset.renderScale = 1.0f;
             pipelineAsset.supportsCameraOpaqueTexture = true;  // Required for SF4_ShockwaveDistortion!
             pipelineAsset.supportsCameraDepthTexture = true;   // Required for soft depth-faded slashes & flipbooks!
+            pipelineAsset.additionalLightsRenderingMode = LightRenderingMode.PerPixel;
+            pipelineAsset.maxAdditionalLightsCount = 4;
             pipelineAsset.shadowDistance = 26f;
             pipelineAsset.shadowCascadeCount = 2;
 
@@ -113,6 +115,13 @@ namespace BladeRift.SF4.Editor
             }
             QualitySettings.SetQualityLevel(prevQuality, false);
             QualitySettings.renderPipeline = pipelineAsset;
+
+            // Guarantee UAAL AutoRotation across Portrait & Landscape in both preview and iOS export
+            PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
+            PlayerSettings.allowedAutorotateToPortrait = true;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown = true;
+            PlayerSettings.allowedAutorotateToLandscapeLeft = true;
+            PlayerSettings.allowedAutorotateToLandscapeRight = true;
 
             RegisterAlwaysIncludedShaders();
             BuildMainArenaScene();
@@ -178,7 +187,7 @@ namespace BladeRift.SF4.Editor
             Debug.Log($"[SF4iOSFrameworkBuilder] iOS UnityFramework Xcode project exported cleanly to: {outputDir}");
         }
 
-        private static void RunPreflightAssetVerification()
+        internal static void RunPreflightAssetVerification()
         {
             if (PlayerSettings.defaultInterfaceOrientation != UIOrientation.AutoRotation ||
                 !PlayerSettings.allowedAutorotateToPortrait ||
@@ -335,7 +344,7 @@ namespace BladeRift.SF4.Editor
         /// Pumps async/await continuations on the Unity main thread inside headless batchmode `-executeMethod`
         /// (same pattern as glTFast's own GltfImporter) so glTFast tasks never deadlock UnitySynchronizationContext.
         /// </summary>
-        private static T RunSyncOnMainThread<T>(Func<Task<T>> taskFactory, int timeoutSeconds)
+        internal static T RunSyncOnMainThread<T>(Func<Task<T>> taskFactory, int timeoutSeconds)
         {
             SynchronizationContext oldContext = SynchronizationContext.Current;
             var synch = new SingleThreadSyncContext();

@@ -1,0 +1,92 @@
+name: Unity SF4 Visual Self-Check Screenshots
+
+on:
+  push:
+    branches:
+      - codex/wumind-flagship-next
+    paths:
+      - 'UnityDuelArena/**'
+      - '.github/workflows/unity-sf4-visual-check.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: unity-sf4-visual-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  capture-ingame-screenshots:
+    name: Unity 2022.3 URP 实景渲染游戏内自检截图（不上传 TestFlight）
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: UnityDuelArena/Library
+          key: unity-sf4-visual-2022.3.55f1-${{ hashFiles('UnityDuelArena/Packages/manifest.json') }}
+          restore-keys: |
+            unity-sf4-visual-2022.3.55f1-
+            unity-sf4-ios-2022.3.55f1-
+
+      - name: Render 7 real Unity URP 14 in-game screenshots via Xvfb + OpenGL
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/sf4-screenshots
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            -e UNITY_LICENSE="$UNITY_LICENSE" \
+            -e UNITY_EMAIL="$UNITY_EMAIL" \
+            -e UNITY_PASSWORD="$UNITY_PASSWORD" \
+            -e LIBGL_ALWAYS_SOFTWARE=1 \
+            -e GALLIUM_DRIVER=llvmpipe \
+            -e MESA_GL_VERSION_OVERRIDE=4.5 \
+            -e MESA_GLSL_VERSION_OVERRIDE=450 \
+            unityci/editor:ubuntu-2022.3.55f1-base-3 \
+            bash -lc '
+              set -euo pipefail
+              if ! command -v xvfb-run >/dev/null 2>&1 || [ ! -f /usr/lib/x86_64-linux-gnu/dri/swrast_dri.so ]; then
+                apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 >/dev/null
+              fi
+              UNITY_BIN="$(command -v unity-editor || echo /opt/unity/Editor/Unity)"
+              echo "Using Unity binary: $UNITY_BIN"
+              mkdir -p /root/.local/share/unity3d/Unity
+              printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
+              xvfb-run -a -s "-screen 0 1280x720x24" \
+                "$UNITY_BIN" \
+                -batchmode \
+                -force-glcore \
+                -projectPath /workspace/UnityDuelArena \
+                -executeMethod BladeRift.SF4.Editor.SF4VisualSelfCheck.CaptureInGameScreenshots \
+                -logFile /workspace/build/sf4-screenshots/unity_visual_check.log \
+                -quit
+            ' || {
+              echo "::error::Unity visual self-check failed — tailing log:"
+              tail -n 160 build/sf4-screenshots/unity_visual_check.log || true
+              exit 1
+            }
+
+          sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
+          echo "=== Visual Self-Check Summary ==="
+          grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
+          ls -lh build/sf4-screenshots/*.png
+
+      - name: Upload in-game screenshots artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sf4-unity-ingame-screenshots
+          path: build/sf4-screenshots/
+          retention-days: 7

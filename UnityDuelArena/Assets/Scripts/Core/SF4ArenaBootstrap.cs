@@ -291,7 +291,7 @@ namespace BladeRift.SF4
                     GenerateMipMaps = true,
                     AnisotropicFilterLevel = 4
                 };
-                bool ok = await gltf.Load(ToFileUri(stagePath), importSettings);
+                bool ok = await LoadGlbFromDiskAsync(gltf, stagePath, importSettings);
                 if (ok && await gltf.InstantiateMainSceneAsync(parent))
                 {
                     parent.position = new Vector3(-5.0f, 0f, 0f);
@@ -374,7 +374,7 @@ namespace BladeRift.SF4
                     GenerateMipMaps = true,
                     AnisotropicFilterLevel = 4
                 };
-                if (await gltf.Load(ToFileUri(heroPath), importSettings))
+                if (await LoadGlbFromDiskAsync(gltf, heroPath, importSettings))
                 {
                     var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = true };
                     var instantiator = new GameObjectInstantiator(gltf, modelHolder.transform, null, instSettings);
@@ -421,7 +421,7 @@ namespace BladeRift.SF4
                     var bMatGen = new SF4GltfMaterialGenerator(isHero: true);
                     var bGltf = new GltfImport(materialGenerator: bMatGen);
                     var bImport = new ImportSettings { AnimationMethod = AnimationMethod.Legacy, GenerateMipMaps = true };
-                    if (await bGltf.Load(ToFileUri(beastPath), bImport))
+                    if (await LoadGlbFromDiskAsync(bGltf, beastPath, bImport))
                     {
                         var bInst = new GameObjectInstantiator(bGltf, beastHolder.transform, null,
                             new InstantiationSettings { SkinUpdateWhenOffscreen = true });
@@ -487,7 +487,7 @@ namespace BladeRift.SF4
 
             var matGen = new SF4GltfMaterialGenerator(isHero: true);
             var gltf = new GltfImport(materialGenerator: matGen);
-            if (await gltf.Load(ToFileUri(wpnPath), new ImportSettings { AnimationMethod = AnimationMethod.None }))
+            if (await LoadGlbFromDiskAsync(gltf, wpnPath, new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true }))
             {
                 await gltf.InstantiateMainSceneAsync(holder);
             }
@@ -568,6 +568,12 @@ namespace BladeRift.SF4
             if (File.Exists(streaming)) return streaming;
 
             return null;
+        }
+
+        private static async Task<bool> LoadGlbFromDiskAsync(GltfImport gltf, string path, ImportSettings settings)
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            return await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(path)), settings);
         }
 
         private static string ToFileUri(string path)

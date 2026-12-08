@@ -402,7 +402,8 @@ namespace BladeRift.SF4
             var matGen = new SF4GltfMaterialGenerator(isHero: true);
             var gltf = new GltfImport(materialGenerator: matGen);
             var settings = new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true };
-            if (await gltf.Load(new Uri(Path.GetFullPath(path)).AbsoluteUri, settings))
+            byte[] bytes = File.ReadAllBytes(path);
+            if (await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(path)), settings))
             {
                 if (await gltf.InstantiateMainSceneAsync(holder.transform))
                 {
