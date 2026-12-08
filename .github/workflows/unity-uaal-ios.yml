@@ -26,15 +26,21 @@ jobs:
     name: 检查免费 Unity Personal 许可配置
     runs-on: ubuntu-latest
     steps:
-      - name: Verify UNITY_LICENSE secret is configured
+      - name: Verify UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD secrets are configured
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
-          if [ -z "${UNITY_LICENSE:-}" ]; then
-            echo "::error::尚未配置免费 Unity Personal 许可证 Secret (UNITY_LICENSE)。请按 UnityDuelArena/README.md 中的 3 分钟免费指引，在 Unity Hub 免费激活个人版并将 Unity_lic.ulf 内容填入仓库 Settings -> Secrets -> UNITY_LICENSE 后重新触发本工作流。"
+          MISSING=""
+          [ -z "${UNITY_LICENSE:-}" ] && MISSING="$MISSING UNITY_LICENSE"
+          [ -z "${UNITY_EMAIL:-}" ] && MISSING="$MISSING UNITY_EMAIL"
+          [ -z "${UNITY_PASSWORD:-}" ] && MISSING="$MISSING UNITY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::缺少 GameCI v4 免费个人版必需的仓库 Secrets:$MISSING 。请在 Settings -> Secrets -> Actions 补齐这三个 Secret（详见 UnityDuelArena/README.md）。"
             exit 1
           fi
-          echo "UNITY_LICENSE secret detected. Proceeding with cloud Unity 2022.3 LTS iOS UAAL build."
+          echo "All 3 Unity Personal secrets detected (UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD)."
 
   export-unity-ios-project:
     name: Unity 2022.3 LTS 导出 iOS UnityFramework 工程
@@ -62,6 +68,8 @@ jobs:
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
           projectPath: UnityDuelArena
           unityVersion: 2022.3.55f1

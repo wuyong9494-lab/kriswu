@@ -27,9 +27,11 @@ GitHub Actions 云端流水线 `.github/workflows/unity-uaal-ios.yml` 已写好�
 3. 取出本机生成的 `.ulf` 许可文件内容：
    - **macOS**: `/Library/Application Support/Unity/Unity_lic.ulf`
    - **Windows**: `C:\ProgramData\Unity\Unity_lic.ulf`
-4. 打开 GitHub 仓库 `Settings → Secrets and variables → Actions → New repository secret`：
-   - Name: `UNITY_LICENSE`
-   - Value: 粘贴整个 `Unity_lic.ulf` 的 XML 内容。
+4. 打开 GitHub 仓库 `Settings → Secrets and variables → Actions → New repository secret`，依次配置 **3 个免费个人版必需的 Secret**（GameCI v4 官方激活校验要求）：
+   - `UNITY_LICENSE`：粘贴整个 `Unity_lic.ulf` 的 XML 内容
+   - `UNITY_EMAIL`：激活该许可的 Unity 账号邮箱
+   - `UNITY_PASSWORD`：该 Unity 账号密码（如用 Google/Apple 第三方登录，可在 `id.unity.com` 设置一次邮箱密码）
+   - 复制完 `.ulf` 后建议在本机 Unity Hub 退出登录一次，避免本机占用唯一免费个人席位。
 5. 打开仓库 **Actions → `Unity URP SF4 iOS Build & TestFlight` → Run workflow**，等待云端自动完成：
    - 自动注入私有 4 英雄模型包 → Unity 2022.3 LTS Headless 导出 `UnityFramework` → macOS Xcode 编译真机 `UnityFramework.xcframework` → 自动合入 `ShiftReminder` 签名并推送 TestFlight！
 
