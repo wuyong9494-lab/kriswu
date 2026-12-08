@@ -2425,8 +2425,8 @@ private struct DuelMatchContent: View {
                 onPauseOverride: onNetworkReturnToLobby != nil ? { networkMenuOpen.toggle() } : nil
             )
             DuelMatchHUDOverlay(
-                session: session,
                 networkMenuOpen: $networkMenuOpen,
+                session: session,
                 preparation: preparation,
                 loadingText: loadingText,
                 onExit: onExit,
