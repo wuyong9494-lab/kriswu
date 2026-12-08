@@ -135,6 +135,7 @@ namespace BladeRift.SF4
                 lower.Contains("skin") || lower.Contains("head") || lower.Contains("face")
                 || lower.Contains("neck") || lower.Contains("likeness") || lower.Contains("portrait")
                 || lower.Contains("hand")
+                || (lower.StartsWith("material.") && metallic <= 0.05f && gltfMaterial.NormalTexture == null)
             );
             if (isSkin)
             {

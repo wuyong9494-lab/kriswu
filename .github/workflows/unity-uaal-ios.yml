@@ -52,6 +52,27 @@ jobs:
         with:
           lfs: true
 
+      - name: Inject real private 4-hero 3D pack for Unity preflight verification
+        env:
+          PRIVATE_ASSETS_TOKEN: ${{ secrets.DUEL_PRIVATE_ASSETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ]; then
+            echo "::error::DUEL_PRIVATE_ASSETS_TOKEN secret is missing! Refusing to preflight/ship old placeholder characters."
+            exit 1
+          fi
+          AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
+            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+          unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
+          find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
+            -exec cp -f {} App/Resources/DuelCharacters/ \;
+          rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
+          test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
+          test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
+
       - name: Verify pre-baked 3D VFX meshes & 8x8 flipbooks are present
         run: |
           ls -lh UnityDuelArena/Assets/Resources/VFX/Textures/ UnityDuelArena/Assets/Resources/VFX/Meshes/
@@ -177,16 +198,21 @@ jobs:
           PRIVATE_ASSETS_TOKEN: ${{ secrets.DUEL_PRIVATE_ASSETS_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -n "${PRIVATE_ASSETS_TOKEN:-}" ]; then
-            AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
-            echo "::add-mask::$AUTH_B64"
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-              clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
-            unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
-            find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
-              -exec cp -f {} App/Resources/DuelCharacters/ \;
-            rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ]; then
+            echo "::error::DUEL_PRIVATE_ASSETS_TOKEN secret is missing! Refusing to bundle old placeholder characters."
+            exit 1
           fi
+          AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
+            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+          unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
+          find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
+            -exec cp -f {} App/Resources/DuelCharacters/ \;
+          rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
+          test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
+          test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
 
       - name: Wire UnityFramework.xcframework into project.yml and generate Xcode project
         run: |

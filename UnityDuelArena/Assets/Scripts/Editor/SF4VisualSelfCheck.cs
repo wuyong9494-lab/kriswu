@@ -39,9 +39,19 @@ namespace BladeRift.SF4.Editor
             string assetRoot = Path.GetFullPath("../App/Resources/DuelCharacters");
             string outDir = Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(outDir);
+
+            // Mandatory guard: refuse to render old Dec-2 public placeholder models!
+            string beastPath = Path.Combine(assetRoot, "DuelChar_liuQuanwei_beast.glb");
+            string pillarPath = Path.Combine(assetRoot, "DuelProp_MonkeyPillar.glb");
+            string wuJsonPath = Path.Combine(assetRoot, "DuelChar_wuYong.json");
+            if (!File.Exists(beastPath) || !File.Exists(pillarPath) || !File.Exists(wuJsonPath) || !File.ReadAllText(wuJsonPath).Contains("\"embeddedWeapons\": true"))
+            {
+                throw new Exception($"[SF4VisualSelfCheck] FAILED: Private 4-hero pack (Shogun/MonkeyKing/Legion/Beast) was NOT injected into {assetRoot}!");
+            }
+
             var failures = new System.Collections.Generic.List<string>();
 
-            // Render all 7 verification shots using the EXACT runtime pipeline, lighting, shaders & real GLBs!
+            // Render all 7 verification shots using the REAL private 4 heroes (幕府将军吴庸 / 齐天大圣孙登 / 军团骑士徐潇 / 影皇&变身兽刘权纬)!
             RenderScenario(
                 outPath: Path.Combine(outDir, "01_sanctuary_gameplay.png"),
                 stage: StageThemeId.Sanctuary,
@@ -77,7 +87,7 @@ namespace BladeRift.SF4.Editor
                 spawnRetainer: false,
                 minMeanLuma: 0.14f,
                 failures: failures,
-                fighterHalfSep: 0.72f
+                fighterHalfSep: 0.78f
             );
 
             RenderScenario(
@@ -96,7 +106,7 @@ namespace BladeRift.SF4.Editor
                 spawnRetainer: false,
                 minMeanLuma: 0.14f,
                 failures: failures,
-                fighterHalfSep: 1.05f
+                fighterHalfSep: 1.08f
             );
 
             RenderScenario(
@@ -140,25 +150,27 @@ namespace BladeRift.SF4.Editor
                 outPath: Path.Combine(outDir, "06_bamboo_shrine_stage.png"),
                 stage: StageThemeId.BambooShrine,
                 p1Hero: HeroId.SunDeng,
-                p2Hero: HeroId.WuYong,
+                p2Hero: HeroId.LiuQuanwei,
                 assetRoot: assetRoot,
                 camPos: new Vector3(0f, 1.18f, -5.25f),
                 camLookAt: new Vector3(0f, 1.00f, 0f),
                 fov: 34.8f,
                 p1Clip: "idle", p1ClipTime: 0.20f,
-                p2Clip: "idle", p2ClipTime: 0.30f,
+                p2Clip: "heavy", p2ClipTime: 0.28f,
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
                 minMeanLuma: 0.10f,
-                failures: failures
+                failures: failures,
+                p2BeastForm: true,
+                spawnMonkeyPillar: true
             );
 
             RenderScenario(
                 outPath: Path.Combine(outDir, "07_frost_bridge_stage.png"),
                 stage: StageThemeId.FrostBridge,
                 p1Hero: HeroId.XuXiao,
-                p2Hero: HeroId.SunDeng,
+                p2Hero: HeroId.LiuQuanwei,
                 assetRoot: assetRoot,
                 camPos: new Vector3(0f, 1.18f, -5.25f),
                 camLookAt: new Vector3(0f, 1.00f, 0f),
@@ -169,7 +181,8 @@ namespace BladeRift.SF4.Editor
                 shadowWorld: false,
                 spawnRetainer: false,
                 minMeanLuma: 0.14f,
-                failures: failures
+                failures: failures,
+                p2BeastForm: true
             );
 
             // Restore clean main scene afterwards
@@ -198,7 +211,9 @@ namespace BladeRift.SF4.Editor
             float minMeanLuma,
             System.Collections.Generic.List<string> failures,
             float fighterHalfSep = 1.48f,
-            bool logStageDiagnostics = false)
+            bool logStageDiagnostics = false,
+            bool p2BeastForm = false,
+            bool spawnMonkeyPillar = false)
         {
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             _ = scene;
@@ -268,14 +283,14 @@ namespace BladeRift.SF4.Editor
                 }
             }
 
-            // Load both real Heroes + weapons + contact shadows + animation poses!
+            // Load both real Heroes + embedded weapons + contact shadows + animation poses!
             var fightersRoot = new GameObject("SF4_FightersRoot");
             fightersRoot.transform.SetParent(root.transform, false);
             var disposables = new System.Collections.Generic.List<GltfImport>();
             if (stageGltf != null) disposables.Add(stageGltf);
 
-            SF4FighterController p1 = SpawnPreviewFighter(p1Hero, 0, -fighterHalfSep, assetRoot, fightersRoot.transform, p1Clip, p1ClipTime, shadowWorld ? 1.0f : 0f, disposables);
-            SF4FighterController p2 = SpawnPreviewFighter(p2Hero, 1, fighterHalfSep, assetRoot, fightersRoot.transform, p2Clip, p2ClipTime, shadowWorld ? 0.55f : 0f, disposables);
+            SF4FighterController p1 = SpawnPreviewFighter(p1Hero, 0, -fighterHalfSep, assetRoot, fightersRoot.transform, p1Clip, p1ClipTime, shadowWorld ? 1.0f : 0f, false, disposables);
+            SF4FighterController p2 = SpawnPreviewFighter(p2Hero, 1, fighterHalfSep, assetRoot, fightersRoot.transform, p2Clip, p2ClipTime, shadowWorld ? 0.55f : (p2BeastForm ? 0.42f : 0f), p2BeastForm, disposables);
 
             if (spawnRetainer)
             {
@@ -289,6 +304,21 @@ namespace BladeRift.SF4.Editor
                     NormalizeHeight(retGo.transform, 1.82f);
                     retGo.transform.position = new Vector3(-fighterHalfSep - 0.85f, 0f, 0.45f);
                     retGo.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                }
+            }
+
+            if (spawnMonkeyPillar)
+            {
+                string pilPath = Path.Combine(assetRoot, "DuelProp_MonkeyPillar.glb");
+                if (File.Exists(pilPath))
+                {
+                    var pilGo = new GameObject("SF4_PreviewMonkeyPillar");
+                    pilGo.transform.SetParent(root.transform, false);
+                    var pg = LoadGlbInto(pilPath, pilGo.transform, isHero: true, legacyAnim: false, out _, out _);
+                    if (pg != null) disposables.Add(pg);
+                    NormalizeHeight(pilGo.transform, 2.35f);
+                    pilGo.transform.position = new Vector3(-fighterHalfSep - 0.72f, 0f, 0.25f);
+                    pilGo.transform.rotation = Quaternion.Euler(0f, 0f, -8f);
                 }
             }
 
@@ -314,7 +344,8 @@ namespace BladeRift.SF4.Editor
             if (logStageDiagnostics)
             {
                 LogRendererDiagnostics("STAGE_PRE", stageGo, 20);
-                LogRendererDiagnostics("HERO_P1", p1.gameObject, 4);
+                LogRendererDiagnostics("HERO_P1", p1.gameObject, 8);
+                LogRendererDiagnostics("HERO_P2", p2.gameObject, 8);
             }
 
             // Render through URP 14 into an sRGB RenderTexture so ACES tonemapping + linear->sRGB matches iPhone output!
@@ -393,9 +424,9 @@ namespace BladeRift.SF4.Editor
 
         private static SF4FighterController SpawnPreviewFighter(
             HeroId hero, int sideIndex, float xPos, string assetRoot, Transform parent,
-            string poseClip, float clipTime, float shadowBlend, System.Collections.Generic.List<GltfImport> disposables)
+            string poseClip, float clipTime, float shadowBlend, bool useBeastForm, System.Collections.Generic.List<GltfImport> disposables)
         {
-            var rootGo = new GameObject($"SF4_PreviewFighter_{sideIndex}_{hero}");
+            var rootGo = new GameObject($"SF4_PreviewFighter_{sideIndex}_{hero}{(useBeastForm ? "_Beast" : "")}");
             rootGo.transform.SetParent(parent, false);
             rootGo.transform.position = new Vector3(xPos, 0f, 0f);
             var ctrl = rootGo.AddComponent<SF4FighterController>();
@@ -403,9 +434,12 @@ namespace BladeRift.SF4.Editor
             var modelHolder = new GameObject("Model");
             modelHolder.transform.SetParent(rootGo.transform, false);
 
-            string heroPath = Path.Combine(assetRoot, SF4HeroCatalog.GlbFileName(hero));
+            string baseHeroPath = Path.Combine(assetRoot, SF4HeroCatalog.GlbFileName(hero));
+            string heroPath = (useBeastForm && hero == HeroId.LiuQuanwei)
+                ? Path.Combine(assetRoot, "DuelChar_liuQuanwei_beast.glb")
+                : baseHeroPath;
             SF4FighterController.HeroRigMetadata rigMeta = null;
-            string metaPath = Path.ChangeExtension(heroPath, ".json");
+            string metaPath = Path.ChangeExtension(baseHeroPath, ".json");
             if (File.Exists(metaPath))
             {
                 string rawJson = File.ReadAllText(metaPath);
@@ -419,7 +453,7 @@ namespace BladeRift.SF4.Editor
             var heroGltf = LoadGlbInto(heroPath, modelHolder.transform, isHero: true, legacyAnim: true, out Animation anim, out AnimationClip[] clips);
             if (heroGltf != null) disposables.Add(heroGltf);
 
-            if (rigMeta != null && !rigMeta.embeddedWeapons)
+            if (!useBeastForm && rigMeta != null && !rigMeta.embeddedWeapons)
             {
                 AttachWeapon(hero, false, rigMeta.rightWeapon, assetRoot, modelHolder.transform, disposables);
                 if (rigMeta.leftWeapon != null)
@@ -429,7 +463,7 @@ namespace BladeRift.SF4.Editor
             }
 
             ctrl.Initialize(hero, sideIndex, modelHolder, anim, clips, rigMeta);
-            float targetH = (rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f;
+            float targetH = useBeastForm ? 1.98f : ((rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f);
             NormalizeHeight(modelHolder.transform, targetH);
 
             // Pose animation clip cleanly at requested timestamp

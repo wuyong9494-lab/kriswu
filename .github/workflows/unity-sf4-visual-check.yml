@@ -27,6 +27,38 @@ jobs:
         with:
           lfs: true
 
+      - name: Inject real private 4-hero 3D pack (Shogun / Monkey King / Legion / Shadow Beast)
+        env:
+          PRIVATE_ASSETS_TOKEN: ${{ secrets.DUEL_PRIVATE_ASSETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ]; then
+            echo "::error::DUEL_PRIVATE_ASSETS_TOKEN secret is missing! Refusing to render old placeholder characters."
+            exit 1
+          fi
+          AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
+            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+          test -s /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip
+          unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
+          find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
+            -exec cp -f {} App/Resources/DuelCharacters/ \;
+          rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          # Hard guard: verify real Dec-6 private 4-hero pack replaced public placeholders!
+          test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
+          test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
+          test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
+          grep -q '"embeddedWeapons": true' App/Resources/DuelCharacters/DuelChar_wuYong.json
+          WU_SIZE="$(stat -c%s App/Resources/DuelCharacters/DuelChar_wuYong.glb)"
+          if [ "$WU_SIZE" -lt 10000000 ]; then
+            echo "::error::DuelChar_wuYong.glb is only $WU_SIZE bytes — expected >= 10MB Shogun private model!"
+            exit 1
+          fi
+          echo "Verified real private 4-hero pack injected into App/Resources/DuelCharacters/:"
+          ls -lh App/Resources/DuelCharacters/DuelChar_* App/Resources/DuelCharacters/DuelProp_*
+
       - name: Cache Unity Library
         uses: actions/cache@v4
         with:
