@@ -556,7 +556,7 @@ struct DuelUnityHudOverlay: View {
                 overlayModalCard
             }
         }
-        .onChange(of: snap.p1Hp) { _, _ in
+        .onChange(of: snap.p1Hp) { _ in
             let nextRatio = p1HpRatio
             if nextRatio > p1DrainRatio {
                 p1DrainRatio = nextRatio
@@ -566,7 +566,7 @@ struct DuelUnityHudOverlay: View {
                 }
             }
         }
-        .onChange(of: snap.p2Hp) { _, _ in
+        .onChange(of: snap.p2Hp) { _ in
             let nextRatio = p2HpRatio
             if nextRatio > p2DrainRatio {
                 p2DrainRatio = nextRatio
@@ -576,7 +576,7 @@ struct DuelUnityHudOverlay: View {
                 }
             }
         }
-        .onChange(of: snap.roundNumber) { _, _ in
+        .onChange(of: snap.roundNumber) { _ in
             p1DrainRatio = p1HpRatio
             p2DrainRatio = p2HpRatio
         }
