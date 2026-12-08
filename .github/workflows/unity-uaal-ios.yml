@@ -388,11 +388,11 @@ jobs:
 
           build_id = build["id"]
           notes = (
-              f"路线一 · Unity URP 暗影格斗引擎首版 TestFlight 1.2 ({target_build})：\n"
-              "• 全新嵌入式 Unity 2022.3 LTS URP 渲染管线（Metal ARM64）：真 Dual-Kawase HDR Bloom、ACES 电影级色调映射、2x MSAA 与 3/4 雕塑级光照。\n"
-              "• 真屏幕空间空气折射扭曲（_CameraOpaqueTexture + RGB 色散冲击波）与 3D 弯弧刀光溶解特效、64 帧 8×8 火星/墨雾/暗雷/金云序列爆发。\n"
-              "• 定制角色 PBR 着色器（SF4_HeroPBR）：锻钢擦边高光、各向异性刀锋反光、3/4 面部次表面柔和过渡与命中瞬白闪光。\n"
-              "• 直连主包 4 位私有 3D 英雄模型与精确武器刀尖偏移，支持在「设置 → 操控画质」中一键切换 Unity URP 与 SceneKit 引擎对比验证。"
+              f"Unity URP 14 电影级视觉重制版 TestFlight 1.2 ({target_build})：\n"
+              "• 暗影格斗 4 电影级画质跃迁：实装 2048 级联软阴影、URP 14 原生 SSAO、前景锐利/背景奶油虚化高斯景深、体积光束、实景火盆/灯笼/岩浆点光源、湿润石板反光与真·暗影界全场景沉黑爆发。\n"
+              "• 全新特效与 4 位真私有英雄精校：幕府将军吴庸、齐天大圣孙登（赤漆雕龙金箍棒巨柱）、军团骑士徐潇、影皇与变身影兽刘权纬全量实装；补齐对称人像面光修复孙登/刘权纬暗脸、新增 GPU 抛物线锻钢火花与湍流暗影雾气、精准 BakeMesh 贴地零悬空。\n"
+              "• 修复 iPhone 1.2 (742) 横竖屏切屏退出闪退（Unity 全方向 AutoRotation + Swift UnityWindow 方向保护）。\n"
+              "• 修复部门周工作台点击 +20%/改状态看板不同步、刷新按钮无反应及下拉刷新误报网络断开。"
           )
           locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
           zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)

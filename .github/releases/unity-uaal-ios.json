@@ -2,6 +2,6 @@
   "channel": "testflight-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 12,
-  "note": "Fix GLB texture decoding (add ImageConversion + UnityWebRequestTexture modules), fix baseColorFactor gamma & trilight GI + shockwave dome orientation, add mandatory batchmode GLB texture/material preflight self-test, fix portrait<->landscape exit SIGABRT crash (Unity AutoRotation + Swift UnityWindow orientation guard), and fix Weekly Planner +20%/status optimistic sync, Kanban avgProgress, toolbar refresh feedback & pull-to-refresh cancellation error (1.2)"
+  "trigger_seq": 13,
+  "note": "Ship verified Unity 2022.3 URP 14 SF4 cinematic overhaul (2048 soft shadows, native SSAO, Bokeh DoF, SplitToning, volumetric God Rays, wet stone sheen, stage local point lights, true Shadow World plunge, GPU forged-steel sparks & turbulent shadow aura, symmetric P1/P2 portrait skin lighting fixing SunDeng dark face, real private 4-hero pack with Dragon Monkey Pillar & Shadow Beast) + iPhone SIGABRT orientation crash fix + Weekly Planner +20%/refresh fixes (1.2)"
 }
