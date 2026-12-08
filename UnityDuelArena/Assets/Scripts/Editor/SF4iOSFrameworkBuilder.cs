@@ -97,10 +97,16 @@ namespace BladeRift.SF4.Editor
             pipelineAsset.renderScale = 1.0f;
             pipelineAsset.supportsCameraOpaqueTexture = true;  // Required for SF4_ShockwaveDistortion!
             pipelineAsset.supportsCameraDepthTexture = true;   // Required for soft depth-faded slashes & flipbooks!
-            pipelineAsset.additionalLightsRenderingMode = LightRenderingMode.PerPixel;
             pipelineAsset.maxAdditionalLightsCount = 4;
             pipelineAsset.shadowDistance = 26f;
             pipelineAsset.shadowCascadeCount = 2;
+            var pipeSO = new SerializedObject(pipelineAsset);
+            var addLightsProp = pipeSO.FindProperty("m_AdditionalLightsRenderingMode");
+            if (addLightsProp != null)
+            {
+                addLightsProp.intValue = (int)LightRenderingMode.PerPixel;
+                pipeSO.ApplyModifiedPropertiesWithoutUndo();
+            }
 
             EditorUtility.SetDirty(rendererData);
             EditorUtility.SetDirty(pipelineAsset);
