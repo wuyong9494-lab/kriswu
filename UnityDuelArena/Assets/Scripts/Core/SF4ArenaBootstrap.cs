@@ -266,7 +266,7 @@ namespace BladeRift.SF4
             var mr = floor.GetComponent<MeshRenderer>();
             if (mr != null)
             {
-                Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+                Shader lit = Shader.Find("BladeRift/URP/SF4_HeroPBR");
                 if (lit != null)
                 {
                     var m = new Material(lit);
@@ -362,7 +362,7 @@ namespace BladeRift.SF4
             blade.transform.localPosition = new Vector3(0f, 0.72f, 0f);
             blade.transform.localScale = new Vector3(0.06f, 1.44f, 0.12f);
 
-            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Shader lit = Shader.Find("BladeRift/URP/SF4_HeroPBR");
             if (lit != null)
             {
                 var mat = new Material(lit);

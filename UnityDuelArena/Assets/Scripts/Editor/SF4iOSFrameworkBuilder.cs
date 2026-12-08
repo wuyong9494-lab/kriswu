@@ -35,9 +35,7 @@ namespace BladeRift.SF4.Editor
             "BladeRift/URP/SF4_BladeSlash3D",
             "BladeRift/URP/SF4_ShockwaveDistortion",
             "BladeRift/URP/SF4_FlipbookVFX",
-            "BladeRift/URP/SF4_ShadowMistDissolve",
-            "Universal Render Pipeline/Lit",
-            "Universal Render Pipeline/Unlit"
+            "BladeRift/URP/SF4_ShadowMistDissolve"
         };
 
         [MenuItem("BladeRift SF4/1. Setup URP Pipeline & Main Scene")]
