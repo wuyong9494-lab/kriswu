@@ -90,7 +90,7 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
 
                 float2 screenUV = IN.screenPos.xy / max(IN.screenPos.w, 1e-5);
                 float sceneEyeZ = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
-                half depthFade = saturate((sceneEyeZ - IN.screenPos.w) / max(_SoftFade, 0.01h));
+                half depthFade = lerp(0.50h, 1.0h, saturate((sceneEyeZ - IN.screenPos.w) / max(_SoftFade, 0.01h)));
 
                 col.rgb *= _Tint.rgb * IN.color.rgb;
                 col.a *= _Tint.a * IN.color.a * depthFade;

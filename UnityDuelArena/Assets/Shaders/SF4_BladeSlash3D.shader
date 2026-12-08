@@ -93,12 +93,12 @@ Shader "BladeRift/URP/SF4_BladeSlash3D"
                 half lifeFade = smoothstep(1.0h, 0.72h, _Progress);
                 half alpha = saturate((bladeEdge * 1.15h + bodyWake * 0.85h) * arcMask * lifeFade * IN.color.a);
 
-                // Depth soft fade prevents harsh floor/wall intersection lines
+                // Depth soft fade softens floor intersections without erasing the slash arc across fighters
                 float2 screenUV = IN.screenPos.xy / max(IN.screenPos.w, 1e-5);
                 float rawDepth = SampleSceneDepth(screenUV);
                 float sceneEyeZ = LinearEyeDepth(rawDepth, _ZBufferParams);
                 float fragEyeZ = IN.screenPos.w;
-                half depthFade = saturate((sceneEyeZ - fragEyeZ) / max(_SoftFade, 0.01h));
+                half depthFade = lerp(0.55h, 1.0h, saturate((sceneEyeZ - fragEyeZ) / max(_SoftFade, 0.01h)));
                 alpha *= depthFade;
 
                 // Premultiplied HDR output triggers genuine URP Dual-Kawase Bloom on hot core!

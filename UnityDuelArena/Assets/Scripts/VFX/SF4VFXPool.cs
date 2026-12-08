@@ -113,7 +113,7 @@ namespace BladeRift.SF4
             if (inst == null) return;
             var mf = inst.go.GetComponent<MeshFilter>();
             if (mf != null) mf.sharedMesh = wide ? wideArcMesh : crescentMesh;
-            inst.go.transform.SetPositionAndRotation(pos, rot);
+            inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.22f), rot);
             inst.startScale = scale * 0.88f;
             inst.endScale = scale * 1.18f;
             inst.duration = duration;
@@ -129,19 +129,19 @@ namespace BladeRift.SF4
             inst.active = true;
         }
 
-        public void SpawnShockwaveDistortion(Vector3 pos, Color hdrTint, float maxScale = 1.45f, float strength = 0.048f, float duration = 0.24f)
+        public void SpawnShockwaveDistortion(Vector3 pos, Color hdrTint, float maxScale = 0.88f, float strength = 0.038f, float duration = 0.20f)
         {
             var inst = Acquire(distortPool);
             if (inst == null) return;
-            // Point the hemisphere +Y pole toward the -Z camera so it reads as a crisp circular shockwave ripple
-            inst.go.transform.SetPositionAndRotation(pos, Quaternion.Euler(-90f, 0f, 0f));
-            inst.startScale = 0.18f;
-            inst.endScale = Mathf.Min(maxScale, 1.55f);
+            // Point the hemisphere +Y pole toward the -Z camera so it reads as a crisp circular spatial ripple
+            inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.14f), Quaternion.Euler(-90f, 0f, 0f));
+            inst.startScale = 0.16f;
+            inst.endScale = Mathf.Min(maxScale, 2.0f);
             inst.duration = duration;
             inst.age = 0f;
             inst.faceCamera = false;
             inst.velocity = Vector3.zero;
-            inst.mpb.SetColor(RingTintProp, hdrTint * 0.72f);
+            inst.mpb.SetColor(RingTintProp, hdrTint * 0.28f);
             inst.mpb.SetFloat(DistortStrengthProp, strength);
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
@@ -152,14 +152,14 @@ namespace BladeRift.SF4
 
         public void SpawnSparkImpact(Vector3 pos, Color hdrTint, float scale = 1.35f, float duration = 0.34f, bool heavy = false)
         {
-            SpawnFlipbook(sparkPool, pos, hdrTint * (heavy ? 2.1f : 1.55f), scale * 0.72f, scale * 1.12f, duration, Vector3.zero);
+            SpawnFlipbook(sparkPool, pos + new Vector3(0f, 0f, -0.26f), hdrTint * (heavy ? 2.2f : 1.65f), scale * 0.72f, scale * 1.15f, duration, Vector3.zero);
             if (heavy)
             {
-                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 1.45f, strength: 0.052f, duration: 0.24f);
+                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.88f, strength: 0.040f, duration: 0.20f);
             }
             else
             {
-                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.92f, strength: 0.028f, duration: 0.16f);
+                SpawnShockwaveDistortion(pos, hdrTint, maxScale: 0.56f, strength: 0.022f, duration: 0.14f);
             }
         }
 
@@ -198,8 +198,8 @@ namespace BladeRift.SF4
                 beam.go.SetActive(true);
                 beam.active = true;
             }
-            // 2. Massive screen-space spatial warp shockwave
-            SpawnShockwaveDistortion(casterPos + Vector3.up * 1.15f, sig, maxScale: 4.4f, strength: 0.088f, duration: 0.44f);
+            // 2. Crisp screen-space spatial warp shockwave
+            SpawnShockwaveDistortion(casterPos + Vector3.up * 1.15f, sig, maxScale: 1.95f, strength: 0.068f, duration: 0.36f);
             // 3. Radial spark detonation + dark ink swirl
             SpawnSparkImpact(casterPos + Vector3.up * 1.18f, sig, scale: 2.35f, duration: 0.45f, heavy: true);
             SpawnInkCloud(casterPos + Vector3.up * 1.0f, sig * 0.65f, scale: 2.4f, duration: 0.62f);

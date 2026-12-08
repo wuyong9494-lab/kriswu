@@ -119,7 +119,7 @@ namespace BladeRift.SF4
             fillLight = fillGo.AddComponent<Light>();
             fillLight.type = LightType.Directional;
             fillLight.color = new Color(0.84f, 0.90f, 1.00f);
-            fillLight.intensity = 0.62f;
+            fillLight.intensity = 0.78f;
             fillLight.shadows = LightShadows.None;
 
             var rimGo = new GameObject("SF4_RimKickerLight");
@@ -216,11 +216,11 @@ namespace BladeRift.SF4
                     RenderSettings.fogColor = new Color(0.08f, 0.14f, 0.18f, 1f);
                     break;
                 case StageThemeId.CrimsonCliff:
-                    keySunLight.color = new Color(1.00f, 0.78f, 0.56f);
-                    keySunLight.intensity = 1.85f;
-                    RenderSettings.ambientSkyColor = new Color(0.56f, 0.34f, 0.24f);
-                    RenderSettings.ambientEquatorColor = new Color(0.42f, 0.24f, 0.18f);
-                    RenderSettings.ambientGroundColor = new Color(0.22f, 0.12f, 0.10f);
+                    keySunLight.color = new Color(1.00f, 0.80f, 0.58f);
+                    keySunLight.intensity = 1.92f;
+                    RenderSettings.ambientSkyColor = new Color(0.64f, 0.42f, 0.32f);
+                    RenderSettings.ambientEquatorColor = new Color(0.48f, 0.30f, 0.22f);
+                    RenderSettings.ambientGroundColor = new Color(0.26f, 0.16f, 0.14f);
                     mainCamera.backgroundColor = new Color(0.14f, 0.06f, 0.05f, 1f);
                     RenderSettings.fogColor = new Color(0.22f, 0.09f, 0.07f, 1f);
                     break;

@@ -219,7 +219,7 @@ namespace BladeRift.SF4.Editor
 
             // Exact runtime 3-point sculptural lighting + stage preset + HDR Reflection Cubemap IBL
             Light keySun = CreateDirLight(root.transform, "SF4_KeySunLight", Quaternion.Euler(38f, -34f, 0f), new Color(1.00f, 0.93f, 0.80f), 1.80f, true);
-            CreateDirLight(root.transform, "SF4_PortraitFillLight", Quaternion.Euler(20f, 42f, 0f), new Color(0.84f, 0.90f, 1.00f), 0.62f, false);
+            CreateDirLight(root.transform, "SF4_PortraitFillLight", Quaternion.Euler(20f, 42f, 0f), new Color(0.84f, 0.90f, 1.00f), 0.78f, false);
             CreateDirLight(root.transform, "SF4_RimKickerLight", Quaternion.Euler(24f, 160f, 0f), new Color(1.00f, 0.88f, 0.72f), 0.75f, false);
             ApplyStagePreset(stage, keySun, cam);
 
@@ -299,8 +299,8 @@ namespace BladeRift.SF4.Editor
                 vfx.transform.SetParent(root.transform, false);
                 vfx.Initialize();
                 Color sig = SF4HeroCatalog.SignatureHdrColor(p1Hero);
-                Vector3 hitPoint = new Vector3(0.25f, 1.18f, -0.05f);
-                vfx.SpawnSlash3D(new Vector3(-0.15f, 1.18f, -0.05f), Quaternion.Euler(8f, 0f, -14f), sig, scale: 1.48f, duration: 0.24f, wide: true);
+                Vector3 hitPoint = new Vector3(0.42f, 1.18f, 0f);
+                vfx.SpawnSlash3D(new Vector3(-0.35f, 1.16f, 0f), Quaternion.Euler(14f, 0f, -22f), sig, scale: 1.15f, duration: 0.24f, wide: false);
                 vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.55f, duration: 0.34f, heavy: true);
                 if (shadowWorld)
                 {
@@ -313,7 +313,7 @@ namespace BladeRift.SF4.Editor
 
             if (logStageDiagnostics)
             {
-                LogRendererDiagnostics("STAGE", stageGo, 20);
+                LogRendererDiagnostics("STAGE_PRE", stageGo, 20);
                 LogRendererDiagnostics("HERO_P1", p1.gameObject, 4);
             }
 
@@ -327,6 +327,12 @@ namespace BladeRift.SF4.Editor
             try
             {
                 cam.targetTexture = rt;
+                // 1-frame URP warmup ticks UniversalRenderPipeline/SRPBatcher/VolumeManager/DynamicGI to steady-state (matches live 60fps iPhone!)
+                cam.Render();
+                if (logStageDiagnostics)
+                {
+                    Debug.Log($"[SF4Diag:POST_WARMUP] ColorSpace={QualitySettings.activeColorSpace}, SRPBatcher={GraphicsSettings.useScriptableRenderPipelineBatching}");
+                }
                 cam.Render();
                 RenderTexture.active = rt;
                 readTex.ReadPixels(new Rect(0, 0, ShotWidth, ShotHeight), 0, 0);
@@ -355,7 +361,7 @@ namespace BladeRift.SF4.Editor
         {
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR");
             int shaderMsgCount = pbr != null ? ShaderUtil.GetShaderMessageCount(pbr) : -1;
-            Debug.Log($"[SF4Diag:{tag}] SRPBatcher={GraphicsSettings.useScriptableRenderPipelineBatching}, SF4_HeroPBR_Msgs={shaderMsgCount}");
+            Debug.Log($"[SF4Diag:{tag}] ColorSpace={QualitySettings.activeColorSpace}, SRPBatcher={GraphicsSettings.useScriptableRenderPipelineBatching}, SF4_HeroPBR_Msgs={shaderMsgCount}");
             if (pbr != null && shaderMsgCount > 0)
             {
                 foreach (var msg in ShaderUtil.GetShaderMessages(pbr))
@@ -596,11 +602,11 @@ namespace BladeRift.SF4.Editor
                     RenderSettings.fogColor = new Color(0.08f, 0.14f, 0.18f, 1f);
                     break;
                 case StageThemeId.CrimsonCliff:
-                    keySun.color = new Color(1.00f, 0.78f, 0.56f);
-                    keySun.intensity = 1.85f;
-                    RenderSettings.ambientSkyColor = new Color(0.56f, 0.34f, 0.24f);
-                    RenderSettings.ambientEquatorColor = new Color(0.42f, 0.24f, 0.18f);
-                    RenderSettings.ambientGroundColor = new Color(0.22f, 0.12f, 0.10f);
+                    keySun.color = new Color(1.00f, 0.80f, 0.58f);
+                    keySun.intensity = 1.92f;
+                    RenderSettings.ambientSkyColor = new Color(0.64f, 0.42f, 0.32f);
+                    RenderSettings.ambientEquatorColor = new Color(0.48f, 0.30f, 0.22f);
+                    RenderSettings.ambientGroundColor = new Color(0.26f, 0.16f, 0.14f);
                     cam.backgroundColor = new Color(0.14f, 0.06f, 0.05f, 1f);
                     RenderSettings.fogColor = new Color(0.22f, 0.09f, 0.07f, 1f);
                     break;

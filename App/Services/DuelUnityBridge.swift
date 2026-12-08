@@ -213,8 +213,13 @@ final class DuelUnityRuntime: ObservableObject {
     /// Returning `.all` for Unity's hidden window prevents UIKit's `-[UIViewController __supportedInterfaceOrientations]`
     /// from throwing `NSInternalInconsistencyException` when transitioning back from landscape duel to portrait app.
     func isUnityWindow(_ window: UIWindow?) -> Bool {
-        guard let window, let unityWindowRef else { return false }
-        return window === unityWindowRef
+        guard let window else { return false }
+        if let unityWindowRef, window === unityWindowRef { return true }
+        if let rootVC = window.rootViewController {
+            let className = NSStringFromClass(type(of: rootVC))
+            if className.hasPrefix("Unity") { return true }
+        }
+        return false
     }
 
     private var observers: [NSObjectProtocol] = []

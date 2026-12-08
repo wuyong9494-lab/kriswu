@@ -6,7 +6,7 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
         _DistortionStrength ("Screen Refraction Strength", Range(0, 0.12)) = 0.045
         _ChromaticSplit ("Shockwave RGB Split", Range(0, 0.03)) = 0.008
         [HDR] _RingTint ("HDR Shockwave Edge Tint", Color) = (1.8, 1.9, 2.2, 1)
-        _RingOpacity ("Rim Glow Intensity", Range(0, 1.5)) = 0.42
+        _RingOpacity ("Rim Glow Intensity", Range(0, 1.5)) = 0.20
         _Progress ("Expand Progress [0..1]", Range(0, 1)) = 0.25
     }
 
@@ -69,7 +69,7 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
             {
                 half4 sampleN = SAMPLE_TEXTURE2D(_DistortNormal, sampler_DistortNormal, IN.uv);
                 half2 dir = (sampleN.rg * 2.0h - 1.0h);
-                half ringMask = sampleN.a * IN.color.a * (1.0h - _Progress);
+                half ringMask = pow(saturate(sampleN.a), 2.2h) * IN.color.a * (1.0h - _Progress);
                 half envelope = sin(saturate(_Progress) * 3.14159h) * (1.0h - _Progress * 0.45h);
 
                 float2 screenUV = IN.screenPos.xy / max(IN.screenPos.w, 1e-5);
@@ -85,9 +85,9 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
                 refracted.g = SampleSceneColor(uvG).g;
                 refracted.b = SampleSceneColor(uvB).b;
 
-                // Subtle luminous shockwave compression halo that blooms smoothly in URP HDR
+                // Subtle luminous shockwave compression edge without swallowing the blade slash & sparks
                 half3 finalCol = refracted + _RingTint.rgb * IN.color.rgb * (ringMask * _RingOpacity * envelope);
-                half alpha = saturate(ringMask * 1.45h * envelope);
+                half alpha = saturate(ringMask * 0.90h * envelope);
                 return half4(finalCol, alpha);
             }
             ENDHLSL
