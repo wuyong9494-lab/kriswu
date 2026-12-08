@@ -1,17 +1,16 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace BladeRift.SF4
 {
     /// <summary>
     /// Controls a 3D rigged fighter loaded via glTFast:
-    /// - Drives all 34–37 embedded glTF Legacy AnimationClips (idle, walk, backstep, guard, jump,
-    ///   light1/light2/finisher, heavy, weapon_*, kick_*, throw, skill1/skill2, ultimate, hit*, knockdown,
-    ///   getup, victory, and hero-specific signature clips) with smooth crossfade and Hit-Stop / Slow-Mo speed sync.
-    /// - Samples exact live FK weapon base->tip and foot world segments for accurate 3D combat hit detection.
-    /// - Applies non-accumulating spring-damped directional hit recoil in LateUpdate() on top of live animation.
-    /// - Modulates calibrated Shader HDR rim & hit-flash via MaterialPropertyBlock without altering glTF textures.
+    /// - Drives all 34–37 embedded glTF Legacy AnimationClips with smooth crossfade and Hit-Stop / Slow-Mo sync.
+    /// - Grounds every fighter with a soft Contact AO Shadow Disc (`BladeRift/URP/SF4_ContactShadow`) at Y=0.015.
+    /// - Supports zero-hitch preloaded 3D alternate form swap (Liu Quanwei -> Shadow Beast `DuelChar_liuQuanwei_beast.glb`).
+    /// - Attaches lightweight secondary cloth/cape/ribbon physics (`SF4SpringBone`) and non-accumulating LateUpdate hit-recoil.
     /// </summary>
     public sealed class SF4FighterController : MonoBehaviour
     {
@@ -31,13 +30,17 @@ namespace BladeRift.SF4
         public int StunTicks { get; set; }
         public int KnockdownTicks { get; set; }
         public bool IsGuarding { get; set; }
+        public bool IsCrouching { get; set; }
         public int ParryWindowTicks { get; set; }
         public int ParryCooldownTicks { get; set; }
         public int GuardLockoutTicks { get; set; }
+        public int RangedCooldownTicks { get; set; }
         public int ComboStep { get; set; }
         public bool QueuedNextCombo { get; set; }
         public bool LastHitWasHigh { get; set; }
         public bool LastHitWasLow { get; set; }
+        public bool HasUsedDarkIncarnation { get; set; }
+        public bool IsBeastForm { get; private set; }
 
         public bool IsPhase2UltimateReady => Energy >= 100;
 
@@ -55,6 +58,7 @@ namespace BladeRift.SF4
         {
             public float heightMeters = 1.84f;
             public bool embeddedWeapons = true;
+            public string alternateFormFile = "";
             public float facingYawOffsetDeg = 0f;
             public string bladeBone = "";
             public float[] bladeBaseOffset;
@@ -62,6 +66,14 @@ namespace BladeRift.SF4
             public WeaponSocketConfig rightWeapon;
             public WeaponSocketConfig leftWeapon;
         }
+
+        private GameObject baseModelGo;
+        private Animation baseLegacyAnim;
+        private readonly Dictionary<string, string> baseClipLookup = new(StringComparer.OrdinalIgnoreCase);
+
+        private GameObject beastModelGo;
+        private Animation beastLegacyAnim;
+        private readonly Dictionary<string, string> beastClipLookup = new(StringComparer.OrdinalIgnoreCase);
 
         private Transform modelRoot;
         private Transform spineBone;
@@ -71,17 +83,19 @@ namespace BladeRift.SF4
         private Transform weaponTipMarker;
         private Transform footRightBone;
         private Transform footLeftBone;
+        private Transform contactShadowDisc;
+        private SF4SpringBone springBone;
+        private HeroRigMetadata savedRigMeta;
+
         private readonly List<Renderer> heroRenderers = new();
         private readonly MaterialPropertyBlock mpb = new();
 
-        // Embedded glTF Legacy Animation registry
         private Animation legacyAnim;
-        private readonly Dictionary<string, string> clipLookup = new(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, string> clipLookup = new(StringComparer.OrdinalIgnoreCase);
         private string activeClipName = "";
         private string desiredLocomotionClip = "idle";
         private float facingYawOffsetDeg;
 
-        // Non-accumulating hit recoil applied strictly in LateUpdate() AFTER Animation samples bones
         private float impactFlashWeight;
         private float hitRecoilAngle;
         private float hitRecoilVel;
@@ -104,6 +118,7 @@ namespace BladeRift.SF4
         {
             Hero = hero;
             SideIndex = sideIndex;
+            savedRigMeta = rigMeta;
             MaxHealth = hero switch
             {
                 HeroId.XuXiao => 5800,
@@ -115,32 +130,80 @@ namespace BladeRift.SF4
             Facing = sideIndex == 0 ? 1f : -1f;
             facingYawOffsetDeg = rigMeta != null ? rigMeta.facingYawOffsetDeg : 0f;
 
+            baseModelGo = loadedModel;
             modelRoot = loadedModel.transform;
             if (modelRoot.parent != transform)
             {
                 modelRoot.SetParent(transform, false);
             }
 
-            // Collect renderers and guarantee animated skinned meshes never cull off-screen
-            heroRenderers.Clear();
-            foreach (Renderer r in loadedModel.GetComponentsInChildren<Renderer>(true))
-            {
-                heroRenderers.Add(r);
-                if (r is SkinnedMeshRenderer smr)
-                {
-                    smr.updateWhenOffscreen = true;
-                }
-            }
+            RegisterAnimationsInto(loadedModel, importedAnimation, extraClips, out baseLegacyAnim, baseClipLookup);
+            legacyAnim = baseLegacyAnim;
+            clipLookup = baseClipLookup;
 
-            BindSkeletonSockets(modelRoot, rigMeta);
-            RegisterAnimations(loadedModel, importedAnimation, extraClips);
+            RefreshActiveRenderersAndSockets(loadedModel);
+            BuildContactShadowDisc();
 
-            // Start immediately in authentic martial-arts idle stance (never T-pose!)
+            springBone = gameObject.GetComponent<SF4SpringBone>() ?? gameObject.AddComponent<SF4SpringBone>();
+            springBone.BindFromModel(modelRoot);
+
             PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
             if (legacyAnim != null)
             {
                 legacyAnim.Sample();
             }
+        }
+
+        public void AttachAlternateForm(GameObject altModel, Animation altAnimation, AnimationClip[] altClips)
+        {
+            if (altModel == null) return;
+            beastModelGo = altModel;
+            if (beastModelGo.transform.parent != transform)
+            {
+                beastModelGo.transform.SetParent(transform, false);
+            }
+            RegisterAnimationsInto(beastModelGo, altAnimation, altClips, out beastLegacyAnim, beastClipLookup);
+            foreach (Renderer r in beastModelGo.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+            }
+            beastModelGo.SetActive(false);
+        }
+
+        public bool TransformToBeastForm()
+        {
+            if (beastModelGo == null || IsBeastForm) return false;
+            IsBeastForm = true;
+            if (baseModelGo != null) baseModelGo.SetActive(false);
+            beastModelGo.SetActive(true);
+            modelRoot = beastModelGo.transform;
+            legacyAnim = beastLegacyAnim;
+            clipLookup = beastClipLookup;
+            activeClipName = "";
+            desiredLocomotionClip = "";
+            RefreshActiveRenderersAndSockets(beastModelGo);
+            springBone?.BindFromModel(modelRoot);
+            PlayNormalizedClip("emperor_transition", fade: 0f, forceRestart: true, loop: false, fallback: "skill2");
+            return true;
+        }
+
+        public void ResetToBaseForm()
+        {
+            if (!IsBeastForm) return;
+            IsBeastForm = false;
+            if (beastModelGo != null) beastModelGo.SetActive(false);
+            if (baseModelGo != null) baseModelGo.SetActive(true);
+            modelRoot = baseModelGo != null ? baseModelGo.transform : null;
+            legacyAnim = baseLegacyAnim;
+            clipLookup = baseClipLookup;
+            activeClipName = "";
+            desiredLocomotionClip = "";
+            if (baseModelGo != null)
+            {
+                RefreshActiveRenderersAndSockets(baseModelGo);
+                springBone?.BindFromModel(modelRoot);
+            }
+            PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
         }
 
         public void TriggerHitRecoil(float directionSign, bool heavy, bool highHit = false, bool lowHit = false)
@@ -167,6 +230,13 @@ namespace BladeRift.SF4
             {
                 PlayNormalizedClip("hit", fade: 0.04f, forceRestart: true, loop: false);
             }
+        }
+
+        public void TriggerGuardImpactFlash()
+        {
+            impactFlashWeight = Mathf.Max(impactFlashWeight, 0.45f);
+            hitRecoilVel = -Facing * 8f;
+            hitRecoilAngle = Mathf.Clamp(hitRecoilAngle - Facing * 5f, -14f, 14f);
         }
 
         public void PlayMoveAnimation(MoveId move)
@@ -259,13 +329,10 @@ namespace BladeRift.SF4
 
             if (StunTicks > 0)
             {
-                if (IsGuarding)
+                if (IsGuarding && !string.Equals(desiredLocomotionClip, "guard", StringComparison.Ordinal))
                 {
-                    if (!string.Equals(desiredLocomotionClip, "guard", StringComparison.Ordinal))
-                    {
-                        desiredLocomotionClip = "guard";
-                        PlayNormalizedClip("guard", fade: 0.05f, forceRestart: false, loop: true, fallback: "idle");
-                    }
+                    desiredLocomotionClip = "guard";
+                    PlayNormalizedClip("guard", fade: 0.05f, forceRestart: false, loop: true, fallback: "idle");
                 }
                 return;
             }
@@ -292,7 +359,7 @@ namespace BladeRift.SF4
                 return;
             }
 
-            string restClip = IsGuarding && GuardLockoutTicks == 0 && ParryWindowTicks > 0 ? "guard" : "idle";
+            string restClip = (IsGuarding && GuardLockoutTicks == 0 && ParryWindowTicks > 0) ? "guard" : "idle";
             if (!string.Equals(desiredLocomotionClip, restClip, StringComparison.Ordinal))
             {
                 desiredLocomotionClip = restClip;
@@ -319,7 +386,7 @@ namespace BladeRift.SF4
                     HeroId.XuXiao => 1.86f,
                     HeroId.SunDeng => 1.84f,
                     HeroId.WuYong => 1.78f,
-                    _ => 1.24f
+                    _ => IsBeastForm ? 1.52f : 1.24f
                 };
                 curBase = transform.position + new Vector3(Facing * 0.22f, 1.12f, 0f);
                 curTip = curBase + new Vector3(Facing * reach, 0.08f, 0f);
@@ -357,11 +424,18 @@ namespace BladeRift.SF4
 
         public void UpdateVisuals(float dt, float shadowWorldBlend, bool hitStopFrozen, float animTimeScale)
         {
-            // Keep hero facing strictly along arena X axis (+90 = face right +X, -90 = face left -X)
             float baseYaw = Facing >= 0f ? 90f : -90f;
             transform.rotation = Quaternion.Euler(0f, baseYaw + facingYawOffsetDeg, 0f);
 
-            // Sync embedded glTF animation playback speed with Hit-Stop freeze & Phase-2 Slow-Mo!
+            // Grounded contact shadow disc glued to courtyard floor Y = 0.015 (scales smoothly with jump altitude!)
+            if (contactShadowDisc != null)
+            {
+                float alt = Mathf.Max(0f, transform.position.y);
+                contactShadowDisc.position = new Vector3(transform.position.x, 0.015f, transform.position.z);
+                float sc = Mathf.Lerp(1.38f, 0.72f, Mathf.Clamp01(alt / 2.6f));
+                contactShadowDisc.localScale = new Vector3(sc, sc, 1f);
+            }
+
             currentAnimSpeed = hitStopFrozen ? 0f : Mathf.Clamp(animTimeScale, 0.05f, 1.5f);
             if (legacyAnim != null && !string.IsNullOrEmpty(activeClipName))
             {
@@ -372,7 +446,6 @@ namespace BladeRift.SF4
                 }
             }
 
-            // Spring-damped directional hit recoil physics (applied cleanly in LateUpdate!)
             if (!hitStopFrozen)
             {
                 float springForce = -hitRecoilAngle * 145f - hitRecoilVel * 15f;
@@ -386,9 +459,10 @@ namespace BladeRift.SF4
             }
 
             impactFlashWeight = Mathf.MoveTowards(impactFlashWeight, 0f, dt * 6.5f);
+            float effectiveShadow = Mathf.Max(shadowWorldBlend, IsBeastForm ? 0.42f : 0f);
             Color rim = SF4HeroCatalog.SignatureHdrColor(Hero);
             mpb.SetFloat(ImpactFlashProp, impactFlashWeight);
-            mpb.SetFloat(ShadowBlendProp, shadowWorldBlend);
+            mpb.SetFloat(ShadowBlendProp, effectiveShadow);
             mpb.SetColor(RimColorProp, rim);
             for (int i = 0; i < heroRenderers.Count; i++)
             {
@@ -398,9 +472,7 @@ namespace BladeRift.SF4
 
         private void LateUpdate()
         {
-            // Apply additive hit-recoil ONLY after Unity's Animation component has written the fresh frame pose,
-            // preventing the cumulative 90-degree spine bend when recoil was previously applied in Update().
-            if (legacyAnim == null || !legacyAnim.isPlaying) return;
+            if (legacyAnim == null || !legacyAnim.isPlaying || currentAnimSpeed <= 0.01f) return;
             if (Mathf.Abs(hitRecoilAngle) > 0.08f)
             {
                 if (spineBone != null)
@@ -414,22 +486,67 @@ namespace BladeRift.SF4
             }
         }
 
-        private void RegisterAnimations(GameObject root, Animation importedAnim, AnimationClip[] extraClips)
+        private void BuildContactShadowDisc()
         {
-            legacyAnim = importedAnim != null ? importedAnim : root.GetComponentInChildren<Animation>(true);
-            if (legacyAnim == null && extraClips != null && extraClips.Length > 0)
-            {
-                legacyAnim = root.AddComponent<Animation>();
-            }
-            if (legacyAnim == null)
-            {
-                Debug.LogWarning($"[SF4FighterController] No Animation component found for {Hero}.");
-                return;
-            }
+            if (contactShadowDisc != null) return;
+            var disc = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            disc.name = $"SF4_ContactShadow_{SideIndex}";
+            var col = disc.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            disc.transform.SetParent(transform.parent != null ? transform.parent : transform, false);
+            disc.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            disc.transform.localScale = new Vector3(1.38f, 1.38f, 1f);
 
-            legacyAnim.playAutomatically = false;
-            legacyAnim.cullingType = AnimationCullingType.AlwaysAnimate;
-            clipLookup.Clear();
+            var mr = disc.GetComponent<MeshRenderer>();
+            Shader sh = Shader.Find("BladeRift/URP/SF4_ContactShadow");
+            if (mr != null && sh != null)
+            {
+                mr.sharedMaterial = new Material(sh);
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+            else if (mr != null)
+            {
+                disc.SetActive(false);
+            }
+            contactShadowDisc = disc.transform;
+        }
+
+        private void RefreshActiveRenderersAndSockets(GameObject activeGo)
+        {
+            heroRenderers.Clear();
+            foreach (Renderer r in activeGo.GetComponentsInChildren<Renderer>(true))
+            {
+                heroRenderers.Add(r);
+                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+            }
+            spineBone = null;
+            headBone = null;
+            weaponBaseBone = null;
+            weaponBaseMarker = null;
+            weaponTipMarker = null;
+            footRightBone = null;
+            footLeftBone = null;
+            BindSkeletonSockets(activeGo.transform, savedRigMeta);
+        }
+
+        private static void RegisterAnimationsInto(
+            GameObject root,
+            Animation importedAnim,
+            AnimationClip[] extraClips,
+            out Animation animOut,
+            Dictionary<string, string> lookup)
+        {
+            animOut = importedAnim != null ? importedAnim : root.GetComponentInChildren<Animation>(true);
+            if (animOut == null && extraClips != null && extraClips.Length > 0)
+            {
+                animOut = root.AddComponent<Animation>();
+            }
+            lookup.Clear();
+            if (animOut == null) return;
+
+            animOut.playAutomatically = false;
+            animOut.cullingType = AnimationCullingType.AlwaysAnimate;
 
             if (extraClips != null)
             {
@@ -438,14 +555,14 @@ namespace BladeRift.SF4
                     AnimationClip clip = extraClips[i];
                     if (clip == null) continue;
                     clip.legacy = true;
-                    if (legacyAnim.GetClip(clip.name) == null)
+                    if (animOut.GetClip(clip.name) == null)
                     {
-                        legacyAnim.AddClip(clip, clip.name);
+                        animOut.AddClip(clip, clip.name);
                     }
                 }
             }
 
-            foreach (AnimationState st in legacyAnim)
+            foreach (AnimationState st in animOut)
             {
                 if (st == null || st.clip == null) continue;
                 string rawName = st.name;
@@ -455,14 +572,12 @@ namespace BladeRift.SF4
                 st.clip.wrapMode = shouldLoop ? WrapMode.Loop : WrapMode.ClampForever;
                 st.wrapMode = st.clip.wrapMode;
 
-                if (!clipLookup.ContainsKey(rawName)) clipLookup[rawName] = rawName;
-                if (!string.IsNullOrEmpty(norm) && !clipLookup.ContainsKey(norm))
+                if (!lookup.ContainsKey(rawName)) lookup[rawName] = rawName;
+                if (!string.IsNullOrEmpty(norm) && !lookup.ContainsKey(norm))
                 {
-                    clipLookup[norm] = rawName;
+                    lookup[norm] = rawName;
                 }
             }
-
-            Debug.Log($"[SF4FighterController] {Hero} registered {clipLookup.Count} animation keys.");
         }
 
         private static string NormalizeClipKey(string raw)
@@ -471,6 +586,7 @@ namespace BladeRift.SF4
             string s = raw.Trim().ToLowerInvariant();
             string[] suffixes =
             {
+                "_liuquanwei_beast_rig", "_beast_rig",
                 "_wuyong_rig", "_xuxiao_rig", "_sundeng_rig", "_liuquanwei_rig",
                 "_rig", "_armature"
             };
@@ -510,10 +626,7 @@ namespace BladeRift.SF4
             {
                 st.wrapMode = loop ? WrapMode.Loop : WrapMode.ClampForever;
                 st.speed = currentAnimSpeed;
-                if (forceRestart)
-                {
-                    st.time = 0f;
-                }
+                if (forceRestart) st.time = 0f;
             }
 
             if (forceRestart || fade <= 0.001f || !legacyAnim.isPlaying)
@@ -560,7 +673,6 @@ namespace BladeRift.SF4
                 if (rigMeta != null && rigMeta.bladeBaseOffset != null && rigMeta.bladeBaseOffset.Length == 3 &&
                     rigMeta.bladeTipOffset != null && rigMeta.bladeTipOffset.Length == 3)
                 {
-                    // glTFast converts right-handed glTF local space to Unity left-handed by negating X
                     baseMarker.localPosition = new Vector3(-rigMeta.bladeBaseOffset[0], rigMeta.bladeBaseOffset[1], rigMeta.bladeBaseOffset[2]);
                     tipMarker.localPosition = new Vector3(-rigMeta.bladeTipOffset[0], rigMeta.bladeTipOffset[1], rigMeta.bladeTipOffset[2]);
                 }

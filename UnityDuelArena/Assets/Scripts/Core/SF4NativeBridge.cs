@@ -7,7 +7,8 @@ namespace BladeRift.SF4
     /// <summary>
     /// Native iOS Unity-as-a-Library (UAAL) bidirectional message bridge.
     /// SwiftUI host sends launch config, virtual stick/button events, and lifecycle commands via
-    /// UnitySendMessage("SF4NativeBridge", ...); Unity posts HUD snapshots and match outcomes back via C extern.
+    /// UnitySendMessage("SF4NativeBridge", ...); Unity posts HUD snapshots, Foley audio cues,
+    /// haptics, and match outcomes back via C extern.
     /// </summary>
     public sealed class SF4NativeBridge : MonoBehaviour
     {
@@ -39,13 +40,21 @@ namespace BladeRift.SF4
             public int p1Energy;
             public int p1Guard;
             public bool p1UltReady;
+            public int p1RangedCd;
+            public bool p1ShadowActive;
             public int p2Hp;
             public int p2MaxHp;
             public int p2Energy;
             public int p2Guard;
+            public bool p2ShadowActive;
             public int p1Wins;
             public int p2Wins;
+            public int roundNumber;
             public int comboHits;
+            public int comboDamage;
+            public int maxCombo;
+            public int counterHits;
+            public int parryCount;
             public string banner;
             public bool matchOver;
             public int winnerIndex;
@@ -60,6 +69,9 @@ namespace BladeRift.SF4
 
         [DllImport("__Internal")]
         private static extern void BladeRiftUnity_OnHapticEvent(int style, float intensity);
+
+        [DllImport("__Internal")]
+        private static extern void BladeRiftUnity_OnSoundEvent(string cueRaw, float volume, float pan);
 
         [DllImport("__Internal")]
         private static extern void BladeRiftUnity_OnMatchFinished(int winnerIndex);
@@ -136,6 +148,18 @@ namespace BladeRift.SF4
         {
 #if UNITY_IOS && !UNITY_EDITOR
             BladeRiftUnity_OnHapticEvent(style, Mathf.Clamp01(intensity));
+#endif
+        }
+
+        public void EmitSound(string cueRaw, float volume = 0.80f, float pan = 0f)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            if (!string.IsNullOrEmpty(cueRaw))
+            {
+                BladeRiftUnity_OnSoundEvent(cueRaw, Mathf.Clamp01(volume), Mathf.Clamp(pan, -1f, 1f));
+            }
+#else
+            _ = (cueRaw, volume, pan);
 #endif
         }
 

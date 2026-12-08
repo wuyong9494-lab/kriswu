@@ -33,6 +33,7 @@ namespace BladeRift.SF4.Editor
         {
             "BladeRift/URP/SF4_HeroPBR",
             "BladeRift/URP/SF4_Unlit",
+            "BladeRift/URP/SF4_ContactShadow",
             "BladeRift/URP/SF4_BladeSlash3D",
             "BladeRift/URP/SF4_ShockwaveDistortion",
             "BladeRift/URP/SF4_FlipbookVFX",
@@ -202,6 +203,14 @@ namespace BladeRift.SF4.Editor
 
                 if (shaderName.StartsWith("BladeRift/", StringComparison.Ordinal) && ShaderUtil.ShaderHasError(shader))
                 {
+                    var msgs = ShaderUtil.GetShaderMessages(shader);
+                    if (msgs != null)
+                    {
+                        foreach (var m in msgs)
+                        {
+                            Debug.LogError($"[SF4ShaderError] {shaderName} L{m.line} ({m.severity}): {m.message} {m.messageDetails}");
+                        }
+                    }
                     throw new Exception($"[SF4iOSFrameworkBuilder] Critical custom shader has HLSL compilation errors: {shaderName}");
                 }
 

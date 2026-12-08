@@ -2,8 +2,8 @@
 
 // Official Apple App Store-compliant Unity-as-a-Library (UAAL) C->Foundation bridge.
 // Compiled directly inside UnityFramework.framework so IL2CPP `[DllImport("__Internal")]`
-// links cleanly with zero undefined symbols, forwarding live combat HUD, haptics, and
-// lifecycle events to the SwiftUI host via standard NSNotificationCenter.
+// links cleanly with zero undefined symbols, forwarding live combat HUD, haptics,
+// 37-cue Foley audio events, and lifecycle events to the SwiftUI host via NSNotificationCenter.
 
 extern "C" {
 
@@ -39,6 +39,24 @@ void BladeRiftUnity_OnHapticEvent(int style, float intensity) {
             postNotificationName:@"BladeRiftUnity.OnHapticEvent"
                           object:nil
                         userInfo:@{ @"style": styleNum, @"intensity": intensityNum }];
+    });
+}
+
+void BladeRiftUnity_OnSoundEvent(const char* cueRaw, float volume, float pan) {
+    if (cueRaw == NULL) {
+        return;
+    }
+    NSString* cue = [NSString stringWithUTF8String:cueRaw];
+    if (cue == nil) {
+        return;
+    }
+    NSNumber* volNum = @(volume);
+    NSNumber* panNum = @(pan);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:@"BladeRiftUnity.OnSoundEvent"
+                          object:nil
+                        userInfo:@{ @"cue": cue, @"volume": volNum, @"pan": panNum }];
     });
 }
 

@@ -75,16 +75,109 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     let p1Energy: Int
     let p1Guard: Int
     let p1UltReady: Bool
+    let p1RangedCd: Int
+    let p1ShadowActive: Bool
     let p2Hp: Int
     let p2MaxHp: Int
     let p2Energy: Int
     let p2Guard: Int
+    let p2ShadowActive: Bool
     let p1Wins: Int
     let p2Wins: Int
+    let roundNumber: Int
     let comboHits: Int
+    let comboDamage: Int
+    let maxCombo: Int
+    let counterHits: Int
+    let parryCount: Int
     let banner: String
     let matchOver: Bool
     let winnerIndex: Int
+
+    init(
+        p1Hp: Int,
+        p1MaxHp: Int,
+        p1Energy: Int,
+        p1Guard: Int,
+        p1UltReady: Bool,
+        p1RangedCd: Int = 0,
+        p1ShadowActive: Bool = false,
+        p2Hp: Int,
+        p2MaxHp: Int,
+        p2Energy: Int,
+        p2Guard: Int,
+        p2ShadowActive: Bool = false,
+        p1Wins: Int,
+        p2Wins: Int,
+        roundNumber: Int = 1,
+        comboHits: Int,
+        comboDamage: Int = 0,
+        maxCombo: Int = 0,
+        counterHits: Int = 0,
+        parryCount: Int = 0,
+        banner: String,
+        matchOver: Bool,
+        winnerIndex: Int
+    ) {
+        self.p1Hp = p1Hp
+        self.p1MaxHp = p1MaxHp
+        self.p1Energy = p1Energy
+        self.p1Guard = p1Guard
+        self.p1UltReady = p1UltReady
+        self.p1RangedCd = p1RangedCd
+        self.p1ShadowActive = p1ShadowActive
+        self.p2Hp = p2Hp
+        self.p2MaxHp = p2MaxHp
+        self.p2Energy = p2Energy
+        self.p2Guard = p2Guard
+        self.p2ShadowActive = p2ShadowActive
+        self.p1Wins = p1Wins
+        self.p2Wins = p2Wins
+        self.roundNumber = roundNumber
+        self.comboHits = comboHits
+        self.comboDamage = comboDamage
+        self.maxCombo = maxCombo
+        self.counterHits = counterHits
+        self.parryCount = parryCount
+        self.banner = banner
+        self.matchOver = matchOver
+        self.winnerIndex = winnerIndex
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case p1Hp, p1MaxHp, p1Energy, p1Guard, p1UltReady, p1RangedCd, p1ShadowActive
+        case p2Hp, p2MaxHp, p2Energy, p2Guard, p2ShadowActive
+        case p1Wins, p2Wins, roundNumber
+        case comboHits, comboDamage, maxCombo, counterHits, parryCount
+        case banner, matchOver, winnerIndex
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        p1Hp = try c.decode(Int.self, forKey: .p1Hp)
+        p1MaxHp = try c.decode(Int.self, forKey: .p1MaxHp)
+        p1Energy = try c.decode(Int.self, forKey: .p1Energy)
+        p1Guard = try c.decode(Int.self, forKey: .p1Guard)
+        p1UltReady = try c.decode(Bool.self, forKey: .p1UltReady)
+        p1RangedCd = try c.decodeIfPresent(Int.self, forKey: .p1RangedCd) ?? 0
+        p1ShadowActive = try c.decodeIfPresent(Bool.self, forKey: .p1ShadowActive) ?? false
+        p2Hp = try c.decode(Int.self, forKey: .p2Hp)
+        p2MaxHp = try c.decode(Int.self, forKey: .p2MaxHp)
+        p2Energy = try c.decode(Int.self, forKey: .p2Energy)
+        p2Guard = try c.decode(Int.self, forKey: .p2Guard)
+        p2ShadowActive = try c.decodeIfPresent(Bool.self, forKey: .p2ShadowActive) ?? false
+        p1Wins = try c.decode(Int.self, forKey: .p1Wins)
+        p2Wins = try c.decode(Int.self, forKey: .p2Wins)
+        roundNumber = try c.decodeIfPresent(Int.self, forKey: .roundNumber) ?? 1
+        comboHits = try c.decode(Int.self, forKey: .comboHits)
+        comboDamage = try c.decodeIfPresent(Int.self, forKey: .comboDamage) ?? 0
+        maxCombo = try c.decodeIfPresent(Int.self, forKey: .maxCombo) ?? 0
+        counterHits = try c.decodeIfPresent(Int.self, forKey: .counterHits) ?? 0
+        parryCount = try c.decodeIfPresent(Int.self, forKey: .parryCount) ?? 0
+        banner = try c.decodeIfPresent(String.self, forKey: .banner) ?? ""
+        matchOver = try c.decode(Bool.self, forKey: .matchOver)
+        winnerIndex = try c.decode(Int.self, forKey: .winnerIndex)
+    }
 }
 
 /// Manages optional Unity-as-a-Library (`UnityFramework.xcframework`) runtime lifecycle.
@@ -96,12 +189,19 @@ final class DuelUnityRuntime: ObservableObject {
 
     @Published private(set) var latestHud: DuelUnityHudSnapshot?
     @Published private(set) var lastMatchWinnerIndex: Int?
+    @Published private(set) var isMatchPaused: Bool = false
     @Published var preferUnityRendererWhenBundled: Bool = true
+
+    /// Lightweight callback for UIKit controls (`DuelWeaponControls`) so 60Hz HUD updates refresh
+    /// Shadow/Ultimate/Ranged button gauges without triggering SwiftUI hierarchy relayouts.
+    var onHudSnapshotUpdated: ((DuelUnityHudSnapshot) -> Void)?
 
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var isSceneReady = false
     private var pendingLaunchPayload: DuelUnityLaunchPayload?
+    private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
+    private let heavyHaptic = UIImpactFeedbackGenerator(style: .heavy)
 
 #if canImport(UnityFramework)
     private var ufw: UnityFramework?
@@ -142,6 +242,20 @@ final class DuelUnityRuntime: ObservableObject {
             let intensity = (note.userInfo?["intensity"] as? NSNumber)?.floatValue ?? 0.7
             Task { @MainActor in
                 DuelUnityRuntime.shared.handleHapticEvent(style: style, intensity: intensity)
+            }
+        })
+        observers.append(nc.addObserver(
+            forName: Notification.Name("BladeRiftUnity.OnSoundEvent"),
+            object: nil,
+            queue: .main
+        ) { note in
+            let cueRaw = note.userInfo?["cue"] as? String
+            let volume = (note.userInfo?["volume"] as? NSNumber)?.floatValue ?? 0.80
+            let pan = (note.userInfo?["pan"] as? NSNumber)?.floatValue ?? 0.0
+            Task { @MainActor in
+                if let cueRaw {
+                    DuelUnityRuntime.shared.handleSoundEvent(cueRaw: cueRaw, volume: volume, pan: pan)
+                }
             }
         })
         observers.append(nc.addObserver(
@@ -217,6 +331,17 @@ final class DuelUnityRuntime: ObservableObject {
         pendingLaunchPayload = payload
         latestHud = nil
         lastMatchWinnerIndex = nil
+        isMatchPaused = false
+
+        // Activate native 37-cue Foley synthesizer + stage-themed adaptive Eastern martial BGM.
+        DuelOriginalSound.shared.setStageTheme(setup.stageTheme)
+        DuelOriginalSound.shared.setActive(true)
+        DuelAdaptiveBGM.shared.setStageTheme(setup.stageTheme)
+        DuelAdaptiveBGM.shared.setMode(.battle, paused: false)
+        DuelAdaptiveBGM.shared.updateCombatMood(shadowBlend: 0, intense: 0)
+        mediumHaptic.prepare()
+        heavyHaptic.prepare()
+
         if isSceneReady {
             flushPendingLaunch()
         } else {
@@ -240,17 +365,31 @@ final class DuelUnityRuntime: ObservableObject {
     }
 
     func pushInput(_ input: DuelUnityInputPayload) {
+        guard !isMatchPaused else { return }
         guard let json = encodeJSON(input) else { return }
         sendMessage(object: "SF4NativeBridge", method: "PushInputJson", message: json)
     }
 
     func togglePause() {
+        isMatchPaused.toggle()
+        DuelOriginalSound.shared.setActive(!isMatchPaused)
+        DuelAdaptiveBGM.shared.setMode(.battle, paused: isMatchPaused)
         sendMessage(object: "SF4NativeBridge", method: "TogglePause", message: "")
     }
 
     func requestRematch() {
         lastMatchWinnerIndex = nil
+        isMatchPaused = false
+        DuelOriginalSound.shared.setActive(true)
+        DuelAdaptiveBGM.shared.setMode(.battle, paused: false)
+        DuelAdaptiveBGM.shared.updateCombatMood(shadowBlend: 0, intense: 0)
         sendMessage(object: "SF4NativeBridge", method: "RequestRematch", message: "")
+    }
+
+    func stopMatchAudio() {
+        isMatchPaused = false
+        DuelOriginalSound.shared.setActive(false)
+        DuelAdaptiveBGM.shared.setMode(.stopped)
     }
 
     func pauseUnity(_ paused: Bool) {
@@ -292,13 +431,45 @@ final class DuelUnityRuntime: ObservableObject {
         isSceneReady = true
         pendingLaunchPayload = nil
         latestHud = snapshot
+
+        let shadowActive = snapshot.p1ShadowActive || snapshot.p2ShadowActive
+        let p1Low = Double(snapshot.p1Hp) / Double(max(1, snapshot.p1MaxHp)) < 0.30
+        let p2Low = Double(snapshot.p2Hp) / Double(max(1, snapshot.p2MaxHp)) < 0.30
+        let intense = snapshot.p1Wins >= 1 || snapshot.p2Wins >= 1 || p1Low || p2Low
+        DuelAdaptiveBGM.shared.updateCombatMood(
+            shadowBlend: shadowActive ? 1.0 : 0.0,
+            intense: intense ? 1.0 : 0.0
+        )
+        onHudSnapshotUpdated?(snapshot)
     }
 
     fileprivate func handleHapticEvent(style: Int, intensity: Float) {
         guard DuelControlPreferences.shared.hapticsEnabled else { return }
-        let feedbackStyle: UIImpactFeedbackGenerator.FeedbackStyle = style >= 1 ? .heavy : .medium
-        let generator = UIImpactFeedbackGenerator(style: feedbackStyle)
-        generator.impactOccurred(intensity: CGFloat(min(1.0, max(0.2, intensity))))
+        let clamped = CGFloat(min(1.0, max(0.2, intensity)))
+        if style >= 1 {
+            heavyHaptic.impactOccurred(intensity: clamped)
+            heavyHaptic.prepare()
+        } else {
+            mediumHaptic.impactOccurred(intensity: clamped)
+            mediumHaptic.prepare()
+        }
+    }
+
+    fileprivate func handleSoundEvent(cueRaw: String, volume: Float, pan: Float) {
+        guard let cue = DuelOriginalAudioPCM.Cue(rawValue: cueRaw) else { return }
+        DuelOriginalSound.shared.play(cue, volume: volume, pan: pan)
+        switch cue {
+        case .koFinishBoom:
+            DuelAdaptiveBGM.shared.triggerDucking(duration: 1.4)
+        case .phase2SlowMoBoom:
+            DuelAdaptiveBGM.shared.triggerDucking(duration: 1.2)
+        case .shunGokuSlash, .emperorVoidRoar:
+            DuelAdaptiveBGM.shared.triggerDucking(duration: 0.85)
+        case .roundGong:
+            DuelAdaptiveBGM.shared.triggerDucking(duration: 0.65)
+        default:
+            break
+        }
     }
 
     fileprivate func handleMatchFinished(winnerIndex: Int) {
@@ -335,17 +506,22 @@ struct DuelUnityArenaHostView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
+        DuelUnityRuntime.shared.stopMatchAudio()
         DuelUnityRuntime.shared.pauseUnity(true)
     }
 }
 
 /// Live SwiftUI HUD mirror driven by Unity `SF4CombatEngine` snapshots when Unity URP is active.
+/// Features SF4 delayed gold damage drain bars, guard integrity gauges, pulsing Shadow Energy,
+/// combo damage tracker, dynamic combat callout banners, and post-match telemetry summary.
 struct DuelUnityHudOverlay: View {
     let setup: DuelSetup
     let onExit: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var unity = DuelUnityRuntime.shared
     @State private var pauseOpen = false
+    @State private var p1DrainRatio: Double = 1.0
+    @State private var p2DrainRatio: Double = 1.0
 
     private var snap: DuelUnityHudSnapshot {
         unity.latestHud ?? DuelUnityHudSnapshot(
@@ -355,162 +531,354 @@ struct DuelUnityHudOverlay: View {
         )
     }
 
+    private var p1HpRatio: Double {
+        min(1.0, max(0.0, Double(snap.p1Hp) / Double(max(1, snap.p1MaxHp))))
+    }
+
+    private var p2HpRatio: Double {
+        min(1.0, max(0.0, Double(snap.p2Hp) / Double(max(1, snap.p2MaxHp))))
+    }
+
     var body: some View {
         ZStack {
             VStack(spacing: 8) {
-                HStack(alignment: .top, spacing: 14) {
-                    fighterGauge(
-                        name: setup.hero.name,
-                        hp: snap.p1Hp,
-                        maxHp: max(1, snap.p1MaxHp),
-                        energy: snap.p1Energy,
-                        wins: snap.p1Wins,
-                        ultReady: snap.p1UltReady,
-                        trailing: false
-                    )
-                    Button {
-                        pauseOpen.toggle()
-                        unity.togglePause()
-                    } label: {
-                        Image(systemName: pauseOpen ? "play.fill" : "pause.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(.black.opacity(0.65), in: Circle())
-                            .overlay(Circle().stroke(.white.opacity(0.28), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("暂停或继续对决")
-                    .accessibilityIdentifier("duel.unity.pause")
-                    fighterGauge(
-                        name: setup.opponentHero.name,
-                        hp: snap.p2Hp,
-                        maxHp: max(1, snap.p2MaxHp),
-                        energy: snap.p2Energy,
-                        wins: snap.p2Wins,
-                        ultReady: snap.p2Energy >= 100,
-                        trailing: true
-                    )
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 10)
-
+                topHudBar
                 if !snap.banner.isEmpty {
-                    Text(snap.banner)
-                        .font(.system(size: 16, weight: .black))
-                        .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.48))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.72), in: Capsule())
-                        .overlay(Capsule().stroke(Color(red: 0.95, green: 0.78, blue: 0.36).opacity(0.7), lineWidth: 1))
-                        .allowsHitTesting(false)
+                    calloutBanner(snap.banner)
                 }
-
                 if snap.comboHits >= 2 {
-                    HStack {
-                        Text("\(snap.comboHits) 连击")
-                            .font(.system(size: 20, weight: .black, design: .rounded))
-                            .foregroundStyle(Color(red: 0.40, green: 0.92, blue: 1.0))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
-                            .background(.black.opacity(0.60), in: Capsule())
-                        Spacer()
-                    }
-                    .padding(.horizontal, 22)
-                    .allowsHitTesting(false)
+                    comboCounter
                 }
-
                 Spacer()
             }
 
             if pauseOpen || snap.matchOver {
-                VStack(spacing: 14) {
-                    Text(snap.matchOver ? (snap.winnerIndex == 0 ? "胜 利" : "战 败") : "对决已暂停")
-                        .font(.system(size: 24, weight: .black))
-                        .foregroundStyle(Color(red: 0.96, green: 0.82, blue: 0.44))
-                    Text("Unity URP 暗影引擎")
-                        .font(.caption.bold())
-                        .foregroundStyle(.white.opacity(0.72))
-                    HStack(spacing: 12) {
-                        if !snap.matchOver {
-                            Button("继续战斗") {
-                                pauseOpen = false
-                                unity.togglePause()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .accessibilityLabel("继续战斗")
-                        }
-                        Button("再来一局") {
-                            pauseOpen = false
-                            unity.requestRematch()
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("再来一局")
-                        Button("返回大厅") {
-                            pauseOpen = false
-                            unity.pauseUnity(true)
-                            if let onExit { onExit() } else { dismiss() }
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.red)
-                        .accessibilityLabel("返回大厅")
-                    }
-                }
-                .padding(24)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.55), lineWidth: 1)
-                )
+                overlayModalCard
             }
         }
+        .onChange(of: snap.p1Hp) { _, _ in
+            let nextRatio = p1HpRatio
+            if nextRatio > p1DrainRatio {
+                p1DrainRatio = nextRatio
+            } else {
+                withAnimation(.easeOut(duration: 0.55).delay(0.18)) {
+                    p1DrainRatio = nextRatio
+                }
+            }
+        }
+        .onChange(of: snap.p2Hp) { _, _ in
+            let nextRatio = p2HpRatio
+            if nextRatio > p2DrainRatio {
+                p2DrainRatio = nextRatio
+            } else {
+                withAnimation(.easeOut(duration: 0.55).delay(0.18)) {
+                    p2DrainRatio = nextRatio
+                }
+            }
+        }
+        .onChange(of: snap.roundNumber) { _, _ in
+            p1DrainRatio = p1HpRatio
+            p2DrainRatio = p2HpRatio
+        }
+    }
+
+    private var topHudBar: some View {
+        HStack(alignment: .top, spacing: 12) {
+            fighterGauge(
+                name: setup.hero.name,
+                hpRatio: p1HpRatio,
+                drainRatio: p1DrainRatio,
+                guardMeter: snap.p1Guard,
+                energy: snap.p1Energy,
+                wins: snap.p1Wins,
+                ultReady: snap.p1UltReady,
+                shadowActive: snap.p1ShadowActive,
+                trailing: false
+            )
+            VStack(spacing: 4) {
+                Button {
+                    pauseOpen.toggle()
+                    unity.togglePause()
+                } label: {
+                    Image(systemName: pauseOpen ? "play.fill" : "pause.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(.black.opacity(0.68), in: Circle())
+                        .overlay(Circle().stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.42), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("暂停或继续对决")
+                .accessibilityIdentifier("duel.unity.pause")
+
+                Text("R\(max(1, snap.roundNumber))")
+                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .foregroundStyle(Color(red: 0.96, green: 0.84, blue: 0.52))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.black.opacity(0.62), in: Capsule())
+                    .allowsHitTesting(false)
+            }
+            fighterGauge(
+                name: setup.opponentHero.name,
+                hpRatio: p2HpRatio,
+                drainRatio: p2DrainRatio,
+                guardMeter: snap.p2Guard,
+                energy: snap.p2Energy,
+                wins: snap.p2Wins,
+                ultReady: snap.p2Energy >= 100,
+                shadowActive: snap.p2ShadowActive,
+                trailing: true
+            )
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+    }
+
+    private func calloutBanner(_ text: String) -> some View {
+        let accent = bannerAccentColor(for: text)
+        return Text(text)
+            .font(.system(size: 17, weight: .black))
+            .tracking(1.2)
+            .foregroundStyle(accent)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 7)
+            .background(.black.opacity(0.76), in: Capsule())
+            .overlay(Capsule().stroke(accent.opacity(0.75), lineWidth: 1.2))
+            .shadow(color: accent.opacity(0.45), radius: 10, x: 0, y: 0)
+            .allowsHitTesting(false)
+    }
+
+    private func bannerAccentColor(for text: String) -> Color {
+        if text.contains("奥义") || text.contains("瞬狱") || text.contains("裁决") || text.contains("擎天") || text.contains("虚空") {
+            return Color(red: 0.40, green: 0.94, blue: 1.0)
+        }
+        if text.contains("弹反") || text.contains("拼刀") || text.contains("拆投") {
+            return Color(red: 0.62, green: 0.96, blue: 1.0)
+        }
+        if text.contains("破招") || text.contains("破防") || text.contains("撞墙") {
+            return Color(red: 1.0, green: 0.44, blue: 0.24)
+        }
+        if text.contains("暗影化身") || text.contains("暗影兽") {
+            return Color(red: 0.80, green: 0.46, blue: 1.0)
+        }
+        return Color(red: 0.98, green: 0.86, blue: 0.48)
+    }
+
+    private var comboCounter: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(snap.comboHits) 连击")
+                    .font(.system(size: 22, weight: .black, design: .rounded))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [Color(red: 0.46, green: 0.96, blue: 1.0), Color(red: 0.98, green: 0.86, blue: 0.42)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                if snap.comboDamage > 0 {
+                    Text("\(snap.comboDamage) 伤害")
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.86))
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.64), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color(red: 0.40, green: 0.92, blue: 1.0).opacity(0.55), lineWidth: 1)
+            )
+            Spacer()
+        }
+        .padding(.horizontal, 22)
+        .allowsHitTesting(false)
+    }
+
+    private var overlayModalCard: some View {
+        VStack(spacing: 14) {
+            Text(snap.matchOver ? (snap.winnerIndex == 0 ? "胜 利" : "战 败") : "对决已暂停")
+                .font(.system(size: 26, weight: .black))
+                .foregroundStyle(
+                    snap.matchOver && snap.winnerIndex != 0
+                        ? Color(red: 0.96, green: 0.42, blue: 0.36)
+                        : Color(red: 0.96, green: 0.82, blue: 0.44)
+                )
+            Text("Unity URP 暗影引擎 · 局分 \(snap.p1Wins) : \(snap.p2Wins)")
+                .font(.caption.bold())
+                .foregroundStyle(.white.opacity(0.76))
+
+            if snap.matchOver {
+                HStack(spacing: 14) {
+                    telemetryPill(title: "最大连击", value: "\(snap.maxCombo)")
+                    telemetryPill(title: "破招", value: "\(snap.counterHits)")
+                    telemetryPill(title: "精准弹反", value: "\(snap.parryCount)")
+                }
+                .padding(.vertical, 2)
+            }
+
+            HStack(spacing: 12) {
+                if !snap.matchOver {
+                    Button("继续战斗") {
+                        pauseOpen = false
+                        unity.togglePause()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("继续战斗")
+                    .accessibilityIdentifier("duel.unity.resume")
+                }
+                Button("再来一局") {
+                    pauseOpen = false
+                    p1DrainRatio = 1.0
+                    p2DrainRatio = 1.0
+                    unity.requestRematch()
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("再来一局")
+                .accessibilityIdentifier("duel.unity.rematch")
+                Button("返回大厅") {
+                    pauseOpen = false
+                    unity.stopMatchAudio()
+                    unity.pauseUnity(true)
+                    if let onExit { onExit() } else { dismiss() }
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .accessibilityLabel("返回大厅")
+                .accessibilityIdentifier("duel.unity.exit")
+            }
+        }
+        .padding(24)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.55), lineWidth: 1)
+        )
+    }
+
+    private func telemetryPill(title: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 18, weight: .black, design: .rounded))
+                .foregroundStyle(Color(red: 0.44, green: 0.94, blue: 1.0))
+            Text(title)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(0.72))
+        }
+        .frame(minWidth: 64)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func fighterGauge(
         name: String,
-        hp: Int,
-        maxHp: Int,
+        hpRatio: Double,
+        drainRatio: Double,
+        guardMeter: Int,
         energy: Int,
         wins: Int,
         ultReady: Bool,
+        shadowActive: Bool,
         trailing: Bool
     ) -> some View {
-        let hpRatio = min(1.0, max(0.0, Double(hp) / Double(maxHp)))
         let energyRatio = min(1.0, max(0.0, Double(energy) / 100.0))
-        return VStack(alignment: trailing ? .trailing : .leading, spacing: 4) {
+        let guardRatio = min(1.0, max(0.0, Double(guardMeter) / 1000.0))
+        let guardDanger = guardMeter < 260
+        let align: Alignment = trailing ? .trailing : .leading
+        return VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
             HStack(spacing: 6) {
-                if trailing { roundDots(wins: wins) }
+                if trailing {
+                    statusChip(ultReady: ultReady, shadowActive: shadowActive)
+                    roundDots(wins: wins)
+                }
                 Text(name)
                     .font(.system(size: 12, weight: .heavy))
                     .foregroundStyle(.white)
-                if !trailing { roundDots(wins: wins) }
+                if !trailing {
+                    roundDots(wins: wins)
+                    statusChip(ultReady: ultReady, shadowActive: shadowActive)
+                }
             }
+
+            // SF4 Health Bar + Delayed Gold Drain Layer
             GeometryReader { geo in
-                ZStack(alignment: trailing ? .trailing : .leading) {
-                    Capsule().fill(.black.opacity(0.62))
+                ZStack(alignment: align) {
+                    Capsule().fill(.black.opacity(0.68))
+                    Capsule()
+                        .fill(Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.92))
+                        .frame(width: geo.size.width * max(hpRatio, drainRatio))
                     Capsule()
                         .fill(LinearGradient(
-                            colors: [Color(red: 0.88, green: 0.22, blue: 0.20), Color(red: 0.98, green: 0.64, blue: 0.22)],
+                            colors: hpRatio < 0.28
+                                ? [Color(red: 0.96, green: 0.16, blue: 0.18), Color(red: 1.0, green: 0.42, blue: 0.18)]
+                                : [Color(red: 0.86, green: 0.20, blue: 0.20), Color(red: 0.98, green: 0.64, blue: 0.22)],
                             startPoint: .leading,
                             endPoint: .trailing
                         ))
                         .frame(width: geo.size.width * hpRatio)
                 }
-                .overlay(Capsule().stroke(.white.opacity(0.28), lineWidth: 1))
+                .overlay(Capsule().stroke(.white.opacity(0.32), lineWidth: 1))
             }
-            .frame(height: 11)
+            .frame(height: 12)
 
+            // Guard Integrity Meter (silver-gold -> warning crimson when near Guard Break)
             GeometryReader { geo in
-                ZStack(alignment: trailing ? .trailing : .leading) {
-                    Capsule().fill(.black.opacity(0.55))
+                ZStack(alignment: align) {
+                    Capsule().fill(.black.opacity(0.48))
                     Capsule()
-                        .fill(ultReady ? Color(red: 0.42, green: 0.94, blue: 1.0) : Color(red: 0.22, green: 0.62, blue: 0.96))
+                        .fill(guardDanger ? Color(red: 1.0, green: 0.28, blue: 0.24) : Color(red: 0.88, green: 0.84, blue: 0.72))
+                        .frame(width: geo.size.width * guardRatio)
+                }
+            }
+            .frame(height: 3.5)
+
+            // Shadow Energy Bar (blue -> electric ice-cyan / gold glow at 100%)
+            GeometryReader { geo in
+                ZStack(alignment: align) {
+                    Capsule().fill(.black.opacity(0.58))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: (ultReady || shadowActive)
+                                    ? [Color(red: 0.24, green: 0.88, blue: 1.0), Color(red: 0.92, green: 0.98, blue: 1.0)]
+                                    : [Color(red: 0.16, green: 0.50, blue: 0.92), Color(red: 0.32, green: 0.80, blue: 1.0)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
                         .frame(width: geo.size.width * energyRatio)
                 }
+                .overlay(
+                    Capsule().stroke(
+                        (ultReady || shadowActive) ? Color(red: 0.44, green: 0.95, blue: 1.0).opacity(0.85) : .clear,
+                        lineWidth: 0.8
+                    )
+                )
             }
             .frame(height: 6)
         }
         .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func statusChip(ultReady: Bool, shadowActive: Bool) -> some View {
+        if shadowActive {
+            Text("暗影态")
+                .font(.system(size: 9, weight: .black))
+                .foregroundStyle(Color(red: 0.44, green: 0.96, blue: 1.0))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(Color(red: 0.08, green: 0.26, blue: 0.36).opacity(0.85), in: Capsule())
+        } else if ultReady {
+            Text("奥义满")
+                .font(.system(size: 9, weight: .black))
+                .foregroundStyle(Color(red: 1.0, green: 0.88, blue: 0.36))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(Color(red: 0.32, green: 0.22, blue: 0.06).opacity(0.88), in: Capsule())
+        }
     }
 
     private func roundDots(wins: Int) -> some View {

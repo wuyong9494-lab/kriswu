@@ -9,12 +9,11 @@ namespace BladeRift.SF4
 {
     /// <summary>
     /// Scene bootstrapper for the Unity URP SF4-parity combat engine:
-    /// - Configures URP Main Camera, calibrated 3-point sculptural lighting, and ACES + HDR Bloom post-processing.
-    /// - Loads stage GLBs and hero GLBs asynchronously via glTFast using our custom `SF4GltfMaterialGenerator`
-    ///   (100% real PBR + unlit sky cyclorama textures, ZERO stripped pink/magenta error shaders).
-    /// - Aligns SceneKit-authored stage GLBs (centered at glTF X=+5, sky at glTF -Z) into Unity arena space
-    ///   (`pos=(-5,0,0), rot=Euler(0,180,0)`) so the temple ruins, braziers & painted sky panorama frame both fighters.
-    /// - Uses `GameObjectInstantiator` + `AnimationMethod.Legacy` so all 34–37 embedded martial arts clips play smoothly.
+    /// - Configures URP Main Camera, calibrated 3-point sculptural lighting, HDR Reflection Cubemap IBL,
+    ///   living stage GPU particles, and ACES + HDR Bloom post-processing.
+    /// - Loads stage GLBs, hero GLBs, alternate Shadow Beast GLB, and 3D hero signature props via glTFast
+    ///   using our custom `SF4GltfMaterialGenerator` (zero stripped magenta shaders!).
+    /// - Aligns SceneKit-authored stage GLBs into Unity arena space (`pos=(-5,0,0), rot=Euler(0,180,0)`).
     /// </summary>
     public sealed class SF4ArenaBootstrap : MonoBehaviour
     {
@@ -27,6 +26,8 @@ namespace BladeRift.SF4
         private Camera mainCamera;
         private SF4HitFeelDirector hitFeel;
         private SF4VFXPool vfxPool;
+        private SF4StageAtmosphere stageAtmosphere;
+        private SF4HeroPropsDirector propsDirector;
         private SF4CombatEngine combatEngine;
         private GameObject stageContainer;
         private GameObject fighterContainer;
@@ -100,7 +101,6 @@ namespace BladeRift.SF4
             mainCamera.nearClipPlane = 0.12f;
             mainCamera.farClipPlane = 180f;
 
-            // Calibrated 3/4 sculptural key sunlight (warm directional highlights + grounded soft shadows, zero white washout)
             var sunGo = new GameObject("SF4_KeySunLight");
             sunGo.transform.SetParent(transform, false);
             sunGo.transform.rotation = Quaternion.Euler(38f, -34f, 0f);
@@ -113,7 +113,6 @@ namespace BladeRift.SF4
             keySunLight.shadowBias = 0.03f;
             keySunLight.shadowNormalBias = 0.35f;
 
-            // Cool steel-sky 3/4 portrait face fill light (natural readable faces without flattening depth)
             var fillGo = new GameObject("SF4_PortraitFillLight");
             fillGo.transform.SetParent(transform, false);
             fillGo.transform.rotation = Quaternion.Euler(20f, 42f, 0f);
@@ -123,7 +122,6 @@ namespace BladeRift.SF4
             fillLight.intensity = 0.48f;
             fillLight.shadows = LightShadows.None;
 
-            // Subtle back-edge rim kicker separating fighter silhouettes cleanly against temple ruins
             var rimGo = new GameObject("SF4_RimKickerLight");
             rimGo.transform.SetParent(transform, false);
             rimGo.transform.rotation = Quaternion.Euler(24f, 160f, 0f);
@@ -154,6 +152,14 @@ namespace BladeRift.SF4
             vfxPool = vfxGo.AddComponent<SF4VFXPool>();
             vfxPool.Initialize();
 
+            var atmoGo = new GameObject("SF4_StageAtmosphere");
+            atmoGo.transform.SetParent(transform, false);
+            stageAtmosphere = atmoGo.AddComponent<SF4StageAtmosphere>();
+
+            var propsGo = new GameObject("SF4_HeroPropsDirector");
+            propsGo.transform.SetParent(transform, false);
+            propsDirector = propsGo.AddComponent<SF4HeroPropsDirector>();
+
             var engineGo = new GameObject("SF4_CombatEngine");
             engineGo.transform.SetParent(transform, false);
             combatEngine = engineGo.AddComponent<SF4CombatEngine>();
@@ -167,6 +173,7 @@ namespace BladeRift.SF4
             {
                 Application.targetFrameRate = 60;
                 ApplyStageLightingPreset(cfg.stageTheme);
+                stageAtmosphere.ConfigureForStage(cfg.stageTheme);
 
                 if (stageContainer != null) Destroy(stageContainer);
                 if (fighterContainer != null) Destroy(fighterContainer);
@@ -180,7 +187,9 @@ namespace BladeRift.SF4
                 var p1 = await SpawnFighterAsync(cfg.playerHero, 0, assetRoot, fighterContainer.transform);
                 var p2 = await SpawnFighterAsync(cfg.opponentHero, 1, assetRoot, fighterContainer.transform);
 
-                combatEngine.BeginMatch(cfg, p1, p2, hitFeel, vfxPool);
+                await propsDirector.PreloadForFightersAsync(p1, p2, assetRoot);
+
+                combatEngine.BeginMatch(cfg, p1, p2, hitFeel, vfxPool, stageAtmosphere, propsDirector);
             }
             catch (Exception ex)
             {
@@ -271,16 +280,9 @@ namespace BladeRift.SF4
                 bool ok = await gltf.Load(ToFileUri(stagePath), importSettings);
                 if (ok && await gltf.InstantiateMainSceneAsync(parent))
                 {
-                    // CRITICAL COORDINATE ALIGNMENT:
-                    // Stage GLBs are authored in right-handed glTF centered at X=+5 with the temple/braziers/sky at -Z.
-                    // glTFast converts right-handed -> left-handed by negating X (center -> -5, sky stays -Z).
-                    // Rotating 180 deg around Y maps (-x_g, y_g, z_g) -> (+x_g, y_g, -z_g), and shifting X by -5
-                    // places stage center cleanly at (0, 0, 0) with braziers (+3), cloister (+10) & sky panorama (+15..+22)
-                    // directly behind the fighters for our camera at Z = -5.15 looking toward +Z!
                     parent.position = new Vector3(-5.0f, 0f, 0f);
                     parent.rotation = Quaternion.Euler(0f, 180f, 0f);
 
-                    // Prevent sky cyclorama from casting shadows across the sunlit arena floor
                     foreach (Renderer r in parent.GetComponentsInChildren<Renderer>(true))
                     {
                         string rn = r.name.ToLowerInvariant();
@@ -294,7 +296,6 @@ namespace BladeRift.SF4
                 }
             }
 
-            // Clean stone arena fallback so standalone editor testing always renders grounded shadows
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
             floor.name = "SF4_FallbackStoneFloor";
             floor.transform.SetParent(parent, false);
@@ -340,7 +341,6 @@ namespace BladeRift.SF4
                     {
                         string rawJson = File.ReadAllText(metaPath);
                         rigMeta = JsonUtility.FromJson<SF4FighterController.HeroRigMetadata>(rawJson);
-                        // JSON without explicit "embeddedWeapons" key belongs to standalone-weapon pack
                         if (rigMeta != null && !rawJson.Contains("embeddedWeapons"))
                         {
                             rigMeta.embeddedWeapons = false;
@@ -387,11 +387,48 @@ namespace BladeRift.SF4
                 }
             }
 
-            // Initialize animations FIRST (sampling idle stance) so height normalization measures combat stance, not T-pose!
             ctrl.Initialize(hero, sideIndex, modelHolder, legacyAnim, clips, rigMeta);
 
             float targetHeight = (rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f;
             NormalizeHeroHeightAndGround(modelHolder.transform, targetHeight);
+
+            // Preload Liu Quanwei's 3D Shadow Beast alternate form at match start (zero hitch mid-fight!)
+            if (hero == HeroId.LiuQuanwei)
+            {
+                string beastName = (rigMeta != null && !string.IsNullOrWhiteSpace(rigMeta.alternateFormFile))
+                    ? (rigMeta.alternateFormFile.EndsWith(".glb", StringComparison.OrdinalIgnoreCase)
+                        ? rigMeta.alternateFormFile : rigMeta.alternateFormFile + ".glb")
+                    : "DuelChar_liuQuanwei_beast.glb";
+                string beastPath = FindGlbPath(assetRoot, beastName);
+                if (!string.IsNullOrEmpty(beastPath))
+                {
+                    var beastHolder = new GameObject("BeastModel");
+                    beastHolder.transform.SetParent(rootGo.transform, false);
+                    var bMatGen = new SF4GltfMaterialGenerator(isHero: true);
+                    var bGltf = new GltfImport(materialGenerator: bMatGen);
+                    var bImport = new ImportSettings { AnimationMethod = AnimationMethod.Legacy, GenerateMipMaps = true };
+                    if (await bGltf.Load(ToFileUri(beastPath), bImport))
+                    {
+                        var bInst = new GameObjectInstantiator(bGltf, beastHolder.transform, null,
+                            new InstantiationSettings { SkinUpdateWhenOffscreen = true });
+                        if (await bGltf.InstantiateMainSceneAsync(bInst))
+                        {
+                            var bAnim = bInst.SceneInstance?.LegacyAnimation ?? beastHolder.GetComponentInChildren<Animation>(true);
+                            var bClips = bGltf.GetAnimationClips();
+                            if (bAnim != null && bClips != null && bClips.Length > 0)
+                            {
+                                bAnim.Play(bClips[0].name);
+                                bAnim.Sample();
+                            }
+                            NormalizeHeroHeightAndGround(beastHolder.transform, targetHeight * 1.12f);
+                            ctrl.AttachAlternateForm(beastHolder, bAnim, bClips);
+                        }
+                        else Destroy(beastHolder);
+                    }
+                    else Destroy(beastHolder);
+                }
+            }
+
             return ctrl;
         }
 
@@ -460,7 +497,6 @@ namespace BladeRift.SF4
             float scale = Mathf.Clamp(targetHeight / h, 0.15f, 6.0f);
             modelRoot.localScale = Vector3.one * scale;
 
-            // Compute grounded Y offset mathematically from pre-scaled minY (immune to stale SkinnedMeshRenderer bounds!)
             float rootWorldY = modelRoot.parent != null ? modelRoot.parent.position.y : 0f;
             float localMinY = bounds.min.y - rootWorldY;
             modelRoot.localPosition = new Vector3(0f, -localMinY * scale, 0f);

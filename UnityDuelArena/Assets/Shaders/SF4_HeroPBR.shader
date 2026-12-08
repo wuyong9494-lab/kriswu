@@ -91,6 +91,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half4  _EmissionColor;
                 half   _AlphaClip;
                 half   _Cutoff;
+                half   _Cull;
                 half   _EdgeWearStrength;
                 half   _AnisoHighlight;
                 half   _SkinWrap;
@@ -116,7 +117,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 return OUT;
             }
 
-            half4 frag(Varyings IN, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC) : SV_Target
+            half4 frag(Varyings IN) : SV_Target
             {
                 half4 albedoTex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv) * _BaseColor;
                 if (_AlphaClip > 0.5h)
@@ -135,41 +136,36 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half metalMask = smoothstep(0.30h, 0.70h, metallic);
                 half smoothness = saturate(1.0h - clamp(roughness, 0.12h, 0.96h));
 
-                // Flip geometric normal cleanly for double-sided capes, banners & foliage
-                half3 geoN = normalize(IN.normalWS);
-                geoN = IS_FRONT_VFACE(cullFace, geoN, -geoN);
-
-                half3 N = geoN;
-                if (_HasNormalMap > 0.5h)
-                {
-                    float tanLenSq = dot(IN.tangentWS.xyz, IN.tangentWS.xyz);
-                    if (tanLenSq > 1e-4)
-                    {
-                        // glTFast loads PNG/JPG normal maps as linear RGBA32 RGB tangent normals [0..1]
-                        half3 rawN = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, IN.uv).rgb * 2.0h - 1.0h;
-                        rawN.xy *= _BumpScale;
-                        half3 nTS = normalize(rawN);
-                        half3 T = normalize(IN.tangentWS.xyz);
-                        half3 B = normalize(cross(geoN, T) * (IN.tangentWS.w >= 0.0h ? 1.0h : -1.0h));
-                        N = normalize(mul(nTS, half3x3(T, B, geoN)));
-                    }
-                }
                 half3 V = normalize(GetWorldSpaceViewDir(IN.positionWS));
-
-                // Subtle forged-steel curvature edge wear (heroes metallic armor only)
-                half3 albedo = albedoTex.rgb;
-                if (_EdgeWearStrength > 0.001h && metalMask > 0.05h)
+                half3 geoN = normalize(IN.normalWS);
+                // Clean cross-platform double-sided normal flip for capes, banners & foliage
+                if (_Cull < 0.5h && dot(geoN, V) < 0.0h)
                 {
-                    half3 dNdx = ddx(N);
-                    half3 dNdy = ddy(N);
-                    half curvature = saturate((length(dNdx) + length(dNdy)) * 3.2h);
-                    half edgeWear = curvature * metalMask * _EdgeWearStrength * ao;
-                    albedo += edgeWear * half3(0.18h, 0.20h, 0.24h);
+                    geoN = -geoN;
                 }
 
-                // URP PBR lighting + soft shadows + additional lights + SH ambient
+                // Always sample normal map outside divergent control flow (Metal/SPIR-V gradient safety)
+                half3 rawN = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, IN.uv).rgb * 2.0h - 1.0h;
+                rawN.xy *= _BumpScale;
+                half3 nTS = normalize(rawN + half3(0.0h, 0.0h, 1e-4h));
+                float tanLenSq = dot(IN.tangentWS.xyz, IN.tangentWS.xyz);
+                half3 safeT = (tanLenSq > 1e-4) ? (half3)normalize(IN.tangentWS.xyz) : half3(1.0h, 0.0h, 0.0h);
+                half3 safeB = normalize(cross(geoN, safeT) * (IN.tangentWS.w >= 0.0 ? 1.0h : -1.0h) + half3(0.0h, 1e-4h, 0.0h));
+                half3 mappedN = normalize(mul(nTS, half3x3(safeT, safeB, geoN)));
+                half useNormal = step(0.5h, _HasNormalMap) * step(1e-4h, (half)tanLenSq);
+                half3 N = normalize(lerp(geoN, mappedN, useNormal));
+
+                // Unconditional screen-space derivatives (NEVER inside a pixel-varying branch!)
+                half3 dNdx = ddx(N);
+                half3 dNdy = ddy(N);
+                half curvature = saturate((length(dNdx) + length(dNdy)) * 3.2h);
+                half edgeWear = curvature * metalMask * _EdgeWearStrength * ao;
+                half3 albedo = albedoTex.rgb + edgeWear * half3(0.18h, 0.20h, 0.24h);
+
+                // URP PBR lighting + soft shadows + additional lights + custom HDR reflection cubemap IBL
                 InputData inputData = (InputData)0;
                 inputData.positionWS = IN.positionWS;
+                inputData.positionCS = IN.positionCS;
                 inputData.normalWS = N;
                 inputData.viewDirectionWS = V;
                 inputData.shadowCoord = TransformWorldToShadowCoord(IN.positionWS);
@@ -191,42 +187,21 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half ndl = dot(N, mainLight.direction);
 
                 // Sculpted 3/4 portrait subsurface wrap on skin (warm natural faces, zero washed-out white)
-                if (_SkinWrap > 0.001h)
-                {
-                    half wrap = saturate((ndl + _SkinWrap) / (1.0h + _SkinWrap));
-                    half subScatter = saturate(wrap - max(0.0h, ndl)) * _SkinWrap * 0.85h;
-                    lit.rgb += albedo * mainLight.color * half3(1.0h, 0.44h, 0.30h) * subScatter * ao;
-                }
+                half wrap = saturate((ndl + max(_SkinWrap, 0.001h)) / (1.0h + max(_SkinWrap, 0.001h)));
+                half subScatter = saturate(wrap - max(0.0h, ndl)) * _SkinWrap * 0.85h;
+                lit.rgb += albedo * mainLight.color * half3(1.0h, 0.44h, 0.30h) * subScatter * ao;
 
-                // Forged steel anisotropic glint on hero armor/blades
-                if (_AnisoHighlight > 0.001h && metalMask > 0.05h)
-                {
-                    float tanLenSq = dot(IN.tangentWS.xyz, IN.tangentWS.xyz);
-                    if (tanLenSq > 1e-4)
-                    {
-                        half3 H = normalize(mainLight.direction + V);
-                        half aniso = pow(saturate(1.0h - abs(dot(normalize(IN.tangentWS.xyz), H))), 12.0h) * max(0.0h, ndl);
-                        lit.rgb += mainLight.color * aniso * metalMask * _AnisoHighlight * ao * 0.45h;
-                    }
-                }
+                // Forged steel anisotropic catchlight band across armor & weapons
+                half3 H = normalize(mainLight.direction + V);
+                half aniso = pow(saturate(1.0h - abs(dot(safeT, H))), 12.0h) * max(0.0h, ndl) * step(1e-4h, (half)tanLenSq);
+                lit.rgb += mainLight.color * aniso * metalMask * _AnisoHighlight * ao * 0.45h;
 
-                // Controlled silhouette rim in normal combat; dramatic HDR surge only during Shadow World / Hit-Flash
+                // Controlled silhouette rim in normal combat; vivid HDR aura surge during Shadow World / Hit-Flash
                 half fresnel = pow(1.0h - saturate(dot(N, V)), _RimPower);
-                if (_RimIntensity > 0.001h || _ShadowWorldBlend > 0.001h)
-                {
-                    half3 subtleRimCol = normalize(max(_RimColor.rgb, half3(0.05h, 0.05h, 0.05h)));
-                    lit.rgb += subtleRimCol * fresnel * _RimIntensity * (0.45h + 0.55h * metalMask);
-                    if (_ShadowWorldBlend > 0.001h)
-                    {
-                        lit.rgb += _RimColor.rgb * fresnel * (_ShadowWorldBlend * 1.15h);
-                    }
-                }
-
-                // Visceral impact hit-flash
-                if (_ImpactFlash > 0.001h)
-                {
-                    lit.rgb += _ImpactFlashColor.rgb * (0.35h + 0.65h * fresnel) * _ImpactFlash;
-                }
+                half3 subtleRimCol = normalize(max(_RimColor.rgb, half3(0.05h, 0.05h, 0.05h)));
+                lit.rgb += subtleRimCol * fresnel * _RimIntensity * (0.45h + 0.55h * metalMask);
+                lit.rgb += _RimColor.rgb * fresnel * (_ShadowWorldBlend * 1.15h);
+                lit.rgb += _ImpactFlashColor.rgb * (0.35h + 0.65h * fresnel) * _ImpactFlash;
 
                 lit.rgb = MixFog(lit.rgb, IN.fogFactor);
                 return half4(lit.rgb, 1.0h);
@@ -266,6 +241,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half4  _EmissionColor;
                 half   _AlphaClip;
                 half   _Cutoff;
+                half   _Cull;
                 half   _EdgeWearStrength;
                 half   _AnisoHighlight;
                 half   _SkinWrap;
@@ -308,9 +284,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
             half4 ShadowFrag(ShadowVaryings IN) : SV_Target
             {
+                half alpha = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv).a * _BaseColor.a;
                 if (_AlphaClip > 0.5h)
                 {
-                    half alpha = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv).a * _BaseColor.a;
                     clip(alpha - _Cutoff);
                 }
                 return 0;
