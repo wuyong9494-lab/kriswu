@@ -78,21 +78,21 @@ Shader "BladeRift/URP/SF4_BladeSlash3D"
                 half3 n1 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, scrollUV1).rgb;
                 half3 n2 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, scrollUV2).rgb;
 
-                // Travelling arc window + smooth end-tip taper (eliminates hard straight polygon edges!)
+                // Travelling arc window + sharp needle-point end-tip taper (zero blunt/floor-cut ends!)
                 half head = saturate(_Progress * 1.45h + 0.18h);
                 half tail = saturate((_Progress - 0.14h) * 1.25h);
                 half headMask = smoothstep(head + 0.06h, head - 0.14h, IN.uv.x);
                 half tailErode = smoothstep(tail - _DissolveSoftness, tail + _DissolveSoftness, IN.uv.x + (n1.g - 0.5h) * 0.32h);
-                half endTaper = smoothstep(0.02h, 0.22h, IN.uv.x) * smoothstep(0.99h, 0.78h, IN.uv.x);
+                half endTaper = smoothstep(0.07h, 0.30h, IN.uv.x) * smoothstep(0.95h, 0.70h, IN.uv.x);
                 half arcMask = headMask * tailErode * endTaper;
 
                 // Razor-thin hot forged-steel leading edge + wispy aerodynamic filament wake
-                half bladeEdge = smoothstep(0.80h, 0.96h, IN.uv.y) * smoothstep(1.0h, 0.96h, IN.uv.y) * (0.85h + 0.45h * n1.r);
-                half bodyWake = smoothstep(0.18h, 0.68h, IN.uv.y) * smoothstep(0.99h, 0.88h, IN.uv.y) * pow(saturate(n1.r * 0.65h + n2.g * 0.55h), 1.45h);
+                half bladeEdge = smoothstep(0.85h, 0.965h, IN.uv.y) * smoothstep(1.0h, 0.965h, IN.uv.y) * (0.85h + 0.45h * n1.r);
+                half bodyWake = smoothstep(0.22h, 0.72h, IN.uv.y) * smoothstep(0.99h, 0.89h, IN.uv.y) * pow(saturate(n1.r * 0.65h + n2.g * 0.55h), 1.45h);
 
                 // Dissolve fade near end of lifetime
                 half lifeFade = smoothstep(1.0h, 0.68h, _Progress);
-                half alpha = saturate((bladeEdge * 1.25h + bodyWake * 0.72h) * arcMask * lifeFade * IN.color.a);
+                half alpha = saturate((bladeEdge * 1.20h + bodyWake * 0.68h) * arcMask * lifeFade * IN.color.a);
 
                 // Depth soft fade softens floor intersections cleanly
                 float2 screenUV = IN.screenPos.xy / max(IN.screenPos.w, 1e-5);

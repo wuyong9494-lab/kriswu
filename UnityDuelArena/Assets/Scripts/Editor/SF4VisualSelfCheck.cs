@@ -96,17 +96,17 @@ namespace BladeRift.SF4.Editor
                 p1Hero: HeroId.WuYong,
                 p2Hero: HeroId.SunDeng,
                 assetRoot: assetRoot,
-                camPos: new Vector3(0f, 1.14f, -4.95f),
-                camLookAt: new Vector3(0f, 1.02f, 0f),
+                camPos: new Vector3(-0.08f, 1.15f, -4.85f),
+                camLookAt: new Vector3(0f, 1.04f, 0f),
                 fov: 33.8f,
-                p1Clip: "finisher", p1ClipTime: 0.56f,
+                p1Clip: "shogun_fierce", p1ClipTime: 0.62f,
                 p2Clip: "hit", p2ClipTime: 0.18f,
                 showSlashVfx: true,
                 shadowWorld: false,
                 spawnRetainer: false,
                 minMeanLuma: 0.12f,
                 failures: failures,
-                fighterHalfSep: 1.02f
+                fighterHalfSep: 1.06f
             );
 
             RenderScenario(
@@ -118,14 +118,14 @@ namespace BladeRift.SF4.Editor
                 camPos: new Vector3(-0.22f, 1.16f, -5.05f),
                 camLookAt: new Vector3(0f, 1.04f, 0f),
                 fov: 34.0f,
-                p1Clip: "shogun_fierce", p1ClipTime: 0.62f,
+                p1Clip: "shogun_fierce", p1ClipTime: 0.32f,
                 p2Clip: "guard", p2ClipTime: 0.22f,
                 showSlashVfx: true,
                 shadowWorld: true,
                 spawnRetainer: true,
                 minMeanLuma: 0.045f,
                 failures: failures,
-                fighterHalfSep: 1.28f
+                fighterHalfSep: 1.32f
             );
 
             RenderScenario(
@@ -306,6 +306,18 @@ namespace BladeRift.SF4.Editor
                     NormalizeHeight(retGo.transform, 1.82f);
                     retGo.transform.position = new Vector3(-fighterHalfSep - 0.85f, 0f, 0.45f);
                     retGo.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                    if (shadowWorld)
+                    {
+                        Color retRim = SF4HeroCatalog.SignatureHdrColor(p1Hero);
+                        foreach (Renderer rr in retGo.GetComponentsInChildren<Renderer>(true))
+                        {
+                            var mpb = new MaterialPropertyBlock();
+                            rr.GetPropertyBlock(mpb);
+                            mpb.SetColor("_RimColor", retRim);
+                            mpb.SetFloat("_ShadowWorldBlend", 0.75f);
+                            rr.SetPropertyBlock(mpb);
+                        }
+                    }
                 }
             }
 
@@ -333,25 +345,33 @@ namespace BladeRift.SF4.Editor
                 if (showSlashVfx)
                 {
                     Color sig = SF4HeroCatalog.SignatureHdrColor(p1Hero);
-                    // Anchor slash & GPU steel spark shower directly along WuYong's real sampled blade trajectory!
+                    // Anchor sleek tapered katana slash & GPU forged-steel spark explosion at mid-torso/shoulder clash height (ZERO floor cut!)
                     p1.SampleBladeSegment(out _, out _, out _, out Vector3 bladeTip);
-                    Vector3 slashOrigin = new Vector3(Mathf.Lerp(p1.transform.position.x + 0.15f, bladeTip.x, 0.35f), Mathf.Clamp(bladeTip.y, 1.05f, 1.48f), 0f);
-                    Vector3 hitPoint = new Vector3(Mathf.Lerp(bladeTip.x, p2.transform.position.x - 0.25f, 0.55f), Mathf.Clamp(bladeTip.y, 1.05f, 1.42f), 0f);
-                    vfx.SpawnSlash3D(slashOrigin, Quaternion.Euler(14f, 0f, -18f), sig, scale: 0.82f, duration: 0.24f, wide: false);
-                    vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.35f, duration: 0.36f, heavy: true);
+                    Vector3 slashOrigin = new Vector3(
+                        Mathf.Lerp(p1.transform.position.x + 0.22f, p2.transform.position.x - 0.55f, 0.45f),
+                        1.34f,
+                        0f
+                    );
+                    Vector3 hitPoint = new Vector3(
+                        Mathf.Lerp(bladeTip.x, p2.transform.position.x - 0.22f, 0.65f),
+                        1.26f,
+                        0f
+                    );
+                    vfx.SpawnSlash3D(slashOrigin, Quaternion.Euler(14f, 0f, -12f), sig, scale: 0.72f, duration: 0.24f, wide: false);
+                    vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.40f, duration: 0.36f, heavy: true);
                 }
                 if (shadowWorld)
                 {
                     Color sig = SF4HeroCatalog.SignatureHdrColor(p1Hero);
-                    vfx.SpawnShadowSmokePlume(new Vector3(-fighterHalfSep - 0.15f, 1.05f, 0.15f), sig, smokeCount: 24, emberCount: 34, spreadRadius: 0.75f);
+                    vfx.SpawnShadowSmokePlume(new Vector3(-fighterHalfSep - 0.15f, 1.05f, 0.15f), sig, smokeCount: 28, emberCount: 40, spreadRadius: 0.80f);
                 }
                 if (p2BeastForm)
                 {
                     Color beastSig = SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei);
-                    vfx.SpawnShadowSmokePlume(new Vector3(fighterHalfSep, 1.10f, 0.10f), beastSig, smokeCount: 22, emberCount: 32, spreadRadius: 0.65f);
+                    vfx.SpawnShadowSmokePlume(new Vector3(fighterHalfSep, 1.08f, 0.10f), beastSig, smokeCount: 26, emberCount: 38, spreadRadius: 0.70f);
                 }
-                // Advance GPU particle physics slightly so molten sparks streak radially & shadow smoke billows naturally!
-                vfx.StepUnscaled(0.085f, cam);
+                // Advance GPU particle physics so molten sparks streak radially & shadow smoke billows naturally!
+                vfx.StepUnscaled(0.075f, cam);
             }
 
             Physics.SyncTransforms();

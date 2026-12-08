@@ -359,13 +359,15 @@ namespace BladeRift.SF4
             var vel = ambientParticles.velocityOverLifetime;
             vel.enabled = true;
 
+            Color hdrMatTint = new Color(2.0f, 1.9f, 1.7f, 1f);
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
                     main.startLifetime = new ParticleSystem.MinMaxCurve(3.8f, 6.5f);
                     main.startSpeed = new ParticleSystem.MinMaxCurve(0.08f, 0.28f);
-                    main.startSize = new ParticleSystem.MinMaxCurve(0.045f, 0.10f);
-                    main.startColor = new Color(0.75f, 1.65f, 0.85f, 0.90f);
+                    main.startSize = new ParticleSystem.MinMaxCurve(0.045f, 0.095f);
+                    main.startColor = new Color(0.45f, 0.96f, 0.82f, 0.90f);
+                    hdrMatTint = new Color(2.1f, 2.3f, 2.1f, 1f);
                     emission.rateOverTime = 22f;
                     vel.x = new ParticleSystem.MinMaxCurve(-0.24f, 0.24f);
                     vel.y = new ParticleSystem.MinMaxCurve(0.06f, 0.28f);
@@ -375,8 +377,9 @@ namespace BladeRift.SF4
                     go.transform.position = new Vector3(0f, 0.55f, 1.4f);
                     main.startLifetime = new ParticleSystem.MinMaxCurve(2.0f, 4.0f);
                     main.startSpeed = new ParticleSystem.MinMaxCurve(0.28f, 0.72f);
-                    main.startSize = new ParticleSystem.MinMaxCurve(0.04f, 0.095f);
-                    main.startColor = new Color(2.40f, 0.85f, 0.20f, 0.95f);
+                    main.startSize = new ParticleSystem.MinMaxCurve(0.04f, 0.09f);
+                    main.startColor = new Color(1.00f, 0.36f, 0.06f, 0.95f);
+                    hdrMatTint = new Color(3.2f, 2.1f, 1.4f, 1f);
                     emission.rateOverTime = 34f;
                     vel.x = new ParticleSystem.MinMaxCurve(-0.45f, 0.65f);
                     vel.y = new ParticleSystem.MinMaxCurve(0.70f, 1.55f);
@@ -387,7 +390,8 @@ namespace BladeRift.SF4
                     main.startLifetime = new ParticleSystem.MinMaxCurve(3.2f, 5.5f);
                     main.startSpeed = new ParticleSystem.MinMaxCurve(0.18f, 0.42f);
                     main.startSize = new ParticleSystem.MinMaxCurve(0.045f, 0.09f);
-                    main.startColor = new Color(1.05f, 1.18f, 1.35f, 0.82f);
+                    main.startColor = new Color(0.86f, 0.94f, 1.00f, 0.85f);
+                    hdrMatTint = new Color(1.65f, 1.75f, 1.95f, 1f);
                     emission.rateOverTime = 38f;
                     vel.x = new ParticleSystem.MinMaxCurve(-0.95f, -0.35f);
                     vel.y = new ParticleSystem.MinMaxCurve(-1.20f, -0.55f);
@@ -397,12 +401,17 @@ namespace BladeRift.SF4
                     main.startLifetime = new ParticleSystem.MinMaxCurve(3.6f, 6.2f);
                     main.startSpeed = new ParticleSystem.MinMaxCurve(0.08f, 0.28f);
                     main.startSize = new ParticleSystem.MinMaxCurve(0.04f, 0.09f);
-                    main.startColor = new Color(1.85f, 1.25f, 0.55f, 0.82f);
+                    main.startColor = new Color(1.00f, 0.76f, 0.38f, 0.84f);
+                    hdrMatTint = new Color(2.2f, 2.0f, 1.6f, 1f);
                     emission.rateOverTime = 24f;
                     vel.x = new ParticleSystem.MinMaxCurve(-0.28f, 0.22f);
                     vel.y = new ParticleSystem.MinMaxCurve(0.06f, 0.36f);
                     vel.z = new ParticleSystem.MinMaxCurve(-0.10f, 0.10f);
                     break;
+            }
+            if (particleMat != null && particleMat.HasProperty("_Tint"))
+            {
+                particleMat.SetColor("_Tint", hdrMatTint);
             }
 
             var colOverLife = ambientParticles.colorOverLifetime;
