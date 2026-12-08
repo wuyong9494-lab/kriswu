@@ -2,6 +2,6 @@
   "channel": "testflight-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 8,
+  "trigger_seq": 9,
   "note": "SF4 80% parity Unity URP overhaul (fixed PBR HLSL + IBL cubemap + Contact Shadows + GPU stage particles + SpringBone + 4-hero entrances + live 3D props + Liu Beast swap + full combat/AI + 31-cue Foley & BGM bridge + SF4 HUD + hold-heavy & live Ultimate controls) + iPad login + 无分工 + 是兄弟就来啃我 + Weekly Planner Web parity (1.2)"
 }

@@ -45,6 +45,7 @@ namespace BladeRift.SF4.Editor
         [MenuItem("BladeRift SF4/1. Setup URP Pipeline & Main Scene")]
         public static void SetupURPAndMainScene()
         {
+            PlayerSettings.colorSpace = ColorSpace.Linear;
             EnsureDirectory(UrpFolder);
             EnsureDirectory("Assets/Scenes");
 
@@ -188,6 +189,7 @@ namespace BladeRift.SF4.Editor
             if (prop == null) return;
 
             int addedCount = 0;
+            var failedShaders = new System.Collections.Generic.List<string>();
             foreach (string shaderName in RequiredShaders)
             {
                 Shader shader = Shader.Find(shaderName);
@@ -195,9 +197,12 @@ namespace BladeRift.SF4.Editor
                 {
                     if (shaderName.StartsWith("BladeRift/", StringComparison.Ordinal))
                     {
-                        throw new Exception($"[SF4iOSFrameworkBuilder] Critical custom shader missing: {shaderName}");
+                        failedShaders.Add($"missing:{shaderName}");
                     }
-                    Debug.LogWarning($"[SF4iOSFrameworkBuilder] Optional fallback shader not found during registration: {shaderName}");
+                    else
+                    {
+                        Debug.LogWarning($"[SF4iOSFrameworkBuilder] Optional fallback shader not found during registration: {shaderName}");
+                    }
                     continue;
                 }
 
@@ -211,7 +216,8 @@ namespace BladeRift.SF4.Editor
                             Debug.LogError($"[SF4ShaderError] {shaderName} L{m.line} ({m.severity}): {m.message} {m.messageDetails}");
                         }
                     }
-                    throw new Exception($"[SF4iOSFrameworkBuilder] Critical custom shader has HLSL compilation errors: {shaderName}");
+                    failedShaders.Add(shaderName);
+                    continue;
                 }
 
                 bool alreadyPresent = false;
@@ -230,6 +236,11 @@ namespace BladeRift.SF4.Editor
                     prop.GetArrayElementAtIndex(idx).objectReferenceValue = shader;
                     addedCount++;
                 }
+            }
+
+            if (failedShaders.Count > 0)
+            {
+                throw new Exception($"[SF4iOSFrameworkBuilder] Critical custom shader compilation errors: {string.Join(", ", failedShaders)}");
             }
 
             serialized.ApplyModifiedPropertiesWithoutUndo();
