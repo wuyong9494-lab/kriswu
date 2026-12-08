@@ -228,9 +228,16 @@ def cmd_preflight(manifest_path: Path, state_path: Path) -> None:
         "iPhone · wumind-b",
         "iPad · wumind-b",
     )
+    ios_release_required = (
+        "gateway-and-lint",
+        "core-tests-linux",
+        "core-tests-macos",
+        "build",
+    )
     if not (
         all(required in passed_jobs for required in legacy_required)
         or all(required in passed_jobs for required in sharded_required)
+        or all(required in passed_jobs for required in ios_release_required)
     ):
         missing_sharded = [required for required in sharded_required if required not in passed_jobs]
         raise DeliveryError(
