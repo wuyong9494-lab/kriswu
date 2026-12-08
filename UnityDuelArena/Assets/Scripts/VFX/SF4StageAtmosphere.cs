@@ -400,9 +400,9 @@ namespace BladeRift.SF4
                 default: // Sanctuary: sunlit golden dust motes + rising temple embers
                     main.startLifetime = new ParticleSystem.MinMaxCurve(3.6f, 6.2f);
                     main.startSpeed = new ParticleSystem.MinMaxCurve(0.08f, 0.28f);
-                    main.startSize = new ParticleSystem.MinMaxCurve(0.04f, 0.09f);
-                    main.startColor = new Color(1.00f, 0.76f, 0.38f, 0.84f);
-                    hdrMatTint = new Color(2.2f, 2.0f, 1.6f, 1f);
+                    main.startSize = new ParticleSystem.MinMaxCurve(0.036f, 0.078f);
+                    main.startColor = new Color(1.00f, 0.66f, 0.28f, 0.80f);
+                    hdrMatTint = new Color(2.6f, 1.85f, 1.15f, 1f);
                     emission.rateOverTime = 24f;
                     vel.x = new ParticleSystem.MinMaxCurve(-0.28f, 0.22f);
                     vel.y = new ParticleSystem.MinMaxCurve(0.06f, 0.36f);

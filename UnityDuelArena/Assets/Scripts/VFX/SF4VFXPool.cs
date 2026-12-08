@@ -109,8 +109,8 @@ namespace BladeRift.SF4
         private void BuildGpuSparkShowerSystem()
         {
             gpuSparkMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
-            // Blazing molten forged-steel HDR tint (drives URP Bloom cleanly without Color32 wrap-around!)
-            gpuSparkMat.SetColor(TintProp, new Color(4.8f, 3.2f, 1.35f, 1f));
+            // Authentic hot forged-steel molten orange-gold HDR tint (ZERO greenish tint!)
+            gpuSparkMat.SetColor(TintProp, new Color(5.4f, 2.35f, 0.58f, 1f));
             var go = new GameObject("SF4_GPU_SteelSparks");
             go.transform.SetParent(transform, false);
             gpuSparkSystem = go.AddComponent<ParticleSystem>();
@@ -120,9 +120,9 @@ namespace BladeRift.SF4
             main.loop = true;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.58f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(4.8f, 11.8f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.07f, 0.14f);
-            main.gravityModifier = 1.65f;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(4.2f, 11.2f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.026f, 0.056f);
+            main.gravityModifier = 2.15f;
             main.maxParticles = 256;
 
             var emission = gpuSparkSystem.emission;
@@ -131,7 +131,7 @@ namespace BladeRift.SF4
             var shape = gpuSparkSystem.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 0.08f;
+            shape.radius = 0.06f;
 
             var colOverLife = gpuSparkSystem.colorOverLifetime;
             colOverLife.enabled = true;
@@ -139,9 +139,9 @@ namespace BladeRift.SF4
             grad.SetKeys(
                 new[]
                 {
-                    new GradientColorKey(new Color(1.0f, 0.96f, 0.88f), 0f),
-                    new GradientColorKey(new Color(1.0f, 0.68f, 0.25f), 0.55f),
-                    new GradientColorKey(new Color(0.95f, 0.28f, 0.06f), 1f)
+                    new GradientColorKey(new Color(1.0f, 0.90f, 0.65f), 0f),
+                    new GradientColorKey(new Color(1.0f, 0.52f, 0.14f), 0.50f),
+                    new GradientColorKey(new Color(0.90f, 0.18f, 0.03f), 1f)
                 },
                 new[]
                 {
@@ -154,8 +154,8 @@ namespace BladeRift.SF4
 
             var psr = go.GetComponent<ParticleSystemRenderer>();
             psr.renderMode = ParticleSystemRenderMode.Stretch;
-            psr.lengthScale = 3.8f;
-            psr.velocityScale = 0.15f;
+            psr.lengthScale = 2.0f;
+            psr.velocityScale = 0.075f;
             psr.sharedMaterial = gpuSparkMat;
             psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             psr.receiveShadows = false;
@@ -165,9 +165,9 @@ namespace BladeRift.SF4
         private void BuildGpuShadowAuraSystems()
         {
             gpuSmokeMat = MakeSingleFrameParticleMat(softSmokeTex, additive: false);
-            gpuSmokeMat.SetColor(TintProp, new Color(0.22f, 0.34f, 0.56f, 0.85f));
+            gpuSmokeMat.SetColor(TintProp, new Color(0.18f, 0.30f, 0.52f, 0.80f));
             gpuWispMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
-            gpuWispMat.SetColor(TintProp, new Color(1.6f, 2.5f, 4.8f, 1f));
+            gpuWispMat.SetColor(TintProp, new Color(1.35f, 2.35f, 4.8f, 1f));
 
             // 1. Billowing dark midnight-indigo shadow smoke (authentic SF4 Shadow Form & Beast aura!)
             var smokeGo = new GameObject("SF4_GPU_ShadowSmoke");
@@ -179,7 +179,7 @@ namespace BladeRift.SF4
             smMain.simulationSpace = ParticleSystemSimulationSpace.World;
             smMain.startLifetime = new ParticleSystem.MinMaxCurve(0.65f, 1.25f);
             smMain.startSpeed = new ParticleSystem.MinMaxCurve(0.45f, 1.25f);
-            smMain.startSize = new ParticleSystem.MinMaxCurve(0.48f, 0.98f);
+            smMain.startSize = new ParticleSystem.MinMaxCurve(0.45f, 0.90f);
             smMain.gravityModifier = -0.35f;
             smMain.maxParticles = 180;
             var smEm = gpuShadowSmokeSystem.emission;
@@ -188,8 +188,8 @@ namespace BladeRift.SF4
             smCol.enabled = true;
             var sGrad = new Gradient();
             sGrad.SetKeys(
-                new[] { new GradientColorKey(new Color(0.24f, 0.36f, 0.62f), 0f), new GradientColorKey(new Color(0.08f, 0.14f, 0.28f), 1f) },
-                new[] { new GradientAlphaKey(0.65f, 0f), new GradientAlphaKey(0.82f, 0.25f), new GradientAlphaKey(0f, 1f) }
+                new[] { new GradientColorKey(new Color(0.20f, 0.34f, 0.62f), 0f), new GradientColorKey(new Color(0.06f, 0.12f, 0.26f), 1f) },
+                new[] { new GradientAlphaKey(0.60f, 0f), new GradientAlphaKey(0.78f, 0.25f), new GradientAlphaKey(0f, 1f) }
             );
             smCol.color = new ParticleSystem.MinMaxGradient(sGrad);
             var smR = smokeGo.GetComponent<ParticleSystemRenderer>();
@@ -207,16 +207,16 @@ namespace BladeRift.SF4
             emMain.loop = true;
             emMain.simulationSpace = ParticleSystemSimulationSpace.World;
             emMain.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.95f);
-            emMain.startSpeed = new ParticleSystem.MinMaxCurve(0.9f, 2.4f);
-            emMain.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.12f);
-            emMain.gravityModifier = -0.60f;
+            emMain.startSpeed = new ParticleSystem.MinMaxCurve(0.9f, 2.3f);
+            emMain.startSize = new ParticleSystem.MinMaxCurve(0.038f, 0.082f);
+            emMain.gravityModifier = -0.55f;
             emMain.maxParticles = 180;
             var emEm = gpuShadowEmberSystem.emission;
             emEm.enabled = false;
             var emR = emberGo.GetComponent<ParticleSystemRenderer>();
             emR.renderMode = ParticleSystemRenderMode.Stretch;
-            emR.lengthScale = 3.0f;
-            emR.velocityScale = 0.11f;
+            emR.lengthScale = 2.4f;
+            emR.velocityScale = 0.085f;
             emR.sharedMaterial = gpuWispMat;
             emR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             emR.receiveShadows = false;
@@ -300,13 +300,13 @@ namespace BladeRift.SF4
                 for (int i = 0; i < count; i++)
                 {
                     Vector3 dir = Random.onUnitSphere;
-                    dir.y = dir.y * 0.85f + 0.32f; // lively arc erupting upward & outward from steel clash
-                    dir.z *= 0.35f;
-                    emitParams.velocity = dir.normalized * Random.Range(heavy ? 4.4f : 3.2f, heavy ? 11.4f : 7.8f);
-                    emitParams.startSize = Random.Range(heavy ? 0.068f : 0.052f, heavy ? 0.135f : 0.095f);
+                    dir.y = dir.y * 0.80f + 0.38f; // ballistic forged-steel arc erupting upward & outward
+                    dir.z *= 0.30f;
+                    emitParams.velocity = dir.normalized * Random.Range(heavy ? 3.8f : 2.8f, heavy ? 10.5f : 7.2f);
+                    emitParams.startSize = Random.Range(heavy ? 0.024f : 0.020f, heavy ? 0.052f : 0.040f);
                     emitParams.startLifetime = Random.Range(0.24f, heavy ? 0.52f : 0.34f);
                     // Strictly [0..1] Color32; HDR bloom intensity lives on gpuSparkMat._Tint!
-                    emitParams.startColor = Color.Lerp(new Color(1.0f, 0.94f, 0.78f, 1f), new Color(1.0f, 0.62f, 0.20f, 1f), Random.value);
+                    emitParams.startColor = Color.Lerp(new Color(1.0f, 0.86f, 0.54f, 1f), new Color(1.0f, 0.44f, 0.08f, 1f), Random.value);
                     gpuSparkSystem.Emit(emitParams, 1);
                 }
             }

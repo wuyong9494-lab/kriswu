@@ -353,12 +353,15 @@ namespace BladeRift.SF4.Editor
                         0f
                     );
                     Vector3 hitPoint = new Vector3(
-                        Mathf.Lerp(bladeTip.x, p2.transform.position.x - 0.22f, 0.65f),
+                        Mathf.Lerp(bladeTip.x, p2.transform.position.x - 0.26f, 0.72f),
                         1.26f,
                         0f
                     );
                     vfx.SpawnSlash3D(slashOrigin, Quaternion.Euler(14f, 0f, -12f), sig, scale: 0.72f, duration: 0.24f, wide: false);
-                    vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.40f, duration: 0.36f, heavy: true);
+                    if (!shadowWorld)
+                    {
+                        vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.25f, duration: 0.36f, heavy: true);
+                    }
                 }
                 if (shadowWorld)
                 {
@@ -370,8 +373,8 @@ namespace BladeRift.SF4.Editor
                     Color beastSig = SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei);
                     vfx.SpawnShadowSmokePlume(new Vector3(fighterHalfSep, 1.08f, 0.10f), beastSig, smokeCount: 26, emberCount: 38, spreadRadius: 0.70f);
                 }
-                // Advance GPU particle physics so molten sparks streak radially & shadow smoke billows naturally!
-                vfx.StepUnscaled(0.075f, cam);
+                // Advance GPU particle physics cleanly so forged-steel sparks fly outward into separated ballistic arcs!
+                vfx.StepUnscaled(0.115f, cam);
             }
 
             Physics.SyncTransforms();
