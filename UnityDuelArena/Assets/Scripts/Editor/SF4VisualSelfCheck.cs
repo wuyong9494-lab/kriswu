@@ -77,9 +77,9 @@ namespace BladeRift.SF4.Editor
                 p1Hero: HeroId.WuYong,
                 p2Hero: HeroId.SunDeng,
                 assetRoot: assetRoot,
-                camPos: new Vector3(0f, 1.38f, -2.65f),
-                camLookAt: new Vector3(0f, 1.32f, 0f),
-                fov: 32.0f,
+                camPos: new Vector3(0f, 1.44f, -3.08f),
+                camLookAt: new Vector3(0f, 1.40f, 0f),
+                fov: 30.5f,
                 p1Clip: "idle", p1ClipTime: 0.15f,
                 p2Clip: "idle", p2ClipTime: 0.15f,
                 showSlashVfx: false,
@@ -87,7 +87,7 @@ namespace BladeRift.SF4.Editor
                 spawnRetainer: false,
                 minMeanLuma: 0.14f,
                 failures: failures,
-                fighterHalfSep: 0.78f
+                fighterHalfSep: 1.08f
             );
 
             RenderScenario(
@@ -96,17 +96,17 @@ namespace BladeRift.SF4.Editor
                 p1Hero: HeroId.WuYong,
                 p2Hero: HeroId.SunDeng,
                 assetRoot: assetRoot,
-                camPos: new Vector3(-0.08f, 1.15f, -4.85f),
+                camPos: new Vector3(-0.04f, 1.16f, -4.95f),
                 camLookAt: new Vector3(0f, 1.04f, 0f),
-                fov: 33.8f,
-                p1Clip: "shogun_fierce", p1ClipTime: 0.62f,
-                p2Clip: "hit", p2ClipTime: 0.18f,
+                fov: 34.0f,
+                p1Clip: "shogun_fierce", p1ClipTime: 0.44f,
+                p2Clip: "guard", p2ClipTime: 0.22f,
                 showSlashVfx: true,
                 shadowWorld: false,
                 spawnRetainer: false,
                 minMeanLuma: 0.12f,
                 failures: failures,
-                fighterHalfSep: 1.06f
+                fighterHalfSep: 1.18f
             );
 
             RenderScenario(
@@ -115,9 +115,9 @@ namespace BladeRift.SF4.Editor
                 p1Hero: HeroId.WuYong,
                 p2Hero: HeroId.SunDeng,
                 assetRoot: assetRoot,
-                camPos: new Vector3(-0.22f, 1.16f, -5.05f),
-                camLookAt: new Vector3(0f, 1.04f, 0f),
-                fov: 34.0f,
+                camPos: new Vector3(-0.26f, 1.16f, -5.15f),
+                camLookAt: new Vector3(-0.08f, 1.04f, 0f),
+                fov: 34.2f,
                 p1Clip: "shogun_fierce", p1ClipTime: 0.32f,
                 p2Clip: "guard", p2ClipTime: 0.22f,
                 showSlashVfx: true,
@@ -152,11 +152,11 @@ namespace BladeRift.SF4.Editor
                 p1Hero: HeroId.SunDeng,
                 p2Hero: HeroId.LiuQuanwei,
                 assetRoot: assetRoot,
-                camPos: new Vector3(0f, 1.18f, -5.25f),
-                camLookAt: new Vector3(0f, 1.00f, 0f),
+                camPos: new Vector3(-0.06f, 1.18f, -5.30f),
+                camLookAt: new Vector3(-0.04f, 1.00f, 0f),
                 fov: 34.8f,
                 p1Clip: "idle", p1ClipTime: 0.20f,
-                p2Clip: "heavy", p2ClipTime: 0.28f,
+                p2Clip: "light1", p2ClipTime: 1.00f,
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
@@ -232,10 +232,10 @@ namespace BladeRift.SF4.Editor
             camGo.transform.position = camPos;
             camGo.transform.LookAt(camLookAt, Vector3.up);
 
-            // Exact runtime 5:1 SF4 dramatic cinema lighting + stage local point lights + volumetric God Rays & mist
-            Light keySun = CreateDirLight(root.transform, "SF4_KeySunLight", Quaternion.Euler(28f, -44f, 0f), new Color(1.00f, 0.89f, 0.68f), 2.65f, true);
-            CreateDirLight(root.transform, "SF4_PortraitFillLight", Quaternion.Euler(18f, 48f, 0f), new Color(0.76f, 0.86f, 1.00f), 0.30f, false);
-            Light rimLight = CreateDirLight(root.transform, "SF4_RimKickerLight", Quaternion.Euler(20f, 158f, 0f), new Color(1.00f, 0.84f, 0.58f), 1.40f, false);
+            // Exact runtime symmetric P1/P2 fighting-game cinema lighting + stage local point lights + volumetric God Rays & mist
+            Light keySun = CreateDirLight(root.transform, "SF4_KeySunLight", Quaternion.Euler(30f, -26f, 0f), new Color(1.00f, 0.90f, 0.72f), 2.35f, true);
+            CreateDirLight(root.transform, "SF4_PortraitFillLight", Quaternion.Euler(18f, 38f, 0f), new Color(0.96f, 0.91f, 0.85f), 0.66f, false);
+            Light rimLight = CreateDirLight(root.transform, "SF4_RimKickerLight", Quaternion.Euler(20f, 158f, 0f), new Color(1.00f, 0.85f, 0.62f), 1.35f, false);
             ApplyStagePreset(stage, keySun, rimLight, cam);
 
             var atmo = new GameObject("SF4_StageAtmosphere").AddComponent<SF4StageAtmosphere>();
@@ -245,7 +245,7 @@ namespace BladeRift.SF4.Editor
             if (shadowWorld)
             {
                 atmo.UpdateShadowLight(new Vector3(-fighterHalfSep * 0.35f, 1.0f, 0f), SF4HeroCatalog.SignatureHdrColor(p1Hero), 1.0f);
-                keySun.intensity *= 0.42f;
+                keySun.intensity *= 0.44f;
             }
 
             var hitFeel = new GameObject("SF4_HitFeelDirector").AddComponent<SF4HitFeelDirector>();
@@ -304,8 +304,9 @@ namespace BladeRift.SF4.Editor
                     var rg = LoadGlbInto(retPath, retGo.transform, isHero: true, legacyAnim: false, out _, out _);
                     if (rg != null) disposables.Add(rg);
                     NormalizeHeight(retGo.transform, 1.82f);
-                    retGo.transform.position = new Vector3(-fighterHalfSep - 0.85f, 0f, 0.45f);
-                    retGo.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                    // Clean silhouette separation behind Shogun WuYong (ZERO leg tangle!)
+                    retGo.transform.position = new Vector3(-fighterHalfSep - 1.18f, 0f, 0.55f);
+                    retGo.transform.rotation = Quaternion.Euler(0f, 95f, 0f);
                     if (shadowWorld)
                     {
                         Color retRim = SF4HeroCatalog.SignatureHdrColor(p1Hero);
@@ -314,7 +315,7 @@ namespace BladeRift.SF4.Editor
                             var mpb = new MaterialPropertyBlock();
                             rr.GetPropertyBlock(mpb);
                             mpb.SetColor("_RimColor", retRim);
-                            mpb.SetFloat("_ShadowWorldBlend", 0.75f);
+                            mpb.SetFloat("_ShadowWorldBlend", 0.78f);
                             rr.SetPropertyBlock(mpb);
                         }
                     }
@@ -331,8 +332,9 @@ namespace BladeRift.SF4.Editor
                     var pg = LoadGlbInto(pilPath, pilGo.transform, isHero: true, legacyAnim: false, out _, out _);
                     if (pg != null) disposables.Add(pg);
                     NormalizeHeight(pilGo.transform, 2.35f);
-                    pilGo.transform.position = new Vector3(-fighterHalfSep - 0.72f, 0f, 0.25f);
-                    pilGo.transform.rotation = Quaternion.Euler(0f, 0f, -8f);
+                    // Stand heroically behind SunDeng with ZERO shoulder-guard clipping!
+                    pilGo.transform.position = new Vector3(-fighterHalfSep - 1.02f, 0f, 0.35f);
+                    pilGo.transform.rotation = Quaternion.Euler(0f, 0f, -5f);
                 }
             }
 
@@ -345,33 +347,33 @@ namespace BladeRift.SF4.Editor
                 if (showSlashVfx)
                 {
                     Color sig = SF4HeroCatalog.SignatureHdrColor(p1Hero);
-                    // Anchor sleek tapered katana slash & GPU forged-steel spark explosion at mid-torso/shoulder clash height (ZERO floor cut!)
+                    // Anchor sleek tapered katana slash & GPU forged-steel spark explosion right along WuYong's forward extended blade!
                     p1.SampleBladeSegment(out _, out _, out _, out Vector3 bladeTip);
                     Vector3 slashOrigin = new Vector3(
-                        Mathf.Lerp(p1.transform.position.x + 0.22f, p2.transform.position.x - 0.55f, 0.45f),
-                        1.34f,
+                        Mathf.Lerp(p1.transform.position.x + 0.30f, p2.transform.position.x - 0.45f, 0.50f),
+                        1.30f,
                         0f
                     );
                     Vector3 hitPoint = new Vector3(
-                        Mathf.Lerp(bladeTip.x, p2.transform.position.x - 0.26f, 0.72f),
-                        1.26f,
+                        Mathf.Clamp(Mathf.Lerp(bladeTip.x, p2.transform.position.x - 0.32f, 0.55f), -0.35f, 0.85f),
+                        Mathf.Clamp(bladeTip.y, 1.08f, 1.38f),
                         0f
                     );
-                    vfx.SpawnSlash3D(slashOrigin, Quaternion.Euler(14f, 0f, -12f), sig, scale: 0.72f, duration: 0.24f, wide: false);
+                    vfx.SpawnSlash3D(slashOrigin, Quaternion.Euler(12f, 0f, -10f), sig, scale: shadowWorld ? 0.66f : 0.70f, duration: 0.24f, wide: false);
                     if (!shadowWorld)
                     {
-                        vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.25f, duration: 0.36f, heavy: true);
+                        vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.20f, duration: 0.36f, heavy: true);
                     }
                 }
                 if (shadowWorld)
                 {
                     Color sig = SF4HeroCatalog.SignatureHdrColor(p1Hero);
-                    vfx.SpawnShadowSmokePlume(new Vector3(-fighterHalfSep - 0.15f, 1.05f, 0.15f), sig, smokeCount: 28, emberCount: 40, spreadRadius: 0.80f);
+                    vfx.SpawnShadowSmokePlume(new Vector3(-fighterHalfSep - 0.20f, 1.05f, 0.15f), sig, smokeCount: 28, emberCount: 38, spreadRadius: 0.85f);
                 }
                 if (p2BeastForm)
                 {
                     Color beastSig = SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei);
-                    vfx.SpawnShadowSmokePlume(new Vector3(fighterHalfSep, 1.08f, 0.10f), beastSig, smokeCount: 26, emberCount: 38, spreadRadius: 0.70f);
+                    vfx.SpawnShadowSmokePlume(new Vector3(fighterHalfSep, 1.05f, 0.10f), beastSig, smokeCount: 26, emberCount: 36, spreadRadius: 0.72f);
                 }
                 // Advance GPU particle physics cleanly so forged-steel sparks fly outward into separated ballistic arcs!
                 vfx.StepUnscaled(0.115f, cam);
@@ -709,10 +711,10 @@ namespace BladeRift.SF4.Editor
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    keySun.color = new Color(0.76f, 0.90f, 1.00f);
-                    keySun.intensity = 2.25f;
+                    keySun.color = new Color(0.80f, 0.92f, 1.00f);
+                    keySun.intensity = 2.15f;
                     rimLight.color = new Color(0.62f, 0.88f, 1.00f);
-                    rimLight.intensity = 1.40f;
+                    rimLight.intensity = 1.35f;
                     RenderSettings.ambientSkyColor = new Color(0.18f, 0.30f, 0.40f);
                     RenderSettings.ambientEquatorColor = new Color(0.12f, 0.20f, 0.24f);
                     RenderSettings.ambientGroundColor = new Color(0.07f, 0.10f, 0.11f);
@@ -720,35 +722,35 @@ namespace BladeRift.SF4.Editor
                     RenderSettings.fogColor = new Color(0.09f, 0.18f, 0.24f, 1f);
                     break;
                 case StageThemeId.CrimsonCliff:
-                    keySun.color = new Color(1.00f, 0.68f, 0.40f);
-                    keySun.intensity = 2.85f;
+                    keySun.color = new Color(1.00f, 0.72f, 0.46f);
+                    keySun.intensity = 2.45f;
                     rimLight.color = new Color(1.00f, 0.50f, 0.22f);
-                    rimLight.intensity = 1.55f;
-                    RenderSettings.ambientSkyColor = new Color(0.36f, 0.20f, 0.16f);
-                    RenderSettings.ambientEquatorColor = new Color(0.26f, 0.14f, 0.11f);
-                    RenderSettings.ambientGroundColor = new Color(0.14f, 0.07f, 0.06f);
+                    rimLight.intensity = 1.48f;
+                    RenderSettings.ambientSkyColor = new Color(0.34f, 0.20f, 0.16f);
+                    RenderSettings.ambientEquatorColor = new Color(0.24f, 0.14f, 0.11f);
+                    RenderSettings.ambientGroundColor = new Color(0.13f, 0.07f, 0.06f);
                     cam.backgroundColor = new Color(0.12f, 0.04f, 0.03f, 1f);
-                    RenderSettings.fogColor = new Color(0.30f, 0.11f, 0.07f, 1f);
+                    RenderSettings.fogColor = new Color(0.28f, 0.11f, 0.07f, 1f);
                     break;
                 case StageThemeId.FrostBridge:
-                    keySun.color = new Color(0.86f, 0.94f, 1.00f);
-                    keySun.intensity = 2.40f;
-                    rimLight.color = new Color(0.72f, 0.92f, 1.00f);
-                    rimLight.intensity = 1.35f;
-                    RenderSettings.ambientSkyColor = new Color(0.28f, 0.40f, 0.54f);
-                    RenderSettings.ambientEquatorColor = new Color(0.20f, 0.28f, 0.38f);
-                    RenderSettings.ambientGroundColor = new Color(0.12f, 0.17f, 0.23f);
-                    cam.backgroundColor = new Color(0.08f, 0.13f, 0.19f, 1f);
-                    RenderSettings.fogColor = new Color(0.20f, 0.30f, 0.40f, 1f);
+                    keySun.color = new Color(0.84f, 0.93f, 1.00f);
+                    keySun.intensity = 2.00f;
+                    rimLight.color = new Color(0.66f, 0.88f, 1.00f);
+                    rimLight.intensity = 1.32f;
+                    RenderSettings.ambientSkyColor = new Color(0.18f, 0.28f, 0.42f);
+                    RenderSettings.ambientEquatorColor = new Color(0.13f, 0.20f, 0.30f);
+                    RenderSettings.ambientGroundColor = new Color(0.08f, 0.12f, 0.18f);
+                    cam.backgroundColor = new Color(0.06f, 0.10f, 0.16f, 1f);
+                    RenderSettings.fogColor = new Color(0.15f, 0.24f, 0.35f, 1f);
                     break;
                 default: // Sanctuary golden-hour raking sun
-                    keySun.color = new Color(1.00f, 0.89f, 0.68f);
-                    keySun.intensity = 2.65f;
-                    rimLight.color = new Color(1.00f, 0.84f, 0.58f);
-                    rimLight.intensity = 1.40f;
-                    RenderSettings.ambientSkyColor = new Color(0.30f, 0.30f, 0.34f);
-                    RenderSettings.ambientEquatorColor = new Color(0.22f, 0.18f, 0.16f);
-                    RenderSettings.ambientGroundColor = new Color(0.12f, 0.10f, 0.09f);
+                    keySun.color = new Color(1.00f, 0.90f, 0.72f);
+                    keySun.intensity = 2.35f;
+                    rimLight.color = new Color(1.00f, 0.85f, 0.62f);
+                    rimLight.intensity = 1.35f;
+                    RenderSettings.ambientSkyColor = new Color(0.29f, 0.29f, 0.33f);
+                    RenderSettings.ambientEquatorColor = new Color(0.21f, 0.18f, 0.16f);
+                    RenderSettings.ambientGroundColor = new Color(0.11f, 0.10f, 0.09f);
                     cam.backgroundColor = new Color(0.08f, 0.07f, 0.07f, 1f);
                     RenderSettings.fogColor = new Color(0.24f, 0.19f, 0.15f, 1f);
                     break;

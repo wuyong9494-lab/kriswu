@@ -148,15 +148,34 @@ namespace BladeRift.SF4
 
             if (isSkin)
             {
-                // Keep human portraits matte & warm-toned (never metallic chrome or cool wax!)
-                metallic = Mathf.Min(metallic, 0.03f);
-                roughness = Mathf.Max(roughness, 0.66f);
-                baseColor = new Color(
-                    Mathf.Min(1f, baseColor.r * 1.05f),
-                    baseColor.g * 0.96f,
-                    baseColor.b * 0.90f,
-                    baseColor.a
-                );
+                // Keep all 4 human portraits warm, bright & satin-natural (fix SunDeng's darker 0.85 head & neck!)
+                metallic = Mathf.Min(metallic, 0.02f);
+                roughness = Mathf.Clamp(roughness, 0.66f, 0.78f);
+                bool isDarkHeadFactor = lower.StartsWith("material.") && baseColor.r < 0.96f;
+                bool isSunDengNeck = lower.Contains("sundeng_neck");
+                bool isLiuHead = lower.StartsWith("material.") && !isDarkHeadFactor;
+                if (isDarkHeadFactor)
+                {
+                    // SunDeng_CleanHead had linear baseColorFactor (0.85, 0.81, 0.78) -> 1.10 gamma (~1.23 linear = +45% lift!)
+                    baseColor = new Color(1.10f, 1.04f, 0.98f, baseColor.a);
+                }
+                else if (isSunDengNeck)
+                {
+                    baseColor = new Color(1.16f, 1.08f, 1.00f, baseColor.a);
+                }
+                else if (isLiuHead)
+                {
+                    baseColor = new Color(1.05f, 1.00f, 0.96f, baseColor.a);
+                }
+                else
+                {
+                    baseColor = new Color(
+                        Mathf.Min(1.04f, baseColor.r * 1.01f),
+                        baseColor.g * 0.97f,
+                        baseColor.b * 0.94f,
+                        baseColor.a
+                    );
+                }
             }
             else if (isBeast)
             {
@@ -199,12 +218,12 @@ namespace BladeRift.SF4
             if (gltfMaterial.EmissiveTexture != null && gltfMaterial.EmissiveTexture.index >= 0)
             {
                 AssignTexture(mat, EmissionMapId, gltfMaterial.EmissiveTexture.index, gltf, applyST: false);
-                mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * (isFireOrLantern ? 1.8f : 1.15f) : Color.white);
+                mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * (isFireOrLantern ? 1.50f : 1.10f) : Color.white);
             }
             else if (hasEmissiveColor)
             {
-                // Only boost genuine fire/lantern emitters; keep subtle sculpted props (like Monkey Pillar) rich & shaded!
-                float boost = isFireOrLantern ? 2.6f : (isMonkeyPillar ? 0.35f : 0.85f);
+                // Keep braziers/lanterns glowing like authentic warm coals (NOT clipped neon-yellow blocks!)
+                float boost = isFireOrLantern ? 1.65f : (isMonkeyPillar ? 0.35f : 0.85f);
                 mat.SetColor(EmissionColorId, new Color(emissive.r * boost, emissive.g * boost, emissive.b * boost, 1f));
             }
             else
@@ -231,10 +250,10 @@ namespace BladeRift.SF4
             // Sculptural SF4 hero enhancements (subtle in normal combat; crisp rim surges during Shadow World)
             if (isHero)
             {
-                mat.SetFloat(SkinWrapId, isSkin ? 0.32f : 0.0f);
+                mat.SetFloat(SkinWrapId, isSkin ? 0.36f : 0.0f);
                 mat.SetFloat(EdgeWearId, isSkin ? 0.0f : (isMonkeyPillar ? 0.30f : 0.24f));
                 mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.28f);
-                mat.SetFloat(RimIntensityId, isSkin ? 0.06f : (isBeast ? 0.18f : 0.14f));
+                mat.SetFloat(RimIntensityId, isSkin ? 0.05f : (isBeast ? 0.18f : 0.14f));
             }
             else
             {

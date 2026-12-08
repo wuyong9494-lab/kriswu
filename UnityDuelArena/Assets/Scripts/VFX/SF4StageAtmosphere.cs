@@ -125,12 +125,12 @@ namespace BladeRift.SF4
                     AddStagePointLight("SF4_MagmaUplight_R", new Vector3(2.45f, 0.95f, 2.35f), new Color(1.00f, 0.32f, 0.06f), 5.8f, 9.5f);
                     break;
                 case StageThemeId.FrostBridge:
-                    AddStagePointLight("SF4_IceLamp_L", new Vector3(-2.65f, 2.25f, 1.85f), new Color(0.45f, 0.88f, 1.00f), 4.2f, 8.5f);
-                    AddStagePointLight("SF4_IceLamp_R", new Vector3(2.65f, 2.25f, 1.85f), new Color(0.45f, 0.88f, 1.00f), 4.2f, 8.5f);
+                    AddStagePointLight("SF4_IceLamp_L", new Vector3(-2.65f, 2.20f, 1.95f), new Color(0.42f, 0.84f, 1.00f), 3.2f, 8.5f);
+                    AddStagePointLight("SF4_IceLamp_R", new Vector3(2.65f, 2.20f, 1.95f), new Color(0.42f, 0.84f, 1.00f), 3.2f, 8.5f);
                     break;
-                default: // Sanctuary braziers
-                    AddStagePointLight("SF4_BrazierFire_L", new Vector3(-2.80f, 1.85f, 2.60f), new Color(1.00f, 0.50f, 0.14f), 5.4f, 9.0f);
-                    AddStagePointLight("SF4_BrazierFire_R", new Vector3(2.80f, 1.85f, 2.60f), new Color(1.00f, 0.50f, 0.14f), 5.4f, 9.0f);
+                default: // Sanctuary braziers (aligned to real ember bowl Y=1.36 so stone roofs never blow out yellow!)
+                    AddStagePointLight("SF4_BrazierFire_L", new Vector3(-2.80f, 1.36f, 2.68f), new Color(1.00f, 0.44f, 0.10f), 3.2f, 8.5f);
+                    AddStagePointLight("SF4_BrazierFire_R", new Vector3(2.80f, 1.36f, 2.68f), new Color(1.00f, 0.44f, 0.10f), 3.2f, 8.5f);
                     break;
             }
         }

@@ -2,8 +2,8 @@ Shader "BladeRift/URP/SF4_ContactShadow"
 {
     Properties
     {
-        _Color ("Shadow Color", Color) = (0.02, 0.02, 0.03, 0.62)
-        _Softness ("Edge Softness", Range(0.1, 1.0)) = 0.68
+        _Color ("Shadow Color", Color) = (0.02, 0.02, 0.03, 0.38)
+        _Softness ("Edge Softness", Range(0.1, 1.0)) = 0.74
     }
 
     SubShader

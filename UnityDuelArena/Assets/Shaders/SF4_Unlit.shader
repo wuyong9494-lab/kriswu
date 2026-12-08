@@ -69,8 +69,9 @@ Shader "BladeRift/URP/SF4_Unlit"
                 // Plunge sky backdrop into dramatic SF4 Shadow-World midnight indigo when Shadow Form activates
                 half sw = saturate((half)_SF4GlobalShadowWorld);
                 half luma = dot(col.rgb, half3(0.2126h, 0.7152h, 0.0722h));
-                half3 shadowSky = lerp(half3(0.015h, 0.030h, 0.065h), half3(0.06h, 0.14h, 0.26h), saturate(luma * 1.15h));
-                half3 finalRgb = lerp(min(col.rgb, half3(0.96h, 0.96h, 0.96h)), shadowSky, sw * 0.90h);
+                half3 normalSky = col.rgb * lerp(1.0h, 0.80h, smoothstep(0.55h, 0.95h, luma));
+                half3 shadowSky = lerp(half3(0.012h, 0.026h, 0.058h), half3(0.05h, 0.12h, 0.22h), saturate(luma * 1.10h));
+                half3 finalRgb = lerp(min(normalSky, half3(0.90h, 0.90h, 0.90h)), shadowSky, sw * 0.92h);
                 return half4(finalRgb, 1.0h);
             }
             ENDHLSL

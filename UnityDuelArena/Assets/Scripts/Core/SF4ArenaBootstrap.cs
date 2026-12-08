@@ -103,23 +103,23 @@ namespace BladeRift.SF4
 
             var sunGo = new GameObject("SF4_KeySunLight");
             sunGo.transform.SetParent(transform, false);
-            sunGo.transform.rotation = Quaternion.Euler(28f, -44f, 0f);
+            sunGo.transform.rotation = Quaternion.Euler(30f, -26f, 0f);
             keySunLight = sunGo.AddComponent<Light>();
             keySunLight.type = LightType.Directional;
             keySunLight.color = new Color(1.00f, 0.90f, 0.72f);
-            keySunLight.intensity = 2.55f;
+            keySunLight.intensity = 2.35f;
             keySunLight.shadows = LightShadows.Soft;
-            keySunLight.shadowStrength = 0.88f;
+            keySunLight.shadowStrength = 0.86f;
             keySunLight.shadowBias = 0.02f;
             keySunLight.shadowNormalBias = 0.28f;
 
             var fillGo = new GameObject("SF4_PortraitFillLight");
             fillGo.transform.SetParent(transform, false);
-            fillGo.transform.rotation = Quaternion.Euler(18f, 48f, 0f);
+            fillGo.transform.rotation = Quaternion.Euler(18f, 38f, 0f);
             fillLight = fillGo.AddComponent<Light>();
             fillLight.type = LightType.Directional;
-            fillLight.color = new Color(0.76f, 0.86f, 1.00f);
-            fillLight.intensity = 0.30f;
+            fillLight.color = new Color(0.96f, 0.91f, 0.85f);
+            fillLight.intensity = 0.66f;
             fillLight.shadows = LightShadows.None;
 
             var rimGo = new GameObject("SF4_RimKickerLight");
@@ -128,11 +128,11 @@ namespace BladeRift.SF4
             rimLight = rimGo.AddComponent<Light>();
             rimLight.type = LightType.Directional;
             rimLight.color = new Color(1.00f, 0.86f, 0.64f);
-            rimLight.intensity = 1.35f;
+            rimLight.intensity = 1.32f;
             rimLight.shadows = LightShadows.None;
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.28f, 0.30f, 0.36f);
+            RenderSettings.ambientSkyColor = new Color(0.28f, 0.30f, 0.34f);
             RenderSettings.ambientEquatorColor = new Color(0.20f, 0.18f, 0.17f);
             RenderSettings.ambientGroundColor = new Color(0.11f, 0.10f, 0.09f);
             RenderSettings.fog = true;
@@ -207,10 +207,10 @@ namespace BladeRift.SF4
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    keySunLight.color = new Color(0.76f, 0.90f, 1.00f);
-                    keySunLight.intensity = 2.25f;
+                    keySunLight.color = new Color(0.80f, 0.92f, 1.00f);
+                    keySunLight.intensity = 2.15f;
                     rimLight.color = new Color(0.62f, 0.88f, 1.00f);
-                    rimLight.intensity = 1.40f;
+                    rimLight.intensity = 1.35f;
                     RenderSettings.ambientSkyColor = new Color(0.18f, 0.30f, 0.40f);
                     RenderSettings.ambientEquatorColor = new Color(0.12f, 0.20f, 0.24f);
                     RenderSettings.ambientGroundColor = new Color(0.07f, 0.10f, 0.11f);
@@ -218,35 +218,35 @@ namespace BladeRift.SF4
                     RenderSettings.fogColor = new Color(0.09f, 0.18f, 0.24f, 1f);
                     break;
                 case StageThemeId.CrimsonCliff:
-                    keySunLight.color = new Color(1.00f, 0.68f, 0.40f);
-                    keySunLight.intensity = 2.85f;
+                    keySunLight.color = new Color(1.00f, 0.72f, 0.46f);
+                    keySunLight.intensity = 2.45f;
                     rimLight.color = new Color(1.00f, 0.50f, 0.22f);
-                    rimLight.intensity = 1.55f;
-                    RenderSettings.ambientSkyColor = new Color(0.36f, 0.20f, 0.16f);
-                    RenderSettings.ambientEquatorColor = new Color(0.26f, 0.14f, 0.11f);
-                    RenderSettings.ambientGroundColor = new Color(0.14f, 0.07f, 0.06f);
+                    rimLight.intensity = 1.48f;
+                    RenderSettings.ambientSkyColor = new Color(0.34f, 0.20f, 0.16f);
+                    RenderSettings.ambientEquatorColor = new Color(0.24f, 0.14f, 0.11f);
+                    RenderSettings.ambientGroundColor = new Color(0.13f, 0.07f, 0.06f);
                     mainCamera.backgroundColor = new Color(0.12f, 0.04f, 0.03f, 1f);
-                    RenderSettings.fogColor = new Color(0.30f, 0.11f, 0.07f, 1f);
+                    RenderSettings.fogColor = new Color(0.28f, 0.11f, 0.07f, 1f);
                     break;
                 case StageThemeId.FrostBridge:
-                    keySunLight.color = new Color(0.86f, 0.94f, 1.00f);
-                    keySunLight.intensity = 2.40f;
-                    rimLight.color = new Color(0.72f, 0.92f, 1.00f);
-                    rimLight.intensity = 1.35f;
-                    RenderSettings.ambientSkyColor = new Color(0.28f, 0.40f, 0.54f);
-                    RenderSettings.ambientEquatorColor = new Color(0.20f, 0.28f, 0.38f);
-                    RenderSettings.ambientGroundColor = new Color(0.12f, 0.17f, 0.23f);
-                    mainCamera.backgroundColor = new Color(0.08f, 0.13f, 0.19f, 1f);
-                    RenderSettings.fogColor = new Color(0.20f, 0.30f, 0.40f, 1f);
+                    keySunLight.color = new Color(0.84f, 0.93f, 1.00f);
+                    keySunLight.intensity = 2.00f;
+                    rimLight.color = new Color(0.66f, 0.88f, 1.00f);
+                    rimLight.intensity = 1.32f;
+                    RenderSettings.ambientSkyColor = new Color(0.18f, 0.28f, 0.42f);
+                    RenderSettings.ambientEquatorColor = new Color(0.13f, 0.20f, 0.30f);
+                    RenderSettings.ambientGroundColor = new Color(0.08f, 0.12f, 0.18f);
+                    mainCamera.backgroundColor = new Color(0.06f, 0.10f, 0.16f, 1f);
+                    RenderSettings.fogColor = new Color(0.15f, 0.24f, 0.35f, 1f);
                     break;
                 default: // Sanctuary golden-hour raking sun
-                    keySunLight.color = new Color(1.00f, 0.89f, 0.68f);
-                    keySunLight.intensity = 2.65f;
-                    rimLight.color = new Color(1.00f, 0.84f, 0.58f);
-                    rimLight.intensity = 1.40f;
-                    RenderSettings.ambientSkyColor = new Color(0.30f, 0.30f, 0.34f);
-                    RenderSettings.ambientEquatorColor = new Color(0.22f, 0.18f, 0.16f);
-                    RenderSettings.ambientGroundColor = new Color(0.12f, 0.10f, 0.09f);
+                    keySunLight.color = new Color(1.00f, 0.90f, 0.72f);
+                    keySunLight.intensity = 2.35f;
+                    rimLight.color = new Color(1.00f, 0.85f, 0.62f);
+                    rimLight.intensity = 1.35f;
+                    RenderSettings.ambientSkyColor = new Color(0.29f, 0.29f, 0.33f);
+                    RenderSettings.ambientEquatorColor = new Color(0.21f, 0.18f, 0.16f);
+                    RenderSettings.ambientGroundColor = new Color(0.11f, 0.10f, 0.09f);
                     mainCamera.backgroundColor = new Color(0.08f, 0.07f, 0.07f, 1f);
                     RenderSettings.fogColor = new Color(0.24f, 0.19f, 0.15f, 1f);
                     break;

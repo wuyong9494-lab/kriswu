@@ -50,6 +50,7 @@ namespace BladeRift.SF4
         private Material gpuSmokeMat;
         private Texture2D sparkStreakTex;
         private Texture2D softSmokeTex;
+        private Texture2D steelGlintTex;
 
         private readonly List<ActiveInstance> slashPool = new();
         private readonly List<ActiveInstance> distortPool = new();
@@ -84,10 +85,11 @@ namespace BladeRift.SF4
 
             sparkStreakTex = BuildSparkStreakTexture(64);
             softSmokeTex = BuildSoftRadialSmokeTexture(64);
+            steelGlintTex = BuildSteelClashGlintTexture(64);
 
             slashMat = MakeMaterial("BladeRift/URP/SF4_BladeSlash3D", "_NoiseTex", slashNoise);
             distortionMat = MakeMaterial("BladeRift/URP/SF4_ShockwaveDistortion", "_DistortNormal", shockNormal);
-            flashCoreMat = MakeSingleFrameParticleMat(softSmokeTex, additive: true);
+            flashCoreMat = MakeSingleFrameParticleMat(steelGlintTex, additive: true);
             inkFlipbookMat = MakeFlipbookMaterial(inkAtlas, additive: false);
             lightningFlipbookMat = MakeFlipbookMaterial(lightningAtlas, additive: true);
             cloudFlipbookMat = MakeFlipbookMaterial(cloudAtlas, additive: false);
@@ -165,11 +167,11 @@ namespace BladeRift.SF4
         private void BuildGpuShadowAuraSystems()
         {
             gpuSmokeMat = MakeSingleFrameParticleMat(softSmokeTex, additive: false);
-            gpuSmokeMat.SetColor(TintProp, new Color(0.18f, 0.30f, 0.52f, 0.80f));
+            gpuSmokeMat.SetColor(TintProp, new Color(0.05f, 0.09f, 0.19f, 0.88f));
             gpuWispMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
-            gpuWispMat.SetColor(TintProp, new Color(1.35f, 2.35f, 4.8f, 1f));
+            gpuWispMat.SetColor(TintProp, new Color(0.55f, 1.35f, 4.6f, 1f));
 
-            // 1. Billowing dark midnight-indigo shadow smoke (authentic SF4 Shadow Form & Beast aura!)
+            // 1. Billowing ink-obsidian shadow smoke with organic curl turbulence (authentic SF4 Shadow aura!)
             var smokeGo = new GameObject("SF4_GPU_ShadowSmoke");
             smokeGo.transform.SetParent(transform, false);
             gpuShadowSmokeSystem = smokeGo.AddComponent<ParticleSystem>();
@@ -178,18 +180,23 @@ namespace BladeRift.SF4
             smMain.loop = true;
             smMain.simulationSpace = ParticleSystemSimulationSpace.World;
             smMain.startLifetime = new ParticleSystem.MinMaxCurve(0.65f, 1.25f);
-            smMain.startSpeed = new ParticleSystem.MinMaxCurve(0.45f, 1.25f);
-            smMain.startSize = new ParticleSystem.MinMaxCurve(0.45f, 0.90f);
-            smMain.gravityModifier = -0.35f;
+            smMain.startSpeed = new ParticleSystem.MinMaxCurve(0.40f, 1.10f);
+            smMain.startSize = new ParticleSystem.MinMaxCurve(0.45f, 0.92f);
+            smMain.gravityModifier = -0.32f;
             smMain.maxParticles = 180;
             var smEm = gpuShadowSmokeSystem.emission;
             smEm.enabled = false;
+            var smNoise = gpuShadowSmokeSystem.noise;
+            smNoise.enabled = true;
+            smNoise.strength = 0.85f;
+            smNoise.frequency = 1.4f;
+            smNoise.octaveCount = 2;
             var smCol = gpuShadowSmokeSystem.colorOverLifetime;
             smCol.enabled = true;
             var sGrad = new Gradient();
             sGrad.SetKeys(
-                new[] { new GradientColorKey(new Color(0.20f, 0.34f, 0.62f), 0f), new GradientColorKey(new Color(0.06f, 0.12f, 0.26f), 1f) },
-                new[] { new GradientAlphaKey(0.60f, 0f), new GradientAlphaKey(0.78f, 0.25f), new GradientAlphaKey(0f, 1f) }
+                new[] { new GradientColorKey(new Color(0.14f, 0.24f, 0.48f), 0f), new GradientColorKey(new Color(0.03f, 0.06f, 0.14f), 1f) },
+                new[] { new GradientAlphaKey(0.65f, 0f), new GradientAlphaKey(0.84f, 0.28f), new GradientAlphaKey(0f, 1f) }
             );
             smCol.color = new ParticleSystem.MinMaxGradient(sGrad);
             var smR = smokeGo.GetComponent<ParticleSystemRenderer>();
@@ -198,7 +205,7 @@ namespace BladeRift.SF4
             smR.receiveShadows = false;
             gpuShadowSmokeSystem.Simulate(0f, true, true, false);
 
-            // 2. Luminous rising abyssal energy wisps inside the dark shadow smoke
+            // 2. Swirling sapphire-indigo abyssal wisps (short organic curved tendrils, NEVER stiff vertical icicles!)
             var emberGo = new GameObject("SF4_GPU_ShadowWisps");
             emberGo.transform.SetParent(transform, false);
             gpuShadowEmberSystem = emberGo.AddComponent<ParticleSystem>();
@@ -207,16 +214,21 @@ namespace BladeRift.SF4
             emMain.loop = true;
             emMain.simulationSpace = ParticleSystemSimulationSpace.World;
             emMain.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.95f);
-            emMain.startSpeed = new ParticleSystem.MinMaxCurve(0.9f, 2.3f);
-            emMain.startSize = new ParticleSystem.MinMaxCurve(0.038f, 0.082f);
-            emMain.gravityModifier = -0.55f;
+            emMain.startSpeed = new ParticleSystem.MinMaxCurve(0.75f, 1.95f);
+            emMain.startSize = new ParticleSystem.MinMaxCurve(0.032f, 0.068f);
+            emMain.gravityModifier = -0.45f;
             emMain.maxParticles = 180;
             var emEm = gpuShadowEmberSystem.emission;
             emEm.enabled = false;
+            var emNoise = gpuShadowEmberSystem.noise;
+            emNoise.enabled = true;
+            emNoise.strength = 1.25f;
+            emNoise.frequency = 2.0f;
+            emNoise.octaveCount = 2;
             var emR = emberGo.GetComponent<ParticleSystemRenderer>();
             emR.renderMode = ParticleSystemRenderMode.Stretch;
-            emR.lengthScale = 2.4f;
-            emR.velocityScale = 0.085f;
+            emR.lengthScale = 1.35f;
+            emR.velocityScale = 0.055f;
             emR.sharedMaterial = gpuWispMat;
             emR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             emR.receiveShadows = false;
@@ -311,9 +323,9 @@ namespace BladeRift.SF4
                 }
             }
 
-            // 2. Tight hot incandescent steel-contact flash core (compact 0.16m..0.38m HDR pinpoint glow)
-            Color coreGlow = Color.Lerp(new Color(3.6f, 2.85f, 1.80f, 1f), hdrTint, 0.25f);
-            SpawnFlipbook(flashCorePool, burstPos, coreGlow, 0.16f, heavy ? 0.38f : 0.26f, 0.14f, Vector3.zero);
+            // 2. Crisp 4-point anamorphic forged-steel clash glint (compact 0.12m..0.28m — NO fuzzy snowball!)
+            Color coreGlow = Color.Lerp(new Color(4.2f, 2.85f, 1.35f, 1f), hdrTint, 0.18f);
+            SpawnFlipbook(flashCorePool, burstPos, coreGlow, 0.12f, heavy ? 0.28f : 0.20f, 0.14f, Vector3.zero);
 
             // 3. Subtle spatial heat-refraction ripple
             if (heavy)
@@ -585,6 +597,34 @@ namespace BladeRift.SF4
                     float a = Mathf.Clamp01(1f - r);
                     a = a * a * (3f - 2f * a);
                     cols[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(cols);
+            tex.Apply(false, true);
+            return tex;
+        }
+
+        private static Texture2D BuildSteelClashGlintTexture(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            Color[] cols = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y + 0.5f) / size * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x + 0.5f) / size * 2f - 1f;
+                    // Razor pinpoint core + sleek 4-point anamorphic lens flare spikes (ZERO fuzzy snowball!)
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float core = Mathf.Exp(-r * r * 18.0f);
+                    float horizSpike = Mathf.Exp(-Mathf.Abs(dy) * 14.0f) * Mathf.Clamp01(1f - Mathf.Abs(dx));
+                    float vertSpike = Mathf.Exp(-Mathf.Abs(dx) * 14.0f) * Mathf.Clamp01(1f - Mathf.Abs(dy)) * 0.70f;
+                    float a = Mathf.Clamp01(core + (horizSpike + vertSpike) * 0.65f) * Mathf.Clamp01((1f - r) * 2.5f);
+                    cols[y * size + x] = new Color(1f, 0.96f, 0.88f, a);
                 }
             }
             tex.SetPixels(cols);

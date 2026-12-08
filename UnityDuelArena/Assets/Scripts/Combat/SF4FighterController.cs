@@ -427,12 +427,12 @@ namespace BladeRift.SF4
             float baseYaw = Facing >= 0f ? 90f : -90f;
             transform.rotation = Quaternion.Euler(0f, baseYaw + facingYawOffsetDeg, 0f);
 
-            // Grounded contact shadow disc glued to courtyard floor Y = 0.015 (scales smoothly with jump altitude!)
+            // Grounded contact shadow disc glued flush to courtyard floor Y = 0.004 (no sole seam cut!)
             if (contactShadowDisc != null)
             {
                 float alt = Mathf.Max(0f, transform.position.y);
-                contactShadowDisc.position = new Vector3(transform.position.x, 0.015f, transform.position.z);
-                float sc = Mathf.Lerp(1.38f, 0.72f, Mathf.Clamp01(alt / 2.6f));
+                contactShadowDisc.position = new Vector3(transform.position.x, 0.004f, transform.position.z);
+                float sc = Mathf.Lerp(1.32f, 0.72f, Mathf.Clamp01(alt / 2.6f));
                 contactShadowDisc.localScale = new Vector3(sc, sc, 1f);
             }
 

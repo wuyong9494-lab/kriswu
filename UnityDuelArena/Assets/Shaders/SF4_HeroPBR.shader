@@ -232,11 +232,25 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Crisp SF4 sculptural cast-shadow contrast on the courtyard floor so fighter shadows pop clearly!
                 lit.rgb *= lerp(1.0h, lerp(0.52h, 1.0h, shadowVis), floorMask * 0.72h);
 
-                // Sculpted 3/4 warm portrait subsurface wrap on human skin (lifelike warm cinema faces)
+                // Sculpted 3/4 warm portrait skin lighting (symmetric camera-front bounce ensures P1 AND P2 faces read clearly!)
                 half skinWrap = max(0.0h, (half)_SkinWrap);
+                half isSkinMask = step(0.05h, skinWrap);
                 half wrap = saturate((ndl + max(skinWrap, 0.001h)) / (1.0h + max(skinWrap, 0.001h)));
                 half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.95h;
-                lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.40h, 0.22h) * subScatter * ao * (0.45h + 0.55h * shadowVis);
+                lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.44h, 0.26h) * subScatter * ao * (0.45h + 0.55h * shadowVis);
+
+                // Dedicated symmetric fighting-game portrait fill on human faces so P2 facing away from KeySun is NEVER dark!
+                half3 portraitDir = (half3)SafeNormalize((float3)V * 0.78 + float3(0.0, 0.36, 0.0));
+                half portraitNdl = saturate((dot(N, portraitDir) + 0.35h) / 1.35h);
+                half shadowDeficit = saturate(1.0h - max(0.0h, ndl) * shadowVis);
+                half3 portraitBounceCol = lerp(half3(1.00h, 0.86h, 0.74h), half3(0.55h, 0.76h, 1.00h), saturate((half)_SF4GlobalShadowWorld) * 0.65h);
+                half portraitStrength = isSkinMask * portraitNdl * (0.20h + 0.58h * shadowDeficit) * lerp(1.0h, 0.62h, saturate((half)_SF4GlobalShadowWorld));
+                lit.rgb += albedo * portraitBounceCol * portraitStrength * ao;
+
+                // Soft highlight roll-off on human skin so bright key lights NEVER clip P1's forehead/cheek into cartoon orange!
+                half skinLuma = dot(lit.rgb, half3(0.2126h, 0.7152h, 0.0722h));
+                half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.72h) * 0.55h);
+                lit.rgb *= lerp(1.0h, skinRoll, isSkinMask);
 
                 // Forged steel anisotropic catchlight band across armor & weapons
                 half3 H = (half3)SafeNormalize((half3)mainLight.direction + V);
@@ -249,13 +263,14 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half floorGlaze = pow(fresnelBase, 4.2h) * wetPatch * (0.35h + 0.65h * shadowVis);
                 lit.rgb += lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.45h) * floorGlaze * 0.42h;
 
-                // Controlled silhouette rim in normal combat; razor-focused HDR energy edge during Shadow World / Hit-Flash
+                // Controlled silhouette rim in normal combat; razor-focused HDR energy edge during Shadow World (capped on skin!)
                 half rimPow = max(1.2h, (half)_RimPower);
                 half fresnel = pow(fresnelBase, rimPow);
                 half3 subtleRimCol = (half3)SafeNormalize(max((half3)_RimColor.rgb, half3(0.05h, 0.05h, 0.05h)));
                 lit.rgb += subtleRimCol * fresnel * (half)_RimIntensity * (0.35h + 0.65h * metalMask);
-                lit.rgb += (half3)_RimColor.rgb * pow(fresnelBase, rimPow + 0.6h) * ((half)_ShadowWorldBlend * 0.85h);
-                lit.rgb += (half3)_ImpactFlashColor.rgb * (0.16h + 0.55h * fresnel) * ((half)_ImpactFlash * 0.65h);
+                half skinRimCap = lerp(1.0h, 0.24h, isSkinMask);
+                lit.rgb += (half3)_RimColor.rgb * pow(fresnelBase, rimPow + 0.6h) * ((half)_ShadowWorldBlend * 0.82h * skinRimCap);
+                lit.rgb += (half3)_ImpactFlashColor.rgb * (0.16h + 0.55h * fresnel) * ((half)_ImpactFlash * 0.65h * lerp(1.0h, 0.45h, isSkinMask));
 
                 // SF4 Height-Exponential Atmospheric Depth Haze + Sun Mie Glow (keeps Z=0 fighters 100% razor sharp, separates midground!)
                 float camDist = length(_WorldSpaceCameraPos - IN.positionWS);
