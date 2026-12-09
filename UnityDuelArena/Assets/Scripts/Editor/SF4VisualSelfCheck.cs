@@ -225,16 +225,16 @@ namespace BladeRift.SF4.Editor
                 special: ScenarioSpecial.XuXiaoWarhorseRiding
             );
 
-            // Shot 09 (NEW): Xu Xiao dismount slam + commanding greatsword draw beside full-frame rearing destrier!
+            // Shot 09 (NEW): Xu Xiao dismount slam + commanding greatsword draw beside full-frame armored rearing destrier!
             RenderScenario(
                 outPath: Path.Combine(outDir, "09_intro_xuxiao_dismount_draw.png"),
                 stage: StageThemeId.CrimsonCliff,
                 p1Hero: HeroId.XuXiao,
                 p2Hero: HeroId.WuYong,
                 assetRoot: assetRoot,
-                camPos: new Vector3(-1.62f, 1.50f, -5.65f),
-                camLookAt: new Vector3(-1.78f, 1.24f, 0.04f),
-                fov: 35.5f,
+                camPos: new Vector3(-1.65f, 1.54f, -5.90f),
+                camLookAt: new Vector3(-1.82f, 1.32f, 0.04f),
+                fov: 35.8f,
                 p1Clip: "victory", p1ClipTime: 0.55f,
                 p2Clip: "idle", p2ClipTime: 0.25f,
                 showSlashVfx: false,
@@ -1014,6 +1014,33 @@ namespace BladeRift.SF4.Editor
                 {
                     errors.Add($"KO Slow-Mo FAILED to settle cleanly into Round 2 (koActive={h.Engine.IsKoSequenceActive}, winsP1={h.Engine.Wins[0]}, round={h.Engine.RoundNumber})!");
                 }
+                // Verify Wu Yong Shogun Puppet stands at CENTER ARENA and autonomously launches a 2-hit Twin-Slash Sneak Ambush with ZERO input!
+                h.PrepareCleanBout(2.40f);
+                var puppet = h.Props.GetCompanion(0);
+                if (puppet == null)
+                {
+                    errors.Add("WuYong Puppet FAILED: Shogun companion was null in Flagship test harness!");
+                }
+                else
+                {
+                    float startPuppetX = puppet.WorldX;
+                    if (Mathf.Abs(startPuppetX) > 0.50f)
+                    {
+                        errors.Add($"WuYong Puppet FAILED: Did not start stationed at center arena (WorldX={startPuppetX:F2}m, expected |X|<=0.50m)!");
+                    }
+                    int hitsBefore = puppet.TotalAmbushHitsLanded;
+                    for (int t = 0; t < 230; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(default, default);
+                    }
+                    int autoHits = puppet.TotalAmbushHitsLanded - hitsBefore;
+                    if (autoHits < 2)
+                    {
+                        errors.Add($"WuYong Puppet FAILED: Autonomous twin-slash sneak ambush landed only {autoHits} hits in 230 idle ticks (expected >= 2)!");
+                    }
+                    Debug.Log($"[SF4AutoTest] WuYong Mid-Arena Puppet verified: startX={startPuppetX:F2}m, autoTwinHits={autoHits}, finalX={puppet.WorldX:F2}m (errors={errors.Count})");
+                }
+
                 Debug.Log($"[SF4AutoTest] Flagship VFX/Hit-Feel/KO suite verified: trailSamples={emitted}, maxTrailVerts={maxTrailVerts}, hitPopupSeq={h.Engine.HitPopupSeq}, koSlowMo={sawKoSlowMo}, roundAfterKo={h.Engine.RoundNumber} (errors={errors.Count})");
             }
         }
@@ -1203,15 +1230,17 @@ namespace BladeRift.SF4.Editor
 
             if (spawnRetainer)
             {
-                // LIVE rigged 36-clip Oni-Kabuto Shogun Companion posing mid-slash behind Wu Yong!
+                // LIVE rigged 36-clip Oni-Kabuto Shogun Puppet stationed at CENTER ARENA midfield (ready to sneak-ambush!)
                 retainerComp = CreateShogunCompanionSync(root.transform, 0, assetRoot, disposables);
                 if (retainerComp != null)
                 {
                     retainerComp.Root.SetActive(true);
-                    float rx = -fighterHalfSep - 1.12f;
-                    retainerComp.Root.transform.position = new Vector3(rx, 0f, 0.62f);
+                    bool isAmbushShot = special == ScenarioSpecial.WuYongRetainerAndXuXiaoChain;
+                    float rx = isAmbushShot ? 0.26f : -0.08f;
+                    float rz = isAmbushShot ? 0.72f : 0.78f;
+                    retainerComp.Root.transform.position = new Vector3(rx, 0f, rz);
                     retainerComp.Root.transform.rotation = Quaternion.Euler(0f, 92f, 0f);
-                    retainerComp.DriveClip("shogun_fierce", 0.30f, fallback: "victory");
+                    retainerComp.DriveClip("shogun_fierce", isAmbushShot ? 0.34f : 0.28f, fallback: "victory");
                     retainerComp.GroundImmediate();
                     Physics.SyncTransforms();
                 }
@@ -1278,8 +1307,21 @@ namespace BladeRift.SF4.Editor
                 Vector3 p0 = p2.LeftHandTransform != null ? p2.LeftHandTransform.position : p2.transform.position + new Vector3(-0.35f, 1.18f, 0f);
                 Vector3 p3 = p1.ChestTransform != null ? p1.ChestTransform.position : p1.transform.position + new Vector3(0f, 1.15f, 0f);
                 previewProps.PoseProceduralChain(chainRig, p0, p3, showShackle: true, u: 0.42f);
-                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, 0f), SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao), 1.35f, 0.36f, heavy: true);
-                vfx?.SpawnSlash3D(new Vector3(-fighterHalfSep - 0.55f, 1.24f, 0.45f), Quaternion.Euler(14f, 0f, -12f), SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong), 0.72f, 0.28f, wide: false);
+
+                Color xSig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
+                Color wSig = SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong);
+
+                // Xu Xiao cast-gauntlet spectral rune shockwave + mid-chain abyssal smoke & soul embers + heavy spiked-cage chest snag!
+                vfx?.SpawnStateRing(p0 + new Vector3(-0.04f, 0f, -0.05f), xSig * 1.35f, 0.14f, 0.58f, 0.28f);
+                vfx?.SpawnShadowSmokePlume(p0, xSig, smokeCount: 6, emberCount: 12, spreadRadius: 0.30f);
+                vfx?.SpawnShadowSmokePlume((p0 + p3) * 0.5f, xSig, smokeCount: 8, emberCount: 18, spreadRadius: 0.46f);
+                vfx?.SpawnStateRing(p3 + new Vector3(0f, 0f, -0.05f), xSig * 1.45f, 0.22f, 0.96f, 0.32f);
+                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, -0.06f), xSig * 1.35f, 1.45f, 0.36f, heavy: true);
+
+                // Center-Arena Oni-Kabuto Puppet executing Twin-Slash Sneak Ambush toward Xu Xiao!
+                vfx?.SpawnInkCloud(new Vector3(0.18f, 0.85f, 0.78f), wSig, 0.95f, 0.35f);
+                vfx?.SpawnSlash3D(new Vector3(0.78f, 1.24f, 0.56f), Quaternion.Euler(24f, 0f, -18f), wSig * 1.25f, 0.84f, 0.28f, wide: true);
+                vfx?.SpawnSlash3D(new Vector3(0.86f, 1.10f, 0.50f), Quaternion.Euler(-22f, 0f, 20f), wSig * 1.25f, 0.78f, 0.28f, wide: false);
             }
             else if (special == ScenarioSpecial.BladeTrailAndParryClash)
             {

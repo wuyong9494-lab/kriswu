@@ -30,7 +30,8 @@ namespace BladeRift.SF4
             Follow = 0,
             Windup = 1,
             Strike = 2,
-            Recover = 3
+            Strike2 = 3,
+            Recover = 4
         }
 
         public readonly GameObject Root;
@@ -40,6 +41,7 @@ namespace BladeRift.SF4
         public bool IsRaidReady => Phase == CompanionPhase.Follow && cooldownTicks <= 0;
         public int CooldownTicks => cooldownTicks;
         public int MaxCooldownTicks => 180; // 3.0s
+        public int TotalAmbushHitsLanded { get; private set; }
 
         private readonly Transform modelRoot;
         private readonly Animation legacyAnim;
@@ -60,18 +62,21 @@ namespace BladeRift.SF4
 
         private int phaseTicks;
         private int cooldownTicks;
+        private int autoAmbushTicks = 135; // Autonomously sneaks out from mid-arena to ambush the enemy twice every ~4.5s!
         private bool strikeHitApplied;
         private float smoothedX;
-        private float currentZ = 0.62f;
+        private float currentZ = 0.84f;
         private bool hasSmoothedX;
         private float shadowStepFade;
         private float lastFacing;
         private float idlePhaseOffset = 0.38f;
         private MaterialPropertyBlock mpb;
 
-        private const int WindupTicks = 15;
-        private const int StrikeTicks = 12;
-        private const int RecoverTicks = 16;
+        private const int WindupTicks = 13;
+        private const int Strike1Ticks = 11;
+        private const int Strike2Ticks = 12;
+        private const int RecoverTicks = 14;
+        private const int AutoAmbushCadenceTicks = 270; // 4.5s between autonomous twin-slash sneak ambushes
 
         private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
         private static readonly int RimIntensityProp = Shader.PropertyToID("_RimIntensity");
@@ -266,13 +271,15 @@ namespace BladeRift.SF4
             Phase = CompanionPhase.Follow;
             phaseTicks = 0;
             cooldownTicks = 0;
+            autoAmbushTicks = 135; // First autonomous mid-arena twin-slash sneak ambush triggers ~2.25s after Round start!
             strikeHitApplied = false;
             Facing = ownerFacing;
             lastFacing = ownerFacing;
-            WorldX = Mathf.Clamp(ownerX - ownerFacing * 1.16f, -4.25f, 4.25f);
+            // Original Shogun Puppet stands ominously at CENTER ARENA midfield (NOT hiding behind Wu Yong's back!)
+            WorldX = Mathf.Clamp(ownerFacing * -0.18f, -1.25f, 1.25f);
             smoothedX = WorldX;
             hasSmoothedX = true;
-            currentZ = 0.68f;
+            currentZ = 0.84f;
             shadowStepFade = 0f;
             Root.SetActive(true);
             Root.transform.position = new Vector3(WorldX, 0f, currentZ);
@@ -298,12 +305,13 @@ namespace BladeRift.SF4
             phaseTicks = 0;
             strikeHitApplied = false;
             if (!bypassCooldown) cooldownTicks = MaxCooldownTicks;
-            Facing = target.transform.position.x >= owner.transform.position.x ? 1f : -1f;
-            vfx?.SpawnInkCloud(Root.transform.position + Vector3.up * 1.0f, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.85f, 1.45f, 0.45f);
+            autoAmbushTicks = AutoAmbushCadenceTicks;
+            Facing = target.transform.position.x >= WorldX ? 1f : -1f;
+            vfx?.SpawnInkCloud(Root.transform.position + Vector3.up * 1.0f, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.90f, 1.45f, 0.45f);
             return true;
         }
 
-        /// <summary>Poses the live Oni-Kabuto Retainer dramatically beside Wu Yong during Round-1 Intro!</summary>
+        /// <summary>Poses the live Oni-Kabuto Retainer dramatically marching to mid-arena during Round-1 Intro!</summary>
         public void PoseIntroFormation(float ownerX, float facing, float localT, bool flashSalute, SF4VFXPool vfx)
         {
             if (Root == null) return;
@@ -311,10 +319,10 @@ namespace BladeRift.SF4
             Facing = facing;
             float u = Mathf.Clamp01(localT / 0.65f);
             float ease = 1f - Mathf.Pow(1f - u, 3f);
-            float x = ownerX - facing * Mathf.Lerp(2.10f, 1.08f, ease);
+            float x = Mathf.Lerp(ownerX - facing * 1.40f, -facing * 0.18f, ease);
             WorldX = x;
             smoothedX = x;
-            currentZ = 0.62f;
+            currentZ = 0.84f;
             Root.transform.position = new Vector3(x, 0f, currentZ);
             Root.transform.rotation = Quaternion.Euler(0f, facing >= 0f ? 90f : -90f, 0f);
 
@@ -333,8 +341,11 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Steps autonomous 60Hz Shogun Companion logic & live Odachi raid hit detection.
-        /// Returns true on the exact tick the Retainer's unblockable Odachi cleave lands on `opponent`!
+        /// Steps autonomous 60Hz Shogun Puppet AI:
+        /// - Patrols center-arena midfield (`X ≈ 0`, `Z = 0.84m`) eyeing the opponent.
+        /// - Periodically launches autonomous **Twin-Slash Sneak Ambushes** (`Strike` + `Strike2` — two fast back-to-back slashes!)
+        ///   before shadow-stepping back to mid-arena.
+        /// Returns true on the exact tick either ambush Odachi slash lands on `opponent`!
         /// </summary>
         public bool Step60Hz(
             SF4FighterController owner,
@@ -349,6 +360,8 @@ namespace BladeRift.SF4
             if (!Root.activeSelf) Root.SetActive(true);
 
             if (cooldownTicks > 0) cooldownTicks--;
+            if (Phase == CompanionPhase.Follow && autoAmbushTicks > 0) autoAmbushTicks--;
+
             bool landedHit = false;
             float dt = 1f / 60f;
 
@@ -356,16 +369,17 @@ namespace BladeRift.SF4
             {
                 case CompanionPhase.Follow:
                 {
-                    float desiredX = Mathf.Clamp(owner.transform.position.x - owner.Facing * 1.16f, -4.25f, 4.25f);
-                    float diff = desiredX - WorldX;
-                    float maxStep = 2.90f * dt;
+                    // Mid-arena spectral sentinel: holds center-stage midground right between both fighters!
+                    float arenaMid = Mathf.Clamp(Mathf.Lerp(0f, (owner.transform.position.x + opponent.transform.position.x) * 0.5f, 0.35f), -1.65f, 1.65f);
+                    float diff = arenaMid - WorldX;
+                    float maxStep = 2.45f * dt;
                     int moveDir = 0;
-                    if (Mathf.Abs(diff) > 0.06f)
+                    if (Mathf.Abs(diff) > 0.08f)
                     {
                         WorldX += Mathf.Clamp(diff, -maxStep, maxStep);
                         moveDir = diff > 0f ? 1 : -1;
                     }
-                    Facing = owner.Facing;
+                    Facing = opponent.transform.position.x >= WorldX ? 1f : -1f;
                     if (lastFacing != 0f && Facing != lastFacing)
                     {
                         shadowStepFade = 10f;
@@ -373,7 +387,7 @@ namespace BladeRift.SF4
                     lastFacing = Facing;
                     if (shadowStepFade > 0f) shadowStepFade = Mathf.Max(0f, shadowStepFade - 1f);
 
-                    currentZ = Mathf.Lerp(currentZ, shadowStepFade > 0.5f ? 1.15f : 0.68f, 0.22f);
+                    currentZ = Mathf.Lerp(currentZ, shadowStepFade > 0.5f ? 1.12f : 0.84f, 0.22f);
                     if (moveDir != 0)
                     {
                         bool forward = (moveDir > 0 && Facing > 0f) || (moveDir < 0 && Facing < 0f);
@@ -383,7 +397,23 @@ namespace BladeRift.SF4
                     {
                         DriveLoop("idle", (tickCount + 23) / 60f, 0.95f);
                     }
-                    ApplySpectralPalette(shadowAura, shadowAura ? 1.65f : 1.25f, shadowAura ? 0.66f : 0.45f);
+                    ApplySpectralPalette(shadowAura, shadowAura ? 1.65f : 1.32f, shadowAura ? 0.66f : 0.48f);
+
+                    // Autonomous Periodic Twin-Slash Sneak Ambush ("没事偷袭敌方两下")!
+                    if (autoAmbushTicks <= 0
+                        && owner.Health > 0 && opponent.Health > 0
+                        && owner.KnockdownTicks == 0
+                        && opponent.KnockdownTicks == 0
+                        && opponent.InvulnTicks == 0
+                        && !opponent.IsMonkeyPerched)
+                    {
+                        autoAmbushTicks = AutoAmbushCadenceTicks + (tickCount % 60);
+                        Phase = CompanionPhase.Windup;
+                        phaseTicks = 0;
+                        strikeHitApplied = false;
+                        // Shadow-step vanish puff at midfield before darting onto the enemy!
+                        vfx?.SpawnInkCloud(new Vector3(WorldX, 1.05f, currentZ), SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.95f, 1.35f, 0.42f);
+                    }
                     break;
                 }
 
@@ -391,22 +421,26 @@ namespace BladeRift.SF4
                 {
                     phaseTicks++;
                     float oppX = opponent.transform.position.x;
-                    Facing = oppX >= WorldX ? 1f : -1f;
-                    float targetStrikeX = oppX - Facing * 1.15f;
+                    // Sneak behind/flank opponent from opposite side of Wu Yong for classic pincer ambush!
+                    float flankSide = owner.transform.position.x <= oppX ? 1f : -1f;
+                    float targetStrikeX = Mathf.Clamp(oppX + flankSide * 1.12f, -4.15f, 4.15f);
+                    Facing = oppX >= targetStrikeX ? 1f : -1f;
                     float u = Mathf.Clamp01(phaseTicks / (float)WindupTicks);
-                    WorldX = Mathf.Lerp(WorldX, targetStrikeX, 0.24f);
-                    currentZ = Mathf.Lerp(currentZ, 0.36f, 0.25f);
-                    if (u < 0.48f) DriveClip("dash_forward", 0.14f + (u / 0.48f) * 0.72f, "walk");
-                    else DriveClip("heavy_charge", 0.25f + ((u - 0.48f) / 0.52f) * 0.52f, "heavy");
-                    ApplySpectralPalette(shadowAura, 1.85f, 0.72f);
+                    WorldX = Mathf.Lerp(WorldX, targetStrikeX, 0.30f);
+                    currentZ = Mathf.Lerp(currentZ, 0.30f, 0.28f);
+                    if (u < 0.46f) DriveClip("dash_forward", 0.14f + (u / 0.46f) * 0.72f, "walk");
+                    else DriveClip("heavy_charge", 0.25f + ((u - 0.46f) / 0.54f) * 0.52f, "heavy");
+                    ApplySpectralPalette(shadowAura, 1.95f, 0.74f);
 
                     if (phaseTicks >= WindupTicks)
                     {
                         Phase = CompanionPhase.Strike;
                         phaseTicks = 0;
-                        Vector3 slashPos = new Vector3(WorldX + Facing * 0.62f, 1.15f, 0.15f);
-                        vfx?.SpawnSlash3D(slashPos, Quaternion.Euler(8f, Facing >= 0f ? 0f : 180f, -12f),
-                            SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.15f, scale: 1.28f, duration: 0.26f, wide: true);
+                        strikeHitApplied = false;
+                        Facing = oppX >= WorldX ? 1f : -1f;
+                        Vector3 slashPos = new Vector3(WorldX + Facing * 0.62f, 1.18f, 0.12f);
+                        vfx?.SpawnSlash3D(slashPos, Quaternion.Euler(-16f, Facing >= 0f ? 0f : 180f, 22f),
+                            SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.35f, scale: 1.05f, duration: 0.24f, wide: false);
                         float pan = Mathf.Clamp(WorldX / 4.0f, -0.7f, 0.7f);
                         SF4NativeBridge.Instance?.EmitSound("odachiSlice", 0.90f, pan);
                     }
@@ -415,27 +449,65 @@ namespace BladeRift.SF4
 
                 case CompanionPhase.Strike:
                 {
+                    // Sneak Ambush Slash #1 (第一刀偷袭斜斩)!
                     phaseTicks++;
-                    float u = Mathf.Clamp01(phaseTicks / (float)StrikeTicks);
-                    currentZ = Mathf.Lerp(currentZ, 0.26f, 0.35f);
-                    WorldX += Facing * 2.2f * dt;
-                    WorldX = Mathf.Clamp(WorldX, -4.25f, 4.25f);
-                    // Authentic 1.0x swing arc 0.18 -> 0.44 over 12 ticks!
-                    DriveClip("shogun_fierce", 0.18f + u * 0.26f, "heavy");
+                    float u = Mathf.Clamp01(phaseTicks / (float)Strike1Ticks);
+                    currentZ = Mathf.Lerp(currentZ, 0.22f, 0.38f);
+                    WorldX = Mathf.Clamp(WorldX + Facing * 2.1f * dt, -4.25f, 4.25f);
+                    DriveClip("shogun_fierce", 0.16f + u * 0.26f, "heavy");
                     ApplySpectralPalette(shadowAura, 2.35f, 0.85f);
 
                     if (!strikeHitApplied && phaseTicks >= 3 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
                     {
                         float signedDx = (opponent.transform.position.x - WorldX) * Facing;
-                        if (signedDx >= -0.35f && signedDx <= 2.15f && opponent.transform.position.y < 1.35f)
+                        if (signedDx >= -0.45f && signedDx <= 2.15f && opponent.transform.position.y < 1.35f)
                         {
                             strikeHitApplied = true;
                             landedHit = true;
-                            hitContactPt = opponent.transform.position + new Vector3(-Facing * 0.22f, 1.08f, 0f);
+                            TotalAmbushHitsLanded++;
+                            hitContactPt = opponent.transform.position + new Vector3(-Facing * 0.22f, 1.12f, 0f);
                         }
                     }
 
-                    if (phaseTicks >= StrikeTicks)
+                    if (phaseTicks >= Strike1Ticks)
+                    {
+                        // Chain seamlessly into Sneak Ambush Slash #2 (第二刀回身反斩)!
+                        Phase = CompanionPhase.Strike2;
+                        phaseTicks = 0;
+                        strikeHitApplied = false;
+                        Facing = opponent.transform.position.x >= WorldX ? 1f : -1f;
+                        Vector3 slash2Pos = new Vector3(WorldX + Facing * 0.64f, 1.12f, 0.08f);
+                        vfx?.SpawnSlash3D(slash2Pos, Quaternion.Euler(18f, Facing >= 0f ? 0f : 180f, -26f),
+                            new Color(0.55f, 2.35f, 3.60f, 1f), scale: 1.12f, duration: 0.26f, wide: false);
+                        float pan = Mathf.Clamp(WorldX / 4.0f, -0.7f, 0.7f);
+                        SF4NativeBridge.Instance?.EmitSound("odachiSlice", 0.94f, pan);
+                    }
+                    break;
+                }
+
+                case CompanionPhase.Strike2:
+                {
+                    // Sneak Ambush Slash #2 (第二刀偷袭反手连斩)!
+                    phaseTicks++;
+                    float u = Mathf.Clamp01(phaseTicks / (float)Strike2Ticks);
+                    currentZ = Mathf.Lerp(currentZ, 0.20f, 0.35f);
+                    WorldX = Mathf.Clamp(WorldX + Facing * 1.9f * dt, -4.25f, 4.25f);
+                    DriveClip("cross", 0.24f + u * 0.44f, "shogun_fierce");
+                    ApplySpectralPalette(true, 2.50f, 0.88f);
+
+                    if (!strikeHitApplied && phaseTicks >= 3 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
+                    {
+                        float signedDx = (opponent.transform.position.x - WorldX) * Facing;
+                        if (signedDx >= -0.45f && signedDx <= 2.25f && opponent.transform.position.y < 1.35f)
+                        {
+                            strikeHitApplied = true;
+                            landedHit = true;
+                            TotalAmbushHitsLanded++;
+                            hitContactPt = opponent.transform.position + new Vector3(-Facing * 0.20f, 1.04f, 0f);
+                        }
+                    }
+
+                    if (phaseTicks >= Strike2Ticks)
                     {
                         Phase = CompanionPhase.Recover;
                         phaseTicks = 0;
@@ -447,8 +519,9 @@ namespace BladeRift.SF4
                 {
                     phaseTicks++;
                     float u = Mathf.Clamp01(phaseTicks / (float)RecoverTicks);
-                    currentZ = Mathf.Lerp(currentZ, 0.56f, 0.20f);
-                    DriveClip("shogun_fierce", 0.44f + u * 0.42f, "heavy");
+                    currentZ = Mathf.Lerp(currentZ, 0.80f, 0.22f);
+                    WorldX = Mathf.Lerp(WorldX, 0f, 0.14f);
+                    DriveClip("shogun_fierce", 0.50f + u * 0.36f, "heavy");
                     ApplySpectralPalette(shadowAura, 1.35f, 0.52f);
                     if (phaseTicks >= RecoverTicks)
                     {
@@ -466,7 +539,7 @@ namespace BladeRift.SF4
             }
             else
             {
-                float alpha = (Phase == CompanionPhase.Strike || Phase == CompanionPhase.Windup) ? 0.52f : 0.30f;
+                float alpha = (Phase == CompanionPhase.Strike || Phase == CompanionPhase.Strike2 || Phase == CompanionPhase.Windup) ? 0.52f : 0.30f;
                 smoothedX = Mathf.Lerp(smoothedX, WorldX, alpha);
             }
 

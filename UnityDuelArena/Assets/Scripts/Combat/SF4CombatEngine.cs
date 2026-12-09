@@ -1273,7 +1273,15 @@ namespace BladeRift.SF4
                     float dx = (opp.transform.position.x - f.transform.position.x) * f.Facing;
                     bool willReach = dx >= 0f && dx <= 4.35f && !opp.IsCrouching && !opp.IsMonkeyPerched;
                     propsDirector?.TriggerXuXiaoChain(idx, f, opp, willReach);
-                    vfxPool?.SpawnLightning(f.transform.position + new Vector3(f.Facing * 0.9f, 1.15f, 0f), sig, 2.0f, 0.28f);
+                    Vector3 castPt = f.LeftHandTransform != null ? f.LeftHandTransform.position : f.transform.position + new Vector3(f.Facing * 0.42f, 1.18f, 0f);
+                    vfxPool?.SpawnStateRing(castPt, sig * 1.35f, 0.14f, 0.62f, 0.24f);
+                    vfxPool?.SpawnShadowSmokePlume(castPt, sig, smokeCount: 6, emberCount: 12, spreadRadius: 0.35f);
+                    if (willReach)
+                    {
+                        Vector3 hitPt = opp.ChestTransform != null ? opp.ChestTransform.position : opp.transform.position + Vector3.up * 1.12f;
+                        vfxPool?.SpawnStateRing(hitPt, sig * 1.45f, 0.22f, 1.05f, 0.30f);
+                        vfxPool?.SpawnSparkImpact(hitPt, sig * 1.30f, 1.35f, 0.32f, heavy: true);
+                    }
                 }
                 else if (f.Hero == HeroId.LiuQuanwei)
                 {
@@ -1332,29 +1340,35 @@ namespace BladeRift.SF4
             var def = fighters[1 - ownerIdx];
             if (def.Health <= 0 || def.InvulnTicks > 0 || koSequenceActive) return;
 
-            int dmg = 340;
+            var comp = propsDirector?.GetCompanion(ownerIdx);
+            bool isSecondSlash = comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Strike2;
+            float hitDir = comp != null ? comp.Facing : owner.Facing;
+            int dmg = isSecondSlash ? 200 : 180;
             def.Health = Mathf.Max(0, def.Health - dmg);
             def.CurrentMove = MoveId.None;
             def.QueuedNextCombo = false;
-            def.StunTicks = 34;
-            def.StunInitialTicks = 34;
-            def.Energy = Mathf.Max(0, def.Energy - 18);
-            def.Velocity = new Vector3(owner.Facing * 2.2f, 0f, 0f);
-            def.TriggerHitRecoil(owner.Facing, true, false, false);
+            def.StunTicks = isSecondSlash ? 32 : 24;
+            def.StunInitialTicks = def.StunTicks;
+            def.Energy = Mathf.Max(0, def.Energy - (isSecondSlash ? 12 : 8));
+            def.Velocity = new Vector3(hitDir * (isSecondSlash ? 2.1f : 0.65f), 0f, 0f);
+            def.TriggerHitRecoil(hitDir, isSecondSlash, false, false);
 
-            owner.Energy = Mathf.Min(100, owner.Energy + 24);
+            owner.Energy = Mathf.Min(100, owner.Energy + (isSecondSlash ? 14 : 12));
             comboCount[ownerIdx]++;
             comboDamage[ownerIdx] += dmg;
             if (ownerIdx == 0 && comboCount[0] > maxComboP1) maxComboP1 = comboCount[0];
 
-            hitStopTicks = 7;
-            hitFeel?.TriggerImpact(new Vector2(owner.Facing, 0.1f), true, false);
-            vfxPool?.SpawnSparkImpact(contactPt, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong), 1.65f, 0.36f, heavy: true);
-            vfxPool?.SpawnStateRing(contactPt, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.4f, 0.22f, 1.35f, 0.26f);
+            hitStopTicks = isSecondSlash ? 7 : 5;
+            hitFeel?.TriggerImpact(new Vector2(hitDir, 0.1f), isSecondSlash, false);
+            vfxPool?.SpawnSparkImpact(contactPt, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong), isSecondSlash ? 1.65f : 1.35f, 0.34f, heavy: isSecondSlash);
+            if (isSecondSlash)
+            {
+                vfxPool?.SpawnStateRing(contactPt, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.45f, 0.22f, 1.30f, 0.26f);
+            }
             RecordHitPopup(1 - ownerIdx, dmg, kind: 3, contactPt);
             float pan = Mathf.Clamp(contactPt.x / 4.0f, -0.7f, 0.7f);
-            SF4NativeBridge.Instance?.EmitSound("hitHeavy", 0.90f, pan);
-            SF4NativeBridge.Instance?.EmitHaptic(1, 0.85f);
+            SF4NativeBridge.Instance?.EmitSound(isSecondSlash ? "hitHeavy" : "hitLight", 0.90f, pan);
+            SF4NativeBridge.Instance?.EmitHaptic(isSecondSlash ? 1 : 0, isSecondSlash ? 0.85f : 0.65f);
             CheckDefeatOrRevive(ownerIdx, 1 - ownerIdx, pan);
         }
 

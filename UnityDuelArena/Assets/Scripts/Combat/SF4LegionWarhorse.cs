@@ -294,25 +294,21 @@ namespace BladeRift.SF4
             RotateWorld(headBone, 14f - s * 5.0f, pitchAxis);
 
             // Forelegs: extended gallop stride (lead leg reaching forward, trailing leg folding cleanly!)
-            float sR = Mathf.Sin(phase - 0.58f);
-            float cR = Mathf.Cos(phase - 0.58f);
+            float sR = Mathf.Sin(phase - 0.85f);
+            float cR = Mathf.Cos(phase - 0.85f);
 
-            RotateWorld(lUpperArm, -20f - s * 28f, pitchAxis);
-            RotateWorld(lForearm, 16f + Mathf.Max(0f, c) * 48f, pitchAxis);
-            RotateWorld(lHand, 10f + Mathf.Max(0f, c) * 26f, pitchAxis);
+            RotateWorld(lUpperArm, -22f - s * 28f, pitchAxis);
+            RotateWorld(lForearm, 16f + Mathf.Max(0f, c) * 52f, pitchAxis);
+            RotateWorld(lHand, 10f + Mathf.Max(0f, c) * 28f, pitchAxis);
 
-            RotateWorld(rUpperArm, -14f - sR * 26f, pitchAxis);
-            RotateWorld(rForearm, 18f + Mathf.Max(0f, cR) * 48f, pitchAxis);
-            RotateWorld(rHand, 10f + Mathf.Max(0f, cR) * 24f, pitchAxis);
+            RotateWorld(rUpperArm, -14f - sR * 28f, pitchAxis);
+            RotateWorld(rForearm, 18f + Mathf.Max(0f, cR) * 52f, pitchAxis);
+            RotateWorld(rHand, 10f + Mathf.Max(0f, cR) * 26f, pitchAxis);
 
-            // Hindlegs: powerful forward-driving gallop propulsion
-            RotateWorld(lThigh, 12f + s * 28f, pitchAxis);
-            RotateWorld(lCalf, -10f - Mathf.Max(0f, -c) * 24f, pitchAxis);
-            RotateWorld(lFoot, 10f + Mathf.Max(0f, -c) * 28f, pitchAxis);
-
-            RotateWorld(rThigh, 8f + sR * 26f, pitchAxis);
-            RotateWorld(rCalf, -8f - Mathf.Max(0f, -cR) * 24f, pitchAxis);
-            RotateWorld(rFoot, 10f + Mathf.Max(0f, -cR) * 26f, pitchAxis);
+            // Hindlegs: authentic Muybridge 4-beat transverse gallop with flexed equine Z-spring hocks!
+            // Stagger L & R cleanly (1.80 rad offset) so one hind leg drives under the belly while the other pushes cleanly behind!
+            ApplyGallopHindLeg(lThigh, lCalf, lFoot, lToe0, phase + 0.35f, pitchAxis);
+            ApplyGallopHindLeg(rThigh, rCalf, rFoot, rToe0, phase - 1.45f, pitchAxis);
 
             // Flowing real 4-bone horse tail draping down & streaming back in the wind!
             float tailWave = Mathf.Sin(phase * 1.15f) * 8f;
@@ -326,9 +322,31 @@ namespace BladeRift.SF4
             ApplySpectralState(dissolve, emberRate: 26f);
         }
 
+        private static void ApplyGallopHindLeg(
+            Transform thigh, Transform calf, Transform foot, Transform toe0,
+            float hindPhase, Vector3 pitchAxis)
+        {
+            float sv = Mathf.Sin(hindPhase);
+            float cv = Mathf.Cos(hindPhase);
+            float gather = Mathf.Max(0f, sv);   // Forward drive under belly (coiled Z-spring!)
+            float push = Mathf.Max(0f, -sv);    // Powerful rear propulsion thrust
+            float air = Mathf.Max(0f, cv);      // Airborne recovery fold
+
+            // Stifle (calf) ALWAYS maintains positive flexion so the hock '<' never inverts into a straight wooden stick!
+            float thDeg = -32f * gather + 18f * push - 6f * air;
+            float caDeg =  38f * gather + 14f * push + 28f * air;
+            float ftDeg = -30f * gather +  4f * push - 20f * air;
+            float t0Deg =  22f * gather + 18f * push + 16f * air;
+
+            RotateWorld(thigh, thDeg, pitchAxis);
+            RotateWorld(calf, caDeg, pitchAxis);
+            RotateWorld(foot, ftDeg, pitchAxis);
+            RotateWorld(toe0, t0Deg, pitchAxis);
+        }
+
         /// <summary>
-        /// Drives all 39 skeleton bones into a commanding high-rearing warhorse pose with hind hooves planted
-        /// solidly on the flagstones, forelegs pawing fiercely in the air, and chin tucked!
+        /// Drives all 39 skeleton bones into a commanding high-rearing warhorse pose with hind legs crouched
+        /// in a powerful athletic Z-spring, wide staggered stance, flat planted hooves, and pawing forelegs!
         /// </summary>
         public void PoseRear(float x, float facing, float progress, float dissolve = 0f)
         {
@@ -345,35 +363,40 @@ namespace BladeRift.SF4
             ResetToRestPose();
             Vector3 pitchAxis = Root.transform.right;
 
-            // Lift the entire horse body around hindquarters Pelvis (-33° lifts torso skyward while keeping ears cleanly framed!)
+            // Lift the entire horse body around hindquarters Pelvis (-33° lifts torso skyward while keeping horn & ears cleanly framed!)
             float rearDeg = 33.0f * rearEase;
             RotateWorld(pelvisBone, -rearDeg, pitchAxis);
             RotateWorld(spine1Bone, -4.0f * rearEase, pitchAxis);
             RotateWorld(spine2Bone, -4.0f * rearEase, pitchAxis);
 
             // Regal arched neck & fiercely tucked stallion head looking straight at the arena
-            RotateWorld(neckBone, 14.0f * rearEase, pitchAxis);
-            RotateWorld(neck1Bone, 8.0f * rearEase, pitchAxis);
+            RotateWorld(neckBone, 15.0f * rearEase, pitchAxis);
+            RotateWorld(neck1Bone, 9.0f * rearEase, pitchAxis);
             RotateWorld(headBone, 24.0f * rearEase, pitchAxis);
 
             // Forelegs bent & pawing dynamically in mid-air!
             float paw = Mathf.Sin(u * 13.0f) * 14f;
-            RotateWorld(lUpperArm, -(26f + paw) * rearEase, pitchAxis);
-            RotateWorld(lForearm, 68f * rearEase, pitchAxis);
-            RotateWorld(lHand, 36f * rearEase, pitchAxis);
+            RotateWorld(lUpperArm, -(28f + paw) * rearEase, pitchAxis);
+            RotateWorld(lForearm, 72f * rearEase, pitchAxis);
+            RotateWorld(lHand, 38f * rearEase, pitchAxis);
 
             RotateWorld(rUpperArm, -(16f - paw) * rearEase, pitchAxis);
-            RotateWorld(rForearm, 60f * rearEase, pitchAxis);
+            RotateWorld(rForearm, 62f * rearEase, pitchAxis);
             RotateWorld(rHand, 32f * rearEase, pitchAxis);
 
-            // Counter-rotate hind legs so hind hooves stay firmly planted vertically under the rearing hindquarters!
-            RotateWorld(lThigh, rearDeg * 0.88f, pitchAxis);
-            RotateWorld(lCalf, 14f * rearEase, pitchAxis);
-            RotateWorld(lFoot, -12f * rearEase, pitchAxis);
+            // Authentic crouched athletic rearing Z-spring:
+            // - Near lead hind leg (L) drives powerfully forward under center of gravity with deep stifle & hock flexion!
+            // - Far trailing hind leg (R) braces staggered ~22cm behind for balanced weight support!
+            // - Both pasterns/hooves (Toe0) counter-rotate flat onto the stone arena floor (ZERO vertical tiptoeing!).
+            RotateWorld(lThigh,  8.0f * rearEase, pitchAxis);
+            RotateWorld(lCalf,  35.0f * rearEase, pitchAxis);
+            RotateWorld(lFoot, -26.0f * rearEase, pitchAxis);
+            RotateWorld(lToe0,  16.0f * rearEase, pitchAxis);
 
-            RotateWorld(rThigh, rearDeg * 0.80f, pitchAxis);
-            RotateWorld(rCalf, 18f * rearEase, pitchAxis);
-            RotateWorld(rFoot, -14f * rearEase, pitchAxis);
+            RotateWorld(rThigh, 25.0f * rearEase, pitchAxis);
+            RotateWorld(rCalf,  30.0f * rearEase, pitchAxis);
+            RotateWorld(rFoot, -28.0f * rearEase, pitchAxis);
+            RotateWorld(rToe0,   6.0f * rearEase, pitchAxis);
 
             // Tail streams naturally downward behind the rearing hindquarters
             RotateWorld(tail0, -14f * rearEase, pitchAxis);
