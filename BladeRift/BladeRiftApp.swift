@@ -58,20 +58,43 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
     }
 
+    @MainActor
     func application(
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        // Allow transitional/detached VCs, Unity's hidden window, and portrait-only system modals
-        // (e.g. ReplayKit/StoreKit/camera) without triggering UIApplicationInvalidInterfaceOrientationException.
-        if window == nil || DuelUnityRuntime.isUnityWindowStatic(window) {
-            return .all
-        }
-        if let presented = window?.rootViewController?.presentedViewController,
-           presented is UIImagePickerController {
-            return .all
-        }
+        // Allow transitional/detached VCs, Unity's hidden window, system overlay windows, and portrait-only
+        // system modals (ReplayKit/GameKit/StoreKit/camera/scanner) without triggering orientation EXC_CRASH.
+        guard let window else { return .all }
+        if DuelUnityRuntime.isUnityWindowStatic(window) { return .all }
+        if window.windowScene?.session.role == .windowExternalDisplayNonInteractive { return .landscape }
+        if window.windowLevel != .normal { return .all }
+        if Self.containsPortraitRestrictedSystemModal(window.rootViewController) { return .all }
         return Self.orientationLock
+    }
+
+    @MainActor
+    private static func containsPortraitRestrictedSystemModal(_ root: UIViewController?) -> Bool {
+        guard let root else { return false }
+        var stack: [UIViewController] = [root]
+        var visited = Set<ObjectIdentifier>()
+        while let vc = stack.popLast() {
+            guard visited.insert(ObjectIdentifier(vc)).inserted else { continue }
+            if vc is UIImagePickerController { return true }
+            let cls = NSStringFromClass(type(of: vc))
+            if cls.hasPrefix("RP") || cls.hasPrefix("_RP")
+                || cls.hasPrefix("GK") || cls.hasPrefix("_GK")
+                || cls.hasPrefix("SK") || cls.hasPrefix("VNDocumentCamera") {
+                return true
+            }
+            if let presented = vc.presentedViewController {
+                stack.append(presented)
+            }
+            for child in vc.children {
+                stack.append(child)
+            }
+        }
+        return false
     }
 }
 

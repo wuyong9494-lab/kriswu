@@ -129,19 +129,40 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         return configuration
     }
 
-    /// 平时竖着用；乱斗对局里横过来（ArenaOrientation）；iPad / Unity 隐藏窗口 / 相机弹窗返回 `.all` 避免 orientation 断言崩溃
+    /// 平时竖着用；乱斗对局里横过来（ArenaOrientation）；iPad / Unity 隐藏窗口 / 系统弹窗（相机、文档扫描、ReplayKit、GameKit、StoreKit）返回 `.all` 避免 orientation 断言崩溃
     @MainActor
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         guard let window else { return .all }
         if DuelUnityRuntime.isUnityWindowStatic(window) { return .all }
         if window.windowScene?.session.role == .windowExternalDisplayNonInteractive { return .landscape }
         if UIDevice.current.userInterfaceIdiom == .pad { return .all }
-        var vc = window.rootViewController
-        while let current = vc {
-            if current is UIImagePickerController { return .all }
-            vc = current.presentedViewController
-        }
+        if window.windowLevel != .normal { return .all }
+        if Self.containsPortraitRestrictedSystemModal(window.rootViewController) { return .all }
         return ArenaOrientation.landscape ? .landscape : .portrait
+    }
+
+    @MainActor
+    private static func containsPortraitRestrictedSystemModal(_ root: UIViewController?) -> Bool {
+        guard let root else { return false }
+        var stack: [UIViewController] = [root]
+        var visited = Set<ObjectIdentifier>()
+        while let vc = stack.popLast() {
+            guard visited.insert(ObjectIdentifier(vc)).inserted else { continue }
+            if vc is UIImagePickerController { return true }
+            let cls = NSStringFromClass(type(of: vc))
+            if cls.hasPrefix("RP") || cls.hasPrefix("_RP")
+                || cls.hasPrefix("GK") || cls.hasPrefix("_GK")
+                || cls.hasPrefix("SK") || cls.hasPrefix("VNDocumentCamera") {
+                return true
+            }
+            if let presented = vc.presentedViewController {
+                stack.append(presented)
+            }
+            for child in vc.children {
+                stack.append(child)
+            }
+        }
+        return false
     }
 
     // App 在前台时也显示横幅

@@ -744,6 +744,10 @@ actor WorkBuddyPlannerClient {
                     preResolvedCreds: latest
                 )
             }
+            if inFlightRefresh == nil {
+                // 刚收到实时 HTTP 401 说明网络已恢复畅通，清除此前旧连接抖动留下的刷新冷却
+                lastNonAuthRefreshFailure = nil
+            }
             let refreshed = try await coalescedRefresh(from: creds)
             return try await restRequest(
                 method: method, path: path, query: query,
@@ -866,16 +870,27 @@ actor WorkBuddyPlannerClient {
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-            let data: Data
-            let response: URLResponse
-            do {
-                (data, response) = try await session.data(for: req)
-            } catch {
-                if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    throw CancellationError()
+            var fetchedData: Data?
+            var fetchedResponse: URLResponse?
+            for attempt in 1...2 {
+                do {
+                    (fetchedData, fetchedResponse) = try await session.data(for: req)
+                    break
+                } catch {
+                    if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                        throw CancellationError()
+                    }
+                    // 后台切回前台时旧 HTTP/2 连接被 iOS 回收会报 -1005，自动换新连接重试一次再记冷却
+                    if attempt == 1, (error as? URLError)?.code == .networkConnectionLost {
+                        try? await Task.sleep(nanoseconds: 350_000_000)
+                        continue
+                    }
+                    lastNonAuthRefreshFailure = (creds.refreshToken, Date())
+                    lastError = WorkBuddyPlannerError.networkError(error.localizedDescription)
+                    break
                 }
-                lastNonAuthRefreshFailure = (creds.refreshToken, Date())
-                lastError = WorkBuddyPlannerError.networkError(error.localizedDescription)
+            }
+            guard let data = fetchedData, let response = fetchedResponse else {
                 break
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

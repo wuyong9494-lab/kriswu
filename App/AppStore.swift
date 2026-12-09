@@ -117,6 +117,8 @@ final class AppStore: ObservableObject {
     var weeklyWorkMutationSeq: [Int: Int] = [:]
     /// 单条工作项在连续乐观更新前的最近服务端确认基线，确保连点离线全部失败时回滚到真实服务端值
     var weeklyWorkBaseline: [Int: WeeklyWork] = [:]
+    /// 单条工作项的串行写入队列尾任务，保证连点 +20% 的 PATCH 严格按点击顺序落库
+    var weeklyWorkMutationTail: [Int: Task<Void, Never>] = [:]
     /// 全局工作台写入代际：任意本地写入递增，丢弃早于本次写入发起的陈旧快照拉取
     var weeklyMutationGeneration: Int = 0
     /// WorkBuddy 会话已过期，需要重新登录

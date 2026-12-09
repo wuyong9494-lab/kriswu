@@ -68,6 +68,10 @@ extension AppStore {
 
     func completeWeeklyPlannerSignIn(_ creds: WorkBuddySessionCredentials) async {
         weeklyPlannerSessionEpoch &+= 1
+        weeklyMutationGeneration &+= 1
+        weeklyWorkBaseline.removeAll()
+        weeklyWorkMutationSeq.removeAll()
+        weeklyWorkMutationTail.removeAll()
         let saved = await WorkBuddyPlannerClient.shared.setCredentials(creds)
         weeklyPlannerSignedIn = creds.isUsable
         weeklyPlannerNeedsRelogin = false
@@ -84,6 +88,10 @@ extension AppStore {
 
     func signOutWeeklyPlanner() async {
         weeklyPlannerSessionEpoch &+= 1
+        weeklyMutationGeneration &+= 1
+        weeklyWorkBaseline.removeAll()
+        weeklyWorkMutationSeq.removeAll()
+        weeklyWorkMutationTail.removeAll()
         let origin = WeeklyPlannerEndpoint.parse(weeklyPlanner.plannerURL)?.origin
         await WorkBuddyPlannerClient.shared.signOutRemoteBestEffort()
         _ = await WorkBuddyPlannerClient.shared.setCredentials(nil)
@@ -129,6 +137,21 @@ extension AppStore {
         isSyncingWeeklyPlanner = weeklyPlannerSyncCount > 0
     }
 
+    /// 合并服务端最新快照与仍在途的本地乐观进度（绝不因下拉刷新冲掉刚点的 +20%，也绝不丢弃其他同事的新数据）
+    private func mergeWeeklySnapshot(_ incoming: WeeklyPlannerSnapshot, startEpoch: Int) -> WeeklyPlannerSnapshot? {
+        guard weeklyPlannerSessionEpoch == startEpoch else { return nil }
+        guard !weeklyWorkBaseline.isEmpty else { return incoming }
+        var merged = incoming
+        let localByID = Dictionary(uniqueKeysWithValues: weeklyPlanner.snapshot.works.map { ($0.id, $0) })
+        for workID in weeklyWorkBaseline.keys {
+            guard let localWork = localByID[workID] else { continue }
+            if let idx = merged.works.firstIndex(where: { $0.id == workID }) {
+                merged.works[idx] = localWork
+            }
+        }
+        return merged
+    }
+
     @discardableResult
     func refreshWeeklyPlanner(silent: Bool = false, force: Bool = false) async -> Bool {
         if Self.isDemo {
@@ -152,18 +175,14 @@ extension AppStore {
         }
         if !force && isSyncingWeeklyPlanner { return false }
         let startEpoch = weeklyPlannerSessionEpoch
-        let startGen = weeklyMutationGeneration
         beginWeeklyPlannerSync()
         defer { endWeeklyPlannerSync() }
 
         do {
             let snap = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
-            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
-            // 若在拉取期间用户刚点了 +20% / 保存，则保留更新代际后的本地工作项避免陈旧快照倒退
+            guard let mergedSnap = mergeWeeklySnapshot(snap, startEpoch: startEpoch) else { return false }
             var next = weeklyPlanner
-            if weeklyMutationGeneration == startGen {
-                next.snapshot = snap
-            }
+            next.snapshot = mergedSnap
             next.lastSync = Date()
             next.lastError = nil
             weeklyPlanner = next
@@ -249,10 +268,10 @@ extension AppStore {
             return true
         }
 
+        let startEpoch = weeklyPlannerSessionEpoch
         beginWeeklyPlannerSync()
         defer { endWeeklyPlannerSync() }
         weeklyMutationGeneration &+= 1
-        let genAfterWrite = weeklyMutationGeneration
         do {
             if let editingID {
                 try await WorkBuddyPlannerClient.shared.updateWork(id: editingID, payload: payload)
@@ -262,14 +281,16 @@ extension AppStore {
                 await WorkBuddyPlannerClient.shared.logAction(action: "新增工作", target: payload.title, detail: payload.weekKey)
             }
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               weeklyMutationGeneration == genAfterWrite {
-                weeklyPlanner.snapshot = fresh
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             weeklyPlanner.lastError = nil
             ToastCenter.shared.show(editingID == nil ? "已同步新增到工作台" : "已同步修改到工作台", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -319,17 +340,19 @@ extension AppStore {
             return true
         }
 
-        // 按单条工作项递增序号：连点 +20% 时绝不被前一个晚归请求覆盖或整包回滚！
-        if weeklyWorkBaseline[currentWork.id] == nil {
-            weeklyWorkBaseline[currentWork.id] = currentWork
+        // 按单条工作项递增序号并严格串行落库：连点 +20% 绝不乱序覆盖服务端、绝不错误回退、绝不跨退出登录污染快照！
+        let workID = currentWork.id
+        let startEpoch = weeklyPlannerSessionEpoch
+        if weeklyWorkBaseline[workID] == nil {
+            weeklyWorkBaseline[workID] = currentWork
         }
-        let nextSeq = (weeklyWorkMutationSeq[currentWork.id] ?? 0) &+ 1
-        weeklyWorkMutationSeq[currentWork.id] = nextSeq
+        let nextSeq = (weeklyWorkMutationSeq[workID] ?? 0) &+ 1
+        weeklyWorkMutationSeq[workID] = nextSeq
         weeklyMutationGeneration &+= 1
         let myGen = weeklyMutationGeneration
 
         var optimistic = weeklyPlanner.snapshot
-        if let idx = optimistic.works.firstIndex(where: { $0.id == currentWork.id }) {
+        if let idx = optimistic.works.firstIndex(where: { $0.id == workID }) {
             optimistic.works[idx].status = effectiveStatus
             optimistic.works[idx].progress = clampedProgress
             if let patchedDate = completedDatePatch {
@@ -340,53 +363,74 @@ extension AppStore {
         }
         Haptics.tap()
 
-        let patch = WorkBuddyWorkPatch(
-            status: effectiveStatus,
-            progress: clampedProgress,
-            completedDate: completedDatePatch
-        )
-        do {
-            let confirmed = try await WorkBuddyPlannerClient.shared.updateWork(id: currentWork.id, patch: patch)
-            // 仅当本次请求仍是该条工作项的最新一次修改时才回写服务端记录，防止连点回跳
-            if weeklyWorkMutationSeq[currentWork.id] == nextSeq {
-                weeklyWorkBaseline.removeValue(forKey: currentWork.id)
-                if let confirmed {
-                    var merged = weeklyPlanner.snapshot
-                    if let idx = merged.works.firstIndex(where: { $0.id == confirmed.id }) {
-                        merged.works[idx] = confirmed
-                        weeklyPlanner.snapshot = merged
-                    }
-                }
+        let priorTail = weeklyWorkMutationTail[workID]
+        let workTask = Task<Bool, Never> { @MainActor [weak self] in
+            if let priorTail {
+                _ = await priorTail.value
             }
-            weeklyPlanner.lastSync = Date()
-            weeklyPlanner.lastError = nil
-            Haptics.success()
-            ToastCenter.shared.show(
-                effectiveStatus == .completed ? "已同步：已完成（100%），看板已更新" : "已同步：\(effectiveStatus.label) · \(clampedProgress)%",
-                style: .success
+            guard let self, self.weeklyPlannerSessionEpoch == startEpoch else { return false }
+
+            let patch = WorkBuddyWorkPatch(
+                status: effectiveStatus,
+                progress: clampedProgress,
+                completedDate: completedDatePatch
             )
-            await WorkBuddyPlannerClient.shared.logAction(action: "更新进度", target: currentWork.title, detail: "\(effectiveStatus.label) \(clampedProgress)%")
-            // 仅当期间没有发生更新的本地修改时才接受全量快照
-            if weeklyMutationGeneration == myGen,
-               let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               weeklyMutationGeneration == myGen {
-                weeklyPlanner.snapshot = fresh
-                weeklyPlanner.lastSync = Date()
-            }
-            return true
-        } catch {
-            // 仅回滚本条工作项到连续点击前的服务端确认基线（且仅当它仍是最新一次点击）
-            if weeklyWorkMutationSeq[currentWork.id] == nextSeq {
-                let baseline = weeklyWorkBaseline.removeValue(forKey: currentWork.id) ?? currentWork
-                var restored = weeklyPlanner.snapshot
-                if let idx = restored.works.firstIndex(where: { $0.id == currentWork.id }) {
-                    restored.works[idx] = baseline
-                    weeklyPlanner.snapshot = restored
+            do {
+                let confirmed = try await WorkBuddyPlannerClient.shared.updateWork(id: workID, patch: patch)
+                guard self.weeklyPlannerSessionEpoch == startEpoch else { return false }
+                let isLatest = self.weeklyWorkMutationSeq[workID] == nextSeq
+                if isLatest {
+                    self.weeklyWorkBaseline.removeValue(forKey: workID)
+                    if let confirmed {
+                        var merged = self.weeklyPlanner.snapshot
+                        if let idx = merged.works.firstIndex(where: { $0.id == confirmed.id }) {
+                            merged.works[idx] = confirmed
+                            self.weeklyPlanner.snapshot = merged
+                        }
+                    }
+                    self.weeklyPlanner.lastSync = Date()
+                    self.weeklyPlanner.lastError = nil
+                    Haptics.success()
+                    ToastCenter.shared.show(
+                        effectiveStatus == .completed ? "已同步：已完成（100%），看板已更新" : "已同步：\(effectiveStatus.label) · \(clampedProgress)%",
+                        style: .success
+                    )
+                } else if let confirmed {
+                    // 前一次连点已落库成功：推进确认基线，若后续连点离线失败只回滚到此真实服务端状态
+                    self.weeklyWorkBaseline[workID] = confirmed
                 }
+                await WorkBuddyPlannerClient.shared.logAction(action: "更新进度", target: currentWork.title, detail: "\(effectiveStatus.label) \(clampedProgress)%")
+                if isLatest,
+                   self.weeklyPlannerSessionEpoch == startEpoch,
+                   self.weeklyMutationGeneration == myGen,
+                   let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+                   let mergedSnap = self.mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                    self.weeklyPlanner.snapshot = mergedSnap
+                    self.weeklyPlanner.lastSync = Date()
+                }
+                return true
+            } catch {
+                guard self.weeklyPlannerSessionEpoch == startEpoch else { return false }
+                // 仅当本次失败请求仍是最新点击时才回滚并提示错误，避免先点失败误盖后点成功
+                if self.weeklyWorkMutationSeq[workID] == nextSeq {
+                    let baseline = self.weeklyWorkBaseline.removeValue(forKey: workID) ?? currentWork
+                    var restored = self.weeklyPlanner.snapshot
+                    if let idx = restored.works.firstIndex(where: { $0.id == workID }) {
+                        restored.works[idx] = baseline
+                        self.weeklyPlanner.snapshot = restored
+                    }
+                    self.handleWeeklyMutationError(error)
+                }
+                return false
             }
-            handleWeeklyMutationError(error)
-            return false
         }
+        weeklyWorkMutationTail[workID] = Task { @MainActor [weak self] in
+            _ = await workTask.value
+            guard let self, self.weeklyPlannerSessionEpoch == startEpoch,
+                  self.weeklyWorkMutationSeq[workID] == nextSeq else { return }
+            self.weeklyWorkMutationTail.removeValue(forKey: workID)
+        }
+        return await workTask.value
     }
 
     @discardableResult
@@ -406,13 +450,14 @@ extension AppStore {
             return true
         }
 
+        let startEpoch = weeklyPlannerSessionEpoch
         weeklyMutationGeneration &+= 1
-        let gen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.updateWork(
                 id: work.id,
                 patch: WorkBuddyWorkPatch(meetingNote: .some(value))
             )
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             var patched = weeklyPlanner.snapshot
             if let idx = patched.works.firstIndex(where: { $0.id == work.id }) {
                 patched.works[idx].meetingNote = value
@@ -420,13 +465,15 @@ extension AppStore {
             }
             await WorkBuddyPlannerClient.shared.logAction(action: "周会备注", target: work.title, detail: value ?? "清空")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               weeklyMutationGeneration == gen {
-                weeklyPlanner.snapshot = fresh
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已同步例会备注", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -443,22 +490,26 @@ extension AppStore {
             return true
         }
 
+        let startEpoch = weeklyPlannerSessionEpoch
         weeklyMutationGeneration &+= 1
-        let gen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.deleteWork(id: work.id)
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
+            weeklyWorkBaseline.removeValue(forKey: work.id)
             var patched = weeklyPlanner.snapshot
             patched.works.removeAll { $0.id == work.id }
             weeklyPlanner.snapshot = patched
             await WorkBuddyPlannerClient.shared.logAction(action: "删除工作", target: work.title, detail: work.weekKey)
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               weeklyMutationGeneration == gen {
-                weeklyPlanner.snapshot = fresh
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已删除工作项", style: .info)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -495,23 +546,25 @@ extension AppStore {
             return added
         }
 
+        let startEpoch = weeklyPlannerSessionEpoch
         beginWeeklyPlannerSync()
         defer { endWeeklyPlannerSync() }
         weeklyMutationGeneration &+= 1
-        let gen = weeklyMutationGeneration
         do {
             let count = try await WorkBuddyPlannerClient.shared.carryOverWorks(fromWeek: fromWeek, toWeek: toWeek)
             if count > 0 {
                 await WorkBuddyPlannerClient.shared.logAction(action: "顺延工作", target: toWeek, detail: "从 \(fromWeek) 顺延 \(count) 项")
             }
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               weeklyMutationGeneration == gen {
-                weeklyPlanner.snapshot = fresh
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return nil }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show(count > 0 ? "已顺延 \(count) 项工作到 \(toWeek)" : "\(fromWeek) 没有需要顺延的未完成项", style: count > 0 ? .success : .info)
             return count
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return nil }
             handleWeeklyMutationError(error)
             return nil
         }
@@ -538,19 +591,23 @@ extension AppStore {
             return true
         }
 
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             try await WorkBuddyPlannerClient.shared.saveMeeting(
                 weekKey: weekKey, meetingDate: meetingDate, location: location,
                 hostUserID: hostUserID, notes: notes
             )
             await WorkBuddyPlannerClient.shared.logAction(action: "保存周会信息", target: weekKey, detail: location ?? "")
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已同步周例会信息", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -567,15 +624,19 @@ extension AppStore {
             ToastCenter.shared.show("演示模式下已登录为吴庸", style: .info)
             return true
         }
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             try await WorkBuddyPlannerClient.shared.bootstrapProfile(displayName: name, groupID: groupID)
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("资料已提交，等待管理员审批或直接进入", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -599,16 +660,20 @@ extension AppStore {
             ToastCenter.shared.show(pass ? "已批准 \(profile.displayName) 加入" : "已拒绝 \(profile.displayName)", style: .success)
             return true
         }
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             try await WorkBuddyPlannerClient.shared.approveMember(targetUID: profile.userID, pass: pass)
             await WorkBuddyPlannerClient.shared.logAction(action: pass ? "批准成员" : "拒绝成员", target: profile.displayName, detail: "")
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show(pass ? "已批准 \(profile.displayName) 加入" : "已拒绝 \(profile.displayName)", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -632,6 +697,7 @@ extension AppStore {
             ToastCenter.shared.show("已更新成员资料", style: .success)
             return true
         }
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             if trimmedName != profile.displayName {
                 try await WorkBuddyPlannerClient.shared.renameMember(targetUID: profile.userID, newName: trimmedName)
@@ -640,13 +706,16 @@ extension AppStore {
                 targetUID: profile.userID, role: role, groupID: groupID, managedGroupIDs: managedGroupIDs
             )
             await WorkBuddyPlannerClient.shared.logAction(action: "修改成员", target: trimmedName, detail: role.label)
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已同步成员设置", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -664,16 +733,20 @@ extension AppStore {
             ToastCenter.shared.show("已将 \(profile.displayName) 移出（可在已移出列表恢复）", style: .info)
             return true
         }
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             try await WorkBuddyPlannerClient.shared.deleteMember(targetUID: profile.userID)
             await WorkBuddyPlannerClient.shared.logAction(action: "移出成员", target: profile.displayName, detail: "")
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已移出 \(profile.displayName)", style: .info)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -691,16 +764,20 @@ extension AppStore {
             ToastCenter.shared.show("已恢复 \(profile.displayName)", style: .success)
             return true
         }
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             try await WorkBuddyPlannerClient.shared.restoreMember(targetUID: profile.userID)
             await WorkBuddyPlannerClient.shared.logAction(action: "恢复成员", target: profile.displayName, detail: "")
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已恢复 \(profile.displayName)", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -719,16 +796,20 @@ extension AppStore {
             ToastCenter.shared.show("已新建分组「\(trimmed)」", style: .success)
             return true
         }
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             try await WorkBuddyPlannerClient.shared.addGroup(name: trimmed, description: description)
             await WorkBuddyPlannerClient.shared.logAction(action: "新建分组", target: trimmed, detail: "")
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已新建分组「\(trimmed)」", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -749,16 +830,20 @@ extension AppStore {
             ToastCenter.shared.show("已保存分组修改", style: .success)
             return true
         }
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             try await WorkBuddyPlannerClient.shared.updateGroup(id: group.id, name: trimmed, description: description)
             await WorkBuddyPlannerClient.shared.logAction(action: "修改分组", target: trimmed, detail: "")
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已同步分组修改", style: .success)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
@@ -774,16 +859,20 @@ extension AppStore {
             ToastCenter.shared.show("已删除分组「\(group.name)」", style: .info)
             return true
         }
+        let startEpoch = weeklyPlannerSessionEpoch
         do {
             try await WorkBuddyPlannerClient.shared.deleteGroup(id: group.id)
             await WorkBuddyPlannerClient.shared.logAction(action: "删除分组", target: group.name, detail: "")
-            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot() {
-                weeklyPlanner.snapshot = fresh
+            if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                weeklyPlanner.snapshot = mergedSnap
             }
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = Date()
             ToastCenter.shared.show("已删除分组「\(group.name)」", style: .info)
             return true
         } catch {
+            guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             handleWeeklyMutationError(error)
             return false
         }
