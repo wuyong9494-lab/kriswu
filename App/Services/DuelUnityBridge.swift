@@ -125,6 +125,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     let hitKind: Int
     let hitScreenX: Double
     let hitScreenY: Double
+    let p1ThrowMode: Int
 
     init(
         p1Hp: Int,
@@ -155,7 +156,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         hitTarget: Int = 1,
         hitKind: Int = 0,
         hitScreenX: Double = 0.5,
-        hitScreenY: Double = 0.44
+        hitScreenY: Double = 0.44,
+        p1ThrowMode: Int = 0
     ) {
         self.p1Hp = p1Hp
         self.p1MaxHp = p1MaxHp
@@ -186,6 +188,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         self.hitKind = hitKind
         self.hitScreenX = hitScreenX
         self.hitScreenY = hitScreenY
+        self.p1ThrowMode = p1ThrowMode
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -194,7 +197,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case p1Wins, p2Wins, roundNumber
         case comboHits, comboDamage, maxCombo, counterHits, parryCount
         case banner, matchOver, winnerIndex
-        case hitSeq, hitDmg, hitTarget, hitKind, hitScreenX, hitScreenY
+        case hitSeq, hitDmg, hitTarget, hitKind, hitScreenX, hitScreenY, p1ThrowMode
     }
 
     init(from decoder: Decoder) throws {
@@ -228,6 +231,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         hitKind = try c.decodeIfPresent(Int.self, forKey: .hitKind) ?? 0
         hitScreenX = try c.decodeIfPresent(Double.self, forKey: .hitScreenX) ?? 0.5
         hitScreenY = try c.decodeIfPresent(Double.self, forKey: .hitScreenY) ?? 0.44
+        p1ThrowMode = try c.decodeIfPresent(Int.self, forKey: .p1ThrowMode) ?? 0
     }
 }
 
@@ -499,7 +503,9 @@ final class DuelUnityRuntime: ObservableObject {
         }
         isSceneReady = true
         pendingLaunchPayload = nil
-        latestHud = snapshot
+        if latestHud != snapshot {
+            latestHud = snapshot
+        }
 
         let shadowActive = snapshot.p1ShadowActive || snapshot.p2ShadowActive
         let p1Low = Double(snapshot.p1Hp) / Double(max(1, snapshot.p1MaxHp)) < 0.30
@@ -663,6 +669,14 @@ struct DuelUnityHudOverlay: View {
         min(1.0, max(0.0, Double(snap.p2Hp) / Double(max(1, snap.p2MaxHp))))
     }
 
+    private var isMatchOver: Bool {
+        snap.matchOver || unity.lastMatchWinnerIndex != nil
+    }
+
+    private var resolvedWinnerIndex: Int {
+        snap.matchOver ? snap.winnerIndex : (unity.lastMatchWinnerIndex ?? snap.winnerIndex)
+    }
+
     var body: some View {
         ZStack {
             GeometryReader { geo in
@@ -687,7 +701,7 @@ struct DuelUnityHudOverlay: View {
                 Spacer()
             }
 
-            if pauseOpen || snap.matchOver {
+            if pauseOpen || isMatchOver {
                 overlayModalCard
             }
         }
@@ -864,10 +878,10 @@ struct DuelUnityHudOverlay: View {
 
     private var overlayModalCard: some View {
         VStack(spacing: 14) {
-            Text(snap.matchOver ? (snap.winnerIndex == 0 ? "胜 利" : "战 败") : "对决已暂停")
+            Text(isMatchOver ? (resolvedWinnerIndex == 0 ? "胜 利" : "战 败") : "对决已暂停")
                 .font(.system(size: 26, weight: .black))
                 .foregroundStyle(
-                    snap.matchOver && snap.winnerIndex != 0
+                    isMatchOver && resolvedWinnerIndex != 0
                         ? Color(red: 0.96, green: 0.42, blue: 0.36)
                         : Color(red: 0.96, green: 0.82, blue: 0.44)
                 )
@@ -875,7 +889,7 @@ struct DuelUnityHudOverlay: View {
                 .font(.caption.bold())
                 .foregroundStyle(.white.opacity(0.76))
 
-            if snap.matchOver {
+            if isMatchOver {
                 HStack(spacing: 14) {
                     telemetryPill(title: "最大连击", value: "\(snap.maxCombo)")
                     telemetryPill(title: "破招", value: "\(snap.counterHits)")
@@ -885,7 +899,7 @@ struct DuelUnityHudOverlay: View {
             }
 
             HStack(spacing: 12) {
-                if !snap.matchOver {
+                if !isMatchOver {
                     Button("继续战斗") {
                         pauseOpen = false
                         unity.togglePause()

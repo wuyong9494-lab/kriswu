@@ -112,42 +112,9 @@ namespace BladeRift.SF4
             foreach (var l in stageLocalLights) if (l != null) SafeDestroy(l.gameObject);
             stageLocalLights.Clear();
             stageLightBaseIntensity.Clear();
-
-            // 2 real Per-Pixel stage accent point lights create signature SF4 warm-vs-cool cinema contrast!
-            switch (theme)
-            {
-                case StageThemeId.BambooShrine:
-                    AddStagePointLight("SF4_LanternLight_L", new Vector3(-2.75f, 1.95f, 1.95f), new Color(1.00f, 0.72f, 0.30f), 4.8f, 8.5f);
-                    AddStagePointLight("SF4_LanternLight_R", new Vector3(2.75f, 1.95f, 1.95f), new Color(1.00f, 0.72f, 0.30f), 4.8f, 8.5f);
-                    break;
-                case StageThemeId.CrimsonCliff:
-                    AddStagePointLight("SF4_MagmaUplight_L", new Vector3(-2.45f, 0.95f, 2.35f), new Color(1.00f, 0.32f, 0.06f), 5.8f, 9.5f);
-                    AddStagePointLight("SF4_MagmaUplight_R", new Vector3(2.45f, 0.95f, 2.35f), new Color(1.00f, 0.32f, 0.06f), 5.8f, 9.5f);
-                    break;
-                case StageThemeId.FrostBridge:
-                    AddStagePointLight("SF4_IceLamp_L", new Vector3(-2.65f, 2.20f, 1.95f), new Color(0.42f, 0.84f, 1.00f), 3.2f, 8.5f);
-                    AddStagePointLight("SF4_IceLamp_R", new Vector3(2.65f, 2.20f, 1.95f), new Color(0.42f, 0.84f, 1.00f), 3.2f, 8.5f);
-                    break;
-                default: // Sanctuary braziers (aligned to real ember bowl Y=1.36 so stone roofs never blow out yellow!)
-                    AddStagePointLight("SF4_BrazierFire_L", new Vector3(-2.80f, 1.36f, 2.68f), new Color(1.00f, 0.44f, 0.10f), 3.2f, 8.5f);
-                    AddStagePointLight("SF4_BrazierFire_R", new Vector3(2.80f, 1.36f, 2.68f), new Color(1.00f, 0.44f, 0.10f), 3.2f, 8.5f);
-                    break;
-            }
-        }
-
-        private void AddStagePointLight(string name, Vector3 pos, Color color, float intensity, float range)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(transform, false);
-            go.transform.position = pos;
-            var l = go.AddComponent<Light>();
-            l.type = LightType.Point;
-            l.color = color;
-            l.intensity = intensity;
-            l.range = range;
-            l.shadows = LightShadows.None;
-            stageLocalLights.Add(l);
-            stageLightBaseIntensity.Add(intensity);
+            // Mobile 60fps Metal optimization: stage braziers/lanterns shine via emissive materials +
+            // stage-matched HDR Reflection Cubemap IBL without costing 2 extra per-pixel URP point lights!
+            _ = theme;
         }
 
         private void RebuildVolumetricGodRaysAndMist(StageThemeId theme)
@@ -160,39 +127,36 @@ namespace BladeRift.SF4
             Shader beamShader = Shader.Find("BladeRift/URP/SF4_VolumetricBeam");
             if (beamShader == null) return;
             if (unitQuadMesh == null) unitQuadMesh = BuildUnitQuad();
+            Texture2D shaftTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_GodRayShaft");
 
             Color rayCol, mistCol;
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
                     rayCol = new Color(0.55f, 0.88f, 1.25f, 0.14f);
-                    mistCol = new Color(0.32f, 0.58f, 0.72f, 0.15f);
+                    mistCol = new Color(0.32f, 0.58f, 0.72f, 0.13f);
                     break;
                 case StageThemeId.CrimsonCliff:
-                    rayCol = new Color(1.55f, 0.62f, 0.22f, 0.15f);
-                    mistCol = new Color(0.95f, 0.30f, 0.12f, 0.14f);
+                    rayCol = new Color(1.45f, 0.58f, 0.20f, 0.14f);
+                    mistCol = new Color(0.90f, 0.28f, 0.11f, 0.12f);
                     break;
                 case StageThemeId.FrostBridge:
-                    rayCol = new Color(0.95f, 1.15f, 1.40f, 0.13f);
-                    mistCol = new Color(0.68f, 0.84f, 0.98f, 0.15f);
+                    rayCol = new Color(0.95f, 1.15f, 1.40f, 0.12f);
+                    mistCol = new Color(0.68f, 0.84f, 0.98f, 0.13f);
                     break;
                 default: // Sanctuary golden hour sun shafts + temple dust haze
-                    rayCol = new Color(1.55f, 1.16f, 0.65f, 0.16f);
-                    mistCol = new Color(0.92f, 0.72f, 0.48f, 0.12f);
+                    rayCol = new Color(1.48f, 1.12f, 0.62f, 0.15f);
+                    mistCol = new Color(0.92f, 0.72f, 0.48f, 0.11f);
                     break;
             }
 
-            // 3 diagonal volumetric God Ray shafts slicing down across the background archway / forest / cliff
-            SpawnVolumetricQuad(beamShader, "SF4_GodRay_Left",   new Vector3(-2.3f, 2.7f, 4.6f), Quaternion.Euler(0f, 8f, -26f),  new Vector3(2.4f, 6.8f, 1f), rayCol, 2.4f, new Vector4(0.04f, -0.08f, 0f, 0f));
-            SpawnVolumetricQuad(beamShader, "SF4_GodRay_Center", new Vector3( 0.4f, 2.9f, 5.8f), Quaternion.Euler(0f, 0f, -28f),  new Vector3(3.1f, 7.2f, 1f), rayCol * new Color(1f, 1f, 1f, 0.92f), 2.0f, new Vector4(0.05f, -0.07f, 0f, 0f));
-            SpawnVolumetricQuad(beamShader, "SF4_GodRay_Right",  new Vector3( 2.8f, 2.6f, 4.9f), Quaternion.Euler(0f, -8f, -25f), new Vector3(2.2f, 6.4f, 1f), rayCol * new Color(1f, 1f, 1f, 0.85f), 2.8f, new Vector4(0.03f, -0.09f, 0f, 0f));
-
-            // 2 low-lying drifting atmospheric ground mist ribbons separating foreground arena from distant vista
-            SpawnVolumetricQuad(beamShader, "SF4_GroundMist_Near", new Vector3(0f, 0.72f, 3.35f), Quaternion.identity, new Vector3(13.5f, 1.85f, 1f), mistCol, 3.2f, new Vector4(0.09f, 0.01f, 0f, 0f));
-            SpawnVolumetricQuad(beamShader, "SF4_GroundMist_Far",  new Vector3(0f, 1.15f, 7.20f), Quaternion.identity, new Vector3(18.0f, 2.60f, 1f), mistCol * new Color(1f, 1f, 1f, 0.85f), 2.2f, new Vector4(-0.06f, 0.01f, 0f, 0f));
+            // Mobile-trimmed low-overdraw volumetric atmosphere: 2 crisp diagonal God Ray shafts + 1 subtle horizon mist ribbon!
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Left",   new Vector3(-2.1f, 2.8f, 4.8f), Quaternion.Euler(0f, 6f, -26f),  new Vector3(2.5f, 6.8f, 1f), rayCol, 2.2f, new Vector4(0.04f, -0.08f, 0f, 0f));
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Right",  new Vector3( 1.9f, 2.8f, 5.4f), Quaternion.Euler(0f, -6f, -27f), new Vector3(2.8f, 7.0f, 1f), rayCol * new Color(1f, 1f, 1f, 0.90f), 2.4f, new Vector4(0.04f, -0.07f, 0f, 0f));
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GroundMist_Near", new Vector3(0f, 0.82f, 4.20f), Quaternion.identity, new Vector3(13.5f, 1.90f, 1f), mistCol, 2.8f, new Vector4(0.06f, 0.01f, 0f, 0f));
         }
 
-        private void SpawnVolumetricQuad(Shader shader, string name, Vector3 pos, Quaternion rot, Vector3 scale, Color color, float noiseScale, Vector4 scroll)
+        private void SpawnVolumetricQuad(Shader shader, Texture2D shaftTex, string name, Vector3 pos, Quaternion rot, Vector3 scale, Color color, float noiseScale, Vector4 scroll)
         {
             var go = new GameObject(name);
             go.transform.SetParent(transform, false);
@@ -203,6 +167,7 @@ namespace BladeRift.SF4
             mf.sharedMesh = unitQuadMesh;
             var mr = go.AddComponent<MeshRenderer>();
             var mat = new Material(shader) { name = name + "_Mat" };
+            if (shaftTex != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", shaftTex);
             mat.SetColor("_BeamColor", color);
             mat.SetFloat("_NoiseScale", noiseScale);
             mat.SetVector("_ScrollSpeed", scroll);

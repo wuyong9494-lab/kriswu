@@ -43,6 +43,18 @@ namespace BladeRift.SF4
             public Mesh shackleMesh;
             public Mesh spikeMesh;
             public Mesh hookMesh;
+            // Pre-allocated zero-GC dynamic ribbon buffers for 60fps iOS Metal
+            public Vector3[] wispVerts;
+            public Vector2[] wispUvs;
+            public Color[] wispCols;
+            public int[] wispTris;
+            public Vector3[] wispPtsBuf;
+            public Vector3[] arcVerts;
+            public Vector2[] arcUvs;
+            public Color[] arcCols;
+            public int[] arcTris;
+            public Vector3[] arcPtsBuf;
+            public bool dynamicTopologiesInitialized;
         }
 
         public sealed class ShadowDartState
@@ -55,6 +67,7 @@ namespace BladeRift.SF4
             public int lifeTicks;
             public bool isBeast;
             public bool hitApplied;
+            public Material mat;
         }
 
         private readonly SF4LegionWarhorse[] warhorses = new SF4LegionWarhorse[2];
@@ -62,6 +75,7 @@ namespace BladeRift.SF4
         private readonly GameObject[] pillars = new GameObject[2];
         private readonly ProceduralChainRig[] chains = new ProceduralChainRig[2];
         private readonly ShadowDartState[] darts = new ShadowDartState[2];
+        private readonly List<GltfImport> ownedPropGltfs = new();
 
         private readonly float[] chainTimer = new float[2];
         private readonly float[] chainDuration = new float[2];
@@ -76,15 +90,17 @@ namespace BladeRift.SF4
         private readonly bool[] introAudioFired = new bool[2];
         private readonly bool[] introBurstFired = new bool[2];
         private readonly bool[] introSlowMoFired = new bool[2];
+        private readonly bool[] introCrimsonSlashFired = new bool[2];
         private int introTrailTick;
         private bool introPropsActive;
         private int chainWaveFrame;
 
         private const int ChainLinkCount = 26;
+        private const int ChainRibbonSegs = 28;
         public const float P1SpotlightStart = 0.00f;
-        public const float P1SpotlightDur = 2.15f;
-        public const float P2SpotlightStart = 2.15f;
-        public const float P2SpotlightDur = 2.15f;
+        public const float P1SpotlightDur = 2.95f;
+        public const float P2SpotlightStart = 2.95f;
+        public const float P2SpotlightDur = 2.55f;
 
         public SF4ShogunCompanion GetCompanion(int side) => (side >= 0 && side < 2) ? companions[side] : null;
         public SF4LegionWarhorse GetWarhorse(int side) => (side >= 0 && side < 2) ? warhorses[side] : null;
@@ -162,28 +178,58 @@ namespace BladeRift.SF4
             }
         }
 
-        /// <summary>Briefly activates all prop renderers offscreen so URP/Metal compiles every prop PSO before Round-1 Frame 0!</summary>
-        public void SetPrewarmAllProps(bool active)
+        /// <summary>
+        /// Briefly activates every prop renderer INSIDE the camera frustum at micro-scale during the initial
+        /// blackout prewarm frames so Metal/URP actually rasterizes & caches every prop PSO before Round 1 Frame 0!
+        /// </summary>
+        public void SetPrewarmAllProps(bool active, Camera cam = null)
         {
+            Vector3 anchor = cam != null
+                ? cam.transform.position + cam.transform.forward * 3.8f
+                : new Vector3(0f, 1.4f, -3.5f);
             for (int i = 0; i < 2; i++)
             {
-                warhorses[i]?.SetPrewarmVisible(active);
-                if (companions[i] != null && active) companions[i].SetPrewarmVisible(true);
+                warhorses[i]?.SetPrewarmVisible(active, cam);
+                if (companions[i] != null && active) companions[i].SetPrewarmVisible(true, cam);
                 if (chains[i]?.root != null)
                 {
                     chains[i].root.SetActive(active);
-                    if (active) chains[i].root.transform.position = new Vector3(-34f, -20f, -18f);
-                    else chains[i].root.transform.position = Vector3.zero;
+                    if (active)
+                    {
+                        chains[i].root.transform.position = anchor + new Vector3((i - 0.5f) * 0.2f, -0.25f, 0f);
+                        chains[i].root.transform.localScale = Vector3.one * 0.002f;
+                    }
+                    else
+                    {
+                        chains[i].root.transform.position = Vector3.zero;
+                        chains[i].root.transform.localScale = Vector3.one;
+                    }
                 }
                 if (pillars[i] != null)
                 {
                     pillars[i].SetActive(active);
-                    if (active) pillars[i].transform.position = new Vector3(-32f, -20f, -18f);
+                    if (active)
+                    {
+                        pillars[i].transform.position = anchor + new Vector3(0.15f * (i + 1), -0.25f, 0f);
+                        pillars[i].transform.localScale = Vector3.one * 0.002f;
+                    }
+                    else
+                    {
+                        CalibrateMonkeyPillar(pillars[i].transform);
+                    }
                 }
                 if (darts[i]?.go != null)
                 {
                     darts[i].go.SetActive(active);
-                    if (active) darts[i].go.transform.position = new Vector3(-30f, -20f, -18f);
+                    if (active)
+                    {
+                        darts[i].go.transform.position = anchor + new Vector3(-0.15f * (i + 1), -0.25f, 0f);
+                        darts[i].go.transform.localScale = Vector3.one * 0.002f;
+                    }
+                    else
+                    {
+                        darts[i].go.transform.localScale = Vector3.one * 0.72f;
+                    }
                 }
             }
         }
@@ -243,6 +289,7 @@ namespace BladeRift.SF4
                 if (pillars[i] != null && pillarTimer[i] <= 0f) pillars[i].SetActive(false);
                 if (fighters != null && i < fighters.Length && fighters[i] != null)
                 {
+                    fighters[i].SetIntroWeaponTrail(null);
                     fighters[i].ClearIntroPose();
                     if (companions[i] != null)
                     {
@@ -253,8 +300,9 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Drives all 4 heroes' full 5.20s Dual-Spotlight Round-1 Entrances with authentic poses,
-        /// mounted warhorse dismount + greatsword draw, slow-mo beats, trails, decals & impact flashes!
+        /// Drives all 4 heroes' full 6.20s Dual-Spotlight Round-1 Entrances with authentic poses,
+        /// slower dignified warhorse ride-in, crimson-red mounted greatsword draw, saddle vault dismount,
+        /// slow-mo beats, trails, decals & impact flashes!
         /// </summary>
         public void StepIntroEntrances(float introElapsed, SF4FighterController[] fighters, SF4VFXPool vfx, SF4HitFeelDirector hitFeel)
         {
@@ -278,10 +326,11 @@ namespace BladeRift.SF4
             if (localT < 0f)
             {
                 warhorses[idx]?.Hide();
+                f.SetIntroWeaponTrail(null);
                 switch (f.Hero)
                 {
                     case HeroId.XuXiao:
-                        f.transform.position = new Vector3(baseX - facing * 4.4f, 1.18f, 0f);
+                        f.transform.position = new Vector3(baseX - facing * 4.05f, 1.18f, 0f);
                         f.SetIntroPose("idle", 0f, riderWeight: 1f, opacity: 0f);
                         break;
                     case HeroId.SunDeng:
@@ -302,6 +351,7 @@ namespace BladeRift.SF4
             {
                 warhorses[idx]?.Hide();
                 if (pillars[idx] != null) pillars[idx].SetActive(false);
+                f.SetIntroWeaponTrail(null);
                 f.transform.position = new Vector3(baseX, 0f, 0f);
                 f.ClearIntroPose();
                 return;
@@ -330,78 +380,109 @@ namespace BladeRift.SF4
             int idx, SF4FighterController f, float baseX, float facing, float pan,
             float localT, float u, SF4VFXPool vfx, SF4HitFeelDirector hitFeel)
         {
-            // Authentic 4-Stage Xu Xiao Mounted Entrance over 2.15s:
-            // [0.00..0.44]: Monumental sculpted gothic warhorse gallops in with Xu Xiao seated straddling the saddle!
-            // [0.44..0.72]: Horse rears high on hind legs + Xu Xiao vaults off saddle in dramatic 0.40x SLOW-MO raising greatsword!
-            // [0.72..1.00]: Seismic landing slam + commanding greatsword draw & salute (`victory`) + warhorse spectral dissolve!
-            const float gallopEnd = 0.44f;
-            const float vaultEnd = 0.72f;
-            float startHorseX = baseX - facing * 4.55f;
-            float stopHorseX = baseX - facing * 1.15f;
+            // Authentic 4-Beat Xu Xiao Royal Paladin Entrance over 2.95s / 2.55s:
+            // [0.00..0.38]: Dignified, unhurried warhorse canter into frame (`10.2 rad/s` stride, white cape streaming!)
+            // [0.38..0.68]: MOUNTED CRIMSON-RED GREATSWORD DRAW (`在马上拔剑 红色的`): horse settles into `PoseProudHalt`,
+            //               Xu Xiao stays seated (`riderWeight = 1.0`) and unsheathes/sweeps greatsword in blazing crimson-red arc + slow-mo!
+            // [0.68..0.86]: Horse rears high (`PoseRear`) + Xu Xiao executes athletic saddle vault dismount (`下马`)!
+            // [0.86..1.00]: Grounded seismic landing slam + royal sword salute + warhorse spectral dissolve!
+            const float gallopEnd = 0.38f;
+            const float mountedDrawEnd = 0.68f;
+            const float vaultEnd = 0.86f;
+            float startHorseX = baseX - facing * 4.05f;
+            float stopHorseX = baseX - facing * 1.12f;
             var horse = warhorses[idx];
+            Color crimsonHdr = new Color(2.55f, 0.22f, 0.08f, 1f);
+            Color crimsonGoldHdr = new Color(2.30f, 0.42f, 0.12f, 1f);
 
             if (u < gallopEnd)
             {
                 if (!introAudioFired[idx])
                 {
                     introAudioFired[idx] = true;
-                    SF4NativeBridge.Instance?.EmitSound("warhorseGallop", 0.92f, pan);
+                    SF4NativeBridge.Instance?.EmitSound("warhorseGallop", 0.90f, pan);
                 }
                 float gu = u / gallopEnd;
-                float ease = 1f - (1f - gu) * (1f - gu);
+                float ease = 1f - Mathf.Pow(1f - gu, 2.3f);
                 float hx = Mathf.Lerp(startHorseX, stopHorseX, ease);
-                float bob = Mathf.Abs(Mathf.Sin(localT * 17.5f)) * 0.12f;
+                float bob = Mathf.Abs(Mathf.Sin(localT * 10.2f)) * 0.095f;
                 horse?.PoseGallop(hx, facing, localT, 0f);
                 f.transform.position = new Vector3(hx - facing * 0.08f, 0.72f + bob, 0.08f);
-                f.SetIntroPose("idle", (localT * 0.75f) % 1f, riderWeight: 1.0f, armRaiseDeg: -14f, torsoLeanDeg: 10f, opacity: 1f);
-                if (introTrailTick % 3 == 0)
+                f.SetIntroWeaponTrail(null);
+                f.SetIntroPose("idle", (localT * 0.62f) % 1f, riderWeight: 1.0f, armRaiseDeg: -10f, torsoLeanDeg: 8f, opacity: 1f);
+                if (introTrailTick % 8 == 0)
                 {
-                    vfx?.SpawnInkCloud(new Vector3(hx - facing * 0.65f, 0.22f, 0.10f), new Color(0.24f, 1.45f, 2.0f, 0.85f), 0.95f, 0.44f);
+                    vfx?.SpawnInkCloud(new Vector3(hx - facing * 0.68f, 0.22f, 0.12f), new Color(0.28f, 0.22f, 0.20f, 0.62f), 0.90f, 0.42f);
+                }
+            }
+            else if (u < mountedDrawEnd)
+            {
+                // BEAT 2: Mounted Crimson-Red Greatsword Draw ("拔剑是在马上拔剑 红色的")!
+                float drawU = (u - gallopEnd) / (mountedDrawEnd - gallopEnd);
+                horse?.PoseProudHalt(stopHorseX, facing, drawU, 0f);
+                float swayY = Mathf.Sin(drawU * Mathf.PI) * 0.04f;
+                f.transform.position = new Vector3(stopHorseX - facing * 0.06f, 0.72f + swayY, 0.08f);
+                f.SetIntroWeaponTrail(crimsonHdr);
+                // Smoothly raise & flourish the greatsword while seated astride the halted warhorse!
+                float armDeg = Mathf.Lerp(-26f, 16f, drawU * drawU * (3f - 2f * drawU));
+                f.SetIntroPose("victory", 0.06f + drawU * 0.48f, riderWeight: 1.0f, armRaiseDeg: armDeg, torsoLeanDeg: Mathf.Lerp(8f, -4f, drawU), opacity: 1f);
+
+                if (!introSlowMoFired[idx] && drawU >= 0.26f)
+                {
+                    introSlowMoFired[idx] = true;
+                    hitFeel?.TriggerIntroSlowMo(0.42f, 0.44f);
+                    SF4NativeBridge.Instance?.EmitSound("greatswordChime", 0.92f, pan);
+                    SF4NativeBridge.Instance?.EmitSound("bladeWhooshHeavy", 0.88f, pan);
+                }
+                if (!introCrimsonSlashFired[idx] && drawU >= 0.42f)
+                {
+                    introCrimsonSlashFired[idx] = true;
+                    Vector3 bladeArcPos = new Vector3(stopHorseX + facing * 0.72f, 2.05f, 0.02f);
+                    vfx?.SpawnSlash3D(bladeArcPos, Quaternion.Euler(-12f, facing >= 0f ? 0f : 180f, -24f),
+                        crimsonHdr, scale: 1.52f, duration: 0.42f, wide: true);
+                    vfx?.SpawnStateRing(new Vector3(stopHorseX + facing * 0.24f, 1.72f, 0.04f), crimsonHdr, 0.55f, 2.35f, 0.40f);
+                    vfx?.SpawnSparkImpact(new Vector3(stopHorseX + facing * 0.82f, 1.98f, 0f), crimsonGoldHdr, 1.68f, 0.40f, heavy: true);
+                    SF4NativeBridge.Instance?.EmitHaptic(2, 0.82f);
                 }
             }
             else if (u < vaultEnd)
             {
-                float vu = (u - gallopEnd) / (vaultEnd - gallopEnd);
+                // BEAT 3: Warhorse Rears + Athletic Saddle Vault Dismount ("下马")!
+                float vu = (u - mountedDrawEnd) / (vaultEnd - mountedDrawEnd);
                 float ease = vu * vu * (3f - 2f * vu);
-                if (!introSlowMoFired[idx] && vu >= 0.20f)
-                {
-                    introSlowMoFired[idx] = true;
-                    // Dramatic mid-air saddle dismount & greatsword raise SLOW-MOTION beat!
-                    hitFeel?.TriggerIntroSlowMo(0.40f, 0.42f);
-                    SF4NativeBridge.Instance?.EmitSound("bladeWhooshHeavy", 0.82f, pan);
-                }
                 horse?.PoseRear(stopHorseX, facing, vu, 0f);
-                float fx = Mathf.Lerp(stopHorseX - facing * 0.08f, baseX, ease);
-                float fy = 0.72f * (1f - ease) + Mathf.Sin(vu * Mathf.PI) * 0.85f;
+                float fx = Mathf.Lerp(stopHorseX - facing * 0.06f, baseX, ease);
+                float fy = 0.72f * (1f - ease) + Mathf.Sin(vu * Mathf.PI) * 0.78f;
                 float fz = Mathf.Lerp(0.08f, 0f, ease);
                 f.transform.position = new Vector3(fx, Mathf.Max(0f, fy), fz);
-                f.SetIntroPose("heavy", 0.14f + vu * 0.50f, riderWeight: Mathf.Max(0f, 1f - vu * 2.2f), armRaiseDeg: -24f * (1f - vu), torsoLeanDeg: 11f * vu, opacity: 1f);
+                f.SetIntroWeaponTrail(crimsonHdr);
+                f.SetIntroPose("heavy", 0.16f + vu * 0.48f, riderWeight: Mathf.Max(0f, 1f - vu * 2.4f), armRaiseDeg: -16f * (1f - vu), torsoLeanDeg: 10f * vu, opacity: 1f);
             }
             else
             {
+                // BEAT 4: Grounded Landing Slam + Final Paladin Salute + Warhorse Dissolve!
                 float settleU = Mathf.Clamp01((u - vaultEnd) / (1f - vaultEnd));
                 f.transform.position = new Vector3(baseX, 0f, 0f);
-                // Commanding Greatsword Draw / Salute pose!
-                f.SetIntroPose("victory", 0.18f + settleU * 0.74f, riderWeight: 0f, opacity: 1f);
+                f.SetIntroWeaponTrail(settleU < 0.45f ? crimsonHdr : null);
+                f.SetIntroPose("victory", 0.54f + settleU * 0.42f, riderWeight: 0f, opacity: 1f);
 
                 if (!introBurstFired[idx])
                 {
                     introBurstFired[idx] = true;
-                    Color sig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
-                    vfx?.SpawnGroundFissure(new Vector3(baseX, 0f, 0f), facing, sig, 1.38f, 1.55f);
-                    vfx?.SpawnSparkImpact(new Vector3(baseX + facing * 0.25f, 0.55f, 0f), sig, 1.75f, 0.42f, heavy: true);
-                    vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.08f, 0.10f), sig, smokeCount: 24, emberCount: 34, spreadRadius: 0.95f);
+                    vfx?.SpawnGroundFissure(new Vector3(baseX, 0f, 0f), facing, crimsonGoldHdr, 1.38f, 1.45f);
+                    vfx?.SpawnGroundImpactDust(new Vector3(baseX, 0.05f, 0f), crimsonGoldHdr, 1.25f);
+                    vfx?.SpawnSparkImpact(new Vector3(baseX + facing * 0.25f, 0.55f, 0f), crimsonHdr, 1.60f, 0.36f, heavy: true);
+                    vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.05f, 0.10f), crimsonGoldHdr, smokeCount: 14, emberCount: 18, spreadRadius: 0.85f);
                     hitFeel?.TriggerImpact(new Vector2(facing, -0.35f), true, false);
-                    SF4NativeBridge.Instance?.EmitSound("throwSlam", 0.88f, pan);
-                    SF4NativeBridge.Instance?.EmitSound("greatswordChime", 0.84f, pan);
-                    SF4NativeBridge.Instance?.EmitHaptic(2, 0.90f);
+                    SF4NativeBridge.Instance?.EmitSound("throwSlam", 0.90f, pan);
+                    SF4NativeBridge.Instance?.EmitHaptic(2, 0.92f);
                 }
 
                 if (horse != null)
                 {
-                    if (settleU < 0.85f)
+                    if (settleU < 0.88f)
                     {
-                        float dissolveU = settleU / 0.85f;
+                        float dissolveU = settleU / 0.88f;
                         horse.PoseRear(stopHorseX - facing * dissolveU * 0.42f, facing, 1f, dissolveU);
                     }
                     else
@@ -425,9 +506,9 @@ namespace BladeRift.SF4
                 f.transform.position = new Vector3(wx, 0f, 0f);
                 f.SetIntroPose("walk", gu, opacity: 1f);
                 companions[idx]?.PoseIntroFormation(wx, facing, localT, false, vfx);
-                if (introTrailTick % 3 == 0)
+                if (introTrailTick % 8 == 0)
                 {
-                    vfx?.SpawnInkCloud(new Vector3(wx, 0.85f, 0.15f), SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.75f, 1.15f, 0.42f);
+                    vfx?.SpawnInkCloud(new Vector3(wx, 0.85f, 0.15f), SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.72f, 1.05f, 0.40f);
                 }
             }
             else
@@ -449,7 +530,7 @@ namespace BladeRift.SF4
                     vfx?.SpawnSlash3D(new Vector3(baseX + facing * 0.55f, 1.24f, 0f),
                         Quaternion.Euler(-8f, facing >= 0f ? 0f : 180f, -18f), sig, scale: 1.25f, duration: 0.28f, wide: true);
                     vfx?.SpawnSparkImpact(new Vector3(baseX + facing * 0.85f, 1.22f, 0f), sig, 1.45f, 0.34f, heavy: true);
-                    vfx?.SpawnShadowSmokePlume(new Vector3(baseX - facing * 0.45f, 1.0f, 0.35f), sig, 18, 26, 0.75f);
+                    vfx?.SpawnShadowSmokePlume(new Vector3(baseX - facing * 0.45f, 1.0f, 0.35f), sig, 12, 16, 0.72f);
                     hitFeel?.TriggerImpact(new Vector2(facing, 0.1f), true, false);
                     SF4NativeBridge.Instance?.EmitSound("odachiSlice", 0.88f, pan);
                     SF4NativeBridge.Instance?.EmitHaptic(1, 0.80f);
@@ -480,7 +561,7 @@ namespace BladeRift.SF4
                     introSlowMoFired[idx] = true;
                     hitFeel?.TriggerIntroSlowMo(0.40f, 0.38f);
                 }
-                if (introTrailTick % 3 == 0)
+                if (introTrailTick % 8 == 0)
                 {
                     vfx?.SpawnGoldenCloud(new Vector3(sx, Mathf.Max(0.22f, sy + 0.08f), 0.12f), 1.65f, 0.58f, new Vector3(0f, -0.35f, 0f));
                 }
@@ -539,9 +620,9 @@ namespace BladeRift.SF4
                     SF4NativeBridge.Instance?.EmitSound("shadowActivate", 0.86f, pan);
                     vfx?.SpawnLightning(new Vector3(baseX, 1.45f, 0.08f), SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei), 2.5f, 0.36f);
                 }
-                if (introTrailTick % 3 == 0)
+                if (introTrailTick % 8 == 0)
                 {
-                    vfx?.SpawnShadowSmokePlume(new Vector3(lx, 0.95f, 0.12f), SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei), 12, 18, 0.65f);
+                    vfx?.SpawnShadowSmokePlume(new Vector3(lx, 0.95f, 0.12f), SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei), 8, 10, 0.62f);
                 }
             }
             else
@@ -560,7 +641,7 @@ namespace BladeRift.SF4
                     Color sig = SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei);
                     vfx?.SpawnLightning(new Vector3(baseX, 1.38f, 0f), sig, 2.4f, 0.34f);
                     vfx?.SpawnSparkImpact(new Vector3(baseX, 1.05f, 0f), sig, 1.55f, 0.36f, heavy: true);
-                    vfx?.SpawnShadowSmokePlume(new Vector3(baseX, 1.0f, 0.08f), sig, 22, 32, 0.85f);
+                    vfx?.SpawnShadowSmokePlume(new Vector3(baseX, 1.0f, 0.08f), sig, 14, 18, 0.82f);
                     hitFeel?.TriggerImpact(new Vector2(facing, 0.15f), true, false);
                     SF4NativeBridge.Instance?.EmitSound("emperorVoidRoar", 0.78f, pan);
                     SF4NativeBridge.Instance?.EmitHaptic(1, 0.82f);
@@ -786,24 +867,72 @@ namespace BladeRift.SF4
             RebuildChainSoulArcMesh(rig, p0, p1, p2, p3, whipAmp, u);
         }
 
+        private void EnsureChainDynamicBuffers(ProceduralChainRig rig)
+        {
+            if (rig.wispVerts != null) return;
+            const int segs = ChainRibbonSegs;
+            int vertCount = (segs + 1) * 4;
+            int triCount = segs * 12;
+
+            rig.wispVerts = new Vector3[vertCount];
+            rig.wispUvs = new Vector2[vertCount];
+            rig.wispCols = new Color[vertCount];
+            rig.wispTris = new int[triCount];
+            rig.wispPtsBuf = new Vector3[segs + 1];
+
+            rig.arcVerts = new Vector3[vertCount];
+            rig.arcUvs = new Vector2[vertCount];
+            rig.arcCols = new Color[vertCount];
+            rig.arcTris = new int[triCount];
+            rig.arcPtsBuf = new Vector3[segs + 1];
+
+            int wTriIdx = 0;
+            int aTriIdx = 0;
+            for (int band = 0; band < 2; band++)
+            {
+                int sv = band * (segs + 1) * 2;
+                Color wCol = band == 0 ? new Color(0.05f, 0.04f, 0.05f, 0.56f) : new Color(0.10f, 0.07f, 0.06f, 0.42f);
+                Color aCol = band == 0 ? new Color(0.95f, 0.48f, 0.14f, 0.42f) : new Color(1.0f, 0.88f, 0.55f, 0.82f);
+                for (int s = 0; s <= segs; s++)
+                {
+                    float t = (float)s / segs;
+                    int vi = sv + s * 2;
+                    rig.wispUvs[vi] = new Vector2(0f, t);
+                    rig.wispUvs[vi + 1] = new Vector2(1f, t);
+                    rig.wispCols[vi] = wCol;
+                    rig.wispCols[vi + 1] = wCol;
+
+                    rig.arcUvs[vi] = new Vector2(0f, t);
+                    rig.arcUvs[vi + 1] = new Vector2(1f, t);
+                    rig.arcCols[vi] = aCol;
+                    rig.arcCols[vi + 1] = aCol;
+                }
+                for (int s = 0; s < segs; s++)
+                {
+                    int a = sv + s * 2;
+                    rig.wispTris[wTriIdx++] = a; rig.wispTris[wTriIdx++] = a + 1; rig.wispTris[wTriIdx++] = a + 2;
+                    rig.wispTris[wTriIdx++] = a + 1; rig.wispTris[wTriIdx++] = a + 3; rig.wispTris[wTriIdx++] = a + 2;
+
+                    rig.arcTris[aTriIdx++] = a; rig.arcTris[aTriIdx++] = a + 1; rig.arcTris[aTriIdx++] = a + 2;
+                    rig.arcTris[aTriIdx++] = a + 1; rig.arcTris[aTriIdx++] = a + 3; rig.arcTris[aTriIdx++] = a + 2;
+                }
+            }
+        }
+
         private void RebuildChainSoulArcMesh(
             ProceduralChainRig rig, Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float whipAmp, float u)
         {
-            const int segs = 28;
+            const int segs = ChainRibbonSegs;
+            EnsureChainDynamicBuffers(rig);
             Vector3 camBack = new Vector3(0f, 0f, -1f);
 
-            // 1. Dark Abyssal Charcoal Shadow-Smoke Ribbon drifting softly behind/around the forged iron chain (dark-fantasy grit!)
+            // 1. Dark Abyssal Charcoal Shadow-Smoke Ribbon (zero-GC fixed topology)
             if (rig.shadowWispMesh != null && rig.shadowWispGo != null)
             {
-                var wVerts = new List<Vector3>((segs + 1) * 4);
-                var wUvs = new List<Vector2>((segs + 1) * 4);
-                var wCols = new List<Color>((segs + 1) * 4);
-                var wTris = new List<int>(segs * 12);
-
+                Vector3[] pts = rig.wispPtsBuf;
                 for (int band = 0; band < 2; band++)
                 {
                     float sign = band == 0 ? 1f : -1f;
-                    var pts = new Vector3[segs + 1];
                     for (int s = 0; s <= segs; s++)
                     {
                         float t = (float)s / segs;
@@ -820,12 +949,10 @@ namespace BladeRift.SF4
                         if (upN.sqrMagnitude < 1e-4f) upN = Vector3.up;
                         float env = Mathf.Sin(t * Mathf.PI);
                         float drift = Mathf.Sin(t * Mathf.PI * 3.5f + band * 2.4f + chainWaveFrame * 0.25f) * 0.075f * env * sign;
-                        // Slightly behind chain links (+0.04m Z) so crisp blackened-iron links stand sharply in front!
                         pts[s] = cPos + upN * (drift + sign * 0.025f * env) + new Vector3(0f, 0.015f * env, 0.045f);
                     }
                     float hw = band == 0 ? 0.135f : 0.095f;
-                    Color wCol = band == 0 ? new Color(0.05f, 0.04f, 0.05f, 0.56f) : new Color(0.10f, 0.07f, 0.06f, 0.42f);
-                    int sv = wVerts.Count;
+                    int sv = band * (segs + 1) * 2;
                     for (int s = 0; s <= segs; s++)
                     {
                         float t = (float)s / segs;
@@ -835,37 +962,25 @@ namespace BladeRift.SF4
                         segDir.Normalize();
                         Vector3 perp = new Vector3(-segDir.y, segDir.x, 0f);
                         float envW = hw * (0.35f + 0.65f * Mathf.Sin(t * Mathf.PI));
-                        wVerts.Add(pts[s] - perp * envW);
-                        wVerts.Add(pts[s] + perp * envW);
-                        wUvs.Add(new Vector2(0f, t));
-                        wUvs.Add(new Vector2(1f, t));
-                        wCols.Add(wCol);
-                        wCols.Add(wCol);
-                    }
-                    for (int s = 0; s < segs; s++)
-                    {
-                        int a = sv + s * 2;
-                        wTris.Add(a); wTris.Add(a + 1); wTris.Add(a + 2);
-                        wTris.Add(a + 1); wTris.Add(a + 3); wTris.Add(a + 2);
+                        int vi = sv + s * 2;
+                        rig.wispVerts[vi] = pts[s] - perp * envW;
+                        rig.wispVerts[vi + 1] = pts[s] + perp * envW;
                     }
                 }
-                rig.shadowWispMesh.Clear();
-                rig.shadowWispMesh.SetVertices(wVerts);
-                rig.shadowWispMesh.SetUVs(0, wUvs);
-                rig.shadowWispMesh.SetColors(wCols);
-                rig.shadowWispMesh.SetTriangles(wTris, 0);
+                rig.shadowWispMesh.vertices = rig.wispVerts;
+                if (!rig.dynamicTopologiesInitialized)
+                {
+                    rig.shadowWispMesh.uv = rig.wispUvs;
+                    rig.shadowWispMesh.colors = rig.wispCols;
+                    rig.shadowWispMesh.triangles = rig.wispTris;
+                }
                 rig.shadowWispMesh.RecalculateBounds();
                 rig.shadowWispGo.SetActive(true);
             }
 
-            // 2. Subtle Razor-Fine Molten Forge-Ember & Bronze Heat Streak tightly skimming the heavy iron links (ZERO neon blue!)
+            // 2. Subtle Razor-Fine Molten Forge-Ember & Bronze Heat Streak (zero-GC fixed topology)
             if (rig.soulArcMesh == null || rig.soulArcGo == null) return;
-            var verts = new List<Vector3>((segs + 1) * 4);
-            var uvs = new List<Vector2>((segs + 1) * 4);
-            var cols = new List<Color>((segs + 1) * 4);
-            var tris = new List<int>(segs * 12);
-
-            var ePts = new Vector3[segs + 1];
+            Vector3[] ePts = rig.arcPtsBuf;
             for (int s = 0; s <= segs; s++)
             {
                 float t = (float)s / segs;
@@ -891,42 +1006,30 @@ namespace BladeRift.SF4
             for (int layer = 0; layer < 2; layer++)
             {
                 float hw = layer == 0 ? 0.017f : 0.0055f;
-                Color vCol = layer == 0 ? new Color(0.95f, 0.48f, 0.14f, 0.42f) : new Color(1.0f, 0.88f, 0.55f, 0.82f);
                 float zBias = layer == 0 ? 0.006f : -0.010f;
-                int startV = verts.Count;
+                int sv = layer * (segs + 1) * 2;
                 for (int s = 0; s <= segs; s++)
                 {
-                    float t = (float)s / segs;
                     Vector3 segDir = s == 0 ? (ePts[1] - ePts[0]) : (s == segs ? (ePts[s] - ePts[s - 1]) : (ePts[s + 1] - ePts[s - 1]));
                     segDir.z = 0f;
                     if (segDir.sqrMagnitude < 1e-6f) segDir = Vector3.right;
                     segDir.Normalize();
                     Vector3 perp = new Vector3(-segDir.y, segDir.x, 0f);
                     Vector3 pt = ePts[s] + new Vector3(0f, 0f, zBias);
-
-                    verts.Add(pt - perp * hw);
-                    verts.Add(pt + perp * hw);
-                    uvs.Add(new Vector2(0f, t));
-                    uvs.Add(new Vector2(1f, t));
-                    cols.Add(vCol);
-                    cols.Add(vCol);
-                }
-                for (int s = 0; s < segs; s++)
-                {
-                    int a = startV + s * 2;
-                    int b = a + 1;
-                    int c = a + 2;
-                    int d = a + 3;
-                    tris.Add(a); tris.Add(b); tris.Add(c);
-                    tris.Add(b); tris.Add(d); tris.Add(c);
+                    int vi = sv + s * 2;
+                    rig.arcVerts[vi] = pt - perp * hw;
+                    rig.arcVerts[vi + 1] = pt + perp * hw;
                 }
             }
 
-            rig.soulArcMesh.Clear();
-            rig.soulArcMesh.SetVertices(verts);
-            rig.soulArcMesh.SetUVs(0, uvs);
-            rig.soulArcMesh.SetColors(cols);
-            rig.soulArcMesh.SetTriangles(tris, 0);
+            rig.soulArcMesh.vertices = rig.arcVerts;
+            if (!rig.dynamicTopologiesInitialized)
+            {
+                rig.soulArcMesh.uv = rig.arcUvs;
+                rig.soulArcMesh.colors = rig.arcCols;
+                rig.soulArcMesh.triangles = rig.arcTris;
+                rig.dynamicTopologiesInitialized = true;
+            }
             rig.soulArcMesh.RecalculateBounds();
             rig.soulArcGo.SetActive(true);
         }
@@ -1007,7 +1110,7 @@ namespace BladeRift.SF4
                 var mr = lgo.AddComponent<MeshRenderer>();
                 // Heavy blackened forged-iron links with burnished antique Legion gold stud rings every 4th link!
                 mr.sharedMaterial = (k % 4 == 2) ? rig.goldAccentMat : rig.darkIronMat;
-                mr.shadowCastingMode = ShadowCastingMode.On;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
                 rig.links[k] = lgo.transform;
             }
 
@@ -1270,23 +1373,37 @@ namespace BladeRift.SF4
 
         private ShadowDartState BuildShadowDart(int idx)
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = $"SF4_EmperorShadowDart_{idx}";
+            var go = new GameObject($"SF4_EmperorShadowDart_{idx}");
             go.transform.SetParent(transform, false);
-            go.transform.localScale = new Vector3(0.08f, 0.08f, 0.56f);
-            DestroySafe(go.GetComponent<Collider>());
-            var mr = go.GetComponent<MeshRenderer>();
-            Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
-            if (mr != null && pbr != null)
+            Mesh kunaiMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_ShadowKunai3D");
+            if (kunaiMesh != null)
             {
-                var mat = new Material(pbr) { name = "SF4_ShadowDartMat" };
-                mat.SetColor("_BaseColor", new Color(0.55f, 0.35f, 1.0f, 1f));
-                mat.SetColor("_EmissionColor", new Color(1.55f, 0.85f, 2.85f, 1f));
+                go.AddComponent<MeshFilter>().sharedMesh = kunaiMesh;
+                go.transform.localScale = Vector3.one * 0.72f;
+            }
+            else
+            {
+                var prim = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                go.AddComponent<MeshFilter>().sharedMesh = prim.GetComponent<MeshFilter>().sharedMesh;
+                DestroySafe(prim);
+                go.transform.localScale = new Vector3(0.08f, 0.08f, 0.56f);
+            }
+            var mr = go.AddComponent<MeshRenderer>();
+            Material mat = null;
+            Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
+            if (pbr != null)
+            {
+                mat = new Material(pbr) { name = "SF4_ShadowDartMat" };
+                mat.SetColor("_BaseColor", new Color(0.24f, 0.18f, 0.44f, 1f));
+                mat.SetFloat("_Metallic", 0.90f);
+                mat.SetFloat("_Roughness", 0.24f);
+                mat.SetColor("_EmissionColor", new Color(1.45f, 0.65f, 2.75f, 1f));
                 mr.sharedMaterial = mat;
                 mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
             }
             go.SetActive(false);
-            return new ShadowDartState { go = go, active = false };
+            return new ShadowDartState { go = go, active = false, mat = mat };
         }
 
         public void ClearProps()
@@ -1313,10 +1430,17 @@ namespace BladeRift.SF4
                     DestroySafe(chains[i].hookMesh);
                     chains[i] = null;
                 }
-                if (darts[i] != null) { DestroySafe(darts[i].go); darts[i] = null; }
+                if (darts[i] != null)
+                {
+                    DestroySafe(darts[i].go);
+                    DestroySafe(darts[i].mat);
+                    darts[i] = null;
+                }
                 chainTimer[i] = 0f;
                 pillarTimer[i] = 0f;
             }
+            for (int i = 0; i < ownedPropGltfs.Count; i++) ownedPropGltfs[i]?.Dispose();
+            ownedPropGltfs.Clear();
         }
 
         private void ResetIntroFlags(int i)
@@ -1324,6 +1448,7 @@ namespace BladeRift.SF4
             introAudioFired[i] = false;
             introBurstFired[i] = false;
             introSlowMoFired[i] = false;
+            introCrimsonSlashFired[i] = false;
         }
 
         private async Task<GameObject> LoadPropGlbAsync(string assetRoot, string fileName, string goName)
@@ -1338,8 +1463,17 @@ namespace BladeRift.SF4
             byte[] bytes = await Task.Run(() => File.ReadAllBytes(path));
             if (await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(path)), settings))
             {
-                if (await gltf.InstantiateMainSceneAsync(holder.transform)) return holder;
+                if (await gltf.InstantiateMainSceneAsync(holder.transform))
+                {
+                    ownedPropGltfs.Add(gltf);
+                    foreach (var r in holder.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (r != null) r.shadowCastingMode = ShadowCastingMode.Off;
+                    }
+                    return holder;
+                }
             }
+            gltf.Dispose();
             DestroySafe(holder);
             return null;
         }

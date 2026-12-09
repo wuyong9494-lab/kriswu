@@ -203,12 +203,33 @@ namespace BladeRift.SF4
                     break;
 
                 case MoveId.ShogunDespotism:
-                case MoveId.LegionShadowDown:
-                case MoveId.MonkeyHeavenlyPillar:
                 case MoveId.EmperorBeastJump:
                     originY = 1.05f; originFwd = 0.20f;
-                    length = 2.28f;
+                    length = 2.32f;
                     startAng = 0.45f; endAng = -0.58f; radius = 0.30f;
+                    break;
+
+                case MoveId.LegionShadowDown:
+                    // 2-phase Earthsplitter: vertical blade plunge + forward seismic ground shockwave (0.65..2.35m)
+                    if (u < 0.42f)
+                    {
+                        originY = 1.24f; originFwd = 0.18f;
+                        length = 1.98f;
+                        startAng = 0.42f; endAng = -0.68f; radius = 0.30f;
+                    }
+                    else
+                    {
+                        originY = 0.36f; originFwd = 0.15f;
+                        length = 2.42f;
+                        startAng = -0.04f; endAng = 0.18f; radius = 0.34f;
+                    }
+                    break;
+
+                case MoveId.MonkeyHeavenlyPillar:
+                    // Matches original Swift Heavenly Pillar overhead slam reach (originY 1.48, length 2.48)
+                    originY = 1.48f; originFwd = 0.20f;
+                    length = 2.48f;
+                    startAng = 0.32f; endAng = -0.64f; radius = 0.32f;
                     break;
 
                 case MoveId.EmperorTransform:
@@ -220,9 +241,11 @@ namespace BladeRift.SF4
                     );
 
                 case MoveId.Phase2Ultimate:
-                    originY = 1.08f; originFwd = 0.18f;
-                    length = 2.95f;
-                    startAng = 0.36f; endAng = -0.42f; radius = 0.38f;
+                    // Wu Yong omni-directional shadow flurry covers slightly behind & far forward so close/mid NEVER whiffs!
+                    originY = 1.06f;
+                    originFwd = atk.Hero == HeroId.WuYong ? -0.35f : 0.08f;
+                    length = atk.Hero == HeroId.WuYong ? 3.10f : 2.95f;
+                    startAng = 0.34f; endAng = -0.40f; radius = 0.42f;
                     break;
             }
 
@@ -262,10 +285,14 @@ namespace BladeRift.SF4
 
             GetHurtCapsules(def, out Capsule head, out Capsule torso, out Capsule legs);
 
+            MoveFrameData moveData = SF4HeroCatalog.FrameData(atk.Hero, move, atk.IsBeastForm, atk.MoveChargeTicks);
+            bool preferHigh = moveData.isHigh || atk.transform.position.y > 0.15f;
+            float defRootY = def.transform.position.y;
+
             // 1. Continuous 4-substep swept anatomical weapon/kick arc capsule
             Capsule arcA = BuildAttackCapsule(atk, move, prevT);
             Capsule arcB = BuildAttackCapsule(atk, move, curT);
-            if (TestSweptAgainstZones(arcA, arcB, head, torso, legs, out hitZone, out contactPoint))
+            if (TestSweptAgainstZones(arcA, arcB, head, torso, legs, preferHigh, defRootY, out hitZone, out contactPoint))
             {
                 return true;
             }
@@ -286,7 +313,7 @@ namespace BladeRift.SF4
                 {
                     var skelA = new Capsule(prevBase, prevTip, 0.14f);
                     var skelB = new Capsule(curBase, curTip, 0.14f);
-                    if (TestSweptAgainstZones(skelA, skelB, head, torso, legs, out hitZone, out contactPoint))
+                    if (TestSweptAgainstZones(skelA, skelB, head, torso, legs, preferHigh, defRootY, out hitZone, out contactPoint))
                     {
                         return true;
                     }
@@ -302,6 +329,8 @@ namespace BladeRift.SF4
             Capsule head,
             Capsule torso,
             Capsule legs,
+            bool preferHigh,
+            float defRootY,
             out HitZone hitZone,
             out Vector3 contactPoint)
         {
@@ -316,21 +345,44 @@ namespace BladeRift.SF4
                 float r = Mathf.Lerp(atkPrev.radius, atkCurr.radius, alpha);
                 var sample = new Capsule(a, b, r);
 
-                // Prioritize Head -> Torso -> Legs for crisp SF4 head-hit callouts!
-                if (CapsulesIntersect(sample, head, out contactPoint))
+                if (preferHigh)
                 {
-                    hitZone = HitZone.High;
-                    return true;
+                    // High/airborne moves check Head first, then Torso, then Legs.
+                    if (CapsulesIntersect(sample, head, out contactPoint))
+                    {
+                        hitZone = HitZone.High;
+                        return true;
+                    }
+                    if (CapsulesIntersect(sample, torso, out contactPoint))
+                    {
+                        hitZone = HitZone.Mid;
+                        return true;
+                    }
+                    if (CapsulesIntersect(sample, legs, out contactPoint))
+                    {
+                        hitZone = HitZone.Low;
+                        return true;
+                    }
                 }
-                if (CapsulesIntersect(sample, torso, out contactPoint))
+                else
                 {
-                    hitZone = HitZone.Mid;
-                    return true;
-                }
-                if (CapsulesIntersect(sample, legs, out contactPoint))
-                {
-                    hitZone = HitZone.Low;
-                    return true;
+                    // Grounded mid/low strikes check Torso -> Legs -> Head so standard chest slashes
+                    // trigger crisp torso hit reactions instead of snapping the defender's head backward!
+                    if (CapsulesIntersect(sample, torso, out contactPoint))
+                    {
+                        hitZone = HitZone.Mid;
+                        return true;
+                    }
+                    if (CapsulesIntersect(sample, legs, out contactPoint))
+                    {
+                        hitZone = HitZone.Low;
+                        return true;
+                    }
+                    if (CapsulesIntersect(sample, head, out contactPoint))
+                    {
+                        hitZone = (contactPoint.y >= defRootY + 1.46f) ? HitZone.High : HitZone.Mid;
+                        return true;
+                    }
                 }
             }
             return false;

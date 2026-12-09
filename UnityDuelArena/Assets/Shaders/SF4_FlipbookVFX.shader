@@ -2,11 +2,11 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
 {
     Properties
     {
-        _MainTex ("Flipbook Atlas (RGBA)", 2D) = "white" {}
-        _Grid ("Grid Columns/Rows", Vector) = (8, 8, 0, 0)
+        _MainTex ("Sprite or Flipbook Atlas (RGBA)", 2D) = "white" {}
+        _Grid ("Grid Columns/Rows (1,1 = Single Sprite Fast Path)", Vector) = (8, 8, 0, 0)
         _Progress ("Playback Progress [0..1]", Range(0, 1)) = 0.0
-        [HDR] _Tint ("HDR Tint Color", Color) = (1.6, 1.5, 1.4, 1)
-        _SoftFade ("Soft Particle Depth Fade", Range(0.05, 1.0)) = 0.30
+        [HDR] _Tint ("HDR Tint Color", Color) = (1.35, 1.30, 1.25, 1)
+        _SoftFade ("Legacy Soft Fade", Range(0.05, 1.0)) = 0.30
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src Blend", Float) = 5
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst Blend", Float) = 1
     }
@@ -28,7 +28,6 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
             #pragma fragment frag
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             struct Attributes
             {
@@ -43,7 +42,6 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
                 float2 uv0        : TEXCOORD0;
                 float2 uv1        : TEXCOORD1;
                 half   frameBlend : TEXCOORD2;
-                float4 screenPos  : TEXCOORD3;
                 half4  color      : COLOR;
             };
 
@@ -60,7 +58,6 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
             {
                 float col = fmod(frameIdx, grid.x);
                 float row = floor(frameIdx / grid.x);
-                // Top-to-bottom atlas layout matching PIL PNG coordinates
                 float flippedRow = (grid.y - 1.0) - row;
                 return (uv + float2(col, flippedRow)) / grid;
             }
@@ -68,32 +65,38 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
-                VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
-                OUT.positionCS = posInputs.positionCS;
+                OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
                 float totalFrames = max(1.0, _Grid.x * _Grid.y);
-                float f = saturate(_Progress) * max(0.0, totalFrames - 1.001);
-                float idx0 = floor(f);
-                float idx1 = min(totalFrames - 1.0, idx0 + 1.0);
-                OUT.uv0 = FrameUV(IN.uv, idx0, _Grid.xy);
-                OUT.uv1 = FrameUV(IN.uv, idx1, _Grid.xy);
-                OUT.frameBlend = (half)(f - idx0);
-                OUT.screenPos = ComputeScreenPos(posInputs.positionCS);
+                if (totalFrames <= 1.5)
+                {
+                    OUT.uv0 = IN.uv;
+                    OUT.uv1 = IN.uv;
+                    OUT.frameBlend = 0.0h;
+                }
+                else
+                {
+                    float f = saturate((float)_Progress) * max(0.0, totalFrames - 1.001);
+                    float idx0 = floor(f);
+                    float idx1 = min(totalFrames - 1.0, idx0 + 1.0);
+                    OUT.uv0 = FrameUV(IN.uv, idx0, _Grid.xy);
+                    OUT.uv1 = FrameUV(IN.uv, idx1, _Grid.xy);
+                    OUT.frameBlend = (half)(f - idx0);
+                }
                 OUT.color = IN.color;
                 return OUT;
             }
 
             half4 frag(Varyings IN) : SV_Target
             {
-                half4 c0 = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv0);
-                half4 c1 = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv1);
-                half4 col = lerp(c0, c1, IN.frameBlend);
-
-                float2 screenUV = IN.screenPos.xy / max(IN.screenPos.w, 1e-5);
-                float sceneEyeZ = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
-                half depthFade = lerp(0.50h, 1.0h, saturate((sceneEyeZ - IN.screenPos.w) / max(_SoftFade, 0.01h)));
-
+                // Single texture fetch fast path for all GPU sparks, wispy smoke, wisps, rings & lightning!
+                half4 col = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv0);
+                if (IN.frameBlend > 0.01h)
+                {
+                    half4 c1 = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv1);
+                    col = lerp(col, c1, IN.frameBlend);
+                }
                 col.rgb *= _Tint.rgb * IN.color.rgb;
-                col.a *= _Tint.a * IN.color.a * depthFade;
+                col.a *= _Tint.a * IN.color.a;
                 return col;
             }
             ENDHLSL

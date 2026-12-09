@@ -66,6 +66,7 @@ namespace BladeRift.SF4
             public int hitKind;
             public float hitScreenX;
             public float hitScreenY;
+            public int p1ThrowMode; // 0 = none, 1 = forward throw, 2 = back throw, 3 = throw tech
         }
 
 #if UNITY_IOS && !UNITY_EDITOR

@@ -45,6 +45,7 @@ namespace BladeRift.SF4
 
         private readonly Transform modelRoot;
         private readonly Animation legacyAnim;
+        private readonly GltfImport ownedGltf;
         private readonly Dictionary<string, string> clipLookup = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Renderer> armorRenderers = new();
         private readonly List<Material> eyeMaterials = new();
@@ -87,12 +88,14 @@ namespace BladeRift.SF4
             GameObject root,
             Transform modelRoot,
             Animation anim,
-            ParticleSystem smoke)
+            ParticleSystem smoke,
+            GltfImport ownedImport = null)
         {
             Root = root;
             this.modelRoot = modelRoot;
             legacyAnim = anim;
             inkSmoke = smoke;
+            ownedGltf = ownedImport;
         }
 
         public static async Task<SF4ShogunCompanion> CreateAsync(Transform parent, int sideIndex, string glbPath)
@@ -116,13 +119,15 @@ namespace BladeRift.SF4
             bool ok = await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(glbPath)), settings);
             if (!ok)
             {
+                gltf.Dispose();
                 DestroySafe(root);
                 return null;
             }
-            var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = true };
+            var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = false };
             var instantiator = new GameObjectInstantiator(gltf, modelHolder.transform, null, instSettings);
             if (!await gltf.InstantiateMainSceneAsync(instantiator))
             {
+                gltf.Dispose();
                 DestroySafe(root);
                 return null;
             }
@@ -130,7 +135,7 @@ namespace BladeRift.SF4
             Animation anim = instantiator.SceneInstance?.LegacyAnimation ?? modelHolder.GetComponentInChildren<Animation>(true);
             AnimationClip[] clips = gltf.GetAnimationClips();
             var smoke = BuildInkSmoke(root.transform);
-            var comp = new SF4ShogunCompanion(root, modelHolder.transform, anim, smoke);
+            var comp = new SF4ShogunCompanion(root, modelHolder.transform, anim, smoke, gltf);
             comp.InitializeRig(clips);
             return comp;
         }
@@ -144,7 +149,7 @@ namespace BladeRift.SF4
             root.transform.SetParent(parent, false);
             loadedModelHolder.transform.SetParent(root.transform, false);
             var smoke = BuildInkSmoke(root.transform);
-            var comp = new SF4ShogunCompanion(root, loadedModelHolder.transform, anim, smoke);
+            var comp = new SF4ShogunCompanion(root, loadedModelHolder.transform, anim, smoke, null);
             comp.InitializeRig(clips);
             return comp;
         }
@@ -177,10 +182,15 @@ namespace BladeRift.SF4
             }
 
             // Strip human portrait head mesh & re-tint samurai armor to forged obsidian-steel spectral aesthetic!
+            var staticBounds = new Bounds(new Vector3(0f, 1.1f, 0f), new Vector3(4.5f, 3.8f, 4.5f));
             var stripTargets = new List<GameObject>();
             foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
             {
-                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+                if (r is SkinnedMeshRenderer smr)
+                {
+                    smr.updateWhenOffscreen = false;
+                    smr.localBounds = staticBounds;
+                }
                 string rn = r.name.ToLowerInvariant();
                 bool isPortraitHead = rn.Contains("highreshead") || rn.Contains("cleanhead")
                     || rn.Contains("portrait") || rn.Contains("head_donor") || rn.Contains("hair")
@@ -288,13 +298,21 @@ namespace BladeRift.SF4
             GroundImmediate();
         }
 
-        public void SetPrewarmVisible(bool active)
+        public void SetPrewarmVisible(bool active, Camera cam = null)
         {
             if (Root == null) return;
             Root.SetActive(active);
             if (active)
             {
-                Root.transform.position = new Vector3(-36f, -20f, -18f);
+                Vector3 anchor = cam != null
+                    ? cam.transform.position + cam.transform.forward * 4.2f
+                    : new Vector3(0f, 1.15f, -1.0f);
+                Root.transform.position = anchor + new Vector3(0.02f, 0f, 0f);
+                Root.transform.localScale = Vector3.one * 0.002f;
+            }
+            else
+            {
+                Root.transform.localScale = Vector3.one;
             }
         }
 
@@ -359,8 +377,14 @@ namespace BladeRift.SF4
             if (Root == null || owner == null || opponent == null) return false;
             if (!Root.activeSelf) Root.SetActive(true);
 
+            bool ownerInCinematicMove = owner.CurrentMove == MoveId.Phase2Ultimate
+                || owner.CurrentMove == MoveId.ThrowForward
+                || owner.CurrentMove == MoveId.ThrowBack
+                || owner.CurrentMove == MoveId.WeaponForward
+                || owner.CurrentMove == MoveId.ShogunFierce;
+
             if (cooldownTicks > 0) cooldownTicks--;
-            if (Phase == CompanionPhase.Follow && autoAmbushTicks > 0) autoAmbushTicks--;
+            if (Phase == CompanionPhase.Follow && autoAmbushTicks > 0 && !ownerInCinematicMove) autoAmbushTicks--;
 
             bool landedHit = false;
             float dt = 1f / 60f;
@@ -400,7 +424,9 @@ namespace BladeRift.SF4
                     ApplySpectralPalette(shadowAura, shadowAura ? 1.65f : 1.32f, shadowAura ? 0.66f : 0.48f);
 
                     // Autonomous Periodic Twin-Slash Sneak Ambush ("没事偷袭敌方两下")!
+                    // Pause while Wu Yong performs his own impale-throw, grapple, or Phase-2 Ultimate so puppet never disrupts cinematics.
                     if (autoAmbushTicks <= 0
+                        && !ownerInCinematicMove
                         && owner.Health > 0 && opponent.Health > 0
                         && owner.KnockdownTicks == 0
                         && opponent.KnockdownTicks == 0
@@ -551,6 +577,7 @@ namespace BladeRift.SF4
 
         public void Dispose()
         {
+            ownedGltf?.Dispose();
             DestroySafe(Root);
             for (int i = 0; i < ownedMaterials.Count; i++) DestroySafe(ownedMaterials[i]);
             ownedMaterials.Clear();
@@ -960,19 +987,22 @@ namespace BladeRift.SF4
             var ps = go.AddComponent<ParticleSystem>();
             var main = ps.main;
             main.loop = true;
+            main.useUnscaledTime = true;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.65f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 0.65f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.22f, 0.40f);
-            main.startColor = new Color(0.08f, 0.16f, 0.30f, 0.42f);
-            main.maxParticles = 40;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.40f, 0.72f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.22f, 0.58f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.28f, 0.52f);
+            main.startColor = new Color(0.06f, 0.09f, 0.14f, 0.48f);
+            main.maxParticles = 24;
             var em = ps.emission;
             em.rateOverTime = 4f;
             var psr = go.GetComponent<ParticleSystemRenderer>();
             Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
             var mat = new Material(sh) { name = "SF4_RetainerInkSmokeMat" };
+            Texture2D wispy = Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke");
+            if (wispy != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", wispy);
             if (mat.HasProperty("_Grid")) mat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
-            if (mat.HasProperty("_Tint")) mat.SetColor("_Tint", new Color(0.18f, 0.38f, 0.65f, 0.55f));
+            if (mat.HasProperty("_Tint")) mat.SetColor("_Tint", new Color(0.14f, 0.24f, 0.34f, 0.62f));
             if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
             psr.sharedMaterial = mat;

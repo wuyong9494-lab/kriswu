@@ -80,7 +80,7 @@ namespace BladeRift.SF4
                 return null;
             }
             var inst = new GameObjectInstantiator(gltf, modelHolder.transform, null,
-                new InstantiationSettings { SkinUpdateWhenOffscreen = true });
+                new InstantiationSettings { SkinUpdateWhenOffscreen = false });
             if (!await gltf.InstantiateMainSceneAsync(inst))
             {
                 gltf.Dispose();
@@ -107,17 +107,21 @@ namespace BladeRift.SF4
             ownedGltf = ownedImport;
 
             // 1. Scale real sculpted 39-bone destrier cleanly to ~2.12m tall (ear tips) & ground hooves flush at Y=0!
-            // Native horse height is ~2.04m with saddle seat at ~1.54m; 1.05x puts saddle at ~1.62m & stirrups at ~0.92m!
             modelRoot.localScale = Vector3.one * 1.05f;
             modelRoot.localPosition = Vector3.zero;
 
             // 2. Bind all 39 bones & snapshot exact bind-pose local rotations!
             BindSkeletonAndCaptureRestPose();
 
-            // 3. Configure SkinnedMeshRenderers + subtle spectral rim & shadows
+            // 3. Configure SkinnedMeshRenderers with generous static bounds (zero per-frame CPU bounds recalc!)
+            var staticBounds = new Bounds(new Vector3(0f, 1.25f, 0f), new Vector3(4.5f, 4.0f, 4.5f));
             foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
             {
-                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+                if (r is SkinnedMeshRenderer smr)
+                {
+                    smr.updateWhenOffscreen = false;
+                    smr.localBounds = staticBounds;
+                }
                 r.shadowCastingMode = ShadowCastingMode.On;
                 r.receiveShadows = true;
                 renderers.Add(r);
@@ -243,13 +247,17 @@ namespace BladeRift.SF4
             }
         }
 
-        public void SetPrewarmVisible(bool active)
+        public void SetPrewarmVisible(bool active, Camera cam = null)
         {
             if (Root == null) return;
             if (active)
             {
                 Root.SetActive(true);
-                Root.transform.position = new Vector3(-40f, -20f, -20f);
+                Vector3 anchor = cam != null
+                    ? cam.transform.position + cam.transform.forward * 4.2f
+                    : new Vector3(0f, 1.15f, -1.0f);
+                Root.transform.position = anchor;
+                Root.transform.localScale = Vector3.one * 0.002f;
                 if (hoofEmbers != null)
                 {
                     var em = hoofEmbers.emission;
@@ -258,25 +266,24 @@ namespace BladeRift.SF4
             }
             else
             {
+                Root.transform.localScale = Vector3.one;
                 Hide();
             }
         }
 
         /// <summary>
-        /// Drives all 39 skeleton bones into an authentic extended-suspension warhorse gallop cycle!
-        /// Pitching around `pitchAxis = Root.transform.right`:
-        /// - Negative angle swings legs FORWARD, lifts spine UP, and sweeps tail DOWN.
-        /// - Positive angle swings legs BACKWARD (knee/hock bend) and tucks chin noble-downward.
+        /// Drives all 39 skeleton bones into a dignified, weighty armored warhorse canter/gallop cycle!
         /// </summary>
         public void PoseGallop(float x, float facing, float time, float dissolve = 0f)
         {
             if (Root == null) return;
             Root.SetActive(true);
 
-            float phase = time * 17.5f;
+            // Dignified heavy destrier stride (10.2 rad/s ~ 1.62 strides/sec — weighty & majestic, NOT frantic 2.8x!)
+            float phase = time * 10.2f;
             float s = Mathf.Sin(phase);
             float c = Mathf.Cos(phase);
-            float bounce = Mathf.Abs(s) * 0.12f;
+            float bounce = Mathf.Abs(s) * 0.10f;
 
             Root.transform.position = new Vector3(x, bounce, 0.08f);
             Root.transform.rotation = Quaternion.Euler(0f, facing >= 0f ? 90f : -90f, 0f);
@@ -286,40 +293,89 @@ namespace BladeRift.SF4
             Vector3 pitchAxis = Root.transform.right;
 
             // Organic equine spine flex & regal charging neck/head bob
-            RotateWorld(pelvisBone, -s * 5.5f, pitchAxis);
-            RotateWorld(spine1Bone, s * 3.5f, pitchAxis);
-            RotateWorld(spine2Bone, s * 3.5f, pitchAxis);
-            RotateWorld(neckBone, -6f + s * 6.5f, pitchAxis);
-            RotateWorld(neck1Bone, 4f + s * 3.0f, pitchAxis);
-            RotateWorld(headBone, 14f - s * 5.0f, pitchAxis);
+            RotateWorld(pelvisBone, -s * 5.0f, pitchAxis);
+            RotateWorld(spine1Bone, s * 3.2f, pitchAxis);
+            RotateWorld(spine2Bone, s * 3.2f, pitchAxis);
+            RotateWorld(neckBone, -6f + s * 5.8f, pitchAxis);
+            RotateWorld(neck1Bone, 4f + s * 2.6f, pitchAxis);
+            RotateWorld(headBone, 14f - s * 4.5f, pitchAxis);
 
-            // Forelegs: extended gallop stride (lead leg reaching forward, trailing leg folding cleanly!)
+            // Forelegs: extended gallop stride
             float sR = Mathf.Sin(phase - 0.85f);
             float cR = Mathf.Cos(phase - 0.85f);
 
-            RotateWorld(lUpperArm, -22f - s * 28f, pitchAxis);
-            RotateWorld(lForearm, 16f + Mathf.Max(0f, c) * 52f, pitchAxis);
-            RotateWorld(lHand, 10f + Mathf.Max(0f, c) * 28f, pitchAxis);
+            RotateWorld(lUpperArm, -20f - s * 26f, pitchAxis);
+            RotateWorld(lForearm, 16f + Mathf.Max(0f, c) * 48f, pitchAxis);
+            RotateWorld(lHand, 10f + Mathf.Max(0f, c) * 26f, pitchAxis);
 
-            RotateWorld(rUpperArm, -14f - sR * 28f, pitchAxis);
-            RotateWorld(rForearm, 18f + Mathf.Max(0f, cR) * 52f, pitchAxis);
-            RotateWorld(rHand, 10f + Mathf.Max(0f, cR) * 26f, pitchAxis);
+            RotateWorld(rUpperArm, -12f - sR * 26f, pitchAxis);
+            RotateWorld(rForearm, 18f + Mathf.Max(0f, cR) * 48f, pitchAxis);
+            RotateWorld(rHand, 10f + Mathf.Max(0f, cR) * 24f, pitchAxis);
 
-            // Hindlegs: authentic Muybridge 4-beat transverse gallop with flexed equine Z-spring hocks!
-            // Stagger L & R cleanly (1.80 rad offset) so one hind leg drives under the belly while the other pushes cleanly behind!
+            // Hindlegs: authentic 4-beat gallop with flexed equine Z-spring hocks!
             ApplyGallopHindLeg(lThigh, lCalf, lFoot, lToe0, phase + 0.35f, pitchAxis);
             ApplyGallopHindLeg(rThigh, rCalf, rFoot, rToe0, phase - 1.45f, pitchAxis);
 
-            // Flowing real 4-bone Friesian horsehair tail: arches proudly upward from the dock (+20°) then sweeps back in a graceful S-curve!
-            float tailWave = Mathf.Sin(phase * 1.15f) * 6f;
+            // Flowing real 4-bone Friesian horsehair tail in graceful S-curve
+            float tailWave = Mathf.Sin(phase * 1.10f) * 6f;
             RotateWorld(tail0,  20f + tailWave, pitchAxis);
             RotateWorld(tail1, -26f + tailWave * 0.6f, pitchAxis);
             RotateWorld(tail2, -24f - tailWave * 0.5f, pitchAxis);
             RotateWorld(tail3, -14f, pitchAxis);
 
-            // Floor safety clamp so hooves never sink below Y=0 during gallop impact
             ClampLowestHoofAboveFloor(bounce);
-            ApplySpectralState(dissolve, emberRate: 26f);
+            ApplySpectralState(dissolve, emberRate: 14f);
+        }
+
+        /// <summary>
+        /// Commanding proud halt & pawing warhorse stance while Xu Xiao draws his blazing crimson greatsword astride the saddle!
+        /// </summary>
+        public void PoseProudHalt(float x, float facing, float progress, float dissolve = 0f)
+        {
+            if (Root == null) return;
+            Root.SetActive(true);
+
+            float u = Mathf.Clamp01(progress);
+            float breath = Mathf.Sin(u * Mathf.PI * 2.5f);
+
+            Root.transform.position = new Vector3(x, 0f, 0.08f);
+            Root.transform.rotation = Quaternion.Euler(0f, facing >= 0f ? 90f : -90f, 0f);
+            Root.transform.localScale = Vector3.one;
+
+            ResetToRestPose();
+            Vector3 pitchAxis = Root.transform.right;
+
+            // Proud collected dressage/charger stance: subtle slight lift of forehand, noble arched neck & fierce chin tuck
+            RotateWorld(pelvisBone, -4.5f - breath * 1.5f, pitchAxis);
+            RotateWorld(spine1Bone, -2.0f, pitchAxis);
+            RotateWorld(neckBone, -10.0f + breath * 3.0f, pitchAxis);
+            RotateWorld(neck1Bone, 8.0f, pitchAxis);
+            RotateWorld(headBone, 20.0f - breath * 2.5f, pitchAxis);
+
+            // Lead foreleg paws proudly mid-draw while far foreleg braces firmly
+            float paw = Mathf.Sin(u * Mathf.PI) * 1.0f;
+            RotateWorld(lUpperArm, -16f * paw, pitchAxis);
+            RotateWorld(lForearm, 32f * paw, pitchAxis);
+            RotateWorld(lHand, 18f * paw, pitchAxis);
+            RotateWorld(rUpperArm, 6f, pitchAxis);
+
+            // Hindlegs firmly planted with coiled Z-spring ready to rear
+            RotateWorld(lThigh, -8f, pitchAxis);
+            RotateWorld(lCalf, 18f, pitchAxis);
+            RotateWorld(lFoot, -12f, pitchAxis);
+            RotateWorld(rThigh, 10f, pitchAxis);
+            RotateWorld(rCalf, 14f, pitchAxis);
+            RotateWorld(rFoot, -12f, pitchAxis);
+
+            // Flowing Friesian tail gently swishing
+            float tailSwish = Mathf.Sin(u * Mathf.PI * 3.0f) * 8f;
+            RotateWorld(tail0,  18f + tailSwish * 0.5f, pitchAxis);
+            RotateWorld(tail1, -24f + tailSwish * 0.4f, pitchAxis);
+            RotateWorld(tail2, -22f, pitchAxis);
+            RotateWorld(tail3, -12f, pitchAxis);
+
+            SeatHindHoovesOnFloor();
+            ApplySpectralState(dissolve, emberRate: 8f);
         }
 
         private static void ApplyGallopHindLeg(
@@ -527,12 +583,13 @@ namespace BladeRift.SF4
             var ps = go.AddComponent<ParticleSystem>();
             var main = ps.main;
             main.loop = true;
+            main.useUnscaledTime = true;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.24f, 0.44f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(1.4f, 3.0f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.11f);
-            main.startColor = new Color(0.28f, 0.92f, 1.0f, 0.90f);
-            main.maxParticles = 64;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.48f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.1f, 2.4f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.28f);
+            main.startColor = new Color(0.92f, 0.34f, 0.14f, 0.72f);
+            main.maxParticles = 32;
             var em = ps.emission;
             em.rateOverTime = 0f;
             var shape = ps.shape;
@@ -541,8 +598,10 @@ namespace BladeRift.SF4
             var psr = go.GetComponent<ParticleSystemRenderer>();
             Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
             var mat = new Material(sh) { name = "SF4_WarhorseHoofEmberMat" };
+            Texture2D wispy = Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke");
+            if (wispy != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", wispy);
             if (mat.HasProperty("_Grid")) mat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
-            if (mat.HasProperty("_Tint")) mat.SetColor("_Tint", new Color(0.55f, 2.2f, 2.8f, 1f));
+            if (mat.HasProperty("_Tint")) mat.SetColor("_Tint", new Color(1.45f, 0.48f, 0.16f, 0.85f));
             if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.One);
             ownedMaterials.Add(mat);

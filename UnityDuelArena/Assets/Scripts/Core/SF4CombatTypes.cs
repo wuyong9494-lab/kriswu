@@ -297,12 +297,14 @@ namespace BladeRift.SF4
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        damage = hits == 1 ? 420 : (hits == 2 ? 235 : 175),
+                        // Wu Yong WeaponForward is the signature Impale-Lift-Throw starter (扎穿人摔到另一边);
+                        // initial skewer applies starter damage and hands off opposite-side slam + knockdown to ActiveImpaleState!
+                        damage = hero == HeroId.WuYong ? 245 : (hits == 2 ? 235 : 175),
                         hitStop = 8, stunTicks = rec + 9, blockStunTicks = 15, hitCount = hits,
-                        knockback = 1.05f,
+                        knockback = hero == HeroId.WuYong ? 0.25f : 1.05f,
                         armorStart = armored ? 6 : -1, armorEnd = armored ? st + 6 : -1,
-                        lungeSpeed = 3.25f, lungeStartTick = 4, lungeEndTick = st + act - 2,
-                        knocksDown = hero == HeroId.WuYong
+                        lungeSpeed = hero == HeroId.WuYong ? 3.85f : 3.25f, lungeStartTick = 4, lungeEndTick = st + act - 2,
+                        knocksDown = false
                     };
                 }
                 case MoveId.WeaponUp:
@@ -328,7 +330,8 @@ namespace BladeRift.SF4
                         stunTicks = rec + 8, blockStunTicks = 14, hitCount = hits,
                         knockback = 0.85f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = 1.95f, lungeStartTick = 5, lungeEndTick = st + 4,
-                        knocksDown = true, isLow = true
+                        // Matches original Swift DuelGame: WeaponDown low-cuts without knocking down so Stage-1 Shadow Arts ALWAYS link cleanly!
+                        knocksDown = false, isLow = true
                     };
                 }
                 case MoveId.WeaponBack:
@@ -432,11 +435,13 @@ namespace BladeRift.SF4
                 case MoveId.ThrowForward:
                 case MoveId.ThrowBack:
                 {
+                    // 3-Stage SF4 Grapple: Clinch (0..7) -> Overhead Hoist/Suplex (8..16) -> Ground Slam (17) + recovery (45t total)
                     return new MoveFrameData
                     {
-                        move = move, startup = 7, active = 5, recovery = 26,
-                        damage = 490, hitStop = 9, stunTicks = 46, blockStunTicks = 0, hitCount = 1,
+                        move = move, startup = 7, active = 6, recovery = 32,
+                        damage = 490, hitStop = 10, stunTicks = 50, blockStunTicks = 0, hitCount = 1,
                         knockback = 1.95f, armorStart = -1, armorEnd = -1,
+                        lungeSpeed = 2.40f, lungeStartTick = 0, lungeEndTick = 4,
                         knocksDown = true, breaksBlock = true
                     };
                 }
@@ -468,11 +473,11 @@ namespace BladeRift.SF4
                 {
                     if (hero == HeroId.XuXiao)
                     {
-                        // 18-Link 3D Shadow Chain Snare & Yank-Slam (4.35m reach, duckable!)
+                        // 26-Link 3D Shadow Chain Snare -> 4-Phase Overhead Whip-Yank & Slam (4.35m reach, duckable!)
                         return new MoveFrameData
                         {
                             move = move, startup = 17, active = 14, recovery = 28,
-                            damage = 380, hitStop = 8, stunTicks = 40, blockStunTicks = 15, hitCount = 1,
+                            damage = 240, hitStop = 8, stunTicks = 40, blockStunTicks = 15, hitCount = 1,
                             knockback = -1.65f, armorStart = -1, armorEnd = -1,
                             launches = true, isHigh = true
                         };
@@ -487,36 +492,40 @@ namespace BladeRift.SF4
                 }
                 case MoveId.MonkeyAscensionPlunge:
                 {
-                    // Sun Deng Ascension Forward Plunge off the Jingu Pillar (+2.7m unblockable overhead dive!)
+                    // chargeTicks == 1: Sun Deng Back-Ascension Evasive Vault Strike!
+                    // chargeTicks == 0: Forward Ascension Plunge (+2.7m unblockable overhead dive!)
+                    bool backVault = chargeTicks == 1;
                     return new MoveFrameData
                     {
-                        move = move, startup = 15, active = 14, recovery = 26,
-                        damage = 445, hitStop = 10, stunTicks = 38, blockStunTicks = 16, hitCount = 1,
-                        knockback = 1.55f, armorStart = 4, armorEnd = 22,
-                        lungeSpeed = 5.40f, lungeStartTick = 4, lungeEndTick = 24,
+                        move = move, startup = backVault ? 13 : 15, active = 14, recovery = 26,
+                        damage = backVault ? 395 : 445, hitStop = 10, stunTicks = 38, blockStunTicks = 16, hitCount = 1,
+                        knockback = backVault ? 1.75f : 1.55f, armorStart = 4, armorEnd = 22,
+                        lungeSpeed = backVault ? -2.90f : 5.40f, lungeStartTick = 2, lungeEndTick = backVault ? 14 : 24,
                         knocksDown = true, breaksBlock = true, isHigh = true
                     };
                 }
                 case MoveId.ShogunFierce:
                 {
+                    // Wu Yong Stage-1 Shadow Art: Unblockable Impale Dash -> Lift -> Opposite-Side Slam + 25% Heal!
                     return new MoveFrameData
                     {
-                        move = move, startup = 18, active = 14, recovery = 28,
-                        damage = 580, hitStop = 11, stunTicks = 42, blockStunTicks = 16, hitCount = 2,
-                        knockback = 1.65f, armorStart = 4, armorEnd = 28,
-                        lungeSpeed = 5.20f, lungeStartTick = 5, lungeEndTick = 26,
-                        knocksDown = true, breaksBlock = true, isShadowSkill = true
+                        move = move, startup = 16, active = 15, recovery = 28,
+                        damage = 310, hitStop = 10, stunTicks = 44, blockStunTicks = 16, hitCount = 1,
+                        knockback = 0.35f, armorStart = 4, armorEnd = 28,
+                        lungeSpeed = 5.40f, lungeStartTick = 4, lungeEndTick = 26,
+                        knocksDown = false, breaksBlock = true, isShadowSkill = true, hitsDowned = true
                     };
                 }
                 case MoveId.ShogunDespotism:
                 {
+                    // Wu Yong Stage-1 Shadow Art: Frontal Damage Absorption + Telekinetic Pull + Uppercut Juggle!
                     return new MoveFrameData
                     {
-                        move = move, startup = 20, active = 12, recovery = 28,
-                        damage = 560, hitStop = 11, stunTicks = 44, blockStunTicks = 16, hitCount = 1,
-                        knockback = 0.85f, armorStart = 0, armorEnd = 24,
-                        lungeSpeed = 1.90f, lungeStartTick = 8, lungeEndTick = 22,
-                        launches = true, breaksBlock = true, isShadowSkill = true
+                        move = move, startup = 18, active = 14, recovery = 28,
+                        damage = 560, hitStop = 11, stunTicks = 46, blockStunTicks = 16, hitCount = 1,
+                        knockback = 0.75f, armorStart = 0, armorEnd = 26,
+                        lungeSpeed = 2.60f, lungeStartTick = 6, lungeEndTick = 24,
+                        launches = true, breaksBlock = true, isShadowSkill = true, hitsDowned = true
                     };
                 }
                 case MoveId.LegionShadowForward:
@@ -527,14 +536,14 @@ namespace BladeRift.SF4
                         damage = 590, hitStop = 11, stunTicks = 42, blockStunTicks = 16, hitCount = 1,
                         knockback = 1.75f, armorStart = 4, armorEnd = 28,
                         lungeSpeed = 4.65f, lungeStartTick = 5, lungeEndTick = 26,
-                        knocksDown = true, breaksBlock = true, isShadowSkill = true
+                        knocksDown = true, breaksBlock = true, isShadowSkill = true, hitsDowned = true
                     };
                 }
                 case MoveId.LegionShadowDown:
                 {
                     return new MoveFrameData
                     {
-                        move = move, startup = 20, active = 12, recovery = 30,
+                        move = move, startup = 20, active = 14, recovery = 30,
                         damage = 620, hitStop = 12, stunTicks = 44, blockStunTicks = 16, hitCount = 1,
                         knockback = 1.45f, armorStart = 4, armorEnd = 28,
                         lungeSpeed = 2.40f, lungeStartTick = 6, lungeEndTick = 22,
@@ -545,7 +554,7 @@ namespace BladeRift.SF4
                 {
                     return new MoveFrameData
                     {
-                        move = move, startup = 20, active = 12, recovery = 30,
+                        move = move, startup = 20, active = 14, recovery = 30,
                         damage = 600, hitStop = 12, stunTicks = 44, blockStunTicks = 16, hitCount = 1,
                         knockback = 1.70f, armorStart = 6, armorEnd = 28,
                         lungeSpeed = 3.85f, lungeStartTick = 5, lungeEndTick = 24,
@@ -556,10 +565,11 @@ namespace BladeRift.SF4
                 {
                     return new MoveFrameData
                     {
-                        move = move, startup = 22, active = 10, recovery = 26,
+                        move = move, startup = 22, active = 12, recovery = 26,
                         damage = 480, hitStop = 11, stunTicks = 44, blockStunTicks = 18, hitCount = 1,
                         knockback = 2.05f, armorStart = 0, armorEnd = 30, invulnEnd = 18,
-                        knocksDown = true, breaksBlock = true, isShadowSkill = true
+                        lungeSpeed = 2.60f, lungeStartTick = 4, lungeEndTick = 22,
+                        knocksDown = true, breaksBlock = true, isShadowSkill = true, hitsDowned = true
                     };
                 }
                 case MoveId.EmperorBeastLunge:
@@ -570,7 +580,7 @@ namespace BladeRift.SF4
                         damage = 320, hitStop = 9, stunTicks = 40, blockStunTicks = 16, hitCount = 2,
                         knockback = 1.50f, armorStart = 4, armorEnd = 26,
                         lungeSpeed = 5.45f, lungeStartTick = 4, lungeEndTick = 24,
-                        knocksDown = true, breaksBlock = true, isShadowSkill = true
+                        knocksDown = true, breaksBlock = true, isShadowSkill = true, hitsDowned = true
                     };
                 }
                 case MoveId.EmperorBeastJump:
@@ -592,7 +602,7 @@ namespace BladeRift.SF4
                         damage = 340, hitStop = 10, stunTicks = 40, blockStunTicks = 16, hitCount = 2,
                         knockback = 1.60f, armorStart = 4, armorEnd = 26,
                         lungeSpeed = 4.20f, lungeStartTick = 5, lungeEndTick = 24,
-                        knocksDown = true, breaksBlock = true, isShadowSkill = true
+                        knocksDown = true, breaksBlock = true, isShadowSkill = true, hitsDowned = true
                     };
                 }
                 case MoveId.Phase2Ultimate:

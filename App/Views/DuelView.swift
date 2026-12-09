@@ -820,7 +820,15 @@ final class DuelSession: ObservableObject {
         unityWeaponHoldTask = nil
         physicalInput.reset()
         weaponInput.cancelAll()
-        if driver == .offline { game.cancelBufferedInputs() }
+        if driver == .offline {
+            game.cancelBufferedInputs()
+            if DuelUnityRuntime.shared.shouldUseUnityRenderer {
+                DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
+                    moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
+                    heavy: false, kick: false, ranged: false, shadow: false, guardHeld: false
+                ))
+            }
+        }
     }
     func clearInput() {
         unityWeaponHoldTask?.cancel()
@@ -830,7 +838,15 @@ final class DuelSession: ObservableObject {
         pendingPhase2Ultimate = false
         // Guest touch cancellation, view teardown and local interruptions may
         // never erase the host's already accepted combo/hit-stop buffers.
-        if driver == .offline { game.cancelBufferedInputs() }
+        if driver == .offline {
+            game.cancelBufferedInputs()
+            if DuelUnityRuntime.shared.shouldUseUnityRenderer {
+                DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
+                    moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
+                    heavy: false, kick: false, ranged: false, shadow: false, guardHeld: false
+                ))
+            }
+        }
         // Reset hooks can synchronously pause/shut down and clear input again.
         guard !resettingPhysicalInput else { return }
         resettingPhysicalInput = true
@@ -5042,7 +5058,8 @@ struct DuelWeaponControls: UIViewRepresentable {
         let ultReady = snap?.p1UltReady ?? false
         let rangedCdPct = snap?.p1RangedCd ?? 0
         let shadowActive = snap?.p1ShadowActive ?? false
-        let matchOver = snap?.matchOver ?? false
+        let matchOver = (snap?.matchOver ?? false) || (DuelUnityRuntime.shared.lastMatchWinnerIndex != nil)
+        let throwMode = snap?.p1ThrowMode ?? 0
 
         var sig: UInt64 = 14695981039346656037
         @inline(__always) func mix(_ v: Int) {
@@ -5062,12 +5079,14 @@ struct DuelWeaponControls: UIViewRepresentable {
         mix(rangedCdPct == 0 ? 1 : 0)
         mix(shadowActive ? 1 : 0)
         mix(matchOver ? 1 : 0)
+        mix(throwMode)
         if sig == session.lastShadowControlsSig { return }
         session.lastShadowControlsSig = sig
 
         let shadowIceCyan = UIColor(red: 0.34, green: 0.88, blue: 1.0, alpha: 1)
         let emperorViolet = UIColor(red: 0.78, green: 0.38, blue: 1.0, alpha: 1)
         let monkeyGold = UIColor(red: 1.0, green: 0.80, blue: 0.22, alpha: 1)
+        let throwAmber = UIColor(red: 1.0, green: 0.56, blue: 0.16, alpha: 1)
 
         let weaponTitle: String
         let weaponBadge: String
@@ -5100,14 +5119,33 @@ struct DuelWeaponControls: UIViewRepresentable {
             ultTitle = "虚空噬灭二段奥义"; ultBadge = "虚空灭"; ultColor = emperorViolet
         }
 
+        var dynamicWeaponBadge = weaponBadge
+        var dynamicWeaponDesc = "轻点连斩 / 长按重破防"
+        var dynamicWeaponAccent: UIColor? = shadowActive ? ultColor : nil
+        if !matchOver {
+            if throwMode == 3 {
+                dynamicWeaponBadge = "拆投"
+                dynamicWeaponDesc = "点击拆投挣脱！"
+                dynamicWeaponAccent = shadowIceCyan
+            } else if throwMode == 2 {
+                dynamicWeaponBadge = "背投"
+                dynamicWeaponDesc = "后+攻击 过肩背投换边！"
+                dynamicWeaponAccent = throwAmber
+            } else if throwMode == 1 {
+                dynamicWeaponBadge = "前投"
+                dynamicWeaponDesc = "前+攻击 近身过肩摔投！"
+                dynamicWeaponAccent = throwAmber
+            }
+        }
+
         view.setState(.init(
             enabled: !matchOver,
             ready: !matchOver,
-            description: "轻点连斩 / 长按重破防",
+            description: dynamicWeaponDesc,
             accessibilityLabel: weaponTitle + "攻击",
-            accentColor: shadowActive ? ultColor : nil,
+            accentColor: dynamicWeaponAccent,
             progress: 1.0,
-            badgeText: weaponBadge
+            badgeText: dynamicWeaponBadge
         ), for: .weapon)
 
         view.setState(.init(

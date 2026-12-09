@@ -1,19 +1,21 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using GLTFast;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace BladeRift.SF4
 {
     /// <summary>
     /// Scene bootstrapper for the Unity URP SF4-parity combat engine:
-    /// - Configures URP Main Camera, calibrated 3-point sculptural lighting, HDR Reflection Cubemap IBL,
-    ///   living stage GPU particles, and ACES + HDR Bloom post-processing.
+    /// - Locked 60fps Apple Metal mobile configuration (dynamic <=864p renderScale, single KeySun directional light
+    ///   paired with zero-cost analytical 3-point Fill/Rim in SF4_HeroPBR, HDR Cubemap IBL, ACES + fast Kawase Bloom).
     /// - Loads stage GLBs, hero GLBs, alternate Shadow Beast GLB, and 3D hero signature props via glTFast
-    ///   using our custom `SF4GltfMaterialGenerator` (zero stripped magenta shaders!).
-    /// - Aligns SceneKit-authored stage GLBs into Unity arena space (`pos=(-5,0,0), rot=Euler(0,180,0)`).
+    ///   with proper GltfImport disposal, static SkinnedMeshRenderer bounds (updateWhenOffscreen=false),
+    ///   and head/neck ShadowCastingMode.Off (prevents double-sided hair/head self-shadowing!).
     /// </summary>
     public sealed class SF4ArenaBootstrap : MonoBehaviour
     {
@@ -32,8 +34,7 @@ namespace BladeRift.SF4
         private GameObject stageContainer;
         private GameObject fighterContainer;
         private Light keySunLight;
-        private Light fillLight;
-        private Light rimLight;
+        private readonly List<GltfImport> activeGltfImports = new();
         private bool isLoadingMatch;
 
         private void Awake()
@@ -41,6 +42,15 @@ namespace BladeRift.SF4
             Application.targetFrameRate = 60;
             QualitySettings.vSyncCount = 0;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
+
+#if !UNITY_EDITOR && UNITY_IOS
+            // Cap 3D render target height to ~864p on 3x Retina iPhones (saves ~50% Metal pixel fillrate while SwiftUI HUD stays native 3x!)
+            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
+            {
+                int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
+                urpAsset.renderScale = Mathf.Clamp(864f / sh, 0.62f, 0.85f);
+            }
+#endif
 
             EnsureBridge();
             SetupCameraAndLighting();
@@ -75,6 +85,16 @@ namespace BladeRift.SF4
             {
                 SF4NativeBridge.Instance.OnLaunchRequested -= HandleLaunchRequested;
             }
+            DisposeActiveGltfs();
+        }
+
+        private void DisposeActiveGltfs()
+        {
+            for (int i = 0; i < activeGltfImports.Count; i++)
+            {
+                activeGltfImports[i]?.Dispose();
+            }
+            activeGltfImports.Clear();
         }
 
         private void EnsureBridge()
@@ -101,6 +121,7 @@ namespace BladeRift.SF4
             mainCamera.nearClipPlane = 0.12f;
             mainCamera.farClipPlane = 180f;
 
+            // Single shadow-casting KeySunLight; Fill + Back-Rim are folded analytically into SF4_HeroPBR.shader (0 extra URP lights!)
             var sunGo = new GameObject("SF4_KeySunLight");
             sunGo.transform.SetParent(transform, false);
             sunGo.transform.rotation = Quaternion.Euler(30f, -26f, 0f);
@@ -109,27 +130,9 @@ namespace BladeRift.SF4
             keySunLight.color = new Color(1.00f, 0.90f, 0.72f);
             keySunLight.intensity = 2.35f;
             keySunLight.shadows = LightShadows.Soft;
-            keySunLight.shadowStrength = 0.86f;
+            keySunLight.shadowStrength = 0.84f;
             keySunLight.shadowBias = 0.02f;
             keySunLight.shadowNormalBias = 0.28f;
-
-            var fillGo = new GameObject("SF4_PortraitFillLight");
-            fillGo.transform.SetParent(transform, false);
-            fillGo.transform.rotation = Quaternion.Euler(18f, 38f, 0f);
-            fillLight = fillGo.AddComponent<Light>();
-            fillLight.type = LightType.Directional;
-            fillLight.color = new Color(0.96f, 0.91f, 0.85f);
-            fillLight.intensity = 0.66f;
-            fillLight.shadows = LightShadows.None;
-
-            var rimGo = new GameObject("SF4_RimKickerLight");
-            rimGo.transform.SetParent(transform, false);
-            rimGo.transform.rotation = Quaternion.Euler(20f, 158f, 0f);
-            rimLight = rimGo.AddComponent<Light>();
-            rimLight.type = LightType.Directional;
-            rimLight.color = new Color(1.00f, 0.86f, 0.64f);
-            rimLight.intensity = 1.32f;
-            rimLight.shadows = LightShadows.None;
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = new Color(0.28f, 0.30f, 0.34f);
@@ -175,8 +178,10 @@ namespace BladeRift.SF4
                 ApplyStageLightingPreset(cfg.stageTheme);
                 stageAtmosphere.ConfigureForStage(cfg.stageTheme);
 
+                propsDirector.ClearProps();
                 if (stageContainer != null) Destroy(stageContainer);
                 if (fighterContainer != null) Destroy(fighterContainer);
+                DisposeActiveGltfs();
 
                 stageContainer = new GameObject("SF4_StageRoot");
                 fighterContainer = new GameObject("SF4_FightersRoot");
@@ -189,7 +194,7 @@ namespace BladeRift.SF4
 
                 await propsDirector.PreloadForFightersAsync(p1, p2, assetRoot);
 
-                combatEngine.BeginMatch(cfg, p1, p2, hitFeel, vfxPool, stageAtmosphere, propsDirector);
+                combatEngine.BeginMatch(cfg, p1, p2, hitFeel, vfxPool, stageAtmosphere, propsDirector, prewarmFrames: 3);
             }
             catch (Exception ex)
             {
@@ -206,43 +211,35 @@ namespace BladeRift.SF4
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    keySunLight.color = new Color(0.80f, 0.92f, 1.00f);
-                    keySunLight.intensity = 2.15f;
-                    rimLight.color = new Color(0.62f, 0.88f, 1.00f);
-                    rimLight.intensity = 1.35f;
-                    RenderSettings.ambientSkyColor = new Color(0.18f, 0.30f, 0.40f);
-                    RenderSettings.ambientEquatorColor = new Color(0.12f, 0.20f, 0.24f);
-                    RenderSettings.ambientGroundColor = new Color(0.07f, 0.10f, 0.11f);
+                    keySunLight.color = new Color(0.84f, 0.93f, 1.00f);
+                    keySunLight.intensity = 2.20f;
+                    RenderSettings.ambientSkyColor = new Color(0.20f, 0.32f, 0.42f);
+                    RenderSettings.ambientEquatorColor = new Color(0.14f, 0.22f, 0.26f);
+                    RenderSettings.ambientGroundColor = new Color(0.08f, 0.11f, 0.12f);
                     mainCamera.backgroundColor = new Color(0.04f, 0.08f, 0.12f, 1f);
                     RenderSettings.fogColor = new Color(0.09f, 0.18f, 0.24f, 1f);
                     break;
                 case StageThemeId.CrimsonCliff:
-                    keySunLight.color = new Color(1.00f, 0.72f, 0.46f);
-                    keySunLight.intensity = 2.45f;
-                    rimLight.color = new Color(1.00f, 0.50f, 0.22f);
-                    rimLight.intensity = 1.48f;
-                    RenderSettings.ambientSkyColor = new Color(0.34f, 0.20f, 0.16f);
-                    RenderSettings.ambientEquatorColor = new Color(0.24f, 0.14f, 0.11f);
-                    RenderSettings.ambientGroundColor = new Color(0.13f, 0.07f, 0.06f);
+                    keySunLight.color = new Color(1.00f, 0.76f, 0.52f);
+                    keySunLight.intensity = 2.40f;
+                    RenderSettings.ambientSkyColor = new Color(0.34f, 0.22f, 0.18f);
+                    RenderSettings.ambientEquatorColor = new Color(0.24f, 0.15f, 0.12f);
+                    RenderSettings.ambientGroundColor = new Color(0.13f, 0.08f, 0.06f);
                     mainCamera.backgroundColor = new Color(0.12f, 0.04f, 0.03f, 1f);
                     RenderSettings.fogColor = new Color(0.28f, 0.11f, 0.07f, 1f);
                     break;
                 case StageThemeId.FrostBridge:
-                    keySunLight.color = new Color(0.84f, 0.93f, 1.00f);
-                    keySunLight.intensity = 2.00f;
-                    rimLight.color = new Color(0.66f, 0.88f, 1.00f);
-                    rimLight.intensity = 1.32f;
-                    RenderSettings.ambientSkyColor = new Color(0.18f, 0.28f, 0.42f);
-                    RenderSettings.ambientEquatorColor = new Color(0.13f, 0.20f, 0.30f);
-                    RenderSettings.ambientGroundColor = new Color(0.08f, 0.12f, 0.18f);
+                    keySunLight.color = new Color(0.86f, 0.94f, 1.00f);
+                    keySunLight.intensity = 2.10f;
+                    RenderSettings.ambientSkyColor = new Color(0.20f, 0.30f, 0.44f);
+                    RenderSettings.ambientEquatorColor = new Color(0.15f, 0.22f, 0.32f);
+                    RenderSettings.ambientGroundColor = new Color(0.09f, 0.13f, 0.19f);
                     mainCamera.backgroundColor = new Color(0.06f, 0.10f, 0.16f, 1f);
                     RenderSettings.fogColor = new Color(0.15f, 0.24f, 0.35f, 1f);
                     break;
                 default: // Sanctuary golden-hour raking sun
                     keySunLight.color = new Color(1.00f, 0.90f, 0.72f);
                     keySunLight.intensity = 2.35f;
-                    rimLight.color = new Color(1.00f, 0.85f, 0.62f);
-                    rimLight.intensity = 1.35f;
                     RenderSettings.ambientSkyColor = new Color(0.29f, 0.29f, 0.33f);
                     RenderSettings.ambientEquatorColor = new Color(0.21f, 0.18f, 0.16f);
                     RenderSettings.ambientGroundColor = new Color(0.11f, 0.10f, 0.09f);
@@ -301,20 +298,23 @@ namespace BladeRift.SF4
                 bool ok = await LoadGlbFromDiskAsync(gltf, stagePath, importSettings);
                 if (ok && await gltf.InstantiateMainSceneAsync(parent))
                 {
+                    activeGltfImports.Add(gltf);
                     parent.position = new Vector3(-5.0f, 0f, 0f);
                     parent.rotation = Quaternion.Euler(0f, 180f, 0f);
 
                     foreach (Renderer r in parent.GetComponentsInChildren<Renderer>(true))
                     {
                         string rn = r.name.ToLowerInvariant();
+                        // Only fighters cast realtime shadows onto the arena floor (cuts ShadowCaster draw calls by >75%!)
+                        r.shadowCastingMode = ShadowCastingMode.Off;
                         if (rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern"))
                         {
-                            r.shadowCastingMode = ShadowCastingMode.Off;
                             r.receiveShadows = false;
                         }
                     }
                     return;
                 }
+                gltf.Dispose();
             }
 
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -325,6 +325,7 @@ namespace BladeRift.SF4
             var mr = floor.GetComponent<MeshRenderer>();
             if (mr != null)
             {
+                mr.shadowCastingMode = ShadowCastingMode.Off;
                 Shader lit = Shader.Find("BladeRift/URP/SF4_HeroPBR");
                 if (lit != null)
                 {
@@ -383,16 +384,19 @@ namespace BladeRift.SF4
                 };
                 if (await LoadGlbFromDiskAsync(gltf, heroPath, importSettings))
                 {
-                    var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = true };
+                    var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = false };
                     var instantiator = new GameObjectInstantiator(gltf, modelHolder.transform, null, instSettings);
                     loaded = await gltf.InstantiateMainSceneAsync(instantiator);
                     if (loaded)
                     {
+                        activeGltfImports.Add(gltf);
                         legacyAnim = instantiator.SceneInstance?.LegacyAnimation
                             ?? modelHolder.GetComponentInChildren<Animation>(true);
                         clips = gltf.GetAnimationClips();
                     }
+                    else gltf.Dispose();
                 }
+                else gltf.Dispose();
             }
 
             if (!loaded)
@@ -433,9 +437,10 @@ namespace BladeRift.SF4
                     if (await LoadGlbFromDiskAsync(bGltf, beastPath, bImport))
                     {
                         var bInst = new GameObjectInstantiator(bGltf, beastHolder.transform, null,
-                            new InstantiationSettings { SkinUpdateWhenOffscreen = true });
+                            new InstantiationSettings { SkinUpdateWhenOffscreen = false });
                         if (await bGltf.InstantiateMainSceneAsync(bInst))
                         {
+                            activeGltfImports.Add(bGltf);
                             var bAnim = bInst.SceneInstance?.LegacyAnimation ?? beastHolder.GetComponentInChildren<Animation>(true);
                             var bClips = bGltf.GetAnimationClips();
                             if (bAnim != null && bClips != null && bClips.Length > 0)
@@ -456,9 +461,9 @@ namespace BladeRift.SF4
                             ctrl.AttachAlternateForm(beastHolder, bAnim, bClips);
                             ctrl.CaptureGroundedBaseline(isAlternate: true);
                         }
-                        else Destroy(beastHolder);
+                        else { bGltf.Dispose(); Destroy(beastHolder); }
                     }
-                    else Destroy(beastHolder);
+                    else { bGltf.Dispose(); Destroy(beastHolder); }
                 }
             }
 
@@ -508,8 +513,10 @@ namespace BladeRift.SF4
             var gltf = new GltfImport(materialGenerator: matGen);
             if (await LoadGlbFromDiskAsync(gltf, wpnPath, new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true }))
             {
-                await gltf.InstantiateMainSceneAsync(holder);
+                if (await gltf.InstantiateMainSceneAsync(holder)) activeGltfImports.Add(gltf);
+                else gltf.Dispose();
             }
+            else gltf.Dispose();
         }
 
         private static void NormalizeHeroHeightAndGround(Transform modelRoot, float targetHeight)

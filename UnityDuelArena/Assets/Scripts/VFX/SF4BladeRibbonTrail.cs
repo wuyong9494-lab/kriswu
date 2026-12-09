@@ -4,11 +4,11 @@ using UnityEngine.Rendering;
 namespace BladeRift.SF4
 {
     /// <summary>
-    /// Zero-GC dynamic 3D weapon blade ribbon trail attached directly to a fighter's real weapon base/tip bones.
-    /// - Samples true `(weaponBase, weaponTip)` world positions during every active weapon swing and subdivides
-    ///   adjacent samples via smooth Catmull-Rom interpolation so even fast heavy swings draw a razor-smooth,
-    ///   curved luminous steel-and-energy ribbon following the exact odachi / greatsword / Jingu Bang / claw path!
-    /// - Renders with `BladeRift/URP/SF4_FlipbookVFX` (additive HDR premultiplied bloom, zero new shader compile cost).
+    /// Zero-GC, zero-mesh-Clear dynamic 3D weapon blade ribbon trail attached directly to a fighter's real weapon base/tip bones.
+    /// - Uses `BladeRift/URP/SF4_BladeSlash3D` (`_IsRibbonTrail = 1`) + `T_VFX_SlashNoiseFlow` so every weapon swing
+    ///   draws a gritty Shadow Fight 4 dark sumi-e ink wake + razor-hot forged-steel edge (ZERO plastic neon tape!).
+    /// - Updates fixed-size vertex/UV/color buffers in-place with pre-baked topology and collapsed degenerate tail triangles
+    ///   so Metal NEVER reallocates vertex/index buffers mid-fight!
     /// </summary>
     public sealed class SF4BladeRibbonTrail
     {
@@ -19,9 +19,10 @@ namespace BladeRift.SF4
             public float age;
         }
 
-        private const int MaxSamples = 18;
-        private const int SubSteps = 2; // 2x Catmull-Rom subdivision -> up to 35 ultra-smooth ribbon rings
+        private const int MaxSamples = 16;
+        private const int SubSteps = 2; // 2x Catmull-Rom subdivision -> up to 31 ultra-smooth ribbon rings
         private const int MaxRings = (MaxSamples - 1) * SubSteps + 1;
+        private const int FixedVertCount = MaxRings * 2;
 
         public readonly GameObject Root;
         public int ActiveVertexCount { get; private set; }
@@ -31,23 +32,22 @@ namespace BladeRift.SF4
         private readonly MeshRenderer meshRenderer;
         private readonly Material material;
         private readonly MaterialPropertyBlock mpb;
-        private readonly Texture2D ribbonTex;
 
         private readonly Sample[] samples = new Sample[MaxSamples];
         private int sampleCount;
 
-        private readonly Vector3[] verts = new Vector3[MaxRings * 2];
-        private readonly Vector2[] uvs = new Vector2[MaxRings * 2];
-        private readonly Color[] colors = new Color[MaxRings * 2];
+        private readonly Vector3[] verts = new Vector3[FixedVertCount];
+        private readonly Vector2[] uvs = new Vector2[FixedVertCount];
+        private readonly Color[] colors = new Color[FixedVertCount];
         private readonly int[] tris = new int[(MaxRings - 1) * 6];
 
-        private Color activeHdrColor = new Color(1.8f, 2.2f, 2.8f, 1f);
-        private float sampleLifetime = 0.19f;
+        private Color activeEdgeColor = new Color(0.55f, 1.35f, 2.10f, 1f);
+        private Color activeCoreColor = new Color(2.15f, 2.05f, 1.85f, 1f);
+        private float sampleLifetime = 0.20f;
 
-        private static readonly int TintProp = Shader.PropertyToID("_Tint");
-        private static readonly int GridProp = Shader.PropertyToID("_Grid");
-        private static readonly int ProgressProp = Shader.PropertyToID("_Progress");
-        private static readonly int SoftFadeProp = Shader.PropertyToID("_SoftFade");
+        private static readonly int CoreColorProp = Shader.PropertyToID("_CoreColor");
+        private static readonly int EdgeColorProp = Shader.PropertyToID("_EdgeColor");
+        private static readonly int IsRibbonProp = Shader.PropertyToID("_IsRibbonTrail");
 
         public SF4BladeRibbonTrail(Transform parent, string name)
         {
@@ -59,6 +59,23 @@ namespace BladeRift.SF4
             mesh = new Mesh { name = $"{name}_Mesh" };
             mesh.MarkDynamic();
 
+            // Pre-bake fixed index topology ONCE so StepAndRebuild NEVER calls mesh.Clear() or reallocates index buffers!
+            int ti = 0;
+            for (int r = 0; r < MaxRings - 1; r++)
+            {
+                int a = r * 2;
+                int b = a + 1;
+                int c = a + 2;
+                int d = a + 3;
+                tris[ti++] = a; tris[ti++] = b; tris[ti++] = c;
+                tris[ti++] = b; tris[ti++] = d; tris[ti++] = c;
+            }
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(tris, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(new Vector3(0f, 1.4f, 0f), new Vector3(14f, 6f, 4f));
+
             var mf = Root.AddComponent<MeshFilter>();
             mf.sharedMesh = mesh;
 
@@ -66,28 +83,29 @@ namespace BladeRift.SF4
             meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
             meshRenderer.receiveShadows = false;
 
-            ribbonTex = BuildRibbonStreakTexture(64);
-            Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var slashNoise = Resources.Load<Texture2D>("VFX/Textures/T_VFX_SlashNoiseFlow");
+            Shader sh = Shader.Find("BladeRift/URP/SF4_BladeSlash3D") ?? Shader.Find("Universal Render Pipeline/Unlit");
             material = new Material(sh) { name = $"{name}_Mat" };
-            if (material.HasProperty("_MainTex")) material.SetTexture("_MainTex", ribbonTex);
-            if (material.HasProperty(GridProp)) material.SetVector(GridProp, new Vector4(1f, 1f, 0f, 0f));
-            if (material.HasProperty(ProgressProp)) material.SetFloat(ProgressProp, 0f);
-            if (material.HasProperty(SoftFadeProp)) material.SetFloat(SoftFadeProp, 0.16f);
-            if (material.HasProperty("_SrcBlend")) material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            if (material.HasProperty("_DstBlend")) material.SetFloat("_DstBlend", (float)BlendMode.One);
+            if (slashNoise != null && material.HasProperty("_NoiseTex")) material.SetTexture("_NoiseTex", slashNoise);
+            if (material.HasProperty(IsRibbonProp)) material.SetFloat(IsRibbonProp, 1.0f);
+            if (material.HasProperty("_InkColor")) material.SetColor("_InkColor", new Color(0.03f, 0.04f, 0.06f, 1f));
+            if (material.HasProperty("_ScrollSpeed")) material.SetVector("_ScrollSpeed", new Vector4(-2.2f, 0.18f, 0f, 0f));
             meshRenderer.sharedMaterial = material;
 
             mpb = new MaterialPropertyBlock();
             Root.SetActive(false);
         }
 
-        public void SetStyle(Color hdrColor, float lifetimeSec)
+        public void SetStyle(Color hdrEdgeColor, float lifetimeSec)
         {
-            activeHdrColor = hdrColor;
-            sampleLifetime = Mathf.Clamp(lifetimeSec, 0.10f, 0.36f);
+            // Keep HDR edge peak cleanly saturated (avoid neon pastel washout under ACES!)
+            float maxC = Mathf.Max(1f, Mathf.Max(hdrEdgeColor.r, Mathf.Max(hdrEdgeColor.g, hdrEdgeColor.b)));
+            float cap = maxC > 2.25f ? (2.25f / maxC) : 1f;
+            activeEdgeColor = new Color(hdrEdgeColor.r * cap, hdrEdgeColor.g * cap, hdrEdgeColor.b * cap, 1f);
+            activeCoreColor = Color.Lerp(new Color(2.10f, 1.98f, 1.72f, 1f), activeEdgeColor * 1.15f, 0.25f);
+            sampleLifetime = Mathf.Clamp(lifetimeSec, 0.12f, 0.34f);
         }
 
-        /// <summary>Appends a live world-space weapon segment `(basePos, tipPos)` when tip has moved measurably.</summary>
         public void PushSegment(Vector3 basePos, Vector3 tipPos)
         {
             if ((tipPos - basePos).sqrMagnitude < 0.01f) return;
@@ -124,7 +142,6 @@ namespace BladeRift.SF4
             if (Root != null && Root.activeSelf) Root.SetActive(false);
         }
 
-        /// <summary>Ages existing ribbon samples and rebuilds the Catmull-Rom smoothed dynamic world-space blade ribbon.</summary>
         public void StepAndRebuild(float dt)
         {
             if (sampleCount == 0)
@@ -134,7 +151,6 @@ namespace BladeRift.SF4
                 return;
             }
 
-            // Advance ages & prune expired tail samples
             int alive = 0;
             for (int i = 0; i < sampleCount; i++)
             {
@@ -153,11 +169,11 @@ namespace BladeRift.SF4
                 return;
             }
 
-            // Enforce world-origin alignment so world-space weapon bone samples map 1:1 even if parent transforms move
             Root.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
 
-            // Build Catmull-Rom subdivided smooth rings from newest (head, u=1) to oldest (tail, u=0)
             int ringCount = 0;
+            Vector3 lastBase = samples[sampleCount - 1].basePos;
+            Vector3 lastTip = samples[sampleCount - 1].tipPos;
             for (int i = 0; i < sampleCount - 1; i++)
             {
                 int i0 = Mathf.Max(0, i - 1);
@@ -174,27 +190,25 @@ namespace BladeRift.SF4
                     Vector3 tPos = CatmullRom(samples[i0].tipPos, samples[i1].tipPos, samples[i2].tipPos, samples[i3].tipPos, t);
                     float age = Mathf.Lerp(samples[i1].age, samples[i2].age, t);
 
-                    // Subtle camera-toward Z bias so the ribbon stays crisp over dark armor silhouettes without self-clipping
-                    bPos.z -= 0.06f;
-                    tPos.z -= 0.10f;
+                    bPos.z -= 0.05f;
+                    tPos.z -= 0.09f;
 
                     float lifeFade = Mathf.Clamp01(1f - age / sampleLifetime);
-                    float smoothFade = Mathf.Pow(lifeFade, 1.15f);
-
-                    // Cover 86% of full forged blade span for an unmistakable sweeping martial-arts arc
+                    float smoothFade = Mathf.Pow(lifeFade, 1.25f);
                     Vector3 wakeInner = Vector3.Lerp(bPos, tPos, 0.14f);
 
                     int vi = ringCount * 2;
                     verts[vi] = wakeInner;
                     verts[vi + 1] = tPos;
+                    lastBase = wakeInner;
+                    lastTip = tPos;
 
                     float u = 1f - (float)(i * SubSteps + s) / Mathf.Max(1, (sampleCount - 1) * SubSteps);
                     uvs[vi] = new Vector2(u, 0f);
                     uvs[vi + 1] = new Vector2(u, 1f);
 
-                    // Inner edge silky hero energy wake, outer blade tip razor-bright white-hot HDR core!
-                    colors[vi] = new Color(0.85f, 0.94f, 1.0f, smoothFade * 0.74f);
-                    colors[vi + 1] = new Color(1.0f, 1.0f, 1.0f, smoothFade * 1.0f);
+                    colors[vi] = new Color(1f, 1f, 1f, smoothFade * 0.85f);
+                    colors[vi + 1] = new Color(1f, 1f, 1f, smoothFade);
                     ringCount++;
                 }
             }
@@ -206,28 +220,24 @@ namespace BladeRift.SF4
                 return;
             }
 
-            int triCount = 0;
-            for (int r = 0; r < ringCount - 1; r++)
+            // Collapse unused tail rings cleanly to last degenerate vertex (zero mesh.Clear(), zero Metal buffer re-alloc!)
+            for (int r = ringCount; r < MaxRings; r++)
             {
-                int a = r * 2;
-                int b = a + 1;
-                int c = a + 2;
-                int d = a + 3;
-                tris[triCount++] = a; tris[triCount++] = b; tris[triCount++] = c;
-                tris[triCount++] = b; tris[triCount++] = d; tris[triCount++] = c;
+                int vi = r * 2;
+                verts[vi] = lastBase;
+                verts[vi + 1] = lastTip;
+                uvs[vi] = Vector2.zero;
+                uvs[vi + 1] = new Vector2(0f, 1f);
+                colors[vi] = Color.clear;
+                colors[vi + 1] = Color.clear;
             }
 
-            // Zero out unused trailing indices cleanly
-            for (int k = triCount; k < tris.Length; k++) tris[k] = 0;
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetColors(colors);
 
-            mesh.Clear();
-            mesh.SetVertices(verts, 0, ringCount * 2);
-            mesh.SetUVs(0, uvs, 0, ringCount * 2);
-            mesh.SetColors(colors, 0, ringCount * 2);
-            mesh.SetTriangles(tris, 0, triCount, 0, true);
-            mesh.RecalculateBounds();
-
-            mpb.SetColor(TintProp, activeHdrColor);
+            mpb.SetColor(CoreColorProp, activeCoreColor);
+            mpb.SetColor(EdgeColorProp, activeEdgeColor);
             meshRenderer.SetPropertyBlock(mpb);
             ActiveVertexCount = ringCount * 2;
             if (!Root.activeSelf) Root.SetActive(true);
@@ -237,7 +247,6 @@ namespace BladeRift.SF4
         {
             DestroySafe(mesh);
             DestroySafe(material);
-            DestroySafe(ribbonTex);
             DestroySafe(Root);
         }
 
@@ -251,46 +260,6 @@ namespace BladeRift.SF4
                 + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2
                 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3
             );
-        }
-
-        private static float SmoothRange(float edge0, float edge1, float x)
-        {
-            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
-            return t * t * (3f - 2f * t);
-        }
-
-        private static Texture2D BuildRibbonStreakTexture(int size)
-        {
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
-            {
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear
-            };
-            Color[] cols = new Color[size * size];
-            for (int y = 0; y < size; y++)
-            {
-                float v = (y + 0.5f) / size; // 0 = inner wake, 1 = razor-sharp outer blade edge
-                // Razor-bright forged-steel outer tip + silky aerodynamic wind-shear filaments across full blade width
-                float outerEdge = SmoothRange(0.72f, 0.93f, v) * SmoothRange(1.0f, 0.955f, v);
-                float midStreak = Mathf.Pow(Mathf.Sin(v * Mathf.PI), 1.10f) * (0.52f + 0.30f * Mathf.Sin(v * 20f) * Mathf.Sin(v * 20f));
-                for (int x = 0; x < size; x++)
-                {
-                    float u = (x + 0.5f) / size; // 0 = oldest tail, 1 = newest live blade head
-                    float headTaper = SmoothRange(1.0f, 0.94f, u);
-                    float tailTaper = SmoothRange(0.0f, 0.28f, u);
-                    float streakMask = Mathf.Clamp01((outerEdge * 1.35f + midStreak * 0.62f) * headTaper * tailTaper);
-                    float core = Mathf.Clamp01(outerEdge * 1.45f);
-                    cols[y * size + x] = new Color(
-                        Mathf.Lerp(0.72f, 1.0f, core),
-                        Mathf.Lerp(0.86f, 1.0f, core),
-                        1.0f,
-                        streakMask
-                    );
-                }
-            }
-            tex.SetPixels(cols);
-            tex.Apply(false, true);
-            return tex;
         }
 
         private static void DestroySafe(Object obj)

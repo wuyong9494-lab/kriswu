@@ -125,22 +125,26 @@ namespace BladeRift.SF4
                 }
             }
 
-            // Safety fallback: if a material expected a metallicRoughness texture that wasn't present,
-            // prevent glTF's default metallicFactor=1.0 from turning it into untextured chrome.
-            if (!hasMRTex && pbr?.MetallicRoughnessTexture != null)
+            // Safety fallback: only fire when glTF actually declared a metallicRoughness texture (index >= 0) that failed to load
+            if (!hasMRTex && pbr?.MetallicRoughnessTexture != null && pbr.MetallicRoughnessTexture.index >= 0)
             {
                 metallic = Mathf.Min(metallic, isHero ? 0.35f : 0.08f);
                 roughness = Mathf.Max(roughness, 0.58f);
             }
 
+            // CRITICAL FIX: Under glTFast 6.6 + JsonUtility, absent NormalTexture is a non-null default object with index == -1!
+            // Checking NormalTexture.index < 0 fixes BOTH SunDeng's Material.001 AND LiuQuanwei's Material.001!
+            bool hasNoNormalTex = gltfMaterial.NormalTexture == null || gltfMaterial.NormalTexture.index < 0;
             bool isSkin = isHero && (
                 lower.Contains("skin") || lower.Contains("head") || lower.Contains("face")
                 || lower.Contains("neck") || lower.Contains("likeness") || lower.Contains("portrait")
                 || lower.Contains("hand")
-                || (lower.StartsWith("material.") && metallic <= 0.05f && gltfMaterial.NormalTexture == null)
+                || (lower.StartsWith("material.") && metallic <= 0.05f && hasNoNormalTex)
             );
             bool isBeast = isHero && lower.Contains("beast");
             bool isMonkeyPillar = lower.Contains("monkey_pillar") || lower.Contains("pillar");
+            bool isXuXiaoPlate = isHero && lower.Contains("legion_king_arm");
+            bool isXuXiaoSurcoat = isHero && lower.Contains("legion_king_cloak");
             bool isStageFloor = !isHero && (
                 lower.Contains("floor") || lower.Contains("slate") || lower.Contains("basalt")
                 || lower.Contains("deck") || lower.Contains("flagstone") || lower.Contains("ground")
@@ -148,31 +152,32 @@ namespace BladeRift.SF4
 
             if (isSkin)
             {
-                // Keep all 4 human portraits warm, bright & satin-natural (fix SunDeng's darker 0.85 head & neck!)
+                // Keep all 4 human portraits warm, bright & satin-natural on real iPhone Metal (both P1 & P2 facing!)
                 metallic = Mathf.Min(metallic, 0.02f);
-                roughness = Mathf.Clamp(roughness, 0.66f, 0.78f);
+                roughness = Mathf.Clamp(roughness, 0.64f, 0.76f);
                 bool isDarkHeadFactor = lower.StartsWith("material.") && baseColor.r < 0.96f;
                 bool isSunDengNeck = lower.Contains("sundeng_neck");
                 bool isLiuHead = lower.StartsWith("material.") && !isDarkHeadFactor;
                 if (isDarkHeadFactor)
                 {
-                    // SunDeng_CleanHead had dark baked shadow & 0.85 factor -> lift cleanly to match WuYong's bright portrait tone!
-                    baseColor = new Color(1.24f, 1.18f, 1.12f, baseColor.a);
+                    // SunDeng_CleanHead's baked albedo is 2.1x-3.0x darker in linear space + 0.85 factor ->
+                    // lift cleanly to ~2.0x linear balanced warm skin tone matching WuYong's portrait luminance!
+                    baseColor = new Color(1.36f, 1.38f, 1.34f, baseColor.a);
                 }
                 else if (isSunDengNeck)
                 {
-                    baseColor = new Color(1.28f, 1.20f, 1.12f, baseColor.a);
+                    baseColor = new Color(1.34f, 1.34f, 1.30f, baseColor.a);
                 }
                 else if (isLiuHead)
                 {
-                    baseColor = new Color(1.05f, 1.00f, 0.96f, baseColor.a);
+                    baseColor = new Color(1.08f, 1.04f, 1.00f, baseColor.a);
                 }
                 else
                 {
                     baseColor = new Color(
-                        Mathf.Min(1.04f, baseColor.r * 1.01f),
-                        baseColor.g * 0.97f,
-                        baseColor.b * 0.94f,
+                        Mathf.Min(1.06f, baseColor.r * 1.02f),
+                        baseColor.g * 0.99f,
+                        baseColor.b * 0.96f,
                         baseColor.a
                     );
                 }
@@ -185,7 +190,7 @@ namespace BladeRift.SF4
             }
             else if (isMonkeyPillar)
             {
-                // Rich antiqued bronze-gold relief on the Monkey King Pillar (prevent pale cream washout!)
+                // Rich antiqued bronze-gold relief on the Monkey King Pillar
                 baseColor = new Color(baseColor.r * 0.92f, baseColor.g * 0.80f, baseColor.b * 0.55f, baseColor.a);
                 metallic = Mathf.Max(metallic, 0.78f);
                 roughness = Mathf.Clamp(roughness * 0.65f, 0.28f, 0.55f);
@@ -222,7 +227,6 @@ namespace BladeRift.SF4
             }
             else if (hasEmissiveColor)
             {
-                // Keep braziers/lanterns glowing like authentic warm coals (NOT clipped neon-yellow blocks!)
                 float boost = isFireOrLantern ? 1.65f : (isMonkeyPillar ? 0.35f : 0.85f);
                 mat.SetColor(EmissionColorId, new Color(emissive.r * boost, emissive.g * boost, emissive.b * boost, 1f));
             }
@@ -235,7 +239,12 @@ namespace BladeRift.SF4
             {
                 mat.SetFloat(AlphaClipId, 1f);
                 mat.SetFloat(CutoffId, Mathf.Clamp(gltfMaterial.alphaCutoff, 0.05f, 0.95f));
+                mat.EnableKeyword("_ALPHATEST_ON");
                 mat.renderQueue = (int)RenderQueue.AlphaTest;
+            }
+            else
+            {
+                mat.DisableKeyword("_ALPHATEST_ON");
             }
 
             // Explicitly initialize dynamic combat & stage uniforms so stage & hero materials share clean state
@@ -244,16 +253,17 @@ namespace BladeRift.SF4
             mat.SetColor("_ImpactFlashColor", new Color(1.35f, 1.05f, 0.55f, 1f));
             mat.SetFloat("_ImpactFlash", 0f);
             mat.SetFloat("_ShadowWorldBlend", 0f);
+            mat.SetFloat("_PaladinArmorMode", isXuXiaoPlate ? 1.0f : (isXuXiaoSurcoat ? 2.0f : 0.0f));
             mat.SetFloat(IsStageId, isHero ? 0.0f : 1.0f);
             mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);
 
             // Sculptural SF4 hero enhancements (subtle in normal combat; crisp rim surges during Shadow World)
             if (isHero)
             {
-                mat.SetFloat(SkinWrapId, isSkin ? 0.36f : 0.0f);
+                mat.SetFloat(SkinWrapId, isSkin ? 0.38f : 0.0f);
                 mat.SetFloat(EdgeWearId, isSkin ? 0.0f : (isMonkeyPillar ? 0.30f : 0.24f));
                 mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.28f);
-                mat.SetFloat(RimIntensityId, isSkin ? 0.05f : (isBeast ? 0.18f : 0.14f));
+                mat.SetFloat(RimIntensityId, isSkin ? 0.02f : (isBeast ? 0.18f : 0.14f));
             }
             else
             {

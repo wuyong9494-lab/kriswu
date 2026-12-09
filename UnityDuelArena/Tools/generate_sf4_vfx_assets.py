@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Generates production 3D VFX meshes (.obj) and high-res 8x8 flipbook / noise / normal
-refraction textures (.png) for the Unity URP SF4-parity combat engine (100% free & deterministic).
+"""Generates AAA non-plastic Shadow Fight 4 / dark-fantasy 3D VFX meshes (.obj) and
+organic sumi-e / forged-steel textures (.png) for Unity URP 14 mobile Metal (zero mirror seams,
+zero polka-dot outlines, crisp 512px mobile VRAM budgets).
 """
 from __future__ import annotations
 
@@ -14,6 +15,50 @@ TEX_DIR = ROOT / "Assets" / "Resources" / "VFX" / "Textures"
 MESH_DIR = ROOT / "Assets" / "Resources" / "VFX" / "Meshes"
 TEX_DIR.mkdir(parents=True, exist_ok=True)
 MESH_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def periodic_value_noise(x: np.ndarray, y: np.ndarray, px: int, py: int, seed: int = 0) -> np.ndarray:
+    """100% mathematically seamless tileable 2D value noise with period (px, py) and ZERO mirror symmetry."""
+    xi = np.floor(x).astype(np.int64)
+    yi = np.floor(y).astype(np.int64)
+    xf = x - xi
+    yf = y - yi
+    u = xf * xf * xf * (xf * (xf * 6.0 - 15.0) + 10.0)  # C2 quintic smootherstep
+    v = yf * yf * yf * (yf * (yf * 6.0 - 15.0) + 10.0)
+
+    x0 = np.mod(xi, px)
+    x1 = np.mod(xi + 1, px)
+    y0 = np.mod(yi, py)
+    y1 = np.mod(yi + 1, py)
+
+    def h(ix: np.ndarray, iy: np.ndarray) -> np.ndarray:
+        n = (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+        n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+        return ((n ^ (n >> 16)) & 0xFFFFFF) / float(0x1000000)
+
+    n00 = h(x0, y0)
+    n10 = h(x1, y0)
+    n01 = h(x0, y1)
+    n11 = h(x1, y1)
+    nx0 = n00 * (1.0 - u) + n10 * u
+    nx1 = n01 * (1.0 - u) + n11 * u
+    return nx0 * (1.0 - v) + nx1 * v
+
+
+def periodic_fbm(gx: np.ndarray, gy: np.ndarray, base_px: int, base_py: int,
+                 octaves: int = 5, seed: int = 1, gain: float = 0.52) -> np.ndarray:
+    total = np.zeros_like(gx, dtype=np.float32)
+    amp = 0.5
+    norm = 0.0
+    mult = 1
+    for i in range(octaves):
+        px = base_px * mult
+        py = base_py * mult
+        total += periodic_value_noise(gx * px, gy * py, px, py, seed + i * 47) * amp
+        norm += amp
+        amp *= gain
+        mult *= 2
+    return total / max(norm, 1e-6)
 
 
 def value_noise_2d(x: np.ndarray, y: np.ndarray, seed: int = 0) -> np.ndarray:
@@ -33,22 +78,28 @@ def value_noise_2d(x: np.ndarray, y: np.ndarray, seed: int = 0) -> np.ndarray:
     n10 = h(xi + 1, yi)
     n01 = h(xi, yi + 1)
     n11 = h(xi + 1, yi + 1)
-    nx0 = n00 * (1.0 - u) + n10 * u
-    nx1 = n01 * (1.0 - u) + n11 * u
-    return nx0 * (1.0 - v) + nx1 * v
+    return (n00 * (1.0 - u) + n10 * u) * (1.0 - v) + (n01 * (1.0 - u) + n11 * u) * v
 
 
-def fbm(x: np.ndarray, y: np.ndarray, octaves: int = 4, seed: int = 1) -> np.ndarray:
+def fbm(x: np.ndarray, y: np.ndarray, octaves: int = 5, seed: int = 1, gain: float = 0.52) -> np.ndarray:
     total = np.zeros_like(x, dtype=np.float32)
     amp = 0.5
     freq = 1.0
     norm = 0.0
     for i in range(octaves):
-        total += value_noise_2d(x * freq, y * freq, seed + i * 31) * amp
+        total += value_noise_2d(x * freq, y * freq, seed + i * 37) * amp
         norm += amp
-        amp *= 0.5
-        freq *= 2.03
+        amp *= gain
+        freq *= 2.04
     return total / max(norm, 1e-6)
+
+
+def smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+    denom = e1 - e0
+    if abs(denom) < 1e-6:
+        return np.zeros_like(x, dtype=np.float32)
+    t = np.clip((x - e0) / denom, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
 def save_rgba(arr: np.ndarray, path: Path) -> None:
@@ -58,189 +109,174 @@ def save_rgba(arr: np.ndarray, path: Path) -> None:
 
 
 def bake_slash_noise_flow(size: int = 512) -> None:
-    """Seamless directional FBM + fibrous blade-streak noise mask for 3D curved slash dissolve."""
+    """Seamless directional sumi-e calligraphy brush streaks + domain-warped erosion noise (ZERO mirror seam!).
+    R = sharp anisotropic blade brush filaments along U
+    G = turbulent domain-warped smoke/plasma erosion mask
+    B = high-frequency dry-brush bristle grain & ember spatter
+    A = crisp ink-sweep density envelope
+    """
     gy, gx = np.mgrid[0:size, 0:size].astype(np.float32) / size
-    # Tileable via periodic domain warping
-    ang_x = gx * 2.0 * np.pi
-    ang_y = gy * 2.0 * np.pi
-    # R: anisotropic streak flow along U (blade arc); G: turbulent smoke dissolve; B: sharp core filament
-    streak = fbm(np.cos(ang_x) * 2.2 + 4.0, np.sin(ang_y) * 9.0 + gy * 12.0, octaves=4, seed=11)
-    cloud = fbm(np.cos(ang_x) * 3.5 + 8.0, np.sin(ang_y) * 3.5 + np.cos(ang_y) * 3.5, octaves=5, seed=29)
-    filament = np.power(np.clip(1.0 - np.abs(gy * 2.0 - 1.0), 0.0, 1.0), 1.6) * (0.45 + 0.55 * streak)
-    alpha = np.clip(filament * 1.25, 0.0, 1.0)
-    rgba = np.stack([streak, cloud, filament, alpha], axis=-1)
+
+    # Periodic warp shifts so brush streaks bend organically without mirroring
+    warp_x = (periodic_fbm(gx, gy, 3, 4, octaves=4, seed=101) - 0.5) * 0.14
+    warp_y = (periodic_fbm(gx, gy, 4, 3, octaves=4, seed=211) - 0.5) * 0.09
+    wx = np.mod(gx + warp_x, 1.0)
+    wy = np.mod(gy + warp_y, 1.0)
+
+    # R: Crisp directional ink-brush bristle fibers stretched heavily along U (base_px=3, base_py=22!)
+    bristle_lo = periodic_fbm(wx, wy, 2, 14, octaves=4, seed=13, gain=0.56)
+    bristle_hi = periodic_fbm(wx, wy, 4, 32, octaves=3, seed=31, gain=0.50)
+    streak = np.clip(np.power(np.clip(bristle_lo * 0.68 + bristle_hi * 0.45, 0.0, 1.0), 1.35) * 1.35 - 0.18, 0.0, 1.0)
+
+    # G: Rich domain-warped turbulent erosion cloud (for crisp fiery/inky breakup on dissolve!)
+    cw_x = np.mod(gx + (periodic_fbm(gx, gy, 4, 4, octaves=3, seed=59) - 0.5) * 0.22, 1.0)
+    cw_y = np.mod(gy + (periodic_fbm(gx, gy, 4, 4, octaves=3, seed=83) - 0.5) * 0.22, 1.0)
+    cloud = periodic_fbm(cw_x, cw_y, 5, 5, octaves=5, seed=97, gain=0.54)
+    cloud = np.clip((cloud - 0.16) * 1.48, 0.0, 1.0)
+
+    # B: Sharp dry-brush ember flecks & micro-scratches
+    grain = periodic_fbm(gx, gy, 8, 24, octaves=4, seed=149, gain=0.58)
+    flecks = np.power(np.clip(periodic_fbm(gx, gy, 16, 16, octaves=3, seed=193), 0.0, 1.0), 3.6) * 1.6
+    spatter = np.clip(grain * 0.65 + flecks, 0.0, 1.0)
+
+    # A: Full-bodied brush stroke density (used for dark ink wake backing!)
+    alpha = np.clip(streak * 0.60 + cloud * 0.55, 0.0, 1.0)
+    rgba = np.stack([streak, cloud, spatter, alpha], axis=-1)
     save_rgba(rgba, TEX_DIR / "T_VFX_SlashNoiseFlow.png")
 
 
-def bake_shockwave_normal(size: int = 512) -> None:
-    """Radial ring distortion normal map for `_CameraOpaqueTexture` heat/shockwave refraction."""
+def bake_wispy_smoke_particle(size: int = 256) -> None:
+    """Organic multi-lobe billowing sumi-e smoke particle texture (replaces flat radial cotton-balls!).
+    RGB = sculpted top-lit volumetric smoke shading (subtle warm/cool depth, tintable via _Tint!)
+    A   = wispy turbulent smoke density with feathered torn tendrils (zero circular edge!)
+    """
     gy, gx = np.mgrid[0:size, 0:size].astype(np.float32) / size
-    dx = gx * 2.0 - 1.0
-    dy = gy * 2.0 - 1.0
-    r = np.sqrt(dx * dx + dy * dy) + 1e-6
-    # Dual concentric compression crest with subtle organic ripple
-    ripple = fbm(dx * 5.0 + 3.0, dy * 5.0 + 7.0, octaves=3, seed=71) * 0.045
-    rr = r + ripple
-    ring1 = np.exp(-((rr - 0.68) / 0.14) ** 2)
-    ring2 = np.exp(-((rr - 0.44) / 0.10) ** 2) * 0.45
-    radial_slope = (rr - 0.68) * ring1 * -4.2 + (rr - 0.44) * ring2 * -2.8
-    edge_mask = np.clip((1.0 - r) / 0.14, 0.0, 1.0) * np.clip(r / 0.08, 0.0, 1.0)
-    nx = (dx / r) * radial_slope * edge_mask
-    ny = (dy / r) * radial_slope * edge_mask
-    nz = np.sqrt(np.clip(1.0 - nx * nx - ny * ny, 0.05, 1.0))
-    rgba = np.stack([nx * 0.5 + 0.5, ny * 0.5 + 0.5, nz * 0.5 + 0.5, np.clip((ring1 + ring2) * edge_mask, 0.0, 1.0)], axis=-1)
-    save_rgba(rgba, TEX_DIR / "T_VFX_ShockwaveNormal.png")
+    cx = gx * 2.0 - 1.0
+    cy = gy * 2.0 - 1.0
+
+    # Domain warp to break any circular symmetry into curling tendrils
+    qx = fbm(cx * 2.2 + 5.1, cy * 2.2 + 1.7, octaves=4, seed=301) - 0.5
+    qy = fbm(cx * 2.2 + 9.4, cy * 2.2 + 6.3, octaves=4, seed=353) - 0.5
+    wx = cx + qx * 0.58
+    wy = cy + qy * 0.58
+
+    # 6 offset organic billow lobes creating realistic cumulus silhouette
+    lobes = [
+        ( 0.00,  0.00, 0.64, 1.00),
+        (-0.24,  0.14, 0.48, 0.82),
+        ( 0.26,  0.10, 0.46, 0.78),
+        (-0.18, -0.22, 0.44, 0.72),
+        ( 0.22, -0.20, 0.42, 0.70),
+        ( 0.04,  0.28, 0.40, 0.68),
+    ]
+    base_field = np.zeros_like(cx)
+    for lx, ly, rad, wt in lobes:
+        d = np.sqrt((wx - lx) ** 2 + (wy - ly) ** 2)
+        base_field = np.maximum(base_field, np.clip(1.0 - d / rad, 0.0, 1.0) * wt)
+
+    detail = fbm(wx * 3.8 + 12.0, wy * 3.8 + 7.5, octaves=5, seed=409, gain=0.55)
+    fine = fbm(wx * 8.5 - 3.0, wy * 8.5 + 14.0, octaves=3, seed=461)
+
+    # Hard edge guard so nothing ever clips quad border
+    r_raw = np.sqrt(cx * cx + cy * cy)
+    border_guard = smoothstep(0.98, 0.68, r_raw)
+    density = np.clip((base_field * (0.52 + 0.78 * detail) - 0.16) * 1.95, 0.0, 1.0)
+    density = np.power(density, 1.12) * border_guard
+
+    # Top-lit directional shading (gives 3D billowing depth without flat uniform tint!)
+    light_grad = np.clip(0.58 + (-cy * 0.26) + (detail - 0.5) * 0.42 + (fine - 0.5) * 0.18, 0.28, 1.0)
+    rgba = np.stack([light_grad, light_grad, light_grad, density], axis=-1)
+    save_rgba(rgba, TEX_DIR / "T_VFX_WispySmoke.png")
 
 
-def bake_spark_burst_flipbook(grid: int = 8, cell: int = 128) -> None:
-    """1024x1024 8x8 directional forged-steel impact spark & hot-core flare flipbook."""
-    total = grid * cell
-    atlas = np.zeros((total, total, 4), dtype=np.float32)
-    rng = np.random.default_rng(20261208)
-    n_sparks = 34
-    angles = rng.uniform(0, 2 * np.pi, n_sparks)
-    speeds = rng.uniform(0.38, 1.05, n_sparks)
-    sizes = rng.uniform(0.012, 0.028, n_sparks)
-    grav = 0.65
-
-    cy, cx = np.mgrid[0:cell, 0:cell].astype(np.float32) / cell * 2.0 - 1.0
-    r = np.sqrt(cx * cx + cy * cy)
-
-    for idx in range(grid * grid):
-        t = idx / float(grid * grid - 1)
-        row, col = divmod(idx, grid)
-        frame = np.zeros((cell, cell, 4), dtype=np.float32)
-        # Hot central flash star that peaks at frame 2 and dissipates fast
-        core_env = math.exp(-((t - 0.05) / 0.12) ** 2)
-        core = np.exp(-(r / (0.14 + 0.22 * t)) ** 2) * core_env
-        cross = (np.exp(-np.abs(cy) * 28.0) * np.exp(-np.abs(cx) * 3.5) +
-                 np.exp(-np.abs(cx) * 28.0) * np.exp(-np.abs(cy) * 3.5)) * core_env * 0.9
-        lum = core * 1.4 + cross
-
-        for s in range(n_sparks):
-            vx = math.cos(angles[s]) * speeds[s]
-            vy = math.sin(angles[s]) * speeds[s]
-            px = vx * t
-            py = vy * t + 0.5 * grav * t * t
-            # Velocity tangent for stretched glowing spark streak
-            tvx = vx
-            tvy = vy + grav * t
-            vlen = math.hypot(tvx, tvy) + 1e-5
-            ux, uy = tvx / vlen, tvy / vlen
-            dx = cx - px
-            dy = cy - py
-            along = dx * ux + dy * uy
-            perp = -dx * uy + dy * ux
-            streak_len = 0.06 + 0.14 * min(1.0, vlen) * (1.0 - t * 0.5)
-            d_along = np.maximum(0.0, np.abs(along + streak_len * 0.35) - streak_len * 0.5)
-            d2 = (d_along / (sizes[s] * 1.1)) ** 2 + (perp / (sizes[s] * 0.65)) ** 2
-            fade = max(0.0, (1.0 - t) ** 1.35)
-            lum += np.exp(-d2 * 1.6) * fade * 1.25
-
-        # White-hot core -> molten gold -> ember orange gradient (triggers real URP HDR Bloom!)
-        frame[..., 0] = np.clip(lum * 1.35, 0.0, 1.0)
-        frame[..., 1] = np.clip(np.power(np.clip(lum, 0.0, 1.0), 1.35) * 1.15, 0.0, 1.0)
-        frame[..., 2] = np.clip(np.power(np.clip(lum, 0.0, 1.0), 2.4) * 0.95, 0.0, 1.0)
-        frame[..., 3] = np.clip(lum, 0.0, 1.0)
-        atlas[row * cell:(row + 1) * cell, col * cell:(col + 1) * cell] = frame
-
-    save_rgba(atlas, TEX_DIR / "T_VFX_SparkBurst_8x8.png")
-
-
-def bake_fluid_puff_flipbook(name: str, seed: int, tint_core: tuple[float, float, float],
-                             tint_rim: tuple[float, float, float], swirl: float = 1.8,
-                             grid: int = 8, cell: int = 128) -> None:
-    """1024x1024 8x8 evolving turbulent smoke/ink/golden-cloud flipbook with curling dissipation."""
+def bake_ink_shadow_flipbook(grid: int = 8, cell: int = 64) -> None:
+    """512x512 8x8 violent sumi-e ink-smoke & shadow-ember explosion flipbook (ZERO polka-dots!)."""
     total = grid * cell
     atlas = np.zeros((total, total, 4), dtype=np.float32)
     cy, cx = np.mgrid[0:cell, 0:cell].astype(np.float32) / cell * 2.0 - 1.0
     r = np.sqrt(cx * cx + cy * cy) + 1e-5
     ang = np.arctan2(cy, cx)
+    border_guard = smoothstep(0.98, 0.72, r)
 
     for idx in range(grid * grid):
         t = idx / float(grid * grid - 1)
         row, col = divmod(idx, grid)
-        # Expanding billow radius + curling vortex coordinates
-        expand = 0.24 + 0.66 * (1.0 - (1.0 - t) ** 2.2)
-        rot = ang + swirl * (0.35 + t * 0.85) * np.exp(-r * 1.2)
-        wx = np.cos(rot) * (r / max(expand, 0.15)) * 2.3 + t * 1.1
-        wy = np.sin(rot) * (r / max(expand, 0.15)) * 2.3 - t * 1.4
-        n1 = fbm(wx + 4.0, wy + 2.0, octaves=4, seed=seed)
-        n2 = fbm(wx * 2.1 - 3.0, wy * 2.1 + 5.0, octaves=3, seed=seed + 53)
-        radial = np.clip(1.0 - (r / expand) ** 1.85, 0.0, 1.0)
-        # Dissolve outward from center near end of lifecycle
-        dissolve_cut = 0.18 + 0.56 * (t ** 1.45)
-        density = np.clip((radial * (0.45 + 0.85 * n1) - dissolve_cut) * 2.6, 0.0, 1.0)
-        rim = np.clip(density * (1.0 - density) * 3.8 + n2 * 0.35 * density, 0.0, 1.0)
-        fade = math.sin(min(1.0, t / 0.12) * math.pi * 0.5) * max(0.0, (1.0 - max(0.0, (t - 0.55) / 0.45)) ** 1.2)
-        alpha = np.clip(density * fade, 0.0, 1.0)
-        r_ch = tint_core[0] * (1.0 - rim) + tint_rim[0] * rim
-        g_ch = tint_core[1] * (1.0 - rim) + tint_rim[1] * rim
-        b_ch = tint_core[2] * (1.0 - rim) + tint_rim[2] * rim
-        frame = np.stack([np.clip(r_ch, 0, 1), np.clip(g_ch, 0, 1), np.clip(b_ch, 0, 1), alpha], axis=-1)
-        atlas[row * cell:(row + 1) * cell, col * cell:(col + 1) * cell] = frame
+        expand = 0.48 + 0.46 * (1.0 - (1.0 - t) ** 2.4)
+        rot = ang + (1.35 + t * 1.9) * np.exp(-r * 1.1)
+        ux = np.cos(rot) * (r / max(expand, 0.2))
+        uy = np.sin(rot) * (r / max(expand, 0.2))
 
-    save_rgba(atlas, TEX_DIR / name)
+        qx = fbm(ux * 2.4 + 3.1 + t * 1.2, uy * 2.4 + 1.8 - t * 1.4, octaves=4, seed=503) - 0.5
+        qy = fbm(ux * 2.4 + 8.3 - t * 1.1, uy * 2.4 + 6.7 + t * 1.3, octaves=4, seed=547) - 0.5
+        n1 = fbm((ux + qx * 0.75) * 2.8 + 4.0, (uy + qy * 0.75) * 2.8 + 2.0, octaves=5, seed=601, gain=0.55)
+        n2 = fbm((ux - qx * 0.5) * 5.6 - 2.0, (uy - qy * 0.5) * 5.6 + 5.0, octaves=3, seed=643)
+
+        # Expanding radial tendrils tearing apart as t -> 1
+        radial = np.clip(1.0 - (r / expand) ** 1.45, 0.0, 1.0)
+        hollow = smoothstep(0.0, 0.52 * (t ** 1.3), r) if t > 0.25 else np.ones_like(r)
+        erode_cut = 0.14 + 0.54 * (t ** 1.35)
+        density = np.clip((radial * (0.42 + 0.98 * n1) * (0.45 + 0.55 * hollow) - erode_cut) * 2.1, 0.0, 1.0)
+        fade = math.sin(min(1.0, t / 0.10) * math.pi * 0.5) * max(0.0, (1.0 - max(0.0, (t - 0.62) / 0.38)) ** 1.25)
+        alpha = np.clip(density * border_guard * fade, 0.0, 1.0)
+
+        # Rich sumi-e charcoal-obsidian core with subtle slate-smoke depth (NO neon cyan outline!)
+        shade = np.clip(0.18 + 0.46 * n2 + (-cy) * 0.14, 0.08, 0.78)
+        r_ch = shade * 0.74
+        g_ch = shade * 0.80
+        b_ch = shade * 0.92
+        atlas[row * cell:(row + 1) * cell, col * cell:(col + 1) * cell] = np.stack([r_ch, g_ch, b_ch, alpha], axis=-1)
+
+    save_rgba(atlas, TEX_DIR / "T_VFX_InkShadow_8x8.png")
 
 
-def bake_lightning_flipbook(grid: int = 8, cell: int = 128) -> None:
-    """1024x1024 8x8 branching jagged vertical dark-lightning flipbook for Xu Xiao & Liu Quanwei."""
+def bake_golden_cloud_flipbook(grid: int = 8, cell: int = 64) -> None:
+    """512x512 8x8 sculptural sunlit Monkey King auspicious cloud (筋斗云) flipbook (ZERO yellow biscuits!)."""
     total = grid * cell
     atlas = np.zeros((total, total, 4), dtype=np.float32)
-    cy, cx = np.mgrid[0:cell, 0:cell].astype(np.float32) / cell  # 0..1
+    cy, cx = np.mgrid[0:cell, 0:cell].astype(np.float32) / cell * 2.0 - 1.0
+    # Slightly wider horizontal cumulus proportions
+    rx = cx * 0.88
+    ry = cy * 1.10
+    r = np.sqrt(rx * rx + ry * ry) + 1e-5
+    border_guard = smoothstep(0.98, 0.70, np.sqrt(cx * cx + cy * cy))
 
     for idx in range(grid * grid):
-        row, col = divmod(idx, grid)
         t = idx / float(grid * grid - 1)
-        rng = np.random.default_rng(7700 + idx * 17)
-        # Main bolt polyline + 2 jagged side forks
-        segs = 14
-        ys = np.linspace(0.04, 0.96, segs)
-        xs = np.zeros(segs)
-        xs[0] = 0.5 + rng.uniform(-0.08, 0.08)
-        for k in range(1, segs):
-            xs[k] = np.clip(xs[k - 1] + rng.uniform(-0.12, 0.12), 0.16, 0.84)
-        xs[-1] = 0.5 + rng.uniform(-0.06, 0.06)
+        row, col = divmod(idx, grid)
+        expand = 0.54 + 0.40 * (1.0 - (1.0 - t) ** 2.1)
+        qx = fbm(rx * 2.3 + 2.0 + t * 0.9, ry * 2.3 + 4.1 - t * 0.6, octaves=4, seed=701) - 0.5
+        qy = fbm(rx * 2.3 + 7.5 - t * 0.7, ry * 2.3 + 1.2 + t * 0.8, octaves=4, seed=743) - 0.5
+        wx = rx + qx * 0.52
+        wy = ry + qy * 0.48
+        w_r = np.sqrt(wx * wx + wy * wy)
 
-        dist = np.full((cell, cell), 10.0, dtype=np.float32)
-        for k in range(segs - 1):
-            ax, ay = xs[k], ys[k]
-            bx, by = xs[k + 1], ys[k + 1]
-            vx, vy = bx - ax, by - ay
-            l2 = vx * vx + vy * vy + 1e-6
-            proj = np.clip(((cx - ax) * vx + (cy - ay) * vy) / l2, 0.0, 1.0)
-            qx = ax + vx * proj
-            qy = ay + vy * proj
-            d = np.sqrt((cx - qx) ** 2 + (cy - qy) ** 2)
-            dist = np.minimum(dist, d)
+        billow = fbm(wx * 3.1 + 5.0, wy * 3.1 + 3.0 - t * 0.8, octaves=5, seed=787, gain=0.54)
+        puffs = np.clip(1.0 - (w_r / expand) ** 1.55, 0.0, 1.0)
+        erode = 0.14 + 0.48 * (t ** 1.45)
+        density = np.clip((puffs * (0.48 + 0.88 * billow) - erode) * 2.05, 0.0, 1.0)
+        fade = math.sin(min(1.0, t / 0.12) * math.pi * 0.5) * max(0.0, (1.0 - max(0.0, (t - 0.60) / 0.40)) ** 1.2)
+        alpha = np.clip(density * border_guard * fade, 0.0, 1.0)
 
-        # Two crisp side forks
-        for f in range(2):
-            fk = int(rng.integers(3, segs - 4))
-            fx0, fy0 = xs[fk], ys[fk]
-            side = -1.0 if f == 0 else 1.0
-            fx1, fy1 = np.clip(fx0 + side * rng.uniform(0.14, 0.28), 0.06, 0.94), min(0.95, fy0 + rng.uniform(0.12, 0.25))
-            vx, vy = fx1 - fx0, fy1 - fy0
-            l2 = vx * vx + vy * vy + 1e-6
-            proj = np.clip(((cx - fx0) * vx + (cy - fy0) * vy) / l2, 0.0, 1.0)
-            d = np.sqrt((cx - (fx0 + vx * proj)) ** 2 + (cy - (fy0 + vy * proj)) ** 2) * 1.45
-            dist = np.minimum(dist, d)
+        # Top-lit warm ivory clouds with golden-amber underside bounce (volumetric 3D cloud lighting!)
+        top_lit = np.clip(0.55 - cy * 0.35 + (billow - 0.45) * 0.55, 0.0, 1.0)
+        r_ch = 0.86 + 0.14 * top_lit
+        g_ch = 0.62 + 0.34 * top_lit
+        b_ch = 0.28 + 0.58 * top_lit
+        atlas[row * cell:(row + 1) * cell, col * cell:(col + 1) * cell] = np.stack([r_ch, g_ch, b_ch, alpha], axis=-1)
 
-        flicker = 0.72 + 0.28 * math.sin(idx * 2.4)
-        env = max(0.0, 1.0 - max(0.0, (t - 0.65) / 0.35)) * flicker
-        core = np.exp(-(dist / 0.014) ** 2) * 1.45
-        halo = np.exp(-(dist / 0.065) ** 2) * 0.72
-        v_fade = np.clip(cy / 0.08, 0.0, 1.0) * np.clip((1.0 - cy) / 0.08, 0.0, 1.0)
-        lum = (core + halo) * v_fade * env
-        frame = np.stack([
-            np.clip(core * 0.92 + halo * 0.32, 0, 1),
-            np.clip(core * 0.98 + halo * 0.86, 0, 1),
-            np.clip(core * 1.00 + halo * 1.00, 0, 1),
-            np.clip(lum, 0, 1),
-        ], axis=-1)
-        atlas[row * cell:(row + 1) * cell, col * cell:(col + 1) * cell] = frame
+    save_rgba(atlas, TEX_DIR / "T_VFX_GoldenCloud_8x8.png")
 
-    save_rgba(atlas, TEX_DIR / "T_VFX_Lightning_8x8.png")
+
+def bake_volumetric_beam_tex(size: int = 256) -> None:
+    """Single-tap pre-baked feathered sunshaft / drifting mist texture (replaces expensive per-pixel SmoothNoise!)."""
+    gy, gx = np.mgrid[0:size, 0:size].astype(np.float32) / size
+    edge_x = smoothstep(0.0, 0.44, gx) * smoothstep(1.0, 0.56, gx)
+    edge_y = smoothstep(0.0, 0.28, gy) * smoothstep(1.0, 0.52, gy)
+    streaks = periodic_fbm(gx, gy, 4, 2, octaves=4, seed=907)
+    fine = periodic_fbm(gx, gy, 8, 4, octaves=3, seed=941)
+    val = np.power(edge_x, 1.45) * edge_y * (0.58 + 0.42 * (streaks * 0.68 + fine * 0.32))
+    rgba = np.stack([np.ones_like(val), np.ones_like(val), np.ones_like(val), np.clip(val, 0.0, 1.0)], axis=-1)
+    save_rgba(rgba, TEX_DIR / "T_VFX_GodRayShaft.png")
 
 
 def write_obj(path: Path, verts: list[tuple[float, float, float]],
@@ -261,23 +297,21 @@ def bake_curved_slash_mesh(name: str, arc_deg: float, inner_r: float, outer_r: f
     """3D curved tapered crescent slash ribbon with polar UVs (U=along sweep, V=inner->outer edge)."""
     verts, uvs, faces = [], [], []
     half_arc = math.radians(arc_deg) * 0.5
-    rings = 3  # inner, spine-raised ridge, outer sharp blade edge
+    rings = 3
     for i in range(segs + 1):
         u = i / float(segs)
         ang = -half_arc + u * (2.0 * half_arc)
-        # Taper width sharply at leading tip and trailing tail like a real SF4 sword wave!
-        taper = math.sin(u * math.pi) ** 0.72
+        taper = math.sin(u * math.pi) ** 0.68
         r_in = outer_r - (outer_r - inner_r) * taper
         r_mid = 0.5 * (r_in + outer_r)
         tw = (u - 0.5) * twist_rad
-        for j, (rad, v, z_off) in enumerate([
+        for rad, v, z_off in [
             (r_in, 0.0, -thickness_z * 0.25 * taper),
             (r_mid, 0.55, thickness_z * taper),
             (outer_r, 1.0, 0.0),
-        ]):
+        ]:
             lx = math.cos(ang) * rad
             ly = math.sin(ang) * rad
-            # Subtle helical pitch twist for 3D volumetric readability from side camera
             lz = z_off + math.sin(tw) * (rad - inner_r) * 0.28
             verts.append((lx, ly, lz))
             uvs.append((u, v))
@@ -292,47 +326,49 @@ def bake_curved_slash_mesh(name: str, arc_deg: float, inner_r: float, outer_r: f
     write_obj(MESH_DIR / name, verts, uvs, faces)
 
 
-def bake_shockwave_dome_mesh(name: str, radius: float = 1.0, rings: int = 12, segs: int = 32) -> None:
-    """Hemispherical shockwave refraction dome for `_CameraOpaqueTexture` screen-space distortion."""
+def bake_shockwave_ring_mesh(name: str, inner_r: float = 0.52, outer_r: float = 1.0,
+                             crest_h: float = 0.14, segs: int = 36) -> None:
+    """3D sculpted radial shockwave crest ring (replaces blurry soap-bubble dome — ZERO CopyColor!)."""
     verts, uvs, faces = [], [], []
-    for i in range(rings + 1):
-        v = i / float(rings)
-        phi = v * (math.pi * 0.5)
-        y = math.cos(phi) * radius
-        rr = math.sin(phi) * radius
-        for j in range(segs + 1):
-            u = j / float(segs)
-            theta = u * 2.0 * math.pi
-            verts.append((math.cos(theta) * rr, y, math.sin(theta) * rr))
-            uvs.append((0.5 + 0.5 * math.sin(phi) * math.cos(theta), 0.5 + 0.5 * math.sin(phi) * math.sin(theta)))
-    stride = segs + 1
-    for i in range(rings):
-        for j in range(segs):
-            a = i * stride + j + 1
-            b = (i + 1) * stride + j + 1
-            c = (i + 1) * stride + (j + 1) + 1
-            d = i * stride + (j + 1) + 1
+    rows = 3  # inner ground edge, raised compression crest, outer sharp blast edge
+    for i in range(segs + 1):
+        u = i / float(segs)
+        th = u * 2.0 * math.pi
+        ct, st = math.cos(th), math.sin(th)
+        for rad, y, v in [
+            (inner_r, 0.0, 0.0),
+            (inner_r + (outer_r - inner_r) * 0.62, crest_h, 0.65),
+            (outer_r, 0.02, 1.0),
+        ]:
+            verts.append((ct * rad, y, st * rad))
+            uvs.append((u, v))
+    for i in range(segs):
+        for j in range(rows - 1):
+            a = i * rows + j + 1
+            b = (i + 1) * rows + j + 1
+            c = (i + 1) * rows + (j + 1) + 1
+            d = i * rows + (j + 1) + 1
             faces.append((a, b, c))
             faces.append((a, c, d))
     write_obj(MESH_DIR / name, verts, uvs, faces)
 
 
-def bake_ground_fissure_mesh(name: str, length: float = 2.6, width: float = 0.85, segs: int = 20) -> None:
-    """3D jagged radial erupted ground-fissure shards & glowing crack trough for heavy/ultimate slams."""
+def bake_ground_fissure_mesh(name: str, length: float = 2.6, width: float = 0.88, segs: int = 20) -> None:
+    """3D jagged radial erupted ground-fissure shards & glowing center crack trough (V=0.5)."""
     verts, uvs, faces = [], [], []
     rng = np.random.default_rng(4040)
-    cols = 5  # left outer, left ridge, center glowing trough, right ridge, right outer
+    cols = 5
     for i in range(segs + 1):
         u = i / float(segs)
         x = u * length
-        env = math.sin(u * math.pi) ** 0.65
+        env = math.sin(u * math.pi) ** 0.62
         jag = float(rng.uniform(-0.08, 0.08)) * env
-        w = width * 0.5 * (0.28 + 0.72 * env)
+        w = width * 0.5 * (0.26 + 0.74 * env)
         row_pts = [
             (x, 0.01, -w + jag, 0.0),
-            (x, 0.16 * env + float(rng.uniform(0.0, 0.07)) * env, -w * 0.34 + jag, 0.25),
+            (x, 0.14 * env + float(rng.uniform(0.0, 0.06)) * env, -w * 0.34 + jag, 0.25),
             (x, 0.02, jag, 0.5),
-            (x, 0.16 * env + float(rng.uniform(0.0, 0.07)) * env, w * 0.34 + jag, 0.75),
+            (x, 0.14 * env + float(rng.uniform(0.0, 0.06)) * env, w * 0.34 + jag, 0.75),
             (x, 0.01, w + jag, 1.0),
         ]
         for px, py, pz, vv in row_pts:
@@ -349,16 +385,16 @@ def bake_ground_fissure_mesh(name: str, length: float = 2.6, width: float = 0.85
     write_obj(MESH_DIR / name, verts, uvs, faces)
 
 
-def bake_sky_beam_mesh(name: str, radius_bot: float = 0.55, radius_top: float = 0.92,
-                       height: float = 9.5, segs: int = 28) -> None:
-    """Open-ended twisted volumetric cylinder column for Phase-2 Ultimate super-flash sky beams."""
+def bake_sky_beam_mesh(name: str, radius_bot: float = 0.50, radius_top: float = 0.88,
+                       height: float = 9.0, segs: int = 24) -> None:
+    """Open-ended twisted volumetric plasma column for Phase-2 Ultimate sky beams."""
     verts, uvs, faces = [], [], []
-    rows = 12
+    rows = 10
     for i in range(rows + 1):
         v = i / float(rows)
         y = v * height
-        rad = radius_bot + (radius_top - radius_bot) * (v ** 1.3)
-        twist = v * 0.85
+        rad = radius_bot + (radius_top - radius_bot) * (v ** 1.25)
+        twist = v * 0.75
         for j in range(segs + 1):
             u = j / float(segs)
             th = u * 2.0 * math.pi + twist
@@ -376,25 +412,83 @@ def bake_sky_beam_mesh(name: str, radius_bot: float = 0.55, radius_top: float = 
     write_obj(MESH_DIR / name, verts, uvs, faces)
 
 
+def bake_shadow_kunai_mesh(name: str) -> None:
+    """Sculpted diamond-faceted Eastern Shadow Kunai throwing dagger aligned along +Z (replaces Cube!)."""
+    verts = [
+        # Tip (+Z)
+        (0.0, 0.0, 0.36),        # 1
+        # Wide diamond blade shoulder
+        (0.068, 0.0, 0.06),      # 2 right
+        (0.0, 0.028, 0.06),      # 3 top
+        (-0.068, 0.0, 0.06),     # 4 left
+        (0.0, -0.028, 0.06),     # 5 bottom
+        # Guard collar
+        (0.026, 0.0, -0.08),     # 6
+        (0.0, 0.020, -0.08),     # 7
+        (-0.026, 0.0, -0.08),    # 8
+        (0.0, -0.020, -0.08),    # 9
+        # Pommel ring tail
+        (0.044, 0.0, -0.24),     # 10
+        (0.0, 0.016, -0.24),     # 11
+        (-0.044, 0.0, -0.24),    # 12
+        (0.0, -0.016, -0.24),    # 13
+        (0.0, 0.0, -0.30),       # 14
+    ]
+    uvs = [(0.5 + x * 4.0, (z + 0.30) / 0.66) for x, _, z in verts]
+    faces = []
+    # Tip to shoulder
+    for i in range(4):
+        a = 2 + i
+        b = 2 + ((i + 1) % 4)
+        faces.append((1, b, a))
+    # Shoulder to guard
+    for i in range(4):
+        a = 2 + i
+        b = 2 + ((i + 1) % 4)
+        c = 6 + i
+        d = 6 + ((i + 1) % 4)
+        faces.append((a, b, d))
+        faces.append((a, d, c))
+    # Guard to pommel flare
+    for i in range(4):
+        a = 6 + i
+        b = 6 + ((i + 1) % 4)
+        c = 10 + i
+        d = 10 + ((i + 1) % 4)
+        faces.append((a, b, d))
+        faces.append((a, d, c))
+    # Pommel cap
+    for i in range(4):
+        a = 10 + i
+        b = 10 + ((i + 1) % 4)
+        faces.append((a, b, 14))
+    write_obj(MESH_DIR / name, verts, uvs, faces)
+
+
 def main() -> None:
-    print("Baking Unity URP SF4 3D VFX meshes & 8x8 flipbook textures...")
-    bake_slash_noise_flow()
-    bake_shockwave_normal()
-    bake_spark_burst_flipbook()
-    bake_fluid_puff_flipbook("T_VFX_InkShadow_8x8.png", seed=101,
-                             tint_core=(0.04, 0.09, 0.18), tint_rim=(0.24, 0.90, 1.00), swirl=2.2)
-    bake_fluid_puff_flipbook("T_VFX_GoldenCloud_8x8.png", seed=307,
-                             tint_core=(1.00, 0.96, 0.82), tint_rim=(1.00, 0.78, 0.22), swirl=1.4)
-    bake_lightning_flipbook()
+    print("Baking AAA Non-Plastic SF4 3D VFX meshes & mobile-optimized organic textures...")
+    bake_slash_noise_flow(512)
+    bake_wispy_smoke_particle(256)
+    bake_ink_shadow_flipbook(grid=8, cell=64)
+    bake_golden_cloud_flipbook(grid=8, cell=64)
+    bake_volumetric_beam_tex(256)
+
+    # Remove bloated unused 1024px textures that wasted iOS bundle & VRAM!
+    for obsolete in ("T_VFX_SparkBurst_8x8.png", "T_VFX_Lightning_8x8.png", "T_VFX_ShockwaveNormal.png"):
+        p = TEX_DIR / obsolete
+        if p.exists():
+            p.unlink()
+            print(f"  removed obsolete {p.relative_to(ROOT)}")
 
     bake_curved_slash_mesh("M_VFX_CrescentSlash3D.obj", arc_deg=175, inner_r=0.82, outer_r=1.68,
                            thickness_z=0.14, twist_rad=0.42)
     bake_curved_slash_mesh("M_VFX_WideHorizontalArc3D.obj", arc_deg=235, inner_r=0.95, outer_r=2.15,
                            thickness_z=0.18, twist_rad=0.65)
-    bake_shockwave_dome_mesh("M_VFX_ShockwaveDome3D.obj")
+    bake_shockwave_ring_mesh("M_VFX_ShockwaveDome3D.obj", inner_r=0.52, outer_r=1.0, crest_h=0.14, segs=36)
     bake_ground_fissure_mesh("M_VFX_GroundFissure3D.obj")
     bake_sky_beam_mesh("M_VFX_SkyBeamColumn3D.obj")
-    print("DONE: All SF4 Unity URP VFX assets generated.")
+    bake_shadow_kunai_mesh("M_VFX_ShadowKunai3D.obj")
+    print("DONE: All AAA non-plastic SF4 Unity URP VFX assets generated.")
 
 
 if __name__ == "__main__":

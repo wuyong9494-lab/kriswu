@@ -45,7 +45,9 @@ namespace BladeRift.SF4.Editor
             "BladeRift/URP/SF4_ShockwaveDistortion",
             "BladeRift/URP/SF4_FlipbookVFX",
             "BladeRift/URP/SF4_ShadowMistDissolve",
-            "BladeRift/URP/SF4_VolumetricBeam"
+            "BladeRift/URP/SF4_VolumetricBeam",
+            "BladeRift/URP/SF4_GroundFissure",
+            "BladeRift/URP/SF4_SkyBeam"
         };
 
         [MenuItem("BladeRift SF4/1. Setup URP Pipeline & Main Scene")]
@@ -65,8 +67,8 @@ namespace BladeRift.SF4.Editor
                 AssetDatabase.CreateAsset(rendererData, rendererPath);
             }
 
-            // CRITICAL: Populate built-in URP 14 shaders & PostProcessData (Bloom, ACES Tonemapping, Vignette,
-            // Depth of Field, Split Toning, Chromatic Aberration, Blit, CopyColor, CopyDepth) for flagship iOS look!
+            // Populate built-in URP 14 shaders & PostProcessData (Bloom, ACES Tonemapping, Vignette,
+            // Split Toning, Chromatic Aberration, FXAA) — zero stripped post-process shaders!
             PostProcessData ppData = AssetDatabase.LoadAssetAtPath<PostProcessData>($"{UrpPackagePath}/Runtime/Data/PostProcessData.asset");
             if (ppData == null)
             {
@@ -83,7 +85,7 @@ namespace BladeRift.SF4.Editor
             rendererData.opaqueLayerMask = -1;
             rendererData.transparentLayerMask = -1;
             ResourceReloader.ReloadAllNullIn(rendererData, UrpPackagePath);
-            AttachSSAOFeature(rendererData);
+            DisableSSAOFeature(rendererData);
 
             var pipelineAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(pipelinePath);
             if (pipelineAsset == null)
@@ -93,25 +95,27 @@ namespace BladeRift.SF4.Editor
             }
             ResourceReloader.ReloadAllNullIn(pipelineAsset, UrpPackagePath);
 
-            // Configure mobile-flagship SF4 cinema quality (2048 soft shadows + SSAO + HDR + Per-Pixel Point Lights!)
+            // Locked 60fps Apple Metal TBDR profile:
+            // - Single FXAA pass (msaa=1) + HDR ACES Bloom
+            // - Zero DepthPrepass / CopyDepth / CopyColor DRAM flush (all VFX shaders are depth-free!)
+            // - 1024 1-cascade Low-PCF crisp fighter shadow + 1 additional light slot (Shadow Accent)
             pipelineAsset.supportsHDR = true;
-            pipelineAsset.msaaSampleCount = 2;
-            pipelineAsset.renderScale = 1.0f;
-            pipelineAsset.supportsCameraOpaqueTexture = true;  // Required for SF4_ShockwaveDistortion!
-            pipelineAsset.supportsCameraDepthTexture = true;   // Required for SSAO, DoF, God Rays & soft particles!
-            pipelineAsset.maxAdditionalLightsCount = 4;
-            pipelineAsset.shadowDistance = 24f;
-            pipelineAsset.shadowCascadeCount = 2;
+            pipelineAsset.msaaSampleCount = 1;
+            pipelineAsset.renderScale = 1.0f; // Runtime iOS dynamically caps to <=864p in SF4ArenaBootstrap.Awake()
+            pipelineAsset.supportsCameraOpaqueTexture = false;
+            pipelineAsset.supportsCameraDepthTexture = false;
+            pipelineAsset.maxAdditionalLightsCount = 1;
+            pipelineAsset.shadowDistance = 14f;
+            pipelineAsset.shadowCascadeCount = 1;
 
             var pipeSO = new SerializedObject(pipelineAsset);
             SetSerializedBool(pipeSO, "m_MainLightShadowsSupported", true);
-            SetSerializedInt(pipeSO, "m_MainLightShadowmapResolution", 2048);
+            SetSerializedInt(pipeSO, "m_MainLightShadowmapResolution", 1024);
             SetSerializedBool(pipeSO, "m_SoftShadowsSupported", true);
-            SetSerializedInt(pipeSO, "m_SoftShadowQuality", 2);
+            SetSerializedInt(pipeSO, "m_SoftShadowQuality", 0);
             SetSerializedInt(pipeSO, "m_MainLightRenderingMode", (int)LightRenderingMode.PerPixel);
             SetSerializedInt(pipeSO, "m_AdditionalLightsRenderingMode", (int)LightRenderingMode.PerPixel);
-            SetSerializedInt(pipeSO, "m_AdditionalLightsPerObjectLimit", 4);
-            SetSerializedFloat(pipeSO, "m_Cascade2Split", 0.34f);
+            SetSerializedInt(pipeSO, "m_AdditionalLightsPerObjectLimit", 1);
             SetSerializedFloat(pipeSO, "m_ShadowDepthBias", 0.35f);
             SetSerializedFloat(pipeSO, "m_ShadowNormalBias", 0.55f);
             pipeSO.ApplyModifiedPropertiesWithoutUndo();
@@ -581,66 +585,18 @@ namespace BladeRift.SF4.Editor
 #endif
         }
 
-        private static void AttachSSAOFeature(UniversalRendererData rendererData)
+        private static void DisableSSAOFeature(UniversalRendererData rendererData)
         {
             if (rendererData == null) return;
             foreach (var existing in rendererData.rendererFeatures)
             {
                 if (existing != null && existing.GetType().Name.Contains("ScreenSpaceAmbientOcclusion"))
                 {
-                    existing.SetActive(true);
-                    ResourceReloader.ReloadAllNullIn(existing, UrpPackagePath);
-                    return;
+                    existing.SetActive(false);
+                    rendererData.SetDirty();
+                    Debug.Log("[SF4iOSFrameworkBuilder] Disabled URP ScreenSpaceAmbientOcclusion for locked 60fps iOS Metal TBDR performance.");
                 }
             }
-
-            Type ssaoType = typeof(UniversalRendererData).Assembly.GetType("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
-            if (ssaoType == null)
-            {
-                Debug.LogWarning("[SF4iOSFrameworkBuilder] URP ScreenSpaceAmbientOcclusion type not found; skipping SSAO mount.");
-                return;
-            }
-
-            var ssao = ScriptableObject.CreateInstance(ssaoType) as ScriptableRendererFeature;
-            if (ssao == null) return;
-            ssao.name = "SF4_ScreenSpaceAmbientOcclusion";
-            ssao.SetActive(true);
-            ResourceReloader.ReloadAllNullIn(ssao, UrpPackagePath);
-
-            var ssaoSO = new SerializedObject(ssao);
-            var settings = ssaoSO.FindProperty("m_Settings");
-            if (settings != null)
-            {
-                var intensity = settings.FindPropertyRelative("Intensity");
-                if (intensity != null) intensity.floatValue = 0.85f;
-                var radius = settings.FindPropertyRelative("Radius");
-                if (radius != null) radius.floatValue = 0.42f;
-                var direct = settings.FindPropertyRelative("DirectLightingStrength");
-                if (direct != null) direct.floatValue = 0.24f;
-                var source = settings.FindPropertyRelative("Source");
-                if (source != null) source.intValue = 0; // Depth (fast & works cleanly on iPhone + OpenGLCore!)
-                var downsample = settings.FindPropertyRelative("Downsample");
-                if (downsample != null) downsample.boolValue = true;
-                var afterOpaque = settings.FindPropertyRelative("AfterOpaque");
-                if (afterOpaque != null) afterOpaque.boolValue = false;
-                ssaoSO.ApplyModifiedPropertiesWithoutUndo();
-            }
-
-            AssetDatabase.AddObjectToAsset(ssao, rendererData);
-            var rdSO = new SerializedObject(rendererData);
-            var featuresProp = rdSO.FindProperty("m_RendererFeatures");
-            var mapProp = rdSO.FindProperty("m_RendererFeatureMap");
-            if (featuresProp != null && mapProp != null)
-            {
-                int idx = featuresProp.arraySize;
-                featuresProp.InsertArrayElementAtIndex(idx);
-                featuresProp.GetArrayElementAtIndex(idx).objectReferenceValue = ssao;
-                mapProp.InsertArrayElementAtIndex(idx);
-                mapProp.GetArrayElementAtIndex(idx).longValue = ssao.GetInstanceID();
-                rdSO.ApplyModifiedPropertiesWithoutUndo();
-            }
-            rendererData.SetDirty();
-            Debug.Log("[SF4iOSFrameworkBuilder] Mounted URP 14 ScreenSpaceAmbientOcclusion (Intensity=0.85, Radius=0.42) on SF4_URP_Renderer.");
         }
 
         private static void SetSerializedBool(SerializedObject so, string propName, bool val)
