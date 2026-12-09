@@ -1,7 +1,7 @@
 {
-  "channel": "testflight-external",
+  "channel": "testflight-internal-and-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 13,
-  "note": "Ship verified Unity 2022.3 URP 14 SF4 cinematic overhaul (2048 soft shadows, native SSAO, Bokeh DoF, SplitToning, volumetric God Rays, wet stone sheen, stage local point lights, true Shadow World plunge, GPU forged-steel sparks & turbulent shadow aura, symmetric P1/P2 portrait skin lighting fixing SunDeng dark face, real private 4-hero pack with Dragon Monkey Pillar & Shadow Beast) + iPhone SIGABRT orientation crash fix + Weekly Planner +20%/refresh fixes (1.2)"
+  "trigger_seq": 14,
+  "note": "Ship verified Unity 2022.3 URP 14 flagship 1.2 (744) to Internal + External TestFlight: Xu Xiao 39-bone armored gothic warhorse (rounded crupper, lush 7-lock arched Friesian tail, fixed gallop/rear hind-leg Z-spring & flat hooves) + 26-link dark forged iron & antique gold war-chain (barbed harpoon, 12-spike shackle cage, dark shadow smoke, molten embers, zero blue); Wu Yong mid-arena Oni-Kabuto puppet with autonomous twin-slash sneak ambush; live 3D weapon blade ribbon trails, 3D fractal lightning, platinum Fresnel hyper-armor, crimson guard-break/unblockable, rising-edge perfect parry, 0.92s KO slow-mo & floating damage popups."
 }
