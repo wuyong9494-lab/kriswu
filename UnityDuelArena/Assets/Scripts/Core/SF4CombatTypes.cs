@@ -504,8 +504,8 @@ namespace BladeRift.SF4
                         move = move, startup = backVault ? 11 : 15, active = 14, recovery = 24,
                         damage = backVault ? 395 : 445, hitStop = 10, stunTicks = 42, blockStunTicks = 20, hitCount = 1,
                         knockback = backVault ? 1.75f : 1.55f, armorStart = 4, armorEnd = 22,
-                        // Back-vault steps back cleanly AFTER active onset so mid-range staff sweep connects instead of whiffing behind!
-                        lungeSpeed = backVault ? -1.45f : 5.40f, lungeStartTick = backVault ? 12 : 2, lungeEndTick = backVault ? 24 : 24,
+                        // Back-vault hops back smoothly on ticks 2..10 to evade, then dives forward on ticks 11..24 so staff sweep connects cleanly!
+                        lungeSpeed = backVault ? -1.45f : 5.40f, lungeStartTick = 2, lungeEndTick = 24,
                         knocksDown = true, breaksBlock = true, isHigh = true
                     };
                 }

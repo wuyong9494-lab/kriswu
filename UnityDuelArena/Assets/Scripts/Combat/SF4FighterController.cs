@@ -108,7 +108,7 @@ namespace BladeRift.SF4
         {
             public readonly List<Renderer> renderers = new();
             public readonly List<Material> uniqueMaterials = new();
-            public List<SF4SpringBone.SpringJoint> springJoints;
+            public List<SF4SpringBone.ClothJoint> springJoints;
             public Transform pelvisBone;
             public Vector3 pelvisRestLocalPos;
             public Transform scapularLeftBone;
@@ -314,7 +314,7 @@ namespace BladeRift.SF4
             bladeTrail = new SF4BladeRibbonTrail(transform.parent != null ? transform.parent : transform, $"SF4_BladeTrail_{sideIndex}");
 
             springBone = gameObject.GetComponent<SF4SpringBone>() ?? gameObject.AddComponent<SF4SpringBone>();
-            baseRigCache.springJoints = springBone.BuildJointList(modelRoot);
+            baseRigCache.springJoints = SF4SpringBone.BuildJointList(modelRoot);
             springBone.UseCachedJoints(baseRigCache.springJoints);
 
             PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
@@ -411,7 +411,7 @@ namespace BladeRift.SF4
             ApplyFormRigCache(beastRigCache);
             if (springBone != null)
             {
-                beastRigCache.springJoints = springBone.BuildJointList(beastModelGo.transform);
+                beastRigCache.springJoints = SF4SpringBone.BuildJointList(beastModelGo.transform);
             }
             AnalyzeCombatClipPeaks(beastModelGo, beastLegacyAnim, beastClipTiming);
             if (beastLegacyAnim != null && beastClipLookup.TryGetValue("idle", out string idleName))
@@ -465,6 +465,7 @@ namespace BladeRift.SF4
             groundModelBaseY = beastGroundModelY;
             modelRoot.localPosition = new Vector3(0f, groundModelBaseY, 0f);
             modelRoot.localRotation = Quaternion.identity;
+            modelRoot.localScale = beastSavedLocalScale;
             legacyAnim = beastLegacyAnim;
             clipLookup = beastClipLookup;
             clipTiming = beastClipTiming;
@@ -611,6 +612,11 @@ namespace BladeRift.SF4
 
         public void SetGrappleVictimPose(Vector3 worldPos, float rollPitchDeg, float flipYawOffset = 0f)
         {
+            if (!IsGrappleVictim)
+            {
+                bladeTrail?.Clear();
+                pendingCombatTrailStep = false;
+            }
             IsGrappleVictim = true;
             grappleRollPitchDeg = rollPitchDeg;
             grappleYawOffset = flipYawOffset;
@@ -1592,7 +1598,9 @@ namespace BladeRift.SF4
 
                     if (!isLeaping && !introPoseActive)
                     {
-                        float deltaY = Mathf.Clamp(0.002f - lowSoleY, -0.22f, 0.55f) * gWeight;
+                        float rawDelta = Mathf.Clamp(0.002f - lowSoleY, -0.22f, 0.55f);
+                        float downWeight = Mathf.Clamp01(1f - Mathf.InverseLerp(0.02f, 0.06f, transform.position.y));
+                        float deltaY = rawDelta * (rawDelta < 0f ? downWeight : gWeight);
                         mPos.y += deltaY;
                         modelRoot.localPosition = mPos;
                     }

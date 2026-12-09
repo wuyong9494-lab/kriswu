@@ -2603,32 +2603,8 @@ private struct DuelMatchContent: View {
         .foregroundStyle(.white).preferredColorScheme(.dark)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
-        .background(DuelSystemGestureDeferringHost())
+        .defersSystemGestures(on: .all)
         .modifier(ArenaLandscape())
-    }
-}
-
-/// Defers system edge gestures (Home Indicator & Control Center) across all four edges
-/// while a match is mounted so aggressive bottom/corner thumb swipes never hijack controls.
-private struct DuelSystemGestureDeferringHost: UIViewControllerRepresentable {
-    final class Controller: UIViewController {
-        override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
-        override var prefersHomeIndicatorAutoHidden: Bool { true }
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-            setNeedsUpdateOfHomeIndicatorAutoHidden()
-        }
-    }
-    func makeUIViewController(context: Context) -> Controller {
-        let vc = Controller()
-        vc.view.backgroundColor = .clear
-        vc.view.isUserInteractionEnabled = false
-        return vc
-    }
-    func updateUIViewController(_ uiViewController: Controller, context: Context) {
-        uiViewController.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-        uiViewController.setNeedsUpdateOfHomeIndicatorAutoHidden()
     }
 }
 
@@ -4568,14 +4544,19 @@ struct DuelWeaponControls: UIViewRepresentable {
                 .removeDuplicates()
                 .dropFirst()
                 .sink { [weak session] _ in
-                    session?.refreshControlsReadiness?()
+                    // @Published emits in willSet; defer to next MainActor turn so committed state is visible.
+                    Task { @MainActor [weak session] in
+                        session?.refreshControlsReadiness?()
+                    }
                 }
                 .store(in: &context.coordinator.cancellables)
             runtime.$lastMatchWinnerIndex
                 .removeDuplicates()
                 .dropFirst()
                 .sink { [weak session] _ in
-                    session?.refreshControlsReadiness?()
+                    Task { @MainActor [weak session] in
+                        session?.refreshControlsReadiness?()
+                    }
                 }
                 .store(in: &context.coordinator.cancellables)
         }

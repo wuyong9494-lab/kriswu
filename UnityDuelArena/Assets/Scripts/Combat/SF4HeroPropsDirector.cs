@@ -96,6 +96,7 @@ namespace BladeRift.SF4
         private bool introTrailPulseThisFrame;
         private bool introPropsActive;
         private int chainWaveFrame;
+        private int preloadGeneration;
 
         private const int ChainLinkCount = 26;
         private const int ChainRibbonSegs = 28;
@@ -109,12 +110,16 @@ namespace BladeRift.SF4
         public GameObject GetMonkeyPillar(int side) => (side >= 0 && side < 2) ? pillars[side] : null;
         public ProceduralChainRig GetChain(int side) => (side >= 0 && side < 2) ? chains[side] : null;
 
-        public async Task PreloadForFightersAsync(SF4FighterController p1, SF4FighterController p2, string assetRoot)
+        public async Task PreloadForFightersAsync(SF4FighterController p1, SF4FighterController p2, string assetRoot, Func<bool> isCancelled = null)
         {
             ClearProps();
+            int gen = preloadGeneration;
+            bool Cancelled() => this == null || gen != preloadGeneration || (isCancelled != null && isCancelled());
+
             var list = new[] { p1, p2 };
             for (int i = 0; i < 2; i++)
             {
+                if (Cancelled()) return;
                 ResetIntroFlags(i);
                 if (list[i] == null) continue;
 
@@ -123,7 +128,13 @@ namespace BladeRift.SF4
                     case HeroId.XuXiao:
                     {
                         string horsePath = FindFile(assetRoot, "DuelProp_LegionWarhorse.glb");
-                        warhorses[i] = await SF4LegionWarhorse.CreateAsync(transform, i, horsePath);
+                        var horse = await SF4LegionWarhorse.CreateAsync(transform, i, horsePath);
+                        if (Cancelled())
+                        {
+                            horse?.Dispose();
+                            return;
+                        }
+                        warhorses[i] = horse;
                         chains[i] = BuildProceduralChain(i);
                         break;
                     }
@@ -131,7 +142,13 @@ namespace BladeRift.SF4
                     case HeroId.WuYong:
                     {
                         string wuPath = FindFile(assetRoot, "DuelChar_wuYong.glb");
-                        companions[i] = await SF4ShogunCompanion.CreateAsync(transform, i, wuPath);
+                        var comp = await SF4ShogunCompanion.CreateAsync(transform, i, wuPath);
+                        if (Cancelled())
+                        {
+                            comp?.Dispose();
+                            return;
+                        }
+                        companions[i] = comp;
                         if (companions[i] != null)
                         {
                             companions[i].ResetForRound(i == 0 ? -1.55f : 1.55f, i == 0 ? 1f : -1f);
@@ -140,11 +157,18 @@ namespace BladeRift.SF4
                     }
 
                     case HeroId.SunDeng:
-                        pillars[i] = await LoadPropGlbAsync(assetRoot, "DuelProp_MonkeyPillar.glb", $"SF4_MonkeyPillar_{i}");
-                        if (pillars[i] == null) pillars[i] = BuildFallbackPillar(i);
+                    {
+                        var pil = await LoadPropGlbAsync(assetRoot, "DuelProp_MonkeyPillar.glb", $"SF4_MonkeyPillar_{i}", gen, isCancelled);
+                        if (Cancelled())
+                        {
+                            DestroySafe(pil);
+                            return;
+                        }
+                        pillars[i] = pil != null ? pil : BuildFallbackPillar(i);
                         CalibrateMonkeyPillar(pillars[i].transform);
                         pillars[i].SetActive(false);
                         break;
+                    }
 
                     case HeroId.LiuQuanwei:
                         darts[i] = BuildShadowDart(i);
@@ -1515,6 +1539,7 @@ namespace BladeRift.SF4
 
         public void ClearProps()
         {
+            preloadGeneration++;
             for (int i = 0; i < 2; i++)
             {
                 warhorses[i]?.Dispose(); warhorses[i] = null;
@@ -1560,20 +1585,39 @@ namespace BladeRift.SF4
             introCrimsonSlashFired[i] = false;
         }
 
-        private async Task<GameObject> LoadPropGlbAsync(string assetRoot, string fileName, string goName)
+        private async Task<GameObject> LoadPropGlbAsync(string assetRoot, string fileName, string goName, int gen, Func<bool> isCancelled)
         {
+            bool Cancelled() => this == null || gen != preloadGeneration || (isCancelled != null && isCancelled());
             string path = FindFile(assetRoot, fileName);
-            if (string.IsNullOrEmpty(path)) return null;
+            if (string.IsNullOrEmpty(path) || Cancelled()) return null;
             var holder = new GameObject(goName);
             holder.transform.SetParent(transform, false);
             var matGen = new SF4GltfMaterialGenerator(isHero: true);
             var gltf = new GltfImport(materialGenerator: matGen);
             var settings = new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true, AnisotropicFilterLevel = 4 };
             byte[] bytes = await Task.Run(() => File.ReadAllBytes(path));
+            if (Cancelled() || holder == null)
+            {
+                gltf.Dispose();
+                DestroySafe(holder);
+                return null;
+            }
             if (await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(path)), settings))
             {
+                if (Cancelled() || holder == null)
+                {
+                    gltf.Dispose();
+                    DestroySafe(holder);
+                    return null;
+                }
                 if (await gltf.InstantiateMainSceneAsync(holder.transform))
                 {
+                    if (Cancelled() || holder == null)
+                    {
+                        gltf.Dispose();
+                        DestroySafe(holder);
+                        return null;
+                    }
                     ownedPropGltfs.Add(gltf);
                     foreach (var r in holder.GetComponentsInChildren<Renderer>(true))
                     {

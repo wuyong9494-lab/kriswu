@@ -94,7 +94,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma multi_compile_local_fragment _ _ALPHATEST_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -185,7 +185,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 float3 cotanT = dp2perp * dUvX.x + dp1perp * dUvY.x;
                 float3 cotanB = dp2perp * dUvX.y + dp1perp * dUvY.y;
                 float cotanMax = max(dot(cotanT, cotanT), dot(cotanB, cotanB));
-                bool hasCotan = cotanMax > 1e-8;
+                bool hasCotan = cotanMax > 1e-18;
                 float cotanInv = hasCotan ? rsqrt(cotanMax) : 0.0;
 
                 float tanLenSq = dot(IN.tangentWS.xyz, IN.tangentWS.xyz);

@@ -580,7 +580,8 @@ final class DuelUnityRuntime: ObservableObject {
         isMatchPaused = false
         updateIdleTimer()
 
-        // Release hero GLBs, textures, and combat props on Unity side before pausing!
+        // Ensure Unity is briefly unpaused so its PlayerLoop drains UnloadMatch and frees 150-300 MB of GLB/GPU memory!
+        pauseUnity(false)
         sendMessage(object: "SF4NativeBridge", method: "UnloadMatch", message: "")
 
 #if canImport(UnityFramework)
@@ -599,7 +600,11 @@ final class DuelUnityRuntime: ObservableObject {
         }
 #endif
         stopMatchAudio()
-        pauseUnity(true)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard let self, !self.isArenaMounted, self.activeMountEpoch == mountEpoch else { return }
+            self.pauseUnity(true)
+        }
     }
 
     private func updateIdleTimer() {
@@ -1481,7 +1486,6 @@ struct DuelUnityHudOverlay: View {
         showingMoveList = false
         session.clearInput()
         unity.stopMatchAudio()
-        unity.pauseUnity(true)
         if let onExit { onExit() } else { dismiss() }
     }
 

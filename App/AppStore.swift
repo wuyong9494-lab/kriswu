@@ -115,6 +115,8 @@ final class AppStore: ObservableObject {
     var weeklyPlannerSyncCount: Int = 0
     /// 单条工作项的递增变更序号，防止连点 +20% 与后台拉取乱序互相覆盖或误回滚
     var weeklyWorkMutationSeq: [Int: Int] = [:]
+    /// 单条工作项在连续乐观更新前的最近服务端确认基线，确保连点离线全部失败时回滚到真实服务端值
+    var weeklyWorkBaseline: [Int: WeeklyWork] = [:]
     /// 全局工作台写入代际：任意本地写入递增，丢弃早于本次写入发起的陈旧快照拉取
     var weeklyMutationGeneration: Int = 0
     /// WorkBuddy 会话已过期，需要重新登录

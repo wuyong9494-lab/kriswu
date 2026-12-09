@@ -160,6 +160,7 @@ jobs:
         if: always()
         run: |
           if [ -n "${ASC_KEY_PATH:-}" ] && [ -f "$ASC_KEY_PATH" ]; then
+            python3 -m pip install --quiet --user --break-system-packages 'PyJWT[crypto]' || python3 -m pip install --quiet --user 'PyJWT[crypto]'
             SERIALS=$( (security find-certificate -a -c 'Apple Development' -p 2>/dev/null || true) \
               | awk '/BEGIN CERT/{n++} {print > ("/tmp/cert" n ".pem")}'; \
               for f in /tmp/cert*.pem; do if [ -s "$f" ]; then openssl x509 -in "$f" -noout -serial | cut -d= -f2; fi; done ) || true

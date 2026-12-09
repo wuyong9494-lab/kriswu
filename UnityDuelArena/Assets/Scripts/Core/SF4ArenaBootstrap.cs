@@ -37,7 +37,10 @@ namespace BladeRift.SF4
         private readonly List<GltfImport> activeGltfImports = new();
         private readonly List<Material> fallbackOwnedMaterials = new();
         private bool isLoadingMatch;
+        private int loadGeneration;
         private MatchLaunchConfig? queuedLaunchConfig;
+
+        private bool IsLoadStale(int gen) => this == null || gen != loadGeneration;
 
         private void Awake()
         {
@@ -91,6 +94,7 @@ namespace BladeRift.SF4
 
         private void OnDestroy()
         {
+            loadGeneration++;
             if (SF4NativeBridge.Instance != null)
             {
                 SF4NativeBridge.Instance.OnLaunchRequested -= HandleLaunchRequested;
@@ -115,7 +119,8 @@ namespace BladeRift.SF4
 
         private void HandleUnloadRequested()
         {
-            // Release ~150-300MB of stage/hero/beast/prop GLB textures cleanly when player exits Duel back to ShiftReminder!
+            // Invalidate any in-flight async GLB load and release ~150-300MB of stage/hero/beast/prop textures cleanly!
+            loadGeneration++;
             queuedLaunchConfig = null;
             combatEngine?.ResetBeforeReload();
             vfxPool?.ClearAll();
@@ -201,11 +206,13 @@ namespace BladeRift.SF4
             SF4NativeBridge.Instance?.NotifyLaunchAck();
             if (isLoadingMatch)
             {
-                // Queue latest launch config instead of silently dropping rapid Exit -> Re-enter!
+                // Queue latest launch config & supersede the in-flight load immediately!
                 queuedLaunchConfig = cfg;
+                loadGeneration++;
                 return;
             }
             isLoadingMatch = true;
+            int gen = ++loadGeneration;
             try
             {
                 Application.targetFrameRate = 60;
@@ -228,20 +235,18 @@ namespace BladeRift.SF4
                 fighterContainer = new GameObject("SF4_FightersRoot");
 
                 string assetRoot = ResolveAssetRoot(cfg.glbRootPath);
-                await LoadStageAsync(cfg.stageTheme, assetRoot, stageContainer.transform);
-                if (this == null) return;
+                await LoadStageAsync(cfg.stageTheme, assetRoot, stageContainer.transform, gen);
+                if (IsLoadStale(gen) || fighterContainer == null) return;
 
-                var p1 = await SpawnFighterAsync(cfg.playerHero, 0, assetRoot, fighterContainer.transform);
-                if (this == null) return;
-                var p2 = await SpawnFighterAsync(cfg.opponentHero, 1, assetRoot, fighterContainer.transform);
-                if (this == null) return;
+                var p1 = await SpawnFighterAsync(cfg.playerHero, 0, assetRoot, fighterContainer.transform, gen);
+                if (IsLoadStale(gen) || fighterContainer == null || p1 == null) return;
+                var p2 = await SpawnFighterAsync(cfg.opponentHero, 1, assetRoot, fighterContainer.transform, gen);
+                if (IsLoadStale(gen) || p1 == null || p2 == null) return;
 
-                await propsDirector.PreloadForFightersAsync(p1, p2, assetRoot);
-                if (this == null) return;
-
-                if (queuedLaunchConfig.HasValue)
+                await propsDirector.PreloadForFightersAsync(p1, p2, assetRoot, () => IsLoadStale(gen));
+                if (IsLoadStale(gen) || p1 == null || p2 == null || queuedLaunchConfig.HasValue)
                 {
-                    // Superseded mid-load — skip starting stale match and immediately reload latest request in finally!
+                    // Unloaded or superseded mid-load — never start a match with destroyed or stale fighters!
                     return;
                 }
 
@@ -340,8 +345,9 @@ namespace BladeRift.SF4
             _ => null
         };
 
-        private async Task LoadStageAsync(StageThemeId theme, string assetRoot, Transform parent)
+        private async Task LoadStageAsync(StageThemeId theme, string assetRoot, Transform parent, int gen)
         {
+            if (IsLoadStale(gen) || parent == null) return;
             string stagePath = FindGlbPath(assetRoot, StageGlbName(theme));
             if (!string.IsNullOrEmpty(stagePath))
             {
@@ -354,8 +360,18 @@ namespace BladeRift.SF4
                     AnisotropicFilterLevel = 4
                 };
                 bool ok = await LoadGlbFromDiskAsync(gltf, stagePath, importSettings);
+                if (IsLoadStale(gen) || parent == null)
+                {
+                    gltf.Dispose();
+                    return;
+                }
                 if (ok && await gltf.InstantiateMainSceneAsync(parent))
                 {
+                    if (IsLoadStale(gen) || parent == null)
+                    {
+                        gltf.Dispose();
+                        return;
+                    }
                     activeGltfImports.Add(gltf);
                     parent.position = new Vector3(-5.0f, 0f, 0f);
                     parent.rotation = Quaternion.Euler(0f, 180f, 0f);
@@ -375,6 +391,7 @@ namespace BladeRift.SF4
                 gltf.Dispose();
             }
 
+            if (IsLoadStale(gen) || parent == null) return;
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
             floor.name = "SF4_FallbackStoneFloor";
             floor.transform.SetParent(parent, false);
@@ -397,8 +414,9 @@ namespace BladeRift.SF4
             }
         }
 
-        private async Task<SF4FighterController> SpawnFighterAsync(HeroId hero, int sideIndex, string assetRoot, Transform parent)
+        private async Task<SF4FighterController> SpawnFighterAsync(HeroId hero, int sideIndex, string assetRoot, Transform parent, int gen)
         {
+            if (IsLoadStale(gen) || parent == null) return null;
             var rootGo = new GameObject($"SF4_Fighter_{sideIndex}_{hero}");
             rootGo.transform.SetParent(parent, false);
             var ctrl = rootGo.AddComponent<SF4FighterController>();
@@ -443,9 +461,19 @@ namespace BladeRift.SF4
                 };
                 if (await LoadGlbFromDiskAsync(gltf, heroPath, importSettings))
                 {
+                    if (IsLoadStale(gen) || modelHolder == null)
+                    {
+                        gltf.Dispose();
+                        return null;
+                    }
                     var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = false };
                     var instantiator = new GameObjectInstantiator(gltf, modelHolder.transform, null, instSettings);
                     loaded = await gltf.InstantiateMainSceneAsync(instantiator);
+                    if (IsLoadStale(gen) || modelHolder == null)
+                    {
+                        gltf.Dispose();
+                        return null;
+                    }
                     if (loaded)
                     {
                         activeGltfImports.Add(gltf);
@@ -458,16 +486,20 @@ namespace BladeRift.SF4
                 else gltf.Dispose();
             }
 
+            if (IsLoadStale(gen) || rootGo == null || modelHolder == null) return null;
+
             if (!loaded)
             {
                 BuildFallbackSilhouetteRig(modelHolder.transform, hero);
             }
             else if (rigMeta != null && !rigMeta.embeddedWeapons)
             {
-                await TryAttachStandaloneWeaponAsync(hero, false, rigMeta.rightWeapon, assetRoot, modelHolder.transform);
+                await TryAttachStandaloneWeaponAsync(hero, false, rigMeta.rightWeapon, assetRoot, modelHolder.transform, gen);
+                if (IsLoadStale(gen) || rootGo == null || modelHolder == null) return null;
                 if (rigMeta.leftWeapon != null)
                 {
-                    await TryAttachStandaloneWeaponAsync(hero, true, rigMeta.leftWeapon, assetRoot, modelHolder.transform);
+                    await TryAttachStandaloneWeaponAsync(hero, true, rigMeta.leftWeapon, assetRoot, modelHolder.transform, gen);
+                    if (IsLoadStale(gen) || rootGo == null || modelHolder == null) return null;
                 }
             }
 
@@ -495,10 +527,22 @@ namespace BladeRift.SF4
                     var bImport = new ImportSettings { AnimationMethod = AnimationMethod.Legacy, GenerateMipMaps = true, AnisotropicFilterLevel = 4 };
                     if (await LoadGlbFromDiskAsync(bGltf, beastPath, bImport))
                     {
+                        if (IsLoadStale(gen) || beastHolder == null || ctrl == null)
+                        {
+                            bGltf.Dispose();
+                            if (beastHolder != null) Destroy(beastHolder);
+                            return null;
+                        }
                         var bInst = new GameObjectInstantiator(bGltf, beastHolder.transform, null,
                             new InstantiationSettings { SkinUpdateWhenOffscreen = false });
                         if (await bGltf.InstantiateMainSceneAsync(bInst))
                         {
+                            if (IsLoadStale(gen) || beastHolder == null || ctrl == null)
+                            {
+                                bGltf.Dispose();
+                                if (beastHolder != null) Destroy(beastHolder);
+                                return null;
+                            }
                             activeGltfImports.Add(bGltf);
                             var bAnim = bInst.SceneInstance?.LegacyAnimation ?? beastHolder.GetComponentInChildren<Animation>(true);
                             var bClips = bGltf.GetAnimationClips();
@@ -520,13 +564,13 @@ namespace BladeRift.SF4
                             ctrl.AttachAlternateForm(beastHolder, bAnim, bClips);
                             ctrl.CaptureGroundedBaseline(isAlternate: true);
                         }
-                        else { bGltf.Dispose(); Destroy(beastHolder); }
+                        else { bGltf.Dispose(); if (beastHolder != null) Destroy(beastHolder); }
                     }
-                    else { bGltf.Dispose(); Destroy(beastHolder); }
+                    else { bGltf.Dispose(); if (beastHolder != null) Destroy(beastHolder); }
                 }
             }
 
-            return ctrl;
+            return IsLoadStale(gen) ? null : ctrl;
         }
 
         private async Task TryAttachStandaloneWeaponAsync(
@@ -534,8 +578,10 @@ namespace BladeRift.SF4
             bool leftHand,
             SF4FighterController.WeaponSocketConfig cfg,
             string assetRoot,
-            Transform modelRoot)
+            Transform modelRoot,
+            int gen)
         {
+            if (IsLoadStale(gen) || modelRoot == null) return;
             string wpnFile = StandaloneWeaponGlbName(hero, leftHand);
             if (string.IsNullOrEmpty(wpnFile)) return;
             string wpnPath = FindGlbPath(assetRoot, wpnFile);
@@ -572,7 +618,20 @@ namespace BladeRift.SF4
             var gltf = new GltfImport(materialGenerator: matGen);
             if (await LoadGlbFromDiskAsync(gltf, wpnPath, new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true, AnisotropicFilterLevel = 4 }))
             {
-                if (await gltf.InstantiateMainSceneAsync(holder)) activeGltfImports.Add(gltf);
+                if (IsLoadStale(gen) || holder == null)
+                {
+                    gltf.Dispose();
+                    return;
+                }
+                if (await gltf.InstantiateMainSceneAsync(holder))
+                {
+                    if (IsLoadStale(gen) || holder == null)
+                    {
+                        gltf.Dispose();
+                        return;
+                    }
+                    activeGltfImports.Add(gltf);
+                }
                 else gltf.Dispose();
             }
             else gltf.Dispose();

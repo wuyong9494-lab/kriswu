@@ -100,6 +100,15 @@ namespace BladeRift.SF4
             if (scale <= 0.001f)
             {
                 prevRootPos = transform.position;
+                // Re-apply frozen spring pose after LegacyAnimation.Sample() so sashes/cloaks never snap flat during hit-stop!
+                for (int i = 0; i < joints.Count; i++)
+                {
+                    var j = joints[i];
+                    if (j != null && j.hasApplied && j.bone != null)
+                    {
+                        j.bone.localRotation = j.lastFinalRot;
+                    }
+                }
                 return;
             }
 

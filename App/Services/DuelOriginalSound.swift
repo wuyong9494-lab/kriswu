@@ -63,6 +63,7 @@ final class DuelOriginalSound: NSObject {
         var peakLimiter = SFXAudioGraph.makePeakLimiter()
         var voices: [Voice] = []
         var busAttached = false
+        var startEpoch: UInt64 = 0
         var reverbPresetRaw: Int = AVAudioUnitReverbPreset.mediumHall.rawValue
         var reverbWetDryMix: Float = 11
 
@@ -187,6 +188,7 @@ final class DuelOriginalSound: NSObject {
     private var pitchSeed: UInt64 = 0x5A17_BEEF
     private var active = false
     private var interrupted = false
+    private var starting = false
     private(set) var running = false
     private var voicesInstalled = false
     private var voicesVerifiedConnected = false
@@ -208,7 +210,7 @@ final class DuelOriginalSound: NSObject {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interruption(_:)),
                            name: AVAudioSession.interruptionNotification, object: nil)
-        center.addObserver(self, selector: #selector(configurationChanged),
+        center.addObserver(self, selector: #selector(configurationChanged(_:)),
                            name: .AVAudioEngineConfigurationChange, object: nil)
         center.addObserver(self, selector: #selector(routeChanged(_:)),
                            name: AVAudioSession.routeChangeNotification, object: nil)
@@ -463,12 +465,14 @@ final class DuelOriginalSound: NSObject {
     }
 
     private func startEngine(forceRebuild: Bool = false) {
-        guard active, !interrupted, !running, voicesInstalled else { return }
+        guard active, !interrupted, !running, (!starting || forceRebuild), voicesInstalled else { return }
+        starting = true
         lifecycleEpoch &+= 1
         let epoch = lifecycleEpoch
         let g = graph
         let count = Self.voiceCount
         audioDispatchQueue.async { [weak self] in
+            g.startEpoch = epoch
             var started = false
             var allConnected = false
             do {
@@ -500,9 +504,14 @@ final class DuelOriginalSound: NSObject {
             let connected = allConnected
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if self.lifecycleEpoch == epoch {
+                    self.starting = false
+                }
                 guard self.lifecycleEpoch == epoch, self.active, !self.interrupted else {
-                    if didStart {
+                    // Roll back only if playback should stay stopped AND no newer epoch took ownership on audioDispatchQueue.
+                    if didStart && (!self.active || self.interrupted) {
                         self.audioDispatchQueue.async {
+                            guard g.startEpoch == epoch else { return }
                             for voice in g.voices { voice.player.stop() }
                             g.engine.pause()
                         }
@@ -517,6 +526,8 @@ final class DuelOriginalSound: NSObject {
 
     private func pause() {
         lifecycleEpoch &+= 1
+        let pauseEpoch = lifecycleEpoch
+        starting = false
         running = false
         voicesVerifiedConnected = false
         nextVoice = 0
@@ -524,6 +535,7 @@ final class DuelOriginalSound: NSObject {
         for i in voiceBusyUntil.indices { voiceBusyUntil[i] = 0 }
         let g = graph
         audioDispatchQueue.async {
+            g.startEpoch = pauseEpoch
             for voice in g.voices {
                 voice.player.stop()
             }
@@ -632,12 +644,20 @@ final class DuelOriginalSound: NSObject {
         }
     }
 
-    @objc nonisolated private func configurationChanged() {
+    @objc nonisolated private func configurationChanged(_ note: Notification) {
+        let senderID = (note.object as AnyObject?).map(ObjectIdentifier.init)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.pause()
-            if self.active && !self.interrupted && self.voicesInstalled {
-                self.startEngine(forceRebuild: false)
+            let g = self.graph
+            self.audioDispatchQueue.async { [weak self] in
+                guard senderID == nil || senderID == ObjectIdentifier(g.engine) else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.pause()
+                    if self.active && !self.interrupted && self.voicesInstalled {
+                        self.startEngine(forceRebuild: false)
+                    }
+                }
             }
         }
     }

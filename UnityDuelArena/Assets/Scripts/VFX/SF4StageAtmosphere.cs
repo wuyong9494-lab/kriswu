@@ -354,7 +354,7 @@ namespace BladeRift.SF4
                 if (particleMat.HasProperty("_BaseMap")) particleMat.SetTexture("_BaseMap", softDotTex);
                 if (particleMat.HasProperty("_Grid")) particleMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
                 if (particleMat.HasProperty("_Progress")) particleMat.SetFloat("_Progress", 0f);
-                if (particleMat.HasProperty("_Tint")) particleMat.SetColor("_Tint", new Color(1.75f, 1.75f, 1.75f, 1f));
+                if (particleMat.HasProperty("_Tint")) particleMat.SetVector("_Tint", new Vector4(1.75f, 1.75f, 1.75f, 1f));
                 if (particleMat.HasProperty("_SoftFade")) particleMat.SetFloat("_SoftFade", 0.25f);
                 if (particleMat.HasProperty("_SrcBlend")) particleMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
                 if (particleMat.HasProperty("_DstBlend")) particleMat.SetFloat("_DstBlend", (float)BlendMode.One);
@@ -431,7 +431,7 @@ namespace BladeRift.SF4
             }
             if (particleMat != null && particleMat.HasProperty("_Tint"))
             {
-                particleMat.SetColor("_Tint", hdrMatTint);
+                particleMat.SetVector("_Tint", new Vector4(hdrMatTint.r, hdrMatTint.g, hdrMatTint.b, hdrMatTint.a));
             }
 
             var colOverLife = ambientParticles.colorOverLifetime;

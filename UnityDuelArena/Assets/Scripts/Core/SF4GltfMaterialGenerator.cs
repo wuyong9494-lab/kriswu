@@ -335,8 +335,8 @@ namespace BladeRift.SF4
             if (applyST)
             {
                 bool flipY = gltf.IsTextureYFlipped(texIndex);
-                mat.SetTextureScale(propId, flipY ? new Vector2(1f, -1f) : Vector2.one);
-                mat.SetTextureOffset(propId, flipY ? new Vector2(0f, 1f) : Vector2.zero);
+                mat.SetTextureScale(BaseMapId, flipY ? new Vector2(1f, -1f) : Vector2.one);
+                mat.SetTextureOffset(BaseMapId, flipY ? new Vector2(0f, 1f) : Vector2.zero);
             }
             return true;
         }

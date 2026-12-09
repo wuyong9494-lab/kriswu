@@ -320,6 +320,9 @@ extension AppStore {
         }
 
         // 按单条工作项递增序号：连点 +20% 时绝不被前一个晚归请求覆盖或整包回滚！
+        if weeklyWorkBaseline[currentWork.id] == nil {
+            weeklyWorkBaseline[currentWork.id] = currentWork
+        }
         let nextSeq = (weeklyWorkMutationSeq[currentWork.id] ?? 0) &+ 1
         weeklyWorkMutationSeq[currentWork.id] = nextSeq
         weeklyMutationGeneration &+= 1
@@ -345,11 +348,14 @@ extension AppStore {
         do {
             let confirmed = try await WorkBuddyPlannerClient.shared.updateWork(id: currentWork.id, patch: patch)
             // 仅当本次请求仍是该条工作项的最新一次修改时才回写服务端记录，防止连点回跳
-            if weeklyWorkMutationSeq[currentWork.id] == nextSeq, let confirmed {
-                var merged = weeklyPlanner.snapshot
-                if let idx = merged.works.firstIndex(where: { $0.id == confirmed.id }) {
-                    merged.works[idx] = confirmed
-                    weeklyPlanner.snapshot = merged
+            if weeklyWorkMutationSeq[currentWork.id] == nextSeq {
+                weeklyWorkBaseline.removeValue(forKey: currentWork.id)
+                if let confirmed {
+                    var merged = weeklyPlanner.snapshot
+                    if let idx = merged.works.firstIndex(where: { $0.id == confirmed.id }) {
+                        merged.works[idx] = confirmed
+                        weeklyPlanner.snapshot = merged
+                    }
                 }
             }
             weeklyPlanner.lastSync = Date()
@@ -369,11 +375,12 @@ extension AppStore {
             }
             return true
         } catch {
-            // 仅回滚本条工作项（且仅当它仍是最新一次点击），绝不误抹其他工作项或后续连点
+            // 仅回滚本条工作项到连续点击前的服务端确认基线（且仅当它仍是最新一次点击）
             if weeklyWorkMutationSeq[currentWork.id] == nextSeq {
+                let baseline = weeklyWorkBaseline.removeValue(forKey: currentWork.id) ?? currentWork
                 var restored = weeklyPlanner.snapshot
                 if let idx = restored.works.firstIndex(where: { $0.id == currentWork.id }) {
-                    restored.works[idx] = currentWork
+                    restored.works[idx] = baseline
                     weeklyPlanner.snapshot = restored
                 }
             }

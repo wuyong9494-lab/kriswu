@@ -70,7 +70,9 @@ vertex DuelM3VertexOut duelMetal3SkinnedVertex(
     out.position = frame.viewProj * wp;
     out.worldPos = wp.xyz;
     out.worldNormal = normalize(skinRot * in.normal);
-    out.worldTangent = float4(normalize(skinRot * in.tangent.xyz), in.tangent.w);
+    float3 rawTan = skinRot * in.tangent.xyz;
+    float tanLenSq = dot(rawTan, rawTan);
+    out.worldTangent = float4((tanLenSq > 1e-8) ? (rawTan * rsqrt(tanLenSq)) : float3(0.0), in.tangent.w);
     out.uv = in.uv;
     return out;
 }
@@ -139,6 +141,7 @@ fragment half4 duelMetal3ForwardPlusFragment(
     float3 B = cross(N, T) * (in.worldTangent.w < 0.0 ? -1.0 : 1.0);
     float3 nm = normalTex.sample(linearSampler, in.uv).xyz * 2.0 - 1.0;
     nm.xy *= mat.sheenAndSSS.w;
+    nm.z = max(0.05, nm.z);
     N = normalize(T * nm.x + B * nm.y + N * nm.z);
 
     float3 V = normalize(frame.cameraPos.xyz - in.worldPos);
@@ -155,7 +158,9 @@ fragment half4 duelMetal3ForwardPlusFragment(
     }
 
     float3 L = normalize(frame.keyLightDirIntensity.xyz);
-    float3 H = normalize(V + L);
+    float3 rawH = V + L;
+    float hLenSq = dot(rawH, rawH);
+    float3 H = (hLenSq > 1e-6) ? (rawH * rsqrt(hLenSq)) : N;
     float ndv = max(dot(N, V), 1e-4);
     float ndl = saturate(dot(N, L));
     float ndh = saturate(dot(N, H));

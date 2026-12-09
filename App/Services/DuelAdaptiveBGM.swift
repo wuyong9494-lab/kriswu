@@ -26,6 +26,7 @@ final class DuelAdaptiveBGM: NSObject {
         var eq = AVAudioUnitEQ(numberOfBands: 1)
         var peakLimiter = BGMAudioGraph.makePeakLimiter()
         var installed = false
+        var startEpoch: UInt64 = 0
 
         static func makePeakLimiter() -> AVAudioUnitEffect {
             let desc = AudioComponentDescription(
@@ -126,6 +127,7 @@ final class DuelAdaptiveBGM: NSObject {
     private var isPaused = false
     private var interrupted = false
     private var secondaryAudioSilenced = false
+    private var starting = false
     private var running = false
     private var shadowWorldAmount: Float = 0
     private var matchPointIntensity: Float = 0
@@ -136,7 +138,7 @@ final class DuelAdaptiveBGM: NSObject {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interruption(_:)),
                            name: AVAudioSession.interruptionNotification, object: nil)
-        center.addObserver(self, selector: #selector(configurationChanged),
+        center.addObserver(self, selector: #selector(configurationChanged(_:)),
                            name: .AVAudioEngineConfigurationChange, object: nil)
         center.addObserver(self, selector: #selector(routeChanged(_:)),
                            name: AVAudioSession.routeChangeNotification, object: nil)
@@ -163,8 +165,7 @@ final class DuelAdaptiveBGM: NSObject {
         guard theme != activeStageTheme || baseBuffer == nil else { return }
         activeStageTheme = theme
         if let cached = cachedStageBuffers[theme] {
-            let wasRunning = running
-            if wasRunning { stopPlayback() }
+            if running || starting { stopPlayback() }
             baseBuffer = cached.base
             intenseBuffer = cached.intense
             if shouldPlayNow {
@@ -176,7 +177,7 @@ final class DuelAdaptiveBGM: NSObject {
         synthesisTask = nil
         baseBuffer = nil
         intenseBuffer = nil
-        if running { stopPlayback() }
+        if running || starting { stopPlayback() }
         prewarmAsync()
     }
 
@@ -364,8 +365,9 @@ final class DuelAdaptiveBGM: NSObject {
     }
 
     private func startPlayback(forceRebuild: Bool = false) {
-        guard shouldPlayNow, !running,
+        guard shouldPlayNow, !running, (!starting || forceRebuild),
               graphInstalled, let baseBuffer, let intenseBuffer else { return }
+        starting = true
         applyMixParameters()
         lifecycleEpoch &+= 1
         let epoch = lifecycleEpoch
@@ -377,6 +379,7 @@ final class DuelAdaptiveBGM: NSObject {
         )
         bgmQueue.async { [weak self] in
             let g = payload.graph
+            g.startEpoch = epoch
             var started = false
             do {
                 try DuelAudioSessionCoordinator.activateAmbientSession()
@@ -406,9 +409,14 @@ final class DuelAdaptiveBGM: NSObject {
             let didStart = started
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if self.lifecycleEpoch == epoch {
+                    self.starting = false
+                }
                 guard self.lifecycleEpoch == epoch, self.shouldPlayNow else {
-                    if didStart {
+                    // Roll back only if BGM should remain stopped AND no newer epoch took ownership on bgmQueue.
+                    if didStart && !self.shouldPlayNow {
                         self.bgmQueue.async {
+                            guard g.startEpoch == epoch else { return }
                             g.basePlayer.stop()
                             g.intensePlayer.stop()
                             g.engine.pause()
@@ -424,10 +432,13 @@ final class DuelAdaptiveBGM: NSObject {
 
     private func stopPlayback() {
         lifecycleEpoch &+= 1
+        let stopEpoch = lifecycleEpoch
+        starting = false
         running = false
         guard graphInstalled else { return }
         let g = graph
         bgmQueue.async {
+            g.startEpoch = stopEpoch
             guard g.installed else { return }
             g.basePlayer.stop()
             g.intensePlayer.stop()
@@ -454,12 +465,20 @@ final class DuelAdaptiveBGM: NSObject {
         }
     }
 
-    @objc nonisolated private func configurationChanged() {
+    @objc nonisolated private func configurationChanged(_ note: Notification) {
+        let senderID = (note.object as AnyObject?).map(ObjectIdentifier.init)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.stopPlayback()
-            if self.shouldPlayNow {
-                self.startPlayback(forceRebuild: false)
+            let g = self.graph
+            self.bgmQueue.async { [weak self] in
+                guard senderID == nil || senderID == ObjectIdentifier(g.engine) else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.stopPlayback()
+                    if self.shouldPlayNow {
+                        self.startPlayback(forceRebuild: false)
+                    }
+                }
             }
         }
     }

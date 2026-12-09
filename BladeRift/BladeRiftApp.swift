@@ -35,9 +35,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             queue: .main
         ) { _ in
             MainActor.assumeIsolated {
-                DuelCascadeurCharacterAsset.clearCache()
-                DuelEnvironmentAssetCache.shared.clearCache()
-                DuelHeroPortraitRenderer.clearCache()
+                DuelCascadeurCharacterAsset.evictMemoryCaches()
+                DuelEnvironmentAssetCache.evictMemoryCaches()
+                DuelHeroPortraitRenderer.shared.evictMemoryCaches()
                 DuelAdaptiveBGM.shared.evictInactiveStageBuffers()
                 DuelUnityRuntime.handleMemoryWarningIfBooted()
             }

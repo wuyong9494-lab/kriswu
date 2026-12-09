@@ -467,30 +467,38 @@ namespace BladeRift.SF4.Editor
                     HitFeel.SkipIntro();
                     Props.EndIntroAndCleanup(Engine.Fighters);
                 }
-                // Let any lingering hitstop/stun/move settle via neutral ticks first
+                // Clear engine buffers, hitstop, combo counters, choreographies & AI state before resetting fighters
+                Engine.ResetTransientStateForTest();
                 P1.Health = P1.MaxHealth;
                 P2.Health = P2.MaxHealth;
                 P1.GuardMeter = 1000;
                 P2.GuardMeter = 1000;
                 P1.Energy = p1Energy;
                 P2.Energy = p2Energy;
-                P1.CurrentMove = MoveId.None; P1.MoveAge = 0; P1.MoveConnected = false; P1.MoveHitsLanded = 0; P1.QueuedNextCombo = false;
-                P2.CurrentMove = MoveId.None; P2.MoveAge = 0; P2.MoveConnected = false; P2.MoveHitsLanded = 0; P2.QueuedNextCombo = false;
+                P1.CurrentMove = MoveId.None; P1.MoveAge = 0; P1.MoveChargeTicks = 0; P1.MoveConnected = false; P1.MoveHitsLanded = 0; P1.QueuedNextCombo = false; P1.MoveStartedAirborne = false;
+                P2.CurrentMove = MoveId.None; P2.MoveAge = 0; P2.MoveChargeTicks = 0; P2.MoveConnected = false; P2.MoveHitsLanded = 0; P2.QueuedNextCombo = false; P2.MoveStartedAirborne = false;
                 P1.StunTicks = 0; P2.StunTicks = 0;
                 P1.KnockdownTicks = 0; P2.KnockdownTicks = 0;
+                P1.KnockdownBouncePending = false; P2.KnockdownBouncePending = false;
                 P1.InvulnTicks = 0; P2.InvulnTicks = 0;
+                P1.ThrowInvulnTicks = 0; P2.ThrowInvulnTicks = 0;
                 P1.GuardLockoutTicks = 0; P2.GuardLockoutTicks = 0;
                 P1.ParryWindowTicks = 0; P2.ParryWindowTicks = 0;
+                P1.ParryCooldownTicks = 0; P2.ParryCooldownTicks = 0;
                 P1.RangedCooldownTicks = 0; P2.RangedCooldownTicks = 0;
                 P1.DarkIncarnationReviveTicks = 0; P2.DarkIncarnationReviveTicks = 0;
                 P1.IsMonkeyPerched = false; P2.IsMonkeyPerched = false;
                 P1.MonkeyPerchTicks = 0; P2.MonkeyPerchTicks = 0;
+                P1.MonkeyPerchRiseTicks = 0; P2.MonkeyPerchRiseTicks = 0;
+                P1.JuggleHitsTaken = 0; P2.JuggleHitsTaken = 0;
+                P1.WallSplatUsed = false; P2.WallSplatUsed = false;
                 P1.IaidoChargeTicks = 0; P2.IaidoChargeTicks = 0;
                 P1.Velocity = Vector3.zero; P2.Velocity = Vector3.zero;
                 P1.Facing = 1f; P2.Facing = -1f;
                 P1.IsGuarding = false; P2.IsGuarding = false;
                 P1.IsCrouching = false; P2.IsCrouching = false;
                 P1.ClearIntroPose(); P2.ClearIntroPose();
+                P1.ClearGrappleVictimPose(); P2.ClearGrappleVictimPose();
 
                 if (p1Beast && P1.Hero == HeroId.LiuQuanwei && !P1.IsBeastForm)
                 {
@@ -502,8 +510,8 @@ namespace BladeRift.SF4.Editor
                 }
 
                 float half = separation * 0.5f;
-                P1.transform.position = new Vector3(-half, 0f, 0f);
-                P2.transform.position = new Vector3(half, 0f, 0f);
+                P1.SnapSimPosition(new Vector3(-half, 0f, 0f));
+                P2.SnapSimPosition(new Vector3(half, 0f, 0f));
                 Props.ResetRoundCombatProps(Engine.Fighters);
 
                 // Run 4 neutral settle ticks so idle animations & blade segments initialize cleanly
@@ -511,9 +519,10 @@ namespace BladeRift.SF4.Editor
                 {
                     Engine.StepDeterministicFixedTick(default, default);
                 }
-                // Re-place at exact requested separation after settle
-                P1.transform.position = new Vector3(-half, 0f, 0f);
-                P2.transform.position = new Vector3(half, 0f, 0f);
+                // Re-place at exact requested separation after settle (updating simPos too!)
+                Engine.ResetTransientStateForTest();
+                P1.SnapSimPosition(new Vector3(-half, 0f, 0f));
+                P2.SnapSimPosition(new Vector3(half, 0f, 0f));
                 P1.ResetBladeSample();
                 P2.ResetBladeSample();
             }
@@ -662,7 +671,7 @@ namespace BladeRift.SF4.Editor
             }
             else if (hero == HeroId.SunDeng)
             {
-                // Perch on 1.88m Pillar -> Plunge onto opponent -> land cleanly at Y=0!
+                // Perch on 1.68m flush Pillar -> Plunge onto opponent -> land cleanly at Y=0!
                 h.PrepareCleanBout(1.65f, p1Beast: false);
                 int startHp = h.P2.Health;
                 float peakPerchY = 0f;
@@ -677,7 +686,7 @@ namespace BladeRift.SF4.Editor
                     peakPerchY = Mathf.Max(peakPerchY, h.P1.transform.position.y);
                     minPostPlungeY = Mathf.Min(minPostPlungeY, h.P1.transform.position.y);
                 }
-                if (peakPerchY < 1.72f) errors.Add($"{tag} Monkey Pillar Perch failed to ascend to 1.88m (peakY={peakPerchY:F2}m)!");
+                if (peakPerchY < 1.62f) errors.Add($"{tag} Monkey Pillar Perch failed to ascend to 1.68m (peakY={peakPerchY:F2}m)!");
                 if (minPostPlungeY < -0.001f || Mathf.Abs(h.P1.transform.position.y) > 0.01f)
                     errors.Add($"{tag} Monkey Ascension Plunge grounding broken (minY={minPostPlungeY:F3}m, endY={h.P1.transform.position.y:F3}m)!");
                 if (h.P2.Health >= startHp)
@@ -1206,8 +1215,8 @@ namespace BladeRift.SF4.Editor
                 {
                     h.Engine.StepDeterministicFixedTick(default, default);
                 }
-                h.P1.transform.position = new Vector3(-0.63f, 0f, 0f);
-                h.P2.transform.position = new Vector3(0.63f, 0f, 0f);
+                h.P1.SnapSimPosition(new Vector3(-0.63f, 0f, 0f));
+                h.P2.SnapSimPosition(new Vector3(0.63f, 0f, 0f));
                 h.P2.Health = 80;
                 // Put P2 in hitstun (as if mid-combo) so tactical AI doesn't interrupt/throw P1 during Heavy startup!
                 h.P2.StunTicks = 30;
@@ -1249,8 +1258,8 @@ namespace BladeRift.SF4.Editor
                 {
                     h.Engine.StepDeterministicFixedTick(default, default);
                 }
-                h.P1.transform.position = new Vector3(-0.63f, 0f, 0f);
-                h.P2.transform.position = new Vector3(0.63f, 0f, 0f);
+                h.P1.SnapSimPosition(new Vector3(-0.63f, 0f, 0f));
+                h.P2.SnapSimPosition(new Vector3(0.63f, 0f, 0f));
                 h.P2.IsMonkeyPerched = false;
                 h.P2.MonkeyPerchTicks = 0;
                 h.P2.Health = 80;
@@ -1277,8 +1286,8 @@ namespace BladeRift.SF4.Editor
             using (var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot))
             {
                 h.PrepareCleanBout(1.10f);
-                h.P1.transform.position = new Vector3(3.15f, 0f, 0f);
-                h.P2.transform.position = new Vector3(4.25f, 0f, 0f);
+                h.P1.SnapSimPosition(new Vector3(3.15f, 0f, 0f));
+                h.P2.SnapSimPosition(new Vector3(4.25f, 0f, 0f));
                 float minCornerSep = 999f;
                 for (int t = 0; t < 48; t++)
                 {
@@ -1304,8 +1313,8 @@ namespace BladeRift.SF4.Editor
 
                 // Equal-X tie-break preserving opposing facings
                 h.PrepareCleanBout(1.20f);
-                h.P1.transform.position = new Vector3(0f, 0f, 0f);
-                h.P2.transform.position = new Vector3(0f, 0f, 0f);
+                h.P1.SnapSimPosition(new Vector3(0f, 0f, 0f));
+                h.P2.SnapSimPosition(new Vector3(0f, 0f, 0f));
                 for (int t = 0; t < 4; t++) h.Engine.StepDeterministicFixedTick(default, default);
                 float tieSep = Mathf.Abs(h.P2.transform.position.x - h.P1.transform.position.x);
                 if (tieSep < 0.84f || h.P1.Facing * h.P2.Facing >= 0f)
@@ -1951,20 +1960,22 @@ namespace BladeRift.SF4.Editor
                     errors.Add($"Test 19B WakeupThrowInvuln FAILED: Frame-0 wakeup throw bypassed ThrowInvulnTicks (hpLost={hpWake - h.P2.Health})!");
                 }
 
-                // 19C. Blockstun exit ThrowInvulnTicks == 6 rejects Frame-0 post-blockstun tick-throw!
+                // 19C. Blockstun exit ThrowInvulnTicks == 8 rejects Frame-0 post-blockstun tick-throw (including buffered quickThrow)!
                 h.PrepareCleanBout(1.12f);
                 h.P2.IsGuarding = true;
                 h.P2.StunTicks = 6;
                 h.P2.StunInitialTicks = 14;
                 int hpBlk = h.P2.Health;
-                for (int t = 0; t < 24; t++)
+                bool grappledIn19C = false;
+                for (int t = 0; t < 50; t++)
                 {
                     var p1In = t == 6 ? new FighterInputState { quickThrowPressed = true } : default;
                     h.Engine.StepDeterministicFixedTick(p1In, new FighterInputState { guardHeld = true });
+                    if (h.P2.IsGrappleVictim) grappledIn19C = true;
                 }
-                if (h.P2.Health < hpBlk)
+                if (grappledIn19C || h.P2.Health < hpBlk)
                 {
-                    errors.Add($"Test 19C BlockstunThrowInvuln FAILED: Post-blockstun tick-throw bypassed ThrowInvulnTicks (hpLost={hpBlk - h.P2.Health})!");
+                    errors.Add($"Test 19C BlockstunThrowInvuln FAILED: Post-blockstun tick-throw bypassed ThrowInvulnTicks (grappled={grappledIn19C}, hpLost={hpBlk - h.P2.Health})!");
                 }
                 Debug.Log("[SF4AutoTest] 19. Wakeup & blockstun 1-frame guard + ThrowInvulnTicks verified!");
             }
@@ -2027,7 +2038,7 @@ namespace BladeRift.SF4.Editor
                     errors.Add($"Test 21A RetainerGuardable FAILED: hpLost={hpG - h.P2.Health}, guard={h.P2.GuardMeter}/{guardG}!");
                 }
 
-                // 21B. Parriable (fresh guard as Retainer enters Strike1 -> 0 HP, energy gain >= 15, companion retracts!)
+                // 21B. Parriable (fresh guard as Retainer enters Strike -> 0 HP, energy gain >= 15, companion retracts to Recover!)
                 h.PrepareCleanBout(2.35f);
                 int hpP = h.P2.Health, energyP = h.P2.Energy;
                 var comp = h.Props.GetCompanion(0);
@@ -2036,7 +2047,7 @@ namespace BladeRift.SF4.Editor
                 for (int t = 0; t < 95; t++)
                 {
                     var p1In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
-                    if (!triggeredFreshGuard && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Strike1)
+                    if (!triggeredFreshGuard && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Strike)
                     {
                         triggeredFreshGuard = true;
                     }
@@ -2044,7 +2055,7 @@ namespace BladeRift.SF4.Editor
                         ? new FighterInputState { guardHeld = true }
                         : new FighterInputState { moveX = -1 };
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
-                    if (triggeredFreshGuard && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Retracting && h.P2.Energy >= energyP + 15)
+                    if (triggeredFreshGuard && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Recover && h.P2.Energy >= energyP + 15)
                     {
                         parriedRetainer = true;
                     }
@@ -2064,9 +2075,10 @@ namespace BladeRift.SF4.Editor
                     h.P2.GuardLockoutTicks = 2;
                     var p1In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
                     FighterInputState p2In = default;
-                    if (!jumped && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Approach && Mathf.Abs(comp.WorldX - h.P2.transform.position.x) < 1.95f)
+                    if (!jumped && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Windup && Mathf.Abs(comp.WorldX - h.P2.transform.position.x) < 1.95f)
                     {
                         p2In.vertical = 1;
+                        p2In.moveX = -1;
                         jumped = true;
                     }
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
@@ -2077,20 +2089,22 @@ namespace BladeRift.SF4.Editor
                     errors.Add($"Test 21C RetainerJumpable FAILED: jumped={jumped}, peakY={peakJumpY:F2}m, hpLost={hpJ - h.P2.Health}, guard={h.P2.GuardMeter}/{guardJ}!");
                 }
 
-                // 21D. Gated during Hitstun & Knockdown (must NOT trigger RangedCooldownTicks!)
+                // 21D. Gated during Hitstun & Knockdown (must NOT trigger Companion raid or cooldown!)
                 h.PrepareCleanBout(2.35f);
+                var compD = h.Props.GetCompanion(0);
                 h.P1.StunTicks = 20;
                 h.Engine.StepDeterministicFixedTick(new FighterInputState { rangedPressed = true }, default);
-                if (h.P1.RangedCooldownTicks > 0)
+                if (compD != null && (compD.CooldownTicks > 0 || compD.Phase != SF4ShogunCompanion.CompanionPhase.Follow))
                 {
-                    errors.Add("Test 21D RetainerHitstunGate FAILED: Wu Yong cast Retainer during hitstun!");
+                    errors.Add($"Test 21D RetainerHitstunGate FAILED: Wu Yong cast Retainer during hitstun (cd={compD.CooldownTicks}, phase={compD.Phase})!");
                 }
                 h.PrepareCleanBout(2.35f);
+                compD = h.Props.GetCompanion(0);
                 h.P1.KnockdownTicks = 30;
                 h.Engine.StepDeterministicFixedTick(new FighterInputState { rangedPressed = true }, default);
-                if (h.P1.RangedCooldownTicks > 0)
+                if (compD != null && (compD.CooldownTicks > 0 || compD.Phase != SF4ShogunCompanion.CompanionPhase.Follow))
                 {
-                    errors.Add("Test 21D RetainerKnockdownGate FAILED: Wu Yong cast Retainer during knockdown!");
+                    errors.Add($"Test 21D RetainerKnockdownGate FAILED: Wu Yong cast Retainer during knockdown (cd={compD.CooldownTicks}, phase={compD.Phase})!");
                 }
                 Debug.Log("[SF4AutoTest] 21. Wu Yong Retainer guard/parry/jump/stun-gate verified!");
             }
@@ -2100,7 +2114,7 @@ namespace BladeRift.SF4.Editor
             // -----------------------------------------------------------------
             using (var h = new TestHarness(HeroId.SunDeng, HeroId.WuYong, assetRoot))
             {
-                // 22A. 6-tick smooth perch climb (mid-rise y strictly between 0.15m and 1.75m, reaches >=1.82m by tick 7)
+                // 22A. 6-tick smooth perch climb (mid-rise y strictly between 0.15m and 1.55m, reaches >=1.62m flush atop 1.53m pillar by tick 7)
                 h.PrepareCleanBout(2.20f);
                 float tick2Y = 0f, tick7Y = 0f;
                 for (int t = 0; t < 10; t++)
@@ -2110,9 +2124,9 @@ namespace BladeRift.SF4.Editor
                     if (t == 2) tick2Y = h.P1.transform.position.y;
                     if (t == 7) tick7Y = h.P1.transform.position.y;
                 }
-                if (tick2Y <= 0.15f || tick2Y >= 1.75f || tick7Y < 1.82f)
+                if (tick2Y <= 0.15f || tick2Y >= 1.55f || tick7Y < 1.62f)
                 {
-                    errors.Add($"Test 22A SunDengSmoothPerch FAILED: tick2Y={tick2Y:F2}m (expected 0.15..1.75), tick7Y={tick7Y:F2}m (expected >=1.82)!");
+                    errors.Add($"Test 22A SunDengSmoothPerch FAILED: tick2Y={tick2Y:F2}m (expected 0.15..1.55), tick7Y={tick7Y:F2}m (expected >=1.62)!");
                 }
 
                 // 22B. Distance-gated perch evasion: opponent whiffing Jab at 3.20m (>2.45m) MUST NOT grant free +14 evade energy!

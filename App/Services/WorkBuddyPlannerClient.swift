@@ -720,8 +720,9 @@ actor WorkBuddyPlannerClient {
                     throw CancellationError()
                 }
                 let code = (error as? URLError)?.code
+                // session 已开启 waitsForConnectivity，.timedOut / .notConnectedToInternet 说明持续无网，不再叠加 3×35s 重试
                 let isTransientSocket: Bool = (method == "GET")
-                    ? (code == .networkConnectionLost || code == .timedOut || code == .notConnectedToInternet || code == .cannotConnectToHost)
+                    ? (code == .networkConnectionLost || code == .cannotConnectToHost)
                     : (code == .networkConnectionLost)
                 if attempt < maxAttempts && isTransientSocket {
                     try? await Task.sleep(nanoseconds: UInt64(attempt) * 350_000_000)
