@@ -1205,11 +1205,14 @@ namespace BladeRift.SF4.Editor
                 h.P1.transform.position = new Vector3(-0.63f, 0f, 0f);
                 h.P2.transform.position = new Vector3(0.63f, 0f, 0f);
                 h.P2.Health = 80;
+                // Put P2 in hitstun (as if mid-combo) so tactical AI doesn't interrupt/throw P1 during Heavy startup!
+                h.P2.StunTicks = 30;
+                h.P2.StunInitialTicks = 30;
                 int hudBeforeKo = h.Engine.HudEmitCount;
                 float minKoPelvisY = 999f;
                 bool hitStopStuckOnKo = false;
 
-                for (int f = 0; f < 220; f++)
+                for (int f = 0; f < 160; f++)
                 {
                     var p1In = f == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
                     h.Engine.StepDeterministicIntroFrame(1f / 60f, p1In);
@@ -1245,11 +1248,13 @@ namespace BladeRift.SF4.Editor
                 h.P1.transform.position = new Vector3(-0.63f, 0f, 0f);
                 h.P2.transform.position = new Vector3(0.63f, 0f, 0f);
                 h.P2.Health = 80;
-                for (int f = 0; f < 220; f++)
+                h.P2.StunTicks = 30;
+                h.P2.StunInitialTicks = 30;
+                for (int f = 0; f < 160; f++)
                 {
                     var p1In = f == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
                     h.Engine.StepDeterministicIntroFrame(1f / 60f, p1In);
-                    if (h.Engine.IsMatchOver && f > 120) break;
+                    if (h.Engine.IsMatchOver && f > 95) break;
                 }
                 float endMatchPelvisY = h.P2.PelvisTransform != null ? h.P2.PelvisTransform.position.y : 0f;
                 if (!h.Engine.IsMatchOver || !h.Engine.LastHudSnapshot.matchOver || h.Engine.LastHudSnapshot.winnerIndex != 0)
@@ -1271,7 +1276,8 @@ namespace BladeRift.SF4.Editor
                 float minCornerSep = 999f;
                 for (int t = 0; t < 48; t++)
                 {
-                    var p1In = new FighterInputState { moveX = 1, weaponPressed = (t == 15) };
+                    // Walk relentlessly into cornered defender + strike with KickForward (avoids intentional 0.78m Throw clinch!)
+                    var p1In = new FighterInputState { moveX = 1, kickPressed = (t == 15) };
                     h.Engine.StepDeterministicFixedTick(p1In, default);
                     minCornerSep = Mathf.Min(minCornerSep, Mathf.Abs(h.P2.transform.position.x - h.P1.transform.position.x));
                 }
@@ -1285,8 +1291,10 @@ namespace BladeRift.SF4.Editor
                     var p1In = t < 2 ? new FighterInputState { vertical = 1, moveX = 1 } : new FighterInputState { moveX = 1 };
                     h.Engine.StepDeterministicFixedTick(p1In, default);
                 }
-                if (h.P1.transform.position.x <= h.P2.transform.position.x + 0.25f)
-                    errors.Add($"Pushbox-JumpOver FAILED: Jumping P1 got blocked instead of crossing over P2 (p1.x={h.P1.transform.position.x:F2}, p2.x={h.P2.transform.position.x:F2})!");
+                float jumpEndP1X = h.P1.transform.position.x;
+                float jumpEndP2X = h.P2.transform.position.x;
+                if (jumpEndP1X <= jumpEndP2X + 0.25f)
+                    errors.Add($"Pushbox-JumpOver FAILED: Jumping P1 got blocked instead of crossing over P2 (p1.x={jumpEndP1X:F2}, p2.x={jumpEndP2X:F2})!");
 
                 // Equal-X tie-break preserving opposing facings
                 h.PrepareCleanBout(1.20f);
@@ -1297,7 +1305,7 @@ namespace BladeRift.SF4.Editor
                 if (tieSep < 0.84f || h.P1.Facing * h.P2.Facing >= 0f)
                     errors.Add($"Pushbox-TieBreak FAILED: sep={tieSep:F3}m, facings=({h.P1.Facing},{h.P2.Facing})!");
 
-                Debug.Log($"[SF4AutoTest] 2. Pushbox/Corner/JumpOver verified: minCornerSep={minCornerSep:F2}m, jumpOverX=({h.P1.transform.position.x:F2} vs {h.P2.transform.position.x:F2}), tieSep={tieSep:F2}m");
+                Debug.Log($"[SF4AutoTest] 2. Pushbox/Corner/JumpOver verified: minCornerSep={minCornerSep:F2}m, jumpOverX=({jumpEndP1X:F2} vs {jumpEndP2X:F2}), tieSep={tieSep:F2}m");
             }
 
             // -----------------------------------------------------------------
@@ -1376,16 +1384,17 @@ namespace BladeRift.SF4.Editor
             // -----------------------------------------------------------------
             using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
             {
-                // Wu Yong WeaponDown -> ShogunDespotism combo link!
+                // Wu Yong WeaponDown -> ShogunDespotism combo link (on first non-hitstop tick after hit-confirm)!
                 h.PrepareCleanBout(1.38f, p1Energy: 80);
                 int hpBeforeArt = 0;
                 bool firedArt = false;
+                bool sawDespotismMove = false;
                 bool wdKnockedDown = false;
-                for (int t = 0; t < 130; t++)
+                for (int t = 0; t < 145; t++)
                 {
                     FighterInputState p1In = default;
                     if (t == 0) p1In = new FighterInputState { weaponPressed = true, vertical = -1 };
-                    else if (!firedArt && h.P1.CurrentMove == MoveId.WeaponDown && h.P1.MoveConnected)
+                    else if (!firedArt && h.P1.CurrentMove == MoveId.WeaponDown && h.P1.MoveConnected && h.Engine.HitStopTicks == 0)
                     {
                         if (h.P2.KnockdownTicks > 0) wdKnockedDown = true;
                         hpBeforeArt = h.P2.Health;
@@ -1394,10 +1403,12 @@ namespace BladeRift.SF4.Editor
                     }
                     if (t < 30) h.P2.GuardLockoutTicks = 2;
                     h.Engine.StepDeterministicFixedTick(p1In, default);
+                    if (h.P1.CurrentMove == MoveId.ShogunDespotism) sawDespotismMove = true;
                 }
                 if (wdKnockedDown) errors.Add("WuYong WeaponDown FAILED: knocked defender down instead of keeping standing for Stage-1 Shadow Art link!");
-                if (!firedArt || h.P2.Health >= hpBeforeArt)
-                    errors.Add($"WuYong WeaponDown->ShogunDespotism FAILED: fired={firedArt}, artDmg={hpBeforeArt - h.P2.Health}!");
+                if (!firedArt || !sawDespotismMove || h.P2.Health >= hpBeforeArt)
+                    errors.Add($"WuYong WeaponDown->ShogunDespotism FAILED: fired={firedArt}, enteredArt={sawDespotismMove}, artDmg={hpBeforeArt - h.P2.Health}!");
+                Debug.Log($"[SF4AutoTest] 5. WuYong WeaponDown->ShogunDespotism verified: enteredArt={sawDespotismMove}, artDmg={hpBeforeArt - h.P2.Health}");
 
                 // Standalone ShogunDespotism at 1.95m (telekinetic pull!)
                 h.PrepareCleanBout(1.95f, p1Energy: 60);

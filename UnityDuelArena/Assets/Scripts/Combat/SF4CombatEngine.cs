@@ -1395,8 +1395,8 @@ namespace BladeRift.SF4
                 f.QueuedNextCombo = true;
             }
 
-            // Hit-Confirm Cancel Tree: ONLY when move connected (NEVER cancel into another move on whiff!)
-            if (f.MoveConnected && f.MoveAge >= data.startup + data.active && f.MoveAge <= data.startup + data.active + data.recovery / 2)
+            // Hit-Confirm Cancel Tree: opens IMMEDIATELY on hit so players can cleanly cancel normals into Shadow Arts / Ultimates!
+            if (f.MoveConnected && f.MoveAge >= data.startup && f.MoveAge <= data.startup + data.active + data.recovery / 2)
             {
                 if (input.shadowPressed && CanCastShadowOrUltimate(f))
                 {
@@ -1813,7 +1813,11 @@ namespace BladeRift.SF4
                 ShowCallout("撞墙反弹！", 0.65f);
             }
 
-            v.x *= 0.86f;
+            // Grounded friction stops knockback crisply; mid-air preserves parabolic jump arc so forward jumps cleanly vault opponents!
+            float xDamp = p.y <= 0.01f
+                ? 0.86f
+                : ((f.StunTicks > 0 || f.KnockdownTicks > 0) ? 0.96f : 0.992f);
+            v.x *= xDamp;
             if (Mathf.Abs(v.x) < 0.02f) v.x = 0f;
             p.x = Mathf.Clamp(p.x, -ArenaHalfWidth, ArenaHalfWidth);
             f.transform.position = p;
@@ -2697,7 +2701,7 @@ namespace BladeRift.SF4
             Vector3 p1 = fighters[1].transform.position;
 
             // Airborne vertical clearance: jumping or Monkey-Pillar fighters cross cleanly OVER grounded opponents!
-            if (Mathf.Abs(p0.y - p1.y) >= 0.80f) return;
+            if (Mathf.Abs(p0.y - p1.y) >= 0.42f) return;
 
             // Active pass-through frames ONLY (never lingering through recovery!)
             bool bypass = (fighters[0].CurrentMove == MoveId.RollForward && fighters[0].MoveAge < 16)

@@ -1319,14 +1319,32 @@ namespace BladeRift.SF4
                 if (isDownOrDefeated)
                 {
                     // REAL GROUNDED KNOCKDOWN / KO PRONE:
-                    // Do NOT run lowSoleY lift here (it previously levitated prone fighters +35cm in mid-air!).
-                    // Only keep pelvis/head from clipping under the floor, and settle prone bodies flush to the stone!
+                    // Settle prone bodies flush to the courtyard stone while keeping boots/ankles above Y = -0.05m!
                     bool flatPronePhase = (IsDefeatedNow && koFallProgress >= 0.55f)
                         || (KnockdownTicks > 24 && (KnockdownInitialTicks - KnockdownTicks) >= 16);
+                    float kdSoleY = GetLowestSoleWorldY();
                     if (flatPronePhase && pelvisBone != null && pelvisBone.position.y > 0.34f)
                     {
-                        float drop = Mathf.Min(0.45f, pelvisBone.position.y - 0.22f);
-                        mPos.y -= drop;
+                        float maxSafeDrop = Mathf.Max(0f, kdSoleY + 0.05f);
+                        float drop = Mathf.Min(maxSafeDrop, Mathf.Min(0.42f, pelvisBone.position.y - 0.24f));
+                        if (drop > 0f)
+                        {
+                            mPos.y -= drop;
+                            modelRoot.localPosition = mPos;
+                            kdSoleY -= drop;
+                        }
+                    }
+                    if (!flatPronePhase && kdSoleY < -0.02f)
+                    {
+                        // During initial fall & final getup, feet are still planted/tilting — never allow underground sink!
+                        mPos.y += Mathf.Min(0.80f, -0.02f - kdSoleY);
+                        modelRoot.localPosition = mPos;
+                    }
+                    else if (flatPronePhase && kdSoleY < -0.055f)
+                    {
+                        // Keep boots/ankles flush with the stone (never sinking underground!)
+                        float lift = Mathf.Min(0.65f, -0.055f - kdSoleY);
+                        mPos.y += lift;
                         modelRoot.localPosition = mPos;
                     }
                     if (pelvisBone != null && pelvisBone.position.y < 0.09f)
