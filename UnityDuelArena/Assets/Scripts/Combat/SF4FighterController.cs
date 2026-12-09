@@ -2270,13 +2270,15 @@ namespace BladeRift.SF4
             const float capeLen = 1.24f;
             float segLen = capeLen / (boneCount - 1);
 
-            bool needReset = !paladinCapeHasPrevPos || Vector3.SqrMagnitude(anchorPos - paladinCapeNodePos[0]) > 2.25f;
+            bool needReset = !paladinCapeHasPrevPos || Vector3.SqrMagnitude(anchorPos - paladinCapeNodePos[0]) > 0.14f;
             if (needReset)
             {
                 for (int b = 0; b < boneCount; b++)
                 {
-                    Vector3 restPos = anchorPos + new Vector3(-fwdWorld.x * (b * 0.055f), -b * segLen, 0f);
-                    restPos.y = Mathf.Max(0.06f, restPos.y);
+                    float backStep = proneNow ? (b * 0.08f) : (b * (introPoseActive && introRiderWeight > 0.1f ? 0.19f : 0.075f));
+                    float downStep = proneNow ? (b * 0.04f) : (b * segLen * (introPoseActive && introRiderWeight > 0.1f ? 0.78f : 0.96f));
+                    Vector3 restPos = anchorPos + new Vector3(-fwdWorld.x * backStep, -downStep, 0f);
+                    restPos.y = Mathf.Max(proneNow ? 0.035f : 0.06f, restPos.y);
                     paladinCapeNodePos[b] = restPos;
                     paladinCapeNodePrevPos[b] = restPos;
                 }
@@ -2287,11 +2289,11 @@ namespace BladeRift.SF4
             if (dt > 0.0001f)
             {
                 Vector3 anchorVel = (anchorPos - paladinCapeNodePos[0]) / dt;
-                float fwdSpeed = proneNow ? 0f : Mathf.Max(0f, Vector3.Dot(anchorVel, fwdWorld));
-                float gallopWind = (!proneNow && introPoseActive && introRiderWeight > 0.1f) ? 8.5f : 0f;
-                float actionWind = (!proneNow && CurrentMove != MoveId.None) ? 3.2f : 0f;
-                float airWind = (!proneNow && transform.position.y > 0.12f) ? 4.2f : 0f;
-                float backPushAccel = proneNow ? 1.2f : (2.6f + fwdSpeed * 2.4f + gallopWind + actionWind + airWind);
+                float fwdSpeed = proneNow ? 0f : Mathf.Clamp(Vector3.Dot(anchorVel, fwdWorld), 0f, 7.5f);
+                float gallopWind = (!proneNow && introPoseActive && introRiderWeight > 0.1f) ? 6.8f : 0f;
+                float actionWind = (!proneNow && CurrentMove != MoveId.None) ? 2.8f : 0f;
+                float airWind = (!proneNow && transform.position.y > 0.12f) ? 3.5f : 0f;
+                float backPushAccel = proneNow ? 0.0f : (2.2f + fwdSpeed * 1.9f + gallopWind + actionWind + airWind);
 
                 paladinCapeNodePos[0] = anchorPos;
                 paladinCapeNodePrevPos[0] = anchorPos;
@@ -2301,18 +2303,19 @@ namespace BladeRift.SF4
                 {
                     Vector3 cur = paladinCapeNodePos[b];
                     Vector3 prev = paladinCapeNodePrevPos[b];
-                    Vector3 vel = (cur - prev) * 0.86f;
-                    float sway = proneNow ? 0f : Mathf.Sin(statePulseTime * 4.4f - b * 0.92f) * (1.25f + b * 0.55f);
+                    Vector3 vel = Vector3.ClampMagnitude((cur - prev) * 0.82f, 0.085f);
+                    float sway = proneNow ? 0f : Mathf.Sin(statePulseTime * 4.2f - b * 0.90f) * (1.10f + b * 0.45f);
                     Vector3 accel = new Vector3(
                         -fwdWorld.x * (backPushAccel + sway),
-                        -16.5f,
-                        Mathf.Cos(statePulseTime * 3.1f - b * 0.7f) * (proneNow ? 0f : 0.45f));
+                        proneNow ? -28.0f : -18.5f,
+                        Mathf.Cos(statePulseTime * 3.1f - b * 0.7f) * (proneNow ? 0f : 0.35f));
 
                     paladinCapeNodePrevPos[b] = cur;
                     paladinCapeNodePos[b] = cur + vel + accel * dtSq;
                 }
 
-                // 3-iteration distance, back-body clearance, and courtyard floor-plane constraints
+                // 3-iteration distance, gravity droop, back-body clearance, and courtyard floor-plane constraints
+                float floorClamp = proneNow ? 0.035f : 0.06f;
                 for (int iter = 0; iter < 3; iter++)
                 {
                     paladinCapeNodePos[0] = anchorPos;
@@ -2326,12 +2329,17 @@ namespace BladeRift.SF4
                         }
                         else
                         {
-                            paladinCapeNodePos[b] = paladinCapeNodePos[b - 1] + new Vector3(-fwdWorld.x * 0.04f, -segLen, 0f);
+                            paladinCapeNodePos[b] = paladinCapeNodePos[b - 1] + new Vector3(-fwdWorld.x * 0.05f, -segLen, 0f);
                         }
 
-                        // Keep standing cape safely behind Xu Xiao's back armor & greaves (ZERO forward clip-through!)
+                        // Heavy velvet cloak streams heroically diagonally behind shoulders — NEVER rockets vertically skyward!
                         if (!proneNow)
                         {
+                            float maxNodeY = paladinCapeNodePos[b - 1].y - segLen * 0.28f;
+                            if (paladinCapeNodePos[b].y > maxNodeY)
+                            {
+                                paladinCapeNodePos[b].y = maxNodeY;
+                            }
                             float minBack = b * 0.055f;
                             float backDist = Vector3.Dot(paladinCapeNodePos[b] - anchorPos, -fwdWorld);
                             if (backDist < minBack)
@@ -2341,9 +2349,9 @@ namespace BladeRift.SF4
                         }
 
                         // Never penetrate the stone floor!
-                        if (paladinCapeNodePos[b].y < 0.06f)
+                        if (paladinCapeNodePos[b].y < floorClamp)
                         {
-                            paladinCapeNodePos[b].y = 0.06f;
+                            paladinCapeNodePos[b].y = floorClamp;
                         }
                     }
                 }

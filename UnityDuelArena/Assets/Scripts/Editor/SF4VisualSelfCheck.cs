@@ -2683,10 +2683,9 @@ namespace BladeRift.SF4.Editor
                 vfx?.SpawnGoldenCloud(sunPos + new Vector3(0.52f, 0.42f, -0.05f), 1.85f, 0.72f);
                 vfx?.SpawnLightning(sunPos + new Vector3(0.58f, 1.52f, -0.08f), goldSig * 1.45f, 2.95f, 0.44f);
                 vfx?.SpawnGroundFissure(sunPos, 1f, goldSig, 1.38f, 1.85f);
-                // Liu Quanwei Shadow Beast: Compact Ferocious Triple Indigo-Violet Claw Rip + Dual-Layer 3D Jagged Abyssal Lightning!
+                // Liu Quanwei Shadow Beast: Ferocious Triple Curved Tapered Violet Claw Rip + 32-Segment Fractal Abyssal Lightning!
                 vfx?.SpawnBeastClawRip(beastPos + Vector3.up * 1.08f, -1f, heavy: true);
                 vfx?.SpawnLightning(beastPos + new Vector3(-0.14f, 1.52f, -0.08f), beastSig * 1.45f, 2.85f, 0.44f);
-                vfx?.SpawnStateRing(beastPos + Vector3.up * 1.12f, new Color(1.45f, 0.45f, 3.2f, 1f), 0.24f, 1.05f, 0.34f);
             }
             else if (special == ScenarioSpecial.GuardBreakKickAndArmor)
             {
