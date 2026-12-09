@@ -286,7 +286,7 @@ namespace BladeRift.SF4
                         knockback = 1.72f,
                         armorStart = hasArmor ? 7 : -1, armorEnd = hasArmor ? st + 4 : -1,
                         lungeSpeed = lunge, lungeStartTick = 5, lungeEndTick = st + 6,
-                        knocksDown = true, breaksBlock = true,
+                        knocksDown = true, breaksBlock = fullIaido,
                         isHigh = false
                     };
                 }

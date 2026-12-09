@@ -241,22 +241,25 @@ namespace BladeRift.SF4
                     Color baseCol = mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor") : Color.white;
                     if (mn.Contains("wpn") || mn.Contains("weapon") || mn.Contains("katana") || mn.Contains("odachi") || mn.Contains("blade"))
                     {
-                        mat.SetColor("_BaseColor", baseCol * new Color(0.55f, 0.72f, 0.90f, 1f));
-                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.92f);
-                        if (mat.HasProperty("_Roughness")) mat.SetFloat("_Roughness", 0.22f);
+                        mat.SetColor("_BaseColor", baseCol * new Color(0.42f, 0.56f, 0.72f, 1f));
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.94f);
+                        if (mat.HasProperty("_Roughness")) mat.SetFloat("_Roughness", 0.20f);
+                        if (mat.HasProperty("_WeaponGlowColor")) mat.SetVector("_WeaponGlowColor", new Vector4(0.32f, 1.45f, 2.25f, 1f));
+                        if (mat.HasProperty("_WeaponGlow")) mat.SetFloat("_WeaponGlow", 0.55f);
                     }
                     else if (mn.Contains("cloth") || mn.Contains("tie") || mn.Contains("sash") || mn.Contains("belt") || mn.Contains("skirt"))
                     {
-                        mat.SetColor("_BaseColor", baseCol * new Color(0.24f, 0.30f, 0.44f, 1f));
+                        mat.SetColor("_BaseColor", baseCol * new Color(0.10f, 0.12f, 0.18f, 1f));
                     }
                     else
                     {
-                        mat.SetColor("_BaseColor", baseCol * new Color(0.34f, 0.42f, 0.56f, 1f));
-                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", Mathf.Max(0.68f, mat.GetFloat("_Metallic")));
-                        if (mat.HasProperty("_Roughness")) mat.SetFloat("_Roughness", Mathf.Min(0.36f, mat.GetFloat("_Roughness")));
+                        // Authentic dark obsidian-lacquer shadow samurai phantom (NOT a bright neon blue toy!)
+                        mat.SetColor("_BaseColor", baseCol * new Color(0.14f, 0.17f, 0.24f, 1f));
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", Mathf.Max(0.74f, mat.GetFloat("_Metallic")));
+                        if (mat.HasProperty("_Roughness")) mat.SetFloat("_Roughness", Mathf.Min(0.34f, mat.GetFloat("_Roughness")));
                     }
-                    if (mat.HasProperty("_RimPower")) mat.SetFloat("_RimPower", 2.35f);
-                    if (mat.HasProperty("_RimIntensity")) mat.SetFloat("_RimIntensity", 1.55f);
+                    if (mat.HasProperty("_RimPower")) mat.SetFloat("_RimPower", 3.4f);
+                    if (mat.HasProperty("_RimIntensity")) mat.SetFloat("_RimIntensity", 0.42f);
                 }
                 r.sharedMaterials = mats;
                 armorRenderers.Add(r);
@@ -523,10 +526,12 @@ namespace BladeRift.SF4
                         strikeHitApplied = false;
                         Facing = oppX >= WorldX ? 1f : -1f;
                         Vector3 slashPos = new Vector3(WorldX + Facing * 0.62f, 1.18f, 0.12f);
+                        Color wuyongCol = SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.45f;
                         vfx?.SpawnSlash3D(slashPos, Quaternion.Euler(-16f, Facing >= 0f ? 0f : 180f, 22f),
-                            SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.35f, scale: 1.05f, duration: 0.24f, wide: false);
+                            wuyongCol, scale: 0.78f, duration: 0.22f, wide: false);
+                        vfx?.SpawnSlashGash(slashPos + new Vector3(Facing * 0.28f, 0.04f, -0.04f), Facing >= 0f ? -26f : 26f, wuyongCol, 1.35f, 0.20f);
                         float pan = Mathf.Clamp(WorldX / 4.0f, -0.7f, 0.7f);
-                        SF4NativeBridge.Instance?.EmitSound("odachiSlice", 0.90f, pan);
+                        SF4NativeBridge.Instance?.EmitSound("odachiSlice", 0.90f, pan, 1.04f);
                     }
                     break;
                 }
@@ -562,10 +567,12 @@ namespace BladeRift.SF4
                         strikeHitApplied = false;
                         Facing = opponent.transform.position.x >= WorldX ? 1f : -1f;
                         Vector3 slash2Pos = new Vector3(WorldX + Facing * 0.64f, 1.12f, 0.08f);
+                        Color cyanFlash = new Color(0.55f, 2.35f, 3.60f, 1f);
                         vfx?.SpawnSlash3D(slash2Pos, Quaternion.Euler(18f, Facing >= 0f ? 0f : 180f, -26f),
-                            new Color(0.55f, 2.35f, 3.60f, 1f), scale: 1.12f, duration: 0.26f, wide: false);
+                            cyanFlash, scale: 0.82f, duration: 0.24f, wide: false);
+                        vfx?.SpawnSlashGash(slash2Pos + new Vector3(Facing * 0.30f, -0.02f, -0.04f), Facing >= 0f ? 28f : -28f, cyanFlash, 1.48f, 0.22f);
                         float pan = Mathf.Clamp(WorldX / 4.0f, -0.7f, 0.7f);
-                        SF4NativeBridge.Instance?.EmitSound("odachiSlice", 0.94f, pan);
+                        SF4NativeBridge.Instance?.EmitSound("odachiSlice", 0.94f, pan, 1.12f);
                     }
                     break;
                 }
@@ -737,21 +744,24 @@ namespace BladeRift.SF4
             lastShadowBlend = shadowBlend;
 
             // Direct unique material update (restores 100% URP SRP Batcher; linear HDR via SetVector!)
+            // Keep armor body dark obsidian-charcoal with a razor spectral edge (ZERO neon-blue plastic washout!)
+            float safeRim = Mathf.Clamp(rimStrength * 0.34f, 0.22f, 0.92f);
+            float safeShadow = Mathf.Clamp(shadowBlend * 0.32f, 0.08f, 0.30f);
             Vector4 rimVec = isCrimson
-                ? new Vector4(2.40f, 0.32f, 0.25f, 1f)
-                : new Vector4(0.32f, 1.88f, 2.55f, 1f);
+                ? new Vector4(1.95f, 0.28f, 0.18f, 1f)
+                : new Vector4(0.22f, 1.35f, 1.95f, 1f);
             for (int i = 0; i < armorMaterials.Count; i++)
             {
                 var mat = armorMaterials[i];
                 if (mat == null) continue;
                 mat.SetVector(RimColorProp, rimVec);
-                mat.SetFloat(RimIntensityProp, rimStrength);
-                mat.SetFloat(ShadowBlendProp, shadowBlend);
+                mat.SetFloat(RimIntensityProp, safeRim);
+                mat.SetFloat(ShadowBlendProp, safeShadow);
                 mat.SetFloat(ImpactFlashProp, 0f);
             }
             Vector4 eyeVec = isCrimson
-                ? new Vector4(2.8f, 0.42f, 0.30f, 1f)
-                : new Vector4(0.55f, 2.35f, 2.85f, 1f);
+                ? new Vector4(3.0f, 0.38f, 0.22f, 1f)
+                : new Vector4(0.42f, 2.25f, 2.95f, 1f);
             for (int i = 0; i < eyeMaterials.Count; i++)
             {
                 if (eyeMaterials[i] != null && eyeMaterials[i].HasProperty(EmissionColorProp))

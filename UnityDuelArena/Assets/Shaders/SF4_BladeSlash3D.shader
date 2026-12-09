@@ -103,28 +103,29 @@ Shader "BladeRift/URP/SF4_BladeSlash3D"
                     lifeFade = smoothstep(1.0h, 0.64h, _Progress);
                 }
 
-                // 1. Dark sumi-e ink brush wake (creates crisp dark-fantasy silhouette contrast — ZERO plastic neon!)
-                half inkBand = smoothstep(0.10h, 0.56h, IN.uv.y) * smoothstep(0.98h, 0.80h, IN.uv.y);
-                half inkShape = smoothstep(0.24h, 0.68h, inkBand * (0.48h + 0.78h * erode));
-                half inkAlpha = saturate(inkShape * 0.72h * arcMask * lifeFade * IN.color.a);
+                // 1. Subtle dark sumi-e ink brush wake strictly behind the luminous edge (carves contrast WITHOUT plastic cutout!)
+                half inkBand = smoothstep(0.08h, 0.44h, IN.uv.y) * smoothstep(0.84h, 0.62h, IN.uv.y);
+                half inkTailMask = (_IsRibbonTrail > 0.5h) ? smoothstep(0.95h, 0.55h, IN.uv.x) : 1.0h;
+                half inkShape = smoothstep(0.26h, 0.72h, inkBand * (0.45h + 0.75h * erode));
+                half inkAlpha = saturate(inkShape * 0.36h * inkTailMask * arcMask * lifeFade * IN.color.a);
 
-                // 2. Razor-sharp hot forged-steel leading edge + dry-brush energy streaks
-                half bladeEdge = smoothstep(0.84h, 0.955h, IN.uv.y) * smoothstep(1.0h, 0.965h, IN.uv.y) * (0.85h + 0.45h * brush);
-                half streakWake = smoothstep(0.28h, 0.86h, IN.uv.y) * smoothstep(0.99h, 0.88h, IN.uv.y)
-                                * smoothstep(0.32h, 0.82h, brush * (0.55h + 0.65h * erode)) * 0.78h;
-                half flecks = smoothstep(0.74h, 0.94h, spatter) * smoothstep(0.18h, 0.85h, IN.uv.y) * 0.55h;
-                half glowMask = saturate((bladeEdge * 1.25h + streakWake + flecks) * arcMask * lifeFade * IN.color.a);
+                // 2. Razor-sharp hot forged-steel leading filament + silky brushed energy streaks (100% ADDITIVE SrcA = 0!)
+                half bladeEdge = smoothstep(0.76h, 0.94h, IN.uv.y) * smoothstep(1.0h, 0.955h, IN.uv.y) * (0.90h + 0.38h * brush);
+                half innerSheen = smoothstep(0.20h, 0.82h, IN.uv.y) * smoothstep(0.99h, 0.84h, IN.uv.y)
+                                * smoothstep(0.28h, 0.82h, brush * (0.58h + 0.62h * erode)) * 0.72h;
+                half flecks = smoothstep(0.74h, 0.94h, spatter) * smoothstep(0.16h, 0.88h, IN.uv.y) * 0.48h;
+                half glowMask = saturate((bladeEdge * 1.35h + innerSheen + flecks) * arcMask * lifeFade * IN.color.a);
 
-                // Premultiplied dual-layer output: opaque charcoal ink attenuates background (alpha=inkAlpha),
-                // while luminous core & dry-brush streaks blaze cleanly on top without washing out into pastel!
-                half coreWeight = saturate(bladeEdge * 1.35h + flecks * 0.50h);
+                // True dual-mode premultiplied blend (Blend One OneMinusSrcAlpha):
+                // - alpha = inkAlpha ONLY -> background is darkened subtly by charcoal wake, NEVER occluded by luminous core!
+                // - luminous core + energy streaks add cleanly over fighters & arena with crisp ACES HDR bloom!
+                half coreWeight = saturate(bladeEdge * 1.25h + flecks * 0.42h);
                 half3 accent = _EdgeColor.rgb * IN.color.rgb;
                 half3 hotCore = _CoreColor.rgb * IN.color.rgb;
                 half3 glowCol = lerp(accent, hotCore, coreWeight);
 
-                half finalAlpha = saturate(max(inkAlpha, glowMask * 0.92h));
-                half3 premulRgb = clamp(_InkColor.rgb * inkAlpha + glowCol * glowMask, half3(0.0h, 0.0h, 0.0h), half3(5.0h, 5.0h, 5.0h));
-                return half4(premulRgb, finalAlpha);
+                half3 premulRgb = clamp(_InkColor.rgb * inkAlpha + glowCol * glowMask, half3(0.0h, 0.0h, 0.0h), half3(5.5h, 5.5h, 5.5h));
+                return half4(premulRgb, inkAlpha);
             }
             ENDHLSL
         }

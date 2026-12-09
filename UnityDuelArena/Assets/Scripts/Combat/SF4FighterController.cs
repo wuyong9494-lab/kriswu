@@ -108,6 +108,8 @@ namespace BladeRift.SF4
         {
             public readonly List<Renderer> renderers = new();
             public readonly List<Material> uniqueMaterials = new();
+            public readonly List<Material> weaponMaterials = new();
+            public readonly List<Material> beastVeinMaterials = new();
             public List<SF4SpringBone.ClothJoint> springJoints;
             public Transform pelvisBone;
             public Vector3 pelvisRestLocalPos;
@@ -119,6 +121,7 @@ namespace BladeRift.SF4
             public Quaternion bicepsTwistRightRestRot;
             public Transform spineBone;
             public Transform chestBone;
+            public Transform neckBone;
             public Transform headBone;
             public Vector3 headLocalUpAxis = Vector3.up;
             public bool hasHeadLocalUpAxis;
@@ -132,6 +135,9 @@ namespace BladeRift.SF4
             public Transform weaponBaseBone;
             public Transform weaponBaseMarker;
             public Transform weaponTipMarker;
+            public Transform leftWeaponBaseBone;
+            public Transform leftWeaponBaseMarker;
+            public Transform leftWeaponTipMarker;
             public Transform footRightBone;
             public Transform footLeftBone;
             public Transform soleLeftMarker;
@@ -164,6 +170,7 @@ namespace BladeRift.SF4
         private Quaternion bicepsTwistRightRestRot;
         private Transform spineBone;
         private Transform chestBone;
+        private Transform neckBone;
         private Transform headBone;
         private Transform handLeftBone;
         private Transform upperArmRightBone;
@@ -175,23 +182,34 @@ namespace BladeRift.SF4
         private Transform weaponBaseBone;
         private Transform weaponBaseMarker;
         private Transform weaponTipMarker;
+        private Transform leftWeaponBaseBone;
+        private Transform leftWeaponBaseMarker;
+        private Transform leftWeaponTipMarker;
         private Transform footRightBone;
         private Transform footLeftBone;
         private Transform soleLeftMarker;
         private Transform soleRightMarker;
         private Transform contactShadowDisc;
         private SF4BladeRibbonTrail bladeTrail;
+        private SF4BladeRibbonTrail leftBladeTrail;
+        private GameObject telegraphGlintGo;
+        private Material telegraphGlintMat;
         private SF4SpringBone springBone;
         private HeroRigMetadata savedRigMeta;
 
         private readonly List<Renderer> heroRenderers = new();
         private readonly List<Material> activeUniqueMaterials = new();
+        private readonly List<Material> activeWeaponMaterials = new();
+        private readonly List<Material> activeBeastVeinMaterials = new();
         private bool materialStateInitialized;
         private float lastAppliedFlash = -1f;
         private Vector4 lastAppliedFlashCol;
         private float lastAppliedShadow = -1f;
         private Vector4 lastAppliedRimCol;
         private float lastAppliedRimInt = -1f;
+        private float lastAppliedWeaponGlow = -1f;
+        private Vector4 lastAppliedWeaponGlowCol;
+        private float lastAppliedVeinPulse = -1f;
 
         private Animation legacyAnim;
         private Dictionary<string, string> clipLookup = new(StringComparer.OrdinalIgnoreCase);
@@ -218,23 +236,28 @@ namespace BladeRift.SF4
         private float lastScaledDt = 0.016f;
         private bool pendingCombatTrailEmit;
         private Color pendingCombatTrailColor;
+        private Color? pendingCombatTrailCore;
         private float pendingCombatTrailLife = 0.22f;
         private bool pendingCombatTrailStep;
         private float pendingCombatTrailStepDt;
+        private bool wasHitStopFrozen;
 
-        // Live grapple / impale / chain-whip victim pose override
+        // Live grapple / impale / chain-whip victim & attacker additive bone choreography
         public bool IsGrappleVictim { get; private set; }
         public bool IsDefeatedNow { get; private set; }
         public bool KnockdownBouncePending { get; set; }
         private float grappleRollPitchDeg;
         private float grappleYawOffset;
         private float koFallProgress;
+        private int attackerChoreoMode; // 0=none, 1=WuYong Impale Hoist/Fling, 2=XuXiao Chain Whip
+        private float attackerChoreoProgress;
 
-        // Visual polish & hit-feel state
+        // Visual polish & underdamped 3-zone bone hit-feel state
         private float impactFlashWeight;
         private Color impactFlashColor = new Color(1.35f, 1.05f, 0.55f, 1f);
-        private float hitRecoilAngle;
-        private float hitRecoilVel;
+        private float recoilPos; // Underdamped 2nd-order impulse spring (k=504, c=21.6 -> zeta=0.48)
+        private float recoilVel;
+        private int recoilZone = 1; // 0=High(Headshot), 1=Mid(Torso Crunch), 2=Low(Sweep), 3=Guard
         private float crouchBlend;
         private Vector3 prevWeaponBase;
         private Vector3 prevWeaponTip;
@@ -247,12 +270,11 @@ namespace BladeRift.SF4
         private Vector3 headLocalUpAxis = Vector3.up;
         private bool hasHeadLocalUpAxis;
 
-        // Xu Xiao Royal White Paladin 5-Bone Flowing Cape
+        // Xu Xiao Royal White Paladin 5-Bone World-Space Gravity-Draped Flowing Cape
         private GameObject paladinCapeGo;
         private Transform[] paladinCapeBones;
-        private float[] paladinCapeAngles;
-        private float[] paladinCapeAngVels;
-        private Vector3 paladinCapePrevAnchorPos;
+        private Vector3[] paladinCapeNodePos;
+        private Vector3[] paladinCapeNodePrevPos;
         private bool paladinCapeHasPrevPos;
         private readonly List<UnityEngine.Object> paladinCapeOwnedAssets = new();
 
@@ -261,6 +283,9 @@ namespace BladeRift.SF4
         private static readonly int ShadowBlendProp = Shader.PropertyToID("_ShadowWorldBlend");
         private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
         private static readonly int RimIntensityProp = Shader.PropertyToID("_RimIntensity");
+        private static readonly int WeaponGlowProp = Shader.PropertyToID("_WeaponGlow");
+        private static readonly int WeaponGlowColorProp = Shader.PropertyToID("_WeaponGlowColor");
+        private static readonly int VeinPulseProp = Shader.PropertyToID("_VeinPulse");
 
         public Transform LeftHandTransform => handLeftBone != null ? handLeftBone : spineBone;
         public Transform ChestTransform => chestBone != null ? chestBone : spineBone;
@@ -312,6 +337,11 @@ namespace BladeRift.SF4
             BuildContactShadowDisc();
             bladeTrail?.Dispose();
             bladeTrail = new SF4BladeRibbonTrail(transform.parent != null ? transform.parent : transform, $"SF4_BladeTrail_{sideIndex}");
+            leftBladeTrail?.Dispose();
+            leftBladeTrail = Hero == HeroId.LiuQuanwei
+                ? new SF4BladeRibbonTrail(transform.parent != null ? transform.parent : transform, $"SF4_LeftBladeTrail_{sideIndex}")
+                : null;
+            BuildTelegraphGlint();
 
             springBone = gameObject.GetComponent<SF4SpringBone>() ?? gameObject.AddComponent<SF4SpringBone>();
             baseRigCache.springJoints = SF4SpringBone.BuildJointList(modelRoot);
@@ -559,23 +589,20 @@ namespace BladeRift.SF4
             IsDefeatedNow = false;
             koFallProgress = 0f;
             KnockdownBouncePending = false;
-            hitRecoilAngle = 0f;
-            hitRecoilVel = 0f;
+            recoilPos = 0f;
+            recoilVel = 0f;
+            recoilZone = 1;
             impactFlashWeight = 0f;
             crouchBlend = 0f;
             desiredLocomotionClip = "";
             materialStateInitialized = false;
             pendingCombatTrailEmit = false;
             pendingCombatTrailStep = false;
+            wasHitStopFrozen = false;
+            attackerChoreoMode = 0;
+            attackerChoreoProgress = 0f;
             paladinCapeHasPrevPos = false;
-            if (paladinCapeAngles != null && paladinCapeAngVels != null)
-            {
-                for (int b = 0; b < paladinCapeAngles.Length; b++)
-                {
-                    paladinCapeAngles[b] = 9f + b * 2.5f;
-                    paladinCapeAngVels[b] = 0f;
-                }
-            }
+            if (telegraphGlintGo != null) telegraphGlintGo.SetActive(false);
             springBone?.ResetState();
             ClearGrappleVictimPose();
             SetIntroWeaponTrail(null);
@@ -585,6 +612,18 @@ namespace BladeRift.SF4
                 modelRoot.localRotation = Quaternion.identity;
                 modelRoot.localPosition = new Vector3(0f, groundModelBaseY, 0f);
             }
+        }
+
+        public void SetAttackerChoreoPose(int mode, float progress)
+        {
+            attackerChoreoMode = mode;
+            attackerChoreoProgress = Mathf.Clamp01(progress);
+        }
+
+        public void ClearAttackerChoreoPose()
+        {
+            attackerChoreoMode = 0;
+            attackerChoreoProgress = 0f;
         }
 
         public void SetAnimationsPaused(bool paused)
@@ -706,10 +745,11 @@ namespace BladeRift.SF4
 
         public void TriggerHitRecoil(float directionSign, bool heavy, bool highHit = false, bool lowHit = false, bool armorAbsorbed = false)
         {
+            _ = directionSign;
             impactFlashColor = armorAbsorbed
-                ? new Color(1.75f, 1.85f, 2.15f, 1f) // SF4 steel-white unbreakable armor flash!
-                : new Color(1.45f, 1.05f, 0.50f, 1f);
-            impactFlashWeight = heavy ? 0.92f : 0.62f;
+                ? new Color(2.15f, 2.30f, 2.65f, 1f) // Crisp steel-white unbreakable armor flash!
+                : (heavy ? new Color(2.55f, 1.55f, 0.58f, 1f) : new Color(1.95f, 1.38f, 0.62f, 1f));
+            impactFlashWeight = armorAbsorbed ? 0.85f : (heavy ? 1.00f : 0.74f);
             if (armorAbsorbed) return;
 
             LastHitWasHigh = highHit;
@@ -717,17 +757,17 @@ namespace BladeRift.SF4
 
             if (KnockdownTicks > 0)
             {
-                // Knockdown handles its own full fall/prone/getup arc — zero competing upper-body recoil!
-                hitRecoilVel = 0f;
-                hitRecoilAngle = 0f;
-                PlayNormalizedClip("knockdown", fade: 0.05f, forceRestart: true, loop: false);
+                recoilPos = 0f;
+                recoilVel = 0f;
+                PlayNormalizedClip("knockdown", fade: 0.04f, forceRestart: true, loop: false);
                 return;
             }
 
-            // Fighter-local torso recoil (pitchAxis already incorporates Facing: negative = lean backward away from attacker!)
-            float localDir = (Facing >= 0f ? 1f : -1f) * (directionSign >= 0f ? 1f : -1f);
-            hitRecoilVel = localDir * (heavy ? 12f : 8f);
-            hitRecoilAngle = Mathf.Clamp(hitRecoilAngle + localDir * (heavy ? 10f : 6f), -16f, 16f);
+            // Seed underdamped 2nd-order impulse spring (k=504, c=21.6 -> zeta=0.48, matches Pre-Unity anatomical punch!)
+            recoilZone = highHit ? 0 : (lowHit ? 2 : 1);
+            float w = heavy ? 1.24f : 0.82f;
+            recoilPos = Mathf.Clamp(recoilPos + 0.54f * w, 0f, 1.42f);
+            recoilVel = 40.8f * w;
 
             if (highHit)
             {
@@ -745,11 +785,11 @@ namespace BladeRift.SF4
 
         public void TriggerGuardImpactFlash()
         {
-            impactFlashColor = new Color(0.85f, 1.45f, 2.0f, 1f);
-            impactFlashWeight = Mathf.Max(impactFlashWeight, 0.18f);
-            // pitchAxis already incorporates Facing: negative always pitches torso backward away from blocked strike on BOTH P1 & P2!
-            hitRecoilVel = -6f;
-            hitRecoilAngle = Mathf.Clamp(hitRecoilAngle - 4f, -10f, 10f);
+            impactFlashColor = new Color(0.82f, 1.85f, 2.65f, 1f);
+            impactFlashWeight = Mathf.Max(impactFlashWeight, 0.62f);
+            recoilZone = 3; // Guard impact: forearm shock kick + crisp brace lean!
+            recoilPos = Mathf.Clamp(recoilPos + 0.44f, 0f, 1.05f);
+            recoilVel = 28.5f;
         }
 
         public void PlayMoveAnimation(MoveId move)
@@ -780,11 +820,11 @@ namespace BladeRift.SF4
             }
             if (isDefeated)
             {
-                // Weighted cinematic KO collapse (0.68x..1.0x): visibly slowed by KO slow-mo while reliably hitting the stone within the 0.92s KO window!
+                // True cinematic KO slow-mo collapse (0.24x..1.0x): visibly floats in 0.22x Match KO slow-mo before slamming stone!
                 desiredLocomotionClip = "knockdown";
                 float safeDt = Mathf.Clamp(unscaledDt > 0.0001f ? unscaledDt : (1f / 60f), 1f / 120f, 0.05f);
-                float koScale = Mathf.Lerp(0.68f, 1.0f, Mathf.Clamp01(animTimeScale));
-                koFallProgress = Mathf.MoveTowards(koFallProgress, 1f, (safeDt * koScale) / 0.56f);
+                float koScale = Mathf.Lerp(0.24f, 1.0f, Mathf.Clamp01(animTimeScale));
+                koFallProgress = Mathf.MoveTowards(koFallProgress, 1f, (safeDt * koScale) / 0.58f);
                 float easedFall = 1f - (1f - koFallProgress) * (1f - koFallProgress);
                 DriveClipNormalized("knockdown", 0.14f + 0.80f * easedFall, "hit");
                 return;
@@ -832,22 +872,26 @@ namespace BladeRift.SF4
 
             if (KnockdownTicks > 0)
             {
-                // Authentic 3-stage Knockdown:
-                // 1) Fall slam (first 22t -> knockdown 0.08..0.94)
-                // 2) Flat prone dwell on floor (middle ticks -> knockdown 0.94)
-                // 3) Smooth athletic getup (final 24t -> reverse knockdown 0.94..0.00 so fighter NEVER flips 180 deg backwards!)
-                if (KnockdownTicks <= 24)
+                // Authentic 3-stage Knockdown: fall (18t) -> floor dwell -> real getup clip (or smooth reverse knockdown!)
+                if (KnockdownTicks <= 22)
                 {
                     desiredLocomotionClip = "getup";
-                    float u = Mathf.Clamp01((24f - KnockdownTicks + subframeTicks) / 24f);
+                    float u = Mathf.Clamp01((22f - KnockdownTicks + subframeTicks) / 22f);
                     float smooth = u * u * (3f - 2f * u);
-                    DriveClipNormalized("knockdown", Mathf.Lerp(0.94f, 0.0f, smooth), "idle");
+                    if (clipLookup.ContainsKey("getup") || clipLookup.ContainsKey("get_up"))
+                    {
+                        DriveClipNormalized(clipLookup.ContainsKey("getup") ? "getup" : "get_up", smooth, "idle");
+                    }
+                    else
+                    {
+                        DriveClipNormalized("knockdown", Mathf.Lerp(0.94f, 0.0f, smooth), "idle");
+                    }
                 }
                 else
                 {
                     desiredLocomotionClip = "knockdown";
                     float elapsed = Mathf.Max(0f, (KnockdownInitialTicks - KnockdownTicks) + subframeTicks);
-                    float fallT = Mathf.Clamp01(elapsed / 22f);
+                    float fallT = Mathf.Clamp01(elapsed / 18f);
                     float easeOut = 1f - (1f - fallT) * (1f - fallT);
                     DriveClipNormalized("knockdown", 0.08f + 0.86f * easeOut, "hit");
                 }
@@ -982,7 +1026,7 @@ namespace BladeRift.SF4
             if (Hero == HeroId.XuXiao && (data.move == MoveId.Finisher || data.move == MoveId.WeaponBack)) minLeadIn = 0.14f;
             else if (data.IsThrow) minLeadIn = 0.10f;
 
-            float maxRate = isBigSpecial ? 1.18f : 1.08f;
+            float maxRate = isBigSpecial ? 1.28f : 1.18f;
             if (!clipTiming.TryGetValue(clipName, out ClipTimingMeta meta) || !meta.hasPeak ||
                 meta.strikePeakSec <= 0.04f || meta.strikePeakSec >= naturalSec - 0.02f)
             {
@@ -992,9 +1036,9 @@ namespace BladeRift.SF4
 
             float peakSec = meta.strikePeakSec;
             float targetEndSec = Mathf.Min(naturalSec, Mathf.Max(meta.followThroughEndSec, peakSec + 0.24f));
-            float maxWindupRate = Mathf.Min(isBigSpecial ? 1.38f : 1.30f, maxRate + 0.24f);
+            float maxWindupRate = isBigSpecial ? 1.55f : 1.45f;
             float minWindupRate = 0.86f;
-            float maxTrimFrac = isBigSpecial ? 0.36f : (data.IsKick ? 0.36f : 0.34f);
+            float maxTrimFrac = isBigSpecial ? 0.38f : (data.IsKick ? 0.36f : 0.36f);
 
             float leadInSec = minLeadIn;
             float windupRate = Mathf.Max(0.1f, peakSec - leadInSec) / targetApexSec;
@@ -1171,13 +1215,65 @@ namespace BladeRift.SF4
         public void ResetBladeSample()
         {
             hasPrevBladeSample = false;
+            wasHitStopFrozen = false;
             bladeTrail?.Clear();
+            leftBladeTrail?.Clear();
+            if (telegraphGlintGo != null) telegraphGlintGo.SetActive(false);
+        }
+
+        private void BuildTelegraphGlint()
+        {
+            if (telegraphGlintGo != null) return;
+            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            go.name = $"SF4_TelegraphGlint_{SideIndex}";
+            var col = go.GetComponent<Collider>();
+            if (col != null)
+            {
+                if (Application.isPlaying) Destroy(col);
+                else DestroyImmediate(col);
+            }
+            go.transform.SetParent(transform.parent != null ? transform.parent : transform, false);
+            go.transform.localScale = Vector3.one * 0.42f;
+
+            var mr = go.GetComponent<MeshRenderer>();
+            Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var tex = Resources.Load<Texture2D>("VFX/Textures/vfx_hit_flare");
+            if (mr != null && sh != null)
+            {
+                telegraphGlintMat = new Material(sh) { name = $"SF4_TelegraphGlintMat_{SideIndex}" };
+                telegraphGlintMat.renderQueue = 3032;
+                if (tex != null && telegraphGlintMat.HasProperty("_MainTex")) telegraphGlintMat.SetTexture("_MainTex", tex);
+                if (telegraphGlintMat.HasProperty("_Grid")) telegraphGlintMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
+                if (telegraphGlintMat.HasProperty("_Progress")) telegraphGlintMat.SetFloat("_Progress", 0f);
+                if (telegraphGlintMat.HasProperty("_SrcBlend")) telegraphGlintMat.SetFloat("_SrcBlend", 5f); // SrcAlpha
+                if (telegraphGlintMat.HasProperty("_DstBlend")) telegraphGlintMat.SetFloat("_DstBlend", 1f); // One (Additive)
+                if (telegraphGlintMat.HasProperty("_Tint")) telegraphGlintMat.SetVector("_Tint", new Vector4(3.2f, 1.15f, 0.30f, 1f));
+                mr.sharedMaterial = telegraphGlintMat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+            go.SetActive(false);
+            telegraphGlintGo = go;
         }
 
         private void OnDestroy()
         {
             bladeTrail?.Dispose();
             bladeTrail = null;
+            leftBladeTrail?.Dispose();
+            leftBladeTrail = null;
+            if (telegraphGlintGo != null)
+            {
+                if (Application.isPlaying) Destroy(telegraphGlintGo);
+                else DestroyImmediate(telegraphGlintGo);
+                telegraphGlintGo = null;
+            }
+            if (telegraphGlintMat != null)
+            {
+                if (Application.isPlaying) Destroy(telegraphGlintMat);
+                else DestroyImmediate(telegraphGlintMat);
+                telegraphGlintMat = null;
+            }
             for (int i = 0; i < paladinCapeOwnedAssets.Count; i++)
             {
                 if (paladinCapeOwnedAssets[i] == null) continue;
@@ -1214,7 +1310,10 @@ namespace BladeRift.SF4
 
         public void UpdateVisuals(float dt, float shadowWorldBlend, bool hitStopFrozen, float animTimeScale)
         {
+            bool enteringHitStop = hitStopFrozen && !wasHitStopFrozen;
+            wasHitStopFrozen = hitStopFrozen;
             hitStopFrozenNow = hitStopFrozen;
+
             float clampedScale = Mathf.Clamp(animTimeScale, 0.05f, 1.35f);
             lastScaledDt = hitStopFrozen ? 0f : dt * clampedScale;
             if (springBone != null) springBone.ExternalTimeScale = hitStopFrozen ? 0f : clampedScale;
@@ -1254,30 +1353,36 @@ namespace BladeRift.SF4
                 }
             }
 
+            // Underdamped 2nd-order recoil impulse spring (k=504, c=21.6 -> zeta=0.48):
+            // Steps at 0.55x DURING hitstop so the struck body visibly caves/whips into impact during freeze frames!
+            float recoilDt = hitStopFrozen ? (dt * 0.55f) : dt;
+            if (Mathf.Abs(recoilPos) > 0.0005f || Mathf.Abs(recoilVel) > 0.0005f)
+            {
+                float springForce = -recoilPos * 504f - recoilVel * 21.6f;
+                recoilVel += springForce * recoilDt;
+                recoilPos = Mathf.Clamp(recoilPos + recoilVel * recoilDt, -1.6f, 1.6f);
+                if (Mathf.Abs(recoilPos) < 0.002f && Mathf.Abs(recoilVel) < 0.008f)
+                {
+                    recoilPos = 0f;
+                    recoilVel = 0f;
+                }
+            }
+
             if (hitStopFrozen)
             {
-                tremorPhase += dt * 155f;
+                tremorPhase += dt * 168f;
             }
             else
             {
                 tremorPhase = 0f;
-                // Critically damped torso recoil spring (k=180, c=28 -> zeta=1.04, ZERO oscillatory head snap!)
-                float springForce = -hitRecoilAngle * 180f - hitRecoilVel * 28f;
-                hitRecoilVel += springForce * dt;
-                hitRecoilAngle += hitRecoilVel * dt;
-                if (Mathf.Abs(hitRecoilAngle) < 0.05f && Mathf.Abs(hitRecoilVel) < 0.05f)
-                {
-                    hitRecoilAngle = 0f;
-                    hitRecoilVel = 0f;
-                }
+                // Hold impact flash crisp across hitstop freeze frames; only decay once hitstop releases!
+                impactFlashWeight = Mathf.MoveTowards(impactFlashWeight, 0f, dt * 5.8f);
             }
 
             float targetCrouch = (!introPoseActive && !IsDefeatedNow && KnockdownTicks == 0 && IsCrouching && CurrentMove == MoveId.None) ? 1f : 0f;
             crouchBlend = Mathf.MoveTowards(crouchBlend, targetCrouch, dt * 14f);
 
-            impactFlashWeight = Mathf.MoveTowards(impactFlashWeight, 0f, dt * 6.0f);
-
-            // SF4 Signature Visual State Signals: Pure Crisp Fresnel Silhouette Rim (ZERO full-body paint washout!)
+            // SF4 Signature Visual State Signals: Pure Crisp Fresnel Silhouette Rim + Dedicated Weapon Glow
             bool hyperArmorNow = IsHyperArmored;
             MoveFrameData curData = CurrentMove != MoveId.None
                 ? SF4HeroCatalog.FrameData(Hero, CurrentMove, IsBeastForm, MoveChargeTicks)
@@ -1290,28 +1395,60 @@ namespace BladeRift.SF4
             float effectiveFlash = impactFlashWeight;
             Color effectiveFlashCol = impactFlashColor;
             Color rim = SF4HeroCatalog.SignatureHdrColor(Hero);
-            float rimIntensity = 0.20f;
+            float rimIntensity = 0.22f;
 
             if (hyperArmorNow)
             {
-                effectiveFlash = Mathf.Max(effectiveFlash, 0.08f + 0.05f * pulse);
-                if (impactFlashWeight < 0.25f) effectiveFlashCol = new Color(1.65f, 1.85f, 2.15f, 1f);
+                effectiveFlash = Mathf.Max(effectiveFlash, 0.14f + 0.08f * pulse);
+                if (impactFlashWeight < 0.25f) effectiveFlashCol = new Color(1.70f, 1.92f, 2.25f, 1f);
                 rim = new Color(2.45f, 2.85f, 3.45f, 1f);
-                rimIntensity = 1.60f + 0.30f * pulse;
+                rimIntensity = 1.65f + 0.30f * pulse;
             }
             else if (unblockableGlowNow)
             {
-                effectiveFlash = Mathf.Max(effectiveFlash, 0.06f + 0.04f * pulse);
-                if (impactFlashWeight < 0.25f) effectiveFlashCol = new Color(2.40f, 0.95f, 0.28f, 1f);
+                effectiveFlash = Mathf.Max(effectiveFlash, 0.10f + 0.06f * pulse);
+                if (impactFlashWeight < 0.25f) effectiveFlashCol = new Color(2.50f, 0.95f, 0.28f, 1f);
                 rim = new Color(3.60f, 1.15f, 0.26f, 1f);
-                rimIntensity = 1.45f + 0.28f * pulse;
+                rimIntensity = 1.50f + 0.30f * pulse;
             }
             else if (shadowEmpowerNow)
             {
-                rimIntensity = IsBeastForm ? 1.15f : 0.92f;
+                rimIntensity = IsBeastForm ? 1.25f : 0.98f;
             }
 
             float effectiveShadow = Mathf.Max(shadowWorldBlend, IsBeastForm ? 0.44f : (ShadowEmpowerTicks > 0 || MonkeyAuraTicks > 0 ? 0.28f : 0f));
+
+            // Dedicated weapon-only HDR edge glow (Iaido gold charge, Parry cold steel, low Guard stress, Shadow blaze)
+            float weaponGlow = 0.08f;
+            Color weaponGlowCol = SF4HeroCatalog.SignatureHdrColor(Hero);
+            if (Hero == HeroId.WuYong && IaidoChargeTicks > 0)
+            {
+                float chargeFrac = Mathf.Clamp01(IaidoChargeTicks / 30f);
+                weaponGlow = Mathf.Lerp(0.45f, 1.95f, chargeFrac) + (IaidoChargeTicks >= 28 ? 0.35f * pulse : 0f);
+                weaponGlowCol = Color.Lerp(new Color(2.20f, 1.65f, 0.45f, 1f), new Color(3.20f, 0.90f, 0.24f, 1f), chargeFrac);
+            }
+            else if (ParryWindowTicks > 0)
+            {
+                weaponGlow = 1.45f;
+                weaponGlowCol = new Color(1.55f, 2.35f, 3.10f, 1f);
+            }
+            else if (unblockableGlowNow)
+            {
+                weaponGlow = 1.45f + 0.40f * pulse;
+                weaponGlowCol = new Color(3.15f, 0.85f, 0.22f, 1f);
+            }
+            else if (shadowEmpowerNow)
+            {
+                weaponGlow = 1.15f + 0.22f * pulse;
+                weaponGlowCol = SF4HeroCatalog.SignatureHdrColor(Hero) * 1.45f;
+            }
+            else if (GuardMeter < 280 && !IsDefeatedNow)
+            {
+                weaponGlow = 0.55f + 0.45f * pulse;
+                weaponGlowCol = new Color(2.60f, 0.35f, 0.18f, 1f);
+            }
+
+            float veinPulse = IsBeastForm ? (0.95f + 0.35f * Mathf.Sin(statePulseTime * 5.8f)) : 0f;
 
             // Direct dirty-checked per-hero material CBUFFER writes preserve URP SRP Batcher (NO MaterialPropertyBlock!)
             // and use SetVector for linear HDR colors to avoid Unity's ~pow(x, 2.2) sRGB->Linear SetColor blowup!
@@ -1343,40 +1480,109 @@ namespace BladeRift.SF4
                 }
             }
 
+            Vector4 wGlowVec = new Vector4(weaponGlowCol.r, weaponGlowCol.g, weaponGlowCol.b, 1f);
+            if (activeWeaponMaterials.Count > 0 &&
+                (Mathf.Abs(weaponGlow - lastAppliedWeaponGlow) > 0.004f || (wGlowVec - lastAppliedWeaponGlowCol).sqrMagnitude > 1e-4f))
+            {
+                lastAppliedWeaponGlow = weaponGlow;
+                lastAppliedWeaponGlowCol = wGlowVec;
+                for (int i = 0; i < activeWeaponMaterials.Count; i++)
+                {
+                    Material mat = activeWeaponMaterials[i];
+                    if (mat == null) continue;
+                    mat.SetFloat(WeaponGlowProp, weaponGlow);
+                    mat.SetVector(WeaponGlowColorProp, wGlowVec);
+                }
+            }
+
+            if (activeBeastVeinMaterials.Count > 0 && Mathf.Abs(veinPulse - lastAppliedVeinPulse) > 0.005f)
+            {
+                lastAppliedVeinPulse = veinPulse;
+                for (int i = 0; i < activeBeastVeinMaterials.Count; i++)
+                {
+                    Material mat = activeBeastVeinMaterials[i];
+                    if (mat == null) continue;
+                    mat.SetFloat(VeinPulseProp, veinPulse);
+                }
+            }
+
+            // Live weapon-tip unblockable / Iaido charge telegraph glint (tracks real weapon tip every frame!)
+            if (telegraphGlintGo != null)
+            {
+                bool showGlint = !introPoseActive && !IsDefeatedNow && KnockdownTicks == 0
+                    && ((unblockableGlowNow && CurrentMove != MoveId.None && MoveAge < curData.startup)
+                        || (Hero == HeroId.WuYong && IaidoChargeTicks >= 16));
+                if (telegraphGlintGo.activeSelf != showGlint)
+                {
+                    telegraphGlintGo.SetActive(showGlint);
+                }
+                if (showGlint)
+                {
+                    telegraphGlintGo.transform.position = PeekWeaponTipPosition();
+                    Camera cam = Camera.main;
+                    if (cam != null)
+                    {
+                        telegraphGlintGo.transform.rotation = cam.transform.rotation * Quaternion.Euler(0f, 0f, statePulseTime * 115f);
+                    }
+                    else
+                    {
+                        telegraphGlintGo.transform.rotation = Quaternion.Euler(0f, 0f, statePulseTime * 115f);
+                    }
+                    float glintScale = (Hero == HeroId.WuYong && IaidoChargeTicks >= 28)
+                        ? (0.52f + 0.22f * pulse)
+                        : (0.36f + 0.16f * pulse);
+                    telegraphGlintGo.transform.localScale = Vector3.one * glintScale;
+                    if (telegraphGlintMat != null)
+                    {
+                        Vector4 gCol = (Hero == HeroId.WuYong && IaidoChargeTicks >= 16)
+                            ? new Vector4(3.4f, 2.25f, 0.55f, 0.95f)
+                            : new Vector4(3.6f, 0.92f, 0.24f, 0.95f);
+                        telegraphGlintMat.SetVector("_Tint", gCol);
+                    }
+                }
+            }
+
             // Stage combat 3D Weapon Blade Ribbon Trail params; actual PushSegment & StepAndRebuild execute
             // AFTER post-animation pose sanitization & ground-clamping inside ApplyPostAnimationPoseImmediate()!
             lastVisualDt = dt;
             if (bladeTrail != null && !(introPoseActive && introTrailEnabled))
             {
-                bool emitCombatTrail = !introPoseActive
-                    && !hitStopFrozen
+                bool inSwingWindow = !introPoseActive
                     && CurrentMove != MoveId.None
                     && !curData.IsKick && !curData.IsRoll && !curData.IsDash && !curData.IsThrow
                     && CurrentMove != MoveId.Ranged
                     && MoveAge >= Mathf.Max(1, curData.startup - 3)
                     && MoveAge <= curData.startup + curData.active + 5;
 
+                // On the rising frame of hitstop, emit ONE final segment into the contact point, then freeze!
+                bool emitCombatTrail = inSwingWindow && (!hitStopFrozen || enteringHitStop);
+
                 pendingCombatTrailEmit = emitCombatTrail;
                 if (emitCombatTrail)
                 {
                     if (curData.isShadowSkill || curData.isPhase2Ultimate || ShadowEmpowerTicks > 0 || IsBeastForm)
                     {
-                        pendingCombatTrailColor = SF4HeroCatalog.SignatureHdrColor(Hero) * 1.85f;
+                        pendingCombatTrailColor = SF4HeroCatalog.SignatureHdrColor(Hero) * 1.95f;
+                        pendingCombatTrailCore = null;
                         pendingCombatTrailLife = 0.26f;
                     }
                     else if (curData.breaksBlock || CurrentMove == MoveId.Heavy || CurrentMove == MoveId.Finisher || MoveChargeTicks >= 18)
                     {
-                        pendingCombatTrailColor = new Color(3.60f, 0.52f, 0.12f, 1f);
+                        pendingCombatTrailColor = new Color(3.45f, 0.56f, 0.14f, 1f);
+                        pendingCombatTrailCore = new Color(2.55f, 1.95f, 1.15f, 1f);
                         pendingCombatTrailLife = 0.24f;
                     }
                     else
                     {
-                        pendingCombatTrailColor = Color.Lerp(new Color(1.05f, 2.25f, 3.55f, 1f), SF4HeroCatalog.SignatureHdrColor(Hero) * 1.50f, 0.55f);
-                        pendingCombatTrailLife = 0.22f;
+                        // Authentic SF4 forged-steel silver arc with subtle hero tint (ZERO plastic cyan/neon tape on light normals!)
+                        pendingCombatTrailColor = Color.Lerp(new Color(0.92f, 0.96f, 1.08f, 1f), SF4HeroCatalog.SignatureHdrColor(Hero), 0.25f);
+                        pendingCombatTrailCore = new Color(1.75f, 1.80f, 1.88f, 1f);
+                        pendingCombatTrailLife = 0.16f;
                     }
                 }
                 pendingCombatTrailStep = true;
-                pendingCombatTrailStepDt = hitStopFrozen ? dt * 0.12f : dt;
+                // FREEZE blade ribbon cleanly during hit-stop so impact slash stays locked in mid-air until release!
+                pendingCombatTrailStepDt = hitStopFrozen ? 0f : dt;
             }
             else
             {
@@ -1402,6 +1608,25 @@ namespace BladeRift.SF4
                 curBase = transform.position + new Vector3(Facing * 0.35f, 1.08f, 0f);
                 curTip = curBase + new Vector3(Facing * 1.15f, 0.08f, 0f);
             }
+        }
+
+        private bool SampleLeftBladeTip(out Vector3 curBase, out Vector3 curTip)
+        {
+            if (leftWeaponBaseMarker != null && leftWeaponTipMarker != null)
+            {
+                curBase = leftWeaponBaseMarker.position;
+                curTip = leftWeaponTipMarker.position;
+                return true;
+            }
+            if (leftWeaponBaseBone != null)
+            {
+                curBase = leftWeaponBaseBone.position;
+                curTip = curBase + leftWeaponBaseBone.up * (IsBeastForm ? 0.36f : 0.26f);
+                return true;
+            }
+            curBase = Vector3.zero;
+            curTip = Vector3.zero;
+            return false;
         }
 
         private void LateUpdate()
@@ -1482,20 +1707,102 @@ namespace BladeRift.SF4
                 if (headBone != null) ApplyWorldDeltaRotation(headBone, -20f * crouchBlend, pitchAxis);
             }
 
-            // 5. World-space upper-torso hit recoil ONLY (ZERO wrong-axis local-X head whip-back!)
+            // 5. 3-Zone + Guard Anatomical Bone Hit Reaction (underdamped spring active EVEN during hit-stop!)
             bool isDownOrDefeated = KnockdownTicks > 0 || IsDefeatedNow;
-            if (!isDownOrDefeated && !IsGrappleVictim && Mathf.Abs(hitRecoilAngle) > 0.08f)
+            float lowHipDipY = 0f;
+            if (!isDownOrDefeated && !IsGrappleVictim && Mathf.Abs(recoilPos) > 0.004f)
             {
+                float r = Mathf.Clamp(recoilPos, -1.5f, 1.5f);
+                float yawSign = Facing >= 0f ? 1f : -1f;
                 Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
-                if (spineBone != null) ApplyWorldDeltaRotation(spineBone, hitRecoilAngle * 0.45f, pitchAxis);
-                if (chestBone != null) ApplyWorldDeltaRotation(chestBone, hitRecoilAngle * 0.25f, pitchAxis);
+                switch (recoilZone)
+                {
+                    case 0: // HIGH / HEADSHOT: dramatic head & neck snap-back + shoulder twist (clamped <= 32 deg below!)
+                        if (spineBone != null)
+                        {
+                            ApplyWorldDeltaRotation(spineBone, -12f * r, pitchAxis);
+                            ApplyWorldDeltaRotation(spineBone, -8f * r * yawSign, Vector3.up);
+                        }
+                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -15f * r, pitchAxis);
+                        if (neckBone != null) ApplyWorldDeltaRotation(neckBone, -16f * r, pitchAxis);
+                        if (headBone != null)
+                        {
+                            ApplyWorldDeltaRotation(headBone, -22f * r, pitchAxis);
+                            ApplyWorldDeltaRotation(headBone, -12f * r * yawSign, Vector3.up);
+                        }
+                        break;
+
+                    case 2: // LOW / LEG SWEEP: visible hip buckle + forward lower-spine fold + chest counter-whip!
+                        lowHipDipY = Mathf.Clamp(r * 0.068f, 0f, 0.095f);
+                        if (spineBone != null)
+                        {
+                            ApplyWorldDeltaRotation(spineBone, 17f * r, pitchAxis);
+                            ApplyWorldDeltaRotation(spineBone, -9f * r * yawSign, Vector3.up);
+                        }
+                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -11f * r, pitchAxis);
+                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -9f * r, pitchAxis);
+                        break;
+
+                    case 3: // GUARD IMPACT: crisp brace lean + weapon-forearm shock kick!
+                        if (spineBone != null) ApplyWorldDeltaRotation(spineBone, -10f * r, pitchAxis);
+                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -8f * r, pitchAxis);
+                        if (forearmRightBone != null) ApplyWorldDeltaRotation(forearmRightBone, -18f * r, pitchAxis);
+                        break;
+
+                    default: // MID / TORSO CRUNCH: deep stomach fold + visceral torso yaw torque!
+                        if (spineBone != null)
+                        {
+                            ApplyWorldDeltaRotation(spineBone, 20f * r, pitchAxis);
+                            ApplyWorldDeltaRotation(spineBone, 12f * r * yawSign, Vector3.up);
+                        }
+                        if (chestBone != null)
+                        {
+                            ApplyWorldDeltaRotation(chestBone, 15f * r, pitchAxis);
+                            ApplyWorldDeltaRotation(chestBone, 9f * r * yawSign, Vector3.up);
+                        }
+                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -11f * r, pitchAxis);
+                        break;
+                }
             }
 
-            // 5b. Anatomical Hitstun Head Chin-Up Clamp (Fixes Wu Yong head snapping backward +50..72 deg when struck!)
+            // 5a. Attacker Additive Bone Choreography (Wu Yong Impale Hoist/Fling & Xu Xiao Chain Overhead Whip!)
+            if (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim && attackerChoreoMode != 0)
+            {
+                Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
+                float yawSign = Facing >= 0f ? 1f : -1f;
+                float p = attackerChoreoProgress;
+                if (attackerChoreoMode == 1)
+                {
+                    // Wu Yong Impale: lift victim overhead (0..0.48), then violently slam across (0.48..1.0)
+                    float armAng = p < 0.48f
+                        ? Mathf.Lerp(-8f, -44f, p / 0.48f)
+                        : Mathf.Lerp(-44f, 58f, Mathf.SmoothStep(0f, 1f, (p - 0.48f) / 0.52f));
+                    float spineAng = p < 0.48f
+                        ? Mathf.Lerp(0f, -15f, p / 0.48f)
+                        : Mathf.Lerp(-15f, 24f, Mathf.SmoothStep(0f, 1f, (p - 0.48f) / 0.52f));
+                    if (spineBone != null) ApplyWorldDeltaRotation(spineBone, spineAng, pitchAxis);
+                    if (upperArmRightBone != null) ApplyWorldDeltaRotation(upperArmRightBone, armAng, pitchAxis);
+                    if (forearmRightBone != null) ApplyWorldDeltaRotation(forearmRightBone, armAng * 0.42f, pitchAxis);
+                }
+                else if (attackerChoreoMode == 2)
+                {
+                    // Xu Xiao Chain Overhead Whip-Slam: wind back torque, then slam victim down!
+                    float whip = Mathf.Sin(p * Mathf.PI);
+                    float spinePitch = p < 0.45f ? Mathf.Lerp(-14f, -24f, p / 0.45f) : Mathf.Lerp(-24f, 28f, (p - 0.45f) / 0.55f);
+                    if (spineBone != null)
+                    {
+                        ApplyWorldDeltaRotation(spineBone, spinePitch, pitchAxis);
+                        ApplyWorldDeltaRotation(spineBone, -22f * whip * yawSign, Vector3.up);
+                    }
+                    if (chestBone != null) ApplyWorldDeltaRotation(chestBone, spinePitch * 0.55f, pitchAxis);
+                }
+            }
+
+            // 5b. Anatomical Hitstun Head Chin-Up Clamp (High headshots allow expressive 32 deg whip; Mid/Low clamp at 18 deg!)
             if (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim && StunTicks > 0 && !IsGuarding && headBone != null)
             {
                 float backPitch = GetHeadBackwardPitchDeg();
-                const float maxAllowedBackPitch = 18f;
+                float maxAllowedBackPitch = LastHitWasHigh ? 32f : 18f;
                 if (backPitch > maxAllowedBackPitch)
                 {
                     Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
@@ -1503,9 +1810,12 @@ namespace BladeRift.SF4
                 }
             }
 
-            // 6. Grapple/Impale Overhead Flip Orientation & Ground-Clamp Guard + Hit-Stop Tremor!
-            float tremorX = hitStopFrozenNow ? Mathf.Sin(tremorPhase) * (StunTicks > 0 ? 0.024f : 0.008f) : 0f;
-            Vector3 mPos = new Vector3(tremorX, groundModelBaseY, 0f);
+            // 6. Grapple/Impale Overhead Flip Orientation, Airborne Juggle Tumble & TRUE World-X Hit-Stop Tremor!
+            // Fighter root is rotated +/-90 deg Y, so modelRoot local +Z aligns with World X (screen-plane left/right)!
+            bool victimTremor = StunTicks > 0 || KnockdownTicks > 0 || IsDefeatedNow;
+            float tremorWorldX = hitStopFrozenNow ? Mathf.Sin(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
+            float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
+            Vector3 mPos = new Vector3(0f, groundModelBaseY - lowHipDipY, tremorLocalZ);
             modelRoot.localPosition = mPos;
 
             if (IsGrappleVictim)
@@ -1513,6 +1823,12 @@ namespace BladeRift.SF4
                 modelRoot.localRotation = Quaternion.Euler(grappleRollPitchDeg, 0f, 0f);
                 UpdatePaladinCapePhysics();
                 return;
+            }
+            else if (!introPoseActive && !isDownOrDefeated && StunTicks > 0 && transform.position.y > 0.14f)
+            {
+                // Expressive airborne juggle tumble pitch proportional to vertical flight velocity!
+                float airPitch = -(22f + 18f * Mathf.Clamp(Velocity.y / 8.5f, -1f, 1f));
+                modelRoot.localRotation = Quaternion.Euler(airPitch, 0f, 0f);
             }
             else if (modelRoot.localRotation != Quaternion.identity)
             {
@@ -1549,7 +1865,7 @@ namespace BladeRift.SF4
                     // REAL GROUNDED KNOCKDOWN / KO PRONE:
                     // Settle prone bodies flush to the courtyard stone while keeping boots/ankles above Y = -0.05m!
                     bool flatPronePhase = (IsDefeatedNow && koFallProgress >= 0.55f)
-                        || (KnockdownTicks > 24 && (KnockdownInitialTicks - KnockdownTicks) >= 16);
+                        || (KnockdownTicks > 20 && (KnockdownInitialTicks - KnockdownTicks) >= 14);
                     float kdSoleY = GetLowestSoleWorldY();
                     if (flatPronePhase && pelvisBone != null && pelvisBone.position.y > 0.34f)
                     {
@@ -1628,11 +1944,17 @@ namespace BladeRift.SF4
             {
                 if (pendingCombatTrailEmit)
                 {
-                    bladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife);
+                    bladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore);
                     SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);
                     bladeTrail.PushSegment(bPos, tPos);
+                    if (leftBladeTrail != null && SampleLeftBladeTip(out Vector3 lbPos, out Vector3 ltPos))
+                    {
+                        leftBladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore);
+                        leftBladeTrail.PushSegment(lbPos, ltPos);
+                    }
                 }
                 bladeTrail.StepAndRebuild(pendingCombatTrailStepDt);
+                leftBladeTrail?.StepAndRebuild(pendingCombatTrailStepDt);
                 pendingCombatTrailStep = false;
                 pendingCombatTrailEmit = false;
             }
@@ -1642,9 +1964,9 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Builds Xu Xiao's sculpted 5-bone skinned Royal White Paladin Cape with 24k gold brocade hem,
-        /// shoulder clasp medallions, and rich royal crimson inner velvet lining — parented directly to `chest`
-        /// at exact measured back-armor clearance (`Z = -0.35m, Y = +0.26m`) so it NEVER clips armor!
+        /// Builds Xu Xiao's sculpted 5-bone skinned Royal White Paladin Cape with antique burnished-gold border,
+        /// shoulder clasp medallions, and rich royal crimson inner velvet lining — decoupled from `chestBone`
+        /// animation twists and simulated as a world-space gravity-draped Verlet cloth chain!
         /// </summary>
         private void BuildXuXiaoPaladinCape()
         {
@@ -1658,12 +1980,13 @@ namespace BladeRift.SF4
             // Compute exact world-space frame aligned to hero's facing so cape local +Z = forward, -Z = back, +Y = up!
             Vector3 fwdWorld = new Vector3(Facing >= 0f ? 1f : -1f, 0f, 0f);
             Quaternion worldAlign = Quaternion.LookRotation(fwdWorld, Vector3.up);
-            Vector3 anchorWorldPos = parentBone.position - fwdWorld * 0.24f + Vector3.up * 0.22f;
+            Vector3 anchorWorldPos = parentBone.position - fwdWorld * 0.21f + Vector3.up * 0.20f;
 
+            // Parent to fighter root (NOT chestBone) so wild torso twists NEVER flip the cape sideways/upward!
             paladinCapeGo = new GameObject("SF4_XuXiao_PaladinCape");
             paladinCapeGo.transform.position = anchorWorldPos;
             paladinCapeGo.transform.rotation = worldAlign;
-            paladinCapeGo.transform.SetParent(parentBone, worldPositionStays: true);
+            paladinCapeGo.transform.SetParent(transform, worldPositionStays: true);
 
             const int boneCount = 5;
             const int cols = 8;
@@ -1672,24 +1995,25 @@ namespace BladeRift.SF4
             float segLen = capeLen / (boneCount - 1);
 
             paladinCapeBones = new Transform[boneCount];
-            paladinCapeAngles = new float[boneCount];
-            paladinCapeAngVels = new float[boneCount];
+            paladinCapeNodePos = new Vector3[boneCount];
+            paladinCapeNodePrevPos = new Vector3[boneCount];
             var bindPoses = new Matrix4x4[boneCount];
 
-            Transform prev = paladinCapeGo.transform;
+            // Flat bone hierarchy under paladinCapeGo so world-space Verlet poses apply cleanly with ZERO inherited twist!
             for (int b = 0; b < boneCount; b++)
             {
                 var bGo = new GameObject($"SF4_XuXiao_Cape_{b}");
-                bGo.transform.SetParent(prev, false);
-                bGo.transform.localPosition = b == 0 ? Vector3.zero : new Vector3(0f, -segLen, -0.042f);
+                bGo.transform.SetParent(paladinCapeGo.transform, false);
+                bGo.transform.localPosition = new Vector3(0f, -b * segLen, -b * 0.045f);
                 bGo.transform.localRotation = Quaternion.identity;
                 paladinCapeBones[b] = bGo.transform;
-                paladinCapeAngles[b] = 9f + b * 2.5f;
+                paladinCapeNodePos[b] = bGo.transform.position;
+                paladinCapeNodePrevPos[b] = bGo.transform.position;
                 bindPoses[b] = bGo.transform.worldToLocalMatrix * paladinCapeGo.transform.localToWorldMatrix;
-                prev = bGo.transform;
             }
+            paladinCapeHasPrevPos = true;
 
-            // Build double-sided pleated cape mesh (Submesh 0: Royal Ivory-White & 24k Gold Brocade exterior;
+            // Build double-sided pleated cape mesh (Submesh 0: Royal Ivory-White & Antique Gold exterior;
             // Submesh 1: Deep Royal Crimson Velvet inner lining!)
             int gridVerts = (cols + 1) * (rows + 1);
             var verts = new Vector3[gridVerts * 2];
@@ -1703,7 +2027,7 @@ namespace BladeRift.SF4
             {
                 float v = (float)r / rows; // 0 = shoulder clasp, 1 = ankle hem
                 float halfW = Mathf.Lerp(0.24f, 0.48f, Mathf.Pow(v, 0.85f));
-                float baseBackZ = -v * 0.22f;
+                float baseBackZ = -v * 0.18f;
 
                 // Smooth linear blend between adjacent vertical cape bones
                 float bf = v * (boneCount - 1);
@@ -1806,7 +2130,7 @@ namespace BladeRift.SF4
             smr.shadowCastingMode = ShadowCastingMode.Off;
             smr.receiveShadows = true;
             smr.updateWhenOffscreen = false;
-            smr.localBounds = new Bounds(new Vector3(0f, -0.62f, -0.35f), new Vector3(1.4f, 1.8f, 1.4f));
+            smr.localBounds = new Bounds(new Vector3(0f, -0.62f, -0.35f), new Vector3(2.2f, 2.4f, 2.2f));
             baseRigCache?.renderers.Add(smr);
             if (baseRigCache != null)
             {
@@ -1863,9 +2187,9 @@ namespace BladeRift.SF4
                 filterMode = FilterMode.Bilinear
             };
             Color[] cols = new Color[size * size];
-            Color ivory = new Color(0.90f, 0.87f, 0.81f, 1f);
+            Color ivory = new Color(0.92f, 0.89f, 0.83f, 1f);
             Color ivoryShade = new Color(0.68f, 0.64f, 0.58f, 1f);
-            Color hemDust = new Color(0.58f, 0.54f, 0.49f, 1f);
+            Color hemDust = new Color(0.56f, 0.52f, 0.47f, 1f);
             Color burnishedGold = new Color(0.76f, 0.58f, 0.22f, 1f);
             Color darkGoldEdge = new Color(0.42f, 0.30f, 0.10f, 1f);
             Color crimsonTrim = new Color(0.52f, 0.07f, 0.07f, 1f);
@@ -1879,30 +2203,19 @@ namespace BladeRift.SF4
                     float u = (x + 0.5f) / size;
                     float edgeDist = Mathf.Min(u, 1f - u);
 
-                    // Heavy woven linen + natural vertical 5-fold drapery shading so cape reads as sculpted cloth from every angle!
+                    // Heavy woven ivory linen + natural vertical 5-fold drapery shading (ZERO flat blocky emblem!)
                     float foldAO = 0.5f + 0.5f * Mathf.Sin(u * Mathf.PI * 5.0f);
                     float fineWeave = 0.5f + 0.5f * Mathf.Sin(u * 130f) * Mathf.Cos(v * 130f);
-                    float clothShade = Mathf.Lerp(0.32f, 1.0f, foldAO * 0.72f + fineWeave * 0.28f);
+                    float clothShade = Mathf.Lerp(0.34f, 1.0f, foldAO * 0.72f + fineWeave * 0.28f);
                     Color c = Color.Lerp(ivoryShade, ivory, clothShade);
                     c = Color.Lerp(c, hemDust, bottomWeather * 0.38f);
 
-                    // Refined antique burnished-gold border + royal crimson inner piping + dark-gold embroidery seam
-                    bool outerGoldBorder = edgeDist < 0.036f || v < 0.052f || v > 0.962f;
-                    bool goldSeam = (edgeDist >= 0.036f && edgeDist < 0.044f) || (v >= 0.052f && v < 0.062f);
-                    bool innerCrimsonLine = (edgeDist >= 0.044f && edgeDist < 0.062f) || (v >= 0.062f && v < 0.082f);
-                    bool lowerFiligree = (v >= 0.105f && v < 0.118f && edgeDist > 0.062f);
+                    // Refined antique burnished-gold border + royal crimson inner piping + delicate filigree hem band
+                    bool outerGoldBorder = edgeDist < 0.034f || v < 0.048f || v > 0.964f;
+                    bool goldSeam = (edgeDist >= 0.034f && edgeDist < 0.042f) || (v >= 0.048f && v < 0.058f);
+                    bool innerCrimsonLine = (edgeDist >= 0.042f && edgeDist < 0.060f) || (v >= 0.058f && v < 0.078f);
+                    bool lowerFiligree = (v >= 0.102f && v < 0.116f && edgeDist > 0.060f);
                     float filigreeNotch = Mathf.Sin(u * Mathf.PI * 18f);
-
-                    // Subtle heraldic paladin diamond/flared crest (burnished antique gold with dark border & crimson core)
-                    float du = Mathf.Abs(u - 0.5f);
-                    float dv = v - 0.58f;
-                    float flareV = 0.014f + 0.024f * Mathf.Pow(Mathf.Clamp01(Mathf.Abs(dv) / 0.17f), 2.2f);
-                    float flareH = 0.014f + 0.022f * Mathf.Pow(Mathf.Clamp01(du / 0.105f), 2.2f);
-                    bool crestVert = du < flareV && dv > -0.17f && dv < 0.15f;
-                    bool crestHorz = Mathf.Abs(dv - 0.02f) < flareH && du < 0.105f;
-                    bool crestOutline = (du < flareV + 0.008f && dv > -0.178f && dv < 0.158f)
-                        || (Mathf.Abs(dv - 0.02f) < flareH + 0.008f && du < 0.113f);
-                    bool crestCore = (du * 1.45f + Mathf.Abs(dv - 0.02f)) < 0.042f;
 
                     float foldMul = 0.72f + 0.28f * foldAO;
                     if (outerGoldBorder || (lowerFiligree && filigreeNotch > -0.25f))
@@ -1917,18 +2230,6 @@ namespace BladeRift.SF4
                     {
                         c = crimsonTrim * foldMul;
                     }
-                    else if (crestCore)
-                    {
-                        c = crimsonTrim * foldMul;
-                    }
-                    else if (crestVert || crestHorz)
-                    {
-                        c = burnishedGold * foldMul;
-                    }
-                    else if (crestOutline)
-                    {
-                        c = darkGoldEdge * foldMul;
-                    }
                     c.a = 1f;
                     cols[y * size + x] = c;
                 }
@@ -1940,48 +2241,136 @@ namespace BladeRift.SF4
 
         private void UpdatePaladinCapePhysics()
         {
-            if (SF4CombatEngine.IsGloballyPaused || paladinCapeBones == null || paladinCapeBones.Length == 0 || paladinCapeGo == null || !paladinCapeGo.activeInHierarchy)
+            if (SF4CombatEngine.IsGloballyPaused
+                || paladinCapeBones == null || paladinCapeBones.Length < 2
+                || paladinCapeNodePos == null || paladinCapeNodePrevPos == null
+                || paladinCapeGo == null || !paladinCapeGo.activeInHierarchy)
             {
                 return;
             }
-            // Freeze cape cleanly on hit-stop and scale velocity smoothly during KO / slow-motion!
-            float dt = Mathf.Clamp(lastScaledDt, 0f, 0.033f);
-            if (dt <= 0.0001f) return;
 
-            Vector3 anchorPos = paladinCapeGo.transform.position;
-            Vector3 anchorVel = Vector3.zero;
-            if (paladinCapeHasPrevPos)
-            {
-                anchorVel = (anchorPos - paladinCapePrevAnchorPos) / dt;
-            }
-            paladinCapePrevAnchorPos = anchorPos;
-            paladinCapeHasPrevPos = true;
+            Transform anchorBone = chestBone != null ? chestBone : spineBone;
+            if (anchorBone == null) return;
 
             bool proneNow = KnockdownTicks > 0 || IsDefeatedNow;
-            float fwdSpeed = proneNow ? 0f : Vector3.Dot(anchorVel, new Vector3(Facing >= 0f ? 1f : -1f, 0f, 0f));
-            float gallopBoost = (!proneNow && introPoseActive && introRiderWeight > 0.1f) ? 26f : 0f;
-            float actionBillow = (!proneNow && CurrentMove != MoveId.None) ? 14f : 0f;
-            float airBillow = (!proneNow && transform.position.y > 0.12f) ? 18f : 0f;
-            float targetBase = proneNow
-                ? 0f
-                : Mathf.Clamp(11f + Mathf.Max(0f, fwdSpeed) * 5.2f + gallopBoost + actionBillow + airBillow, 7f, 52f);
+            Vector3 fwdWorld = new Vector3(Facing >= 0f ? 1f : -1f, 0f, 0f);
+            Vector3 anchorPos = proneNow
+                ? (anchorBone.position - fwdWorld * 0.14f + Vector3.up * 0.10f)
+                : (anchorBone.position - fwdWorld * 0.21f + Vector3.up * 0.20f);
 
-            for (int b = 0; b < paladinCapeBones.Length; b++)
+            paladinCapeGo.transform.position = anchorPos;
+            paladinCapeGo.transform.rotation = Quaternion.LookRotation(fwdWorld, Vector3.up);
+
+            const int boneCount = 5;
+            const float capeLen = 1.24f;
+            float segLen = capeLen / (boneCount - 1);
+
+            bool needReset = !paladinCapeHasPrevPos || Vector3.SqrMagnitude(anchorPos - paladinCapeNodePos[0]) > 2.25f;
+            if (needReset)
             {
-                float wave = proneNow ? 0f : Mathf.Sin(statePulseTime * 3.8f - b * 0.85f) * (3.2f + b * 1.6f);
-                float segTarget = proneNow
-                    ? 0f
-                    : Mathf.Clamp((b == 0 ? targetBase * 0.65f : targetBase * 0.24f) + wave, b == 0 ? 6f : -4f, b == 0 ? 48f : 26f);
-                float minAngle = proneNow ? -4f : (b == 0 ? 5f : -6f);
-                float maxAngle = proneNow ? 12f : (b == 0 ? 54f : 32f);
-                // Critically damped spring per cape spine link (positive local X lifts -Y cleanly toward -Z behind armor!)
-                float force = (segTarget - paladinCapeAngles[b]) * 95f - paladinCapeAngVels[b] * 17f;
-                paladinCapeAngVels[b] += force * dt;
-                paladinCapeAngles[b] = Mathf.Clamp(paladinCapeAngles[b] + paladinCapeAngVels[b] * dt, minAngle, maxAngle);
-                if (paladinCapeBones[b] != null)
+                for (int b = 0; b < boneCount; b++)
                 {
-                    paladinCapeBones[b].localRotation = Quaternion.Euler(paladinCapeAngles[b], 0f, 0f);
+                    Vector3 restPos = anchorPos + new Vector3(-fwdWorld.x * (b * 0.055f), -b * segLen, 0f);
+                    restPos.y = Mathf.Max(0.06f, restPos.y);
+                    paladinCapeNodePos[b] = restPos;
+                    paladinCapeNodePrevPos[b] = restPos;
                 }
+                paladinCapeHasPrevPos = true;
+            }
+
+            float dt = Mathf.Clamp(lastScaledDt, 0f, 0.033f);
+            if (dt > 0.0001f)
+            {
+                Vector3 anchorVel = (anchorPos - paladinCapeNodePos[0]) / dt;
+                float fwdSpeed = proneNow ? 0f : Mathf.Max(0f, Vector3.Dot(anchorVel, fwdWorld));
+                float gallopWind = (!proneNow && introPoseActive && introRiderWeight > 0.1f) ? 8.5f : 0f;
+                float actionWind = (!proneNow && CurrentMove != MoveId.None) ? 3.2f : 0f;
+                float airWind = (!proneNow && transform.position.y > 0.12f) ? 4.2f : 0f;
+                float backPushAccel = proneNow ? 1.2f : (2.6f + fwdSpeed * 2.4f + gallopWind + actionWind + airWind);
+
+                paladinCapeNodePos[0] = anchorPos;
+                paladinCapeNodePrevPos[0] = anchorPos;
+
+                float dtSq = dt * dt;
+                for (int b = 1; b < boneCount; b++)
+                {
+                    Vector3 cur = paladinCapeNodePos[b];
+                    Vector3 prev = paladinCapeNodePrevPos[b];
+                    Vector3 vel = (cur - prev) * 0.86f;
+                    float sway = proneNow ? 0f : Mathf.Sin(statePulseTime * 4.4f - b * 0.92f) * (1.25f + b * 0.55f);
+                    Vector3 accel = new Vector3(
+                        -fwdWorld.x * (backPushAccel + sway),
+                        -16.5f,
+                        Mathf.Cos(statePulseTime * 3.1f - b * 0.7f) * (proneNow ? 0f : 0.45f));
+
+                    paladinCapeNodePrevPos[b] = cur;
+                    paladinCapeNodePos[b] = cur + vel + accel * dtSq;
+                }
+
+                // 3-iteration distance, back-body clearance, and courtyard floor-plane constraints
+                for (int iter = 0; iter < 3; iter++)
+                {
+                    paladinCapeNodePos[0] = anchorPos;
+                    for (int b = 1; b < boneCount; b++)
+                    {
+                        Vector3 delta = paladinCapeNodePos[b] - paladinCapeNodePos[b - 1];
+                        float dist = delta.magnitude;
+                        if (dist > 1e-4f)
+                        {
+                            paladinCapeNodePos[b] = paladinCapeNodePos[b - 1] + delta * (segLen / dist);
+                        }
+                        else
+                        {
+                            paladinCapeNodePos[b] = paladinCapeNodePos[b - 1] + new Vector3(-fwdWorld.x * 0.04f, -segLen, 0f);
+                        }
+
+                        // Keep standing cape safely behind Xu Xiao's back armor & greaves (ZERO forward clip-through!)
+                        if (!proneNow)
+                        {
+                            float minBack = b * 0.055f;
+                            float backDist = Vector3.Dot(paladinCapeNodePos[b] - anchorPos, -fwdWorld);
+                            if (backDist < minBack)
+                            {
+                                paladinCapeNodePos[b] += (-fwdWorld) * (minBack - backDist);
+                            }
+                        }
+
+                        // Never penetrate the stone floor!
+                        if (paladinCapeNodePos[b].y < 0.06f)
+                        {
+                            paladinCapeNodePos[b].y = 0.06f;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                // During hit-stop freeze, keep node 0 welded to anchorPos while preserving frozen drape shape!
+                Vector3 shift = anchorPos - paladinCapeNodePos[0];
+                for (int b = 0; b < boneCount; b++)
+                {
+                    paladinCapeNodePos[b] += shift;
+                    paladinCapeNodePrevPos[b] += shift;
+                }
+            }
+
+            // Apply world-space node positions & stable gravity-aligned rotations to the 5 skinned cape bones
+            Vector3 rightAxis = paladinCapeGo.transform.right;
+            for (int b = 0; b < boneCount; b++)
+            {
+                if (paladinCapeBones[b] == null) continue;
+                paladinCapeBones[b].position = paladinCapeNodePos[b];
+                Vector3 dirDown = b < boneCount - 1
+                    ? (paladinCapeNodePos[b + 1] - paladinCapeNodePos[b])
+                    : (paladinCapeNodePos[b] - paladinCapeNodePos[b - 1]);
+                if (dirDown.sqrMagnitude < 1e-5f) dirDown = Vector3.down;
+                else dirDown.Normalize();
+
+                Vector3 upAxis = -dirDown;
+                Vector3 fwdAxis = Vector3.Cross(rightAxis, upAxis);
+                if (fwdAxis.sqrMagnitude < 1e-4f) fwdAxis = fwdWorld;
+                else fwdAxis.Normalize();
+                paladinCapeBones[b].rotation = Quaternion.LookRotation(fwdAxis, upAxis);
             }
         }
 
@@ -2049,10 +2438,14 @@ namespace BladeRift.SF4
             contactShadowDisc = disc.transform;
         }
 
+        public string BoundWeaponBoneName => weaponBaseBone != null ? weaponBaseBone.name : "";
+
         private FormRigCache BuildFormRigCache(GameObject activeGo, bool isBeast)
         {
             var cache = new FormRigCache();
             var seenMats = new HashSet<Material>();
+            var seenWeaponMats = new HashSet<Material>();
+            var seenVeinMats = new HashSet<Material>();
             foreach (Renderer r in activeGo.GetComponentsInChildren<Renderer>(true))
             {
                 cache.renderers.Add(r);
@@ -2065,6 +2458,10 @@ namespace BladeRift.SF4
                 // Disable shadow casting on double-sided portrait head/neck meshes so Sun Deng & other heroes NEVER self-shadow dark blotches!
                 string rn = r.name.ToLowerInvariant();
                 bool isHeadRenderer = rn.Contains("head") || rn.Contains("neck") || rn.Contains("likeness") || rn.Contains("face");
+                bool isWeaponRenderer = !isHeadRenderer && !rn.Contains("cape")
+                    && (rn.Contains("wpn") || rn.Contains("weapon") || rn.Contains("katana") || rn.Contains("odachi")
+                        || rn.Contains("sword") || rn.Contains("staff") || rn.Contains("pillar")
+                        || rn.Contains("blade") || rn.Contains("gauntlet") || rn.Contains("claw"));
                 var mats = r.sharedMaterials;
                 if (mats != null)
                 {
@@ -2076,13 +2473,26 @@ namespace BladeRift.SF4
                         {
                             cache.uniqueMaterials.Add(mat);
                         }
+                        string mn = mat.name.ToLowerInvariant();
                         if (!isHeadRenderer)
                         {
-                            string mn = mat.name.ToLowerInvariant();
                             if (mn.Contains("head") || mn.Contains("neck") || mn.Contains("material.001"))
                             {
                                 isHeadRenderer = true;
                             }
+                        }
+                        bool isWeaponMat = isWeaponRenderer
+                            || (!mn.Contains("head") && !mn.Contains("face") && !mn.Contains("cape")
+                                && (mn.Contains("wpn") || mn.Contains("weapon") || mn.Contains("katana") || mn.Contains("odachi")
+                                    || mn.Contains("sword") || mn.Contains("staff") || mn.Contains("pillar")
+                                    || mn.Contains("blade") || mn.Contains("gauntlet") || mn.Contains("claw")));
+                        if (isWeaponMat && seenWeaponMats.Add(mat))
+                        {
+                            cache.weaponMaterials.Add(mat);
+                        }
+                        if (isBeast && !mn.Contains("eye") && seenVeinMats.Add(mat))
+                        {
+                            cache.beastVeinMaterials.Add(mat);
                         }
                     }
                 }
@@ -2102,7 +2512,13 @@ namespace BladeRift.SF4
             heroRenderers.AddRange(cache.renderers);
             activeUniqueMaterials.Clear();
             activeUniqueMaterials.AddRange(cache.uniqueMaterials);
+            activeWeaponMaterials.Clear();
+            activeWeaponMaterials.AddRange(cache.weaponMaterials);
+            activeBeastVeinMaterials.Clear();
+            activeBeastVeinMaterials.AddRange(cache.beastVeinMaterials);
             materialStateInitialized = false;
+            lastAppliedWeaponGlow = -1f;
+            lastAppliedVeinPulse = -1f;
 
             pelvisBone = cache.pelvisBone;
             pelvisRestLocalPos = cache.pelvisRestLocalPos;
@@ -2114,6 +2530,7 @@ namespace BladeRift.SF4
             bicepsTwistRightRestRot = cache.bicepsTwistRightRestRot;
             spineBone = cache.spineBone;
             chestBone = cache.chestBone;
+            neckBone = cache.neckBone;
             headBone = cache.headBone;
             headLocalUpAxis = cache.headLocalUpAxis;
             hasHeadLocalUpAxis = cache.hasHeadLocalUpAxis;
@@ -2127,6 +2544,9 @@ namespace BladeRift.SF4
             weaponBaseBone = cache.weaponBaseBone;
             weaponBaseMarker = cache.weaponBaseMarker;
             weaponTipMarker = cache.weaponTipMarker;
+            leftWeaponBaseBone = cache.leftWeaponBaseBone;
+            leftWeaponBaseMarker = cache.leftWeaponBaseMarker;
+            leftWeaponTipMarker = cache.leftWeaponTipMarker;
             footRightBone = cache.footRightBone;
             footLeftBone = cache.footLeftBone;
             soleLeftMarker = cache.soleLeftMarker;
@@ -2452,11 +2872,26 @@ namespace BladeRift.SF4
 
         private void BindSkeletonSockets(Transform root, HeroRigMetadata rigMeta, FormRigCache cache, bool isBeast)
         {
-            string requestedBone = isBeast
+            string requestedRightBone = isBeast
                 ? "f_main4_m_r"
                 : (rigMeta != null && !string.IsNullOrWhiteSpace(rigMeta.bladeBone)
-                    ? rigMeta.bladeBone.ToLowerInvariant()
+                    ? rigMeta.bladeBone.Trim().ToLowerInvariant()
+                    : (rigMeta?.rightWeapon != null && !string.IsNullOrWhiteSpace(rigMeta.rightWeapon.boneName)
+                        ? rigMeta.rightWeapon.boneName.Trim().ToLowerInvariant()
+                        : ""));
+            string requestedLeftBone = isBeast
+                ? "f_main4_m_l"
+                : (rigMeta?.leftWeapon != null && !string.IsNullOrWhiteSpace(rigMeta.leftWeapon.boneName)
+                    ? rigMeta.leftWeapon.boneName.Trim().ToLowerInvariant()
                     : "");
+
+            // STRICT 2-PASS PRIORITY: weapon_socket_r ALWAYS wins over parent hand_r (fixes ~92-110 deg off-axis weapon trails!)
+            Transform exactRightWeapon = null;
+            Transform socketRightWeapon = null;
+            Transform fallbackRightHand = null;
+            Transform exactLeftWeapon = null;
+            Transform socketLeftWeapon = null;
+            Transform fallbackLeftHand = null;
 
             foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
             {
@@ -2465,8 +2900,9 @@ namespace BladeRift.SF4
                 if (cache.scapularLeftBone == null && n == "scapular_l") cache.scapularLeftBone = t;
                 if (cache.scapularRightBone == null && n == "scapular_r") cache.scapularRightBone = t;
                 if (cache.bicepsTwistRightBone == null && n == "biceps_twist_r") cache.bicepsTwistRightBone = t;
-                if (cache.spineBone == null && (n == "stomach" || n == "spine" || n == "spine1")) cache.spineBone = t;
-                if (cache.chestBone == null && (n == "chest" || n == "spine2")) cache.chestBone = t;
+                if (cache.spineBone == null && (n == "stomach" || n == "spine" || n == "spine1" || n == "spine_01")) cache.spineBone = t;
+                if (cache.chestBone == null && (n == "chest" || n == "spine2" || n == "spine_02")) cache.chestBone = t;
+                if (cache.neckBone == null && (n == "neck" || n == "neck_01" || n == "neck1")) cache.neckBone = t;
                 if (cache.headBone == null && n == "head") cache.headBone = t;
                 if (cache.handLeftBone == null && (n == "hand_l" || n == "hand.l" || n == "lefthand")) cache.handLeftBone = t;
                 if (cache.upperArmRightBone == null && (n == "upperarm_r" || n == "upperarm.r" || n == "biceps_r" || n == "arm_r" || n == "rightarm")) cache.upperArmRightBone = t;
@@ -2477,10 +2913,19 @@ namespace BladeRift.SF4
                 if (cache.kneeRightBone == null && (n == "calf_r" || n == "shin_r" || n == "shin.r" || n == "knee_r" || n == "leg_r" || n == "rightleg")) cache.kneeRightBone = t;
                 if (cache.footRightBone == null && (n == "foot_r" || n == "foot.r" || n == "rightfoot")) cache.footRightBone = t;
                 if (cache.footLeftBone == null && (n == "foot_l" || n == "foot.l" || n == "leftfoot")) cache.footLeftBone = t;
-                if (!string.IsNullOrEmpty(requestedBone) && n == requestedBone) cache.weaponBaseBone = t;
-                if (cache.weaponBaseBone == null && (n == "weapon_r" || n == "weapon_socket_r" || n == "hand_r" || n == "hand.r" || n == "righthand")) cache.weaponBaseBone = t;
+
+                if (!string.IsNullOrEmpty(requestedRightBone) && n == requestedRightBone) exactRightWeapon = t;
+                if (socketRightWeapon == null && (n == "weapon_socket_r" || n == "weapon_r")) socketRightWeapon = t;
+                if (fallbackRightHand == null && (n == "hand_r" || n == "hand.r" || n == "righthand")) fallbackRightHand = t;
+
+                if (!string.IsNullOrEmpty(requestedLeftBone) && n == requestedLeftBone) exactLeftWeapon = t;
+                if (socketLeftWeapon == null && (n == "weapon_socket_l" || n == "weapon_l")) socketLeftWeapon = t;
+                if (fallbackLeftHand == null && (n == "hand_l" || n == "hand.l" || n == "lefthand")) fallbackLeftHand = t;
             }
             if (cache.spineBone == null) cache.spineBone = cache.chestBone;
+
+            cache.weaponBaseBone = exactRightWeapon ?? socketRightWeapon ?? fallbackRightHand;
+            cache.leftWeaponBaseBone = exactLeftWeapon ?? (isBeast ? fallbackLeftHand : (Hero == HeroId.LiuQuanwei ? (fallbackLeftHand ?? socketLeftWeapon) : socketLeftWeapon));
 
             if (cache.weaponBaseBone != null)
             {
@@ -2490,34 +2935,70 @@ namespace BladeRift.SF4
                 {
                     cache.weaponBaseMarker = existingBase;
                     cache.weaponTipMarker = existingTip;
-                    return;
-                }
-
-                var baseMarker = new GameObject("SF4_BladeBaseMarker").transform;
-                baseMarker.SetParent(cache.weaponBaseBone, false);
-                var tipMarker = new GameObject("SF4_BladeTipMarker").transform;
-                tipMarker.SetParent(cache.weaponBaseBone, false);
-
-                if (rigMeta != null && rigMeta.bladeBaseOffset != null && rigMeta.bladeBaseOffset.Length == 3 &&
-                    rigMeta.bladeTipOffset != null && rigMeta.bladeTipOffset.Length == 3 && !isBeast)
-                {
-                    baseMarker.localPosition = new Vector3(-rigMeta.bladeBaseOffset[0], rigMeta.bladeBaseOffset[1], rigMeta.bladeBaseOffset[2]);
-                    tipMarker.localPosition = new Vector3(-rigMeta.bladeTipOffset[0], rigMeta.bladeTipOffset[1], rigMeta.bladeTipOffset[2]);
                 }
                 else
                 {
-                    float len = Hero switch
+                    var baseMarker = new GameObject("SF4_BladeBaseMarker").transform;
+                    baseMarker.SetParent(cache.weaponBaseBone, false);
+                    var tipMarker = new GameObject("SF4_BladeTipMarker").transform;
+                    tipMarker.SetParent(cache.weaponBaseBone, false);
+
+                    if (rigMeta != null && rigMeta.bladeBaseOffset != null && rigMeta.bladeBaseOffset.Length == 3 &&
+                        rigMeta.bladeTipOffset != null && rigMeta.bladeTipOffset.Length == 3 && !isBeast)
                     {
-                        HeroId.XuXiao => 1.33f,
-                        HeroId.SunDeng => 1.56f,
-                        HeroId.WuYong => 1.54f,
-                        _ => isBeast ? 0.38f : 0.28f
-                    };
-                    baseMarker.localPosition = Vector3.zero;
-                    tipMarker.localPosition = Hero == HeroId.LiuQuanwei ? new Vector3(0f, -len, 0f) : new Vector3(0f, 0f, -len);
+                        baseMarker.localPosition = new Vector3(-rigMeta.bladeBaseOffset[0], rigMeta.bladeBaseOffset[1], rigMeta.bladeBaseOffset[2]);
+                        tipMarker.localPosition = new Vector3(-rigMeta.bladeTipOffset[0], rigMeta.bladeTipOffset[1], rigMeta.bladeTipOffset[2]);
+                    }
+                    else if (isBeast)
+                    {
+                        baseMarker.localPosition = new Vector3(0f, 0.0504f, 0f);
+                        tipMarker.localPosition = new Vector3(0f, -0.36f, 0f);
+                    }
+                    else
+                    {
+                        float len = Hero switch
+                        {
+                            HeroId.XuXiao => 1.33f,
+                            HeroId.SunDeng => 1.56f,
+                            HeroId.WuYong => 1.54f,
+                            _ => 0.28f
+                        };
+                        baseMarker.localPosition = Vector3.zero;
+                        tipMarker.localPosition = Hero == HeroId.LiuQuanwei ? new Vector3(0f, -len, 0f) : new Vector3(0f, 0f, -len);
+                    }
+                    cache.weaponBaseMarker = baseMarker;
+                    cache.weaponTipMarker = tipMarker;
                 }
-                cache.weaponBaseMarker = baseMarker;
-                cache.weaponTipMarker = tipMarker;
+            }
+
+            if (Hero == HeroId.LiuQuanwei && cache.leftWeaponBaseBone != null)
+            {
+                Transform existingLBase = cache.leftWeaponBaseBone.Find("SF4_LeftBladeBaseMarker");
+                Transform existingLTip = cache.leftWeaponBaseBone.Find("SF4_LeftBladeTipMarker");
+                if (existingLBase != null && existingLTip != null)
+                {
+                    cache.leftWeaponBaseMarker = existingLBase;
+                    cache.leftWeaponTipMarker = existingLTip;
+                }
+                else
+                {
+                    var lBase = new GameObject("SF4_LeftBladeBaseMarker").transform;
+                    lBase.SetParent(cache.leftWeaponBaseBone, false);
+                    var lTip = new GameObject("SF4_LeftBladeTipMarker").transform;
+                    lTip.SetParent(cache.leftWeaponBaseBone, false);
+                    if (isBeast)
+                    {
+                        lBase.localPosition = new Vector3(0f, -0.0504f, 0f);
+                        lTip.localPosition = new Vector3(0f, 0.36f, 0f);
+                    }
+                    else
+                    {
+                        lBase.localPosition = new Vector3(0f, 0.04f, 0f);
+                        lTip.localPosition = new Vector3(0f, 0.262f, 0f);
+                    }
+                    cache.leftWeaponBaseMarker = lBase;
+                    cache.leftWeaponTipMarker = lTip;
+                }
             }
         }
     }

@@ -82,13 +82,12 @@ Shader "BladeRift/URP/SF4_GroundFissure"
                 half crackCore = smoothstep(0.085h, 0.015h, distCenter);
                 half heat = smoothstep(0.95h, 0.18h, _Progress); // Cools from hot core to dark ash!
 
-                half glowMask = saturate((crackRim * 0.85h + crackCore * 1.15h) * erupt * tipFade * heat * IN.color.a);
-                half crustAlpha = saturate(crust * 0.86h * IN.color.a);
+                half glowMask = saturate((crackRim * 0.78h + crackCore * 1.25h) * erupt * tipFade * heat * IN.color.a);
+                half crustAlpha = saturate(crust * 0.78h * IN.color.a);
 
-                half3 glowCol = lerp(_EdgeColor.rgb, _CoreColor.rgb, saturate(crackCore * 1.35h)) * IN.color.rgb;
-                half finalAlpha = saturate(max(crustAlpha, glowMask * 0.90h));
+                half3 glowCol = lerp(_EdgeColor.rgb, _CoreColor.rgb, saturate(crackCore * 1.40h)) * IN.color.rgb;
                 half3 premul = clamp(_CrustColor.rgb * crustAlpha + glowCol * glowMask, half3(0.0h, 0.0h, 0.0h), half3(5.0h, 5.0h, 5.0h));
-                return half4(premul, finalAlpha);
+                return half4(premul, crustAlpha);
             }
             ENDHLSL
         }

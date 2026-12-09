@@ -592,7 +592,7 @@ namespace BladeRift.SF4.Editor
             float minSoleY = 999f;
             for (int t = 0; t < 90; t++)
             {
-                var p1In = t == 0 ? new FighterInputState { vertical = 1 } : default;
+                var p1In = t < 2 ? new FighterInputState { vertical = 1 } : default;
                 h.Engine.StepDeterministicFixedTick(p1In, default);
                 peakY = Mathf.Max(peakY, h.P1.transform.position.y);
                 minY = Mathf.Min(minY, h.P1.transform.position.y);
@@ -626,9 +626,11 @@ namespace BladeRift.SF4.Editor
             // 1. Neutral 3-Hit Weapon Combo (Jab -> Cross -> Finisher)
             VerifyCombo3HitLands(h, tag, weaponDist, beastMode, errors);
 
-            // 2. Heavy Attack (MUST pierce standing auto-guard!)
-            VerifyAttackLands(h, tag, "Heavy(Unblockable)", weaponDist, 0, beastMode, defenderGuarding: true,
+            // 2. Heavy Attack (full unguarded hit + heavy guard crush & chip vs standing guard!)
+            VerifyAttackLands(h, tag, "Heavy(Unguarded)", weaponDist, 0, beastMode, defenderGuarding: false,
                 t => t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default, MoveId.Heavy, errors, extraTicks: 60);
+            VerifyAttackLands(h, tag, "Heavy(GuardCrushChip)", weaponDist, 0, beastMode, defenderGuarding: true,
+                t => t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default, MoveId.Heavy, errors, extraTicks: 40);
 
             // 3. 4-Way Directional Weapon Strikes
             VerifyAttackLands(h, tag, "WeaponForward", dirWeaponDist, 0, beastMode, defenderGuarding: false,
@@ -882,7 +884,7 @@ namespace BladeRift.SF4.Editor
                 {
                     h.P2.GuardLockoutTicks = 2;
                     var p1In = t == 4 ? new FighterInputState { kickPressed = true, vertical = -1 } : default;
-                    var p2In = t == 0 ? new FighterInputState { vertical = 1 } : default;
+                    var p2In = t < 2 ? new FighterInputState { vertical = 1 } : default;
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
                 }
                 if (h.P2.Health < startHp)
@@ -944,10 +946,11 @@ namespace BladeRift.SF4.Editor
         {
             using var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot);
             h.PrepareCleanBout(1.35f);
-            // Put Xu Xiao near lethal HP so Wu Yong's Heavy triggers Dark Incarnation (`legion_revive`)!
+            // Put Xu Xiao near lethal HP so Wu Yong's unguarded Heavy triggers Dark Incarnation (`legion_revive`)!
             h.P2.Health = 120;
             for (int t = 0; t < 110; t++)
             {
+                if (t < 30) h.P2.GuardLockoutTicks = 2;
                 var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
                 h.Engine.StepDeterministicFixedTick(p1In, default);
                 if (h.P2.transform.position.y < -0.001f)
@@ -975,6 +978,7 @@ namespace BladeRift.SF4.Editor
                 int maxTrailVerts = 0;
                 for (int t = 0; t < 55; t++)
                 {
+                    if (t < 30) h.P2.GuardLockoutTicks = 2;
                     var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
                     h.Engine.StepDeterministicFixedTick(p1In, default);
                     if (h.P1.ActiveBladeTrail != null)
@@ -1035,6 +1039,7 @@ namespace BladeRift.SF4.Editor
                 int roundBeforeKoDone = h.Engine.RoundNumber;
                 for (int t = 0; t < 130; t++)
                 {
+                    if (t < 30) h.P2.GuardLockoutTicks = 2;
                     var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
                     h.Engine.StepDeterministicFixedTick(p1In, default);
                     if (h.Engine.IsKoSequenceActive)
@@ -1265,11 +1270,11 @@ namespace BladeRift.SF4.Editor
                 h.P2.Health = 80;
                 h.P2.StunTicks = 30;
                 h.P2.StunInitialTicks = 30;
-                for (int f = 0; f < 160; f++)
+                for (int f = 0; f < 230; f++)
                 {
                     var p1In = f == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
                     h.Engine.StepDeterministicIntroFrame(1f / 60f, p1In);
-                    if (h.Engine.IsMatchOver && f > 95) break;
+                    if (h.Engine.IsMatchOver && f > 165) break;
                 }
                 float endMatchPelvisY = h.P2.PelvisTransform != null ? h.P2.PelvisTransform.position.y : 0f;
                 if (!h.Engine.IsMatchOver || !h.Engine.LastHudSnapshot.matchOver || h.Engine.LastHudSnapshot.winnerIndex != 0)
@@ -1706,24 +1711,26 @@ namespace BladeRift.SF4.Editor
                 if (!hitPerched || snappedBackHigh || h.P2.transform.position.y > 0.08f)
                     errors.Add($"PerchedAntiAir FAILED: hitPerched={hitPerched}, snappedBack={snappedBackHigh}, endY={h.P2.transform.position.y:F2}m!");
 
-                // 12. Unblockable Heavy (knockdown) & ShogunDespotism (standing hitstun) hitting a guarding defender MUST clear IsGuarding!
+                // 12. Unblockable Full-Charge Iaido Heavy (knockdown) & ShogunDespotism (standing hitstun) hitting a guarding defender MUST clear IsGuarding!
                 h.PrepareCleanBout(1.30f);
                 h.P2.GuardLockoutTicks = 0;
                 bool sawHeavyHit = false;
                 bool stillGuardingInHit = false;
-                for (int t = 0; t < 55; t++)
+                for (int t = 0; t < 95; t++)
                 {
-                    var p1In = t == 4 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    FighterInputState p1In = default;
+                    if (t == 4) p1In = new FighterInputState { weaponHeldHeavy = true, weaponHeld = true };
+                    else if (t > 4 && t <= 26) p1In = new FighterInputState { weaponHeld = true };
                     var p2In = new FighterInputState { guardHeld = true };
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
-                    if ((h.P2.StunTicks > 0 || h.P2.KnockdownTicks > 0) && h.P2.Health < h.P2.MaxHealth)
+                    if (h.P2.KnockdownTicks > 0 && h.P2.Health < h.P2.MaxHealth - 150)
                     {
                         sawHeavyHit = true;
                         if (h.P2.IsGuarding) stillGuardingInHit = true;
                     }
                 }
                 if (!sawHeavyHit || stillGuardingInHit)
-                    errors.Add($"UnblockableGuardClear(Heavy) FAILED: sawHit={sawHeavyHit}, stillGuarding={stillGuardingInHit}!");
+                    errors.Add($"UnblockableGuardClear(IaidoHeavy) FAILED: sawHit={sawHeavyHit}, stillGuarding={stillGuardingInHit}!");
 
                 // Also test standing-stun unblockable (ShogunDespotism) while defender holds guard!
                 h.PrepareCleanBout(1.45f, p1Energy: 60);
@@ -1940,9 +1947,10 @@ namespace BladeRift.SF4.Editor
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
                     if (h.P2.KnockdownTicks == 0 && h.P2.ThrowInvulnTicks > 0) sawThrowInvulnOnWakeup = true;
                 }
-                if (h.P2.Health != startHp || h.P2.GuardMeter >= startGuard || !sawThrowInvulnOnWakeup)
+                int wakeupHpLost = startHp - h.P2.Health;
+                if (wakeupHpLost > 45 || h.Engine.LastHitPopupKind != 6 || h.P2.GuardMeter >= startGuard || !sawThrowInvulnOnWakeup)
                 {
-                    errors.Add($"Test 19A WakeupMeatyGuard FAILED: hpLost={startHp - h.P2.Health}, guard={h.P2.GuardMeter}/{startGuard}, throwInvuln={sawThrowInvulnOnWakeup}!");
+                    errors.Add($"Test 19A WakeupMeatyGuard FAILED: hpLost={wakeupHpLost} (chip<=45), hitKind={h.Engine.LastHitPopupKind}, guard={h.P2.GuardMeter}/{startGuard}, throwInvuln={sawThrowInvulnOnWakeup}!");
                 }
 
                 // 19B. Wakeup tick-throw immunity (ThrowInvulnTicks == 12) rejects Frame-0 wakeup throw!
@@ -2069,6 +2077,7 @@ namespace BladeRift.SF4.Editor
                 h.PrepareCleanBout(2.35f);
                 int hpJ = h.P2.Health, guardJ = h.P2.GuardMeter;
                 bool jumped = false;
+                int jumpHoldTicks = 0;
                 float peakJumpY = 0f;
                 for (int t = 0; t < 95; t++)
                 {
@@ -2077,9 +2086,14 @@ namespace BladeRift.SF4.Editor
                     FighterInputState p2In = default;
                     if (!jumped && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Windup && Mathf.Abs(comp.WorldX - h.P2.transform.position.x) < 1.95f)
                     {
+                        jumpHoldTicks = 2;
+                        jumped = true;
+                    }
+                    if (jumpHoldTicks > 0)
+                    {
                         p2In.vertical = 1;
                         p2In.moveX = -1;
-                        jumped = true;
+                        jumpHoldTicks--;
                     }
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
                     peakJumpY = Mathf.Max(peakJumpY, h.P2.transform.position.y);
@@ -2362,6 +2376,43 @@ namespace BladeRift.SF4.Editor
                 }
                 Debug.Log("[SF4AutoTest] 24. Hold-Heavy upgrade, ShogunFierce dual popup, Liu Beast ult gate & Xu Xiao chain cleanup verified!");
             }
+
+            // -----------------------------------------------------------------
+            // 25. Weapon Socket Binding (`weapon_socket_r`, ZERO off-axis hand_r!) & Working Wall-Splat Bounce!
+            // -----------------------------------------------------------------
+            foreach (HeroId armedHero in new[] { HeroId.WuYong, HeroId.XuXiao, HeroId.SunDeng, HeroId.LiuQuanwei })
+            {
+                using var h = new TestHarness(armedHero, HeroId.SunDeng, assetRoot);
+                if (h.P1.BoundWeaponBoneName != "weapon_socket_r")
+                {
+                    errors.Add($"Test 25A WeaponSocketBinding FAILED for {armedHero}: bound='{h.P1.BoundWeaponBoneName}' (expected 'weapon_socket_r')!");
+                }
+            }
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                h.PrepareCleanBout(1.22f);
+                h.P1.SnapSimPosition(new Vector3(2.96f, 0f, 0f));
+                h.P2.SnapSimPosition(new Vector3(4.18f, 0f, 0f));
+                int startHp = h.P2.Health;
+                bool sawWallSplat = false;
+                int maxSplatStun = 0;
+                for (int t = 0; t < 70; t++)
+                {
+                    if (t < 30) h.P2.GuardLockoutTicks = 2;
+                    var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                    if (h.P2.WallSplatUsed)
+                    {
+                        sawWallSplat = true;
+                        maxSplatStun = Mathf.Max(maxSplatStun, h.P2.StunTicks);
+                    }
+                }
+                if (!sawWallSplat || maxSplatStun < 24 || h.P2.Health >= startHp)
+                {
+                    errors.Add($"Test 25B WallSplat FAILED: sawWallSplat={sawWallSplat}, maxSplatStun={maxSplatStun}, dmg={startHp - h.P2.Health}!");
+                }
+                Debug.Log($"[SF4AutoTest] 25. WeaponSocket(weapon_socket_r x4) & Wall-Splat verified: splat={sawWallSplat}, splatStun={maxSplatStun}");
+            }
         }
 
         // =====================================================================
@@ -2564,7 +2615,8 @@ namespace BladeRift.SF4.Editor
                 Color crimsonGoldHdr = new Color(2.30f, 0.42f, 0.12f, 1f);
                 Color crimsonHdr = new Color(2.55f, 0.22f, 0.08f, 1f);
                 vfx?.SpawnGroundFissure(new Vector3(-1.18f, 0f, 0f), 1f, crimsonGoldHdr, 1.42f, 1.50f);
-                vfx?.SpawnGroundImpactDust(new Vector3(-1.18f, 0.05f, 0f), crimsonGoldHdr, 1.25f);
+                vfx?.SpawnGroundImpactDust(new Vector3(-1.18f, 0.05f, 0f), crimsonGoldHdr, 1.25f, spawnCrater: true);
+                vfx?.SpawnStoneDebris(new Vector3(-1.18f, 0.06f, 0f), 1f, 12, 1.05f);
                 vfx?.SpawnSparkImpact(new Vector3(-0.92f, 0.62f, 0f), crimsonHdr, 1.40f, 0.36f, heavy: true);
                 vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.08f, 0.10f), crimsonGoldHdr, smokeCount: 14, emberCount: 22, spreadRadius: 0.75f);
             }
@@ -2655,8 +2707,8 @@ namespace BladeRift.SF4.Editor
             else if (special == ScenarioSpecial.KnockdownAndImpaleSlam)
             {
                 // Shot 14: Drive REAL runtime KnockdownTicks prone dwell on P2 so P2 lies FLAT on the flagstones!
-                p2.KnockdownInitialTicks = 80;
-                p2.KnockdownTicks = 44; // Middle of flat prone dwell (knockdown 0.94)
+                p2.KnockdownInitialTicks = 58;
+                p2.KnockdownTicks = 34; // Middle of flat prone dwell (knockdown 0.94)
                 p2.SyncLocomotionAnimation(0, false, false, 0f);
                 p2.UpdateVisuals(0.016f, 0f, false, 1f);
                 p2.ApplyPostAnimationPoseImmediate();
@@ -2668,7 +2720,8 @@ namespace BladeRift.SF4.Editor
                 }
                 Color wSig = SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong);
                 vfx?.SpawnGroundFissure(p2.transform.position, 1f, wSig, 1.32f, 1.85f);
-                vfx?.SpawnGroundImpactDust(p2.transform.position + Vector3.up * 0.05f, wSig, 1.25f);
+                vfx?.SpawnGroundImpactDust(p2.transform.position + Vector3.up * 0.05f, wSig, 1.25f, spawnCrater: true);
+                vfx?.SpawnStoneDebris(p2.transform.position + Vector3.up * 0.06f, 1f, 12, 1.0f);
             }
 
             if (vfx != null)
@@ -2690,7 +2743,8 @@ namespace BladeRift.SF4.Editor
                     vfx.SpawnSlash3D(slashOrigin, Quaternion.Euler(12f, 0f, -10f), sig, scale: shadowWorld ? 0.66f : 0.70f, duration: 0.24f, wide: false);
                     if (!shadowWorld)
                     {
-                        vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.20f, duration: 0.36f, heavy: true);
+                        vfx.SpawnSlashGash(hitPoint, -26f, sig * 1.45f, 1.65f, 0.24f, 0.22f);
+                        vfx.SpawnSparkImpact(hitPoint, sig, scale: 1.20f, duration: 0.36f, heavy: true, blowDir: new Vector3(1f, 0.15f, 0f));
                     }
                 }
                 if (shadowWorld)

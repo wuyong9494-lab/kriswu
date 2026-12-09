@@ -60,12 +60,12 @@ namespace BladeRift.SF4
         private static void UpdateRenderScaleForScreen(bool tvCast60Mode)
         {
 #if !UNITY_EDITOR && UNITY_IOS
-            // Cap 3D render target height to ~864p on 3x Retina iPhones without downscaling 750p iPhone SE/mini!
+            // Crisp ~1008p render target on 3x Retina Pro iPhones (sharp armor silhouettes & thin sparks at locked 60fps!)
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
             {
                 int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
-                float targetH = tvCast60Mode ? 900f : 864f;
-                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.62f, 1.00f);
+                float targetH = tvCast60Mode ? 1040f : 1008f;
+                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.72f, 1.00f);
             }
 #else
             _ = tvCast60Mode;

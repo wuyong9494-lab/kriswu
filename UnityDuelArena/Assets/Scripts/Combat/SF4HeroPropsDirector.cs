@@ -882,7 +882,21 @@ namespace BladeRift.SF4
                     d.lifeTicks--;
                     d.x += d.dir * 11.8f * dt;
                     d.go.transform.position = new Vector3(d.x, d.y, 0f);
-                    d.go.transform.Rotate(0f, 0f, 720f * dt, Space.Self);
+                    if (d.go.transform.childCount > 0)
+                    {
+                        d.go.transform.GetChild(0).Rotate(0f, 0f, 720f * dt, Space.Self);
+                    }
+                    else
+                    {
+                        d.go.transform.Rotate(0f, 0f, 720f * dt, Space.Self);
+                    }
+                    if (vfx != null && (d.lifeTicks % 2 == 0))
+                    {
+                        Color dartCol = d.isBeast
+                            ? new Color(1.75f, 0.40f, 2.70f, 1f)
+                            : new Color(0.85f, 0.55f, 2.55f, 1f);
+                        vfx.SpawnRisingMotes(new Vector3(d.x - d.dir * 0.24f, d.y, 0f), dartCol, count: 2, spreadRadius: 0.12f, sizeScale: 0.72f);
+                    }
 
                     bool oppLowDuck = opp.IsCrouching
                         || opp.CurrentMove == MoveId.RollForward
@@ -1490,20 +1504,23 @@ namespace BladeRift.SF4
         {
             var go = new GameObject($"SF4_EmperorShadowDart_{idx}");
             go.transform.SetParent(transform, false);
+
+            var spinGo = new GameObject("KunaiBlade");
+            spinGo.transform.SetParent(go.transform, false);
             Mesh kunaiMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_ShadowKunai3D");
             if (kunaiMesh != null)
             {
-                go.AddComponent<MeshFilter>().sharedMesh = kunaiMesh;
-                go.transform.localScale = Vector3.one * 0.72f;
+                spinGo.AddComponent<MeshFilter>().sharedMesh = kunaiMesh;
+                spinGo.transform.localScale = Vector3.one * 0.78f;
             }
             else
             {
                 var prim = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                go.AddComponent<MeshFilter>().sharedMesh = prim.GetComponent<MeshFilter>().sharedMesh;
+                spinGo.AddComponent<MeshFilter>().sharedMesh = prim.GetComponent<MeshFilter>().sharedMesh;
                 DestroySafe(prim);
-                go.transform.localScale = new Vector3(0.08f, 0.08f, 0.56f);
+                spinGo.transform.localScale = new Vector3(0.08f, 0.08f, 0.56f);
             }
-            var mr = go.AddComponent<MeshRenderer>();
+            var mr = spinGo.AddComponent<MeshRenderer>();
             Material mat = null;
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
             if (pbr != null)
@@ -1512,11 +1529,39 @@ namespace BladeRift.SF4
                 mat.SetColor("_BaseColor", new Color(0.24f, 0.18f, 0.44f, 1f));
                 mat.SetFloat("_Metallic", 0.90f);
                 mat.SetFloat("_Roughness", 0.24f);
-                mat.SetVector("_EmissionColor", new Vector4(1.45f, 0.65f, 2.75f, 1f));
+                mat.SetVector("_EmissionColor", new Vector4(1.65f, 0.72f, 2.95f, 1f));
                 mr.sharedMaterial = mat;
                 mr.shadowCastingMode = ShadowCastingMode.Off;
                 mr.receiveShadows = false;
             }
+
+            // 0.68m HDR additive violet wake streak trailing behind the kunai (matches Pre-Unity's blazing flying dart!)
+            var wakeGo = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            wakeGo.name = "DartWakeStreak";
+            DestroySafe(wakeGo.GetComponent<Collider>());
+            wakeGo.transform.SetParent(go.transform, false);
+            wakeGo.transform.localPosition = new Vector3(0f, 0f, -0.34f);
+            wakeGo.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+            wakeGo.transform.localScale = new Vector3(0.76f, 0.22f, 1f);
+            var wmr = wakeGo.GetComponent<MeshRenderer>();
+            Shader vfxSh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            if (wmr != null && vfxSh != null)
+            {
+                var wakeMat = new Material(vfxSh) { name = "SF4_ShadowDartWakeMat" };
+                wakeMat.renderQueue = 3025;
+                Texture2D streak = Resources.Load<Texture2D>("VFX/Textures/vfx_slash_blade")
+                    ?? Resources.Load<Texture2D>("VFX/Textures/vfx_spark_streak");
+                if (streak != null && wakeMat.HasProperty("_MainTex")) wakeMat.SetTexture("_MainTex", streak);
+                if (wakeMat.HasProperty("_Grid")) wakeMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
+                if (wakeMat.HasProperty("_Tint")) wakeMat.SetVector("_Tint", new Vector4(1.55f, 0.62f, 2.85f, 0.95f));
+                if (wakeMat.HasProperty("_SrcBlend")) wakeMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                if (wakeMat.HasProperty("_DstBlend")) wakeMat.SetFloat("_DstBlend", (float)BlendMode.One);
+                wmr.sharedMaterial = wakeMat;
+                wmr.shadowCastingMode = ShadowCastingMode.Off;
+                wmr.receiveShadows = false;
+                fallbackPillarMats.Add(wakeMat);
+            }
+
             go.SetActive(false);
             return new ShadowDartState { go = go, active = false, mat = mat };
         }

@@ -444,9 +444,10 @@ final class DuelUnityRuntime: ObservableObject {
             let cueRaw = note.userInfo?["cue"] as? String
             let volume = (note.userInfo?["volume"] as? NSNumber)?.floatValue ?? 0.80
             let pan = (note.userInfo?["pan"] as? NSNumber)?.floatValue ?? 0.0
+            let pitchScale = (note.userInfo?["pitchScale"] as? NSNumber)?.floatValue ?? 1.0
             MainActor.assumeIsolated {
                 if let cueRaw {
-                    self?.handleSoundEvent(cueRaw: cueRaw, volume: volume, pan: pan)
+                    self?.handleSoundEvent(cueRaw: cueRaw, volume: volume, pan: pan, pitchScale: pitchScale)
                 }
             }
         })
@@ -823,22 +824,29 @@ final class DuelUnityRuntime: ObservableObject {
         case 4: pattern = .guardBreakShatter
         case 5: pattern = .shadowSurge
         case 6: pattern = .critClashDoublePulse
-        default: pattern = .koFinishSlam
+        case 7: pattern = .groundBounce
+        case 8: pattern = .chargeLock
+        case 9: pattern = .blockParry
+        case 10: pattern = .enemyBlocked
+        case 11: pattern = .perfectEvade
+        default: pattern = .heavyImpact
         }
         DuelHapticsEngine.shared.play(pattern, intensity: intensity)
     }
 
-    fileprivate func handleSoundEvent(cueRaw: String, volume: Float, pan: Float) {
+    fileprivate func handleSoundEvent(cueRaw: String, volume: Float, pan: Float, pitchScale: Float = 1.0) {
         guard isArenaMounted else { return }
         guard let cue = DuelOriginalAudioPCM.Cue(rawValue: cueRaw) else { return }
-        DuelOriginalSound.shared.play(cue, volume: volume, pan: pan)
+        DuelOriginalSound.shared.play(cue, volume: volume, pan: pan, pitchScale: pitchScale)
         switch cue {
         case .koFinishBoom:
-            DuelAdaptiveBGM.shared.triggerDucking(duration: 1.4)
+            DuelAdaptiveBGM.shared.triggerDucking(duration: 1.45)
         case .phase2SlowMoBoom:
-            DuelAdaptiveBGM.shared.triggerDucking(duration: 1.2)
-        case .shunGokuSlash, .emperorVoidRoar:
-            DuelAdaptiveBGM.shared.triggerDucking(duration: 0.85)
+            DuelAdaptiveBGM.shared.triggerDucking(duration: 1.25)
+        case .shunGokuSlash, .emperorVoidRoar, .beastRoar:
+            DuelAdaptiveBGM.shared.triggerDucking(duration: 0.90)
+        case .guardBreak, .perfectParryRing, .bladeClashGrind, .shadowActivate:
+            DuelAdaptiveBGM.shared.triggerDucking(duration: 0.70)
         case .roundGong:
             DuelAdaptiveBGM.shared.triggerDucking(duration: 0.65)
         default:
@@ -943,38 +951,47 @@ private struct UnityFloatingDamageView: View {
 
     private var color: Color {
         switch item.kind {
-        case 1: return Color(red: 1.0, green: 0.72, blue: 0.20) // Crit / Counter gold-orange
-        case 2: return Color(red: 1.0, green: 0.88, blue: 0.42) // Headshot amber-gold
+        case 1: return Color(red: 1.0, green: 0.78, blue: 0.22)  // Crit / Counter blazing gold-orange
+        case 2: return Color(red: 1.0, green: 0.54, blue: 0.20)  // Headshot molten amber-crimson
         case 3: return Color(red: 0.36, green: 0.94, blue: 1.0)  // Shadow / Ultimate ice-cyan
-        case 4: return Color(red: 1.0, green: 0.30, blue: 0.22) // Guard break crimson
+        case 4: return Color(red: 1.0, green: 0.24, blue: 0.20)  // Guard break crimson
         case 5: return Color(red: 0.34, green: 0.96, blue: 0.56) // Lifesteal emerald
+        case 6: return Color(red: 0.66, green: 0.86, blue: 1.0)  // Blocked / chip steel-blue
         default: return Color(red: 0.98, green: 0.96, blue: 0.92) // Normal ivory
         }
     }
 
     private var fontSize: CGFloat {
         switch item.kind {
-        case 1, 3, 4: return 22
-        case 2: return 19
-        case 5: return 18
-        default: return 17
+        case 4: return 30
+        case 1: return 28
+        case 3: return 27
+        case 2: return 24
+        case 5: return 21
+        case 6: return 19
+        default: return 20
         }
+    }
+
+    private var isImpactAccent: Bool {
+        item.kind == 1 || item.kind == 3 || item.kind == 4
     }
 
     var body: some View {
         Text(item.text)
             .font(.system(size: fontSize, weight: .black, design: .rounded))
+            .italic()
             .foregroundStyle(color)
-            .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1.5)
-            .shadow(color: color.opacity(0.55), radius: 8, x: 0, y: 0)
-            .scaleEffect(popped ? 1.0 : 1.42)
-            .offset(y: faded ? -48 : (popped ? -14 : 0))
+            .shadow(color: .black.opacity(0.95), radius: 2.5, x: 0, y: 2)
+            .shadow(color: color.opacity(isImpactAccent ? 0.75 : 0.45), radius: isImpactAccent ? 11 : 6, x: 0, y: 0)
+            .scaleEffect(popped ? 1.0 : (isImpactAccent ? 1.62 : 1.38))
+            .offset(y: faded ? -54 : (popped ? -15 : 0))
             .opacity(faded ? 0 : 1)
             .onAppear {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.58)) {
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.54)) {
                     popped = true
                 }
-                withAnimation(.easeOut(duration: 0.54).delay(0.18)) {
+                withAnimation(.easeOut(duration: 0.54).delay(0.20)) {
                     faded = true
                 }
             }
@@ -988,6 +1005,7 @@ private struct UnityFighterGaugeView: View, Equatable {
     let name: String
     let hpRatio: Double
     let drainRatio: Double
+    let hitFlash: Double
     let guardMeter: Int
     let energy: Int
     let wins: Int
@@ -1001,6 +1019,8 @@ private struct UnityFighterGaugeView: View, Equatable {
         let energyRatio = min(1.0, max(0.0, Double(energy) / 100.0))
         let guardRatio = min(1.0, max(0.0, Double(guardMeter) / 1000.0))
         let guardDanger = guardMeter < 260
+        let hpCritical = hpRatio < 0.28 && hpRatio > 0.0
+        let shadowSkillReady = energy >= 50
         let anchor: UnitPoint = trailing ? .trailing : .leading
         VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
             HStack(spacing: 5) {
@@ -1021,59 +1041,80 @@ private struct UnityFighterGaugeView: View, Equatable {
                 }
             }
 
-            // SF4 Health Bar + Delayed Gold Drain Layer (GPU scaleEffect — 0 GeometryReaders!)
+            // SF4 Health Bar + Delayed Gold Drain + White Impact Hit-Flash (GPU scaleEffect — 0 GeometryReaders!)
             ZStack {
-                Capsule().fill(.black.opacity(0.68))
+                Capsule().fill(.black.opacity(0.72))
                 Capsule()
                     .fill(Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.92))
                     .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
                 Capsule()
                     .fill(LinearGradient(
-                        colors: hpRatio < 0.28
-                            ? [Color(red: 0.96, green: 0.16, blue: 0.18), Color(red: 1.0, green: 0.42, blue: 0.18)]
+                        colors: hpCritical
+                            ? [Color(red: 0.98, green: 0.14, blue: 0.16), Color(red: 1.0, green: 0.44, blue: 0.16)]
                             : [Color(red: 0.86, green: 0.20, blue: 0.20), Color(red: 0.98, green: 0.64, blue: 0.22)],
                         startPoint: .leading,
                         endPoint: .trailing
                     ))
                     .scaleEffect(x: max(0.0001, hpRatio), y: 1, anchor: anchor)
+                if hitFlash > 0.01 {
+                    Capsule()
+                        .fill(Color.white.opacity(hitFlash * 0.78))
+                        .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
+                }
             }
             .clipShape(Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.32), lineWidth: 1))
-            .frame(height: 12)
+            .overlay(
+                Capsule().stroke(
+                    hpCritical
+                        ? Color(red: 1.0, green: 0.28, blue: 0.22).opacity(0.92)
+                        : (hitFlash > 0.1 ? Color.white.opacity(0.85) : Color.white.opacity(0.32)),
+                    lineWidth: hpCritical ? 1.5 : 1.0
+                )
+            )
+            .shadow(color: hpCritical ? Color(red: 1.0, green: 0.18, blue: 0.16).opacity(0.55) : .clear, radius: 6, x: 0, y: 0)
+            .frame(height: 12.5)
 
             // Guard Integrity Meter (silver-gold -> warning crimson when near Guard Break)
             ZStack {
-                Capsule().fill(.black.opacity(0.48))
+                Capsule().fill(.black.opacity(0.52))
                 Capsule()
-                    .fill(guardDanger ? Color(red: 1.0, green: 0.28, blue: 0.24) : Color(red: 0.88, green: 0.84, blue: 0.72))
+                    .fill(guardDanger ? Color(red: 1.0, green: 0.26, blue: 0.22) : Color(red: 0.88, green: 0.84, blue: 0.72))
                     .scaleEffect(x: max(0.0001, guardRatio), y: 1, anchor: anchor)
             }
             .clipShape(Capsule())
             .frame(height: 3.5)
 
-            // Shadow Energy Bar (blue -> electric ice-cyan / gold glow at 100%)
+            // Shadow Energy Bar (blue -> bright cyan at 50% unlock -> blazing ice-white at 100% Ultimate)
             ZStack {
-                Capsule().fill(.black.opacity(0.58))
+                Capsule().fill(.black.opacity(0.60))
                 Capsule()
                     .fill(
                         LinearGradient(
                             colors: (ultReady || shadowActive)
-                                ? [Color(red: 0.24, green: 0.88, blue: 1.0), Color(red: 0.92, green: 0.98, blue: 1.0)]
-                                : [Color(red: 0.16, green: 0.50, blue: 0.92), Color(red: 0.32, green: 0.80, blue: 1.0)],
+                                ? [Color(red: 0.24, green: 0.90, blue: 1.0), Color(red: 0.94, green: 0.99, blue: 1.0)]
+                                : (shadowSkillReady
+                                    ? [Color(red: 0.22, green: 0.68, blue: 1.0), Color(red: 0.44, green: 0.94, blue: 1.0)]
+                                    : [Color(red: 0.16, green: 0.48, blue: 0.90), Color(red: 0.30, green: 0.76, blue: 0.98)]),
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                     )
                     .scaleEffect(x: max(0.0001, energyRatio), y: 1, anchor: anchor)
+                Rectangle()
+                    .fill(Color.white.opacity(shadowSkillReady ? 0.68 : 0.34))
+                    .frame(width: 1.2)
             }
             .clipShape(Capsule())
             .overlay(
                 Capsule().stroke(
-                    (ultReady || shadowActive) ? Color(red: 0.44, green: 0.95, blue: 1.0).opacity(0.85) : .clear,
-                    lineWidth: 0.8
+                    (ultReady || shadowActive)
+                        ? Color(red: 0.48, green: 0.96, blue: 1.0).opacity(0.92)
+                        : (shadowSkillReady ? Color(red: 0.36, green: 0.86, blue: 1.0).opacity(0.52) : .clear),
+                    lineWidth: (ultReady || shadowActive) ? 1.1 : 0.7
                 )
             )
-            .frame(height: 6)
+            .shadow(color: (ultReady || shadowActive) ? Color(red: 0.34, green: 0.90, blue: 1.0).opacity(0.45) : .clear, radius: 5, x: 0, y: 0)
+            .frame(height: 6.5)
         }
         .allowsHitTesting(false)
     }
@@ -1132,7 +1173,7 @@ private struct UnityMoveListQuickOverlay: View {
             return [
                 ("轻攻 ×3", "太刀三连斩（可接暗影取消）"),
                 ("前 + 攻 / 暗影", "恶鬼贯穿抛摔（扎穿甩至身后）"),
-                ("长按攻击", "居合蓄力重斩（蓄满破防暴击）"),
+                ("中立长按攻击", "居合蓄力重斩（蓄满破防暴击）"),
                 ("暗器键", "召唤幕府鬼武士死士协同突袭"),
                 ("满能奥义", "奥义 · 瞬狱杀（闪现背后五连斩）")
             ]
@@ -1140,7 +1181,7 @@ private struct UnityMoveListQuickOverlay: View {
             return [
                 ("轻攻 ×3", "军团重剑霸体连斩"),
                 ("暗器键", "26 节熔金锁链勾魂重摔"),
-                ("长按攻击", "破防重剑裂地斩"),
+                ("中立长按攻击", "重剑破势裂地斩（暗影态破防）"),
                 ("暗影键 / 下+暗影", "圣骑冲锋斩 / 裂地追击（倒地可追）"),
                 ("满能奥义", "奥义 · 军团裁决（锁链牵引跃空重劈）")
             ]
@@ -1203,8 +1244,9 @@ private struct UnityMoveListQuickOverlay: View {
 }
 
 /// Live SwiftUI HUD mirror driven by Unity `SF4CombatEngine` snapshots when Unity URP is active.
-/// Features zero-GeometryReader GPU-scaled SF4 drain bars, guard integrity gauges, independent heal popups,
-/// P1/P2 combo counters, hero tactical state pills, loading scrim, and full Gamepad/Settings/MoveList pause menu.
+/// Features zero-GeometryReader GPU-scaled SF4 drain bars with white hit-flash, radial screen-edge impact
+/// strobe, slanted katana-slash cinematic callout banners, 1.5s lingering tiered combo counters, guard
+/// integrity gauges, independent heal popups, loading scrim, and Gamepad/Settings/MoveList pause menu.
 struct DuelUnityHudOverlay: View {
     let session: DuelSession
     let setup: DuelSetup
@@ -1215,6 +1257,19 @@ struct DuelUnityHudOverlay: View {
     @StateObject private var gamepad = DuelGamepadMenuMonitor()
     @State private var p1DrainRatio: Double = 1.0
     @State private var p2DrainRatio: Double = 1.0
+    @State private var p1HitFlash: Double = 0.0
+    @State private var p2HitFlash: Double = 0.0
+    @State private var edgeFlashColor: Color = .clear
+    @State private var edgeFlashOpacity: Double = 0.0
+    @State private var edgeFlashToken: Int = 0
+    @State private var p1DisplayComboHits: Int = 0
+    @State private var p1DisplayComboDmg: Int = 0
+    @State private var p1ComboLingerToken: Int = 0
+    @State private var p1ComboPopScale: CGFloat = 1.0
+    @State private var p2DisplayComboHits: Int = 0
+    @State private var p2DisplayComboDmg: Int = 0
+    @State private var p2ComboLingerToken: Int = 0
+    @State private var p2ComboPopScale: CGFloat = 1.0
     @State private var damagePopups: [UnityFloatingDamageItem] = []
     @State private var lastSeenHitSeq: Int = 0
     @State private var lastSeenHealSeq: Int = 0
@@ -1253,6 +1308,22 @@ struct DuelUnityHudOverlay: View {
 
     var body: some View {
         ZStack {
+            // Full-screen color-coded radial screen-edge impact strobe (zero Unity GPU pass cost!)
+            if edgeFlashOpacity > 0.005 {
+                RadialGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.42),
+                        .init(color: edgeFlashColor.opacity(edgeFlashOpacity * 0.45), location: 0.78),
+                        .init(color: edgeFlashColor.opacity(edgeFlashOpacity), location: 1.0)
+                    ],
+                    center: .center,
+                    startRadius: 90,
+                    endRadius: 520
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
+
             // Full-screen normalized viewport coordinate space matching Unity's camera projection 1:1
             GeometryReader { geo in
                 ForEach(damagePopups) { item in
@@ -1273,25 +1344,34 @@ struct DuelUnityHudOverlay: View {
                 Spacer()
             }
 
-            // Callout banner anchored cleanly top-center below timer (never collides with combo counters on iPhone SE!)
+            // Callout banner: full-width slanted katana-slash for major events, compact pill for tactical callouts
             if !snap.banner.isEmpty {
                 VStack {
-                    calloutBanner(snap.banner)
-                        .padding(.top, 70)
-                    Spacer()
+                    if isCinematicBanner(snap.banner) {
+                        Spacer()
+                        calloutBanner(snap.banner)
+                            .id(snap.banner)
+                        Spacer()
+                        Spacer()
+                    } else {
+                        calloutBanner(snap.banner)
+                            .id(snap.banner)
+                            .padding(.top, 70)
+                        Spacer()
+                    }
                 }
                 .allowsHitTesting(false)
             }
 
-            // Left P1 & Right P2 combo counters anchored cleanly on opposite flanks
+            // Left P1 & Right P2 combo counters anchored cleanly on opposite flanks (1.5s SF4 linger + rank tier)
             VStack {
                 HStack(alignment: .top) {
-                    if snap.comboHits >= 2 {
-                        comboCounter(hits: snap.comboHits, damage: snap.comboDamage, trailing: false)
+                    if p1DisplayComboHits >= 2 {
+                        comboCounter(hits: p1DisplayComboHits, damage: p1DisplayComboDmg, trailing: false, popScale: p1ComboPopScale)
                     }
                     Spacer()
-                    if snap.p2ComboHits >= 2 {
-                        comboCounter(hits: snap.p2ComboHits, damage: snap.p2ComboDamage, trailing: true)
+                    if p2DisplayComboHits >= 2 {
+                        comboCounter(hits: p2DisplayComboHits, damage: p2DisplayComboDmg, trailing: true, popScale: p2ComboPopScale)
                     }
                 }
                 .padding(.horizontal, 18)
@@ -1375,6 +1455,7 @@ struct DuelUnityHudOverlay: View {
             case 3: label = "暗影 \(snap.hitDmg)"
             case 4: label = "破防!"
             case 5: label = "+\(snap.hitDmg)"
+            case 6: label = snap.hitDmg > 0 ? "格挡 -\(snap.hitDmg)" : "格挡"
             default: label = "\(snap.hitDmg)"
             }
             let jitterX = Double((newSeq % 5) - 2) * 0.018
@@ -1386,6 +1467,63 @@ struct DuelUnityHudOverlay: View {
                 normX: min(0.88, max(0.12, snap.hitScreenX + jitterX)),
                 normY: min(0.76, max(0.20, snap.hitScreenY + jitterY))
             )
+            triggerImpactEdgeFlash(kind: snap.hitKind, damage: snap.hitDmg)
+        }
+        .onChange(of: snap.banner) { newBanner in
+            guard !newBanner.isEmpty else { return }
+            if newBanner.contains("弹反") || newBanner.contains("拼刀") {
+                triggerEdgeFlash(color: Color(red: 0.42, green: 0.94, blue: 1.0), peak: 0.46, duration: 0.28)
+            } else if newBanner.contains("破 防") || newBanner.contains("破防") || newBanner.contains("撞墙") {
+                triggerEdgeFlash(color: Color(red: 1.0, green: 0.28, blue: 0.18), peak: 0.52, duration: 0.34)
+            } else if newBanner.contains("奥义") || newBanner.contains("瞬狱") || newBanner.contains("裁决") || newBanner.contains("擎天") || newBanner.contains("虚空") {
+                triggerEdgeFlash(color: Color(red: 0.34, green: 0.92, blue: 1.0), peak: 0.50, duration: 0.40)
+            } else if newBanner.contains("K.O") || newBanner.contains("击 倒") || newBanner.contains("双杀") {
+                triggerEdgeFlash(color: Color(red: 1.0, green: 0.72, blue: 0.24), peak: 0.55, duration: 0.44)
+            } else if newBanner.contains("极限闪避") {
+                triggerEdgeFlash(color: Color(red: 0.54, green: 0.96, blue: 1.0), peak: 0.34, duration: 0.24)
+            }
+        }
+        .onChange(of: snap.comboHits) { hits in
+            if hits >= 2 {
+                p1ComboLingerToken &+= 1
+                p1DisplayComboHits = hits
+                p1DisplayComboDmg = snap.comboDamage
+                p1ComboPopScale = 1.30
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.52)) {
+                    p1ComboPopScale = 1.0
+                }
+            } else if p1DisplayComboHits >= 2 {
+                p1ComboLingerToken &+= 1
+                let token = p1ComboLingerToken
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.50) {
+                    guard p1ComboLingerToken == token else { return }
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        p1DisplayComboHits = 0
+                        p1DisplayComboDmg = 0
+                    }
+                }
+            }
+        }
+        .onChange(of: snap.p2ComboHits) { hits in
+            if hits >= 2 {
+                p2ComboLingerToken &+= 1
+                p2DisplayComboHits = hits
+                p2DisplayComboDmg = snap.p2ComboDamage
+                p2ComboPopScale = 1.30
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.52)) {
+                    p2ComboPopScale = 1.0
+                }
+            } else if p2DisplayComboHits >= 2 {
+                p2ComboLingerToken &+= 1
+                let token = p2ComboLingerToken
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.50) {
+                    guard p2ComboLingerToken == token else { return }
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        p2DisplayComboHits = 0
+                        p2DisplayComboDmg = 0
+                    }
+                }
+            }
         }
         .onChange(of: snap.healSeq) { newHealSeq in
             if newHealSeq < lastSeenHealSeq {
@@ -1408,6 +1546,10 @@ struct DuelUnityHudOverlay: View {
             if nextRatio > p1DrainRatio {
                 p1DrainRatio = nextRatio
             } else {
+                p1HitFlash = 1.0
+                withAnimation(.easeOut(duration: 0.18)) {
+                    p1HitFlash = 0.0
+                }
                 withAnimation(.easeOut(duration: 0.55).delay(0.18)) {
                     p1DrainRatio = nextRatio
                 }
@@ -1418,6 +1560,10 @@ struct DuelUnityHudOverlay: View {
             if nextRatio > p2DrainRatio {
                 p2DrainRatio = nextRatio
             } else {
+                p2HitFlash = 1.0
+                withAnimation(.easeOut(duration: 0.18)) {
+                    p2HitFlash = 0.0
+                }
                 withAnimation(.easeOut(duration: 0.55).delay(0.18)) {
                     p2DrainRatio = nextRatio
                 }
@@ -1426,8 +1572,49 @@ struct DuelUnityHudOverlay: View {
         .onChange(of: snap.roundNumber) { _ in
             p1DrainRatio = p1HpRatio
             p2DrainRatio = p2HpRatio
+            p1HitFlash = 0.0
+            p2HitFlash = 0.0
+            p1ComboLingerToken &+= 1
+            p2ComboLingerToken &+= 1
+            p1DisplayComboHits = 0
+            p1DisplayComboDmg = 0
+            p2DisplayComboHits = 0
+            p2DisplayComboDmg = 0
             popupGeneration &+= 1
             damagePopups.removeAll()
+        }
+    }
+
+    private func triggerImpactEdgeFlash(kind: Int, damage: Int) {
+        switch kind {
+        case 1:
+            triggerEdgeFlash(color: Color(red: 1.0, green: 0.76, blue: 0.18), peak: 0.44, duration: 0.26)
+        case 2:
+            triggerEdgeFlash(color: Color(red: 1.0, green: 0.44, blue: 0.16), peak: 0.34, duration: 0.22)
+        case 3:
+            triggerEdgeFlash(color: Color(red: 0.32, green: 0.90, blue: 1.0), peak: 0.36, duration: 0.24)
+        case 4:
+            triggerEdgeFlash(color: Color(red: 1.0, green: 0.22, blue: 0.18), peak: 0.54, duration: 0.32)
+        case 6:
+            triggerEdgeFlash(color: Color(red: 0.52, green: 0.78, blue: 1.0), peak: 0.20, duration: 0.16)
+        default:
+            if damage >= 420 {
+                triggerEdgeFlash(color: Color(red: 1.0, green: 0.88, blue: 0.62), peak: 0.20, duration: 0.18)
+            }
+        }
+    }
+
+    private func triggerEdgeFlash(color: Color, peak: Double, duration: Double) {
+        edgeFlashToken &+= 1
+        let token = edgeFlashToken
+        edgeFlashColor = color
+        edgeFlashOpacity = peak
+        withAnimation(.easeOut(duration: duration)) {
+            edgeFlashOpacity = 0.0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.04) {
+            guard edgeFlashToken == token else { return }
+            edgeFlashOpacity = 0.0
         }
     }
 
@@ -1473,6 +1660,16 @@ struct DuelUnityHudOverlay: View {
         showingMoveList = false
         p1DrainRatio = 1.0
         p2DrainRatio = 1.0
+        p1HitFlash = 0.0
+        p2HitFlash = 0.0
+        p1ComboLingerToken &+= 1
+        p2ComboLingerToken &+= 1
+        p1DisplayComboHits = 0
+        p1DisplayComboDmg = 0
+        p2DisplayComboHits = 0
+        p2DisplayComboDmg = 0
+        edgeFlashToken &+= 1
+        edgeFlashOpacity = 0.0
         popupGeneration &+= 1
         lastSeenHitSeq = 0
         lastSeenHealSeq = 0
@@ -1495,6 +1692,7 @@ struct DuelUnityHudOverlay: View {
                 name: setup.hero.name,
                 hpRatio: p1HpRatio,
                 drainRatio: p1DrainRatio,
+                hitFlash: p1HitFlash,
                 guardMeter: snap.p1Guard,
                 energy: snap.p1Energy,
                 wins: snap.p1Wins,
@@ -1549,6 +1747,7 @@ struct DuelUnityHudOverlay: View {
                 name: setup.opponentHero.name,
                 hpRatio: p2HpRatio,
                 drainRatio: p2DrainRatio,
+                hitFlash: p2HitFlash,
                 guardMeter: snap.p2Guard,
                 energy: snap.p2Energy,
                 wins: snap.p2Wins,
@@ -1594,29 +1793,85 @@ struct DuelUnityHudOverlay: View {
             .overlay(Capsule().stroke(color.opacity(0.55), lineWidth: 0.9))
     }
 
+    private func isCinematicBanner(_ text: String) -> Bool {
+        text.contains("回合") || text.contains("开战") || text.contains("奥义") || text.contains("瞬狱")
+            || text.contains("裁决") || text.contains("擎天") || text.contains("虚空")
+            || text.contains("K.O") || text.contains("击 倒") || text.contains("双杀")
+            || text.contains("破 防") || text.contains("精准弹反") || text.contains("时间到")
+            || text.contains("暗影化身") || text.contains("暗影兽")
+    }
+
+    @ViewBuilder
     private func calloutBanner(_ text: String) -> some View {
         let accent = bannerAccentColor(for: text)
-        return Text(text)
-            .font(.system(size: 16, weight: .black))
-            .tracking(1.1)
-            .foregroundStyle(accent)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.76), in: Capsule())
-            .overlay(Capsule().stroke(accent.opacity(0.75), lineWidth: 1.2))
-            .shadow(color: accent.opacity(0.45), radius: 10, x: 0, y: 0)
+        if isCinematicBanner(text) {
+            ZStack {
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.76), .black.opacity(0.84), .black.opacity(0.76), .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(height: 54)
+                .overlay(alignment: .top) {
+                    LinearGradient(
+                        colors: [.clear, accent.opacity(0.90), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 1.6)
+                }
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [.clear, accent.opacity(0.90), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 1.6)
+                }
+
+                Text(text)
+                    .font(.system(size: text.count >= 8 ? 26 : 32, weight: .black, design: .rounded))
+                    .italic()
+                    .tracking(2.4)
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [.white, accent],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .shadow(color: .black.opacity(0.95), radius: 4, x: 0, y: 2.5)
+                    .shadow(color: accent.opacity(0.72), radius: 14, x: 0, y: 0)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .padding(.horizontal, 24)
+            }
+            .rotationEffect(.degrees(-2.0))
             .allowsHitTesting(false)
+        } else {
+            Text(text)
+                .font(.system(size: 17, weight: .black, design: .rounded))
+                .italic()
+                .tracking(1.2)
+                .foregroundStyle(accent)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+                .background(.black.opacity(0.78), in: Capsule())
+                .overlay(Capsule().stroke(accent.opacity(0.80), lineWidth: 1.25))
+                .shadow(color: accent.opacity(0.50), radius: 10, x: 0, y: 0)
+                .allowsHitTesting(false)
+        }
     }
 
     private func bannerAccentColor(for text: String) -> Color {
         if text.contains("奥义") || text.contains("瞬狱") || text.contains("裁决") || text.contains("擎天") || text.contains("虚空") {
             return Color(red: 0.40, green: 0.94, blue: 1.0)
         }
-        if text.contains("弹反") || text.contains("拼刀") || text.contains("拆投") {
+        if text.contains("弹反") || text.contains("拼刀") || text.contains("拆投") || text.contains("极限闪避") {
             return Color(red: 0.62, green: 0.96, blue: 1.0)
         }
-        if text.contains("破招") || text.contains("破防") || text.contains("撞墙") {
-            return Color(red: 1.0, green: 0.44, blue: 0.24)
+        if text.contains("破招") || text.contains("破防") || text.contains("破 防") || text.contains("撞墙") {
+            return Color(red: 1.0, green: 0.42, blue: 0.22)
         }
         if text.contains("暗影化身") || text.contains("暗影兽") {
             return Color(red: 0.80, green: 0.46, blue: 1.0)
@@ -1624,27 +1879,57 @@ struct DuelUnityHudOverlay: View {
         return Color(red: 0.98, green: 0.86, blue: 0.48)
     }
 
-    private func comboCounter(hits: Int, damage: Int, trailing: Bool) -> some View {
+    private func comboTierLabel(for hits: Int) -> (String, Color) {
+        switch hits {
+        case 9...: return ("宗师", Color(red: 1.0, green: 0.36, blue: 0.24))
+        case 6...8: return ("压制", Color(red: 1.0, green: 0.58, blue: 0.20))
+        case 4...5: return ("猛攻", Color(red: 1.0, green: 0.82, blue: 0.28))
+        default: return ("精准", Color(red: 0.44, green: 0.94, blue: 1.0))
+        }
+    }
+
+    private func comboCounter(hits: Int, damage: Int, trailing: Bool, popScale: CGFloat) -> some View {
+        let tier = comboTierLabel(for: hits)
         let colors = trailing
-            ? [Color(red: 1.0, green: 0.56, blue: 0.34), Color(red: 1.0, green: 0.82, blue: 0.38)]
+            ? [Color(red: 1.0, green: 0.56, blue: 0.34), Color(red: 1.0, green: 0.84, blue: 0.38)]
             : [Color(red: 0.46, green: 0.96, blue: 1.0), Color(red: 0.98, green: 0.86, blue: 0.42)]
-        let stroke = trailing
-            ? Color(red: 1.0, green: 0.50, blue: 0.28).opacity(0.55)
-            : Color(red: 0.40, green: 0.92, blue: 1.0).opacity(0.55)
+        let stroke = tier.1.opacity(0.70)
         return VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
-            Text("\(hits) 连击")
-                .font(.system(size: 20, weight: .black, design: .rounded))
-                .foregroundStyle(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+            HStack(spacing: 5) {
+                if !trailing {
+                    Text(tier.0)
+                        .font(.system(size: 10, weight: .black))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(tier.1, in: Capsule())
+                }
+                Text("\(hits) 连击")
+                    .font(.system(size: 25, weight: .black, design: .rounded))
+                    .italic()
+                    .foregroundStyle(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                    .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1.5)
+                if trailing {
+                    Text(tier.0)
+                        .font(.system(size: 10, weight: .black))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(tier.1, in: Capsule())
+                }
+            }
             if damage > 0 {
                 Text("\(damage) 伤害")
                     .font(.system(size: 11, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.86))
+                    .foregroundStyle(.white.opacity(0.90))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(.black.opacity(0.64), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(stroke, lineWidth: 1))
+        .padding(.horizontal, 13)
+        .padding(.vertical, 6)
+        .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(stroke, lineWidth: 1.15))
+        .shadow(color: tier.1.opacity(0.32), radius: 8, x: 0, y: 0)
+        .scaleEffect(popScale)
         .allowsHitTesting(false)
     }
 

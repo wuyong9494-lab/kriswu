@@ -5,13 +5,15 @@ using UnityEngine.Rendering;
 namespace BladeRift.SF4
 {
     /// <summary>
-    /// Mobile-60fps, Zero-GC URP 14 VFX pool engineered for crisp Shadow Fight 4 dark-fantasy impact (ZERO plastic neon!):
-    /// - Two-layer sumi-e dark ink + razor forged-steel 3D crescent slashes (`SF4_BladeSlash3D`).
-    /// - Dedicated scorched-basalt & molten central-crack 3D ground fissures (`SF4_GroundFissure`).
-    /// - Dedicated Fresnel-dissolved vertical plasma sky beams (`SF4_SkyBeam`).
-    /// - Depth-free & CopyColor-free 3D world-space radial shockwave crest rings (`SF4_ShockwaveDistortion`).
-    /// - Multi-threaded GPU particle systems (`useUnscaledTime = true`, `octaveCount = 1`, organic `T_VFX_WispySmoke`).
-    /// - Dynamic multi-frame crackling fractal 3D lightning bolts + true in-frustum Metal PSO prewarm!
+    /// Mobile-60fps, Zero-GC URP 14 VFX pool engineered to strictly surpass the pre-Unity native Metal engine:
+    /// - True dual-mode sumi-e ink + pure-additive HDR 3D crescent/horizontal slashes (`SF4_BladeSlash3D`) facing forward!
+    /// - High-res bundled organic VFX sprites (`vfx_hit_flare`, `vfx_slash_blade`, `vfx_shockwave_ring`, `vfx_spark_streak`,
+    ///   `vfx_shadow_smoke`, `vfx_dust_puff`, `T_VFX_GroundCrater`) — ZERO soap-bubble rings or muddy black dust!
+    /// - 4-layer visceral hit impacts: asymmetric starburst flare + razor directional slash-gash + true-color directional sparks
+    ///   + fractured air-pressure wave + 3D tumbling stone debris + persistent 5.5s radial crater scars!
+    /// - High-resolution razor-tapered 34-segment fractal lightning (NO thick 23cm zigzag neon sticks!).
+    /// - Dedicated sunlit sandstone dust & negative-gravity rising spirit motes (Sun Deng gold / Liu emerald lifesteal).
+    /// - Hit-stop bloom-then-freeze synchronizer (2-tick bloom -> lock at peak silhouette -> explode outward with knockback!).
     /// </summary>
     public sealed class SF4VFXPool : MonoBehaviour
     {
@@ -25,13 +27,29 @@ namespace BladeRift.SF4
             public float duration;
             public float startScale;
             public float endScale;
+            public Vector3 nonUniformScale = Vector3.one;
+            public bool useNonUniformScale;
             public bool faceCamera;
             public bool active;
             public bool fadeAlpha;
             public bool isLightning;
+            public bool freezeDuringHitStop;
+            public bool slowDuringUltFreeze;
             public int lightningFrame;
+            public float rollDeg;
             public Color baseTint;
             public Vector3 velocity;
+        }
+
+        private sealed class DebrisChip
+        {
+            public GameObject go;
+            public Vector3 vel;
+            public Vector3 angVel;
+            public float age;
+            public float duration;
+            public float baseScale;
+            public bool active;
         }
 
         private Mesh crescentMesh;
@@ -40,9 +58,11 @@ namespace BladeRift.SF4
         private Mesh fissureMesh;
         private Mesh skyBeamMesh;
         private Mesh quadMesh;
+        private Mesh debrisRockMesh;
         private Mesh[] lightningBoltMeshes;
 
         private Material slashMat;
+        private Material slashGashMat;
         private Material shockRingMat;
         private Material flashCoreMat;
         private Material ringMat;
@@ -51,20 +71,30 @@ namespace BladeRift.SF4
         private Material cloudFlipbookMat;
         private Material beamMat;
         private Material fissureMat;
+        private Material groundCraterMat;
+        private Material debrisRockMat;
 
         private ParticleSystem gpuSparkSystem;
         private ParticleSystem gpuShadowSmokeSystem;
         private ParticleSystem gpuShadowEmberSystem;
+        private ParticleSystem gpuDustSystem;
+        private ParticleSystem gpuRisingMotesSystem;
         private Material gpuSparkMat;
         private Material gpuWispMat;
         private Material gpuSmokeMat;
+        private Material gpuDustMat;
+        private Material gpuMotesMat;
         private Texture2D sparkStreakTex;
         private Texture2D wispySmokeTex;
-        private Texture2D steelGlintTex;
-        private Texture2D energyRingTex;
+        private Texture2D dustPuffTex;
+        private Texture2D hitFlareTex;
+        private Texture2D slashBladeTex;
+        private Texture2D shockwaveRingTex;
+        private Texture2D groundCraterTex;
         private Texture2D lightningCoreTex;
 
         private readonly List<ActiveInstance> slashPool = new();
+        private readonly List<ActiveInstance> slashGashPool = new();
         private readonly List<ActiveInstance> shockRingPool = new();
         private readonly List<ActiveInstance> flashCorePool = new();
         private readonly List<ActiveInstance> ringPool = new();
@@ -73,9 +103,15 @@ namespace BladeRift.SF4
         private readonly List<ActiveInstance> cloudPool = new();
         private readonly List<ActiveInstance> beamPool = new();
         private readonly List<ActiveInstance> fissurePool = new();
+        private readonly List<ActiveInstance> groundDecalPool = new();
+        private readonly List<DebrisChip> debrisPool = new();
         private readonly List<GameObject> prewarmDummies = new();
         private readonly List<UnityEngine.Object> ownedProceduralFallbacks = new();
+
         private int lightningSeedCycle;
+        private int rollCycle;
+        private float hitStopBloomTimer;
+        private bool sparksPausedForHitStop;
 
         private static readonly int ProgressProp = Shader.PropertyToID("_Progress");
         private static readonly int CoreColorProp = Shader.PropertyToID("_CoreColor");
@@ -91,9 +127,16 @@ namespace BladeRift.SF4
             return obj;
         }
 
+        private float NextPseudoRandom01()
+        {
+            rollCycle = (rollCycle * 1103515245 + 12345) & 0x7fffffff;
+            return (rollCycle % 10000) / 10000f;
+        }
+
         public void Initialize()
         {
             quadMesh = BuildFallbackQuad();
+            debrisRockMesh = BuildRockChipMesh();
             crescentMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_CrescentSlash3D") ?? quadMesh;
             wideArcMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_WideHorizontalArc3D") ?? crescentMesh;
             shockwaveRingMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_ShockwaveDome3D") ?? quadMesh;
@@ -101,60 +144,95 @@ namespace BladeRift.SF4
             skyBeamMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_SkyBeamColumn3D") ?? quadMesh;
             lightningBoltMeshes = new[]
             {
-                BuildJaggedLightningMesh(17),
-                BuildJaggedLightningMesh(43),
-                BuildJaggedLightningMesh(89)
+                BuildFractalLightningMesh(17),
+                BuildFractalLightningMesh(43),
+                BuildFractalLightningMesh(89),
+                BuildFractalLightningMesh(131)
             };
 
             var slashNoise = Resources.Load<Texture2D>("VFX/Textures/T_VFX_SlashNoiseFlow");
             var inkAtlas = Resources.Load<Texture2D>("VFX/Textures/T_VFX_InkShadow_8x8");
             var cloudAtlas = Resources.Load<Texture2D>("VFX/Textures/T_VFX_GoldenCloud_8x8");
-            wispySmokeTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke") ?? TrackFallback(BuildFallbackSmokeTexture(64));
-
-            sparkStreakTex = BuildSparkStreakTexture(64);
-            steelGlintTex = BuildSteelClashGlintTexture(64);
-            energyRingTex = BuildEnergyRingTexture(128);
-            lightningCoreTex = BuildLightningCoreTexture(64);
+            wispySmokeTex = Resources.Load<Texture2D>("VFX/Textures/vfx_shadow_smoke")
+                ?? Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke")
+                ?? TrackFallback(BuildFallbackSmokeTexture(64));
+            dustPuffTex = Resources.Load<Texture2D>("VFX/Textures/vfx_dust_puff")
+                ?? wispySmokeTex;
+            sparkStreakTex = Resources.Load<Texture2D>("VFX/Textures/vfx_spark_streak")
+                ?? TrackFallback(BuildSparkStreakTexture(64));
+            hitFlareTex = Resources.Load<Texture2D>("VFX/Textures/vfx_hit_flare")
+                ?? TrackFallback(BuildSteelClashGlintTexture(64));
+            slashBladeTex = Resources.Load<Texture2D>("VFX/Textures/vfx_slash_blade")
+                ?? sparkStreakTex;
+            shockwaveRingTex = Resources.Load<Texture2D>("VFX/Textures/vfx_shockwave_ring")
+                ?? TrackFallback(BuildOrganicShockRingTexture(128));
+            groundCraterTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_GroundCrater")
+                ?? dustPuffTex;
+            lightningCoreTex = TrackFallback(BuildLightningCoreTexture(64));
 
             slashMat = MakeMaterial("BladeRift/URP/SF4_BladeSlash3D", "_NoiseTex", slashNoise);
-            slashMat.renderQueue = 3012;
+            slashMat.renderQueue = 3014;
             if (slashMat.HasProperty("_IsRibbonTrail")) slashMat.SetFloat("_IsRibbonTrail", 0f);
+
+            slashGashMat = MakeSingleFrameParticleMat(slashBladeTex, additive: true);
+            slashGashMat.renderQueue = 3026;
+
             shockRingMat = MakeMaterial("BladeRift/URP/SF4_ShockwaveDistortion", "_NoiseTex", slashNoise);
             shockRingMat.renderQueue = 3030;
-            flashCoreMat = MakeSingleFrameParticleMat(steelGlintTex, additive: true);
-            flashCoreMat.renderQueue = 3025;
-            ringMat = MakeSingleFrameParticleMat(energyRingTex, additive: true);
-            ringMat.renderQueue = 3025;
+
+            flashCoreMat = MakeSingleFrameParticleMat(hitFlareTex, additive: true);
+            flashCoreMat.renderQueue = 3028;
+
+            ringMat = MakeSingleFrameParticleMat(shockwaveRingTex, additive: true);
+            ringMat.renderQueue = 3024;
+
             inkFlipbookMat = MakeFlipbookMaterial(inkAtlas, additive: false);
             inkFlipbookMat.renderQueue = 3005;
+
             lightningBoltMat = MakeSingleFrameParticleMat(lightningCoreTex, additive: true);
-            lightningBoltMat.renderQueue = 3025;
+            lightningBoltMat.renderQueue = 3027;
+
             cloudFlipbookMat = MakeFlipbookMaterial(cloudAtlas, additive: false);
-            cloudFlipbookMat.renderQueue = 3005;
+            cloudFlipbookMat.renderQueue = 3006;
+
             beamMat = MakeMaterial("BladeRift/URP/SF4_SkyBeam", "_NoiseTex", slashNoise);
             beamMat.renderQueue = 3015;
+
             fissureMat = MakeMaterial("BladeRift/URP/SF4_GroundFissure", "_NoiseTex", slashNoise);
             fissureMat.renderQueue = 3008;
 
-            AllocatePool(slashPool, "Slash3D", crescentMesh, slashMat, 14);
-            AllocatePool(shockRingPool, "ShockwaveRing3D", shockwaveRingMesh, shockRingMat, 8);
-            AllocatePool(flashCorePool, "ImpactFlashCore", quadMesh, flashCoreMat, 12);
-            AllocatePool(ringPool, "EnergyRing", quadMesh, ringMat, 10);
-            AllocatePool(inkPool, "InkFlipbook", quadMesh, inkFlipbookMat, 10);
-            AllocatePool(lightningPool, "LightningBolt3D", lightningBoltMeshes[0], lightningBoltMat, 10, isLightning: true);
-            AllocatePool(cloudPool, "CloudFlipbook", quadMesh, cloudFlipbookMat, 12);
-            AllocatePool(beamPool, "SkyBeam3D", skyBeamMesh, beamMat, 4);
-            AllocatePool(fissurePool, "GroundFissure3D", fissureMesh, fissureMat, 6);
+            groundCraterMat = MakeSingleFrameParticleMat(groundCraterTex, additive: false);
+            groundCraterMat.renderQueue = 3003;
+
+            Shader rockSh = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
+            debrisRockMat = new Material(rockSh) { name = "SF4_StoneDebrisMat" };
+            debrisRockMat.enableInstancing = true;
+            if (debrisRockMat.HasProperty("_BaseColor")) debrisRockMat.SetColor("_BaseColor", new Color(0.36f, 0.33f, 0.29f, 1f));
+            if (debrisRockMat.HasProperty("_Metallic")) debrisRockMat.SetFloat("_Metallic", 0.04f);
+            if (debrisRockMat.HasProperty("_Roughness")) debrisRockMat.SetFloat("_Roughness", 0.86f);
+
+            AllocatePool(slashPool, "Slash3D", crescentMesh, slashMat, 12, freezeOnHitStop: true, slowOnUltFreeze: true);
+            AllocatePool(slashGashPool, "SlashGash", quadMesh, slashGashMat, 14, freezeOnHitStop: true, slowOnUltFreeze: false);
+            AllocatePool(shockRingPool, "ShockwaveRing3D", shockwaveRingMesh, shockRingMat, 10, freezeOnHitStop: true, slowOnUltFreeze: true);
+            AllocatePool(flashCorePool, "ImpactFlashCore", quadMesh, flashCoreMat, 14, freezeOnHitStop: true, slowOnUltFreeze: false);
+            AllocatePool(ringPool, "OrganicBlastRing", quadMesh, ringMat, 10, freezeOnHitStop: true, slowOnUltFreeze: true);
+            AllocatePool(inkPool, "InkFlipbook", quadMesh, inkFlipbookMat, 10, freezeOnHitStop: false, slowOnUltFreeze: true);
+            AllocatePool(lightningPool, "LightningBolt3D", lightningBoltMeshes[0], lightningBoltMat, 10, isLightning: true, freezeOnHitStop: false, slowOnUltFreeze: true);
+            AllocatePool(cloudPool, "CloudFlipbook", quadMesh, cloudFlipbookMat, 12, freezeOnHitStop: false, slowOnUltFreeze: true);
+            AllocatePool(beamPool, "SkyBeam3D", skyBeamMesh, beamMat, 4, freezeOnHitStop: false, slowOnUltFreeze: true);
+            AllocatePool(fissurePool, "GroundFissure3D", fissureMesh, fissureMat, 6, freezeOnHitStop: false, slowOnUltFreeze: false);
+            AllocatePool(groundDecalPool, "GroundCraterDecal", quadMesh, groundCraterMat, 8, freezeOnHitStop: false, slowOnUltFreeze: false);
+            AllocateDebrisPool(24);
 
             BuildGpuSparkShowerSystem();
             BuildGpuShadowAuraSystems();
+            BuildGpuDustAndMotesSystems();
             BuildPsoPrewarmDummies();
         }
 
         /// <summary>
-        /// Places 0.018m (~6-8px, guaranteed non-culled on Metal TBDR!) quads AND 1 particle per ParticleSystem
-        /// directly IN FRONT of the active camera during the prewarm gate so Apple Metal genuinely compiles
-        /// every VFX MeshRenderer & ParticleSystemRenderer PSO before Round-1 Frame 0!
+        /// Places small non-culled quads & 1 particle per ParticleSystem directly in front of the active camera
+        /// during the prewarm gate so Apple Metal compiles EVERY VFX PSO before Round-1 Frame 0!
         /// </summary>
         public void SetPrewarmVfxVisible(bool active, Camera cam)
         {
@@ -168,7 +246,7 @@ namespace BladeRift.SF4
                 g.SetActive(active);
                 if (active)
                 {
-                    g.transform.position = anchor + new Vector3((i - 4) * 0.04f, -0.05f, 0f);
+                    g.transform.position = anchor + new Vector3((i - 5) * 0.036f, -0.05f, 0f);
                     g.transform.localScale = Vector3.one * 0.018f;
                 }
             }
@@ -177,12 +255,16 @@ namespace BladeRift.SF4
                 PrewarmParticleSystem(gpuSparkSystem, anchor);
                 PrewarmParticleSystem(gpuShadowSmokeSystem, anchor);
                 PrewarmParticleSystem(gpuShadowEmberSystem, anchor);
+                PrewarmParticleSystem(gpuDustSystem, anchor);
+                PrewarmParticleSystem(gpuRisingMotesSystem, anchor);
             }
             else
             {
                 if (gpuSparkSystem != null) gpuSparkSystem.Clear(true);
                 if (gpuShadowSmokeSystem != null) gpuShadowSmokeSystem.Clear(true);
                 if (gpuShadowEmberSystem != null) gpuShadowEmberSystem.Clear(true);
+                if (gpuDustSystem != null) gpuDustSystem.Clear(true);
+                if (gpuRisingMotesSystem != null) gpuRisingMotesSystem.Clear(true);
             }
         }
 
@@ -204,15 +286,16 @@ namespace BladeRift.SF4
         {
             Material[] mats =
             {
-                slashMat, shockRingMat, flashCoreMat, inkFlipbookMat,
-                beamMat, fissureMat, gpuSparkMat, gpuSmokeMat
+                slashMat, slashGashMat, shockRingMat, flashCoreMat, ringMat,
+                inkFlipbookMat, beamMat, fissureMat, groundCraterMat, debrisRockMat,
+                gpuSparkMat, gpuSmokeMat, gpuDustMat, gpuMotesMat
             };
             for (int i = 0; i < mats.Length; i++)
             {
                 if (mats[i] == null) continue;
                 var go = new GameObject($"SF4_VFX_Prewarm_{i}");
                 go.transform.SetParent(transform, false);
-                go.AddComponent<MeshFilter>().sharedMesh = quadMesh;
+                go.AddComponent<MeshFilter>().sharedMesh = mats[i] == debrisRockMat ? debrisRockMesh : quadMesh;
                 var mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = mats[i];
                 mr.shadowCastingMode = ShadowCastingMode.Off;
@@ -222,12 +305,28 @@ namespace BladeRift.SF4
             }
         }
 
+        private void AllocateDebrisPool(int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var go = new GameObject($"StoneDebris_{i}");
+                go.transform.SetParent(transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = debrisRockMesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = debrisRockMat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = true;
+                go.SetActive(false);
+                debrisPool.Add(new DebrisChip { go = go });
+            }
+        }
+
         private void BuildGpuSparkShowerSystem()
         {
+            // NEUTRAL HDR WHITE _Tint so parry cyan, Liu violet, Sun Deng gold & forged-steel orange render in TRUE colors!
             gpuSparkMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
-            gpuSparkMat.renderQueue = 3025;
-            // True linear HDR via SetVector (avoids Material.SetColor double-gamma 3.4 -> 14.8 FP16 Bloom blowout!)
-            gpuSparkMat.SetVector(TintProp, new Vector4(3.2f, 1.55f, 0.42f, 1f));
+            gpuSparkMat.renderQueue = 3026;
+            gpuSparkMat.SetVector(TintProp, new Vector4(2.45f, 2.45f, 2.45f, 1f));
             var go = new GameObject("SF4_GPU_SteelSparks");
             go.transform.SetParent(transform, false);
             gpuSparkSystem = go.AddComponent<ParticleSystem>();
@@ -237,11 +336,11 @@ namespace BladeRift.SF4
             main.loop = true;
             main.useUnscaledTime = true;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.24f, 0.48f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(4.2f, 10.6f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.024f, 0.052f);
-            main.gravityModifier = 2.25f;
-            main.maxParticles = 128;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.22f, 0.48f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(4.8f, 11.8f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.032f, 0.068f);
+            main.gravityModifier = 1.95f;
+            main.maxParticles = 160;
 
             var emission = gpuSparkSystem.emission;
             emission.enabled = false;
@@ -249,22 +348,23 @@ namespace BladeRift.SF4
             var shape = gpuSparkSystem.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 0.05f;
+            shape.radius = 0.04f;
 
+            // Pure white RGB fade (alpha curve ONLY — NEVER corrupts startColor hue into orange!)
             var colOverLife = gpuSparkSystem.colorOverLifetime;
             colOverLife.enabled = true;
             var grad = new Gradient();
             grad.SetKeys(
                 new[]
                 {
-                    new GradientColorKey(new Color(1.0f, 0.92f, 0.68f), 0f),
-                    new GradientColorKey(new Color(1.0f, 0.50f, 0.12f), 0.48f),
-                    new GradientColorKey(new Color(0.85f, 0.16f, 0.03f), 1f)
+                    new GradientColorKey(Color.white, 0f),
+                    new GradientColorKey(new Color(0.95f, 0.92f, 0.88f), 0.55f),
+                    new GradientColorKey(new Color(0.65f, 0.62f, 0.60f), 1f)
                 },
                 new[]
                 {
                     new GradientAlphaKey(1f, 0f),
-                    new GradientAlphaKey(0.92f, 0.58f),
+                    new GradientAlphaKey(0.94f, 0.52f),
                     new GradientAlphaKey(0f, 1f)
                 }
             );
@@ -272,8 +372,8 @@ namespace BladeRift.SF4
 
             var psr = go.GetComponent<ParticleSystemRenderer>();
             psr.renderMode = ParticleSystemRenderMode.Stretch;
-            psr.lengthScale = 2.1f;
-            psr.velocityScale = 0.070f;
+            psr.lengthScale = 2.6f;
+            psr.velocityScale = 0.082f;
             psr.sharedMaterial = gpuSparkMat;
             psr.shadowCastingMode = ShadowCastingMode.Off;
             psr.receiveShadows = false;
@@ -283,13 +383,14 @@ namespace BladeRift.SF4
 
         private void BuildGpuShadowAuraSystems()
         {
-            // Organic multi-lobe sumi-e billowing smoke strictly sorted BEHIND slashes/sparks (queue 3005!)
+            // NEUTRAL _Tint on both smoke & wisp materials so hero colors NEVER turn pitch-black or muddy olive-green!
             gpuSmokeMat = MakeSingleFrameParticleMat(wispySmokeTex, additive: false);
             gpuSmokeMat.renderQueue = 3005;
-            gpuSmokeMat.SetVector(TintProp, new Vector4(0.10f, 0.12f, 0.18f, 0.82f));
+            gpuSmokeMat.SetVector(TintProp, new Vector4(1.0f, 1.0f, 1.0f, 0.84f));
+
             gpuWispMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
-            gpuWispMat.renderQueue = 3025;
-            gpuWispMat.SetVector(TintProp, new Vector4(0.55f, 1.45f, 2.85f, 1f));
+            gpuWispMat.renderQueue = 3024;
+            gpuWispMat.SetVector(TintProp, new Vector4(2.15f, 2.15f, 2.15f, 1f));
 
             var smokeGo = new GameObject("SF4_GPU_ShadowSmoke");
             smokeGo.transform.SetParent(transform, false);
@@ -301,10 +402,10 @@ namespace BladeRift.SF4
             smMain.simulationSpace = ParticleSystemSimulationSpace.World;
             smMain.startLifetime = new ParticleSystem.MinMaxCurve(0.55f, 1.05f);
             smMain.startSpeed = new ParticleSystem.MinMaxCurve(0.35f, 0.95f);
-            smMain.startSize = new ParticleSystem.MinMaxCurve(0.42f, 0.82f);
+            smMain.startSize = new ParticleSystem.MinMaxCurve(0.42f, 0.86f);
             smMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            smMain.gravityModifier = -0.28f;
-            smMain.maxParticles = 64;
+            smMain.gravityModifier = -0.26f;
+            smMain.maxParticles = 72;
             var smEm = gpuShadowSmokeSystem.emission;
             smEm.enabled = false;
             var smNoise = gpuShadowSmokeSystem.noise;
@@ -315,13 +416,13 @@ namespace BladeRift.SF4
             smNoise.quality = ParticleSystemNoiseQuality.Low;
             var smSize = gpuShadowSmokeSystem.sizeOverLifetime;
             smSize.enabled = true;
-            smSize.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.65f, 1f, 1.45f));
+            smSize.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.65f, 1f, 1.50f));
             var smCol = gpuShadowSmokeSystem.colorOverLifetime;
             smCol.enabled = true;
             var sGrad = new Gradient();
             sGrad.SetKeys(
-                new[] { new GradientColorKey(new Color(0.24f, 0.28f, 0.42f), 0f), new GradientColorKey(new Color(0.05f, 0.06f, 0.10f), 1f) },
-                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.76f, 0.22f), new GradientAlphaKey(0f, 1f) }
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(new Color(0.52f, 0.54f, 0.60f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.76f, 0.20f), new GradientAlphaKey(0f, 1f) }
             );
             smCol.color = new ParticleSystem.MinMaxGradient(sGrad);
             var smR = smokeGo.GetComponent<ParticleSystemRenderer>();
@@ -339,23 +440,31 @@ namespace BladeRift.SF4
             emMain.loop = true;
             emMain.useUnscaledTime = true;
             emMain.simulationSpace = ParticleSystemSimulationSpace.World;
-            emMain.startLifetime = new ParticleSystem.MinMaxCurve(0.40f, 0.82f);
+            emMain.startLifetime = new ParticleSystem.MinMaxCurve(0.42f, 0.85f);
             emMain.startSpeed = new ParticleSystem.MinMaxCurve(0.75f, 1.85f);
-            emMain.startSize = new ParticleSystem.MinMaxCurve(0.028f, 0.060f);
-            emMain.gravityModifier = -0.40f;
-            emMain.maxParticles = 64;
+            emMain.startSize = new ParticleSystem.MinMaxCurve(0.028f, 0.062f);
+            emMain.gravityModifier = -0.42f;
+            emMain.maxParticles = 72;
             var emEm = gpuShadowEmberSystem.emission;
             emEm.enabled = false;
             var emNoise = gpuShadowEmberSystem.noise;
             emNoise.enabled = true;
-            emNoise.strength = 0.95f;
-            emNoise.frequency = 1.6f;
+            emNoise.strength = 0.90f;
+            emNoise.frequency = 1.5f;
             emNoise.octaveCount = 1;
             emNoise.quality = ParticleSystemNoiseQuality.Low;
+            var emCol = gpuShadowEmberSystem.colorOverLifetime;
+            emCol.enabled = true;
+            var eGrad = new Gradient();
+            eGrad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0.95f, 0f), new GradientAlphaKey(0.85f, 0.55f), new GradientAlphaKey(0f, 1f) }
+            );
+            emCol.color = new ParticleSystem.MinMaxGradient(eGrad);
             var emR = emberGo.GetComponent<ParticleSystemRenderer>();
             emR.renderMode = ParticleSystemRenderMode.Stretch;
-            emR.lengthScale = 1.35f;
-            emR.velocityScale = 0.055f;
+            emR.lengthScale = 1.45f;
+            emR.velocityScale = 0.060f;
             emR.sharedMaterial = gpuWispMat;
             emR.shadowCastingMode = ShadowCastingMode.Off;
             emR.receiveShadows = false;
@@ -363,7 +472,87 @@ namespace BladeRift.SF4
             else gpuShadowEmberSystem.Simulate(0f, true, true, false);
         }
 
-        private void AllocatePool(List<ActiveInstance> list, string prefix, Mesh mesh, Material mat, int count, bool isLightning = false)
+        private void BuildGpuDustAndMotesSystems()
+        {
+            // 1. Dedicated Warm Sunlit Courtyard Dust Cloud System (for slams, knockdowns, landings, dashes & rolls!)
+            gpuDustMat = MakeSingleFrameParticleMat(dustPuffTex, additive: false);
+            gpuDustMat.renderQueue = 3006;
+            gpuDustMat.SetVector(TintProp, new Vector4(1.0f, 1.0f, 1.0f, 0.80f));
+
+            var dustGo = new GameObject("SF4_GPU_GroundDust");
+            dustGo.transform.SetParent(transform, false);
+            gpuDustSystem = dustGo.AddComponent<ParticleSystem>();
+            var dMain = gpuDustSystem.main;
+            dMain.playOnAwake = false;
+            dMain.loop = true;
+            dMain.useUnscaledTime = true;
+            dMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            dMain.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.90f);
+            dMain.startSpeed = new ParticleSystem.MinMaxCurve(0.9f, 2.8f);
+            dMain.startSize = new ParticleSystem.MinMaxCurve(0.36f, 0.78f);
+            dMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            dMain.gravityModifier = -0.14f;
+            dMain.maxParticles = 64;
+            var dEm = gpuDustSystem.emission;
+            dEm.enabled = false;
+            var dSize = gpuDustSystem.sizeOverLifetime;
+            dSize.enabled = true;
+            dSize.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.55f, 1f, 1.65f));
+            var dCol = gpuDustSystem.colorOverLifetime;
+            dCol.enabled = true;
+            var dGrad = new Gradient();
+            dGrad.SetKeys(
+                new[] { new GradientColorKey(new Color(0.92f, 0.86f, 0.76f), 0f), new GradientColorKey(new Color(0.68f, 0.62f, 0.54f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.72f, 0.16f), new GradientAlphaKey(0f, 1f) }
+            );
+            dCol.color = new ParticleSystem.MinMaxGradient(dGrad);
+            var dR = dustGo.GetComponent<ParticleSystemRenderer>();
+            dR.sharedMaterial = gpuDustMat;
+            dR.shadowCastingMode = ShadowCastingMode.Off;
+            dR.receiveShadows = false;
+            if (Application.isPlaying) gpuDustSystem.Play(false);
+            else gpuDustSystem.Simulate(0f, true, true, false);
+
+            // 2. Dedicated Rising Spirit / Lifesteal / Projectile Trail Motes (negative gravity — floats upward!)
+            gpuMotesMat = MakeSingleFrameParticleMat(hitFlareTex, additive: true);
+            gpuMotesMat.renderQueue = 3025;
+            gpuMotesMat.SetVector(TintProp, new Vector4(2.10f, 2.10f, 2.10f, 1f));
+
+            var moteGo = new GameObject("SF4_GPU_RisingMotes");
+            moteGo.transform.SetParent(transform, false);
+            gpuRisingMotesSystem = moteGo.AddComponent<ParticleSystem>();
+            var mMain = gpuRisingMotesSystem.main;
+            mMain.playOnAwake = false;
+            mMain.loop = true;
+            mMain.useUnscaledTime = true;
+            mMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            mMain.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.92f);
+            mMain.startSpeed = new ParticleSystem.MinMaxCurve(0.45f, 1.35f);
+            mMain.startSize = new ParticleSystem.MinMaxCurve(0.065f, 0.145f);
+            mMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            mMain.gravityModifier = -0.52f;
+            mMain.maxParticles = 64;
+            var mEm = gpuRisingMotesSystem.emission;
+            mEm.enabled = false;
+            var mCol = gpuRisingMotesSystem.colorOverLifetime;
+            mCol.enabled = true;
+            var mGrad = new Gradient();
+            mGrad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.95f, 0.18f), new GradientAlphaKey(0f, 1f) }
+            );
+            mCol.color = new ParticleSystem.MinMaxGradient(mGrad);
+            var mR = moteGo.GetComponent<ParticleSystemRenderer>();
+            mR.sharedMaterial = gpuMotesMat;
+            mR.shadowCastingMode = ShadowCastingMode.Off;
+            mR.receiveShadows = false;
+            if (Application.isPlaying) gpuRisingMotesSystem.Play(false);
+            else gpuRisingMotesSystem.Simulate(0f, true, true, false);
+        }
+
+        private void AllocatePool(
+            List<ActiveInstance> list, string prefix, Mesh mesh, Material mat, int count,
+            bool isLightning = false, bool freezeOnHitStop = false, bool slowOnUltFreeze = false)
         {
             for (int i = 0; i < count; i++)
             {
@@ -382,27 +571,41 @@ namespace BladeRift.SF4
                     filter = mf,
                     renderer = mr,
                     mpb = new MaterialPropertyBlock(),
-                    isLightning = isLightning
+                    isLightning = isLightning,
+                    freezeDuringHitStop = freezeOnHitStop,
+                    slowDuringUltFreeze = slowOnUltFreeze
                 });
             }
         }
 
         private static Vector4 ToLinearHdrVec(Color c) => new Vector4(c.r, c.g, c.b, c.a);
 
-        private static Color ClampHdrSaturation(Color c, float maxPeak = 2.25f)
+        private static Color ClampHdrSaturation(Color c, float maxPeak = 2.55f)
         {
             float m = Mathf.Max(1f, Mathf.Max(c.r, Mathf.Max(c.g, c.b)));
             float sc = m > maxPeak ? (maxPeak / m) : 1f;
             return new Color(c.r * sc, c.g * sc, c.b * sc, c.a);
         }
 
-        public void SpawnSlash3D(Vector3 pos, Quaternion rot, Color hdrEdge, float scale = 1.0f, float duration = 0.22f, bool wide = false, Color? coreOverride = null)
+        private static Color NormalizeToUnitColor(Color hdr)
+        {
+            float m = Mathf.Max(0.01f, Mathf.Max(hdr.r, Mathf.Max(hdr.g, hdr.b)));
+            return new Color(Mathf.Clamp01(hdr.r / m), Mathf.Clamp01(hdr.g / m), Mathf.Clamp01(hdr.b / m), 1f);
+        }
+
+        /// <summary>
+        /// Spawns a proportional 3D curved slash wave aligned FORWARD along `rot` (fixed Y=180° backward-flip bug!).
+        /// Uses true XZ horizontal sweep mesh when `wide == true`, or proportional 2.0m arc when `wide == false`.
+        /// </summary>
+        public void SpawnSlash3D(Vector3 pos, Quaternion rot, Color hdrEdge, float scale = 1.0f, float duration = 0.24f, bool wide = false, Color? coreOverride = null)
         {
             var inst = Acquire(slashPool);
             if (inst == null) return;
             if (inst.filter != null) inst.filter.sharedMesh = wide ? wideArcMesh : crescentMesh;
-            inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.20f), rot * Quaternion.Euler(0f, 180f, 0f));
-            inst.startScale = scale * 0.88f;
+            // Fixed: M_VFX_CrescentSlash3D (+X forward arc) & M_VFX_WideHorizontalArc3D (+X XZ sweep) face forward natively!
+            inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.18f), rot);
+            inst.useNonUniformScale = false;
+            inst.startScale = scale * 0.84f;
             inst.endScale = scale * 1.12f;
             inst.duration = duration;
             inst.age = 0f;
@@ -410,10 +613,10 @@ namespace BladeRift.SF4
             inst.fadeAlpha = false;
             inst.velocity = Vector3.zero;
             Color core = coreOverride.HasValue
-                ? ClampHdrSaturation(coreOverride.Value, 2.50f)
-                : new Color(2.25f, 2.08f, 1.78f, 1f);
+                ? ClampHdrSaturation(coreOverride.Value, 2.85f)
+                : new Color(2.45f, 2.28f, 1.98f, 1f);
             inst.mpb.SetVector(CoreColorProp, ToLinearHdrVec(core));
-            inst.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(ClampHdrSaturation(hdrEdge, 2.35f)));
+            inst.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(ClampHdrSaturation(hdrEdge, 2.55f)));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * inst.startScale;
@@ -421,24 +624,55 @@ namespace BladeRift.SF4
             inst.active = true;
         }
 
-        /// <summary>3D World-Space Razor Pressure-Wave Ring (depth-free & CopyColor-free — zero soap bubble!).</summary>
-        public void SpawnShockwaveDistortion(Vector3 pos, Color hdrTint, float maxScale = 0.95f, float strength = 0.038f, float duration = 0.22f)
+        /// <summary>Razor-sharp directional wound/blade cut streak (`vfx_slash_blade.png`) aligned to the exact strike angle!</summary>
+        public void SpawnSlashGash(Vector3 pos, float angleDeg, Color hdrColor, float length = 1.65f, float width = 0.30f, float duration = 0.22f)
+        {
+            var inst = Acquire(slashGashPool);
+            if (inst == null) return;
+            inst.go.transform.SetPositionAndRotation(
+                pos + new Vector3(0f, 0f, -0.34f),
+                Quaternion.Euler(0f, 0f, angleDeg)
+            );
+            inst.useNonUniformScale = true;
+            inst.nonUniformScale = new Vector3(length, width, 1f);
+            inst.startScale = 0.72f;
+            inst.endScale = 1.18f;
+            inst.duration = duration;
+            inst.age = 0f;
+            inst.faceCamera = false;
+            inst.fadeAlpha = true;
+            inst.baseTint = ClampHdrSaturation(hdrColor * 1.15f, 2.75f);
+            inst.baseTint.a = 1f;
+            inst.velocity = Vector3.zero;
+            inst.mpb.SetVector(TintProp, ToLinearHdrVec(inst.baseTint));
+            inst.mpb.SetFloat(ProgressProp, 0f);
+            inst.renderer.SetPropertyBlock(inst.mpb);
+            inst.go.transform.localScale = inst.nonUniformScale * inst.startScale;
+            inst.go.SetActive(true);
+            inst.active = true;
+        }
+
+        /// <summary>3D World-Space Fractured Air-Pressure Shockwave Ring (pure additive crest — ZERO soap bubble!).</summary>
+        public void SpawnShockwaveDistortion(Vector3 pos, Color hdrTint, float maxScale = 1.25f, float strength = 0.038f, float duration = 0.24f)
         {
             _ = strength;
             var inst = Acquire(shockRingPool);
             if (inst == null) return;
             bool groundRing = pos.y < 0.25f;
-            Quaternion rot = groundRing ? Quaternion.identity : Quaternion.Euler(78f, 0f, 0f);
-            Vector3 p = groundRing ? new Vector3(pos.x, 0.045f, pos.z) : (pos + new Vector3(0f, 0f, -0.14f));
+            Quaternion rot = groundRing
+                ? Quaternion.Euler(0f, NextPseudoRandom01() * 360f, 0f)
+                : Quaternion.Euler(78f, 0f, NextPseudoRandom01() * 360f);
+            Vector3 p = groundRing ? new Vector3(pos.x, 0.045f, pos.z) : (pos + new Vector3(0f, 0f, -0.16f));
             inst.go.transform.SetPositionAndRotation(p, rot);
-            inst.startScale = 0.22f;
-            inst.endScale = Mathf.Min(maxScale * 1.15f, 2.25f);
+            inst.useNonUniformScale = false;
+            inst.startScale = 0.24f;
+            inst.endScale = Mathf.Min(maxScale * 1.25f, 2.85f);
             inst.duration = duration;
             inst.age = 0f;
             inst.faceCamera = false;
             inst.fadeAlpha = false;
             inst.velocity = Vector3.zero;
-            inst.mpb.SetVector(RingTintProp, ToLinearHdrVec(ClampHdrSaturation(hdrTint, 2.15f)));
+            inst.mpb.SetVector(RingTintProp, ToLinearHdrVec(ClampHdrSaturation(hdrTint, 2.45f)));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * inst.startScale;
@@ -446,65 +680,185 @@ namespace BladeRift.SF4
             inst.active = true;
         }
 
-        public void SpawnSparkImpact(Vector3 pos, Color hdrTint, float scale = 1.35f, float duration = 0.34f, bool heavy = false)
+        /// <summary>
+        /// 4-Layer Visceral Hit Impact:
+        /// 1) Asymmetric 256px `vfx_hit_flare` starburst (honors scale & duration!)
+        /// 2) Razor directional `vfx_slash_blade` wound gash aligned to strike vector
+        /// 3) True-color kinetic spark shower along `blowDir`
+        /// 4) Fractured radial pressure wave on heavy/crit impacts!
+        /// </summary>
+        public void SpawnSparkImpact(Vector3 pos, Color hdrTint, float scale = 1.35f, float duration = 0.34f, bool heavy = false, Vector3? blowDir = null)
         {
-            _ = scale;
-            _ = duration;
+            float sc = Mathf.Clamp(scale, 0.75f, 2.25f);
+            float dur = Mathf.Clamp(duration, 0.18f, 0.48f);
             Vector3 burstPos = pos + new Vector3(0f, 0f, -0.34f);
+            Color unitTint = NormalizeToUnitColor(hdrTint);
+            Color sparkA = Color.Lerp(new Color(1.0f, 0.96f, 0.80f, 1f), unitTint, 0.35f);
+            Color sparkB = Color.Lerp(new Color(1.0f, 0.56f, 0.14f, 1f), unitTint, 0.65f);
+
+            bool hasDir = blowDir.HasValue && blowDir.Value.sqrMagnitude > 0.01f;
+            Vector3 dirVec = hasDir ? blowDir.Value.normalized : Vector3.up;
 
             EmitDirectionalSparks(
                 pos,
-                Vector3.up,
-                radial: true,
-                count: heavy ? 28 : 14,
-                minSpeed: heavy ? 4.0f : 3.0f,
-                maxSpeed: heavy ? 10.2f : 7.0f,
-                colA: new Color(1.0f, 0.90f, 0.62f, 1f),
-                colB: new Color(1.0f, 0.44f, 0.08f, 1f),
-                minSize: heavy ? 0.022f : 0.018f,
-                maxSize: heavy ? 0.048f : 0.036f,
+                dirVec,
+                radial: !hasDir,
+                count: heavy ? 30 : 16,
+                minSpeed: heavy ? 4.8f : 3.4f,
+                maxSpeed: heavy ? 11.8f : 7.8f,
+                colA: sparkA,
+                colB: sparkB,
+                minSize: heavy ? 0.028f : 0.022f,
+                maxSize: heavy ? 0.062f : 0.044f,
                 minLife: 0.22f,
                 maxLife: heavy ? 0.46f : 0.30f);
 
-            Color coreGlow = Color.Lerp(new Color(2.8f, 1.95f, 1.05f, 1f), ClampHdrSaturation(hdrTint, 2.0f), 0.22f);
-            SpawnFlipbook(flashCorePool, burstPos, coreGlow, 0.12f, heavy ? 0.28f : 0.18f, 0.13f, Vector3.zero);
+            // 1. Asymmetric sunburst flare scaled cleanly by caller's `scale` & `duration`!
+            Color coreGlow = Color.Lerp(new Color(2.65f, 2.05f, 1.15f, 1f), ClampHdrSaturation(hdrTint, 2.40f), 0.32f);
+            float flareStart = (heavy ? 0.26f : 0.18f) * sc;
+            float flareEnd = (heavy ? 0.86f : 0.52f) * sc;
+            SpawnFlipbook(flashCorePool, burstPos, coreGlow, flareStart, flareEnd, Mathf.Clamp(dur * 0.68f, 0.16f, 0.28f), Vector3.zero, randomRoll: true);
+
+            // 2. Razor directional slash-gash aligned along blow vector!
+            float gashAng = hasDir
+                ? Mathf.Atan2(dirVec.y, dirVec.x) * Mathf.Rad2Deg + (NextPseudoRandom01() - 0.5f) * 26f
+                : ((NextPseudoRandom01() - 0.5f) * 70f);
+            float gashLen = (heavy ? 1.55f : 1.05f) * sc;
+            float gashW = (heavy ? 0.30f : 0.20f) * sc;
+            SpawnSlashGash(pos, gashAng, Color.Lerp(new Color(2.5f, 2.2f, 1.65f, 1f), hdrTint, 0.55f), gashLen, gashW, Mathf.Clamp(dur * 0.65f, 0.15f, 0.26f));
+
+            // 3. Fractured air-pressure shockwave on heavy/crit blows!
             if (heavy)
             {
-                SpawnShockwaveDistortion(pos, Color.Lerp(hdrTint, Color.white, 0.35f), maxScale: 0.56f, duration: 0.16f);
+                SpawnShockwaveDistortion(pos, Color.Lerp(hdrTint, new Color(2.2f, 1.95f, 1.55f, 1f), 0.30f), maxScale: 0.92f * sc, duration: Mathf.Clamp(dur * 0.72f, 0.18f, 0.28f));
             }
         }
 
-        /// <summary>Grounded impact dust ring & wispy debris cloud for knockdowns, slams & heavy landings!</summary>
-        public void SpawnGroundImpactDust(Vector3 groundPos, Color accentTint, float scale = 1.25f)
+        /// <summary>Persistent flat shattered-stone courtyard crater decal (`T_VFX_GroundCrater.png`, 5.5s fade — ZERO glowing neon puddles!).</summary>
+        public void SpawnGroundCraterDecal(Vector3 groundPos, float scale = 1.65f, float duration = 5.5f)
+        {
+            var inst = Acquire(groundDecalPool);
+            if (inst == null) return;
+            inst.go.transform.SetPositionAndRotation(
+                new Vector3(groundPos.x, 0.024f, groundPos.z),
+                Quaternion.Euler(90f, NextPseudoRandom01() * 360f, 0f)
+            );
+            inst.useNonUniformScale = false;
+            inst.startScale = scale * 0.88f;
+            inst.endScale = scale;
+            inst.duration = duration;
+            inst.age = 0f;
+            inst.faceCamera = false;
+            inst.fadeAlpha = true;
+            inst.baseTint = new Color(1f, 1f, 1f, 0.92f);
+            inst.velocity = Vector3.zero;
+            inst.mpb.SetVector(TintProp, ToLinearHdrVec(inst.baseTint));
+            inst.mpb.SetFloat(ProgressProp, 0f);
+            inst.renderer.SetPropertyBlock(inst.mpb);
+            inst.go.transform.localScale = Vector3.one * inst.startScale;
+            inst.go.SetActive(true);
+            inst.active = true;
+        }
+
+        /// <summary>Spawns tumbling 3D courtyard rock chips with real ballistic gravity & ground bounce!</summary>
+        public void SpawnStoneDebris(Vector3 groundPos, float pushDir = 0f, int count = 10, float scale = 1.0f)
+        {
+            int spawned = 0;
+            for (int i = 0; i < debrisPool.Count && spawned < count; i++)
+            {
+                var chip = debrisPool[i];
+                if (chip.active) continue;
+                float r1 = NextPseudoRandom01();
+                float r2 = NextPseudoRandom01();
+                float r3 = NextPseudoRandom01();
+                chip.active = true;
+                chip.age = 0f;
+                chip.duration = 0.55f + r1 * 0.45f;
+                chip.baseScale = (0.045f + r2 * 0.055f) * scale;
+                float vx = (r1 * 2f - 1f) * 3.8f + pushDir * (1.2f + r3 * 2.2f);
+                float vy = 3.2f + r2 * 4.6f;
+                float vz = (r3 * 2f - 1f) * 1.8f;
+                chip.vel = new Vector3(vx, vy, vz);
+                chip.angVel = new Vector3((r1 - 0.5f) * 720f, (r2 - 0.5f) * 720f, (r3 - 0.5f) * 720f);
+                chip.go.transform.SetPositionAndRotation(
+                    new Vector3(groundPos.x + (r1 - 0.5f) * 0.45f, 0.08f, groundPos.z + (r3 - 0.5f) * 0.25f),
+                    Quaternion.Euler(r1 * 360f, r2 * 360f, r3 * 360f)
+                );
+                chip.go.transform.localScale = Vector3.one * chip.baseScale;
+                chip.go.SetActive(true);
+                spawned++;
+            }
+        }
+
+        /// <summary>Grounded warm sandstone dust burst + shattered stone crater + 3D rock chips for knockdowns, slams & landings!</summary>
+        public void SpawnGroundImpactDust(Vector3 groundPos, Color accentTint, float scale = 1.25f, bool spawnCrater = true)
         {
             _ = accentTint;
             Vector3 p = new Vector3(groundPos.x, 0.05f, groundPos.z);
-            // Authentic dusty stone shock ripple (warm sandstone-ash, NEVER a glowing neon floor frisbee!)
-            SpawnShockwaveDistortion(p, new Color(0.82f, 0.74f, 0.62f, 0.72f), maxScale: scale * 0.80f, duration: 0.24f);
-            SpawnShadowSmokePlume(p + Vector3.up * 0.16f, new Color(0.62f, 0.54f, 0.44f, 1f), smokeCount: 12, emberCount: 6, spreadRadius: 0.52f * scale);
+            if (spawnCrater && scale >= 1.0f)
+            {
+                SpawnGroundCraterDecal(p, scale * 1.42f, 5.2f);
+                SpawnStoneDebris(p, 0f, scale >= 1.2f ? 12 : 7, Mathf.Clamp(scale, 0.8f, 1.35f));
+            }
+            // Authentic dusty stone pressure ripple (warm sandstone-ash, NEVER a glowing cyan puddle!)
+            SpawnShockwaveDistortion(p, new Color(1.15f, 1.02f, 0.84f, 0.88f), maxScale: scale * 1.05f, duration: 0.26f);
+            EmitGroundDustCloud(p + Vector3.up * 0.14f, count: Mathf.Clamp(Mathf.RoundToInt(12 * scale), 6, 18), spreadRadius: 0.48f * scale, speedScale: Mathf.Clamp(scale, 0.7f, 1.4f));
+        }
+
+        /// <summary>Lightweight footwork sandstone dust puff for dashes, rolls, jump takeoffs & knockback boot skids!</summary>
+        public void SpawnFootworkDust(Vector3 footPos, float moveDir = 0f, float scale = 0.75f)
+        {
+            EmitGroundDustCloud(new Vector3(footPos.x - moveDir * 0.18f, 0.10f, footPos.z), count: 5, spreadRadius: 0.22f * scale, speedScale: 0.65f * scale);
+        }
+
+        private void EmitGroundDustCloud(Vector3 pos, int count, float spreadRadius, float speedScale)
+        {
+            if (gpuDustSystem == null || count <= 0) return;
+            gpuDustSystem.transform.position = pos;
+            var sh = gpuDustSystem.shape;
+            sh.enabled = true;
+            sh.shapeType = ParticleSystemShapeType.Hemisphere;
+            sh.radius = Mathf.Max(0.10f, spreadRadius);
+            var main = gpuDustSystem.main;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.85f * speedScale, 2.45f * speedScale);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.32f * speedScale, 0.74f * speedScale);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.86f, 0.79f, 0.68f, 0.78f),
+                new Color(0.68f, 0.62f, 0.54f, 0.62f)
+            );
+            gpuDustSystem.Emit(count);
+        }
+
+        /// <summary>Emits upward-floating glowing spirit / lifesteal / projectile trail motes (negative gravity!).</summary>
+        public void SpawnRisingMotes(Vector3 pos, Color hdrColor, int count = 8, float spreadRadius = 0.36f, float sizeScale = 1.0f)
+        {
+            if (gpuRisingMotesSystem == null || count <= 0) return;
+            Color norm = NormalizeToUnitColor(hdrColor);
+            gpuRisingMotesSystem.transform.position = pos + new Vector3(0f, 0f, -0.16f);
+            var sh = gpuRisingMotesSystem.shape;
+            sh.enabled = true;
+            sh.shapeType = ParticleSystemShapeType.Sphere;
+            sh.radius = Mathf.Max(0.06f, spreadRadius);
+            var main = gpuRisingMotesSystem.main;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.055f * sizeScale, 0.135f * sizeScale);
+            main.startColor = new ParticleSystem.MinMaxGradient(Color.Lerp(Color.white, norm, 0.45f), norm);
+            gpuRisingMotesSystem.Emit(count);
         }
 
         public void SpawnInkCloud(Vector3 pos, Color tint, float scale = 1.2f, float duration = 0.52f, Vector3 velocity = default)
         {
             SpawnShadowSmokePlume(pos, tint, smokeCount: 6, emberCount: 8, spreadRadius: 0.48f * Mathf.Clamp(scale, 0.65f, 1.6f));
-            SpawnFlipbook(inkPool, pos, new Color(0.88f, 0.90f, 0.96f, 0.86f), scale * 0.65f, scale * 1.38f, duration, velocity);
+            SpawnFlipbook(inkPool, pos, new Color(0.88f, 0.90f, 0.96f, 0.82f), scale * 0.65f, scale * 1.38f, duration, velocity, randomRoll: true);
         }
 
         public void SpawnShadowSmokePlume(Vector3 center, Color energyHdrTint, int smokeCount = 10, int emberCount = 14, float spreadRadius = 0.60f)
         {
             int cappedSmoke = Mathf.Min(smokeCount, 12);
             int cappedEmber = Mathf.Min(emberCount, 16);
-            float maxC = Mathf.Max(0.01f, Mathf.Max(energyHdrTint.r, Mathf.Max(energyHdrTint.g, energyHdrTint.b)));
-            Color normTint = new Color(
-                Mathf.Clamp01(energyHdrTint.r / maxC),
-                Mathf.Clamp01(energyHdrTint.g / maxC),
-                Mathf.Clamp01(energyHdrTint.b / maxC),
-                1f
-            );
+            Color normTint = NormalizeToUnitColor(energyHdrTint);
             float rad = Mathf.Max(0.08f, spreadRadius);
             if (gpuShadowSmokeSystem != null && cappedSmoke > 0)
             {
-                // Batched single C++ Emit call (replaces 12 per-particle icalls!)
                 gpuShadowSmokeSystem.transform.position = center + new Vector3(0f, 0f, -0.10f);
                 var smShape = gpuShadowSmokeSystem.shape;
                 smShape.enabled = true;
@@ -512,7 +866,7 @@ namespace BladeRift.SF4
                 smShape.radius = rad;
                 smShape.scale = new Vector3(1f, 1f, 0.30f);
                 var smMain = gpuShadowSmokeSystem.main;
-                smMain.startColor = Color.Lerp(new Color(0.18f, 0.22f, 0.32f, 0.78f), normTint * 0.58f, 0.28f);
+                smMain.startColor = Color.Lerp(new Color(0.11f, 0.13f, 0.19f, 0.78f), normTint * 0.44f, 0.30f);
                 gpuShadowSmokeSystem.Emit(cappedSmoke);
             }
             if (gpuShadowEmberSystem != null && cappedEmber > 0)
@@ -524,17 +878,17 @@ namespace BladeRift.SF4
                 emShape.radius = rad * 0.90f;
                 emShape.scale = new Vector3(1f, 1f, 0.30f);
                 var emMain = gpuShadowEmberSystem.main;
-                emMain.startColor = Color.Lerp(Color.white, normTint, 0.65f);
+                emMain.startColor = Color.Lerp(Color.white, normTint, 0.70f);
                 gpuShadowEmberSystem.Emit(cappedEmber);
             }
         }
 
         public void SpawnGoldenCloud(Vector3 pos, float scale = 1.45f, float duration = 0.58f, Vector3 velocity = default)
         {
-            SpawnFlipbook(cloudPool, pos, new Color(1.18f, 1.08f, 0.88f, 0.92f), scale * 0.72f, scale * 1.52f, duration, velocity);
+            SpawnFlipbook(cloudPool, pos, new Color(1.16f, 1.06f, 0.86f, 0.90f), scale * 0.72f, scale * 1.48f, duration, velocity, randomRoll: true);
         }
 
-        public void SpawnLightning(Vector3 pos, Color hdrTint, float heightScale = 2.4f, float duration = 0.28f)
+        public void SpawnLightning(Vector3 pos, Color hdrTint, float heightScale = 2.4f, float duration = 0.32f)
         {
             var inst = Acquire(lightningPool);
             if (inst == null) return;
@@ -542,17 +896,18 @@ namespace BladeRift.SF4
             {
                 inst.filter.sharedMesh = lightningBoltMeshes[lightningSeedCycle++ % lightningBoltMeshes.Length];
             }
-            float yawTilt = ((lightningSeedCycle % 3) - 1) * 12f;
-            float rollTilt = ((lightningSeedCycle % 2) == 0 ? 1f : -1f) * 6f;
+            float yawTilt = ((lightningSeedCycle % 3) - 1) * 14f;
+            float rollTilt = ((lightningSeedCycle % 2) == 0 ? 1f : -1f) * 5f;
             inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.24f), Quaternion.Euler(0f, yawTilt, rollTilt));
+            inst.useNonUniformScale = false;
             inst.startScale = heightScale * 0.96f;
-            inst.endScale = heightScale;
+            inst.endScale = heightScale * 1.04f;
             inst.duration = duration;
             inst.age = 0f;
             inst.lightningFrame = 0;
             inst.faceCamera = false;
             inst.fadeAlpha = true;
-            inst.baseTint = ClampHdrSaturation(hdrTint * 1.35f, 2.60f);
+            inst.baseTint = ClampHdrSaturation(hdrTint * 1.40f, 2.85f);
             inst.baseTint.a = 1f;
             inst.velocity = Vector3.zero;
             inst.mpb.SetVector(TintProp, ToLinearHdrVec(inst.baseTint));
@@ -561,6 +916,9 @@ namespace BladeRift.SF4
             inst.go.transform.localScale = Vector3.one * inst.startScale;
             inst.go.SetActive(true);
             inst.active = true;
+            // Ground impact flare + ionized sparks at lightning touchdown!
+            Vector3 strikeFloor = new Vector3(pos.x, 0.14f, pos.z);
+            SpawnFlipbook(flashCorePool, strikeFloor + new Vector3(0f, 0f, -0.26f), inst.baseTint, 0.24f, 0.92f, 0.20f, Vector3.zero, randomRoll: true);
         }
 
         public void SpawnUltimateSuperFlash(Vector3 casterPos, HeroId hero)
@@ -570,26 +928,29 @@ namespace BladeRift.SF4
             if (beam != null)
             {
                 beam.go.transform.SetPositionAndRotation(new Vector3(casterPos.x, 0.02f, casterPos.z + 0.18f), Quaternion.identity);
+                beam.useNonUniformScale = false;
                 beam.startScale = 0.65f;
-                beam.endScale = 1.05f;
-                beam.duration = 0.50f;
+                beam.endScale = 1.10f;
+                beam.duration = 0.72f; // Extended so super-flash peaks cleanly AS the 0.42s time-freeze releases!
                 beam.age = 0f;
                 beam.faceCamera = false;
                 beam.fadeAlpha = false;
-                beam.mpb.SetVector(CoreColorProp, ToLinearHdrVec(new Color(2.15f, 2.05f, 1.95f, 1f)));
-                beam.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(ClampHdrSaturation(sig, 2.10f)));
+                beam.mpb.SetVector(CoreColorProp, ToLinearHdrVec(new Color(2.35f, 2.25f, 2.15f, 1f)));
+                beam.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(ClampHdrSaturation(sig, 2.35f)));
                 beam.mpb.SetFloat(ProgressProp, 0f);
                 beam.renderer.SetPropertyBlock(beam.mpb);
                 beam.go.transform.localScale = Vector3.one * beam.startScale;
                 beam.go.SetActive(true);
                 beam.active = true;
             }
-            SpawnShockwaveDistortion(new Vector3(casterPos.x, 0.06f, casterPos.z), sig, maxScale: 1.05f, duration: 0.28f);
-            SpawnSparkImpact(casterPos + Vector3.up * 1.14f, sig, scale: 1.35f, duration: 0.36f, heavy: true);
-            SpawnShadowSmokePlume(casterPos + Vector3.up * 1.0f, sig, smokeCount: 10, emberCount: 14, spreadRadius: 0.72f);
+            SpawnShockwaveDistortion(new Vector3(casterPos.x, 0.06f, casterPos.z), sig, maxScale: 1.85f, duration: 0.46f);
+            SpawnGroundCraterDecal(new Vector3(casterPos.x, 0.02f, casterPos.z), 1.95f, 6.0f);
+            SpawnStoneDebris(new Vector3(casterPos.x, 0.05f, casterPos.z), 0f, 10, 1.1f);
+            SpawnSparkImpact(casterPos + Vector3.up * 1.14f, sig, scale: 1.55f, duration: 0.42f, heavy: true);
+            SpawnShadowSmokePlume(casterPos + Vector3.up * 1.0f, sig, smokeCount: 10, emberCount: 16, spreadRadius: 0.78f);
             if (hero == HeroId.XuXiao || hero == HeroId.LiuQuanwei)
             {
-                SpawnLightning(casterPos + Vector3.up * 1.38f, sig, heightScale: 2.65f, duration: 0.34f);
+                SpawnLightning(casterPos + Vector3.up * 1.38f, sig, heightScale: 2.65f, duration: 0.48f);
             }
         }
 
@@ -597,19 +958,20 @@ namespace BladeRift.SF4
         {
             var inst = Acquire(fissurePool);
             if (inst == null) return;
-            // Lift cleanly to Y=0.038f (above floor & contact shadow at 0.018f) to prevent mobile depth Z-fighting
+            // Fixed rotation: M_VFX_GroundFissure3D extends along +X, so facing >= 0 uses Y=0 (forward!), facing < 0 uses Y=180!
             inst.go.transform.SetPositionAndRotation(
-                new Vector3(groundPos.x, 0.038f, groundPos.z),
-                Quaternion.Euler(0f, facing >= 0 ? 180f : 0f, 0f));
+                new Vector3(groundPos.x, 0.032f, groundPos.z),
+                Quaternion.Euler(0f, facing >= 0f ? 0f : 180f, 0f));
+            inst.useNonUniformScale = false;
             inst.startScale = scale;
             inst.endScale = scale;
             inst.duration = duration;
             inst.age = 0f;
             inst.faceCamera = false;
             inst.fadeAlpha = false;
-            Color clamped = ClampHdrSaturation(hdrGlow, 2.15f);
-            inst.mpb.SetVector(CoreColorProp, ToLinearHdrVec(Color.Lerp(clamped, new Color(2.4f, 1.95f, 1.25f, 1f), 0.35f)));
-            inst.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(clamped * 0.78f));
+            Color clamped = ClampHdrSaturation(hdrGlow, 2.25f);
+            inst.mpb.SetVector(CoreColorProp, ToLinearHdrVec(Color.Lerp(clamped, new Color(2.5f, 2.05f, 1.35f, 1f), 0.35f)));
+            inst.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(clamped * 0.75f));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * scale;
@@ -617,97 +979,108 @@ namespace BladeRift.SF4
             inst.active = true;
         }
 
-        public void SpawnStateRing(Vector3 pos, Color hdrColor, float startScale = 0.22f, float endScale = 1.10f, float duration = 0.26f)
+        /// <summary>Organic rippled energy wave burst (`vfx_shockwave_ring.png`, random roll — NEVER a hollow 1px soap bubble!).</summary>
+        public void SpawnStateRing(Vector3 pos, Color hdrColor, float startScale = 0.24f, float endScale = 1.25f, float duration = 0.26f)
         {
-            SpawnFlipbook(ringPool, pos + new Vector3(0f, 0f, -0.32f), ClampHdrSaturation(hdrColor, 1.95f), startScale, endScale * 0.84f, duration, Vector3.zero);
+            SpawnFlipbook(ringPool, pos + new Vector3(0f, 0f, -0.32f), ClampHdrSaturation(hdrColor, 2.15f), startScale, endScale, duration, Vector3.zero, randomRoll: true);
         }
 
         public void SpawnKickWindArc(Vector3 footPos, float facing, MoveId kickMove)
         {
-            float pitch = kickMove switch
+            float ang = kickMove switch
             {
-                MoveId.KickUp => -36f,
-                MoveId.KickDown => 24f,
-                MoveId.WakeupKick => 16f,
-                MoveId.KickBack => -10f,
-                _ => -12f
+                MoveId.KickUp => facing >= 0f ? 32f : 148f,
+                MoveId.KickDown => facing >= 0f ? -14f : 194f,
+                MoveId.WakeupKick => facing >= 0f ? -10f : 190f,
+                MoveId.KickBack => facing >= 0f ? 8f : 172f,
+                _ => facing >= 0f ? 10f : 170f
             };
-            float roll = kickMove == MoveId.KickBack ? -22f : (kickMove == MoveId.KickDown ? 10f : 14f);
-            float scale = (kickMove == MoveId.KickForward || kickMove == MoveId.KickBack || kickMove == MoveId.WakeupKick) ? 0.56f : 0.48f;
-            Quaternion rot = Quaternion.Euler(pitch, facing >= 0f ? 0f : 180f, roll);
-            Color windEdge = new Color(0.62f, 1.55f, 2.20f, 1f);
-            SpawnSlash3D(footPos + new Vector3(facing * 0.18f, 0.02f, 0f), rot, windEdge, scale, 0.19f, wide: false);
+            Color windCol = new Color(1.55f, 1.95f, 2.40f, 1f);
+            SpawnSlashGash(footPos + new Vector3(facing * 0.16f, 0.04f, 0f), ang, windCol, length: 1.18f, width: 0.28f, duration: 0.18f);
+            EmitDirectionalSparks(footPos, new Vector3(facing, 0.18f, 0f), radial: false, count: 6,
+                minSpeed: 2.6f, maxSpeed: 5.2f, colA: new Color(0.95f, 0.98f, 1.0f, 1f), colB: new Color(0.55f, 0.85f, 1.0f, 1f),
+                minSize: 0.018f, maxSize: 0.032f, minLife: 0.14f, maxLife: 0.24f);
         }
 
-        private static readonly float[] BeastClawYOffsets = { 0.16f, 0.0f, -0.15f };
-        private static readonly float[] BeastClawRollOffsets = { -18f, -12f, -6f };
+        private static readonly float[] BeastClawYOffsets = { 0.17f, 0.0f, -0.16f };
+        private static readonly float[] BeastClawAngles = { -22f, -18f, -14f };
 
+        /// <summary>Razor-sharp triple parallel violet-crimson claw rip gashes (replaces 3 detached vertical crescent stickers!).</summary>
         public void SpawnBeastClawRip(Vector3 origin, float facing, bool heavy = false)
         {
-            Color clawEdge = heavy ? new Color(0.95f, 0.36f, 2.25f, 1f) : new Color(0.76f, 0.38f, 2.05f, 1f);
-            float baseScale = heavy ? 0.68f : 0.56f;
+            Color clawCol = heavy ? new Color(1.55f, 0.42f, 2.65f, 1f) : new Color(1.15f, 0.48f, 2.35f, 1f);
+            float baseLen = heavy ? 1.72f : 1.32f;
+            float baseW = heavy ? 0.26f : 0.19f;
             float dur = heavy ? 0.24f : 0.19f;
             for (int i = 0; i < 3; i++)
             {
-                Vector3 pos = origin + new Vector3(facing * (0.34f + i * 0.03f), BeastClawYOffsets[i], -0.04f * i);
-                Quaternion rot = Quaternion.Euler(-10f + i * 6f, facing >= 0f ? 0f : 180f, BeastClawRollOffsets[i]);
-                SpawnSlash3D(pos, rot, clawEdge, baseScale * (i == 1 ? 1.08f : 0.92f), dur, wide: false);
+                Vector3 pos = origin + new Vector3(facing * (0.42f + i * 0.05f), BeastClawYOffsets[i], -0.02f * i);
+                float ang = facing >= 0f ? BeastClawAngles[i] : (180f - BeastClawAngles[i]);
+                SpawnSlashGash(pos, ang, clawCol, baseLen * (i == 1 ? 1.12f : 0.90f), baseW, dur);
             }
-            SpawnShadowSmokePlume(origin + new Vector3(facing * 0.34f, 0f, 0f), clawEdge, smokeCount: heavy ? 8 : 5, emberCount: heavy ? 12 : 7, spreadRadius: 0.44f);
+            SpawnShadowSmokePlume(origin + new Vector3(facing * 0.44f, 0f, 0f), clawCol, smokeCount: heavy ? 8 : 5, emberCount: heavy ? 12 : 7, spreadRadius: 0.42f);
         }
 
         public void SpawnParryBurst(Vector3 contactPt)
         {
-            Color parryCyan = new Color(0.45f, 1.85f, 2.40f, 1f);
-            SpawnStateRing(contactPt, parryCyan, 0.18f, 0.96f, 0.22f);
-            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(1.4f, 2.3f, 2.8f, 1f), 0.16f, 0.42f, 0.16f, Vector3.zero);
-            SpawnShockwaveDistortion(contactPt, parryCyan, maxScale: 0.72f, duration: 0.18f);
-            EmitDirectionalSparks(contactPt, Vector3.zero, radial: true, count: 24, minSpeed: 4.5f, maxSpeed: 10.0f,
-                colA: new Color(0.72f, 0.96f, 1.0f, 1f), colB: new Color(0.28f, 0.72f, 1.0f, 1f));
+            Color parryCyan = new Color(0.52f, 2.05f, 2.65f, 1f);
+            Color parryGold = new Color(2.55f, 2.25f, 1.35f, 1f);
+            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), parryGold, 0.28f, 1.18f, 0.20f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(contactPt, 42f, parryCyan, 1.55f, 0.26f, 0.20f);
+            SpawnSlashGash(contactPt, -42f, parryGold, 1.35f, 0.22f, 0.20f);
+            SpawnShockwaveDistortion(contactPt, parryCyan, maxScale: 1.35f, duration: 0.24f);
+            EmitDirectionalSparks(contactPt, Vector3.zero, radial: true, count: 28, minSpeed: 5.0f, maxSpeed: 11.4f,
+                colA: new Color(0.82f, 0.98f, 1.0f, 1f), colB: new Color(0.32f, 0.78f, 1.0f, 1f));
         }
 
         public void SpawnGuardBreakShatter(Vector3 contactPt, float pushDir)
         {
-            Color breakCrimson = new Color(2.45f, 0.22f, 0.10f, 1f);
-            SpawnStateRing(contactPt, breakCrimson, 0.20f, 1.04f, 0.26f);
-            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(2.8f, 0.48f, 0.16f, 1f), 0.18f, 0.44f, 0.18f, Vector3.zero);
-            SpawnShockwaveDistortion(contactPt, breakCrimson, maxScale: 0.78f, duration: 0.20f);
-            EmitDirectionalSparks(contactPt, new Vector3(pushDir, 0.25f, 0f), radial: false, count: 30, minSpeed: 4.8f, maxSpeed: 11.5f,
-                colA: new Color(1.0f, 0.56f, 0.18f, 1f), colB: new Color(1.0f, 0.14f, 0.04f, 1f));
+            Color breakCrimson = new Color(2.75f, 0.28f, 0.12f, 1f);
+            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(2.9f, 0.72f, 0.24f, 1f), 0.34f, 1.48f, 0.24f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(contactPt, pushDir >= 0f ? -26f : 206f, breakCrimson, 2.05f, 0.38f, 0.25f);
+            SpawnSlashGash(contactPt, pushDir >= 0f ? 28f : 152f, new Color(2.8f, 1.45f, 0.35f, 1f), 1.75f, 0.30f, 0.24f);
+            SpawnShockwaveDistortion(contactPt, breakCrimson, maxScale: 1.65f, duration: 0.26f);
+            EmitDirectionalSparks(contactPt, new Vector3(pushDir, 0.25f, 0f), radial: false, count: 34, minSpeed: 5.2f, maxSpeed: 12.6f,
+                colA: new Color(1.0f, 0.64f, 0.20f, 1f), colB: new Color(1.0f, 0.16f, 0.05f, 1f));
         }
 
         public void SpawnBladeClashExplosion(Vector3 clashPt)
         {
-            Color clashGold = new Color(2.45f, 1.75f, 0.58f, 1f);
-            SpawnStateRing(clashPt, clashGold, 0.16f, 0.96f, 0.22f);
-            SpawnFlipbook(flashCorePool, clashPt + new Vector3(0f, 0f, -0.38f), new Color(2.8f, 2.25f, 1.25f, 1f), 0.18f, 0.46f, 0.16f, Vector3.zero);
-            SpawnShockwaveDistortion(clashPt, clashGold, maxScale: 0.76f, duration: 0.18f);
-            EmitDirectionalSparks(clashPt, Vector3.up * 0.55f, radial: true, count: 32, minSpeed: 5.2f, maxSpeed: 12.2f,
+            Color clashGold = new Color(2.65f, 1.92f, 0.68f, 1f);
+            SpawnFlipbook(flashCorePool, clashPt + new Vector3(0f, 0f, -0.38f), new Color(2.95f, 2.45f, 1.45f, 1f), 0.32f, 1.55f, 0.22f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(clashPt, 35f, clashGold, 2.15f, 0.34f, 0.22f);
+            SpawnSlashGash(clashPt, -35f, new Color(1.4f, 2.1f, 2.7f, 1f), 1.95f, 0.30f, 0.22f);
+            SpawnShockwaveDistortion(clashPt, clashGold, maxScale: 1.55f, duration: 0.24f);
+            EmitDirectionalSparks(clashPt, Vector3.up * 0.55f, radial: true, count: 34, minSpeed: 5.5f, maxSpeed: 13.0f,
                 colA: new Color(1.0f, 0.96f, 0.72f, 1f), colB: new Color(1.0f, 0.50f, 0.10f, 1f));
         }
 
         public void SpawnUnblockableGlint(Vector3 pos)
         {
-            Color warnCol = new Color(2.55f, 0.30f, 0.08f, 1f);
-            SpawnStateRing(pos, warnCol, 0.14f, 0.72f, 0.24f);
-            SpawnFlipbook(flashCorePool, pos + new Vector3(0f, 0f, -0.36f), new Color(2.9f, 0.65f, 0.18f, 1f), 0.14f, 0.36f, 0.20f, Vector3.zero);
+            Color warnCol = new Color(2.85f, 0.46f, 0.12f, 1f);
+            SpawnFlipbook(flashCorePool, pos + new Vector3(0f, 0f, -0.36f), new Color(3.0f, 0.88f, 0.24f, 1f), 0.22f, 0.72f, 0.22f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(pos, 14f, warnCol, 1.05f, 0.18f, 0.20f);
         }
 
         public void SpawnHyperArmorPulse(Vector3 torsoPos)
         {
-            Color steelWhite = new Color(1.85f, 2.05f, 2.35f, 1f);
-            SpawnStateRing(torsoPos, steelWhite, 0.28f, 1.02f, 0.22f);
+            Color steelWhite = new Color(1.95f, 2.25f, 2.65f, 1f);
+            SpawnShockwaveDistortion(torsoPos, steelWhite, maxScale: 1.12f, duration: 0.20f);
+            SpawnFlipbook(flashCorePool, torsoPos + new Vector3(0f, 0f, -0.34f), steelWhite, 0.20f, 0.68f, 0.16f, Vector3.zero, randomRoll: true);
         }
 
         public void SpawnKoFinisherBurst(Vector3 contactPt, Vector3 groundPos, float facing, HeroId atkHero)
         {
             Color sig = SF4HeroCatalog.SignatureHdrColor(atkHero);
-            SpawnStateRing(contactPt, new Color(2.6f, 1.95f, 0.95f, 1f), 0.24f, 2.15f, 0.40f);
-            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.38f), new Color(2.9f, 2.4f, 1.6f, 1f), 0.26f, 0.68f, 0.24f, Vector3.zero);
-            SpawnShockwaveDistortion(contactPt, sig, maxScale: 1.90f, duration: 0.36f);
-            EmitDirectionalSparks(contactPt, new Vector3(facing, 0.35f, 0f), radial: true, count: 38, minSpeed: 5.0f, maxSpeed: 13.0f,
-                colA: new Color(1.0f, 0.94f, 0.68f, 1f), colB: new Color(1.0f, 0.42f, 0.08f, 1f));
+            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.38f), new Color(3.0f, 2.55f, 1.75f, 1f), 0.42f, 2.05f, 0.30f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(contactPt, facing >= 0f ? -24f : 204f, sig, 2.85f, 0.46f, 0.32f);
+            SpawnSlashGash(contactPt, facing >= 0f ? 26f : 154f, new Color(2.8f, 2.2f, 1.25f, 1f), 2.35f, 0.36f, 0.30f);
+            SpawnShockwaveDistortion(contactPt, sig, maxScale: 2.35f, duration: 0.40f);
+            EmitDirectionalSparks(contactPt, new Vector3(facing, 0.35f, 0f), radial: false, count: 42, minSpeed: 5.8f, maxSpeed: 14.5f,
+                colA: new Color(1.0f, 0.94f, 0.68f, 1f), colB: NormalizeToUnitColor(sig));
             SpawnShadowSmokePlume(contactPt, sig, smokeCount: 10, emberCount: 16, spreadRadius: 0.80f);
+            SpawnGroundCraterDecal(groundPos, 2.15f, 6.5f);
+            SpawnStoneDebris(groundPos, facing, 14, 1.25f);
             SpawnGroundFissure(groundPos, facing, sig, scale: 1.48f, duration: 1.9f);
         }
 
@@ -716,12 +1089,13 @@ namespace BladeRift.SF4
             Color sig = SF4HeroCatalog.SignatureHdrColor(hero);
             if (isBeastForm)
             {
-                SpawnShadowSmokePlume(center, new Color(1.4f, 0.40f, 2.2f, 1f), smokeCount: 2, emberCount: 4, spreadRadius: 0.45f);
+                SpawnShadowSmokePlume(center, new Color(1.55f, 0.42f, 2.45f, 1f), smokeCount: 2, emberCount: 4, spreadRadius: 0.45f);
+                SpawnRisingMotes(center, new Color(1.65f, 0.55f, 2.65f, 1f), count: 3, spreadRadius: 0.40f, sizeScale: 0.85f);
             }
             else if (hero == HeroId.SunDeng)
             {
-                EmitDirectionalSparks(center, Vector3.up * 0.6f, radial: true, count: 3, minSpeed: 0.8f, maxSpeed: 2.0f,
-                    colA: new Color(1.0f, 0.92f, 0.48f, 1f), colB: new Color(1.0f, 0.68f, 0.16f, 1f));
+                // Rising golden spirit motes (NEVER downward welding sparks to his shoes!)
+                SpawnRisingMotes(center, new Color(2.65f, 1.95f, 0.45f, 1f), count: 4, spreadRadius: 0.42f, sizeScale: 0.92f);
             }
             else
             {
@@ -729,14 +1103,22 @@ namespace BladeRift.SF4
             }
         }
 
+        public void SpawnLifestealMotes(Vector3 fromPos, Vector3 toPos, Color hdrColor)
+        {
+            Vector3 mid = Vector3.Lerp(fromPos, toPos, 0.45f);
+            SpawnRisingMotes(mid, hdrColor, count: 7, spreadRadius: 0.34f, sizeScale: 1.0f);
+            EmitDirectionalSparks(fromPos, (toPos - fromPos).normalized + Vector3.up * 0.25f, radial: false, count: 10,
+                minSpeed: 3.4f, maxSpeed: 6.8f, colA: new Color(0.55f, 1.0f, 0.68f, 1f), colB: new Color(0.22f, 0.92f, 0.48f, 1f),
+                minSize: 0.022f, maxSize: 0.042f, minLife: 0.24f, maxLife: 0.42f);
+        }
+
         private void EmitDirectionalSparks(
             Vector3 pos, Vector3 biasDir, bool radial, int count,
             float minSpeed, float maxSpeed, Color colA, Color colB,
-            float minSize = 0.022f, float maxSize = 0.050f,
+            float minSize = 0.024f, float maxSize = 0.056f,
             float minLife = 0.22f, float maxLife = 0.46f)
         {
             if (gpuSparkSystem == null || count <= 0) return;
-            // Batched single C++ Emit call (replaces up to 38 per-particle Emit icalls on impact frames!)
             gpuSparkSystem.transform.position = pos + new Vector3(0f, 0f, -0.34f);
             var shape = gpuSparkSystem.shape;
             shape.enabled = true;
@@ -744,7 +1126,7 @@ namespace BladeRift.SF4
             {
                 gpuSparkSystem.transform.rotation = Quaternion.LookRotation(biasDir.normalized, Vector3.up);
                 shape.shapeType = ParticleSystemShapeType.Cone;
-                shape.angle = 36f;
+                shape.angle = 34f;
                 shape.radius = 0.04f;
                 shape.scale = Vector3.one;
             }
@@ -752,7 +1134,7 @@ namespace BladeRift.SF4
             {
                 gpuSparkSystem.transform.rotation = Quaternion.LookRotation(new Vector3(0f, 1f, 0.01f), Vector3.forward);
                 shape.shapeType = ParticleSystemShapeType.Cone;
-                shape.angle = 74f;
+                shape.angle = 78f;
                 shape.radius = 0.05f;
                 shape.scale = Vector3.one;
             }
@@ -766,33 +1148,109 @@ namespace BladeRift.SF4
 
         public void StepUnscaled(float unscaledDt, Camera cam)
         {
-            StepList(slashPool, unscaledDt, cam);
-            StepList(shockRingPool, unscaledDt, cam);
-            StepList(flashCorePool, unscaledDt, cam);
-            StepList(ringPool, unscaledDt, cam);
-            StepList(inkPool, unscaledDt, cam);
-            StepList(lightningPool, unscaledDt, cam);
-            StepList(cloudPool, unscaledDt, cam);
-            StepList(beamPool, unscaledDt, cam);
-            StepList(fissurePool, unscaledDt, cam);
+            StepCombatVFX(unscaledDt, cam, hitStopFrozen: false, ultTimeFrozen: false);
+        }
 
-            // Runtime iOS lets Unity's multi-threaded C++ worker threads advance particles via useUnscaledTime + Play()!
-            // Only call manual Simulate() in headless EditMode screenshot capture where Play() doesn't tick.
+        /// <summary>
+        /// Hit-stop bloom-then-freeze synchronizer:
+        /// - During `hitStopFrozen`, newly spawned impact silhouettes bloom for 2 frames (0.033s) then LOCK at peak readability
+        ///   and pause GPU sparks until hit-stop ends so sparks explode outward simultaneously with knockback!
+        /// - During `ultTimeFrozen`, Ultimate super-flash pillars/lightning advance smoothly at 0.38x so they peak as freeze releases!
+        /// </summary>
+        public void StepCombatVFX(float unscaledDt, Camera cam, bool hitStopFrozen, bool ultTimeFrozen)
+        {
+            if (hitStopFrozen)
+            {
+                hitStopBloomTimer += unscaledDt;
+                if (Application.isPlaying && !sparksPausedForHitStop && hitStopBloomTimer >= 0.034f)
+                {
+                    sparksPausedForHitStop = true;
+                    if (gpuSparkSystem != null) gpuSparkSystem.Pause(true);
+                }
+            }
+            else
+            {
+                hitStopBloomTimer = 0f;
+                if (sparksPausedForHitStop)
+                {
+                    sparksPausedForHitStop = false;
+                    if (Application.isPlaying && gpuSparkSystem != null) gpuSparkSystem.Play(true);
+                }
+            }
+
+            StepList(slashPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(slashGashPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(shockRingPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(flashCorePool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(ringPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(inkPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(lightningPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(cloudPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(beamPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(fissurePool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(groundDecalPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepDebris(hitStopFrozen ? 0f : (ultTimeFrozen ? unscaledDt * 0.25f : unscaledDt));
+
             if (!Application.isPlaying)
             {
-                if (gpuSparkSystem != null) gpuSparkSystem.Simulate(unscaledDt, true, false, false);
+                float pDt = (hitStopFrozen && hitStopBloomTimer >= 0.034f) ? 0f : unscaledDt;
+                if (gpuSparkSystem != null && pDt > 0f) gpuSparkSystem.Simulate(pDt, true, false, false);
                 if (gpuShadowSmokeSystem != null) gpuShadowSmokeSystem.Simulate(unscaledDt, true, false, false);
                 if (gpuShadowEmberSystem != null) gpuShadowEmberSystem.Simulate(unscaledDt, true, false, false);
+                if (gpuDustSystem != null) gpuDustSystem.Simulate(unscaledDt, true, false, false);
+                if (gpuRisingMotesSystem != null) gpuRisingMotesSystem.Simulate(unscaledDt, true, false, false);
             }
         }
 
-        private void StepList(List<ActiveInstance> list, float dt, Camera cam)
+        private void StepDebris(float dt)
+        {
+            if (dt <= 0f) return;
+            for (int i = 0; i < debrisPool.Count; i++)
+            {
+                var chip = debrisPool[i];
+                if (!chip.active) continue;
+                chip.age += dt;
+                if (chip.age >= chip.duration)
+                {
+                    chip.active = false;
+                    chip.go.SetActive(false);
+                    continue;
+                }
+                chip.vel.y -= 26.0f * dt;
+                Vector3 pos = chip.go.transform.position + chip.vel * dt;
+                if (pos.y < 0.03f)
+                {
+                    pos.y = 0.03f;
+                    chip.vel.y = Mathf.Abs(chip.vel.y) * 0.36f;
+                    chip.vel.x *= 0.62f;
+                    chip.vel.z *= 0.62f;
+                }
+                chip.go.transform.position = pos;
+                chip.go.transform.Rotate(chip.angVel * dt, Space.Self);
+                float t = chip.age / Mathf.Max(0.05f, chip.duration);
+                float shrink = t > 0.68f ? Mathf.Clamp01(1f - (t - 0.68f) / 0.32f) : 1f;
+                chip.go.transform.localScale = Vector3.one * (chip.baseScale * shrink);
+            }
+        }
+
+        private void StepList(List<ActiveInstance> list, float dt, Camera cam, bool hitStopFrozen, bool ultTimeFrozen)
         {
             for (int i = 0; i < list.Count; i++)
             {
                 var inst = list[i];
                 if (!inst.active) continue;
-                inst.age += dt;
+
+                float effDt = dt;
+                if (hitStopFrozen && inst.freezeDuringHitStop && inst.age >= 0.033f)
+                {
+                    effDt = 0f;
+                }
+                else if (ultTimeFrozen && inst.slowDuringUltFreeze)
+                {
+                    effDt = dt * 0.38f;
+                }
+
+                inst.age += effDt;
                 if (inst.age >= inst.duration)
                 {
                     inst.active = false;
@@ -801,19 +1259,21 @@ namespace BladeRift.SF4
                 }
                 float t = Mathf.Clamp01(inst.age / Mathf.Max(0.01f, inst.duration));
                 float sc = Mathf.Lerp(inst.startScale, inst.endScale, 1f - Mathf.Pow(1f - t, 2f));
-                inst.go.transform.localScale = Vector3.one * sc;
-                if (inst.velocity.sqrMagnitude > 0.0001f)
+                inst.go.transform.localScale = inst.useNonUniformScale ? (inst.nonUniformScale * sc) : (Vector3.one * sc);
+                if (effDt > 0f && inst.velocity.sqrMagnitude > 0.0001f)
                 {
-                    inst.go.transform.position += inst.velocity * dt;
+                    inst.go.transform.position += inst.velocity * effDt;
                 }
                 if (inst.faceCamera && cam != null)
                 {
-                    inst.go.transform.rotation = Quaternion.LookRotation(cam.transform.forward, cam.transform.up);
+                    Quaternion camRot = Quaternion.LookRotation(cam.transform.forward, cam.transform.up);
+                    inst.go.transform.rotation = Mathf.Abs(inst.rollDeg) > 0.01f
+                        ? camRot * Quaternion.Euler(0f, 0f, inst.rollDeg)
+                        : camRot;
                 }
-                // Frame-rate-independent crackling lightning jitter (~30Hz mesh swap regardless of 60Hz/120Hz!)
                 if (inst.isLightning && lightningBoltMeshes != null && lightningBoltMeshes.Length > 1)
                 {
-                    int bucket = Mathf.FloorToInt(inst.age / 0.033f);
+                    int bucket = Mathf.FloorToInt(inst.age / 0.030f);
                     if (bucket != inst.lightningFrame && inst.filter != null)
                     {
                         inst.lightningFrame = bucket;
@@ -822,7 +1282,10 @@ namespace BladeRift.SF4
                 }
                 if (inst.fadeAlpha)
                 {
-                    float a = Mathf.Clamp01(1f - t * t);
+                    // Persistent ground decals hold strong for 70% of lifetime, then fade smoothly!
+                    float a = (list == groundDecalPool)
+                        ? (t < 0.70f ? 1f : Mathf.Clamp01(1f - (t - 0.70f) / 0.30f))
+                        : Mathf.Clamp01(1f - t * t);
                     Color c = inst.baseTint;
                     c.a *= a;
                     inst.mpb.SetVector(TintProp, ToLinearHdrVec(c));
@@ -833,16 +1296,18 @@ namespace BladeRift.SF4
         }
 
         private void SpawnFlipbook(List<ActiveInstance> pool, Vector3 pos, Color hdrTint,
-            float startScale, float endScale, float duration, Vector3 velocity)
+            float startScale, float endScale, float duration, Vector3 velocity, bool randomRoll = false)
         {
             var inst = Acquire(pool);
             if (inst == null) return;
             inst.go.transform.position = pos;
+            inst.useNonUniformScale = false;
             inst.startScale = startScale;
             inst.endScale = endScale;
             inst.duration = duration;
             inst.age = 0f;
             inst.faceCamera = true;
+            inst.rollDeg = randomRoll ? (NextPseudoRandom01() * 360f) : 0f;
             inst.fadeAlpha = (pool == ringPool || pool == flashCorePool);
             inst.baseTint = hdrTint;
             inst.velocity = velocity;
@@ -962,10 +1427,10 @@ namespace BladeRift.SF4
                 {
                     float dx = (x + 0.5f) / size * 2f - 1f;
                     float r = Mathf.Sqrt(dx * dx + dy * dy);
-                    float core = Mathf.Exp(-r * r * 18.0f);
-                    float horizSpike = Mathf.Exp(-Mathf.Abs(dy) * 14.0f) * Mathf.Clamp01(1f - Mathf.Abs(dx));
-                    float vertSpike = Mathf.Exp(-Mathf.Abs(dx) * 14.0f) * Mathf.Clamp01(1f - Mathf.Abs(dy)) * 0.70f;
-                    float a = Mathf.Clamp01(core + (horizSpike + vertSpike) * 0.65f) * Mathf.Clamp01((1f - r) * 2.5f);
+                    float core = Mathf.Exp(-r * r * 16.0f);
+                    float horizSpike = Mathf.Exp(-Mathf.Abs(dy) * 12.0f) * Mathf.Clamp01(1f - Mathf.Abs(dx));
+                    float vertSpike = Mathf.Exp(-Mathf.Abs(dx) * 14.0f) * Mathf.Clamp01(1f - Mathf.Abs(dy)) * 0.65f;
+                    float a = Mathf.Clamp01(core + (horizSpike + vertSpike) * 0.72f) * Mathf.Clamp01((1f - r) * 2.5f);
                     cols[y * size + x] = new Color(1f, 0.96f, 0.88f, a);
                 }
             }
@@ -974,7 +1439,7 @@ namespace BladeRift.SF4
             return tex;
         }
 
-        private static Texture2D BuildEnergyRingTexture(int size)
+        private static Texture2D BuildOrganicShockRingTexture(int size)
         {
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
             {
@@ -990,12 +1455,12 @@ namespace BladeRift.SF4
                     float dx = (x + 0.5f) / size * 2f - 1f;
                     float r = Mathf.Sqrt(dx * dx + dy * dy);
                     float ang = Mathf.Atan2(dy, dx);
-                    float hairline = Mathf.Exp(-Mathf.Pow((r - 0.84f) / 0.020f, 2f));
-                    float innerVeil = Mathf.Exp(-Mathf.Pow((r - 0.76f) / 0.060f, 2f)) * 0.20f;
-                    float wisps = 0.68f + 0.32f * Mathf.Sin(ang * 9f + 0.6f) * Mathf.Sin(ang * 5f);
-                    float edgeClip = Mathf.Clamp01((0.99f - r) * 10.0f);
-                    float a = Mathf.Clamp01((hairline * 1.15f + innerVeil) * wisps * edgeClip);
-                    cols[y * size + x] = new Color(1f, 0.99f, 0.96f, a);
+                    float breakup = 0.45f + 0.55f * Mathf.Abs(Mathf.Sin(ang * 7f + 0.8f) * Mathf.Cos(ang * 4f - 0.3f));
+                    float band = Mathf.Exp(-Mathf.Pow((r - 0.76f) / 0.085f, 2f)) * breakup;
+                    float rays = Mathf.Exp(-Mathf.Pow((r - 0.58f) / 0.16f, 2f)) * Mathf.Pow(Mathf.Abs(Mathf.Sin(ang * 13f)), 3f) * 0.55f;
+                    float edgeClip = Mathf.Clamp01((0.99f - r) * 8.0f);
+                    float a = Mathf.Clamp01((band + rays) * edgeClip);
+                    cols[y * size + x] = new Color(1f, 0.98f, 0.94f, a);
                 }
             }
             tex.SetPixels(cols);
@@ -1020,13 +1485,15 @@ namespace BladeRift.SF4
             for (int y = 0; y < size; y++)
             {
                 float v = (y + 0.5f) / size;
-                float endFade = SmoothRange(0.0f, 0.06f, v) * SmoothRange(1.0f, 0.93f, v);
+                float endFade = SmoothRange(0.0f, 0.05f, v) * SmoothRange(1.0f, 0.92f, v);
                 for (int x = 0; x < size; x++)
                 {
                     float u = (x + 0.5f) / size * 2f - 1f;
-                    float core = Mathf.Exp(-u * u * 12.0f);
-                    float halo = Mathf.Exp(-u * u * 2.6f) * 0.52f;
-                    float a = Mathf.Clamp01((core + halo) * endFade);
+                    // Razor-bright thin ionized plasma filament inside soft atmospheric halo (NEVER blocky neon tape!)
+                    float core = Mathf.Exp(-u * u * 26.0f);
+                    float midGlow = Mathf.Exp(-u * u * 6.5f) * 0.42f;
+                    float outerIon = Mathf.Exp(-u * u * 1.9f) * 0.16f;
+                    float a = Mathf.Clamp01((core + midGlow + outerIon) * endFade);
                     cols[y * size + x] = new Color(1f, 1f, 1f, a);
                 }
             }
@@ -1035,15 +1502,44 @@ namespace BladeRift.SF4
             return tex;
         }
 
-        private static Mesh BuildJaggedLightningMesh(int seed)
+        /// <summary>
+        /// High-resolution 32-segment recursive midpoint-displaced fractal lightning bolt with delicate primary & secondary forks,
+        /// razor-thin plasma core (0.0055m) and ionized atmospheric halo (0.017m) — eliminates thick MS-Paint zigzag sticks!
+        /// </summary>
+        private static Mesh BuildFractalLightningMesh(int seed)
         {
             var rng = new System.Random(seed);
-            var verts = new List<Vector3>(360);
-            var uvs = new List<Vector2>(360);
-            var colors = new List<Color>(360);
-            var tris = new List<int>(640);
+            var verts = new List<Vector3>(960);
+            var uvs = new List<Vector2>(960);
+            var colors = new List<Color>(960);
+            var tris = new List<int>(1800);
 
-            void AddBoltChain(List<Vector3> pts, float baseHalfWidth, float zOffset, Color vCol)
+            List<Vector3> SubdivideFractal(Vector3 a, Vector3 b, int depth, float maxDisp)
+            {
+                var pts = new List<Vector3>(33) { a, b };
+                float disp = maxDisp;
+                for (int d = 0; d < depth; d++)
+                {
+                    var next = new List<Vector3>(pts.Count * 2);
+                    for (int i = 0; i < pts.Count - 1; i++)
+                    {
+                        Vector3 p0 = pts[i];
+                        Vector3 p1 = pts[i + 1];
+                        Vector3 seg = p1 - p0;
+                        Vector3 perp = new Vector3(-seg.y, seg.x, 0f).normalized;
+                        float jitter = ((float)rng.NextDouble() * 2f - 1f) * disp;
+                        float zJit = ((float)rng.NextDouble() * 2f - 1f) * disp * 0.25f;
+                        next.Add(p0);
+                        next.Add((p0 + p1) * 0.5f + perp * jitter + new Vector3(0f, 0f, zJit));
+                    }
+                    next.Add(pts[pts.Count - 1]);
+                    pts = next;
+                    disp *= 0.54f;
+                }
+                return pts;
+            }
+
+            void AddBoltChain(List<Vector3> pts, float baseHalfWidth, float endTaper, float zOffset, Color vCol)
             {
                 if (pts.Count < 2) return;
                 int startVert = verts.Count;
@@ -1057,7 +1553,7 @@ namespace BladeRift.SF4
                     if (tangent.sqrMagnitude < 1e-6f) tangent = Vector3.up;
                     tangent.Normalize();
                     Vector3 perp = new Vector3(-tangent.y, tangent.x, 0f);
-                    float taper = Mathf.Lerp(1.0f, 0.42f, t);
+                    float taper = Mathf.Lerp(1.0f, endTaper, t);
                     float hw = baseHalfWidth * taper;
                     Vector3 p = new Vector3(pts[i].x, pts[i].y, pts[i].z + zOffset);
 
@@ -1079,42 +1575,31 @@ namespace BladeRift.SF4
                 }
             }
 
-            var trunk = new List<Vector3>(18);
-            float x = 0f;
-            const int segs = 16;
-            for (int i = 0; i <= segs; i++)
-            {
-                float t = (float)i / segs;
-                float y = Mathf.Lerp(0.52f, -0.48f, t);
-                if (i > 0 && i < segs)
-                {
-                    float kick = ((float)rng.NextDouble() * 2f - 1f) * 0.092f;
-                    x = Mathf.Clamp(x * 0.50f + kick, -0.15f, 0.15f);
-                }
-                else x = 0f;
-                trunk.Add(new Vector3(x, y, 0f));
-            }
-            AddBoltChain(trunk, baseHalfWidth: 0.044f, zOffset: 0.01f, new Color(0.85f, 0.88f, 1.0f, 0.48f));
-            AddBoltChain(trunk, baseHalfWidth: 0.015f, zOffset: -0.01f, new Color(1.0f, 1.0f, 1.0f, 1.0f));
+            // 32-segment organic fractal main trunk (depth=5 -> 33 points!)
+            float topX = ((float)rng.NextDouble() * 2f - 1f) * 0.06f;
+            var trunk = SubdivideFractal(new Vector3(topX, 0.56f, 0f), new Vector3(0f, -0.48f, 0f), depth: 5, maxDisp: 0.085f);
+            AddBoltChain(trunk, baseHalfWidth: 0.020f, endTaper: 0.35f, zOffset: 0.012f, new Color(0.85f, 0.90f, 1.0f, 0.42f));
+            AddBoltChain(trunk, baseHalfWidth: 0.0058f, endTaper: 0.30f, zOffset: -0.008f, new Color(1.0f, 1.0f, 1.0f, 1.0f));
 
-            int[] branchIndices = { 2, 5, 8, 11, 13 };
-            for (int bi = 0; bi < branchIndices.Length; bi++)
+            // 7 delicate tapered primary side forks + secondary micro-twigs
+            int[] forkNodes = { 4, 8, 12, 16, 20, 24, 27 };
+            for (int fi = 0; fi < forkNodes.Length; fi++)
             {
-                Vector3 origin = trunk[branchIndices[bi]];
-                float dirX = (bi % 2 == 0) ? 1f : -1f;
-                var fork = new List<Vector3>(6) { origin };
-                Vector3 cur = origin;
-                for (int s = 1; s <= 5; s++)
+                Vector3 origin = trunk[forkNodes[fi]];
+                float side = (fi % 2 == 0) ? 1f : -1f;
+                float forkLen = 0.14f + (float)rng.NextDouble() * 0.16f;
+                Vector3 tip = origin + new Vector3(side * (0.09f + (float)rng.NextDouble() * 0.13f), -forkLen, 0f);
+                var fork = SubdivideFractal(origin, tip, depth: 3, maxDisp: 0.028f);
+                AddBoltChain(fork, baseHalfWidth: 0.010f, endTaper: 0.12f, zOffset: 0.010f, new Color(0.85f, 0.90f, 1.0f, 0.34f));
+                AddBoltChain(fork, baseHalfWidth: 0.0032f, endTaper: 0.10f, zOffset: -0.006f, new Color(1.0f, 1.0f, 1.0f, 0.88f));
+
+                if (fi % 2 == 1 && fork.Count > 4)
                 {
-                    cur += new Vector3(
-                        dirX * (0.036f + (float)rng.NextDouble() * 0.050f),
-                        -(0.042f + (float)rng.NextDouble() * 0.036f),
-                        0f
-                    );
-                    fork.Add(cur);
+                    Vector3 subStart = fork[fork.Count / 2];
+                    Vector3 subTip = subStart + new Vector3(side * 0.07f, -0.08f, 0f);
+                    var twig = SubdivideFractal(subStart, subTip, depth: 2, maxDisp: 0.014f);
+                    AddBoltChain(twig, baseHalfWidth: 0.0024f, endTaper: 0.08f, zOffset: -0.005f, new Color(0.95f, 0.96f, 1.0f, 0.72f));
                 }
-                AddBoltChain(fork, baseHalfWidth: 0.024f, zOffset: 0.01f, new Color(0.85f, 0.88f, 1.0f, 0.40f));
-                AddBoltChain(fork, baseHalfWidth: 0.009f, zOffset: -0.01f, new Color(1.0f, 1.0f, 1.0f, 0.90f));
             }
 
             var m = new Mesh { name = $"SF4_FractalLightning_{seed}" };
@@ -1122,6 +1607,29 @@ namespace BladeRift.SF4
             m.SetUVs(0, uvs);
             m.SetColors(colors);
             m.SetTriangles(tris, 0);
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildRockChipMesh()
+        {
+            // Sharp faceted 6-vertex angular basalt chip for 3D ground impact debris
+            var m = new Mesh { name = "SF4_StoneDebrisChip" };
+            m.vertices = new[]
+            {
+                new Vector3( 0.00f,  0.58f,  0.00f),
+                new Vector3(-0.52f,  0.04f, -0.34f),
+                new Vector3( 0.48f, -0.06f, -0.38f),
+                new Vector3( 0.36f,  0.10f,  0.48f),
+                new Vector3(-0.42f, -0.08f,  0.44f),
+                new Vector3( 0.02f, -0.52f,  0.02f)
+            };
+            m.triangles = new[]
+            {
+                0, 2, 1,  0, 3, 2,  0, 4, 3,  0, 1, 4,
+                5, 1, 2,  5, 2, 3,  5, 3, 4,  5, 4, 1
+            };
+            m.RecalculateNormals();
             m.RecalculateBounds();
             return m;
         }
@@ -1144,7 +1652,10 @@ namespace BladeRift.SF4
 
         public void ClearAll()
         {
+            hitStopBloomTimer = 0f;
+            sparksPausedForHitStop = false;
             DeactivatePool(slashPool);
+            DeactivatePool(slashGashPool);
             DeactivatePool(shockRingPool);
             DeactivatePool(flashCorePool);
             DeactivatePool(ringPool);
@@ -1153,9 +1664,17 @@ namespace BladeRift.SF4
             DeactivatePool(cloudPool);
             DeactivatePool(beamPool);
             DeactivatePool(fissurePool);
+            DeactivatePool(groundDecalPool);
+            for (int i = 0; i < debrisPool.Count; i++)
+            {
+                debrisPool[i].active = false;
+                if (debrisPool[i].go != null && debrisPool[i].go.activeSelf) debrisPool[i].go.SetActive(false);
+            }
             if (gpuSparkSystem != null) gpuSparkSystem.Clear(true);
             if (gpuShadowSmokeSystem != null) gpuShadowSmokeSystem.Clear(true);
             if (gpuShadowEmberSystem != null) gpuShadowEmberSystem.Clear(true);
+            if (gpuDustSystem != null) gpuDustSystem.Clear(true);
+            if (gpuRisingMotesSystem != null) gpuRisingMotesSystem.Clear(true);
         }
 
         public void SetParticlesPaused(bool paused)
@@ -1163,6 +1682,8 @@ namespace BladeRift.SF4
             SetParticlePause(gpuSparkSystem, paused);
             SetParticlePause(gpuShadowSmokeSystem, paused);
             SetParticlePause(gpuShadowEmberSystem, paused);
+            SetParticlePause(gpuDustSystem, paused);
+            SetParticlePause(gpuRisingMotesSystem, paused);
         }
 
         private static void SetParticlePause(ParticleSystem ps, bool paused)
@@ -1188,6 +1709,7 @@ namespace BladeRift.SF4
         private void OnDestroy()
         {
             DestroySafe(slashMat);
+            DestroySafe(slashGashMat);
             DestroySafe(shockRingMat);
             DestroySafe(flashCoreMat);
             DestroySafe(ringMat);
@@ -1196,14 +1718,15 @@ namespace BladeRift.SF4
             DestroySafe(cloudFlipbookMat);
             DestroySafe(beamMat);
             DestroySafe(fissureMat);
+            DestroySafe(groundCraterMat);
+            DestroySafe(debrisRockMat);
             DestroySafe(gpuSparkMat);
             DestroySafe(gpuSmokeMat);
             DestroySafe(gpuWispMat);
-            DestroySafe(sparkStreakTex);
-            DestroySafe(steelGlintTex);
-            DestroySafe(energyRingTex);
-            DestroySafe(lightningCoreTex);
+            DestroySafe(gpuDustMat);
+            DestroySafe(gpuMotesMat);
             DestroySafe(quadMesh);
+            DestroySafe(debrisRockMesh);
             if (lightningBoltMeshes != null)
             {
                 for (int i = 0; i < lightningBoltMeshes.Length; i++) DestroySafe(lightningBoltMeshes[i]);

@@ -19,10 +19,11 @@ namespace BladeRift.SF4
             public float age;
         }
 
-        private const int MaxSamples = 16;
-        private const int SubSteps = 2; // 2x Catmull-Rom subdivision -> up to 31 ultra-smooth ribbon rings
+        private const int MaxSamples = 14;
+        private const int SubSteps = 3; // 3x Catmull-Rom subdivision -> up to 40 silky-smooth ribbon rings (zero polygonal edges!)
         private const int MaxRings = (MaxSamples - 1) * SubSteps + 1;
         private const int FixedVertCount = MaxRings * 2;
+        private const float TeleportGuardDistSq = 3.24f; // 1.80m discontinuity threshold (prevents flash-step smears!)
 
         public readonly GameObject Root;
         public int ActiveVertexCount { get; private set; }
@@ -104,17 +105,24 @@ namespace BladeRift.SF4
             material.SetVector(EdgeColorProp, new Vector4(activeEdgeColor.r, activeEdgeColor.g, activeEdgeColor.b, 1f));
         }
 
-        public void SetStyle(Color hdrEdgeColor, float lifetimeSec)
+        public void SetStyle(Color hdrEdgeColor, float lifetimeSec, Color? coreOverride = null)
         {
             // Keep HDR edge peak cleanly saturated under true HDR ACES tonemapping
             float maxC = Mathf.Max(1f, Mathf.Max(hdrEdgeColor.r, Mathf.Max(hdrEdgeColor.g, hdrEdgeColor.b)));
-            float cap = maxC > 2.40f ? (2.40f / maxC) : 1f;
+            float cap = maxC > 2.65f ? (2.65f / maxC) : 1f;
             activeEdgeColor = new Color(hdrEdgeColor.r * cap, hdrEdgeColor.g * cap, hdrEdgeColor.b * cap, 1f);
-            bool isCrimson = hdrEdgeColor.r > 1.75f && hdrEdgeColor.g < 0.48f && hdrEdgeColor.b < 0.40f;
-            activeCoreColor = isCrimson
-                ? new Color(2.55f, 0.45f, 0.18f, 1f)
-                : Color.Lerp(new Color(2.15f, 2.02f, 1.76f, 1f), activeEdgeColor * 1.15f, 0.25f);
-            sampleLifetime = Mathf.Clamp(lifetimeSec, 0.12f, 0.36f);
+            if (coreOverride.HasValue)
+            {
+                activeCoreColor = coreOverride.Value;
+            }
+            else
+            {
+                bool isCrimson = hdrEdgeColor.r > 1.75f && hdrEdgeColor.g < 0.48f && hdrEdgeColor.b < 0.40f;
+                activeCoreColor = isCrimson
+                    ? new Color(2.75f, 0.52f, 0.18f, 1f)
+                    : Color.Lerp(new Color(2.15f, 2.08f, 1.92f, 1f), activeEdgeColor * 1.15f, 0.25f);
+            }
+            sampleLifetime = Mathf.Clamp(lifetimeSec, 0.11f, 0.36f);
             ApplyMaterialColors();
         }
 
@@ -125,7 +133,12 @@ namespace BladeRift.SF4
             {
                 float tipMove = (tipPos - samples[0].tipPos).sqrMagnitude;
                 float baseMove = (basePos - samples[0].basePos).sqrMagnitude;
-                if (tipMove < 0.0004f && baseMove < 0.0004f)
+                // Teleport / flash-step discontinuity guard (prevents 3m ribbon smears across the arena!)
+                if (tipMove > TeleportGuardDistSq || baseMove > TeleportGuardDistSq)
+                {
+                    sampleCount = 0;
+                }
+                else if (tipMove < 0.0004f && baseMove < 0.0004f)
                 {
                     samples[0].age = 0f;
                     return;
@@ -163,16 +176,19 @@ namespace BladeRift.SF4
                 return;
             }
 
-            int alive = 0;
-            for (int i = 0; i < sampleCount; i++)
+            if (dt > 0f)
             {
-                samples[i].age += dt;
-                if (samples[i].age < sampleLifetime)
+                int alive = 0;
+                for (int i = 0; i < sampleCount; i++)
                 {
-                    alive = i + 1;
+                    samples[i].age += dt;
+                    if (samples[i].age < sampleLifetime)
+                    {
+                        alive = i + 1;
+                    }
                 }
+                sampleCount = alive;
             }
-            sampleCount = alive;
 
             if (sampleCount < 2)
             {
@@ -202,12 +218,15 @@ namespace BladeRift.SF4
                     Vector3 tPos = CatmullRom(samples[i0].tipPos, samples[i1].tipPos, samples[i2].tipPos, samples[i3].tipPos, t);
                     float age = Mathf.Lerp(samples[i1].age, samples[i2].age, t);
 
-                    bPos.z -= 0.05f;
-                    tPos.z -= 0.09f;
+                    bPos.z -= 0.04f;
+                    tPos.z -= 0.08f;
 
                     float lifeFade = Mathf.Clamp01(1f - age / sampleLifetime);
-                    float smoothFade = Mathf.Pow(lifeFade, 1.25f);
-                    Vector3 wakeInner = Vector3.Lerp(bPos, tPos, 0.14f);
+                    float smoothFade = Mathf.Pow(lifeFade, 1.35f);
+                    // Auto-clamp double-ended polearms (Sun Deng 1.87m staff) to leading half so spins NEVER collapse into bowties!
+                    float span = Vector3.Distance(bPos, tPos);
+                    float innerFrac = span > 1.55f ? 0.54f : 0.22f;
+                    Vector3 wakeInner = Vector3.Lerp(bPos, tPos, innerFrac);
 
                     int vi = ringCount * 2;
                     verts[vi] = wakeInner;
@@ -219,7 +238,7 @@ namespace BladeRift.SF4
                     uvs[vi] = new Vector2(u, 0f);
                     uvs[vi + 1] = new Vector2(u, 1f);
 
-                    colors[vi] = new Color(1f, 1f, 1f, smoothFade * 0.85f);
+                    colors[vi] = new Color(1f, 1f, 1f, smoothFade * 0.80f);
                     colors[vi + 1] = new Color(1f, 1f, 1f, smoothFade);
                     ringCount++;
                 }

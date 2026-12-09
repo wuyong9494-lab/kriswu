@@ -20,6 +20,11 @@ namespace BladeRift.SF4
         private ParticleSystem ambientParticles;
         private Light shadowAccentLight;
         private bool prewarmShadowLightActive;
+        private float impactLightTimer;
+        private float impactLightDuration;
+        private float impactLightPeakIntensity;
+        private Vector3 impactLightPos;
+        private Color impactLightColor = Color.white;
         private readonly List<Light> stageLocalLights = new();
         private readonly List<float> stageLightBaseIntensity = new();
         private readonly List<GameObject> volumetricObjects = new();
@@ -35,6 +40,7 @@ namespace BladeRift.SF4
             RebuildVolumetricGodRaysAndMist(theme);
             RebuildAmbientParticles(theme);
             EnsureShadowAccentLight();
+            impactLightTimer = 0f;
             enabled = stageLocalLights.Count > 0;
         }
 
@@ -66,14 +72,47 @@ namespace BladeRift.SF4
             }
         }
 
-        public void UpdateShadowLight(Vector3 focusPos, Color heroHdrColor, float shadowBlend)
+        /// <summary>
+        /// Fires a localized dynamic specular impact flash using the single URP Additional Point Light
+        /// (0 extra lights / 0 extra draw calls!) so hits, parries, clashes & ultimates gleam across armor and stone!
+        /// </summary>
+        public void TriggerImpactLight(Vector3 worldPos, Color hdrColor, float intensity = 6.5f, float durationSec = 0.14f)
         {
             if (shadowAccentLight == null || prewarmShadowLightActive) return;
+            impactLightPos = new Vector3(worldPos.x, Mathf.Max(0.45f, worldPos.y), -0.95f);
+            float maxC = Mathf.Max(0.01f, Mathf.Max(hdrColor.r, Mathf.Max(hdrColor.g, hdrColor.b)));
+            impactLightColor = new Color(
+                Mathf.Clamp01(hdrColor.r / maxC),
+                Mathf.Clamp01(hdrColor.g / maxC),
+                Mathf.Clamp01(hdrColor.b / maxC),
+                1f
+            );
+            impactLightPeakIntensity = Mathf.Clamp(intensity, 2.5f, 11.0f);
+            impactLightDuration = Mathf.Max(0.06f, durationSec);
+            impactLightTimer = impactLightDuration;
+        }
+
+        public void UpdateShadowLight(Vector3 focusPos, Color heroHdrColor, float shadowBlend, float dt = 1f / 60f)
+        {
+            if (shadowAccentLight == null || prewarmShadowLightActive) return;
+            if (impactLightTimer > 0f)
+            {
+                impactLightTimer = Mathf.Max(0f, impactLightTimer - Mathf.Clamp(dt, 0f, 0.05f));
+                float u = impactLightTimer / Mathf.Max(0.01f, impactLightDuration);
+                float env = u * u;
+                shadowAccentLight.transform.position = impactLightPos;
+                shadowAccentLight.range = 6.2f;
+                shadowAccentLight.color = impactLightColor;
+                shadowAccentLight.intensity = impactLightPeakIntensity * env;
+                shadowAccentLight.enabled = shadowAccentLight.intensity > 0.08f;
+                return;
+            }
             shadowAccentLight.transform.position = new Vector3(focusPos.x, 2.0f, -1.5f);
+            shadowAccentLight.range = 10f;
             Color norm = heroHdrColor;
             float maxC = Mathf.Max(0.01f, Mathf.Max(norm.r, Mathf.Max(norm.g, norm.b)));
             shadowAccentLight.color = new Color(norm.r / maxC, norm.g / maxC, norm.b / maxC, 1f);
-            shadowAccentLight.intensity = shadowBlend * 7.5f;
+            shadowAccentLight.intensity = shadowBlend * 8.2f;
             shadowAccentLight.enabled = shadowBlend > 0.02f;
         }
 

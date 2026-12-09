@@ -102,7 +102,7 @@ namespace BladeRift.SF4
         private static extern void BladeRiftUnity_OnHapticEvent(int style, float intensity);
 
         [DllImport("__Internal")]
-        private static extern void BladeRiftUnity_OnSoundEvent(string cueRaw, float volume, float pan);
+        private static extern void BladeRiftUnity_OnSoundEvent(string cueRaw, float volume, float pan, float pitchScale);
 
         [DllImport("__Internal")]
         private static extern void BladeRiftUnity_OnMatchFinished(int winnerIndex);
@@ -281,17 +281,18 @@ namespace BladeRift.SF4
 #endif
         }
 
-        public void EmitSound(string cueRaw, float volume = 0.80f, float pan = 0f)
+        public void EmitSound(string cueRaw, float volume = 0.80f, float pan = 0f, float pitchScale = 1f)
         {
             float safeVol = float.IsFinite(volume) ? Mathf.Clamp01(volume) : 0.80f;
             float safePan = float.IsFinite(pan) ? Mathf.Clamp(pan, -1f, 1f) : 0f;
+            float safePitch = float.IsFinite(pitchScale) ? Mathf.Clamp(pitchScale, 0.55f, 1.85f) : 1f;
 #if UNITY_IOS && !UNITY_EDITOR
             if (!string.IsNullOrEmpty(cueRaw))
             {
-                BladeRiftUnity_OnSoundEvent(cueRaw, safeVol, safePan);
+                BladeRiftUnity_OnSoundEvent(cueRaw, safeVol, safePan, safePitch);
             }
 #else
-            _ = (cueRaw, safeVol, safePan);
+            _ = (cueRaw, safeVol, safePan, safePitch);
 #endif
         }
 

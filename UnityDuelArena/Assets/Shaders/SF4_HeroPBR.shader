@@ -34,6 +34,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _ShadowWorldBlend ("Shadow World Blend", Range(0, 1)) = 0.0
         _PaladinArmorMode ("XuXiao White Paladin Armor Mode (0=Off, 1=Plate, 2=Surcoat)", Float) = 0.0
         _PreserveOutwardNormal ("Skip VFACE Flip (Outward Normals)", Float) = 0.0
+        [HDR] _WeaponGlowColor ("Weapon / Vein HDR Accent", Color) = (0.60, 0.85, 1.40, 1)
+        _WeaponGlow ("Weapon-Only Emissive Glow", Range(0, 2.0)) = 0.0
+        _VeinPulse ("Shadow Beast Animated Vein Glow", Range(0, 1.5)) = 0.0
     }
 
     SubShader
@@ -59,6 +62,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float4 _EmissionColor;
             float4 _RimColor;
             float4 _ImpactFlashColor;
+            float4 _WeaponGlowColor;
             float  _BumpScale;
             float  _HasNormalMap;
             float  _Metallic;
@@ -77,6 +81,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _ShadowWorldBlend;
             float  _PaladinArmorMode;
             float  _PreserveOutwardNormal;
+            float  _WeaponGlow;
+            float  _VeinPulse;
         CBUFFER_END
         ENDHLSL
 
@@ -341,16 +347,33 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half floorGlaze = pow(fresnelBase, 4.2h) * wetPatch * 0.72h;
                 lit.rgb += lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.45h) * floorGlaze * 0.40h;
 
-                // Controlled silhouette rim in normal combat; razor-focused edge during Shadow World (capped linear radiance — zero double-gamma blowout!)
+                // Controlled silhouette rim in normal combat; electric blazing edge during Shadow World (preserves HDR saturation!)
                 half rimPow = max(1.2h, (half)_RimPower);
                 half fresnel = pow(fresnelBase, rimPow);
-                half skinRimCap = lerp(1.0h, 0.16h, isSkinMask);
-                half3 cappedRimCol = min((half3)_RimColor.rgb, half3(2.8h, 2.8h, 2.8h));
-                half3 subtleRimCol = (half3)SafeNormalize(max(cappedRimCol, half3(0.05h, 0.05h, 0.05h)));
-                lit.rgb += subtleRimCol * fresnel * (half)_RimIntensity * (0.35h + 0.65h * metalMask) * skinRimCap;
-                lit.rgb += cappedRimCol * pow(fresnelBase, rimPow + 0.6h) * ((half)_ShadowWorldBlend * 0.68h * skinRimCap);
-                half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(2.8h, 2.8h, 2.8h));
-                lit.rgb += cappedFlashCol * (0.14h + 0.52h * fresnel) * ((half)_ImpactFlash * 0.58h * lerp(1.0h, 0.35h, isSkinMask));
+                half skinRimCap = lerp(1.0h, 0.18h, isSkinMask);
+                half3 cappedRimCol = min((half3)_RimColor.rgb, half3(3.2h, 3.2h, 3.2h));
+                // Preserve true hue saturation without crushing HDR rim color via SafeNormalize
+                lit.rgb += cappedRimCol * fresnel * ((half)_RimIntensity * (0.42h + 0.58h * metalMask) * skinRimCap);
+                half shadowSkinCap = lerp(1.0h, 0.42h, isSkinMask);
+                lit.rgb += cappedRimCol * pow(fresnelBase, rimPow + 0.45h) * ((half)_ShadowWorldBlend * 1.55h * shadowSkinCap);
+
+                // Crisp SF4 impact & guard flash across armor plates & weapon while keeping human faces legible
+                half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(3.2h, 3.2h, 3.2h));
+                lit.rgb += cappedFlashCol * (0.32h + 0.85h * fresnel) * ((half)_ImpactFlash * 0.88h * lerp(1.0h, 0.24h, isSkinMask));
+
+                // Dedicated weapon-only emissive glow (Iaido charge heat, parry silver glint, low-guard crimson pulse, Shadow blade blaze)
+                half weaponGlow = max(0.0h, (half)_WeaponGlow);
+                half3 cappedWeaponCol = min((half3)_WeaponGlowColor.rgb, half3(3.8h, 3.8h, 3.8h));
+                lit.rgb += cappedWeaponCol * weaponGlow * (0.38h + 0.82h * fresnel);
+
+                // Shadow Beast procedural animated glowing abyssal veins (world-space dual-wave, 0 extra textures/variants!)
+                half veinAmp = max(0.0h, (half)_VeinPulse);
+                float vw1 = sin(IN.positionWS.y * 14.5 - _Time.y * 5.2 + sin(IN.positionWS.x * 8.0) * 1.4);
+                float vw2 = sin(IN.positionWS.x * 11.5 + IN.positionWS.z * 9.5 + _Time.y * 3.8);
+                half veinCrest = pow(max(1e-4h, saturate(1.0h - abs((half)(vw1 * 0.62 + vw2 * 0.38)))), 6.5h);
+                half veinBreath = 0.72h + 0.28h * (half)sin(_Time.y * 6.4 + IN.positionWS.y * 3.5);
+                half3 veinCol = lerp(half3(0.75h, 0.28h, 2.40h), half3(0.32h, 1.85h, 2.65h), saturate(fresnel * 1.35h));
+                lit.rgb += veinCol * veinCrest * veinBreath * veinAmp * (0.55h + 0.85h * fresnel);
 
                 // SF4 Height-Exponential Atmospheric Depth Haze + Sun Mie Glow (keeps Z=0 fighters 100% razor sharp!)
                 float camDist = length(_WorldSpaceCameraPos - IN.positionWS);

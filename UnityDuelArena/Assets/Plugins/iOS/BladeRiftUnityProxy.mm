@@ -56,7 +56,7 @@ void BladeRiftUnity_OnHapticEvent(int style, float intensity) {
     }
 }
 
-void BladeRiftUnity_OnSoundEvent(const char* cueRaw, float volume, float pan) {
+void BladeRiftUnity_OnSoundEvent(const char* cueRaw, float volume, float pan, float pitchScale) {
     if (cueRaw == NULL) {
         return;
     }
@@ -64,7 +64,8 @@ void BladeRiftUnity_OnSoundEvent(const char* cueRaw, float volume, float pan) {
     if (cue == nil) {
         return;
     }
-    NSDictionary* info = @{ @"cue": cue, @"volume": @(volume), @"pan": @(pan) };
+    float safePitch = isfinite(pitchScale) ? fmaxf(0.55f, fminf(1.85f, pitchScale)) : 1.0f;
+    NSDictionary* info = @{ @"cue": cue, @"volume": @(volume), @"pan": @(pan), @"pitchScale": @(safePitch) };
     if ([NSThread isMainThread]) {
         [[NSNotificationCenter defaultCenter]
             postNotificationName:@"BladeRiftUnity.OnSoundEvent"

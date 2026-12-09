@@ -247,24 +247,61 @@ def bake_golden_cloud_flipbook(grid: int = 8, cell: int = 64) -> None:
         qx = fbm(rx * 2.3 + 2.0 + t * 0.9, ry * 2.3 + 4.1 - t * 0.6, octaves=4, seed=701) - 0.5
         qy = fbm(rx * 2.3 + 7.5 - t * 0.7, ry * 2.3 + 1.2 + t * 0.8, octaves=4, seed=743) - 0.5
         wx = rx + qx * 0.52
-        wy = ry + qy * 0.48
+        wy = ry + qy * 0.42
         w_r = np.sqrt(wx * wx + wy * wy)
 
-        billow = fbm(wx * 3.1 + 5.0, wy * 3.1 + 3.0 - t * 0.8, octaves=5, seed=787, gain=0.54)
-        puffs = np.clip(1.0 - (w_r / expand) ** 1.55, 0.0, 1.0)
-        erode = 0.14 + 0.48 * (t ** 1.45)
-        density = np.clip((puffs * (0.48 + 0.88 * billow) - erode) * 2.05, 0.0, 1.0)
-        fade = math.sin(min(1.0, t / 0.12) * math.pi * 0.5) * max(0.0, (1.0 - max(0.0, (t - 0.60) / 0.40)) ** 1.2)
+        billow = fbm(wx * 2.8 + 5.0, wy * 2.8 + 3.0 - t * 0.8, octaves=5, seed=787, gain=0.54)
+        puffs = np.clip(1.0 - (w_r / (expand * 1.18)) ** 1.75, 0.0, 1.0)
+        erode = 0.08 + 0.42 * (t ** 1.55)
+        density = np.clip((puffs * (0.62 + 0.85 * billow) - erode) * 2.25, 0.0, 1.0)
+        fade = math.sin(min(1.0, t / 0.12) * math.pi * 0.5) * max(0.0, (1.0 - max(0.0, (t - 0.62) / 0.38)) ** 1.2)
         alpha = np.clip(density * border_guard * fade, 0.0, 1.0)
 
-        # Top-lit warm ivory clouds with golden-amber underside bounce (volumetric 3D cloud lighting!)
-        top_lit = np.clip(0.55 - cy * 0.35 + (billow - 0.45) * 0.55, 0.0, 1.0)
-        r_ch = 0.86 + 0.14 * top_lit
-        g_ch = 0.62 + 0.34 * top_lit
-        b_ch = 0.28 + 0.58 * top_lit
+        # Sculpted warm sunlit cloud ivory with golden-amber underside bounce
+        top_lit = np.clip(0.58 - cy * 0.38 + (billow - 0.45) * 0.58, 0.0, 1.0)
+        r_ch = 0.90 + 0.10 * top_lit
+        g_ch = 0.72 + 0.25 * top_lit
+        b_ch = 0.38 + 0.52 * top_lit
         atlas[row * cell:(row + 1) * cell, col * cell:(col + 1) * cell] = np.stack([r_ch, g_ch, b_ch, alpha], axis=-1)
 
     save_rgba(atlas, TEX_DIR / "T_VFX_GoldenCloud_8x8.png")
+
+
+def bake_ground_crater_decal_tex(size: int = 512) -> None:
+    """High-res radial shattered-stone crater decal (charred ash center + jagged sunlit radial crack fractures)."""
+    gy, gx = np.mgrid[0:size, 0:size].astype(np.float32)
+    nx = (gx + 0.5) / size * 2.0 - 1.0
+    ny = (gy + 0.5) / size * 2.0 - 1.0
+    r = np.sqrt(nx * nx + ny * ny)
+    ang = np.arctan2(ny, nx)
+
+    n1 = fbm(nx * 3.8 + 4.1, ny * 3.8 + 2.7, octaves=5, seed=511)
+    n2 = fbm(nx * 9.5 + 1.3, ny * 9.5 + 7.9, octaves=4, seed=619)
+
+    # 11 jagged radial fracture spokes with organic angular jitter
+    spoke_phase = ang * 5.5 + (n1 - 0.5) * 1.9 + (n2 - 0.5) * 0.55
+    spokes = np.abs(np.sin(spoke_phase))
+    crack_mask = np.clip(1.0 - spokes / (0.14 + 0.10 * (1.0 - np.clip(r, 0.0, 1.0))), 0.0, 1.0)
+    crack_mask = np.power(crack_mask, 2.2) * smoothstep(0.05, 0.16, r) * smoothstep(0.94, 0.24, r + (n1 - 0.5) * 0.24)
+
+    # Secondary concentric fracture ring near r ~ 0.36
+    ring_r = np.abs(r - (0.34 + (n1 - 0.5) * 0.12))
+    ring_crack = np.power(np.clip(1.0 - ring_r / 0.048, 0.0, 1.0), 2.0) * smoothstep(0.32, 0.72, n2)
+
+    # Charred central impact pit + scattered stone dust halo
+    pit = smoothstep(0.56, 0.06, r + (n1 - 0.5) * 0.22) * (0.42 + 0.58 * n2)
+    outer_dust = smoothstep(0.95, 0.30, r + (n1 - 0.5) * 0.18) * (0.35 + 0.65 * n1) * 0.38
+
+    cracks = np.clip(crack_mask + ring_crack * 0.75, 0.0, 1.0)
+    alpha = np.clip(pit * 0.68 + cracks * 0.94 + outer_dust, 0.0, 1.0) * smoothstep(0.98, 0.78, r)
+
+    # Dark basalt crack troughs flanked by subtle warm sandstone fracture bevels (ZERO neon paint puddle!)
+    bevel = np.clip(np.abs(cracks - 0.45) < 0.22, 0.0, 1.0).astype(np.float32) * smoothstep(0.25, 0.65, n2)
+    r_ch = np.clip(0.11 + outer_dust * 0.46 + bevel * 0.28 - cracks * 0.09, 0.02, 0.68)
+    g_ch = np.clip(0.10 + outer_dust * 0.41 + bevel * 0.24 - cracks * 0.08, 0.02, 0.62)
+    b_ch = np.clip(0.09 + outer_dust * 0.34 + bevel * 0.18 - cracks * 0.07, 0.02, 0.54)
+    rgba = np.stack([r_ch, g_ch, b_ch, alpha], axis=-1)
+    save_rgba(rgba, TEX_DIR / "T_VFX_GroundCrater.png")
 
 
 def bake_volumetric_beam_tex(size: int = 256) -> None:
@@ -293,7 +330,8 @@ def write_obj(path: Path, verts: list[tuple[float, float, float]],
 
 
 def bake_curved_slash_mesh(name: str, arc_deg: float, inner_r: float, outer_r: float,
-                           thickness_z: float, twist_rad: float, segs: int = 36) -> None:
+                           thickness_z: float, twist_rad: float, segs: int = 36,
+                           horizontal_xz: bool = False) -> None:
     """3D curved tapered crescent slash ribbon with polar UVs (U=along sweep, V=inner->outer edge)."""
     verts, uvs, faces = [], [], []
     half_arc = math.radians(arc_deg) * 0.5
@@ -305,15 +343,19 @@ def bake_curved_slash_mesh(name: str, arc_deg: float, inner_r: float, outer_r: f
         r_in = outer_r - (outer_r - inner_r) * taper
         r_mid = 0.5 * (r_in + outer_r)
         tw = (u - 0.5) * twist_rad
-        for rad, v, z_off in [
+        for rad, v, camber in [
             (r_in, 0.0, -thickness_z * 0.25 * taper),
             (r_mid, 0.55, thickness_z * taper),
             (outer_r, 1.0, 0.0),
         ]:
             lx = math.cos(ang) * rad
-            ly = math.sin(ang) * rad
-            lz = z_off + math.sin(tw) * (rad - inner_r) * 0.28
-            verts.append((lx, ly, lz))
+            la = math.sin(ang) * rad
+            lc = camber + math.sin(tw) * (rad - inner_r) * 0.22
+            if horizontal_xz:
+                # True horizontal cleave plane (XZ sweep with subtle upward dome camber in Y!)
+                verts.append((lx, lc, la))
+            else:
+                verts.append((lx, la, lc))
             uvs.append((u, v))
     for i in range(segs):
         for j in range(rings - 1):
@@ -353,8 +395,8 @@ def bake_shockwave_ring_mesh(name: str, inner_r: float = 0.52, outer_r: float = 
     write_obj(MESH_DIR / name, verts, uvs, faces)
 
 
-def bake_ground_fissure_mesh(name: str, length: float = 2.6, width: float = 0.88, segs: int = 20) -> None:
-    """3D jagged radial erupted ground-fissure shards & glowing center crack trough (V=0.5)."""
+def bake_ground_fissure_mesh(name: str, length: float = 2.15, width: float = 0.74, segs: int = 20) -> None:
+    """Ground-hugging jagged erupted ground-fissure crack trough (V=0.5, Y <= 0.032m — zero floating tent!)."""
     verts, uvs, faces = [], [], []
     rng = np.random.default_rng(4040)
     cols = 5
@@ -362,14 +404,14 @@ def bake_ground_fissure_mesh(name: str, length: float = 2.6, width: float = 0.88
         u = i / float(segs)
         x = u * length
         env = math.sin(u * math.pi) ** 0.62
-        jag = float(rng.uniform(-0.08, 0.08)) * env
-        w = width * 0.5 * (0.26 + 0.74 * env)
+        jag = float(rng.uniform(-0.075, 0.075)) * env
+        w = width * 0.5 * (0.24 + 0.76 * env)
         row_pts = [
-            (x, 0.01, -w + jag, 0.0),
-            (x, 0.14 * env + float(rng.uniform(0.0, 0.06)) * env, -w * 0.34 + jag, 0.25),
-            (x, 0.02, jag, 0.5),
-            (x, 0.14 * env + float(rng.uniform(0.0, 0.06)) * env, w * 0.34 + jag, 0.75),
-            (x, 0.01, w + jag, 1.0),
+            (x, 0.004, -w + jag, 0.0),
+            (x, 0.026 * env + float(rng.uniform(0.0, 0.008)) * env, -w * 0.34 + jag, 0.25),
+            (x, 0.006, jag, 0.5),
+            (x, 0.026 * env + float(rng.uniform(0.0, 0.008)) * env, w * 0.34 + jag, 0.75),
+            (x, 0.004, w + jag, 1.0),
         ]
         for px, py, pz, vv in row_pts:
             verts.append((px, py, pz))
@@ -471,6 +513,7 @@ def main() -> None:
     bake_wispy_smoke_particle(256)
     bake_ink_shadow_flipbook(grid=8, cell=64)
     bake_golden_cloud_flipbook(grid=8, cell=64)
+    bake_ground_crater_decal_tex(512)
     bake_volumetric_beam_tex(256)
 
     # Remove bloated unused 1024px textures that wasted iOS bundle & VRAM!
@@ -480,11 +523,11 @@ def main() -> None:
             p.unlink()
             print(f"  removed obsolete {p.relative_to(ROOT)}")
 
-    bake_curved_slash_mesh("M_VFX_CrescentSlash3D.obj", arc_deg=175, inner_r=0.82, outer_r=1.68,
-                           thickness_z=0.14, twist_rad=0.42)
-    bake_curved_slash_mesh("M_VFX_WideHorizontalArc3D.obj", arc_deg=235, inner_r=0.95, outer_r=2.15,
-                           thickness_z=0.18, twist_rad=0.65)
-    bake_shockwave_ring_mesh("M_VFX_ShockwaveDome3D.obj", inner_r=0.52, outer_r=1.0, crest_h=0.14, segs=36)
+    bake_curved_slash_mesh("M_VFX_CrescentSlash3D.obj", arc_deg=155, inner_r=0.52, outer_r=1.02,
+                           thickness_z=0.09, twist_rad=0.28, horizontal_xz=False)
+    bake_curved_slash_mesh("M_VFX_WideHorizontalArc3D.obj", arc_deg=210, inner_r=0.54, outer_r=1.18,
+                           thickness_z=0.11, twist_rad=0.32, horizontal_xz=True)
+    bake_shockwave_ring_mesh("M_VFX_ShockwaveDome3D.obj", inner_r=0.50, outer_r=1.0, crest_h=0.12, segs=36)
     bake_ground_fissure_mesh("M_VFX_GroundFissure3D.obj")
     bake_sky_beam_mesh("M_VFX_SkyBeamColumn3D.obj")
     bake_shadow_kunai_mesh("M_VFX_ShadowKunai3D.obj")

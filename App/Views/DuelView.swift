@@ -802,7 +802,7 @@ final class DuelSession: ObservableObject {
         if usesUnityRenderer {
             let weaponJustPressed = !previous.actions.contains(.weapon) && next.actions.contains(.weapon)
             let weaponHeld = next.actions.contains(.weapon)
-            if !weaponHeld || cancelled {
+            if !weaponHeld || cancelled || next.x != 0 || next.y != 0 {
                 unityWeaponHoldTask?.cancel()
                 unityWeaponHoldTask = nil
             }
@@ -817,17 +817,18 @@ final class DuelSession: ObservableObject {
                 shadow: !previous.actions.contains(.shadow) && next.actions.contains(.shadow),
                 guardHeld: next.guardHeld
             ))
-            if weaponJustPressed && !cancelled {
+            if weaponJustPressed && !cancelled && next.x == 0 && next.y == 0 {
                 unityWeaponHoldTask?.cancel()
                 unityWeaponHoldTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 145_000_000)
                     guard let self, !Task.isCancelled else { return }
                     let live = self.physicalInput.combined
                     guard live.actions.contains(.weapon),
+                          live.x == 0, live.y == 0,
                           self.usesUnityRenderer else { return }
                     DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
-                        moveX: live.x,
-                        vertical: live.y,
+                        moveX: 0,
+                        vertical: 0,
                         weapon: false,
                         weaponHeld: true,
                         heavy: true,
@@ -4566,6 +4567,7 @@ struct DuelWeaponControls: UIViewRepresentable {
     }
     static func dismantleUIView(_ uiView: DuelSourceControlsView, coordinator: Coordinator) {
         coordinator.cancellables.removeAll()
+        uiView.shutdown()
     }
     @discardableResult
     func bind(_ view: DuelSourceControlsView) -> Bool {
@@ -5175,16 +5177,24 @@ struct DuelWeaponControls: UIViewRepresentable {
         let energy = snap?.p1Energy ?? 0
         let ultReady = snap?.p1UltReady ?? false
         let rangedCdPct = snap?.p1RangedCd ?? 0
+        let rangedCdTenths = snap?.p1RangedCdSecTenths ?? 0
         let shadowActive = snap?.p1ShadowActive ?? false
+        let beastForm = snap?.p1BeastForm ?? false
+        let iaidoPct = snap?.p1IaidoPct ?? 0
+        let perchPct = snap?.p1PerchPct ?? 0
+        let wakeupReady = snap?.p1WakeupReady ?? false
         let matchOver = (snap?.matchOver ?? false) || (DuelUnityRuntime.shared.lastMatchWinnerIndex != nil)
         let throwMode = snap?.p1ThrowMode ?? 0
+        let stick = session.physicalInput.combined
+        let shadowReady = energy >= 50 && !matchOver
+        let stickDirHint = (shadowReady && !ultReady) ? (stick.y < 0 ? 1 : (stick.x != 0 ? 2 : 0)) : 0
 
         var sig: UInt64 = 14695981039346656037
         @inline(__always) func mix(_ v: Int) {
             sig ^= UInt64(bitPattern: Int64(v))
             sig &*= 1099511628211
         }
-        mix(999) // Distinguish Unity mode from SceneKit mode
+        mix(1001) // Distinguish Unity mode from SceneKit mode
         switch hero {
         case .wuYong: mix(1)
         case .gale: mix(2)
@@ -5195,9 +5205,18 @@ struct DuelWeaponControls: UIViewRepresentable {
         mix(ultReady ? 1 : 0)
         mix(rangedCdPct / 4) // Quantize cooldown ring smoothly (~25 steps)
         mix(rangedCdPct == 0 ? 1 : 0)
+        mix(rangedCdTenths)
         mix(shadowActive ? 1 : 0)
+        mix(beastForm ? 1 : 0)
+        mix(iaidoPct / 5)
+        mix(iaidoPct > 0 ? 1 : 0)
+        mix(iaidoPct >= 100 ? 1 : 0)
+        mix(perchPct / 8)
+        mix(perchPct > 0 ? 1 : 0)
+        mix(wakeupReady ? 1 : 0)
         mix(matchOver ? 1 : 0)
         mix(throwMode)
+        mix(stickDirHint)
         if sig == session.lastShadowControlsSig { return }
         session.lastShadowControlsSig = sig
 
@@ -5206,6 +5225,7 @@ struct DuelWeaponControls: UIViewRepresentable {
         let emperorViolet = UIColor(red: 0.78, green: 0.38, blue: 1.0, alpha: 1)
         let monkeyGold = UIColor(red: 1.0, green: 0.80, blue: 0.22, alpha: 1)
         let throwAmber = UIColor(red: 1.0, green: 0.56, blue: 0.16, alpha: 1)
+        let iaidoGold = UIColor(red: 1.0, green: 0.84, blue: 0.24, alpha: 1)
 
         let weaponTitle: String
         let weaponBadge: String
@@ -5223,26 +5243,36 @@ struct DuelWeaponControls: UIViewRepresentable {
             ultTitle = "瞬狱杀二段奥义"; ultBadge = "瞬狱杀"; ultColor = UIColor(red: 0.24, green: 0.90, blue: 1.0, alpha: 1.0)
         case .gale:
             weaponTitle = "军团巨剑"; weaponBadge = "巨剑"
-            rangedTitle = "铁焰锁链"; rangedBadge = "锁链"; rangedAccent = legionCrimsonGold
+            rangedTitle = "熔金锁链"; rangedBadge = "锁链"; rangedAccent = legionCrimsonGold
             ultTitle = "军团裁决二段奥义"; ultBadge = "裁决斩"; ultColor = UIColor(red: 1.0, green: 0.42, blue: 0.20, alpha: 1.0)
         case .ember:
             weaponTitle = "如意金箍棒"; weaponBadge = "金箍"
             rangedTitle = "腾云攀棍"; rangedBadge = "攀棍"; rangedAccent = monkeyGold
             ultTitle = "擎天金箍二段奥义"; ultBadge = "擎天棍"; ultColor = monkeyGold
         case .liu:
-            weaponTitle = shadowActive ? "暗影利爪" : "王朝拳刃"
-            weaponBadge = shadowActive ? "利爪" : "拳刃"
-            rangedTitle = shadowActive ? "暗影毒刺" : "暗影飞镖"
-            rangedBadge = shadowActive ? "毒刺" : "飞镖"
+            weaponTitle = beastForm ? "暗影利爪" : "王朝拳刃"
+            weaponBadge = beastForm ? "利爪" : "拳刃"
+            rangedTitle = beastForm ? "暗影毒刺" : "暗影飞镖"
+            rangedBadge = beastForm ? "毒刺" : "飞镖"
             rangedAccent = emperorViolet
             ultTitle = "虚空噬灭二段奥义"; ultBadge = "虚空灭"; ultColor = emperorViolet
         }
 
         var dynamicWeaponBadge = weaponBadge
-        var dynamicWeaponDesc = "轻点连斩 / 长按重破防"
-        var dynamicWeaponAccent: UIColor? = shadowActive ? ultColor : nil
+        var dynamicWeaponDesc = "轻点连斩 / 中立长按重斩"
+        var dynamicWeaponAccent: UIColor? = (shadowActive || beastForm) ? ultColor : nil
+        var dynamicWeaponProgress: CGFloat = 1.0
         if !matchOver {
-            if throwMode == 3 {
+            if iaidoPct > 0 {
+                dynamicWeaponBadge = iaidoPct >= 100 ? "居合满" : "居合"
+                dynamicWeaponDesc = iaidoPct >= 100 ? "松手释放居合破防暴击斩！" : "居合蓄力 \(iaidoPct)%"
+                dynamicWeaponAccent = iaidoPct >= 100 ? iaidoGold : throwAmber
+                dynamicWeaponProgress = max(0.08, min(1.0, CGFloat(iaidoPct) / 100.0))
+            } else if hero == .ember && perchPct > 0 {
+                dynamicWeaponBadge = "凌空砸"
+                dynamicWeaponDesc = "点击凌空下砸 / 后+攻回马金箍！"
+                dynamicWeaponAccent = monkeyGold
+            } else if throwMode == 3 {
                 dynamicWeaponBadge = "拆投"
                 dynamicWeaponDesc = "点击拆投挣脱！"
                 dynamicWeaponAccent = shadowIceCyan
@@ -5263,34 +5293,49 @@ struct DuelWeaponControls: UIViewRepresentable {
             description: dynamicWeaponDesc,
             accessibilityLabel: weaponTitle + "攻击",
             accentColor: dynamicWeaponAccent,
-            progress: 1.0,
+            progress: dynamicWeaponProgress,
             badgeText: dynamicWeaponBadge
         ), for: .weapon)
 
+        let kickWakeupActive = wakeupReady && !matchOver
         view.setState(.init(
             enabled: !matchOver,
             ready: !matchOver,
-            description: "八方向踢击 / 破防突踢",
-            accessibilityLabel: "八方向踢击",
-            accentColor: nil,
+            description: kickWakeupActive ? "倒地受身反击踢就绪！" : "八方向踢击 / 破防突踢",
+            accessibilityLabel: kickWakeupActive ? "起身反击踢" : "八方向踢击",
+            accentColor: kickWakeupActive ? monkeyGold : nil,
             progress: 1.0,
-            badgeText: "踢技"
+            badgeText: kickWakeupActive ? "起身踢" : "踢技"
         ), for: .kick)
 
-        let rangedReady = rangedCdPct == 0 && !matchOver
-        let rangedProgress = max(0.0, min(1.0, 1.0 - CGFloat(rangedCdPct) / 100.0))
-        let rangedSec = max(1, Int(ceil(Double(rangedCdPct) * 3.0 / 100.0)))
+        let monkeyPerched = (hero == .ember && perchPct > 0 && !matchOver)
+        let rangedReady = (rangedCdPct == 0 && !matchOver) || monkeyPerched
+        let rangedProgress: CGFloat = monkeyPerched
+            ? max(0.06, min(1.0, CGFloat(perchPct) / 100.0))
+            : max(0.0, min(1.0, 1.0 - CGFloat(rangedCdPct) / 100.0))
+        let rangedCdLabel: String
+        if rangedCdTenths > 0 {
+            if rangedCdTenths < 10 {
+                rangedCdLabel = String(format: "%.1fs", Double(rangedCdTenths) / 10.0)
+            } else {
+                rangedCdLabel = "\((rangedCdTenths + 9) / 10)s"
+            }
+        } else {
+            let fallbackSec = max(1, Int(ceil(Double(rangedCdPct) * 3.0 / 100.0)))
+            rangedCdLabel = "\(fallbackSec)s"
+        }
         view.setState(.init(
             enabled: !matchOver,
             ready: rangedReady,
-            description: rangedReady ? "\(rangedTitle)就绪" : "\(rangedTitle)冷却 \(rangedSec)s",
-            accessibilityLabel: rangedTitle,
+            description: monkeyPerched
+                ? "腾云攀棍中 · 攻击下砸或向下落回"
+                : (rangedReady ? "\(rangedTitle)就绪" : "\(rangedTitle)冷却 \(rangedCdLabel)"),
+            accessibilityLabel: monkeyPerched ? "凌空攀棍" : rangedTitle,
             accentColor: rangedReady ? rangedAccent : nil,
             progress: rangedProgress,
-            badgeText: rangedReady ? rangedBadge : "\(rangedSec)s"
+            badgeText: monkeyPerched ? "凌空" : (rangedReady ? rangedBadge : rangedCdLabel)
         ), for: .ranged)
 
-        let shadowReady = energy >= 50 && !matchOver
         let shadowProgress = max(0.0, min(1.0, CGFloat(energy) / 100.0))
         let shadowBadge: String
         let shadowDesc: String
@@ -5300,9 +5345,30 @@ struct DuelWeaponControls: UIViewRepresentable {
             shadowDesc = "二段奥义 · \(ultBadge)就绪！点击直放"
             shadowA11y = ultTitle
         } else if shadowReady {
-            shadowBadge = (hero == .liu && !shadowActive) ? "化兽" : "暗影技"
-            shadowDesc = (hero == .liu && !shadowActive) ? "化形暗影兽就绪！" : "暗影连携技就绪 (\(energy)%)"
-            shadowA11y = (hero == .liu && !shadowActive) ? "化形暗影兽" : "暗影技"
+            switch hero {
+            case .wuYong:
+                if stick.y < 0 {
+                    shadowBadge = "霸道"; shadowDesc = "幕府霸道 · 暗影拉扯震慑 (\(energy)%)"; shadowA11y = "幕府霸道"
+                } else {
+                    shadowBadge = "恶鬼"; shadowDesc = "恶鬼贯穿 · 扎穿抛摔吸血 (\(energy)%)"; shadowA11y = "恶鬼贯穿"
+                }
+            case .gale:
+                if stick.y < 0 {
+                    shadowBadge = "裂地"; shadowDesc = "军团裂地 · 倒地追击震爆 (\(energy)%)"; shadowA11y = "军团裂地"
+                } else {
+                    shadowBadge = "哀歌"; shadowDesc = "圣骑冲锋 · 破防重剑斩 (\(energy)%)"; shadowA11y = "圣骑冲锋"
+                }
+            case .ember:
+                shadowBadge = "天柱"; shadowDesc = "天柱降临 · 斗战金箍强化 (\(energy)%)"; shadowA11y = "天柱降临"
+            case .liu:
+                if !beastForm {
+                    shadowBadge = "化兽"; shadowDesc = "化形暗影兽觉醒就绪！"; shadowA11y = "化形暗影兽"
+                } else if stick.y < 0 {
+                    shadowBadge = "震爆"; shadowDesc = "虚空扑杀 · 裂地震爆 (\(energy)%)"; shadowA11y = "虚空扑杀"
+                } else {
+                    shadowBadge = "裂爪"; shadowDesc = "裂空魔爪 · 突进利爪吸血 (\(energy)%)"; shadowA11y = "裂空魔爪"
+                }
+            }
         } else {
             shadowBadge = "\(energy)%"
             shadowDesc = "暗影能量 \(energy)/100"
@@ -5314,15 +5380,13 @@ struct DuelWeaponControls: UIViewRepresentable {
             ready: shadowReady || ultReady,
             description: shadowDesc,
             accessibilityLabel: shadowA11y,
-            accentColor: ultReady ? ultColor : (shadowReady ? rangedAccent : (shadowActive ? ultColor : nil)),
+            accentColor: ultReady ? ultColor : (shadowReady ? rangedAccent : ((shadowActive || beastForm) ? ultColor : nil)),
             progress: shadowProgress,
             badgeText: shadowBadge,
             ultimateReady: ultReady && !matchOver,
             ultimateAccent: ultReady ? ultColor : nil
         ), for: .shadow)
     }
-
-    static func dismantleUIView(_ view: DuelSourceControlsView, coordinator: ()) { view.shutdown() }
 }
 
 struct DuelNetworkControls: UIViewRepresentable {
