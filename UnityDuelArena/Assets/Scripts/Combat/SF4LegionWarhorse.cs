@@ -185,33 +185,34 @@ namespace BladeRift.SF4
             // 6. Sculpted Arched S-Curve Stallion Neck + 6 Overlapping Curved Steel Crinet Plates + 5 Wind-Swept Spectral Mane Ribbons
             neckPivot = new GameObject("NeckPivot").transform;
             neckPivot.SetParent(bodyPivot, false);
-            neckPivot.localPosition = new Vector3(0f, 0.14f, 0.74f);
+            neckPivot.localPosition = new Vector3(0f, 0.14f, 0.72f);
 
+            // Neck rises UP (+Y) & FORWARD (+Z) at ~58° elevation -> cross-section normal is (+Y,+Z), so ellipse must pitch NEGATIVE (-54°..-64°)!
             Mesh neckMesh = TrackMesh(BuildLoftedTubeMesh(new[]
             {
-                new LoftSection(new Vector3(0f, -0.02f, -0.04f), 0.205f, 0.245f, 34f, 0.22f),
-                new LoftSection(new Vector3(0f,  0.14f,  0.09f), 0.175f, 0.215f, 40f, 0.24f),
-                new LoftSection(new Vector3(0f,  0.30f,  0.20f), 0.145f, 0.180f, 46f, 0.24f),
-                new LoftSection(new Vector3(0f,  0.46f,  0.28f), 0.118f, 0.148f, 52f, 0.22f),
-                new LoftSection(new Vector3(0f,  0.60f,  0.34f), 0.098f, 0.122f, 56f, 0.18f), // sleek stallion poll
-            }, radialSegs: 16, capStart: true, capEnd: true));
+                new LoftSection(new Vector3(0f, -0.06f, -0.08f), 0.215f, 0.255f, -50f, 0.18f),
+                new LoftSection(new Vector3(0f,  0.12f,  0.07f), 0.180f, 0.220f, -54f, 0.20f),
+                new LoftSection(new Vector3(0f,  0.29f,  0.18f), 0.150f, 0.185f, -58f, 0.20f),
+                new LoftSection(new Vector3(0f,  0.46f,  0.26f), 0.125f, 0.152f, -62f, 0.18f),
+                new LoftSection(new Vector3(0f,  0.61f,  0.33f), 0.105f, 0.128f, -66f, 0.14f), // muscular stallion poll
+            }, radialSegs: 18, capStart: true, capEnd: true));
             AddCustomMesh(neckMesh, "EquineNeck", neckPivot, Vector3.zero, Vector3.one, Quaternion.identity, coatMat, true);
 
-            // 6 sleek overlapping curved Crinet neck armor plates hugging the front/crest of the arched neck
+            // 6 sleek overlapping curved Crinet neck armor plates hugging the arched upper crest of the neck
             for (int step = 0; step < 6; step++)
             {
                 float frac = step / 5f;
                 Material mat = (step % 2 == 0) ? bardingMat : darkSteelMat;
-                float y0 = Mathf.Lerp(0.05f, 0.52f, frac);
-                float z0 = Mathf.Lerp(0.04f, 0.30f, frac);
-                float rx = Mathf.Lerp(0.185f, 0.108f, frac);
-                float ry = Mathf.Lerp(0.220f, 0.130f, frac);
-                float pitch = Mathf.Lerp(36f, 54f, frac);
+                float y0 = Mathf.Lerp(0.06f, 0.54f, frac);
+                float z0 = Mathf.Lerp(0.03f, 0.29f, frac);
+                float rx = Mathf.Lerp(0.192f, 0.115f, frac);
+                float ry = Mathf.Lerp(0.232f, 0.138f, frac);
+                float pitch = Mathf.Lerp(-52f, -64f, frac);
                 Mesh lame = TrackMesh(BuildArmorShellMesh(new[]
                 {
-                    new LoftSection(new Vector3(0f, y0 - 0.045f, z0 - 0.028f), rx, ry, pitch, 0.22f),
-                    new LoftSection(new Vector3(0f, y0 + 0.045f, z0 + 0.028f), rx * 0.94f, ry * 0.94f, pitch + 2f, 0.22f),
-                }, radialSegs: 12, angleMinDeg: -72f, angleMaxDeg: 72f));
+                    new LoftSection(new Vector3(0f, y0 - 0.048f, z0 - 0.030f), rx, ry, pitch, 0.20f),
+                    new LoftSection(new Vector3(0f, y0 + 0.048f, z0 + 0.030f), rx * 0.94f, ry * 0.94f, pitch - 2f, 0.20f),
+                }, radialSegs: 12, angleMinDeg: -74f, angleMaxDeg: 74f));
                 AddCustomMesh(lame, $"CrinetLame_{step}", neckPivot, Vector3.zero, Vector3.one, Quaternion.identity, mat, false);
             }
 
@@ -221,8 +222,8 @@ namespace BladeRift.SF4
                 float fm = m / 4f;
                 Vector3 rootPt = new Vector3(
                     (m % 2 == 0 ? -1f : 1f) * 0.022f,
-                    Mathf.Lerp(0.16f, 0.62f, fm),
-                    Mathf.Lerp(-0.04f, 0.23f, fm));
+                    Mathf.Lerp(0.20f, 0.65f, fm),
+                    Mathf.Lerp(-0.08f, 0.20f, fm));
                 Mesh maneLock = TrackMesh(BuildFlowingRibbonMesh(
                     rootPt,
                     dir: new Vector3((m % 2 == 0 ? -0.14f : 0.14f), -0.12f - fm * 0.14f, -0.95f),
@@ -237,55 +238,55 @@ namespace BladeRift.SF4
             // 7. Sculpted 10-Station Anatomical Equine Head + Conformed Curved Gothic Chanfron + Glowing Almond Eyes + Pointed Ears!
             headPivot = new GameObject("HeadPivot").transform;
             headPivot.SetParent(neckPivot, false);
-            headPivot.localPosition = new Vector3(0f, 0.64f, 0.36f);
+            headPivot.localPosition = new Vector3(0f, 0.64f, 0.35f);
             headPivot.localRotation = Quaternion.Euler(34f, 0f, 0f); // proud noble downward equine head angle!
 
             Mesh headMesh = TrackMesh(BuildLoftedTubeMesh(new[]
             {
-                new LoftSection(new Vector3(0f,  0.02f, -0.11f), 0.088f, 0.108f,  0f, 0.16f), // poll back
-                new LoftSection(new Vector3(0f,  0.01f, -0.02f), 0.118f, 0.145f,  2f, 0.14f), // cranium & heavy jowl cheek
-                new LoftSection(new Vector3(0f,  0.00f,  0.08f), 0.112f, 0.132f,  4f, 0.12f), // eye orbit & wide forehead
-                new LoftSection(new Vector3(0f, -0.01f,  0.20f), 0.082f, 0.104f,  6f, 0.10f), // sculpted tapering nasal bridge
-                new LoftSection(new Vector3(0f, -0.02f,  0.34f), 0.068f, 0.082f,  6f, 0.08f), // slender muzzle
-                new LoftSection(new Vector3(0f, -0.025f, 0.43f), 0.072f, 0.076f,  4f, 0.05f), // flared sculpted nostrils
-                new LoftSection(new Vector3(0f, -0.030f, 0.48f), 0.052f, 0.055f,  0f, 0.02f), // soft nose tip
+                new LoftSection(new Vector3(0f,  0.02f, -0.11f), 0.095f, 0.118f,  0f, 0.14f), // poll back
+                new LoftSection(new Vector3(0f,  0.00f, -0.02f), 0.124f, 0.155f,  2f, 0.12f), // cranium & muscular jowl cheek
+                new LoftSection(new Vector3(0f,  0.00f,  0.09f), 0.116f, 0.138f,  4f, 0.10f), // eye orbit & wide forehead
+                new LoftSection(new Vector3(0f, -0.01f,  0.21f), 0.085f, 0.108f,  6f, 0.08f), // sculpted tapering nasal bridge
+                new LoftSection(new Vector3(0f, -0.02f,  0.34f), 0.070f, 0.084f,  6f, 0.06f), // slender muzzle
+                new LoftSection(new Vector3(0f, -0.025f, 0.43f), 0.074f, 0.078f,  4f, 0.04f), // flared sculpted nostrils
+                new LoftSection(new Vector3(0f, -0.030f, 0.48f), 0.054f, 0.056f,  0f, 0.02f), // soft nose tip
             }, radialSegs: 16, capStart: true, capEnd: true));
             AddCustomMesh(headMesh, "EquineHead", headPivot, Vector3.zero, Vector3.one, Quaternion.identity, coatMat, true);
 
             // Conformed curved gothic steel Chanfron armor hugging ONLY the upper brow & nasal bridge + gold central ridge & horn crest
             Mesh chanfronMesh = TrackMesh(BuildArmorShellMesh(new[]
             {
-                new LoftSection(new Vector3(0f,  0.02f, -0.03f), 0.124f, 0.148f, 2f, 0.24f),
-                new LoftSection(new Vector3(0f,  0.01f,  0.09f), 0.120f, 0.138f, 4f, 0.24f),
-                new LoftSection(new Vector3(0f,  0.00f,  0.22f), 0.089f, 0.109f, 6f, 0.22f),
-                new LoftSection(new Vector3(0f, -0.01f,  0.36f), 0.072f, 0.086f, 6f, 0.18f),
-                new LoftSection(new Vector3(0f, -0.015f, 0.42f), 0.052f, 0.062f, 4f, 0.12f),
+                new LoftSection(new Vector3(0f,  0.02f, -0.03f), 0.130f, 0.158f, 2f, 0.22f),
+                new LoftSection(new Vector3(0f,  0.01f,  0.09f), 0.124f, 0.144f, 4f, 0.22f),
+                new LoftSection(new Vector3(0f,  0.00f,  0.22f), 0.092f, 0.114f, 6f, 0.20f),
+                new LoftSection(new Vector3(0f, -0.01f,  0.36f), 0.075f, 0.089f, 6f, 0.16f),
+                new LoftSection(new Vector3(0f, -0.015f, 0.42f), 0.055f, 0.065f, 4f, 0.10f),
             }, radialSegs: 14, angleMinDeg: -68f, angleMaxDeg: 68f));
             AddCustomMesh(chanfronMesh, "GothicChanfron", headPivot, Vector3.zero, Vector3.one, Quaternion.identity, bardingMat, true);
 
             // Sleek gold nasal crest ridge + gothic forehead spike
-            Mesh nasalCrest = TrackMesh(BuildTaperedBladeMesh(0.014f, 0.007f, 0.36f, 0.018f));
-            AddCustomMesh(nasalCrest, "ChanfronGoldRidge", headPivot, new Vector3(0f, 0.102f, 0.20f), Vector3.one, Quaternion.Euler(98f, 0f, 0f), trimMat, false);
-            Mesh spikeCone = TrackMesh(BuildConeMesh(0.022f, 0.004f, 0.15f, 12));
-            AddCustomMesh(spikeCone, "ChanfronSpike", headPivot, new Vector3(0f, 0.165f, 0.08f), Vector3.one, Quaternion.Euler(26f, 0f, 0f), trimMat, false);
+            Mesh nasalCrest = TrackMesh(BuildTaperedBladeMesh(0.016f, 0.008f, 0.36f, 0.020f));
+            AddCustomMesh(nasalCrest, "ChanfronGoldRidge", headPivot, new Vector3(0f, 0.108f, 0.20f), Vector3.one, Quaternion.Euler(98f, 0f, 0f), trimMat, false);
+            Mesh spikeCone = TrackMesh(BuildConeMesh(0.024f, 0.004f, 0.16f, 12));
+            AddCustomMesh(spikeCone, "ChanfronSpike", headPivot, new Vector3(0f, 0.172f, 0.08f), Vector3.one, Quaternion.Euler(26f, 0f, 0f), trimMat, false);
 
-            // Fierce glowing almond-shaped cyan eyes + sleek gold bridle cheek straps + swept pointed ears
-            Mesh earMesh = TrackMesh(BuildConeMesh(0.030f, 0.006f, 0.15f, 10));
+            // Fierce blazing almond-shaped spectral cyan eyes + sleek gold bridle cheek straps + swept pointed ears
+            Mesh earMesh = TrackMesh(BuildConeMesh(0.032f, 0.006f, 0.16f, 10));
             for (int side = -1; side <= 1; side += 2)
             {
                 float xSign = side;
-                Mesh eyeMesh = TrackMesh(BuildTaperedBladeMesh(0.014f, 0.006f, 0.056f, 0.016f));
+                Mesh eyeMesh = TrackMesh(BuildTaperedBladeMesh(0.024f, 0.010f, 0.078f, 0.024f));
                 AddCustomMesh(eyeMesh, $"SpectralEye_{side}", headPivot,
-                    new Vector3(xSign * 0.108f, 0.044f, 0.10f), Vector3.one,
-                    Quaternion.Euler(84f, xSign * 14f, xSign * 18f), eyeMat, false);
+                    new Vector3(xSign * 0.118f, 0.048f, 0.105f), Vector3.one,
+                    Quaternion.Euler(84f, xSign * 14f, xSign * 16f), eyeMat, false);
 
-                Mesh bridle = TrackMesh(BuildTaperedBladeMesh(0.012f, 0.010f, 0.28f, 0.010f));
+                Mesh bridle = TrackMesh(BuildTaperedBladeMesh(0.014f, 0.011f, 0.28f, 0.012f));
                 AddCustomMesh(bridle, $"BridleCheek_{side}", headPivot,
-                    new Vector3(xSign * 0.094f, -0.020f, 0.18f), Vector3.one,
+                    new Vector3(xSign * 0.100f, -0.020f, 0.18f), Vector3.one,
                     Quaternion.Euler(96f, xSign * -11f, 0f), trimMat, false);
 
                 AddCustomMesh(earMesh, $"Ear_{side}", headPivot,
-                    new Vector3(xSign * 0.062f, 0.155f, -0.045f), new Vector3(0.85f, 1.0f, 1.15f),
+                    new Vector3(xSign * 0.065f, 0.162f, -0.045f), new Vector3(0.85f, 1.0f, 1.15f),
                     Quaternion.Euler(-18f, 0f, -xSign * 14f), darkSteelMat, false);
             }
 
