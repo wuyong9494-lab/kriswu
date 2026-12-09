@@ -121,21 +121,26 @@ jobs:
               raise SystemExit(0)
 
           build = None
+          beta_detail = {}
           for attempt in range(60):
               builds = asc("GET", f"/v1/builds?filter[app]={app_id}&filter[version]={target_build}&limit=5")["data"]
               if builds:
                   build = builds[0]
                   state = build["attributes"]["processingState"]
-                  print(f"[{attempt+1}] Build 1.2 ({target_build}) state={state}")
-                  if state == "VALID":
-                      break
+                  bd = asc("GET", f"/v1/builds/{build['id']}/buildBetaDetail").get("data", {}).get("attributes", {})
+                  int_state = bd.get("internalBuildState")
+                  ext_state = bd.get("externalBuildState")
+                  print(f"[{attempt+1}] Build 1.2 ({target_build}) state={state} internal={int_state} external={ext_state}")
                   if state in ("FAILED", "INVALID"):
                       raise SystemExit(f"Apple build processing failed: {state}")
+                  if state == "VALID" and int_state not in (None, "PROCESSING"):
+                      beta_detail = bd
+                      break
               else:
                   print(f"[{attempt+1}] Build 1.2 ({target_build}) not yet indexed in ASC...")
               time.sleep(20)
-          if not build or build["attributes"]["processingState"] != "VALID":
-              raise SystemExit(f"Timed out waiting for Apple build 1.2 ({target_build}) to become VALID")
+          if not build or build["attributes"]["processingState"] != "VALID" or beta_detail.get("internalBuildState") in (None, "PROCESSING"):
+              raise SystemExit(f"Timed out waiting for Apple build 1.2 ({target_build}) to finish TestFlight beta processing")
 
           build_id = build["id"]
           notes = (
@@ -178,20 +183,17 @@ jobs:
               except urllib.error.HTTPError as e:
                   detail = e.read().decode("utf-8", "replace")[:300]
                   print(f"External group {name} link note: HTTP {e.code} {detail}")
-          if external_groups:
-              try:
-                  asc("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions", "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
-                  print("Submitted build for External TestFlight Beta App Review!")
-              except urllib.error.HTTPError as e:
-                  detail = e.read().decode("utf-8", "replace")[:300]
-                  print(f"betaAppReviewSubmissions note: HTTP {e.code} {detail}")
+          time.sleep(30)
+          recheck = asc("GET", f"/v1/builds/{build_id}")["data"]["attributes"]
           beta_detail = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
+          if recheck.get("processingState") != "VALID":
+              raise SystemExit(f"Build 1.2 ({target_build}) flipped to {recheck.get('processingState')} after linking!")
           url = f"https://appstoreconnect.apple.com/apps/{app_id}/testflight/ios/{build_id}"
           print(json.dumps({
               "version": "1.2",
               "build": target_build,
               "build_id": build_id,
-              "processing_state": "VALID",
+              "processing_state": recheck.get("processingState"),
               "internal_build_state": beta_detail.get("internalBuildState"),
               "external_build_state": beta_detail.get("externalBuildState"),
               "auto_notify_enabled": beta_detail.get("autoNotifyEnabled"),
@@ -548,7 +550,7 @@ jobs:
         if: ${{ (github.event_name == 'push' || inputs.upload_testflight) && env.APPLE_TEAM_ID != '' && env.ASC_KEY_ID != '' }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          python3 -u - <<'PY'
           import json, os, time, urllib.request, urllib.error, jwt
 
           key_id = os.environ["ASC_KEY_ID"]
@@ -571,19 +573,24 @@ jobs:
           apps = asc("GET", "/v1/apps?filter[bundleId]=com.kriswu.shiftreminder")["data"]
           app_id = apps[0]["id"]
           build = None
-          for _ in range(45):
+          beta_detail = {}
+          for attempt in range(45):
               builds = asc("GET", f"/v1/builds?filter[app]={app_id}&filter[version]={target_build}&limit=5")["data"]
               if builds:
                   build = builds[0]
                   state = build["attributes"]["processingState"]
-                  print(f"Build 1.2 ({target_build}) state={state}")
-                  if state == "VALID":
-                      break
+                  bd = asc("GET", f"/v1/builds/{build['id']}/buildBetaDetail").get("data", {}).get("attributes", {})
+                  int_state = bd.get("internalBuildState")
+                  ext_state = bd.get("externalBuildState")
+                  print(f"[{attempt+1}] Build 1.2 ({target_build}) state={state} internal={int_state} external={ext_state}")
                   if state in ("FAILED", "INVALID"):
                       raise SystemExit(f"Apple build processing failed: {state}")
+                  if state == "VALID" and int_state not in (None, "PROCESSING"):
+                      beta_detail = bd
+                      break
               time.sleep(20)
-          if not build or build["attributes"]["processingState"] != "VALID":
-              raise SystemExit("Timed out waiting for Apple build processing")
+          if not build or build["attributes"]["processingState"] != "VALID" or beta_detail.get("internalBuildState") in (None, "PROCESSING"):
+              raise SystemExit("Timed out waiting for Apple TestFlight beta processing")
 
           build_id = build["id"]
           notes = (
@@ -626,20 +633,17 @@ jobs:
               except urllib.error.HTTPError as e:
                   detail = e.read().decode("utf-8", "replace")[:300]
                   print(f"External group {name} link note: HTTP {e.code} {detail}")
-          if external_groups:
-              try:
-                  asc("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions", "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
-                  print("Submitted build for External TestFlight Beta App Review!")
-              except urllib.error.HTTPError as e:
-                  detail = e.read().decode("utf-8", "replace")[:300]
-                  print(f"betaAppReviewSubmissions note: HTTP {e.code} {detail}")
+          time.sleep(30)
+          recheck = asc("GET", f"/v1/builds/{build_id}")["data"]["attributes"]
           beta_detail = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
+          if recheck.get("processingState") != "VALID":
+              raise SystemExit(f"Build 1.2 ({target_build}) flipped to {recheck.get('processingState')} after linking!")
           url = f"https://appstoreconnect.apple.com/apps/{app_id}/testflight/ios/{build_id}"
           print(json.dumps({
               "version": "1.2",
               "build": target_build,
               "build_id": build_id,
-              "processing_state": "VALID",
+              "processing_state": recheck.get("processingState"),
               "internal_build_state": beta_detail.get("internalBuildState"),
               "external_build_state": beta_detail.get("externalBuildState"),
               "auto_notify_enabled": beta_detail.get("autoNotifyEnabled"),

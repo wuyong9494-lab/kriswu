@@ -2,6 +2,6 @@
   "channel": "testflight-internal-and-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 15,
-  "note": "Ship verified Unity 2022.3 URP 14 + iOS Swift 6 flagship 1.2 (745) to Internal + External TestFlight (24/24 Unity 60Hz automated tests PASS, 14/14 fresh URP 14 screenshots visually audited, iOS ShiftReminder + BladeRift dual-target CI PASS): KO slow-mo collapse & R2/MatchOver progression fix, pushbox/corner/jump-over anti-stuck, Xu Xiao white-gold paladin armor + cape + mounted crimson sword draw & dismount + forged iron chain, Wu Yong impale-flip + head-pitch clamp + mid-arena Oni-Kabuto retainer, Sun Deng bright face + perch/anti-air parity, Liu Beast rematch reset, 7-tick action buffer + 3-hit link + wakeup throw-invuln + tactical AI, URP 14 soft shadows + linear fluid slash VFX + Metal NaN/zero-tangent guards + UnloadMatch GPU memory drain, iOS orientation modal crash guard, audio route/interruption recovery & serialized WorkBuddy +20%/refresh/offline sync."
+  "trigger_seq": 16,
+  "note": "Ship verified Unity 2022.3 URP 14 + iOS Swift 6 flagship 1.2 (746) to Internal + External TestFlight (24/24 Unity 60Hz automated tests PASS, 14/14 fresh URP 14 screenshots visually audited, iOS ShiftReminder + BladeRift dual-target CI PASS): waits for Apple buildBetaDetail internalBuildState != PROCESSING before linking external betaGroup via official /v1/betaGroups/{id}/relationships/builds endpoint and avoids premature betaAppReviewSubmissions that caused 744/745 to flip INVALID."
 }
