@@ -801,12 +801,12 @@ namespace BladeRift.SF4
             for (int i = 0; i <= steps; i++)
             {
                 float u = i / (float)steps;
-                // Dramatic upward-and-outward crescent sweep from Maedate brow crest!
-                float x = side * (0.016f + Mathf.Sin(u * Mathf.PI * 0.72f) * 0.165f);
-                float y = 0.098f + Mathf.Pow(u, 1.18f) * 0.245f;
-                float z = 0.132f + Mathf.Sin(u * Mathf.PI * 0.5f) * 0.028f - u * u * 0.042f;
-                float halfW = Mathf.Lerp(0.020f, 0.003f, u);
-                float halfT = Mathf.Lerp(0.008f, 0.002f, u);
+                // Dramatic upward-and-outward Samurai commander Kuwa-gata crescent sweep from Maedate crest!
+                float x = side * (0.018f + Mathf.Sin(u * Mathf.PI * 0.72f) * 0.215f);
+                float y = 0.102f + Mathf.Pow(u, 1.15f) * 0.305f;
+                float z = 0.138f + Mathf.Sin(u * Mathf.PI * 0.5f) * 0.032f - u * u * 0.048f;
+                float halfW = Mathf.Lerp(0.026f, 0.004f, u);
+                float halfT = Mathf.Lerp(0.010f, 0.002f, u);
                 Vector3 c = new Vector3(x, y, z);
                 verts.Add(c + new Vector3(-halfW * 0.4f, 0f, halfT));
                 verts.Add(c + new Vector3( halfW * 0.4f, halfW * 0.6f, 0f));

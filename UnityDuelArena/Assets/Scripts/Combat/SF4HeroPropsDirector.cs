@@ -324,8 +324,8 @@ namespace BladeRift.SF4
             // [0.72..1.00]: Seismic landing slam + commanding greatsword draw & salute (`victory`) + warhorse spectral dissolve!
             const float gallopEnd = 0.44f;
             const float vaultEnd = 0.72f;
-            float startHorseX = baseX - facing * 4.45f;
-            float stopHorseX = baseX - facing * 0.44f;
+            float startHorseX = baseX - facing * 4.55f;
+            float stopHorseX = baseX - facing * 1.15f;
             var horse = warhorses[idx];
 
             if (u < gallopEnd)
@@ -338,9 +338,9 @@ namespace BladeRift.SF4
                 float gu = u / gallopEnd;
                 float ease = 1f - (1f - gu) * (1f - gu);
                 float hx = Mathf.Lerp(startHorseX, stopHorseX, ease);
-                float bob = Mathf.Abs(Mathf.Sin(localT * 19.0f)) * 0.14f;
+                float bob = Mathf.Abs(Mathf.Sin(localT * 17.5f)) * 0.12f;
                 horse?.PoseGallop(hx, facing, localT, 0f);
-                f.transform.position = new Vector3(hx - facing * 0.05f, 0.89f + bob, 0.08f);
+                f.transform.position = new Vector3(hx - facing * 0.05f, 0.72f + bob, 0.08f);
                 f.SetIntroPose("idle", (localT * 0.75f) % 1f, riderWeight: 1.0f, armRaiseDeg: -14f, torsoLeanDeg: 10f, opacity: 1f);
                 if (introTrailTick % 3 == 0)
                 {
@@ -360,7 +360,7 @@ namespace BladeRift.SF4
                 }
                 horse?.PoseRear(stopHorseX, facing, vu, 0f);
                 float fx = Mathf.Lerp(stopHorseX - facing * 0.05f, baseX, ease);
-                float fy = 0.89f * (1f - ease) + Mathf.Sin(vu * Mathf.PI) * 0.85f;
+                float fy = 0.72f * (1f - ease) + Mathf.Sin(vu * Mathf.PI) * 0.85f;
                 float fz = Mathf.Lerp(0.08f, 0f, ease);
                 f.transform.position = new Vector3(fx, Mathf.Max(0f, fy), fz);
                 f.SetIntroPose("heavy", 0.14f + vu * 0.50f, riderWeight: Mathf.Max(0f, 1f - vu * 2.2f), armRaiseDeg: -24f * (1f - vu), torsoLeanDeg: 11f * vu, opacity: 1f);

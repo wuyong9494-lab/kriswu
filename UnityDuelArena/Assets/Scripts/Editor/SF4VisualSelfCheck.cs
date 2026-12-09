@@ -201,16 +201,16 @@ namespace BladeRift.SF4.Editor
                 p2BeastForm: true
             );
 
-            // Shot 08 (NEW): Xu Xiao seated astride his sculpted 1.22x gothic armored warhorse mid-gallop!
+            // Shot 08 (NEW): Xu Xiao seated astride his sculpted gothic armored destrier mid-gallop!
             RenderScenario(
                 outPath: Path.Combine(outDir, "08_intro_xuxiao_warhorse_riding.png"),
                 stage: StageThemeId.CrimsonCliff,
                 p1Hero: HeroId.XuXiao,
                 p2Hero: HeroId.WuYong,
                 assetRoot: assetRoot,
-                camPos: new Vector3(-1.35f, 1.68f, -4.85f),
-                camLookAt: new Vector3(-1.55f, 1.48f, 0.08f),
-                fov: 34.5f,
+                camPos: new Vector3(-1.35f, 1.54f, -4.95f),
+                camLookAt: new Vector3(-1.50f, 1.32f, 0.08f),
+                fov: 34.0f,
                 p1Clip: "idle", p1ClipTime: 0.25f,
                 p2Clip: "idle", p2ClipTime: 0.25f,
                 showSlashVfx: false,
@@ -222,16 +222,16 @@ namespace BladeRift.SF4.Editor
                 special: ScenarioSpecial.XuXiaoWarhorseRiding
             );
 
-            // Shot 09 (NEW): Xu Xiao dismount slam + commanding greatsword draw beside rearing warhorse!
+            // Shot 09 (NEW): Xu Xiao dismount slam + commanding greatsword draw beside full-frame rearing destrier!
             RenderScenario(
                 outPath: Path.Combine(outDir, "09_intro_xuxiao_dismount_draw.png"),
                 stage: StageThemeId.CrimsonCliff,
                 p1Hero: HeroId.XuXiao,
                 p2Hero: HeroId.WuYong,
                 assetRoot: assetRoot,
-                camPos: new Vector3(-1.25f, 1.42f, -4.75f),
-                camLookAt: new Vector3(-1.55f, 1.22f, 0.04f),
-                fov: 34.0f,
+                camPos: new Vector3(-1.62f, 1.50f, -5.65f),
+                camLookAt: new Vector3(-1.78f, 1.24f, 0.04f),
+                fov: 35.5f,
                 p1Clip: "victory", p1ClipTime: 0.55f,
                 p2Clip: "idle", p2ClipTime: 0.25f,
                 showSlashVfx: false,
@@ -1070,11 +1070,11 @@ namespace BladeRift.SF4.Editor
             if (special == ScenarioSpecial.XuXiaoWarhorseRiding)
             {
                 previewHorse = new SF4LegionWarhorse(root.transform, 0);
-                float hx = -1.62f;
-                float gallopT = 0.28f;
-                float bob = Mathf.Abs(Mathf.Sin(gallopT * 19.0f)) * 0.14f;
+                float hx = -1.60f;
+                float gallopT = 0.08f;
+                float bob = Mathf.Abs(Mathf.Sin(gallopT * 17.5f)) * 0.12f;
                 previewHorse.PoseGallop(hx, 1f, gallopT, dissolve: 0f);
-                p1.transform.position = new Vector3(hx - 0.05f, 0.89f + bob, 0.08f);
+                p1.transform.position = new Vector3(hx - 0.05f, 0.72f + bob, 0.08f);
                 p1.SetIntroPose("idle", 0.22f, riderWeight: 1.0f, armRaiseDeg: -14f, torsoLeanDeg: 10f, opacity: 1f);
                 p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 p1.ApplyPostAnimationPoseImmediate();
@@ -1083,15 +1083,15 @@ namespace BladeRift.SF4.Editor
             else if (special == ScenarioSpecial.XuXiaoDismountDraw)
             {
                 previewHorse = new SF4LegionWarhorse(root.transform, 0);
-                float stopHorseX = -2.28f;
-                previewHorse.PoseRear(stopHorseX, 1f, progress: 0.92f, dissolve: 0.12f);
-                p1.transform.position = new Vector3(-1.32f, 0f, 0f);
+                float stopHorseX = -2.55f;
+                previewHorse.PoseRear(stopHorseX, 1f, progress: 0.90f, dissolve: 0.10f);
+                p1.transform.position = new Vector3(-1.22f, 0f, 0f);
                 p1.SetIntroPose("victory", 0.48f, riderWeight: 0f, opacity: 1f);
                 p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 p1.ApplyPostAnimationPoseImmediate();
                 Color sig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
-                vfx?.SpawnGroundFissure(new Vector3(-1.32f, 0f, 0f), 1f, sig, 1.42f, 1.50f);
-                vfx?.SpawnSparkImpact(new Vector3(-1.05f, 0.62f, 0f), sig, 1.55f, 0.40f, heavy: true);
+                vfx?.SpawnGroundFissure(new Vector3(-1.22f, 0f, 0f), 1f, sig, 1.42f, 1.50f);
+                vfx?.SpawnSparkImpact(new Vector3(-0.95f, 0.62f, 0f), sig, 1.55f, 0.40f, heavy: true);
                 vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.08f, 0.10f), sig, smokeCount: 20, emberCount: 30, spreadRadius: 0.85f);
             }
             else if (special == ScenarioSpecial.WuYongRetainerAndXuXiaoChain)

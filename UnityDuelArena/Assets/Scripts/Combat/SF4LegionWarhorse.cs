@@ -5,15 +5,17 @@ using UnityEngine.Rendering;
 namespace BladeRift.SF4
 {
     /// <summary>
-    /// Monumental sculpted 3D PBR gothic armored warhorse (1.22x destrier scale) for King of the Legion (Xu Xiao)
-    /// Round-1 spotlight entrance — 1:1 Unity URP 14 port of Swift's `DuelLegionWarhorseNode`:
-    /// - Hindquarters rear-pivot (`bodyPivot`) so rearing lifts naturally off the hind legs!
-    /// - Layered 5-plate steel crinet neck armor, beveled peytral + gold Legion cross crest, crupper armor,
-    ///   draped crimson caparison + gold-hemmed side skirts + flanchards + leather stirrup straps & gold stirrup rings,
-    ///   high-cantle & high-pommel gothic war-saddle, 3-part equine head (cranium + tapered cone muzzle + jaw)
-    ///   + spiked gothic chanfron + glowing spectral cyan eyes + cheek plates + pointed ears,
-    ///   3-ribbon flowing spectral mane + 3-strand spectral tail, 4 articulated TWO-SEGMENT armored legs
-    ///   with knee spheres, steel greaves & gold-rimmed hooves, plus live GPU spectral cyan hoof embers!
+    /// Sculpted organic 3D PBR gothic armored warhorse (King of the Legion — Xu Xiao Round-1 entrance):
+    /// Built from continuous spline-lofted anatomical equine meshes (ZERO blocky cubes or balloon spheres!):
+    /// - Continuous 14-station sculpted equine torso (muscular hindquarters, supple saddle back, tall withers, deep chest keel)
+    /// - Conformed curved steel Peytral chest armor + embossed gold Legion cross crest & curved Croup rump barding
+    /// - Smooth pleated draped crimson velvet caparison with natural cloth folds & scalloped gold embroidered hem
+    /// - Arched S-curve stallion neck + 6 curved overlapping steel Crinet crest plates + 5 wind-swept curved spectral cyan mane ribbons
+    /// - Sculpted 10-station anatomical equine head (cranium, brow ridges, tapered nasal bridge, nostrils, jaw)
+    ///   + conformed curved steel Chanfron face armor + piercing glowing cyan eyes + swept pointed ears
+    /// - 5 cascading S-curved spectral cyan tail ribbons
+    /// - 4 articulated 2-segment anatomical tapered equine legs (muscular upper thigh/forearm, knee poleyn, slender cannon,
+    ///   fetlock, angled pastern & trapezoidal gold-shod sloped hooves) + live GPU spectral hoof embers!
     /// - Local `+Z` faces forward; rotates cleanly via Euler Y (`+90°` / `-90°`) with ZERO negative scale.
     /// </summary>
     public sealed class SF4LegionWarhorse
@@ -23,6 +25,7 @@ namespace BladeRift.SF4
         private readonly Transform scalePivot;
         private readonly Transform bodyPivot;
         private readonly Transform neckPivot;
+        private readonly Transform headPivot;
         private readonly Transform tailPivot;
         private readonly Transform frontLeftUpper;
         private readonly Transform frontLeftLower;
@@ -42,6 +45,24 @@ namespace BladeRift.SF4
         private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
         private static readonly int RimIntensityProp = Shader.PropertyToID("_RimIntensity");
 
+        private struct LoftSection
+        {
+            public Vector3 center;
+            public float rx;
+            public float ry;
+            public float pitchDeg;
+            public float topPinch; // >0 sharpens dorsal crest (withers/neck crest)
+
+            public LoftSection(Vector3 c, float rx, float ry, float pitchDeg = 0f, float topPinch = 0f)
+            {
+                this.center = c;
+                this.rx = rx;
+                this.ry = ry;
+                this.pitchDeg = pitchDeg;
+                this.topPinch = topPinch;
+            }
+        }
+
         public SF4LegionWarhorse(Transform parent, int sideIndex)
         {
             Root = new GameObject($"SF4_LegionWarhorse_{sideIndex}");
@@ -49,128 +70,255 @@ namespace BladeRift.SF4
 
             var scaleGo = new GameObject("ScalePivot");
             scaleGo.transform.SetParent(Root.transform, false);
-            scaleGo.transform.localScale = Vector3.one * 1.22f;
+            scaleGo.transform.localScale = Vector3.one * 1.12f;
             scalePivot = scaleGo.transform;
 
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
-            Material coatMat = MakePbr(pbr, "WarhorseCoat", new Color(0.075f, 0.082f, 0.105f, 1f), 0.14f, 0.52f, Color.black, 0.18f);
-            Material bardingMat = MakePbr(pbr, "WarhorseBarding", new Color(0.22f, 0.25f, 0.33f, 1f), 0.90f, 0.24f, Color.black, 0.34f);
-            Material darkSteelMat = MakePbr(pbr, "WarhorseDarkSteel", new Color(0.13f, 0.16f, 0.22f, 1f), 0.88f, 0.30f, Color.black, 0.28f);
-            Material trimMat = MakePbr(pbr, "WarhorseGoldTrim", new Color(0.84f, 0.72f, 0.40f, 1f), 0.94f, 0.20f, Color.black, 0.24f);
-            Material clothMat = MakePbr(pbr, "WarhorseCrimsonCloth", new Color(0.42f, 0.08f, 0.11f, 1f), 0.04f, 0.82f, Color.black, 0.16f);
-            Material leatherMat = MakePbr(pbr, "WarhorseLeather", new Color(0.17f, 0.10f, 0.08f, 1f), 0.08f, 0.68f, Color.black, 0.12f);
-            Material spectralMat = MakePbr(pbr, "WarhorseSpectral", new Color(0.18f, 0.84f, 0.98f, 1f), 0.10f, 0.30f, new Color(0.42f, 1.85f, 2.35f, 1f), 0.65f);
+            // Matte obsidian warhorse hide (no plastic balloon hotspots!), forged gothic gunmetal barding, antique gold, rich velvet crimson
+            Material coatMat = MakePbr(pbr, "WarhorseCoat", new Color(0.065f, 0.072f, 0.095f, 1f), 0.06f, 0.72f, Color.black, 0.28f, doubleSided: false);
+            Material bardingMat = MakePbr(pbr, "WarhorseBarding", new Color(0.20f, 0.23f, 0.30f, 1f), 0.88f, 0.28f, Color.black, 0.38f, doubleSided: true);
+            Material darkSteelMat = MakePbr(pbr, "WarhorseDarkSteel", new Color(0.11f, 0.14f, 0.20f, 1f), 0.86f, 0.34f, Color.black, 0.30f, doubleSided: true);
+            Material trimMat = MakePbr(pbr, "WarhorseGoldTrim", new Color(0.86f, 0.70f, 0.34f, 1f), 0.94f, 0.22f, new Color(0.10f, 0.07f, 0.02f, 1f), 0.26f, doubleSided: true);
+            Material clothMat = MakePbr(pbr, "WarhorseCrimsonVelvet", new Color(0.40f, 0.065f, 0.095f, 1f), 0.02f, 0.86f, Color.black, 0.20f, doubleSided: true);
+            Material leatherMat = MakePbr(pbr, "WarhorseLeather", new Color(0.15f, 0.085f, 0.065f, 1f), 0.06f, 0.70f, Color.black, 0.14f, doubleSided: true);
+            Material spectralMat = MakePbr(pbr, "WarhorseSpectral", new Color(0.14f, 0.78f, 0.96f, 1f), 0.05f, 0.28f, new Color(0.32f, 1.55f, 2.15f, 1f), 0.85f, doubleSided: true);
+            Material eyeMat = MakePbr(pbr, "WarhorseEyeGlow", new Color(0.55f, 0.98f, 1.0f, 1f), 0.0f, 0.15f, new Color(0.85f, 2.55f, 3.10f, 1f), 0.40f, doubleSided: false);
 
-            Mesh peytralTorus = TrackMesh(BuildTorusMesh(0.34f, 0.022f, 22, 10));
-            Mesh croupTorus = TrackMesh(BuildTorusMesh(0.33f, 0.020f, 22, 10));
-            Mesh stirrupTorus = TrackMesh(BuildTorusMesh(0.062f, 0.013f, 16, 8));
-            Mesh muzzleCone = TrackMesh(BuildConeMesh(0.125f, 0.072f, 0.44f, 16));
-            Mesh spikeCone = TrackMesh(BuildConeMesh(0.032f, 0.006f, 0.18f, 12));
-            Mesh earCone = TrackMesh(BuildConeMesh(0.036f, 0.008f, 0.15f, 10));
-
-            // Rear pivot at hindquarters hip level so rearing rotates naturally around the hind legs!
-            // Mapping from Swift (+X fwd, +Y up, +Z right) -> Unity (+Z fwd, +Y up, -X right)
+            // Hindquarters rear-pivot so rearing lifts naturally around the hind legs (hooves flush at Y ≈ 0.01m!)
             bodyPivot = new GameObject("BodyPivot").transform;
             bodyPivot.SetParent(scalePivot, false);
-            bodyPivot.localPosition = new Vector3(0f, 1.09f, -0.34f);
+            bodyPivot.localPosition = new Vector3(0f, 1.12f, -0.34f);
 
-            // Muscular barrel torso + withers rise
-            AddPrimitive(PrimitiveType.Capsule, "Barrel", bodyPivot, new Vector3(0f, 0.04f, 0.34f), new Vector3(0.66f, 0.76f, 0.66f), Quaternion.Euler(90f, 0f, 0f), coatMat, true);
-            AddPrimitive(PrimitiveType.Sphere, "Withers", bodyPivot, new Vector3(0f, 0.17f, 0.72f), new Vector3(0.53f, 0.54f, 0.69f), Quaternion.identity, coatMat, true);
+            // 1. Continuous 14-station sculpted anatomical equine torso (rump -> croup -> loin -> ribcage -> withers -> deep chest keel)
+            Mesh torsoMesh = TrackMesh(BuildLoftedTubeMesh(new[]
+            {
+                new LoftSection(new Vector3(0f,  0.04f, -0.44f), 0.09f, 0.12f, -12f, 0.10f),
+                new LoftSection(new Vector3(0f,  0.08f, -0.34f), 0.22f, 0.24f,  -6f, 0.08f),
+                new LoftSection(new Vector3(0f,  0.11f, -0.18f), 0.27f, 0.28f,  -2f, 0.06f), // powerful rounded croup
+                new LoftSection(new Vector3(0f,  0.07f,  0.00f), 0.24f, 0.25f,   0f, 0.05f), // supple flank
+                new LoftSection(new Vector3(0f,  0.02f,  0.18f), 0.24f, 0.24f,   0f, 0.04f), // saddle dip
+                new LoftSection(new Vector3(0f,  0.01f,  0.34f), 0.26f, 0.27f,   2f, 0.06f), // deep barrel ribcage
+                new LoftSection(new Vector3(0f,  0.05f,  0.54f), 0.28f, 0.30f,   5f, 0.14f), // muscular shoulder & rising withers
+                new LoftSection(new Vector3(0f,  0.08f,  0.72f), 0.28f, 0.31f,   8f, 0.18f), // tall withers + deep chest
+                new LoftSection(new Vector3(0f,  0.03f,  0.88f), 0.24f, 0.26f,  12f, 0.12f), // heroic chest keel
+                new LoftSection(new Vector3(0f, -0.02f,  0.98f), 0.14f, 0.16f,  16f, 0.05f), // breastbone point
+            }, radialSegs: 20, capStart: true, capEnd: true));
+            AddCustomMesh(torsoMesh, "EquineTorso", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, coatMat, true);
 
-            // Heavy beveled gothic peytral (chest barding) + gold Legion cross crest
-            AddPrimitive(PrimitiveType.Sphere, "PeytralChest", bodyPivot, new Vector3(0f, 0.06f, 0.84f), new Vector3(0.69f, 0.78f, 0.79f), Quaternion.identity, bardingMat, true);
-            AddCustomMesh(peytralTorus, "PeytralTrim", bodyPivot, new Vector3(0f, 0.04f, 0.86f), Vector3.one, Quaternion.Euler(78f, 0f, 0f), trimMat, false);
-            AddPrimitive(PrimitiveType.Cube, "LegionCrestV", bodyPivot, new Vector3(0f, 0.07f, 1.20f), new Vector3(0.065f, 0.28f, 0.045f), Quaternion.identity, trimMat, false);
-            AddPrimitive(PrimitiveType.Cube, "LegionCrestH", bodyPivot, new Vector3(0f, 0.12f, 1.20f), new Vector3(0.20f, 0.06f, 0.045f), Quaternion.identity, trimMat, false);
+            // 2. Conformed curved gothic steel Peytral (chest barding wrapping the front torso keel + gold trim + embossed Legion Cross)
+            Mesh peytralMesh = TrackMesh(BuildArmorShellMesh(new[]
+            {
+                new LoftSection(new Vector3(0f,  0.06f, 0.62f), 0.295f, 0.315f,  6f, 0.14f),
+                new LoftSection(new Vector3(0f,  0.07f, 0.76f), 0.302f, 0.325f,  9f, 0.16f),
+                new LoftSection(new Vector3(0f,  0.03f, 0.90f), 0.265f, 0.285f, 14f, 0.12f),
+                new LoftSection(new Vector3(0f, -0.02f, 1.00f), 0.175f, 0.195f, 18f, 0.06f),
+                new LoftSection(new Vector3(0f, -0.05f, 1.04f), 0.060f, 0.070f, 22f, 0.02f),
+            }, radialSegs: 16, angleMinDeg: -108f, angleMaxDeg: 108f));
+            AddCustomMesh(peytralMesh, "PeytralBarding", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, bardingMat, true);
 
-            // Armored crupper (hindquarters gothic steel barding + gold rim)
-            AddPrimitive(PrimitiveType.Sphere, "CroupArmor", bodyPivot, new Vector3(0f, 0.07f, -0.14f), new Vector3(0.67f, 0.71f, 0.80f), Quaternion.identity, bardingMat, true);
-            AddCustomMesh(croupTorus, "CroupTrim", bodyPivot, new Vector3(0f, 0.05f, -0.16f), Vector3.one, Quaternion.Euler(102f, 0f, 0f), trimMat, false);
+            Mesh peytralTrim = TrackMesh(BuildArmorShellMesh(new[]
+            {
+                new LoftSection(new Vector3(0f, 0.06f, 0.61f), 0.304f, 0.324f, 6f, 0.14f),
+                new LoftSection(new Vector3(0f, 0.06f, 0.65f), 0.306f, 0.326f, 6f, 0.14f),
+            }, radialSegs: 16, angleMinDeg: -108f, angleMaxDeg: 108f));
+            AddCustomMesh(peytralTrim, "PeytralGoldTrim", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, trimMat, false);
 
-            // Draped crimson velvet caparison + gold-hemmed side skirts + gothic steel flanchards + twin stirrups
-            AddPrimitive(PrimitiveType.Cube, "CaparisonTop", bodyPivot, new Vector3(0f, 0.12f, 0.32f), new Vector3(0.72f, 0.42f, 0.84f), Quaternion.identity, clothMat, true);
+            // Sculpted beveled gold Legion Cross on chest front
+            Mesh crossV = TrackMesh(BuildTaperedBladeMesh(0.036f, 0.024f, 0.22f, 0.028f));
+            Mesh crossH = TrackMesh(BuildTaperedBladeMesh(0.030f, 0.020f, 0.16f, 0.028f));
+            AddCustomMesh(crossV, "LegionCrossV", bodyPivot, new Vector3(0f, 0.01f, 1.02f), Vector3.one, Quaternion.Euler(-14f, 0f, 0f), trimMat, false);
+            AddCustomMesh(crossH, "LegionCrossH", bodyPivot, new Vector3(0f, 0.04f, 1.02f), Vector3.one, Quaternion.Euler(-14f, 0f, 90f), trimMat, false);
+
+            // 3. Conformed curved steel Croup (hindquarters barding + gold edge trim)
+            Mesh croupMesh = TrackMesh(BuildArmorShellMesh(new[]
+            {
+                new LoftSection(new Vector3(0f, 0.05f, -0.43f), 0.145f, 0.165f, -12f, 0.08f),
+                new LoftSection(new Vector3(0f, 0.09f, -0.32f), 0.255f, 0.270f,  -5f, 0.08f),
+                new LoftSection(new Vector3(0f, 0.12f, -0.15f), 0.288f, 0.295f,  -1f, 0.06f),
+                new LoftSection(new Vector3(0f, 0.09f, -0.02f), 0.272f, 0.276f,   0f, 0.05f),
+            }, radialSegs: 16, angleMinDeg: -96f, angleMaxDeg: 96f));
+            AddCustomMesh(croupMesh, "CroupBarding", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, bardingMat, true);
+
+            Mesh croupTrim = TrackMesh(BuildArmorShellMesh(new[]
+            {
+                new LoftSection(new Vector3(0f, 0.09f, -0.04f), 0.279f, 0.283f, 0f, 0.05f),
+                new LoftSection(new Vector3(0f, 0.09f, -0.01f), 0.278f, 0.282f, 0f, 0.05f),
+            }, radialSegs: 16, angleMinDeg: -96f, angleMaxDeg: 96f));
+            AddCustomMesh(croupTrim, "CroupGoldTrim", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, trimMat, false);
+
+            // 4. Smooth pleated draped Crimson Velvet Caparison + scalloped wavy gold embroidered hem (ZERO Lego boxes!)
+            Mesh caparisonMesh = TrackMesh(BuildDrapedCaparisonMesh(zStart: -0.20f, zEnd: 0.72f, topY: 0.28f, dropY: -0.24f, halfWidth: 0.285f));
+            Mesh caparisonHem = TrackMesh(BuildCaparisonGoldHemMesh(zStart: -0.205f, zEnd: 0.725f, dropY: -0.24f, halfWidth: 0.290f));
+            AddCustomMesh(caparisonMesh, "CrimsonCaparison", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, clothMat, true);
+            AddCustomMesh(caparisonHem, "CaparisonGoldHem", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, trimMat, false);
+
+            // Sleek curved dark-steel flanchard flank plates + thin leather stirrup straps + gold stirrup rings
+            Mesh stirrupTorus = TrackMesh(BuildTorusMesh(0.055f, 0.011f, 16, 8));
             for (int side = -1; side <= 1; side += 2)
             {
                 float xSign = side;
-                AddPrimitive(PrimitiveType.Cube, $"CaparisonSkirt_{side}", bodyPivot, new Vector3(xSign * 0.34f, -0.08f, 0.34f), new Vector3(0.045f, 0.34f, 1.24f), Quaternion.Euler(0f, 0f, -xSign * 8f), clothMat, false);
-                AddPrimitive(PrimitiveType.Cube, $"SkirtGoldHem_{side}", bodyPivot, new Vector3(xSign * 0.365f, -0.25f, 0.34f), new Vector3(0.052f, 0.04f, 1.26f), Quaternion.identity, trimMat, false);
-                AddPrimitive(PrimitiveType.Cube, $"Flanchard_{side}", bodyPivot, new Vector3(xSign * 0.355f, 0.06f, 0.34f), new Vector3(0.05f, 0.24f, 0.56f), Quaternion.identity, darkSteelMat, false);
+                Mesh flanch = TrackMesh(BuildCurvedFlanchardPlate(xSign));
+                AddCustomMesh(flanch, $"Flanchard_{side}", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, darkSteelMat, false);
 
-                AddPrimitive(PrimitiveType.Cube, $"StirrupStrap_{side}", bodyPivot, new Vector3(xSign * 0.39f, 0.02f, 0.38f), new Vector3(0.022f, 0.42f, 0.04f), Quaternion.identity, leatherMat, false);
-                AddCustomMesh(stirrupTorus, $"StirrupRing_{side}", bodyPivot, new Vector3(xSign * 0.40f, -0.20f, 0.38f), Vector3.one, Quaternion.Euler(90f, 0f, 0f), trimMat, false);
+                // Thin leather stirrup strap + gold ring right under rider's boot
+                Mesh strap = TrackMesh(BuildTaperedBladeMesh(0.018f, 0.016f, 0.36f, 0.010f));
+                AddCustomMesh(strap, $"StirrupStrap_{side}", bodyPivot, new Vector3(xSign * 0.305f, 0.02f, 0.30f), Vector3.one, Quaternion.Euler(0f, 90f, xSign * 5f), leatherMat, false);
+                AddCustomMesh(stirrupTorus, $"StirrupRing_{side}", bodyPivot, new Vector3(xSign * 0.322f, -0.17f, 0.30f), Vector3.one, Quaternion.Euler(90f, 0f, 0f), trimMat, false);
             }
 
-            // High-cantle & high-pommel gothic war-saddle
-            AddPrimitive(PrimitiveType.Cube, "SaddleSeat", bodyPivot, new Vector3(0f, 0.36f, 0.30f), new Vector3(0.52f, 0.10f, 0.54f), Quaternion.identity, leatherMat, false);
-            AddPrimitive(PrimitiveType.Cube, "SaddlePommel", bodyPivot, new Vector3(0f, 0.45f, 0.56f), new Vector3(0.44f, 0.22f, 0.12f), Quaternion.Euler(14f, 0f, 0f), bardingMat, false);
-            AddPrimitive(PrimitiveType.Cube, "SaddleCantle", bodyPivot, new Vector3(0f, 0.47f, 0.04f), new Vector3(0.48f, 0.26f, 0.12f), Quaternion.Euler(-15f, 0f, 0f), bardingMat, false);
-            AddPrimitive(PrimitiveType.Cube, "SaddleCantleTrim", bodyPivot, new Vector3(0f, 0.59f, 0.02f), new Vector3(0.50f, 0.045f, 0.13f), Quaternion.Euler(-15f, 0f, 0f), trimMat, false);
+            // 5. Sculpted Curved Gothic War-Saddle (contoured saddle seat, curved pommel arch, high curved cantle arch with gold rim)
+            Mesh saddleSeat = TrackMesh(BuildArmorShellMesh(new[]
+            {
+                new LoftSection(new Vector3(0f, 0.06f, 0.08f), 0.265f, 0.265f, 0f, 0f),
+                new LoftSection(new Vector3(0f, 0.05f, 0.26f), 0.270f, 0.260f, 0f, 0f),
+                new LoftSection(new Vector3(0f, 0.07f, 0.44f), 0.275f, 0.275f, 0f, 0f),
+            }, radialSegs: 14, angleMinDeg: -62f, angleMaxDeg: 62f));
+            AddCustomMesh(saddleSeat, "SaddleSeat", bodyPivot, Vector3.zero, Vector3.one, Quaternion.identity, leatherMat, false);
 
-            // Arched muscular neck + 5 overlapping steel crinet lames + 3 flowing spectral cyan mane ribbons
+            Mesh cantleArch = TrackMesh(BuildSaddleArchMesh(radiusX: 0.23f, height: 0.16f, thickness: 0.048f));
+            Mesh pommelArch = TrackMesh(BuildSaddleArchMesh(radiusX: 0.21f, height: 0.13f, thickness: 0.045f));
+            AddCustomMesh(cantleArch, "SaddleCantle", bodyPivot, new Vector3(0f, 0.27f, 0.06f), Vector3.one, Quaternion.Euler(-16f, 0f, 0f), bardingMat, false);
+            AddCustomMesh(pommelArch, "SaddlePommel", bodyPivot, new Vector3(0f, 0.28f, 0.46f), Vector3.one, Quaternion.Euler(14f, 0f, 0f), bardingMat, false);
+            Mesh cantleRim = TrackMesh(BuildSaddleArchMesh(radiusX: 0.236f, height: 0.17f, thickness: 0.022f));
+            AddCustomMesh(cantleRim, "SaddleCantleGoldRim", bodyPivot, new Vector3(0f, 0.28f, 0.055f), Vector3.one, Quaternion.Euler(-16f, 0f, 0f), trimMat, false);
+
+            // 6. Sculpted Arched S-Curve Stallion Neck + 6 Overlapping Curved Steel Crinet Plates + 5 Wind-Swept Spectral Mane Ribbons
             neckPivot = new GameObject("NeckPivot").transform;
             neckPivot.SetParent(bodyPivot, false);
-            neckPivot.localPosition = new Vector3(0f, 0.22f, 0.86f);
+            neckPivot.localPosition = new Vector3(0f, 0.14f, 0.74f);
 
-            AddPrimitive(PrimitiveType.Capsule, "NeckMuscle", neckPivot, new Vector3(0f, 0.32f, 0.22f), new Vector3(0.37f, 0.42f, 0.37f), Quaternion.Euler(32f, 0f, 0f), coatMat, true);
-
-            for (int step = 0; step < 5; step++)
+            Mesh neckMesh = TrackMesh(BuildLoftedTubeMesh(new[]
             {
-                float frac = step / 4f;
+                new LoftSection(new Vector3(0f, -0.02f, -0.04f), 0.205f, 0.245f, 34f, 0.22f),
+                new LoftSection(new Vector3(0f,  0.14f,  0.09f), 0.175f, 0.215f, 40f, 0.24f),
+                new LoftSection(new Vector3(0f,  0.30f,  0.20f), 0.145f, 0.180f, 46f, 0.24f),
+                new LoftSection(new Vector3(0f,  0.46f,  0.28f), 0.118f, 0.148f, 52f, 0.22f),
+                new LoftSection(new Vector3(0f,  0.60f,  0.34f), 0.098f, 0.122f, 56f, 0.18f), // sleek stallion poll
+            }, radialSegs: 16, capStart: true, capEnd: true));
+            AddCustomMesh(neckMesh, "EquineNeck", neckPivot, Vector3.zero, Vector3.one, Quaternion.identity, coatMat, true);
+
+            // 6 sleek overlapping curved Crinet neck armor plates hugging the front/crest of the arched neck
+            for (int step = 0; step < 6; step++)
+            {
+                float frac = step / 5f;
                 Material mat = (step % 2 == 0) ? bardingMat : darkSteelMat;
-                AddPrimitive(PrimitiveType.Cube, $"CrinetPlate_{step}", neckPivot,
-                    new Vector3(0f, 0.14f + frac * 0.44f, 0.09f + frac * 0.32f),
-                    new Vector3(0.34f - frac * 0.08f, 0.14f, 0.15f),
-                    Quaternion.Euler(33f - frac * 6f, 0f, 0f), mat, false);
+                float y0 = Mathf.Lerp(0.05f, 0.52f, frac);
+                float z0 = Mathf.Lerp(0.04f, 0.30f, frac);
+                float rx = Mathf.Lerp(0.185f, 0.108f, frac);
+                float ry = Mathf.Lerp(0.220f, 0.130f, frac);
+                float pitch = Mathf.Lerp(36f, 54f, frac);
+                Mesh lame = TrackMesh(BuildArmorShellMesh(new[]
+                {
+                    new LoftSection(new Vector3(0f, y0 - 0.045f, z0 - 0.028f), rx, ry, pitch, 0.22f),
+                    new LoftSection(new Vector3(0f, y0 + 0.045f, z0 + 0.028f), rx * 0.94f, ry * 0.94f, pitch + 2f, 0.22f),
+                }, radialSegs: 12, angleMinDeg: -72f, angleMaxDeg: 72f));
+                AddCustomMesh(lame, $"CrinetLame_{step}", neckPivot, Vector3.zero, Vector3.one, Quaternion.identity, mat, false);
             }
 
-            for (int m = 0; m < 3; m++)
+            // 5 curved wind-swept tapering spectral cyan mane ribbons streaming back from the arched neck crest
+            for (int m = 0; m < 5; m++)
             {
-                float fm = m;
-                AddPrimitive(PrimitiveType.Cube, $"SpectralMane_{m}", neckPivot,
-                    new Vector3((fm - 1f) * 0.045f, 0.34f + fm * 0.08f, 0.02f + fm * 0.06f),
-                    new Vector3(0.05f, 0.62f - fm * 0.08f, 0.16f),
-                    Quaternion.Euler(39f + fm * 4.5f, 0f, 0f), spectralMat, false);
+                float fm = m / 4f;
+                Vector3 rootPt = new Vector3(
+                    (m % 2 == 0 ? -1f : 1f) * 0.022f,
+                    Mathf.Lerp(0.16f, 0.62f, fm),
+                    Mathf.Lerp(-0.04f, 0.23f, fm));
+                Mesh maneLock = TrackMesh(BuildFlowingRibbonMesh(
+                    rootPt,
+                    dir: new Vector3((m % 2 == 0 ? -0.14f : 0.14f), -0.12f - fm * 0.14f, -0.95f),
+                    length: Mathf.Lerp(0.46f, 0.58f, fm),
+                    baseWidth: 0.052f,
+                    droop: 0.18f,
+                    waveAmp: 0.045f,
+                    wavePhase: m * 1.15f));
+                AddCustomMesh(maneLock, $"SpectralMane_{m}", neckPivot, Vector3.zero, Vector3.one, Quaternion.identity, spectralMat, false);
             }
 
-            // Sculpted 3-part equine head (cranium + tapered cone muzzle + jaw) + spiked gothic chanfron + glowing eyes + ears
-            var headPivot = new GameObject("HeadPivot").transform;
+            // 7. Sculpted 10-Station Anatomical Equine Head + Conformed Curved Gothic Chanfron + Glowing Almond Eyes + Pointed Ears!
+            headPivot = new GameObject("HeadPivot").transform;
             headPivot.SetParent(neckPivot, false);
-            headPivot.localPosition = new Vector3(0f, 0.62f, 0.48f);
-            headPivot.localRotation = Quaternion.Euler(26f, 0f, 0f);
+            headPivot.localPosition = new Vector3(0f, 0.64f, 0.36f);
+            headPivot.localRotation = Quaternion.Euler(34f, 0f, 0f); // proud noble downward equine head angle!
 
-            AddPrimitive(PrimitiveType.Sphere, "Cranium", headPivot, new Vector3(0f, 0.02f, 0.02f), new Vector3(0.27f, 0.30f, 0.36f), Quaternion.identity, coatMat, true);
-            AddCustomMesh(muzzleCone, "Muzzle", headPivot, new Vector3(0f, -0.01f, 0.24f), Vector3.one, Quaternion.Euler(90f, 0f, 0f), coatMat, true);
-            AddPrimitive(PrimitiveType.Sphere, "Jaw", headPivot, new Vector3(0f, -0.07f, 0.04f), new Vector3(0.19f, 0.19f, 0.28f), Quaternion.identity, coatMat, false);
-            AddPrimitive(PrimitiveType.Cube, "Chanfron", headPivot, new Vector3(0f, 0.07f, 0.18f), new Vector3(0.21f, 0.13f, 0.44f), Quaternion.identity, bardingMat, true);
-            AddCustomMesh(spikeCone, "ForeheadSpike", headPivot, new Vector3(0f, 0.18f, 0.12f), Vector3.one, Quaternion.Euler(20f, 0f, 0f), trimMat, false);
+            Mesh headMesh = TrackMesh(BuildLoftedTubeMesh(new[]
+            {
+                new LoftSection(new Vector3(0f,  0.02f, -0.11f), 0.088f, 0.108f,  0f, 0.16f), // poll back
+                new LoftSection(new Vector3(0f,  0.01f, -0.02f), 0.118f, 0.145f,  2f, 0.14f), // cranium & heavy jowl cheek
+                new LoftSection(new Vector3(0f,  0.00f,  0.08f), 0.112f, 0.132f,  4f, 0.12f), // eye orbit & wide forehead
+                new LoftSection(new Vector3(0f, -0.01f,  0.20f), 0.082f, 0.104f,  6f, 0.10f), // sculpted tapering nasal bridge
+                new LoftSection(new Vector3(0f, -0.02f,  0.34f), 0.068f, 0.082f,  6f, 0.08f), // slender muzzle
+                new LoftSection(new Vector3(0f, -0.025f, 0.43f), 0.072f, 0.076f,  4f, 0.05f), // flared sculpted nostrils
+                new LoftSection(new Vector3(0f, -0.030f, 0.48f), 0.052f, 0.055f,  0f, 0.02f), // soft nose tip
+            }, radialSegs: 16, capStart: true, capEnd: true));
+            AddCustomMesh(headMesh, "EquineHead", headPivot, Vector3.zero, Vector3.one, Quaternion.identity, coatMat, true);
 
+            // Conformed curved gothic steel Chanfron armor hugging ONLY the upper brow & nasal bridge + gold central ridge & horn crest
+            Mesh chanfronMesh = TrackMesh(BuildArmorShellMesh(new[]
+            {
+                new LoftSection(new Vector3(0f,  0.02f, -0.03f), 0.124f, 0.148f, 2f, 0.24f),
+                new LoftSection(new Vector3(0f,  0.01f,  0.09f), 0.120f, 0.138f, 4f, 0.24f),
+                new LoftSection(new Vector3(0f,  0.00f,  0.22f), 0.089f, 0.109f, 6f, 0.22f),
+                new LoftSection(new Vector3(0f, -0.01f,  0.36f), 0.072f, 0.086f, 6f, 0.18f),
+                new LoftSection(new Vector3(0f, -0.015f, 0.42f), 0.052f, 0.062f, 4f, 0.12f),
+            }, radialSegs: 14, angleMinDeg: -68f, angleMaxDeg: 68f));
+            AddCustomMesh(chanfronMesh, "GothicChanfron", headPivot, Vector3.zero, Vector3.one, Quaternion.identity, bardingMat, true);
+
+            // Sleek gold nasal crest ridge + gothic forehead spike
+            Mesh nasalCrest = TrackMesh(BuildTaperedBladeMesh(0.014f, 0.007f, 0.36f, 0.018f));
+            AddCustomMesh(nasalCrest, "ChanfronGoldRidge", headPivot, new Vector3(0f, 0.102f, 0.20f), Vector3.one, Quaternion.Euler(98f, 0f, 0f), trimMat, false);
+            Mesh spikeCone = TrackMesh(BuildConeMesh(0.022f, 0.004f, 0.15f, 12));
+            AddCustomMesh(spikeCone, "ChanfronSpike", headPivot, new Vector3(0f, 0.165f, 0.08f), Vector3.one, Quaternion.Euler(26f, 0f, 0f), trimMat, false);
+
+            // Fierce glowing almond-shaped cyan eyes + sleek gold bridle cheek straps + swept pointed ears
+            Mesh earMesh = TrackMesh(BuildConeMesh(0.030f, 0.006f, 0.15f, 10));
             for (int side = -1; side <= 1; side += 2)
             {
                 float xSign = side;
-                AddPrimitive(PrimitiveType.Sphere, $"SpectralEye_{side}", headPivot, new Vector3(xSign * 0.118f, 0.055f, 0.14f), Vector3.one * 0.068f, Quaternion.identity, spectralMat, false);
-                AddPrimitive(PrimitiveType.Cube, $"CheekPlate_{side}", headPivot, new Vector3(xSign * 0.11f, -0.02f, 0.16f), new Vector3(0.035f, 0.09f, 0.22f), Quaternion.identity, trimMat, false);
-                AddCustomMesh(earCone, $"Ear_{side}", headPivot, new Vector3(xSign * 0.068f, 0.18f, -0.04f), Vector3.one, Quaternion.Euler(-14f, 0f, 0f), darkSteelMat, false);
+                Mesh eyeMesh = TrackMesh(BuildTaperedBladeMesh(0.014f, 0.006f, 0.056f, 0.016f));
+                AddCustomMesh(eyeMesh, $"SpectralEye_{side}", headPivot,
+                    new Vector3(xSign * 0.108f, 0.044f, 0.10f), Vector3.one,
+                    Quaternion.Euler(84f, xSign * 14f, xSign * 18f), eyeMat, false);
+
+                Mesh bridle = TrackMesh(BuildTaperedBladeMesh(0.012f, 0.010f, 0.28f, 0.010f));
+                AddCustomMesh(bridle, $"BridleCheek_{side}", headPivot,
+                    new Vector3(xSign * 0.094f, -0.020f, 0.18f), Vector3.one,
+                    Quaternion.Euler(96f, xSign * -11f, 0f), trimMat, false);
+
+                AddCustomMesh(earMesh, $"Ear_{side}", headPivot,
+                    new Vector3(xSign * 0.062f, 0.155f, -0.045f), new Vector3(0.85f, 1.0f, 1.15f),
+                    Quaternion.Euler(-18f, 0f, -xSign * 14f), darkSteelMat, false);
             }
 
-            // Flowing 3-strand spectral tail
+            // 8. Flowing 5-Strand S-Curved Spectral Cyan Tail
             tailPivot = new GameObject("TailPivot").transform;
             tailPivot.SetParent(bodyPivot, false);
-            tailPivot.localPosition = new Vector3(0f, 0.16f, -0.38f);
-            for (int s = 0; s < 3; s++)
+            tailPivot.localPosition = new Vector3(0f, 0.11f, -0.40f);
+            for (int s = 0; s < 5; s++)
             {
-                float fs = s;
-                AddPrimitive(PrimitiveType.Capsule, $"SpectralTail_{s}", tailPivot,
-                    new Vector3((fs - 1f) * 0.055f, -0.28f - fs * 0.04f, -0.24f - fs * 0.05f),
-                    new Vector3(0.136f - fs * 0.024f, 0.42f - fs * 0.04f, 0.136f - fs * 0.024f),
-                    Quaternion.Euler(41f + fs * 3.5f, 0f, 0f), spectralMat, false);
+                float fs = (s - 2f) * 0.5f;
+                Mesh tailStrand = TrackMesh(BuildFlowingRibbonMesh(
+                    new Vector3(fs * 0.032f, 0.01f, -0.02f),
+                    dir: new Vector3(fs * 0.10f, -0.52f - Mathf.Abs(fs) * 0.06f, -0.84f),
+                    length: 0.96f - Mathf.Abs(fs) * 0.08f,
+                    baseWidth: 0.068f - Mathf.Abs(fs) * 0.008f,
+                    droop: 0.26f,
+                    waveAmp: 0.055f,
+                    wavePhase: s * 0.9f));
+                AddCustomMesh(tailStrand, $"SpectralTail_{s}", tailPivot, Vector3.zero, Vector3.one, Quaternion.identity, spectralMat, false);
             }
 
-            // Four articulated TWO-SEGMENT legs with thigh plates, knees, steel greaves & gold-rimmed hooves
-            BuildLeg("FL", bodyPivot, new Vector3(-0.23f, -0.14f, 0.78f), coatMat, bardingMat, darkSteelMat, trimMat, out frontLeftUpper, out frontLeftLower);
-            BuildLeg("FR", bodyPivot, new Vector3( 0.23f, -0.14f, 0.78f), coatMat, bardingMat, darkSteelMat, trimMat, out frontRightUpper, out frontRightLower);
-            BuildLeg("BL", bodyPivot, new Vector3(-0.23f, -0.14f, -0.14f), coatMat, bardingMat, darkSteelMat, trimMat, out backLeftUpper, out backLeftLower);
-            BuildLeg("BR", bodyPivot, new Vector3( 0.23f, -0.14f, -0.14f), coatMat, bardingMat, darkSteelMat, trimMat, out backRightUpper, out backRightLower);
+            // 9. Four Articulated Anatomical Tapered Equine Legs (muscular upper, poleyn knee, slender cannon, fetlock, sloped pastern & gold-shod hoof!)
+            Mesh frontUpperMesh = TrackMesh(BuildEquineUpperLegMesh(isHind: false));
+            Mesh hindUpperMesh = TrackMesh(BuildEquineUpperLegMesh(isHind: true));
+            Mesh lowerLegMesh = TrackMesh(BuildEquineLowerLegMesh());
+            Mesh greaveMesh = TrackMesh(BuildEquineGreaveMesh());
+            Mesh hoofMesh = TrackMesh(BuildEquineHoofMesh());
+            Mesh poleynMesh = TrackMesh(BuildPoleynKneeMesh());
+
+            BuildAnatomicalLeg("FL", bodyPivot, new Vector3(-0.185f, -0.06f,  0.66f), frontUpperMesh, lowerLegMesh, greaveMesh, poleynMesh, hoofMesh, coatMat, bardingMat, darkSteelMat, trimMat, out frontLeftUpper, out frontLeftLower);
+            BuildAnatomicalLeg("FR", bodyPivot, new Vector3( 0.185f, -0.06f,  0.66f), frontUpperMesh, lowerLegMesh, greaveMesh, poleynMesh, hoofMesh, coatMat, bardingMat, darkSteelMat, trimMat, out frontRightUpper, out frontRightLower);
+            BuildAnatomicalLeg("BL", bodyPivot, new Vector3(-0.185f, -0.05f, -0.18f), hindUpperMesh, lowerLegMesh, greaveMesh, poleynMesh, hoofMesh, coatMat, bardingMat, darkSteelMat, trimMat, out backLeftUpper, out backLeftLower);
+            BuildAnatomicalLeg("BR", bodyPivot, new Vector3( 0.185f, -0.05f, -0.18f), hindUpperMesh, lowerLegMesh, greaveMesh, poleynMesh, hoofMesh, coatMat, bardingMat, darkSteelMat, trimMat, out backRightUpper, out backRightLower);
 
             // Live GPU Spectral Cyan Hoof Embers
             hoofEmbers = BuildHoofEmbers(Root.transform);
@@ -200,27 +348,33 @@ namespace BladeRift.SF4
         {
             if (Root == null) return;
             Root.SetActive(true);
-            float phase = time * 19.0f;
-            float bounce = Mathf.Abs(Mathf.Sin(phase)) * 0.14f;
+            float phase = time * 17.5f;
+            float bounce = Mathf.Abs(Mathf.Sin(phase)) * 0.12f;
             Root.transform.position = new Vector3(x, bounce, 0.08f);
             Root.transform.rotation = Quaternion.Euler(0f, facing >= 0f ? 90f : -90f, 0f);
             Root.transform.localScale = Vector3.one;
 
-            bodyPivot.localRotation = Quaternion.Euler(-Mathf.Sin(phase) * 6.3f, 0f, 0f);
-            neckPivot.localRotation = Quaternion.Euler(Mathf.Sin(phase - 0.5f) * 7.5f, 0f, 0f);
-            tailPivot.localRotation = Quaternion.Euler(-14f - Mathf.Sin(phase * 1.1f) * 14f, 0f, 0f);
+            // Natural extended-suspension equine gallop cycle (forelegs reach forward while hindlegs drive back — ZERO awkward X-crossing!)
+            float s = Mathf.Sin(phase);
+            float c = Mathf.Cos(phase);
+            bodyPivot.localRotation = Quaternion.Euler(-s * 6.5f, 0f, 0f);
+            neckPivot.localRotation = Quaternion.Euler(s * 6.0f, 0f, 0f);
+            headPivot.localRotation = Quaternion.Euler(32f - s * 5.0f, 0f, 0f);
+            tailPivot.localRotation = Quaternion.Euler(-12f - Mathf.Sin(phase * 1.1f) * 10f, 0f, 0f);
 
-            frontLeftUpper.localRotation = Quaternion.Euler(-Mathf.Sin(phase) * 42f, 0f, 0f);
-            frontLeftLower.localRotation = Quaternion.Euler(Mathf.Max(0f, Mathf.Cos(phase)) * 50f, 0f, 0f);
-            frontRightUpper.localRotation = Quaternion.Euler(-Mathf.Sin(phase + 0.9f) * 42f, 0f, 0f);
-            frontRightLower.localRotation = Quaternion.Euler(Mathf.Max(0f, Mathf.Cos(phase + 0.9f)) * 50f, 0f, 0f);
+            // Forelegs: lead leg reaches boldly forward (-angle around +X), trailing foreleg folds gracefully beneath chest
+            frontLeftUpper.localRotation = Quaternion.Euler(-22f - s * 28f, 0f, 0f);
+            frontLeftLower.localRotation = Quaternion.Euler(14f + Mathf.Max(0f, c) * 44f, 0f, 0f);
+            frontRightUpper.localRotation = Quaternion.Euler(-14f - Mathf.Sin(phase - 0.55f) * 26f, 0f, 0f);
+            frontRightLower.localRotation = Quaternion.Euler(18f + Mathf.Max(0f, Mathf.Cos(phase - 0.55f)) * 46f, 0f, 0f);
 
-            backLeftUpper.localRotation = Quaternion.Euler(-Mathf.Sin(phase + Mathf.PI) * 40f, 0f, 0f);
-            backLeftLower.localRotation = Quaternion.Euler(-Mathf.Max(0f, Mathf.Cos(phase + Mathf.PI)) * 37f, 0f, 0f);
-            backRightUpper.localRotation = Quaternion.Euler(-Mathf.Sin(phase + Mathf.PI + 0.9f) * 40f, 0f, 0f);
-            backRightLower.localRotation = Quaternion.Euler(-Mathf.Max(0f, Mathf.Cos(phase + Mathf.PI + 0.9f)) * 37f, 0f, 0f);
+            // Hindlegs: drive powerfully backward (+angle around +X) with realistic hock bend
+            backLeftUpper.localRotation = Quaternion.Euler(14f + s * 28f, 0f, 0f);
+            backLeftLower.localRotation = Quaternion.Euler(-16f - Mathf.Max(0f, -c) * 28f, 0f, 0f);
+            backRightUpper.localRotation = Quaternion.Euler(8f + Mathf.Sin(phase - 0.55f) * 26f, 0f, 0f);
+            backRightLower.localRotation = Quaternion.Euler(-12f - Mathf.Max(0f, -Mathf.Cos(phase - 0.55f)) * 28f, 0f, 0f);
 
-            ApplySpectralState(dissolve, emberRate: 28f);
+            ApplySpectralState(dissolve, emberRate: 26f);
         }
 
         public void PoseRear(float x, float facing, float progress, float dissolve = 0f)
@@ -231,22 +385,25 @@ namespace BladeRift.SF4
             float rearEase = Mathf.Sin(Mathf.Min(1f, u * 1.15f) * Mathf.PI * 0.5f);
             Root.transform.position = new Vector3(x, 0f, 0.08f);
             Root.transform.rotation = Quaternion.Euler(0f, facing >= 0f ? 90f : -90f, 0f);
-            Root.transform.localScale = Vector3.one * (1f - Mathf.Clamp01(dissolve) * 0.18f);
+            Root.transform.localScale = Vector3.one * (1f - Mathf.Clamp01(dissolve) * 0.16f);
 
-            bodyPivot.localRotation = Quaternion.Euler(-rearEase * 35.5f, 0f, 0f);
-            neckPivot.localRotation = Quaternion.Euler(rearEase * 17.0f, 0f, 0f);
-            tailPivot.localRotation = Quaternion.Euler(12f, 0f, 0f);
+            // Dramatic rearing balance off hindquarters (31° lift keeps regal armored stallion head cleanly inside camera frame!)
+            bodyPivot.localRotation = Quaternion.Euler(-rearEase * 31.0f, 0f, 0f);
+            neckPivot.localRotation = Quaternion.Euler(rearEase * 18.0f, 0f, 0f);
+            headPivot.localRotation = Quaternion.Euler(36f + rearEase * 8f, 0f, 0f);
+            tailPivot.localRotation = Quaternion.Euler(16f, 0f, 0f);
 
-            float paw = Mathf.Sin(u * 14.0f) * 15f;
-            frontLeftUpper.localRotation = Quaternion.Euler(-(41f + paw), 0f, 0f);
-            frontLeftLower.localRotation = Quaternion.Euler(62f, 0f, 0f);
-            frontRightUpper.localRotation = Quaternion.Euler(-(31f - paw), 0f, 0f);
-            frontRightLower.localRotation = Quaternion.Euler(56f, 0f, 0f);
+            float paw = Mathf.Sin(u * 13.0f) * 14f;
+            frontLeftUpper.localRotation = Quaternion.Euler(-(44f + paw), 0f, 0f);
+            frontLeftLower.localRotation = Quaternion.Euler(68f, 0f, 0f);
+            frontRightUpper.localRotation = Quaternion.Euler(-(32f - paw), 0f, 0f);
+            frontRightLower.localRotation = Quaternion.Euler(62f, 0f, 0f);
 
-            backLeftUpper.localRotation = Quaternion.Euler(rearEase * 25f, 0f, 0f);
-            backLeftLower.localRotation = Quaternion.Euler(-rearEase * 15f, 0f, 0f);
-            backRightUpper.localRotation = Quaternion.Euler(rearEase * 25f, 0f, 0f);
-            backRightLower.localRotation = Quaternion.Euler(-rearEase * 15f, 0f, 0f);
+            // Hind legs stay planted firmly vertically on the flagstones while body rears!
+            backLeftUpper.localRotation = Quaternion.Euler(rearEase * 24f, 0f, 0f);
+            backLeftLower.localRotation = Quaternion.Euler(rearEase * 7f, 0f, 0f);
+            backRightUpper.localRotation = Quaternion.Euler(rearEase * 20f, 0f, 0f);
+            backRightLower.localRotation = Quaternion.Euler(rearEase * 10f, 0f, 0f);
 
             ApplySpectralState(dissolve, emberRate: dissolve < 0.7f ? 18f : 0f);
         }
@@ -296,8 +453,8 @@ namespace BladeRift.SF4
                 em.rateOverTime = emberRate;
             }
             if (mpb == null) mpb = new MaterialPropertyBlock();
-            float rimBoost = 0.35f + Mathf.Clamp01(dissolve) * 1.45f;
-            mpb.SetFloat(ShadowBlendProp, 0.18f + Mathf.Clamp01(dissolve) * 0.78f);
+            float rimBoost = 0.42f + Mathf.Clamp01(dissolve) * 1.45f;
+            mpb.SetFloat(ShadowBlendProp, 0.14f + Mathf.Clamp01(dissolve) * 0.80f);
             mpb.SetColor(RimColorProp, new Color(0.24f, 1.85f, 2.55f, 1f));
             mpb.SetFloat(RimIntensityProp, rimBoost);
             for (int i = 0; i < renderers.Count; i++)
@@ -306,26 +463,527 @@ namespace BladeRift.SF4
             }
         }
 
-        private void BuildLeg(
+        private void BuildAnatomicalLeg(
             string tag, Transform parent, Vector3 offset,
-            Material coat, Material barding, Material darkSteel, Material hoof,
+            Mesh upperMesh, Mesh lowerMesh, Mesh greaveMesh, Mesh poleynMesh, Mesh hoofMesh,
+            Material coat, Material barding, Material darkSteel, Material trim,
             out Transform upperPivot, out Transform lowerPivot)
         {
             upperPivot = new GameObject($"LegUpper_{tag}").transform;
             upperPivot.SetParent(parent, false);
             upperPivot.localPosition = offset;
 
-            AddPrimitive(PrimitiveType.Capsule, $"Upper_{tag}", upperPivot, new Vector3(0f, -0.22f, 0f), new Vector3(0.184f, 0.25f, 0.184f), Quaternion.identity, coat, true);
-            AddPrimitive(PrimitiveType.Cylinder, $"ThighPlate_{tag}", upperPivot, new Vector3(0f, -0.18f, 0f), new Vector3(0.196f, 0.13f, 0.196f), Quaternion.identity, darkSteel, false);
-            AddPrimitive(PrimitiveType.Sphere, $"Knee_{tag}", upperPivot, new Vector3(0f, -0.45f, 0f), Vector3.one * 0.164f, Quaternion.identity, barding, false);
+            AddCustomMesh(upperMesh, $"Upper_{tag}", upperPivot, Vector3.zero, Vector3.one, Quaternion.identity, coat, true);
+            AddCustomMesh(poleynMesh, $"KneePoleyn_{tag}", upperPivot, new Vector3(0f, -0.50f, 0.015f), Vector3.one, Quaternion.identity, barding, false);
 
             lowerPivot = new GameObject($"LegLower_{tag}").transform;
             lowerPivot.SetParent(upperPivot, false);
-            lowerPivot.localPosition = new Vector3(0f, -0.46f, 0f);
+            lowerPivot.localPosition = new Vector3(0f, -0.50f, 0f);
 
-            AddPrimitive(PrimitiveType.Capsule, $"Lower_{tag}", lowerPivot, new Vector3(0f, -0.21f, 0f), new Vector3(0.116f, 0.23f, 0.116f), Quaternion.identity, coat, true);
-            AddPrimitive(PrimitiveType.Cylinder, $"Greave_{tag}", lowerPivot, new Vector3(0f, -0.20f, 0.01f), new Vector3(0.136f, 0.14f, 0.136f), Quaternion.identity, barding, false);
-            AddPrimitive(PrimitiveType.Cylinder, $"Hoof_{tag}", lowerPivot, new Vector3(0f, -0.44f, 0.02f), new Vector3(0.148f, 0.048f, 0.148f), Quaternion.identity, hoof, false);
+            AddCustomMesh(lowerMesh, $"Lower_{tag}", lowerPivot, Vector3.zero, Vector3.one, Quaternion.identity, coat, true);
+            AddCustomMesh(greaveMesh, $"Greave_{tag}", lowerPivot, Vector3.zero, Vector3.one, Quaternion.identity, darkSteel, false);
+            AddCustomMesh(hoofMesh, $"Hoof_{tag}", lowerPivot, new Vector3(0f, -0.51f, 0.035f), Vector3.one, Quaternion.identity, trim, false);
+        }
+
+        // =====================================================================
+        // ORGANIC PROCEDURAL LOFTED EQUINE MESH GENERATORS (ZERO BLOCKINESS!)
+        // =====================================================================
+
+        private static Mesh BuildLoftedTubeMesh(LoftSection[] sections, int radialSegs, bool capStart, bool capEnd)
+        {
+            int rings = sections.Length;
+            int ringVerts = radialSegs + 1;
+            var verts = new List<Vector3>(rings * ringVerts + 2);
+            var uvs = new List<Vector2>(rings * ringVerts + 2);
+            var tris = new List<int>(rings * radialSegs * 6);
+
+            for (int r = 0; r < rings; r++)
+            {
+                LoftSection s = sections[r];
+                Quaternion q = Quaternion.Euler(s.pitchDeg, 0f, 0f);
+                float vCoord = (float)r / Mathf.Max(1, rings - 1);
+                for (int c = 0; c <= radialSegs; c++)
+                {
+                    float u = (float)c / radialSegs;
+                    float ang = u * Mathf.PI * 2f;
+                    float sinA = Mathf.Sin(ang);
+                    float cosA = Mathf.Cos(ang);
+                    // Subtle anatomical dorsal pinch along spine/withers crest
+                    float pinch = cosA > 0f ? (1f - s.topPinch * cosA * cosA) : 1f;
+                    Vector3 local = new Vector3(sinA * s.rx * pinch, cosA * s.ry, 0f);
+                    verts.Add(s.center + q * local);
+                    uvs.Add(new Vector2(u, vCoord));
+                }
+            }
+
+            for (int r = 0; r < rings - 1; r++)
+            {
+                for (int c = 0; c < radialSegs; c++)
+                {
+                    int i0 = r * ringVerts + c;
+                    int i1 = i0 + 1;
+                    int i2 = (r + 1) * ringVerts + c;
+                    int i3 = i2 + 1;
+                    // Outward winding along +Z progression in Unity left-handed coords
+                    tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                    tris.Add(i1); tris.Add(i2); tris.Add(i3);
+                }
+            }
+
+            if (capStart)
+            {
+                int centerIdx = verts.Count;
+                verts.Add(sections[0].center);
+                uvs.Add(new Vector2(0.5f, 0f));
+                for (int c = 0; c < radialSegs; c++)
+                {
+                    tris.Add(centerIdx); tris.Add(c); tris.Add(c + 1);
+                }
+            }
+            if (capEnd)
+            {
+                int baseRing = (rings - 1) * ringVerts;
+                int centerIdx = verts.Count;
+                verts.Add(sections[rings - 1].center);
+                uvs.Add(new Vector2(0.5f, 1f));
+                for (int c = 0; c < radialSegs; c++)
+                {
+                    tris.Add(centerIdx); tris.Add(baseRing + c + 1); tris.Add(baseRing + c);
+                }
+            }
+
+            var m = new Mesh { name = "SF4_EquineLoft" };
+            m.vertices = verts.ToArray();
+            m.uv = uvs.ToArray();
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildArmorShellMesh(LoftSection[] sections, int radialSegs, float angleMinDeg, float angleMaxDeg)
+        {
+            int rings = sections.Length;
+            int cols = radialSegs + 1;
+            var verts = new Vector3[rings * cols];
+            var uvs = new Vector2[rings * cols];
+            var tris = new List<int>((rings - 1) * radialSegs * 6);
+
+            for (int r = 0; r < rings; r++)
+            {
+                LoftSection s = sections[r];
+                Quaternion q = Quaternion.Euler(s.pitchDeg, 0f, 0f);
+                float vCoord = (float)r / Mathf.Max(1, rings - 1);
+                for (int c = 0; c < cols; c++)
+                {
+                    float u = (float)c / radialSegs;
+                    float ang = Mathf.Lerp(angleMinDeg, angleMaxDeg, u) * Mathf.Deg2Rad;
+                    float sinA = Mathf.Sin(ang);
+                    float cosA = Mathf.Cos(ang);
+                    float pinch = cosA > 0f ? (1f - s.topPinch * cosA * cosA) : 1f;
+                    Vector3 local = new Vector3(sinA * s.rx * pinch, cosA * s.ry, 0f);
+                    verts[r * cols + c] = s.center + q * local;
+                    uvs[r * cols + c] = new Vector2(u, vCoord);
+                }
+            }
+
+            for (int r = 0; r < rings - 1; r++)
+            {
+                for (int c = 0; c < radialSegs; c++)
+                {
+                    int i0 = r * cols + c;
+                    int i1 = i0 + 1;
+                    int i2 = (r + 1) * cols + c;
+                    int i3 = i2 + 1;
+                    tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                    tris.Add(i1); tris.Add(i2); tris.Add(i3);
+                }
+            }
+
+            var m = new Mesh { name = "SF4_EquineArmorShell" };
+            m.vertices = verts;
+            m.uv = uvs;
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildDrapedCaparisonMesh(float zStart, float zEnd, float topY, float dropY, float halfWidth)
+        {
+            const int zSteps = 18;
+            const int arcSteps = 16;
+            int rows = zSteps + 1;
+            int cols = arcSteps + 1;
+            var verts = new Vector3[rows * cols];
+            var uvs = new Vector2[rows * cols];
+            var tris = new List<int>(zSteps * arcSteps * 6);
+
+            for (int r = 0; r < rows; r++)
+            {
+                float uz = (float)r / zSteps;
+                float z = Mathf.Lerp(zStart, zEnd, uz);
+                float spineDip = Mathf.Sin(uz * Mathf.PI) * -0.045f;
+                float endTaper = 1f - 0.16f * Mathf.Pow(Mathf.Abs(uz - 0.5f) * 2f, 2.2f);
+                float pleat = Mathf.Sin(uz * Mathf.PI * 6f) * 0.018f;
+                float scallop = Mathf.Abs(Mathf.Sin(uz * Mathf.PI * 5f)) * 0.032f;
+
+                for (int c = 0; c < cols; c++)
+                {
+                    float uc = (float)c / arcSteps;
+                    float sideParam = (uc - 0.5f) * 2f;
+                    float absS = Mathf.Abs(sideParam);
+                    float sSign = sideParam >= 0f ? 1f : -1f;
+
+                    float x;
+                    float y;
+                    if (absS <= 0.36f)
+                    {
+                        float arch = absS / 0.36f;
+                        x = sSign * Mathf.Sin(arch * Mathf.PI * 0.5f) * halfWidth * endTaper;
+                        y = topY + spineDip - (1f - Mathf.Cos(arch * Mathf.PI * 0.5f)) * 0.11f;
+                    }
+                    else
+                    {
+                        float skirtT = Mathf.Clamp01((absS - 0.36f) / 0.64f);
+                        float flare = 1f + skirtT * 0.12f;
+                        x = sSign * (halfWidth * endTaper * flare + pleat * skirtT);
+                        float hemY = dropY + scallop * skirtT + (1f - endTaper) * 0.14f;
+                        y = Mathf.Lerp(topY + spineDip - 0.11f, hemY, skirtT);
+                    }
+
+                    verts[r * cols + c] = new Vector3(x, y, z);
+                    uvs[r * cols + c] = new Vector2(uc, uz);
+                }
+            }
+
+            for (int r = 0; r < zSteps; r++)
+            {
+                for (int c = 0; c < arcSteps; c++)
+                {
+                    int i0 = r * cols + c;
+                    int i1 = i0 + 1;
+                    int i2 = (r + 1) * cols + c;
+                    int i3 = i2 + 1;
+                    tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                    tris.Add(i1); tris.Add(i2); tris.Add(i3);
+                }
+            }
+
+            var m = new Mesh { name = "SF4_CaparisonCloth" };
+            m.vertices = verts;
+            m.uv = uvs;
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildCaparisonGoldHemMesh(float zStart, float zEnd, float dropY, float halfWidth)
+        {
+            const int zSteps = 18;
+            int rows = zSteps + 1;
+            var verts = new List<Vector3>(rows * 4);
+            var uvs = new List<Vector2>(rows * 4);
+            var tris = new List<int>(zSteps * 12);
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                int baseV = verts.Count;
+                float sSign = side;
+                for (int r = 0; r < rows; r++)
+                {
+                    float uz = (float)r / zSteps;
+                    float z = Mathf.Lerp(zStart, zEnd, uz);
+                    float endTaper = 1f - 0.16f * Mathf.Pow(Mathf.Abs(uz - 0.5f) * 2f, 2.2f);
+                    float pleat = Mathf.Sin(uz * Mathf.PI * 6f) * 0.018f;
+                    float scallop = Mathf.Abs(Mathf.Sin(uz * Mathf.PI * 5f)) * 0.032f;
+                    float x = sSign * (halfWidth * endTaper * 1.12f + pleat + 0.004f);
+                    float yBot = dropY + scallop + (1f - endTaper) * 0.14f - 0.022f;
+                    float yTop = yBot + 0.044f;
+                    verts.Add(new Vector3(x, yTop, z));
+                    verts.Add(new Vector3(x, yBot, z));
+                    uvs.Add(new Vector2(0f, uz));
+                    uvs.Add(new Vector2(1f, uz));
+                }
+                for (int r = 0; r < zSteps; r++)
+                {
+                    int i0 = baseV + r * 2;
+                    int i1 = i0 + 1;
+                    int i2 = baseV + (r + 1) * 2;
+                    int i3 = i2 + 1;
+                    tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                    tris.Add(i1); tris.Add(i2); tris.Add(i3);
+                }
+            }
+
+            var m = new Mesh { name = "SF4_CaparisonGoldHem" };
+            m.vertices = verts.ToArray();
+            m.uv = uvs.ToArray();
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildCurvedFlanchardPlate(float xSign)
+        {
+            const int zSteps = 8;
+            const int ySteps = 4;
+            int rows = zSteps + 1;
+            int cols = ySteps + 1;
+            var verts = new Vector3[rows * cols];
+            var uvs = new Vector2[rows * cols];
+            var tris = new List<int>(zSteps * ySteps * 6);
+            for (int r = 0; r < rows; r++)
+            {
+                float uz = (float)r / zSteps;
+                float z = Mathf.Lerp(0.06f, 0.54f, uz);
+                float bow = Mathf.Sin(uz * Mathf.PI) * 0.025f;
+                for (int c = 0; c < cols; c++)
+                {
+                    float uy = (float)c / ySteps;
+                    float y = Mathf.Lerp(-0.07f, 0.13f, uy);
+                    float curveX = Mathf.Sin(uy * Mathf.PI) * 0.018f;
+                    verts[r * cols + c] = new Vector3(xSign * (0.295f + bow + curveX), y, z);
+                    uvs[r * cols + c] = new Vector2(uz, uy);
+                }
+            }
+            for (int r = 0; r < zSteps; r++)
+            {
+                for (int c = 0; c < ySteps; c++)
+                {
+                    int i0 = r * cols + c;
+                    int i1 = i0 + 1;
+                    int i2 = (r + 1) * cols + c;
+                    int i3 = i2 + 1;
+                    tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                    tris.Add(i1); tris.Add(i2); tris.Add(i3);
+                }
+            }
+            var m = new Mesh { name = "SF4_Flanchard" };
+            m.vertices = verts;
+            m.uv = uvs;
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildSaddleArchMesh(float radiusX, float height, float thickness)
+        {
+            const int segs = 14;
+            var verts = new List<Vector3>((segs + 1) * 4);
+            var tris = new List<int>(segs * 24);
+            for (int i = 0; i <= segs; i++)
+            {
+                float u = (float)i / segs;
+                float ang = Mathf.Lerp(-0.5f * Mathf.PI, 0.5f * Mathf.PI, u);
+                float x = Mathf.Sin(ang) * radiusX;
+                float y = Mathf.Cos(ang) * height;
+                float thick = thickness * (0.65f + 0.35f * Mathf.Cos(ang));
+                Vector3 c = new Vector3(x, y, 0f);
+                Vector3 nOut = new Vector3(Mathf.Sin(ang), Mathf.Cos(ang), 0f).normalized;
+                verts.Add(c + nOut * (thick * 0.5f) + Vector3.forward * (thick * 0.45f));
+                verts.Add(c + nOut * (thick * 0.5f) - Vector3.forward * (thick * 0.45f));
+                verts.Add(c - nOut * (thick * 0.5f) - Vector3.forward * (thick * 0.45f));
+                verts.Add(c - nOut * (thick * 0.5f) + Vector3.forward * (thick * 0.45f));
+            }
+            for (int i = 0; i < segs; i++)
+            {
+                int a = i * 4, b = (i + 1) * 4;
+                for (int f = 0; f < 4; f++)
+                {
+                    int fn = (f + 1) % 4;
+                    tris.Add(a + f); tris.Add(b + f); tris.Add(b + fn);
+                    tris.Add(a + f); tris.Add(b + fn); tris.Add(a + fn);
+                }
+            }
+            var m = new Mesh { name = "SF4_SaddleArch" };
+            m.vertices = verts.ToArray();
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildFlowingRibbonMesh(
+            Vector3 rootPt, Vector3 dir, float length, float baseWidth,
+            float droop, float waveAmp, float wavePhase)
+        {
+            const int steps = 12;
+            var verts = new Vector3[(steps + 1) * 2];
+            var uvs = new Vector2[(steps + 1) * 2];
+            var tris = new int[steps * 6];
+            Vector3 fwd = dir.normalized;
+            Vector3 side = Vector3.Cross(fwd, Vector3.right).normalized;
+            if (side.sqrMagnitude < 0.01f) side = Vector3.up;
+
+            for (int i = 0; i <= steps; i++)
+            {
+                float u = (float)i / steps;
+                float w = baseWidth * Mathf.Pow(1f - u, 0.72f) * (0.4f + 0.6f * Mathf.Sin(Mathf.Min(1f, u * 3f) * Mathf.PI * 0.5f));
+                Vector3 p = rootPt + fwd * (u * length)
+                    + Vector3.down * (u * u * droop)
+                    + Vector3.right * (Mathf.Sin(u * Mathf.PI * 2.2f + wavePhase) * waveAmp * u);
+                verts[i * 2] = p + side * w;
+                verts[i * 2 + 1] = p - side * w;
+                uvs[i * 2] = new Vector2(0f, u);
+                uvs[i * 2 + 1] = new Vector2(1f, u);
+            }
+            for (int i = 0; i < steps; i++)
+            {
+                int a = i * 2;
+                tris[i * 6 + 0] = a; tris[i * 6 + 1] = a + 2; tris[i * 6 + 2] = a + 1;
+                tris[i * 6 + 3] = a + 1; tris[i * 6 + 4] = a + 2; tris[i * 6 + 5] = a + 3;
+            }
+            var m = new Mesh { name = "SF4_SpectralRibbon" };
+            m.vertices = verts;
+            m.uv = uvs;
+            m.triangles = tris;
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildTaperedBladeMesh(float wBase, float wTip, float len, float thick)
+        {
+            // Clean beveled diamond-profile bar centered at origin along +Y
+            float hy = len * 0.5f;
+            float ht = thick * 0.5f;
+            var verts = new[]
+            {
+                new Vector3(-wBase, -hy, 0f), new Vector3(0f, -hy,  ht), new Vector3(wBase, -hy, 0f), new Vector3(0f, -hy, -ht),
+                new Vector3(-wTip,   hy, 0f), new Vector3(0f,  hy,  ht * 0.7f), new Vector3(wTip,   hy, 0f), new Vector3(0f,  hy, -ht * 0.7f),
+            };
+            var tris = new[]
+            {
+                0,4,1, 1,4,5,  1,5,2, 2,5,6,  2,6,3, 3,6,7,  3,7,0, 0,7,4,
+                0,1,2, 0,2,3,  4,6,5, 4,7,6
+            };
+            var m = new Mesh { name = "SF4_BeveledBar" };
+            m.vertices = verts;
+            m.triangles = tris;
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildEquineUpperLegMesh(bool isHind)
+        {
+            // Muscular upper thigh/forearm tapering gracefully down to knee/hock at Y = -0.50!
+            float topRx = isHind ? 0.118f : 0.102f;
+            float topRz = isHind ? 0.165f : 0.125f;
+            float zCurve = isHind ? -0.055f : 0.015f;
+            return BuildVerticalLoftMesh(new[]
+            {
+                new Vector4(0f,  0.04f, 0.00f, 1.00f),
+                new Vector4(0f, -0.10f, zCurve * 0.2f, 0.92f),
+                new Vector4(0f, -0.26f, zCurve * 0.6f, 0.72f),
+                new Vector4(0f, -0.40f, zCurve * 0.9f, 0.56f),
+                new Vector4(0f, -0.51f, zCurve * 0.5f, 0.50f),
+            }, topRx, topRz, radialSegs: 12);
+        }
+
+        private static Mesh BuildEquineLowerLegMesh()
+        {
+            // Slender equine cannon -> fetlock bulge -> forward-angled pastern down to Y = -0.51!
+            return BuildVerticalLoftMesh(new[]
+            {
+                new Vector4(0f,  0.01f,  0.00f, 1.00f),
+                new Vector4(0f, -0.16f, -0.005f, 0.76f),
+                new Vector4(0f, -0.32f, -0.010f, 0.72f),
+                new Vector4(0f, -0.40f, -0.015f, 0.88f), // fetlock joint
+                new Vector4(0f, -0.48f,  0.018f, 0.74f), // sloped pastern
+                new Vector4(0f, -0.52f,  0.035f, 0.82f), // hoof coronet
+            }, baseRx: 0.056f, baseRz: 0.064f, radialSegs: 12);
+        }
+
+        private static Mesh BuildEquineGreaveMesh()
+        {
+            return BuildVerticalLoftMesh(new[]
+            {
+                new Vector4(0f, -0.04f, 0.005f, 1.00f),
+                new Vector4(0f, -0.18f, 0.004f, 0.88f),
+                new Vector4(0f, -0.34f, 0.000f, 0.84f),
+            }, baseRx: 0.058f, baseRz: 0.066f, radialSegs: 10);
+        }
+
+        private static Mesh BuildPoleynKneeMesh()
+        {
+            return BuildVerticalLoftMesh(new[]
+            {
+                new Vector4(0f,  0.055f, 0.00f, 0.72f),
+                new Vector4(0f,  0.000f, 0.014f, 1.00f),
+                new Vector4(0f, -0.055f, 0.00f, 0.72f),
+            }, baseRx: 0.064f, baseRz: 0.072f, radialSegs: 10);
+        }
+
+        private static Mesh BuildEquineHoofMesh()
+        {
+            // Sloped trapezoidal horse hoof (wider ground-contact rim, angled forward toe wall!)
+            return BuildVerticalLoftMesh(new[]
+            {
+                new Vector4(0f,  0.03f, -0.005f, 0.78f),
+                new Vector4(0f, -0.02f,  0.008f, 0.94f),
+                new Vector4(0f, -0.06f,  0.018f, 1.06f),
+            }, baseRx: 0.064f, baseRz: 0.076f, radialSegs: 12);
+        }
+
+        private static Mesh BuildVerticalLoftMesh(Vector4[] stations, float baseRx, float baseRz, int radialSegs)
+        {
+            // stations[r] = (centerX, y, centerZ, scale)
+            int rings = stations.Length;
+            int cols = radialSegs + 1;
+            var verts = new List<Vector3>(rings * cols + 2);
+            var uvs = new List<Vector2>(rings * cols + 2);
+            var tris = new List<int>(rings * radialSegs * 6);
+
+            for (int r = 0; r < rings; r++)
+            {
+                Vector4 st = stations[r];
+                float vCoord = (float)r / Mathf.Max(1, rings - 1);
+                for (int c = 0; c <= radialSegs; c++)
+                {
+                    float u = (float)c / radialSegs;
+                    float ang = u * Mathf.PI * 2f;
+                    verts.Add(new Vector3(
+                        st.x + Mathf.Sin(ang) * baseRx * st.w,
+                        st.y,
+                        st.z + Mathf.Cos(ang) * baseRz * st.w));
+                    uvs.Add(new Vector2(u, vCoord));
+                }
+            }
+
+            for (int r = 0; r < rings - 1; r++)
+            {
+                for (int c = 0; c < radialSegs; c++)
+                {
+                    int i0 = r * cols + c;
+                    int i1 = i0 + 1;
+                    int i2 = (r + 1) * cols + c;
+                    int i3 = i2 + 1;
+                    tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                    tris.Add(i1); tris.Add(i2); tris.Add(i3);
+                }
+            }
+            int botCenter = verts.Count;
+            Vector4 bot = stations[rings - 1];
+            verts.Add(new Vector3(bot.x, bot.y, bot.z));
+            uvs.Add(new Vector2(0.5f, 1f));
+            int botRing = (rings - 1) * cols;
+            for (int c = 0; c < radialSegs; c++)
+            {
+                tris.Add(botCenter); tris.Add(botRing + c + 1); tris.Add(botRing + c);
+            }
+
+            var m = new Mesh { name = "SF4_EquineLimbLoft" };
+            m.vertices = verts.ToArray();
+            m.uv = uvs.ToArray();
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
         }
 
         private ParticleSystem BuildHoofEmbers(Transform parent)
@@ -361,17 +1019,18 @@ namespace BladeRift.SF4
             return ps;
         }
 
-        private Material MakePbr(Shader sh, string name, Color albedo, float metallic, float roughness, Color emission, float rim)
+        private Material MakePbr(Shader sh, string name, Color albedo, float metallic, float roughness, Color emission, float rim, bool doubleSided)
         {
             var m = new Material(sh) { name = name };
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", albedo);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
             if (m.HasProperty("_Roughness")) m.SetFloat("_Roughness", roughness);
             if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", emission);
-            if (m.HasProperty("_EdgeWearStrength")) m.SetFloat("_EdgeWearStrength", metallic > 0.5f ? 0.30f : 0f);
-            if (m.HasProperty("_AnisoHighlight")) m.SetFloat("_AnisoHighlight", metallic > 0.5f ? 0.28f : 0f);
+            if (m.HasProperty("_EdgeWearStrength")) m.SetFloat("_EdgeWearStrength", metallic > 0.5f ? 0.34f : 0f);
+            if (m.HasProperty("_AnisoHighlight")) m.SetFloat("_AnisoHighlight", metallic > 0.5f ? 0.26f : 0f);
             if (m.HasProperty("_RimIntensity")) m.SetFloat("_RimIntensity", rim);
             if (m.HasProperty("_RimColor")) m.SetColor("_RimColor", new Color(0.24f, 0.92f, 1.0f, 1f));
+            if (m.HasProperty("_Cull")) m.SetFloat("_Cull", (float)(doubleSided ? CullMode.Off : CullMode.Back));
             ownedMaterials.Add(m);
             return m;
         }
@@ -380,29 +1039,6 @@ namespace BladeRift.SF4
         {
             ownedMeshes.Add(m);
             return m;
-        }
-
-        private void AddPrimitive(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Quaternion rot, Material mat, bool castShadow)
-        {
-            var go = GameObject.CreatePrimitive(type);
-            go.name = name;
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = pos;
-            go.transform.localRotation = rot;
-            go.transform.localScale = scale;
-            var col = go.GetComponent<Collider>();
-            if (col != null)
-            {
-                if (Application.isPlaying) Object.Destroy(col);
-                else Object.DestroyImmediate(col);
-            }
-            var mr = go.GetComponent<MeshRenderer>();
-            if (mr != null)
-            {
-                mr.sharedMaterial = mat;
-                mr.shadowCastingMode = castShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
-                renderers.Add(mr);
-            }
         }
 
         private void AddCustomMesh(Mesh mesh, string name, Transform parent, Vector3 pos, Vector3 scale, Quaternion rot, Material mat, bool castShadow)
@@ -451,63 +1087,56 @@ namespace BladeRift.SF4
                 {
                     int a = i * stride + j;
                     int b = (i + 1) * stride + j;
-                    int c = (i + 1) * stride + j + 1;
-                    int d = i * stride + j + 1;
-                    tris[ti++] = a; tris[ti++] = c; tris[ti++] = b;
-                    tris[ti++] = a; tris[ti++] = d; tris[ti++] = c;
+                    tris[ti++] = a; tris[ti++] = b; tris[ti++] = a + 1;
+                    tris[ti++] = a + 1; tris[ti++] = b; tris[ti++] = b + 1;
                 }
             }
-            var mesh = new Mesh { name = "SF4_ProceduralTorus" };
-            mesh.vertices = verts;
-            mesh.normals = norms;
-            mesh.uv = uvs;
-            mesh.triangles = tris;
-            mesh.RecalculateBounds();
-            return mesh;
+            var m = new Mesh { name = "SF4_Torus" };
+            m.vertices = verts;
+            m.normals = norms;
+            m.uv = uvs;
+            m.triangles = tris;
+            m.RecalculateBounds();
+            return m;
         }
 
         public static Mesh BuildConeMesh(float bottomR, float topR, float height, int segs)
         {
-            int ringVerts = segs + 1;
-            var verts = new Vector3[ringVerts * 2 + 2];
-            var norms = new Vector3[ringVerts * 2 + 2];
-            var uvs = new Vector2[ringVerts * 2 + 2];
+            int vertCount = (segs + 1) * 2 + 2;
+            var verts = new Vector3[vertCount];
+            var uvs = new Vector2[vertCount];
             var tris = new List<int>(segs * 12);
-            float halfH = height * 0.5f;
-            float slope = (bottomR - topR) / Mathf.Max(0.001f, height);
-
+            float hy = height * 0.5f;
             for (int i = 0; i <= segs; i++)
             {
-                float a = (float)i / segs * Mathf.PI * 2f;
+                float u = (float)i / segs;
+                float a = u * Mathf.PI * 2f;
                 float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
-                Vector3 n = new Vector3(ca, slope, sa).normalized;
-                verts[i] = new Vector3(bottomR * ca, -halfH, bottomR * sa);
-                norms[i] = n;
-                uvs[i] = new Vector2((float)i / segs, 0f);
-                verts[ringVerts + i] = new Vector3(topR * ca, halfH, topR * sa);
-                norms[ringVerts + i] = n;
-                uvs[ringVerts + i] = new Vector2((float)i / segs, 1f);
+                verts[i * 2] = new Vector3(bottomR * ca, -hy, bottomR * sa);
+                uvs[i * 2] = new Vector2(u, 0f);
+                verts[i * 2 + 1] = new Vector3(topR * ca, hy, topR * sa);
+                uvs[i * 2 + 1] = new Vector2(u, 1f);
             }
-            int botCenter = ringVerts * 2;
+            int botCenter = (segs + 1) * 2;
             int topCenter = botCenter + 1;
-            verts[botCenter] = new Vector3(0f, -halfH, 0f); norms[botCenter] = Vector3.down; uvs[botCenter] = new Vector2(0.5f, 0f);
-            verts[topCenter] = new Vector3(0f, halfH, 0f); norms[topCenter] = Vector3.up; uvs[topCenter] = new Vector2(0.5f, 1f);
-
+            verts[botCenter] = new Vector3(0f, -hy, 0f);
+            verts[topCenter] = new Vector3(0f, hy, 0f);
             for (int i = 0; i < segs; i++)
             {
-                int b0 = i, b1 = i + 1, t0 = ringVerts + i, t1 = ringVerts + i + 1;
-                tris.Add(b0); tris.Add(t0); tris.Add(t1);
-                tris.Add(b0); tris.Add(t1); tris.Add(b1);
-                tris.Add(botCenter); tris.Add(b1); tris.Add(b0);
-                tris.Add(topCenter); tris.Add(t0); tris.Add(t1);
+                int a = i * 2;
+                int b = (i + 1) * 2;
+                tris.Add(a); tris.Add(a + 1); tris.Add(b);
+                tris.Add(a + 1); tris.Add(b + 1); tris.Add(b);
+                tris.Add(botCenter); tris.Add(a); tris.Add(b);
+                tris.Add(topCenter); tris.Add(b + 1); tris.Add(a + 1);
             }
-            var mesh = new Mesh { name = "SF4_ProceduralCone" };
-            mesh.vertices = verts;
-            mesh.normals = norms;
-            mesh.uv = uvs;
-            mesh.triangles = tris.ToArray();
-            mesh.RecalculateBounds();
-            return mesh;
+            var m = new Mesh { name = "SF4_Cone" };
+            m.vertices = verts;
+            m.uv = uvs;
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
         }
     }
 }
