@@ -119,6 +119,12 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     let banner: String
     let matchOver: Bool
     let winnerIndex: Int
+    let hitSeq: Int
+    let hitDmg: Int
+    let hitTarget: Int
+    let hitKind: Int
+    let hitScreenX: Double
+    let hitScreenY: Double
 
     init(
         p1Hp: Int,
@@ -143,7 +149,13 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         parryCount: Int = 0,
         banner: String,
         matchOver: Bool,
-        winnerIndex: Int
+        winnerIndex: Int,
+        hitSeq: Int = 0,
+        hitDmg: Int = 0,
+        hitTarget: Int = 1,
+        hitKind: Int = 0,
+        hitScreenX: Double = 0.5,
+        hitScreenY: Double = 0.44
     ) {
         self.p1Hp = p1Hp
         self.p1MaxHp = p1MaxHp
@@ -168,6 +180,12 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         self.banner = banner
         self.matchOver = matchOver
         self.winnerIndex = winnerIndex
+        self.hitSeq = hitSeq
+        self.hitDmg = hitDmg
+        self.hitTarget = hitTarget
+        self.hitKind = hitKind
+        self.hitScreenX = hitScreenX
+        self.hitScreenY = hitScreenY
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -176,6 +194,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case p1Wins, p2Wins, roundNumber
         case comboHits, comboDamage, maxCombo, counterHits, parryCount
         case banner, matchOver, winnerIndex
+        case hitSeq, hitDmg, hitTarget, hitKind, hitScreenX, hitScreenY
     }
 
     init(from decoder: Decoder) throws {
@@ -203,6 +222,12 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         banner = try c.decodeIfPresent(String.self, forKey: .banner) ?? ""
         matchOver = try c.decode(Bool.self, forKey: .matchOver)
         winnerIndex = try c.decode(Int.self, forKey: .winnerIndex)
+        hitSeq = try c.decodeIfPresent(Int.self, forKey: .hitSeq) ?? 0
+        hitDmg = try c.decodeIfPresent(Int.self, forKey: .hitDmg) ?? 0
+        hitTarget = try c.decodeIfPresent(Int.self, forKey: .hitTarget) ?? 1
+        hitKind = try c.decodeIfPresent(Int.self, forKey: .hitKind) ?? 0
+        hitScreenX = try c.decodeIfPresent(Double.self, forKey: .hitScreenX) ?? 0.5
+        hitScreenY = try c.decodeIfPresent(Double.self, forKey: .hitScreenY) ?? 0.44
     }
 }
 
@@ -555,9 +580,62 @@ struct DuelUnityArenaHostView: UIViewRepresentable {
     }
 }
 
+private struct UnityFloatingDamageItem: Identifiable, Equatable {
+    let id: Int
+    let text: String
+    let kind: Int
+    let normX: Double
+    let normY: Double
+}
+
+private struct UnityFloatingDamageView: View {
+    let item: UnityFloatingDamageItem
+    @State private var popped = false
+    @State private var faded = false
+
+    private var color: Color {
+        switch item.kind {
+        case 1: return Color(red: 1.0, green: 0.72, blue: 0.20) // Crit / Counter gold-orange
+        case 2: return Color(red: 1.0, green: 0.88, blue: 0.42) // Headshot amber-gold
+        case 3: return Color(red: 0.36, green: 0.94, blue: 1.0)  // Shadow / Ultimate ice-cyan
+        case 4: return Color(red: 1.0, green: 0.30, blue: 0.22) // Guard break crimson
+        case 5: return Color(red: 0.34, green: 0.96, blue: 0.56) // Lifesteal emerald
+        default: return Color(red: 0.98, green: 0.96, blue: 0.92) // Normal ivory
+        }
+    }
+
+    private var fontSize: CGFloat {
+        switch item.kind {
+        case 1, 3, 4: return 22
+        case 2: return 19
+        default: return 17
+        }
+    }
+
+    var body: some View {
+        Text(item.text)
+            .font(.system(size: fontSize, weight: .black, design: .rounded))
+            .foregroundStyle(color)
+            .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1.5)
+            .shadow(color: color.opacity(0.55), radius: 8, x: 0, y: 0)
+            .scaleEffect(popped ? 1.0 : 1.42)
+            .offset(y: faded ? -48 : (popped ? -14 : 0))
+            .opacity(faded ? 0 : 1)
+            .onAppear {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.58)) {
+                    popped = true
+                }
+                withAnimation(.easeOut(duration: 0.54).delay(0.18)) {
+                    faded = true
+                }
+            }
+            .allowsHitTesting(false)
+    }
+}
+
 /// Live SwiftUI HUD mirror driven by Unity `SF4CombatEngine` snapshots when Unity URP is active.
 /// Features SF4 delayed gold damage drain bars, guard integrity gauges, pulsing Shadow Energy,
-/// combo damage tracker, dynamic combat callout banners, and post-match telemetry summary.
+/// real-time floating damage popups, combo damage tracker, dynamic combat callout banners, and post-match telemetry summary.
 struct DuelUnityHudOverlay: View {
     let setup: DuelSetup
     let onExit: (() -> Void)?
@@ -566,6 +644,8 @@ struct DuelUnityHudOverlay: View {
     @State private var pauseOpen = false
     @State private var p1DrainRatio: Double = 1.0
     @State private var p2DrainRatio: Double = 1.0
+    @State private var damagePopups: [UnityFloatingDamageItem] = []
+    @State private var lastSeenHitSeq: Int = 0
 
     private var snap: DuelUnityHudSnapshot {
         unity.latestHud ?? DuelUnityHudSnapshot(
@@ -585,6 +665,17 @@ struct DuelUnityHudOverlay: View {
 
     var body: some View {
         ZStack {
+            GeometryReader { geo in
+                ForEach(damagePopups) { item in
+                    UnityFloatingDamageView(item: item)
+                        .position(
+                            x: geo.size.width * item.normX,
+                            y: geo.size.height * item.normY
+                        )
+                }
+            }
+            .allowsHitTesting(false)
+
             VStack(spacing: 8) {
                 topHudBar
                 if !snap.banner.isEmpty {
@@ -598,6 +689,36 @@ struct DuelUnityHudOverlay: View {
 
             if pauseOpen || snap.matchOver {
                 overlayModalCard
+            }
+        }
+        .onChange(of: snap.hitSeq) { newSeq in
+            guard newSeq > lastSeenHitSeq else { return }
+            lastSeenHitSeq = newSeq
+            let label: String
+            switch snap.hitKind {
+            case 1: label = "暴击 \(snap.hitDmg)!"
+            case 2: label = "头部 \(snap.hitDmg)"
+            case 3: label = "暗影 \(snap.hitDmg)"
+            case 4: label = "破防!"
+            case 5: label = "+\(snap.hitDmg)"
+            default: label = "\(snap.hitDmg)"
+            }
+            let jitterX = Double((newSeq % 5) - 2) * 0.018
+            let jitterY = Double((newSeq % 3) - 1) * 0.022
+            let item = UnityFloatingDamageItem(
+                id: newSeq,
+                text: label,
+                kind: snap.hitKind,
+                normX: min(0.88, max(0.12, snap.hitScreenX + jitterX)),
+                normY: min(0.76, max(0.20, snap.hitScreenY + jitterY))
+            )
+            damagePopups.append(item)
+            if damagePopups.count > 10 {
+                damagePopups.removeFirst(damagePopups.count - 10)
+            }
+            let seqToRemove = newSeq
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.78) {
+                damagePopups.removeAll { $0.id == seqToRemove }
             }
         }
         .onChange(of: snap.p1Hp) { _ in
@@ -623,6 +744,7 @@ struct DuelUnityHudOverlay: View {
         .onChange(of: snap.roundNumber) { _ in
             p1DrainRatio = p1HpRatio
             p2DrainRatio = p2HpRatio
+            damagePopups.removeAll()
         }
     }
 

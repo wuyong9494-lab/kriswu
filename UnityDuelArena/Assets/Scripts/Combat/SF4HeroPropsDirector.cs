@@ -561,10 +561,10 @@ namespace BladeRift.SF4
 
         // MARK: - Live Combat Props (Retainer Raid, 18-Link Bezier Chain, Monkey Pillar, Liu Shadow Dart)
 
-        public bool TriggerWuYongRetainerRaid(int idx, SF4FighterController owner, SF4FighterController opp, SF4VFXPool vfx)
+        public bool TriggerWuYongRetainerRaid(int idx, SF4FighterController owner, SF4FighterController opp, SF4VFXPool vfx, bool bypassCooldown = false)
         {
             if (companions[idx] == null) return false;
-            return companions[idx].TriggerRaid(owner, opp, vfx);
+            return companions[idx].TriggerRaid(owner, opp, vfx, bypassCooldown);
         }
 
         public void TriggerXuXiaoChain(int idx, SF4FighterController caster, SF4FighterController target, bool snagged)

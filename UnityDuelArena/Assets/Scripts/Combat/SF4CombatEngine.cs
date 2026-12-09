@@ -51,6 +51,21 @@ namespace BladeRift.SF4
         private string eventBanner = "";
         private float eventBannerTimer;
 
+        // Cinematic 0.92s KO Finisher slow-motion state
+        private bool koSequenceActive;
+        private float koSequenceRemaining;
+        private int koWinnerIndex = -1;
+
+        // Floating damage popup telemetry streamed to SwiftUI HUD (zero-GC scalar packet)
+        // hitKind: 0=normal, 1=crit/counter, 2=headshot, 3=shadow/ultimate, 4=guardBreak, 5=lifestealHeal
+        private int hitPopupSeq;
+        private int hitPopupDmg;
+        private int hitPopupTarget;
+        private int hitPopupKind;
+        private float hitPopupScreenX = 0.5f;
+        private float hitPopupScreenY = 0.44f;
+        private bool hitPopupDirty;
+
         // Tactical AI state (human reaction delay + 3x spam habit-counter)
         private MoveId lastPlayerMove = MoveId.None;
         private int playerRepeatCount;
@@ -69,6 +84,13 @@ namespace BladeRift.SF4
         public SF4FighterController[] Fighters => fighters;
         public int TickCount => tickCount;
         public int PrewarmFramesRemaining => prewarmFramesRemaining;
+        public bool IsKoSequenceActive => koSequenceActive;
+        public int HitPopupSeq => hitPopupSeq;
+        public int LastHitPopupDmg => hitPopupDmg;
+        public int LastHitPopupKind => hitPopupKind;
+        public int RoundNumber => roundNumber;
+        public bool IsMatchOver => matchOver;
+        public int[] Wins => wins;
 
         public void BeginMatch(
             MatchLaunchConfig cfg,
@@ -113,6 +135,16 @@ namespace BladeRift.SF4
             roundGongPlayed = false;
             eventBanner = "";
             eventBannerTimer = 0f;
+            koSequenceActive = false;
+            koSequenceRemaining = 0f;
+            koWinnerIndex = -1;
+            hitPopupSeq = 0;
+            hitPopupDmg = 0;
+            hitPopupTarget = 1;
+            hitPopupKind = 0;
+            hitPopupScreenX = 0.5f;
+            hitPopupScreenY = 0.44f;
+            hitPopupDirty = false;
 
             prewarmFramesRemaining = Mathf.Max(0, prewarmFrames);
             postPrewarmSafeFrames = 3;
@@ -262,7 +294,22 @@ namespace BladeRift.SF4
                 hitFeel.SkipIntro();
                 propsDirector?.EndIntroAndCleanup(fighters);
             }
-            StepSimulation60HzInternal(p1Input, p2Input);
+            if (koSequenceActive)
+            {
+                koSequenceRemaining -= FixedDt;
+                IntegratePhysicsAndFloorClamp(fighters[0], 0f);
+                IntegratePhysicsAndFloorClamp(fighters[1], 0f);
+                hitFeel?.Step(FixedDt, fighters[0].transform.position, fighters[0].Facing, fighters[0].Hero,
+                    fighters[1].transform.position, fighters[1].Facing, fighters[1].Hero, false);
+                if (koSequenceRemaining <= 0f)
+                {
+                    FinalizeKoOutcome();
+                }
+            }
+            else if (!matchOver)
+            {
+                StepSimulation60HzInternal(p1Input, p2Input);
+            }
             ApplyAntiClippingZSeparation();
             bool frozen = hitStopTicks > 0 || (hitFeel != null && hitFeel.IsTimeFrozen);
             for (int i = 0; i < 2; i++)
@@ -354,7 +401,31 @@ namespace BladeRift.SF4
             HeroId shadowHero = p1Shadow ? fighters[0].Hero : fighters[1].Hero;
             stageAtmosphere?.UpdateShadowLight(midFocus, SF4HeroCatalog.SignatureHdrColor(shadowHero), shadowWorld ? 1f : (p1Shadow || p2Shadow ? 0.35f : 0f));
 
-            if (!hitFeel.IsIntroActive && !hitFeel.IsTimeFrozen && !matchOver && useHostInput)
+            if (koSequenceActive)
+            {
+                koSequenceRemaining -= unscaledDt;
+                if (!hitFeel.IsTimeFrozen)
+                {
+                    float simDt = unscaledDt * hitFeel.SimulationTimeScale;
+                    fixedAccum += simDt;
+                    int steps = 0;
+                    while (fixedAccum >= FixedDt && steps < 2)
+                    {
+                        fixedAccum -= FixedDt;
+                        for (int i = 0; i < 2; i++)
+                        {
+                            if (fighters[i].KnockdownTicks > 0) fighters[i].KnockdownTicks--;
+                            IntegratePhysicsAndFloorClamp(fighters[i], 0f);
+                        }
+                        steps++;
+                    }
+                }
+                if (koSequenceRemaining <= 0f)
+                {
+                    FinalizeKoOutcome();
+                }
+            }
+            else if (!hitFeel.IsIntroActive && !hitFeel.IsTimeFrozen && !matchOver && useHostInput)
             {
                 float simDt = unscaledDt * (hitStopTicks > 0 ? 1f : hitFeel.SimulationTimeScale);
                 fixedAccum += simDt;
@@ -372,20 +443,41 @@ namespace BladeRift.SF4
 
             ApplyAntiClippingZSeparation();
             bool frozen = hitStopTicks > 0 || hitFeel.IsTimeFrozen;
-            float subframeTicks = (!hitFeel.IsIntroActive && !frozen) ? Mathf.Clamp01(fixedAccum / FixedDt) : 0f;
+            float subframeTicks = (!hitFeel.IsIntroActive && !frozen && !koSequenceActive) ? Mathf.Clamp01(fixedAccum / FixedDt) : 0f;
             float animScale = hitFeel.IsIntroActive ? hitFeel.IntroTimeScale : hitFeel.SimulationTimeScale;
             for (int i = 0; i < 2; i++)
             {
                 bool isWinner = matchOver && winnerIndex == i;
                 bool isLoser = matchOver && winnerIndex >= 0 && winnerIndex != i;
-                fighters[i].SyncLocomotionAnimation(hitFeel.IsIntroActive ? 0 : latestMoveX[i], isWinner, isLoser, subframeTicks);
+                fighters[i].SyncLocomotionAnimation((hitFeel.IsIntroActive || koSequenceActive) ? 0 : latestMoveX[i], isWinner, isLoser, subframeTicks);
                 fighters[i].UpdateVisuals(unscaledDt, shadowWorld ? 1f : 0f, frozen, animScale);
             }
 
-            if (tickCount % 3 == 0 && SF4NativeBridge.Instance != null)
+            if ((hitPopupDirty || tickCount % 3 == 0) && SF4NativeBridge.Instance != null)
             {
+                hitPopupDirty = false;
                 EmitHudSnapshot(p1Shadow, p2Shadow);
             }
+        }
+
+        private void RecordHitPopup(int targetIdx, int dmg, int kind, Vector3 worldPos)
+        {
+            hitPopupSeq++;
+            hitPopupTarget = targetIdx;
+            hitPopupDmg = dmg;
+            hitPopupKind = kind;
+            if (hitFeel != null && hitFeel.MainCamera != null)
+            {
+                Vector3 vp = hitFeel.MainCamera.WorldToViewportPoint(worldPos + Vector3.up * 0.25f);
+                hitPopupScreenX = Mathf.Clamp(vp.x, 0.14f, 0.86f);
+                hitPopupScreenY = Mathf.Clamp(1f - vp.y, 0.22f, 0.72f);
+            }
+            else
+            {
+                hitPopupScreenX = targetIdx == 0 ? 0.34f : 0.66f;
+                hitPopupScreenY = 0.44f;
+            }
+            hitPopupDirty = true;
         }
 
         private void ConsumeOneShotHostButtons()
@@ -433,7 +525,13 @@ namespace BladeRift.SF4
                 parryCount = parryCountP1,
                 banner = activeBanner,
                 matchOver = matchOver,
-                winnerIndex = winnerIndex
+                winnerIndex = winnerIndex,
+                hitSeq = hitPopupSeq,
+                hitDmg = hitPopupDmg,
+                hitTarget = hitPopupTarget,
+                hitKind = hitPopupKind,
+                hitScreenX = hitPopupScreenX,
+                hitScreenY = hitPopupScreenY
             });
         }
 
@@ -483,6 +581,12 @@ namespace BladeRift.SF4
             if (f.InvulnTicks > 0) f.InvulnTicks--;
             if (f.MonkeyAuraTicks > 0) f.MonkeyAuraTicks--;
             if (f.ShadowEmpowerTicks > 0) f.ShadowEmpowerTicks--;
+
+            // Continuous ambient aura particles for empowered states (Shadow Beast wisps, Monkey golden sparks, Dark Incarnation cyan embers)
+            if (tickCount % 5 == 0 && (f.IsBeastForm || f.MonkeyAuraTicks > 0 || f.ShadowEmpowerTicks > 0))
+            {
+                vfxPool?.SpawnAmbientHeroAuraTick(f.transform.position + Vector3.up * 1.04f, f.Hero, f.IsBeastForm);
+            }
 
             // Wu Yong Asynchronous Retainer Raid: usable even mid-attack or during hitstun!
             if (f.Hero == HeroId.WuYong && input.rangedPressed && propsDirector != null)
@@ -602,7 +706,7 @@ namespace BladeRift.SF4
                     f.IaidoChargeTicks++;
                     if (f.IaidoChargeTicks == 30)
                     {
-                        vfxPool?.SpawnSparkImpact(f.SampleStrikeLimbPosition(false), SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong), 1.25f, 0.25f, false);
+                        vfxPool?.SpawnUnblockableGlint(f.SampleStrikeLimbPosition(false));
                         SF4NativeBridge.Instance?.EmitSound("unblockableWarn", 0.88f, pan);
                         ShowCallout("居合蓄满！", 0.55f);
                     }
@@ -631,6 +735,17 @@ namespace BladeRift.SF4
             var data = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
             f.MoveAge++;
 
+            // SF4 Hyper-Armor onset platinum steel halo pulse!
+            if (data.armorStart >= 0 && f.MoveAge == data.armorStart)
+            {
+                vfxPool?.SpawnHyperArmorPulse(f.transform.position + Vector3.up * 1.12f);
+            }
+            // Trailing golden somersault clouds during Monkey King Ascension Plunge!
+            if (f.CurrentMove == MoveId.MonkeyAscensionPlunge && f.MoveAge % 4 == 0)
+            {
+                vfxPool?.SpawnGoldenCloud(f.transform.position + Vector3.up * 0.45f, 1.35f, 0.42f);
+            }
+
             // Seamless Hold-Weapon upgrade: holding weapon during early Jab morphs cleanly into Heavy (or Wu Yong Iaido Charge!)
             if (input.weaponHeldHeavy && f.CurrentMove == MoveId.Jab && f.MoveAge <= 18 && !f.MoveConnected)
             {
@@ -639,13 +754,14 @@ namespace BladeRift.SF4
                     f.CurrentMove = MoveId.None;
                     f.MoveAge = 0;
                     f.IaidoChargeTicks = 12;
+                    vfxPool?.SpawnUnblockableGlint(f.SampleStrikeLimbPosition(false));
                     SF4NativeBridge.Instance?.EmitSound("unblockableWarn", 0.82f, pan);
                 }
                 else
                 {
                     StartMove(idx, f, MoveId.Heavy);
                     SF4NativeBridge.Instance?.EmitSound("unblockableWarn", 0.82f, pan);
-                    vfxPool?.SpawnSparkImpact(f.SampleStrikeLimbPosition(false), new Color(2.4f, 1.3f, 0.35f, 1f), 0.9f, 0.20f, false);
+                    vfxPool?.SpawnUnblockableGlint(f.SampleStrikeLimbPosition(false));
                 }
                 return;
             }
@@ -974,7 +1090,7 @@ namespace BladeRift.SF4
 
             if (wantsPhase2)
             {
-                TriggerPhase2Ultimate(idx, f);
+                TriggerPhase2Ultimate(idx, f, opp);
                 return;
             }
 
@@ -1006,29 +1122,102 @@ namespace BladeRift.SF4
         private void TriggerDirectionalShadowArt(int idx, SF4FighterController f, MoveId art)
         {
             float pan = Mathf.Clamp(f.transform.position.x / 4.0f, -0.7f, 0.7f);
+            Color sig = SF4HeroCatalog.SignatureHdrColor(f.Hero);
             StartMove(idx, f, art);
-            if (art == MoveId.MonkeyHeavenlyPillar)
+
+            // Hero-differentiated Shadow Art signature onset VFX!
+            switch (art)
             {
-                propsDirector?.ShowSunDengPillar(idx, f.transform.position.x, 0.78f, vfxPool);
+                case MoveId.ShogunFierce:
+                case MoveId.ShogunDespotism:
+                    vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 1.12f, sig * 1.45f, 0.25f, 1.65f, 0.34f);
+                    vfxPool?.SpawnSlash3D(f.transform.position + new Vector3(f.Facing * 0.62f, 1.15f, 0f),
+                        Quaternion.Euler(-24f, f.Facing >= 0 ? 0f : 180f, 34f), sig * 1.4f, 1.35f, 0.30f, wide: false);
+                    vfxPool?.SpawnSlash3D(f.transform.position + new Vector3(f.Facing * 0.62f, 1.15f, -0.05f),
+                        Quaternion.Euler(22f, f.Facing >= 0 ? 0f : 180f, -34f), sig * 1.4f, 1.35f, 0.30f, wide: false);
+                    break;
+
+                case MoveId.LegionShadowForward:
+                case MoveId.LegionShadowDown:
+                    vfxPool?.SpawnLightning(f.transform.position + new Vector3(f.Facing * 0.55f, 1.40f, 0f), sig * 1.4f, 2.65f, 0.36f);
+                    vfxPool?.SpawnGroundFissure(f.transform.position + new Vector3(f.Facing * 0.85f, 0f, 0f), f.Facing, sig, 1.35f, 1.55f);
+                    vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 1.12f, sig * 1.4f, 0.30f, 1.85f, 0.36f);
+                    break;
+
+                case MoveId.MonkeyHeavenlyPillar:
+                    propsDirector?.ShowSunDengPillar(idx, f.transform.position.x, 0.95f, vfxPool);
+                    vfxPool?.SpawnLightning(f.transform.position + Vector3.up * 1.65f, sig * 1.5f, 3.0f, 0.38f);
+                    vfxPool?.SpawnGoldenCloud(f.transform.position + new Vector3(-0.6f, 0.35f, 0f), 1.95f, 0.66f);
+                    vfxPool?.SpawnGoldenCloud(f.transform.position + new Vector3(0.6f, 0.35f, 0f), 1.95f, 0.66f);
+                    vfxPool?.SpawnGroundFissure(f.transform.position, f.Facing, sig, 1.45f, 1.65f);
+                    break;
+
+                case MoveId.EmperorTransform:
+                case MoveId.EmperorBeastLunge:
+                case MoveId.EmperorBeastJump:
+                    vfxPool?.SpawnLightning(f.transform.position + Vector3.up * 1.45f, sig * 1.5f, 2.85f, 0.38f);
+                    vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 1.12f, new Color(2.4f, 0.48f, 3.2f, 1f), 0.28f, 1.95f, 0.38f);
+                    vfxPool?.SpawnBeastClawRip(f.transform.position + Vector3.up * 1.08f, f.Facing, heavy: true);
+                    break;
             }
-            vfxPool?.SpawnInkCloud(f.transform.position + Vector3.up * 1.0f, SF4HeroCatalog.SignatureHdrColor(f.Hero) * 0.9f, 1.95f, 0.58f);
+
+            vfxPool?.SpawnInkCloud(f.transform.position + Vector3.up * 1.0f, sig * 0.9f, 1.95f, 0.58f);
             ShowCallout(SF4HeroCatalog.ShadowArtBanner(f.Hero, art), 0.85f);
             SF4NativeBridge.Instance?.EmitSound("shadowActivate", 0.90f, pan);
             SF4NativeBridge.Instance?.EmitHaptic(1, 0.84f);
         }
 
-        private void TriggerPhase2Ultimate(int idx, SF4FighterController f)
+        private void TriggerPhase2Ultimate(int idx, SF4FighterController f, SF4FighterController opp)
         {
             float pan = Mathf.Clamp(f.transform.position.x / 4.0f, -0.7f, 0.7f);
+            Color sig = SF4HeroCatalog.SignatureHdrColor(f.Hero);
             f.Energy = 0;
-            if (f.Hero == HeroId.SunDeng)
-            {
-                f.MonkeyAuraTicks = 360;
-                propsDirector?.ShowSunDengPillar(idx, f.transform.position.x, 1.15f, vfxPool);
-            }
+
             StartMove(idx, f, MoveId.Phase2Ultimate);
             hitFeel?.TriggerPhase2Ultimate(idx, f.Facing, f.Hero);
             vfxPool?.SpawnUltimateSuperFlash(f.transform.position, f.Hero);
+
+            // Hero-specific Phase-2 Ultimate Signature Opening Spectacle!
+            switch (f.Hero)
+            {
+                case HeroId.WuYong:
+                    // 奥义 · 瞬狱杀: Summon Oni-Kabuto Retainer pincer ambush + icy X-cross Iaido slashes!
+                    propsDirector?.TriggerWuYongRetainerRaid(idx, f, opp, vfxPool, bypassCooldown: true);
+                    vfxPool?.SpawnSlash3D(f.transform.position + new Vector3(f.Facing * 0.7f, 1.18f, 0f),
+                        Quaternion.Euler(-28f, f.Facing >= 0 ? 0f : 180f, 38f), sig * 1.6f, 1.55f, 0.36f, wide: true);
+                    vfxPool?.SpawnSlash3D(f.transform.position + new Vector3(f.Facing * 0.7f, 1.18f, -0.06f),
+                        Quaternion.Euler(26f, f.Facing >= 0 ? 0f : 180f, -38f), sig * 1.6f, 1.55f, 0.36f, wide: true);
+                    SF4NativeBridge.Instance?.EmitSound("shunGokuSlash", 0.96f, pan);
+                    break;
+
+                case HeroId.XuXiao:
+                    // 奥义 · 军团裁决: Spectral chain shackle flash + twin cyan thunder pillars + massive fissure!
+                    propsDirector?.TriggerXuXiaoChain(idx, f, opp, true);
+                    vfxPool?.SpawnLightning(f.transform.position + new Vector3(-0.75f, 1.5f, 0f), sig * 1.5f, 3.1f, 0.44f);
+                    vfxPool?.SpawnLightning(f.transform.position + new Vector3(0.75f, 1.5f, 0f), sig * 1.5f, 3.1f, 0.44f);
+                    vfxPool?.SpawnGroundFissure(f.transform.position, f.Facing, sig, 1.65f, 2.0f);
+                    break;
+
+                case HeroId.SunDeng:
+                    // 奥义 · 擎天金箍: 1.53m Dragon Pillar + explosive golden somersault cloud sea + celestial thunderbolt!
+                    f.MonkeyAuraTicks = 360;
+                    propsDirector?.ShowSunDengPillar(idx, f.transform.position.x, 1.35f, vfxPool);
+                    vfxPool?.SpawnGoldenCloud(f.transform.position + new Vector3(-0.85f, 0.42f, 0.06f), 2.15f, 0.78f);
+                    vfxPool?.SpawnGoldenCloud(f.transform.position + new Vector3(0f, 0.65f, -0.04f), 2.35f, 0.82f);
+                    vfxPool?.SpawnGoldenCloud(f.transform.position + new Vector3(0.85f, 0.42f, 0.06f), 2.15f, 0.78f);
+                    vfxPool?.SpawnLightning(f.transform.position + Vector3.up * 1.6f, sig * 1.6f, 3.2f, 0.44f);
+                    break;
+
+                case HeroId.LiuQuanwei:
+                    // 奥义 · 虚空噬灭: 360° abyssal void vortex + dual violet lightning + triple Beast Claw Rip!
+                    vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 1.15f, new Color(2.8f, 0.55f, 3.8f, 1f), 0.30f, 2.45f, 0.45f);
+                    vfxPool?.SpawnLightning(f.transform.position + new Vector3(-0.6f, 1.55f, 0f), sig * 1.6f, 3.1f, 0.42f);
+                    vfxPool?.SpawnLightning(f.transform.position + new Vector3(0.6f, 1.55f, 0f), sig * 1.6f, 3.1f, 0.42f);
+                    vfxPool?.SpawnBeastClawRip(f.transform.position + Vector3.up * 1.10f, f.Facing, heavy: true);
+                    SF4NativeBridge.Instance?.EmitSound("emperorVoidRoar", 0.96f, pan);
+                    break;
+            }
+
             SF4NativeBridge.Instance?.EmitSound("phase2SlowMoBoom", 0.98f, pan);
             SF4NativeBridge.Instance?.EmitSound("shadowSubBass", 0.90f, pan);
             SF4NativeBridge.Instance?.EmitHaptic(2, 1.0f);
@@ -1091,7 +1280,8 @@ namespace BladeRift.SF4
 
             if (SF4HeroCatalog.IsKickMove(f.CurrentMove))
             {
-                SF4NativeBridge.Instance?.EmitSound("kickWhoosh", 0.72f, pan);
+                vfxPool?.SpawnKickWindArc(f.SampleStrikeLimbPosition(true), f.Facing, f.CurrentMove);
+                SF4NativeBridge.Instance?.EmitSound("kickWhoosh", 0.76f, pan);
                 return;
             }
             if (f.CurrentMove == MoveId.ThrowForward || f.CurrentMove == MoveId.ThrowBack || f.CurrentMove == MoveId.RollForward || f.CurrentMove == MoveId.RollBack || f.CurrentMove == MoveId.DashForward || f.CurrentMove == MoveId.DashBack)
@@ -1112,6 +1302,13 @@ namespace BladeRift.SF4
             };
             SF4NativeBridge.Instance?.EmitSound(swingCue, wide ? 0.88f : 0.72f, pan);
 
+            // Liu Quanwei Shadow Beast strikes tear the air with triple parallel violet-crimson claw arcs!
+            if (f.Hero == HeroId.LiuQuanwei && f.IsBeastForm)
+            {
+                vfxPool?.SpawnBeastClawRip(f.transform.position + Vector3.up * 1.08f, f.Facing, heavy: wide);
+                return;
+            }
+
             float pitch = f.CurrentMove == MoveId.WeaponUp ? -32f : (f.CurrentMove == MoveId.WeaponDown ? 24f : (wide ? 10f : -14f));
             float roll = f.CurrentMove == MoveId.Cross ? -22f : (wide ? -8f : 16f);
             Quaternion slashRot = Quaternion.Euler(pitch, f.Facing >= 0 ? 0f : 180f, roll);
@@ -1129,7 +1326,7 @@ namespace BladeRift.SF4
         {
             var owner = fighters[ownerIdx];
             var def = fighters[1 - ownerIdx];
-            if (def.Health <= 0 || def.InvulnTicks > 0) return;
+            if (def.Health <= 0 || def.InvulnTicks > 0 || koSequenceActive) return;
 
             int dmg = 340;
             def.Health = Mathf.Max(0, def.Health - dmg);
@@ -1149,6 +1346,8 @@ namespace BladeRift.SF4
             hitStopTicks = 7;
             hitFeel?.TriggerImpact(new Vector2(owner.Facing, 0.1f), true, false);
             vfxPool?.SpawnSparkImpact(contactPt, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong), 1.65f, 0.36f, heavy: true);
+            vfxPool?.SpawnStateRing(contactPt, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.4f, 0.22f, 1.35f, 0.26f);
+            RecordHitPopup(1 - ownerIdx, dmg, kind: 3, contactPt);
             float pan = Mathf.Clamp(contactPt.x / 4.0f, -0.7f, 0.7f);
             SF4NativeBridge.Instance?.EmitSound("hitHeavy", 0.90f, pan);
             SF4NativeBridge.Instance?.EmitHaptic(1, 0.85f);
@@ -1159,7 +1358,7 @@ namespace BladeRift.SF4
         {
             var owner = fighters[ownerIdx];
             var def = fighters[1 - ownerIdx];
-            if (def.Health <= 0 || def.InvulnTicks > 0) return;
+            if (def.Health <= 0 || def.InvulnTicks > 0 || koSequenceActive) return;
 
             float pan = Mathf.Clamp(contactPt.x / 4.0f, -0.7f, 0.7f);
             if (def.IsGuarding)
@@ -1187,6 +1386,7 @@ namespace BladeRift.SF4
 
             hitStopTicks = 5;
             vfxPool?.SpawnSparkImpact(contactPt, SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei), 1.35f, 0.30f, false);
+            RecordHitPopup(1 - ownerIdx, dmg, kind: 3, contactPt);
             SF4NativeBridge.Instance?.EmitSound("hitLight", 0.84f, pan);
             CheckDefeatOrRevive(ownerIdx, 1 - ownerIdx, pan);
         }
@@ -1207,7 +1407,7 @@ namespace BladeRift.SF4
                     b.Velocity = new Vector3(-b.Facing * 3.8f, 0f, 0f);
                     hitStopTicks = 7;
                     Vector3 mid = (a.transform.position + b.transform.position) * 0.5f + Vector3.up * 1.1f;
-                    vfxPool?.SpawnSparkImpact(mid, new Color(1.6f, 2.0f, 2.5f, 1f), 1.6f, 0.30f, true);
+                    vfxPool?.SpawnParryBurst(mid);
                     SF4NativeBridge.Instance?.EmitSound("bladeClashGrind", 0.90f, 0f);
                     SF4NativeBridge.Instance?.EmitHaptic(1, 0.85f);
                     ShowCallout("拆投！", 0.72f);
@@ -1231,7 +1431,7 @@ namespace BladeRift.SF4
             hitStopTicks = 9;
             Vector3 clashPt = (a.transform.position + b.transform.position) * 0.5f + Vector3.up * 1.15f;
             hitFeel?.TriggerImpact(Vector2.right, true, true);
-            vfxPool?.SpawnSparkImpact(clashPt, new Color(2.6f, 2.3f, 1.5f, 1f), 2.15f, 0.42f, true);
+            vfxPool?.SpawnBladeClashExplosion(clashPt);
             SF4NativeBridge.Instance?.EmitSound("bladeClashGrind", 0.96f, 0f);
             SF4NativeBridge.Instance?.EmitHaptic(2, 0.95f);
             ShowCallout("拼刀！", 0.78f);
@@ -1257,6 +1457,12 @@ namespace BladeRift.SF4
             if (data.invulnEnd > 0) f.InvulnTicks = Mathf.Max(f.InvulnTicks, data.invulnEnd);
             f.ResetBladeSample();
             f.PlayMoveAnimation(move);
+            if (data.breaksBlock && !data.isShadowSkill && !data.IsThrow)
+            {
+                vfxPool?.SpawnUnblockableGlint(f.SampleStrikeLimbPosition(data.IsKick));
+                float pan = Mathf.Clamp(f.transform.position.x / 4.0f, -0.7f, 0.7f);
+                SF4NativeBridge.Instance?.EmitSound("unblockableWarn", 0.80f, pan);
+            }
         }
 
         private void ResolveStrikes(int atkIdx, int defIdx)
@@ -1336,7 +1542,7 @@ namespace BladeRift.SF4
                 hitStopTicks = 7;
                 if (defIdx == 0) parryCountP1++;
                 hitFeel?.TriggerImpact(new Vector2(-atk.Facing, 0.2f), true, true);
-                vfxPool?.SpawnSparkImpact(contactPt, new Color(1.4f, 2.3f, 2.9f, 1f), 1.90f, 0.38f, heavy: true);
+                vfxPool?.SpawnParryBurst(contactPt);
                 SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.94f, pan);
                 SF4NativeBridge.Instance?.EmitHaptic(2, 0.95f);
                 ShowCallout("精准弹反！", 0.78f);
@@ -1354,7 +1560,9 @@ namespace BladeRift.SF4
                 // Liu Quanwei Beast Form 12% lifesteal on blocked claw strikes too!
                 if (atk.Hero == HeroId.LiuQuanwei && atk.IsBeastForm && !data.IsKick)
                 {
-                    atk.Health = Mathf.Min(atk.MaxHealth, atk.Health + Mathf.RoundToInt(data.damage * 0.12f));
+                    int heal = Mathf.RoundToInt(data.damage * 0.12f);
+                    atk.Health = Mathf.Min(atk.MaxHealth, atk.Health + heal);
+                    RecordHitPopup(atkIdx, heal, kind: 5, atk.transform.position + Vector3.up * 1.45f);
                 }
 
                 if (def.GuardMeter == 0)
@@ -1366,7 +1574,8 @@ namespace BladeRift.SF4
                     def.TriggerHitRecoil(atk.Facing, true, hitZone == HitZone.High, hitZone == HitZone.Low);
                     hitStopTicks = 8;
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0.1f), true, true);
-                    vfxPool?.SpawnSparkImpact(contactPt, new Color(2.5f, 0.45f, 0.25f, 1f), 2.0f, 0.40f, heavy: true);
+                    vfxPool?.SpawnGuardBreakShatter(contactPt, atk.Facing);
+                    RecordHitPopup(defIdx, 0, kind: 4, contactPt);
                     SF4NativeBridge.Instance?.EmitSound("guardBreak", 0.95f, pan);
                     ShowCallout("破 防！", 0.85f);
                 }
@@ -1411,6 +1620,8 @@ namespace BladeRift.SF4
                 def.TriggerHitRecoil(atk.Facing, false, false, false, armorAbsorbed: true);
                 hitStopTicks = 5;
                 vfxPool?.SpawnSparkImpact(contactPt, new Color(1.8f, 2.0f, 2.4f, 1f), 1.30f, 0.26f, false);
+                vfxPool?.SpawnHyperArmorPulse(def.transform.position + Vector3.up * 1.10f);
+                RecordHitPopup(defIdx, finalDmg, kind: 0, contactPt);
                 SF4NativeBridge.Instance?.EmitSound("blockClang", 0.88f, pan);
                 ShowCallout("霸 体！", 0.55f);
             }
@@ -1462,10 +1673,24 @@ namespace BladeRift.SF4
                 hitFeel?.TriggerImpact(new Vector2(atk.Facing, data.launches ? 0.4f : 0.1f), heavy, counterHit || data.isPhase2Ultimate);
                 vfxPool?.SpawnSparkImpact(contactPt, SF4HeroCatalog.SignatureHdrColor(atk.Hero), heavy ? 1.80f : 1.25f, heavy ? 0.38f : 0.28f, heavy || counterHit);
 
-                if (isFinalHitOfMove && (data.knocksDown || data.isPhase2Ultimate))
+                // Distinct visual feedback for Counter-Hit & multi-beat Hero Ultimates!
+                if (counterHit)
+                {
+                    vfxPool?.SpawnStateRing(contactPt, new Color(4.8f, 1.85f, 0.35f, 1f), 0.20f, 1.60f, 0.30f);
+                }
+                if (data.isPhase2Ultimate || data.isShadowSkill)
+                {
+                    SpawnHeroUltimateBeatVFX(atk, def, contactPt, atk.MoveHitsLanded, isFinalHitOfMove, pan);
+                }
+                else if (isFinalHitOfMove && data.knocksDown)
                 {
                     vfxPool?.SpawnGroundFissure(def.transform.position, atk.Facing, SF4HeroCatalog.SignatureHdrColor(atk.Hero));
                 }
+
+                // Stream live floating damage popup to SwiftUI HUD!
+                int popupKind = data.isPhase2Ultimate || data.isShadowSkill ? 3
+                    : (counterHit ? 1 : (hitZone == HitZone.High ? 2 : 0));
+                RecordHitPopup(defIdx, finalDmg, popupKind, contactPt);
 
                 if (data.IsThrow)
                     SF4NativeBridge.Instance?.EmitSound("throwSlam", 0.94f, pan);
@@ -1485,11 +1710,50 @@ namespace BladeRift.SF4
             CheckDefeatOrRevive(atkIdx, defIdx, pan);
         }
 
+        private void SpawnHeroUltimateBeatVFX(SF4FighterController atk, SF4FighterController def, Vector3 contactPt, int hitBeat, bool isFinalBeat, float pan)
+        {
+            Color sig = SF4HeroCatalog.SignatureHdrColor(atk.Hero);
+            switch (atk.Hero)
+            {
+                case HeroId.WuYong:
+                    float slashRoll = hitBeat == 1 ? 38f : (hitBeat == 2 ? -38f : 0f);
+                    float slashPitch = hitBeat == 1 ? -22f : (hitBeat == 2 ? 22f : 6f);
+                    vfxPool?.SpawnSlash3D(contactPt, Quaternion.Euler(slashPitch, atk.Facing >= 0 ? 0f : 180f, slashRoll),
+                        sig * 1.6f, isFinalBeat ? 1.55f : 1.25f, 0.32f, wide: isFinalBeat);
+                    if (isFinalBeat)
+                    {
+                        vfxPool?.SpawnStateRing(contactPt, sig * 1.8f, 0.24f, 1.95f, 0.36f);
+                        SF4NativeBridge.Instance?.EmitSound("shunGokuSlash", 0.95f, pan);
+                    }
+                    break;
+
+                case HeroId.XuXiao:
+                    vfxPool?.SpawnLightning(def.transform.position + Vector3.up * 1.45f, sig * 1.55f, isFinalBeat ? 3.2f : 2.4f, 0.36f);
+                    vfxPool?.SpawnGroundFissure(def.transform.position, atk.Facing, sig, isFinalBeat ? 1.60f : 1.20f, 1.85f);
+                    break;
+
+                case HeroId.SunDeng:
+                    vfxPool?.SpawnLightning(def.transform.position + Vector3.up * 1.55f, sig * 1.6f, isFinalBeat ? 3.2f : 2.5f, 0.36f);
+                    vfxPool?.SpawnGoldenCloud(def.transform.position + Vector3.up * 0.45f, isFinalBeat ? 2.20f : 1.65f, 0.62f);
+                    if (isFinalBeat) vfxPool?.SpawnGroundFissure(def.transform.position, atk.Facing, sig, 1.55f, 1.85f);
+                    break;
+
+                case HeroId.LiuQuanwei:
+                    vfxPool?.SpawnBeastClawRip(def.transform.position + Vector3.up * 1.08f, atk.Facing, heavy: isFinalBeat);
+                    if (isFinalBeat)
+                    {
+                        vfxPool?.SpawnLightning(def.transform.position + Vector3.up * 1.50f, sig * 1.6f, 3.0f, 0.38f);
+                        vfxPool?.SpawnGroundFissure(def.transform.position, atk.Facing, sig, 1.50f, 1.85f);
+                    }
+                    break;
+            }
+        }
+
         private void CheckDefeatOrRevive(int atkIdx, int defIdx, float pan)
         {
             var atk = fighters[atkIdx];
             var def = fighters[defIdx];
-            if (def.Health > 0) return;
+            if (def.Health > 0 || koSequenceActive) return;
 
             // Xu Xiao Passive: Dark Incarnation Revival (plays real `legion_revive` clip + explosion + 100% Shadow!)
             if (def.Hero == HeroId.XuXiao && !def.HasUsedDarkIncarnation)
@@ -1530,7 +1794,30 @@ namespace BladeRift.SF4
                 return;
             }
 
+            // SF4 Cinematic 0.92s KO Slow-Motion Finisher!
+            koSequenceActive = true;
+            koSequenceRemaining = 0.92f;
+            koWinnerIndex = atkIdx;
+            def.CurrentMove = MoveId.None;
+            def.KnockdownTicks = 96;
+            def.KnockdownInitialTicks = 96;
+            def.Velocity = new Vector3(atk.Facing * 4.4f, 3.6f, 0f);
+            def.TriggerHitRecoil(atk.Facing, heavy: true, highHit: true);
+            hitFeel?.TriggerKoFinish(atkIdx, defIdx, 0.92f);
+            vfxPool?.SpawnKoFinisherBurst(def.transform.position + Vector3.up * 1.05f, def.transform.position, atk.Facing, atk.Hero);
             SF4NativeBridge.Instance?.EmitSound("koFinishBoom", 0.98f, pan);
+            SF4NativeBridge.Instance?.EmitHaptic(2, 1.0f);
+        }
+
+        private void FinalizeKoOutcome()
+        {
+            if (!koSequenceActive) return;
+            koSequenceActive = false;
+            koSequenceRemaining = 0f;
+            hitFeel?.ClearKoFinish();
+
+            int atkIdx = Mathf.Clamp(koWinnerIndex, 0, 1);
+            var atk = fighters[atkIdx];
             wins[atkIdx]++;
             if (wins[atkIdx] >= 2)
             {

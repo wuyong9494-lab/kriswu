@@ -291,13 +291,13 @@ namespace BladeRift.SF4
             }
         }
 
-        public bool TriggerRaid(SF4FighterController owner, SF4FighterController target, SF4VFXPool vfx)
+        public bool TriggerRaid(SF4FighterController owner, SF4FighterController target, SF4VFXPool vfx, bool bypassCooldown = false)
         {
-            if (!IsRaidReady || owner == null || target == null) return false;
+            if ((!bypassCooldown && !IsRaidReady) || owner == null || target == null) return false;
             Phase = CompanionPhase.Windup;
             phaseTicks = 0;
             strikeHitApplied = false;
-            cooldownTicks = MaxCooldownTicks;
+            if (!bypassCooldown) cooldownTicks = MaxCooldownTicks;
             Facing = target.transform.position.x >= owner.transform.position.x ? 1f : -1f;
             vfx?.SpawnInkCloud(Root.transform.position + Vector3.up * 1.0f, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.85f, 1.45f, 0.45f);
             return true;

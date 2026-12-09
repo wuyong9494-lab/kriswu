@@ -137,6 +137,7 @@ namespace BladeRift.SF4
         private Transform soleLeftMarker;
         private Transform soleRightMarker;
         private Transform contactShadowDisc;
+        private SF4BladeRibbonTrail bladeTrail;
         private SF4SpringBone springBone;
         private HeroRigMetadata savedRigMeta;
 
@@ -170,15 +171,18 @@ namespace BladeRift.SF4
         private bool hitStopFrozenNow;
         private float tremorPhase;
         private float groundModelBaseY;
+        private float statePulseTime;
 
         private static readonly int ImpactFlashProp = Shader.PropertyToID("_ImpactFlash");
         private static readonly int ImpactFlashColorProp = Shader.PropertyToID("_ImpactFlashColor");
         private static readonly int ShadowBlendProp = Shader.PropertyToID("_ShadowWorldBlend");
         private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
+        private static readonly int RimIntensityProp = Shader.PropertyToID("_RimIntensity");
 
         public Transform LeftHandTransform => handLeftBone != null ? handLeftBone : spineBone;
         public Transform ChestTransform => chestBone != null ? chestBone : spineBone;
         public float BaseGroundModelY => groundModelBaseY;
+        public SF4BladeRibbonTrail ActiveBladeTrail => bladeTrail;
 
         public void Initialize(
             HeroId hero,
@@ -216,6 +220,8 @@ namespace BladeRift.SF4
 
             RefreshActiveRenderersAndSockets(loadedModel);
             BuildContactShadowDisc();
+            bladeTrail?.Dispose();
+            bladeTrail = new SF4BladeRibbonTrail(transform.parent != null ? transform.parent : transform, $"SF4_BladeTrail_{sideIndex}");
 
             springBone = gameObject.GetComponent<SF4SpringBone>() ?? gameObject.AddComponent<SF4SpringBone>();
             springBone.BindFromModel(modelRoot);
@@ -856,7 +862,17 @@ namespace BladeRift.SF4
             return tip;
         }
 
-        public void ResetBladeSample() => hasPrevBladeSample = false;
+        public void ResetBladeSample()
+        {
+            hasPrevBladeSample = false;
+            bladeTrail?.Clear();
+        }
+
+        private void OnDestroy()
+        {
+            bladeTrail?.Dispose();
+            bladeTrail = null;
+        }
 
         /// <summary>Returns the current world Y of the lowest physical boot sole marker (used by automated grounding verification).</summary>
         public float GetLowestSoleWorldY()
@@ -871,6 +887,7 @@ namespace BladeRift.SF4
         public void UpdateVisuals(float dt, float shadowWorldBlend, bool hitStopFrozen, float animTimeScale)
         {
             hitStopFrozenNow = hitStopFrozen;
+            statePulseTime += dt;
             float baseYaw = Facing >= 0f ? 90f : -90f;
             transform.rotation = Quaternion.Euler(0f, baseYaw + facingYawOffsetDeg, 0f);
 
@@ -925,22 +942,107 @@ namespace BladeRift.SF4
             crouchBlend = Mathf.MoveTowards(crouchBlend, targetCrouch, dt * 14f);
 
             impactFlashWeight = Mathf.MoveTowards(impactFlashWeight, 0f, dt * 6.0f);
-            bool hyperArmorNow = IsHyperArmored;
-            float effectiveFlash = hyperArmorNow ? Mathf.Max(impactFlashWeight, 0.44f) : impactFlashWeight;
-            Color effectiveFlashCol = hyperArmorNow && impactFlashWeight < 0.45f
-                ? new Color(1.65f, 1.78f, 2.05f, 1f)
-                : impactFlashColor;
 
-            float effectiveShadow = Mathf.Max(shadowWorldBlend, IsBeastForm ? 0.42f : (ShadowEmpowerTicks > 0 || MonkeyAuraTicks > 0 ? 0.28f : 0f));
+            // SF4 Signature Visual State Signals: Hyper-Armor Platinum Sheen, Unblockable/Iaido Crimson-Gold Glow, Shadow Rim!
+            bool hyperArmorNow = IsHyperArmored;
+            MoveFrameData curData = CurrentMove != MoveId.None
+                ? SF4HeroCatalog.FrameData(Hero, CurrentMove, IsBeastForm, MoveChargeTicks)
+                : default;
+            bool unblockableGlowNow = (CurrentMove != MoveId.None && curData.breaksBlock && MoveAge < curData.startup + curData.active)
+                || (Hero == HeroId.WuYong && IaidoChargeTicks >= 16);
+            bool shadowEmpowerNow = SF4HeroCatalog.IsShadowMove(CurrentMove) || IsBeastForm || ShadowEmpowerTicks > 0 || MonkeyAuraTicks > 0;
+            float pulse = 0.5f + 0.5f * Mathf.Sin(statePulseTime * 22f);
+
+            float effectiveFlash = impactFlashWeight;
+            Color effectiveFlashCol = impactFlashColor;
             Color rim = SF4HeroCatalog.SignatureHdrColor(Hero);
+            float rimIntensity = 0.22f;
+
+            if (hyperArmorNow)
+            {
+                effectiveFlash = Mathf.Max(effectiveFlash, 0.34f + 0.18f * pulse);
+                if (impactFlashWeight < 0.45f) effectiveFlashCol = new Color(1.95f, 2.15f, 2.45f, 1f);
+                rim = new Color(2.35f, 2.65f, 3.15f, 1f);
+                rimIntensity = 1.65f + 0.30f * pulse;
+            }
+            else if (unblockableGlowNow)
+            {
+                effectiveFlash = Mathf.Max(effectiveFlash, 0.24f + 0.16f * pulse);
+                if (impactFlashWeight < 0.40f) effectiveFlashCol = new Color(2.85f, 1.05f, 0.25f, 1f);
+                rim = new Color(3.60f, 1.25f, 0.28f, 1f);
+                rimIntensity = 1.48f + 0.32f * pulse;
+            }
+            else if (shadowEmpowerNow)
+            {
+                rimIntensity = IsBeastForm ? 1.15f : 0.92f;
+            }
+
+            float effectiveShadow = Mathf.Max(shadowWorldBlend, IsBeastForm ? 0.48f : (ShadowEmpowerTicks > 0 || MonkeyAuraTicks > 0 ? 0.32f : 0f));
             if (mpb == null) mpb = new MaterialPropertyBlock();
             mpb.SetFloat(ImpactFlashProp, effectiveFlash);
             mpb.SetColor(ImpactFlashColorProp, effectiveFlashCol);
             mpb.SetFloat(ShadowBlendProp, effectiveShadow);
             mpb.SetColor(RimColorProp, rim);
+            mpb.SetFloat(RimIntensityProp, rimIntensity);
             for (int i = 0; i < heroRenderers.Count; i++)
             {
                 if (heroRenderers[i] != null) heroRenderers[i].SetPropertyBlock(mpb);
+            }
+
+            // Live Dynamic 3D Weapon Blade Ribbon Trail sampled directly from real weapon base/tip bones!
+            if (bladeTrail != null)
+            {
+                bool emitWeaponTrail = !introPoseActive
+                    && CurrentMove != MoveId.None
+                    && !curData.IsKick && !curData.IsRoll && !curData.IsDash && !curData.IsThrow
+                    && CurrentMove != MoveId.Ranged
+                    && MoveAge >= Mathf.Max(1, curData.startup - 3)
+                    && MoveAge <= curData.startup + curData.active + 5;
+
+                if (emitWeaponTrail && !hitStopFrozen)
+                {
+                    Color trailCol;
+                    float trailLife;
+                    if (curData.isShadowSkill || curData.isPhase2Ultimate || ShadowEmpowerTicks > 0 || IsBeastForm)
+                    {
+                        trailCol = SF4HeroCatalog.SignatureHdrColor(Hero) * 1.95f;
+                        trailLife = 0.26f;
+                    }
+                    else if (curData.breaksBlock || CurrentMove == MoveId.Heavy || CurrentMove == MoveId.Finisher || MoveChargeTicks >= 18)
+                    {
+                        trailCol = new Color(3.65f, 1.55f, 0.38f, 1f);
+                        trailLife = 0.23f;
+                    }
+                    else
+                    {
+                        trailCol = Color.Lerp(new Color(2.35f, 2.55f, 2.90f, 1f), SF4HeroCatalog.SignatureHdrColor(Hero) * 1.55f, 0.45f);
+                        trailLife = 0.19f;
+                    }
+                    bladeTrail.SetStyle(trailCol, trailLife);
+                    SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);
+                    bladeTrail.PushSegment(bPos, tPos);
+                }
+
+                bladeTrail.StepAndRebuild(hitStopFrozen ? dt * 0.12f : dt);
+            }
+        }
+
+        private void SampleLiveBladeTip(out Vector3 curBase, out Vector3 curTip)
+        {
+            if (weaponBaseMarker != null && weaponTipMarker != null)
+            {
+                curBase = weaponBaseMarker.position;
+                curTip = weaponTipMarker.position;
+            }
+            else if (weaponBaseBone != null)
+            {
+                curBase = weaponBaseBone.position;
+                curTip = curBase + weaponBaseBone.up * 1.12f;
+            }
+            else
+            {
+                curBase = transform.position + new Vector3(Facing * 0.35f, 1.08f, 0f);
+                curTip = curBase + new Vector3(Facing * 1.15f, 0.08f, 0f);
             }
         }
 

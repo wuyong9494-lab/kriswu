@@ -33,7 +33,10 @@ namespace BladeRift.SF4.Editor
             None,
             XuXiaoWarhorseRiding,
             XuXiaoDismountDraw,
-            WuYongRetainerAndXuXiaoChain
+            WuYongRetainerAndXuXiaoChain,
+            BladeTrailAndParryClash,
+            UltimatesClawAndLightning,
+            GuardBreakKickAndArmor
         }
 
         [MenuItem("BladeRift SF4/3. Capture In-Game Visual Self-Check Screenshots")]
@@ -264,13 +267,78 @@ namespace BladeRift.SF4.Editor
                 special: ScenarioSpecial.WuYongRetainerAndXuXiaoChain
             );
 
+            // Shot 11 (NEW): Live 3D dynamic weapon blade ribbon trail + Perfect Parry ice-cyan burst + Blade Clash sparks!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "11_vfx_blade_trail_parry_clash.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.XuXiao,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.24f, -4.95f),
+                camLookAt: new Vector3(0f, 1.06f, 0f),
+                fov: 34.5f,
+                p1Clip: "heavy", p1ClipTime: 0.56f,
+                p2Clip: "guard", p2ClipTime: 0.25f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.12f,
+                failures: failures,
+                fighterHalfSep: 1.08f,
+                special: ScenarioSpecial.BladeTrailAndParryClash
+            );
+
+            // Shot 12 (NEW): Sun Deng Phase-2 Ultimate (Dragon Pillar + Golden Cloud Sea + Celestial Lightning) vs Liu Beast Triple Claw Rip!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "12_vfx_ultimates_claw_lightning.png"),
+                stage: StageThemeId.BambooShrine,
+                p1Hero: HeroId.SunDeng,
+                p2Hero: HeroId.LiuQuanwei,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.28f, -5.65f),
+                camLookAt: new Vector3(0f, 1.08f, 0f),
+                fov: 35.5f,
+                p1Clip: "monkey_climb_pillar", p1ClipTime: 0.45f,
+                p2Clip: "heavy", p2ClipTime: 0.48f,
+                showSlashVfx: false,
+                shadowWorld: true,
+                spawnRetainer: false,
+                minMeanLuma: 0.055f,
+                failures: failures,
+                p2BeastForm: true,
+                spawnMonkeyPillar: true,
+                fighterHalfSep: 1.38f,
+                special: ScenarioSpecial.UltimatesClawAndLightning
+            );
+
+            // Shot 13 (NEW): Xu Xiao Platinum Hyper-Armor + Unblockable Warning Ring vs Wu Yong Kick Wind Arc & Guard-Break Crimson Shatter!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "13_vfx_guardbreak_kick_armor.png"),
+                stage: StageThemeId.FrostBridge,
+                p1Hero: HeroId.XuXiao,
+                p2Hero: HeroId.WuYong,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.22f, -5.20f),
+                camLookAt: new Vector3(0f, 1.04f, 0f),
+                fov: 35.0f,
+                p1Clip: "heavy", p1ClipTime: 0.36f,
+                p2Clip: "kick_up", p2ClipTime: 0.44f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.12f,
+                failures: failures,
+                fighterHalfSep: 1.25f,
+                special: ScenarioSpecial.GuardBreakKickAndArmor
+            );
+
             // Restore clean main scene afterwards
             EditorSceneManager.OpenScene("Assets/Scenes/SF4Arena.unity", OpenSceneMode.Single);
             if (failures.Count > 0)
             {
                 throw new Exception("[SF4VisualSelfCheck] Visual quality gate failed:\n" + string.Join("\n", failures));
             }
-            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 10 IN-GAME SCREENSHOTS PASSED at {outDir}");
+            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 13 IN-GAME SCREENSHOTS PASSED at {outDir}");
         }
 
         // =====================================================================
@@ -454,6 +522,9 @@ namespace BladeRift.SF4.Editor
             // 4. Test Full 5.20s Round-1 Intro Choreography for ALL 4 Heroes (Prewarm Hold, No Stick-Drift Skip, Slow-Mo, Props, Grounding)!
             TestRound1IntroChoreography(HeroId.XuXiao, HeroId.WuYong, assetRoot, errors);
             TestRound1IntroChoreography(HeroId.SunDeng, HeroId.LiuQuanwei, assetRoot, errors);
+
+            // 5. Test New Flagship Upgrades: Live 3D Blade Ribbon Trail, Floating Damage Popups, Guard-Break/Parry, & 0.92s KO Slow-Mo Finisher!
+            TestCombatVfxHitFeelAndKoSlowMo(assetRoot, errors);
 
             if (errors.Count > 0)
             {
@@ -848,6 +919,86 @@ namespace BladeRift.SF4.Editor
             }
         }
 
+        private static void TestCombatVfxHitFeelAndKoSlowMo(string assetRoot, List<string> errors)
+        {
+            // A. Live 3D Blade Ribbon Trail + Floating Damage Popup + Guard Break + 0.92s Cinematic KO Slow-Mo Finisher!
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                h.PrepareCleanBout(1.30f);
+                int maxTrailVerts = 0;
+                for (int t = 0; t < 55; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                    if (h.P1.ActiveBladeTrail != null)
+                    {
+                        maxTrailVerts = Mathf.Max(maxTrailVerts, h.P1.ActiveBladeTrail.ActiveVertexCount);
+                    }
+                }
+                int emitted = h.P1.ActiveBladeTrail != null ? h.P1.ActiveBladeTrail.TotalSamplesEmitted : 0;
+                if (emitted < 4 || maxTrailVerts < 6)
+                {
+                    errors.Add($"BladeRibbonTrail FAILED: WuYong Heavy only emitted {emitted} samples / {maxTrailVerts} verts (expected >=4 samples, >=6 verts)!");
+                }
+                if (h.Engine.HitPopupSeq <= 0 || h.Engine.LastHitPopupDmg <= 0)
+                {
+                    errors.Add($"FloatingDamagePopup FAILED: seq={h.Engine.HitPopupSeq}, dmg={h.Engine.LastHitPopupDmg} after WuYong Heavy hit!");
+                }
+
+                // Guard Break verification: drop SunDeng guard meter low & crack it with Heavy!
+                h.PrepareCleanBout(1.30f);
+                h.P2.GuardMeter = 120;
+                bool sawGuardBreakPopup = false;
+                for (int t = 0; t < 55; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    var p2In = new FighterInputState { guardHeld = true };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.Engine.LastHitPopupKind == 4) sawGuardBreakPopup = true;
+                }
+                if (!sawGuardBreakPopup)
+                {
+                    errors.Add("GuardBreak FAILED: Guard-Break popup (hitKind=4) did not trigger when breaking 120-posture guard!");
+                }
+
+                // Cinematic 0.92s KO Slow-Mo Finisher verification (SunDeng has no cheat-death passive)
+                h.PrepareCleanBout(1.30f);
+                h.P2.Health = 80;
+                bool sawKoSlowMo = false;
+                bool sawHitFeelKo = false;
+                int roundBeforeKoDone = h.Engine.RoundNumber;
+                for (int t = 0; t < 130; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                    if (h.Engine.IsKoSequenceActive)
+                    {
+                        sawKoSlowMo = true;
+                        if (h.HitFeel.IsKoSlowMoActive) sawHitFeelKo = true;
+                        if (h.Engine.RoundNumber != roundBeforeKoDone)
+                        {
+                            errors.Add("KO Slow-Mo FAILED: Round incremented prematurely before 0.92s KO slow-mo finished!");
+                            break;
+                        }
+                    }
+                    if (h.P2.transform.position.y < -0.001f)
+                    {
+                        errors.Add($"KO Slow-Mo FAILED: Defeated fighter fell underground during KO launch (y={h.P2.transform.position.y:F3}m)!");
+                        break;
+                    }
+                }
+                if (!sawKoSlowMo || !sawHitFeelKo)
+                {
+                    errors.Add($"KO Slow-Mo FAILED: Did not enter cinematic KO slow-mo (engine={sawKoSlowMo}, hitFeel={sawHitFeelKo})!");
+                }
+                if (h.Engine.IsKoSequenceActive || h.Engine.Wins[0] != 1 || h.Engine.RoundNumber != 2)
+                {
+                    errors.Add($"KO Slow-Mo FAILED to settle cleanly into Round 2 (koActive={h.Engine.IsKoSequenceActive}, winsP1={h.Engine.Wins[0]}, round={h.Engine.RoundNumber})!");
+                }
+                Debug.Log($"[SF4AutoTest] Flagship VFX/Hit-Feel/KO suite verified: trailSamples={emitted}, maxTrailVerts={maxTrailVerts}, hitPopupSeq={h.Engine.HitPopupSeq}, koSlowMo={sawKoSlowMo}, roundAfterKo={h.Engine.RoundNumber} (errors={errors.Count})");
+            }
+        }
+
         private static void TestRound1IntroChoreography(HeroId p1Hero, HeroId p2Hero, string assetRoot, List<string> errors)
         {
             using var h = new TestHarness(p1Hero, p2Hero, assetRoot, prewarmFrames: 4);
@@ -1110,6 +1261,67 @@ namespace BladeRift.SF4.Editor
                 previewProps.PoseProceduralChain(chainRig, p0, p3, showShackle: true, u: 0.42f);
                 vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, 0f), SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao), 1.35f, 0.36f, heavy: true);
                 vfx?.SpawnSlash3D(new Vector3(-fighterHalfSep - 0.55f, 1.24f, 0.45f), Quaternion.Euler(14f, 0f, -12f), SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong), 0.72f, 0.28f, wide: false);
+            }
+            else if (special == ScenarioSpecial.BladeTrailAndParryClash)
+            {
+                // Step Wu Yong through 10 REAL consecutive Heavy odachi frames so SF4BladeRibbonTrail builds a genuine live curved ribbon!
+                p1.CurrentMove = MoveId.Heavy;
+                p1.PlayMoveAnimation(MoveId.Heavy);
+                var hd = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.Heavy, false);
+                int startTick = Mathf.Max(2, hd.startup - 3);
+                for (int k = 0; k < 10; k++)
+                {
+                    p1.MoveAge = startTick + k;
+                    p1.SyncLocomotionAnimation(0, false, false, 0f);
+                    p1.UpdateVisuals(0.016f, 0f, false, 1f);
+                    p1.ApplyPostAnimationPoseImmediate();
+                }
+                Vector3 clashPt = new Vector3(0.12f, 1.18f, 0f);
+                vfx?.SpawnParryBurst(clashPt);
+                vfx?.SpawnBladeClashExplosion(clashPt + new Vector3(0.08f, -0.05f, 0f));
+                p2.TriggerGuardImpactFlash();
+                p2.UpdateVisuals(0.016f, 0f, false, 1f);
+            }
+            else if (special == ScenarioSpecial.UltimatesClawAndLightning)
+            {
+                Color goldSig = SF4HeroCatalog.SignatureHdrColor(HeroId.SunDeng);
+                Color beastSig = SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei);
+                Vector3 sunPos = p1.transform.position;
+                Vector3 beastPos = p2.transform.position;
+                p1.MonkeyAuraTicks = 240;
+                p1.UpdateVisuals(0.016f, 1f, false, 1f);
+                p2.UpdateVisuals(0.016f, 1f, false, 1f);
+                // Sun Deng Phase-2 Ultimate: Golden Sky Beam + Somersault Cloud Sea + Celestial Lightning + Ground Fissure!
+                vfx?.SpawnUltimateSuperFlash(sunPos, HeroId.SunDeng);
+                vfx?.SpawnGoldenCloud(sunPos + new Vector3(-0.70f, 0.40f, 0.05f), 2.0f, 0.72f);
+                vfx?.SpawnGoldenCloud(sunPos + new Vector3(0.55f, 0.50f, -0.05f), 2.15f, 0.72f);
+                vfx?.SpawnLightning(sunPos + new Vector3(0.35f, 1.55f, 0f), goldSig * 1.6f, 3.1f, 0.42f);
+                vfx?.SpawnGroundFissure(sunPos, 1f, goldSig, 1.45f, 1.85f);
+                // Liu Quanwei Shadow Beast: Triple Parallel Violet-Crimson Claw Rip + Abyssal Lightning + Smoke Vortex!
+                vfx?.SpawnBeastClawRip(beastPos + Vector3.up * 1.08f, -1f, heavy: true);
+                vfx?.SpawnLightning(beastPos + new Vector3(-0.30f, 1.48f, 0f), beastSig * 1.55f, 2.8f, 0.38f);
+                vfx?.SpawnStateRing(beastPos + Vector3.up * 1.12f, new Color(2.8f, 0.52f, 3.6f, 1f), 0.30f, 1.95f, 0.40f);
+            }
+            else if (special == ScenarioSpecial.GuardBreakKickAndArmor)
+            {
+                // Xu Xiao real Hyper-Armor platinum steel sheen + Unblockable crimson-gold warning ring + live greatsword ribbon!
+                p1.CurrentMove = MoveId.Heavy;
+                p1.PlayMoveAnimation(MoveId.Heavy);
+                var xd = SF4HeroCatalog.FrameData(HeroId.XuXiao, MoveId.Heavy, false);
+                int armorTick = xd.armorStart >= 0 ? xd.armorStart : 4;
+                for (int k = 0; k < 8; k++)
+                {
+                    p1.MoveAge = Mathf.Max(2, armorTick) + k;
+                    p1.SyncLocomotionAnimation(0, false, false, 0f);
+                    p1.UpdateVisuals(0.016f, 0f, false, 1f);
+                    p1.ApplyPostAnimationPoseImmediate();
+                }
+                vfx?.SpawnHyperArmorPulse(p1.transform.position + Vector3.up * 1.12f);
+                vfx?.SpawnUnblockableGlint(p1.SampleStrikeLimbPosition(false));
+                vfx?.SpawnGroundFissure(p1.transform.position, 1f, SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao), 1.35f, 1.75f);
+                // Wu Yong High Kick Wind Arc + Guard-Break Crimson-Orange Double-Ring Shatter!
+                vfx?.SpawnKickWindArc(p2.SampleStrikeLimbPosition(true), -1f, MoveId.KickUp);
+                vfx?.SpawnGuardBreakShatter(new Vector3(0.32f, 1.12f, 0f), 1f);
             }
 
             if (vfx != null)

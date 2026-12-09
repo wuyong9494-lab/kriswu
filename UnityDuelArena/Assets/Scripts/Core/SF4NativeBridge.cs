@@ -60,6 +60,12 @@ namespace BladeRift.SF4
             public string banner;
             public bool matchOver;
             public int winnerIndex;
+            public int hitSeq;
+            public int hitDmg;
+            public int hitTarget;
+            public int hitKind;
+            public float hitScreenX;
+            public float hitScreenY;
         }
 
 #if UNITY_IOS && !UNITY_EDITOR

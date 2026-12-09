@@ -48,6 +48,13 @@ namespace BladeRift.SF4
         private float slowMoRemaining;
         private float slowMoScale = 0.22f;
 
+        private bool koCinematicActive;
+        private float koCinematicElapsed;
+        private float koCinematicDuration = 0.92f;
+        private int koWinnerIdx;
+        private int koLoserIdx = 1;
+        public bool IsKoSlowMoActive => koCinematicActive;
+
         private float introSlowMoRemaining;
         private float introSlowMoTarget = 0.40f;
 
@@ -130,6 +137,8 @@ namespace BladeRift.SF4
 
         public void StartRoundIntro(int roundNum)
         {
+            koCinematicActive = false;
+            koCinematicElapsed = 0f;
             introRoundNumber = Mathf.Max(1, roundNum);
             introActive = true;
             introElapsed = 0f;
@@ -177,6 +186,33 @@ namespace BladeRift.SF4
                 slowMoScale = 0.38f;
                 slowMoRemaining = Mathf.Max(slowMoRemaining, 0.14f);
             }
+        }
+
+        public void TriggerKoFinish(int winnerIdx, int loserIdx, float durationSec = 0.92f)
+        {
+            koCinematicActive = true;
+            koCinematicElapsed = 0f;
+            koCinematicDuration = Mathf.Max(0.45f, durationSec);
+            koWinnerIdx = winnerIdx;
+            koLoserIdx = loserIdx;
+            ultimateFreezeRemaining = Mathf.Max(ultimateFreezeRemaining, 0.14f);
+            slowMoScale = 0.24f;
+            slowMoRemaining = Mathf.Max(slowMoRemaining, koCinematicDuration - 0.10f);
+            shakeDir = new Vector2(winnerIdx == 0 ? 1f : -1f, 0.35f).normalized;
+            shakeAmp = Mathf.Max(shakeAmp, 0.22f);
+            rollKick = (winnerIdx == 0 ? 1f : -1f) * 3.1f;
+            fovPunch = Mathf.Max(fovPunch, 3.8f);
+            impactPulse = 1.0f;
+            chromaPulse = 0.92f;
+            ActiveBanner = "一 击 决 胜！";
+        }
+
+        public void ClearKoFinish()
+        {
+            koCinematicActive = false;
+            koCinematicElapsed = 0f;
+            slowMoRemaining = 0f;
+            ultimateFreezeRemaining = 0f;
         }
 
         public void TriggerPhase2Ultimate(int casterIndex, float facing, HeroId hero)
@@ -261,6 +297,15 @@ namespace BladeRift.SF4
                 if (Mathf.Abs(1f - SimulationTimeScale) < 0.02f) SimulationTimeScale = 1f;
             }
 
+            if (koCinematicActive)
+            {
+                koCinematicElapsed += unscaledDt;
+                if (koCinematicElapsed >= koCinematicDuration)
+                {
+                    koCinematicActive = false;
+                }
+            }
+
             if (ultimateOrbitActive)
             {
                 ultimateOrbitElapsed += unscaledDt;
@@ -285,21 +330,22 @@ namespace BladeRift.SF4
             rollKick = Mathf.Lerp(rollKick, 0f, 1f - Mathf.Exp(-14f * unscaledDt));
             fovPunch = Mathf.Lerp(fovPunch, 0f, 1f - Mathf.Exp(-10f * unscaledDt));
 
+            float koBoost = koCinematicActive ? 0.16f : 0f;
             if (bloom != null)
             {
-                bloom.intensity.Override(0.52f + impactPulse * 0.78f + shadowWorldBlend * 0.42f);
+                bloom.intensity.Override(0.52f + impactPulse * 0.78f + shadowWorldBlend * 0.42f + koBoost * 1.2f);
                 bloom.threshold.Override(Mathf.Lerp(1.04f, 0.76f, Mathf.Max(impactPulse, shadowWorldBlend * 0.65f)));
             }
             if (chroma != null) chroma.intensity.Override(Mathf.Clamp01(chromaPulse));
-            if (vignette != null) vignette.intensity.Override(0.24f + shadowWorldBlend * 0.22f + impactPulse * 0.16f + (introSlowMoRemaining > 0f ? 0.08f : 0f));
+            if (vignette != null) vignette.intensity.Override(0.24f + shadowWorldBlend * 0.22f + impactPulse * 0.16f + koBoost + (introSlowMoRemaining > 0f ? 0.08f : 0f));
             if (colorAdjust != null)
             {
-                colorAdjust.saturation.Override(Mathf.Lerp(8f, -38f, shadowWorldBlend));
-                colorAdjust.contrast.Override(14f + shadowWorldBlend * 14f + impactPulse * 10f);
+                colorAdjust.saturation.Override(Mathf.Lerp(8f, -38f, shadowWorldBlend) - (koCinematicActive ? 14f : 0f));
+                colorAdjust.contrast.Override(14f + shadowWorldBlend * 14f + impactPulse * 10f + (koCinematicActive ? 10f : 0f));
                 colorAdjust.postExposure.Override(0.02f - shadowWorldBlend * 0.12f + impactPulse * 0.14f);
             }
 
-            // 4. Camera Framing (Battle / Dual-Spotlight 5.20s Intro / 3-Phase Ultimate Orbit)
+            // 4. Camera Framing (Battle / KO Finisher / Dual-Spotlight 5.20s Intro / 3-Phase Ultimate Orbit)
             UpdateCamera(unscaledDt, p1Pos, p1Facing, p1Hero, p2Pos, p2Facing, p2Hero);
             SetDepthOfFieldForCameraDistance(Mathf.Abs(MainCamera.transform.position.z));
         }
@@ -320,7 +366,20 @@ namespace BladeRift.SF4
             Vector3 lookAt = smoothedFocus;
             float fov = BaseFov - fovPunch;
 
-            if (ultimateOrbitActive)
+            if (koCinematicActive)
+            {
+                Vector3 loser = koLoserIdx == 0 ? p1 : p2;
+                Vector3 winner = koWinnerIdx == 0 ? p1 : p2;
+                float u = Mathf.Clamp01(koCinematicElapsed / Mathf.Max(0.1f, koCinematicDuration));
+                float e = 1f - Mathf.Pow(1f - Mathf.Min(1f, u * 2.2f), 3f);
+                float dir = koWinnerIdx == 0 ? 1f : -1f;
+                float ang = dir * Mathf.Lerp(0.18f, 0.34f, u);
+                float rad = Mathf.Lerp(smoothedCamZ, 3.25f, e);
+                lookAt = Vector3.Lerp(battleLook, Vector3.Lerp(winner, loser, 0.62f) + Vector3.up * (0.86f + loser.y * 0.35f), e);
+                camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(battlePos.y, 0.94f + loser.y * 0.25f, e), -Mathf.Cos(ang) * rad);
+                fov = BaseFov - 4.0f * e - fovPunch * 0.4f;
+            }
+            else if (ultimateOrbitActive)
             {
                 Vector3 caster = ultimateCasterIdx == 0 ? p1 : p2;
                 Vector3 victim = ultimateCasterIdx == 0 ? p2 : p1;
