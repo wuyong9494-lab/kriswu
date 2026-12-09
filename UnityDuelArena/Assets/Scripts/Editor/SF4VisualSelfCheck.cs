@@ -1247,6 +1247,8 @@ namespace BladeRift.SF4.Editor
                 }
                 h.P1.transform.position = new Vector3(-0.63f, 0f, 0f);
                 h.P2.transform.position = new Vector3(0.63f, 0f, 0f);
+                h.P2.IsMonkeyPerched = false;
+                h.P2.MonkeyPerchTicks = 0;
                 h.P2.Health = 80;
                 h.P2.StunTicks = 30;
                 h.P2.StunInitialTicks = 30;

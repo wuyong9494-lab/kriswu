@@ -363,6 +363,7 @@ namespace BladeRift.SF4
             }
             comboCount[0] = 0; comboCount[1] = 0;
             comboDamage[0] = 0; comboDamage[1] = 0;
+            aiDecisionCooldown = 14;
             propsDirector?.ResetRoundCombatProps(fighters);
             hudDirty = true;
         }
@@ -535,7 +536,7 @@ namespace BladeRift.SF4
                 koSequenceRemaining -= unscaledDt;
                 if (!hitFeel.IsTimeFrozen)
                 {
-                    float simDt = unscaledDt * Mathf.Max(0.18f, hitFeel.SimulationTimeScale);
+                    float simDt = unscaledDt * Mathf.Max(0.42f, hitFeel.SimulationTimeScale);
                     fixedAccum += simDt;
                     int steps = 0;
                     while (fixedAccum >= FixedDt && steps < 2)
@@ -2654,7 +2655,7 @@ namespace BladeRift.SF4
             def.KnockdownTicks = 96;
             def.KnockdownInitialTicks = 96;
             def.KnockdownBouncePending = true;
-            def.Velocity = new Vector3(atk.Facing * 4.4f, 3.6f, 0f);
+            def.Velocity = new Vector3(atk.Facing * 3.8f, 1.45f, 0f);
             def.TriggerHitRecoil(atk.Facing, heavy: true, highHit: false);
             hitFeel?.TriggerKoFinish(atkIdx, defIdx, 0.92f);
             vfxPool?.SpawnKoFinisherBurst(def.transform.position + Vector3.up * 1.05f, def.transform.position, atk.Facing, atk.Hero);
