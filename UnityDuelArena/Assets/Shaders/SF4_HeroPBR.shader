@@ -165,6 +165,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // CRITICAL PORTRAIT & WARHORSE FIX: Donor photogrammetry heads & warhorse barding/hair contain inverted-winding
                 // triangles whose vertex NORMALs are already outward! Never flip geoN inward on skin or _PreserveOutwardNormal meshes!
                 half skinWrap = max(0.0h, (half)_SkinWrap);
+                half isSkinMask = step(0.05h, skinWrap);
                 half preserveOutward = step(0.05h, max(skinWrap, (half)_PreserveOutwardNormal));
                 half3 vfaceN = IS_FRONT_VFACE(facing, geoN, -geoN);
                 geoN = (half3)SafeNormalize(lerp(vfaceN, geoN, preserveOutward));
