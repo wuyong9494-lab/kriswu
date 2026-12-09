@@ -1074,28 +1074,29 @@ namespace BladeRift.SF4
 
         private void ApplyMountedStraddlePose(float w)
         {
-            // Port of DuelCharacterIKAndCloth.applyMountedStraddlePose (calibrated for Unity left-handed axes):
-            // Pitches thighs forward (-43.5°), splays knees OUTWARD around horse barrel (±30°), drops shins into stirrups (+49°)!
+            // Calibrated for real 39-bone sculpted warhorse (`DuelProp_LegionWarhorse.glb`) & Xu Xiao's idle stance:
+            // Xu Xiao's idle has left leg forward (~22°) and right leg back (~16°); compensate asymmetrically so BOTH
+            // thighs straddle the crimson saddle flaps symmetrically (±28° splay, zero shoulder clip) and BOTH boots sit in the gold stirrups!
             float fSign = Facing >= 0f ? 1f : -1f;
             Vector3 pitchAxis = new Vector3(0f, 0f, -fSign);
             Vector3 splayAxis = new Vector3(fSign, 0f, 0f);
             if (thighLeftBone != null)
             {
-                ApplyWorldDeltaRotation(thighLeftBone, -43.5f * w, pitchAxis);
-                ApplyWorldDeltaRotation(thighLeftBone, -24.0f * w, splayAxis);
+                ApplyWorldDeltaRotation(thighLeftBone, -20.0f * w, pitchAxis);
+                ApplyWorldDeltaRotation(thighLeftBone, -28.0f * w, splayAxis);
             }
             if (kneeLeftBone != null)
             {
-                ApplyWorldDeltaRotation(kneeLeftBone, 49.0f * w, pitchAxis);
+                ApplyWorldDeltaRotation(kneeLeftBone, 54.0f * w, pitchAxis);
             }
             if (thighRightBone != null)
             {
-                ApplyWorldDeltaRotation(thighRightBone, -43.5f * w, pitchAxis);
-                ApplyWorldDeltaRotation(thighRightBone, 24.0f * w, splayAxis);
+                ApplyWorldDeltaRotation(thighRightBone, -48.0f * w, pitchAxis);
+                ApplyWorldDeltaRotation(thighRightBone, 28.0f * w, splayAxis);
             }
             if (kneeRightBone != null)
             {
-                ApplyWorldDeltaRotation(kneeRightBone, 49.0f * w, pitchAxis);
+                ApplyWorldDeltaRotation(kneeRightBone, 56.0f * w, pitchAxis);
             }
         }
 

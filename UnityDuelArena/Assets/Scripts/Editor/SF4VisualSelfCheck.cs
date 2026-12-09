@@ -1079,7 +1079,7 @@ namespace BladeRift.SF4.Editor
                 float gallopT = 0.08f;
                 float bob = Mathf.Abs(Mathf.Sin(gallopT * 17.5f)) * 0.12f;
                 previewHorse?.PoseGallop(hx, 1f, gallopT, dissolve: 0f);
-                p1.transform.position = new Vector3(hx - 0.16f, 0.68f + bob, 0.08f);
+                p1.transform.position = new Vector3(hx - 0.08f, 0.72f + bob, 0.08f);
                 p1.SetIntroPose("idle", 0.22f, riderWeight: 1.0f, armRaiseDeg: -14f, torsoLeanDeg: 10f, opacity: 1f);
                 p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 p1.ApplyPostAnimationPoseImmediate();

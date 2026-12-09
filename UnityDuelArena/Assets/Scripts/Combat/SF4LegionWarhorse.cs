@@ -345,8 +345,8 @@ namespace BladeRift.SF4
             ResetToRestPose();
             Vector3 pitchAxis = Root.transform.right;
 
-            // Lift the entire horse body around hindquarters Pelvis (-38° lifts torso skyward!)
-            float rearDeg = 38.0f * rearEase;
+            // Lift the entire horse body around hindquarters Pelvis (-33° lifts torso skyward while keeping ears cleanly framed!)
+            float rearDeg = 33.0f * rearEase;
             RotateWorld(pelvisBone, -rearDeg, pitchAxis);
             RotateWorld(spine1Bone, -4.0f * rearEase, pitchAxis);
             RotateWorld(spine2Bone, -4.0f * rearEase, pitchAxis);
