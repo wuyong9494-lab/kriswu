@@ -153,6 +153,10 @@ final class DuelSession: ObservableObject {
     private var taps: DuelGame.Buttons = []
     private var weaponInput = DuelWeaponInput()
     private var physicalInput = DuelPhysicalInput()
+    var combinedStickDirection: (x: Int, y: Int) {
+        let c = physicalInput.combined
+        return (c.x, c.y)
+    }
     private(set) var weaponAssets: DuelWeaponAssets?
     private(set) var preparedResources: DuelNetworkPreparedResources?
     private var preparedLocalPalace: DuelStageAsset.PreparedPalace?
@@ -5185,7 +5189,7 @@ struct DuelWeaponControls: UIViewRepresentable {
         let wakeupReady = snap?.p1WakeupReady ?? false
         let matchOver = (snap?.matchOver ?? false) || (DuelUnityRuntime.shared.lastMatchWinnerIndex != nil)
         let throwMode = snap?.p1ThrowMode ?? 0
-        let stick = session.physicalInput.combined
+        let stick = session.combinedStickDirection
         let shadowReady = energy >= 50 && !matchOver
         let stickDirHint = (shadowReady && !ultReady) ? (stick.y < 0 ? 1 : (stick.x != 0 ? 2 : 0)) : 0
 

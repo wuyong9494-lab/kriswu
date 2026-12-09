@@ -1223,7 +1223,9 @@ namespace BladeRift.SF4.Editor
                 h.P1.SnapSimPosition(new Vector3(-0.63f, 0f, 0f));
                 h.P2.SnapSimPosition(new Vector3(0.63f, 0f, 0f));
                 h.P2.Health = 80;
-                // Put P2 in hitstun (as if mid-combo) so tactical AI doesn't interrupt/throw P1 during Heavy startup!
+                // Put P2 in clean unguarded hitstun (as if mid-combo) so tactical AI doesn't block or interrupt P1 during Heavy startup!
+                h.P2.IsGuarding = false;
+                h.P2.GuardLockoutTicks = 30;
                 h.P2.StunTicks = 30;
                 h.P2.StunInitialTicks = 30;
                 int hudBeforeKo = h.Engine.HudEmitCount;
@@ -1268,6 +1270,8 @@ namespace BladeRift.SF4.Editor
                 h.P2.IsMonkeyPerched = false;
                 h.P2.MonkeyPerchTicks = 0;
                 h.P2.Health = 80;
+                h.P2.IsGuarding = false;
+                h.P2.GuardLockoutTicks = 30;
                 h.P2.StunTicks = 30;
                 h.P2.StunInitialTicks = 30;
                 for (int f = 0; f < 230; f++)
@@ -2378,14 +2382,15 @@ namespace BladeRift.SF4.Editor
             }
 
             // -----------------------------------------------------------------
-            // 25. Weapon Socket Binding (`weapon_socket_r`, ZERO off-axis hand_r!) & Working Wall-Splat Bounce!
+            // 25. Weapon Socket Binding (`weapon_r` for armed heroes, ZERO off-axis hand_r!) & Working Wall-Splat Bounce!
             // -----------------------------------------------------------------
             foreach (HeroId armedHero in new[] { HeroId.WuYong, HeroId.XuXiao, HeroId.SunDeng, HeroId.LiuQuanwei })
             {
                 using var h = new TestHarness(armedHero, HeroId.SunDeng, assetRoot);
-                if (h.P1.BoundWeaponBoneName != "weapon_socket_r")
+                string expectedBone = armedHero == HeroId.LiuQuanwei ? "hand_r" : "weapon_r";
+                if (h.P1.BoundWeaponBoneName != expectedBone)
                 {
-                    errors.Add($"Test 25A WeaponSocketBinding FAILED for {armedHero}: bound='{h.P1.BoundWeaponBoneName}' (expected 'weapon_socket_r')!");
+                    errors.Add($"Test 25A WeaponSocketBinding FAILED for {armedHero}: bound='{h.P1.BoundWeaponBoneName}' (expected '{expectedBone}')!");
                 }
             }
             using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))

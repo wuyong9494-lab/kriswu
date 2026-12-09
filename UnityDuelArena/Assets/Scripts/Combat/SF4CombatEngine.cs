@@ -65,7 +65,7 @@ namespace BladeRift.SF4
                 if (inp.kickPressed) { kickTTL = ttl; kickX = inp.moveX; kickV = inp.vertical; }
                 if (inp.rangedPressed) { rangedTTL = ttl; rangedX = inp.moveX; rangedV = inp.vertical; }
                 if (inp.shadowPressed) { shadowTTL = ttl; shadowX = inp.moveX; shadowV = inp.vertical; }
-                if (inp.quickThrowPressed) { quickThrowTTL = ttl; quickThrowX = inp.moveX; quickThrowV = inp.vertical; }
+                if (inp.quickThrowPressed) { quickThrowTTL = Mathf.Min(ttl, 6); quickThrowX = inp.moveX; quickThrowV = inp.vertical; }
                 if (inp.ultimatePressed) { ultimateTTL = ttl; }
             }
 
@@ -1886,7 +1886,7 @@ namespace BladeRift.SF4
                 if (f.KnockdownTicks == 0 && f.CurrentMove == MoveId.None)
                 {
                     f.InvulnTicks = Mathf.Max(f.InvulnTicks, 4);
-                    f.ThrowInvulnTicks = Mathf.Max(f.ThrowInvulnTicks, 12);
+                    f.ThrowInvulnTicks = Mathf.Max(f.ThrowInvulnTicks, 14);
                     f.IsGuarding = f.GuardLockoutTicks == 0 && (input.guardHeld || input.moveX == 0 || holdingBack);
                     f.JuggleHitsTaken = 0;
                     f.WallSplatUsed = false;
@@ -1899,8 +1899,8 @@ namespace BladeRift.SF4
                 f.StunTicks--;
                 if (f.StunTicks == 0)
                 {
-                    // Preserve guard across stun -> neutral transition (eliminates 1-frame unblockable gap!) + throw invuln > 7t action buffer!
-                    f.ThrowInvulnTicks = Mathf.Max(f.ThrowInvulnTicks, 8);
+                    // Preserve guard across stun -> neutral transition (eliminates 1-frame unblockable gap!) + throw invuln > 6t throw buffer!
+                    f.ThrowInvulnTicks = Mathf.Max(f.ThrowInvulnTicks, 10);
                     f.IsGuarding = f.transform.position.y <= 0.04f && f.GuardLockoutTicks == 0 && (input.guardHeld || input.moveX == 0 || holdingBack);
                     comboCount[1 - idx] = 0;
                     comboDamage[1 - idx] = 0;
@@ -2644,13 +2644,13 @@ namespace BladeRift.SF4
                     if (nearBackWall)
                     {
                         f.InvulnTicks = 10;
-                        f.Velocity = new Vector3(f.Facing * 5.6f, 10.4f, 0f);
+                        f.Velocity = new Vector3(f.Facing * 5.6f, 11.8f, 0f);
                         vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.35f, 0f), f.Facing, 1.0f);
                         ShowCallout("踏墙反跃！", 0.55f);
                     }
                     else
                     {
-                        f.Velocity = new Vector3(input.moveX * 3.85f, 9.85f, 0f);
+                        f.Velocity = new Vector3(input.moveX * 3.95f, 11.4f, 0f);
                         vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.02f, 0f), input.moveX, 0.78f);
                     }
                     SF4NativeBridge.Instance?.EmitSound("rollClothArmor", 0.65f, pan);

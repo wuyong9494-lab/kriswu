@@ -1717,20 +1717,23 @@ namespace BladeRift.SF4
                 Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
                 switch (recoilZone)
                 {
-                    case 0: // HIGH / HEADSHOT: dramatic head & neck snap-back + shoulder twist (clamped <= 32 deg below!)
+                    case 0: // HIGH / HEADSHOT: dramatic head & neck snap-back + shoulder twist (heavier Kabuto inertia on Wu Yong!)
+                    {
+                        float headScale = Hero == HeroId.WuYong ? 0.36f : 1.0f;
                         if (spineBone != null)
                         {
-                            ApplyWorldDeltaRotation(spineBone, -12f * r, pitchAxis);
+                            ApplyWorldDeltaRotation(spineBone, -12f * r * (Hero == HeroId.WuYong ? 0.55f : 1f), pitchAxis);
                             ApplyWorldDeltaRotation(spineBone, -8f * r * yawSign, Vector3.up);
                         }
-                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -15f * r, pitchAxis);
-                        if (neckBone != null) ApplyWorldDeltaRotation(neckBone, -16f * r, pitchAxis);
+                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -15f * r * (Hero == HeroId.WuYong ? 0.55f : 1f), pitchAxis);
+                        if (neckBone != null) ApplyWorldDeltaRotation(neckBone, -16f * r * headScale, pitchAxis);
                         if (headBone != null)
                         {
-                            ApplyWorldDeltaRotation(headBone, -22f * r, pitchAxis);
+                            ApplyWorldDeltaRotation(headBone, -22f * r * headScale, pitchAxis);
                             ApplyWorldDeltaRotation(headBone, -12f * r * yawSign, Vector3.up);
                         }
                         break;
+                    }
 
                     case 2: // LOW / LEG SWEEP: visible hip buckle + forward lower-spine fold + chest counter-whip!
                         lowHipDipY = Mathf.Clamp(r * 0.068f, 0f, 0.095f);
@@ -1740,7 +1743,7 @@ namespace BladeRift.SF4
                             ApplyWorldDeltaRotation(spineBone, -9f * r * yawSign, Vector3.up);
                         }
                         if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -11f * r, pitchAxis);
-                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -9f * r, pitchAxis);
+                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -9f * r * (Hero == HeroId.WuYong ? 0.35f : 1f), pitchAxis);
                         break;
 
                     case 3: // GUARD IMPACT: crisp brace lean + weapon-forearm shock kick!
@@ -1760,7 +1763,7 @@ namespace BladeRift.SF4
                             ApplyWorldDeltaRotation(chestBone, 15f * r, pitchAxis);
                             ApplyWorldDeltaRotation(chestBone, 9f * r * yawSign, Vector3.up);
                         }
-                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -11f * r, pitchAxis);
+                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -11f * r * (Hero == HeroId.WuYong ? 0.35f : 1f), pitchAxis);
                         break;
                 }
             }
@@ -1798,18 +1801,6 @@ namespace BladeRift.SF4
                 }
             }
 
-            // 5b. Anatomical Hitstun Head Chin-Up Clamp (High headshots allow expressive 32 deg whip; Mid/Low clamp at 18 deg!)
-            if (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim && StunTicks > 0 && !IsGuarding && headBone != null)
-            {
-                float backPitch = GetHeadBackwardPitchDeg();
-                float maxAllowedBackPitch = LastHitWasHigh ? 32f : 18f;
-                if (backPitch > maxAllowedBackPitch)
-                {
-                    Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
-                    ApplyWorldDeltaRotation(headBone, backPitch - maxAllowedBackPitch, pitchAxis);
-                }
-            }
-
             // 6. Grapple/Impale Overhead Flip Orientation, Airborne Juggle Tumble & TRUE World-X Hit-Stop Tremor!
             // Fighter root is rotated +/-90 deg Y, so modelRoot local +Z aligns with World X (screen-plane left/right)!
             bool victimTremor = StunTicks > 0 || KnockdownTicks > 0 || IsDefeatedNow;
@@ -1826,13 +1817,27 @@ namespace BladeRift.SF4
             }
             else if (!introPoseActive && !isDownOrDefeated && StunTicks > 0 && transform.position.y > 0.14f)
             {
-                // Expressive airborne juggle tumble pitch proportional to vertical flight velocity!
-                float airPitch = -(22f + 18f * Mathf.Clamp(Velocity.y / 8.5f, -1f, 1f));
+                // Expressive airborne juggle tumble pitch proportional to vertical flight velocity (modest on armored Wu Yong)!
+                float airPitch = Hero == HeroId.WuYong
+                    ? -(11f + 7f * Mathf.Clamp(Velocity.y / 8.5f, -1f, 1f))
+                    : -(20f + 16f * Mathf.Clamp(Velocity.y / 8.5f, -1f, 1f));
                 modelRoot.localRotation = Quaternion.Euler(airPitch, 0f, 0f);
             }
             else if (modelRoot.localRotation != Quaternion.identity)
             {
                 modelRoot.localRotation = Quaternion.identity;
+            }
+
+            // 6a. Anatomical Hitstun Head Chin-Up Clamp (runs AFTER modelRoot airborne pitch so Wu Yong's Kabuto NEVER snaps backward > 18 deg!)
+            if (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim && StunTicks > 0 && !IsGuarding && headBone != null)
+            {
+                float backPitch = GetHeadBackwardPitchDeg();
+                float maxAllowedBackPitch = Hero == HeroId.WuYong ? 16.5f : (LastHitWasHigh ? 28f : 18f);
+                if (backPitch > maxAllowedBackPitch)
+                {
+                    Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
+                    ApplyWorldDeltaRotation(headBone, backPitch - maxAllowedBackPitch, pitchAxis);
+                }
             }
 
             if (introPoseActive && introRiderWeight > 0.01f)
