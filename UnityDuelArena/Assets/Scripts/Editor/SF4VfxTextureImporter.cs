@@ -25,8 +25,10 @@ namespace BladeRift.SF4.Editor
             {
                 ti.sRGBTexture = false;
                 ti.wrapMode = TextureWrapMode.Repeat;
-                ti.mipmapEnabled = false;
+                ti.mipmapEnabled = true;
+                ti.anisoLevel = 4;
                 ti.alphaIsTransparency = false;
+                ApplyIosAstc4x4(ti, 512);
             }
             else if (p.EndsWith("T_VFX_GodRayShaft.png", System.StringComparison.OrdinalIgnoreCase)
                   || p.EndsWith("T_VFX_WispySmoke.png", System.StringComparison.OrdinalIgnoreCase)
@@ -35,7 +37,19 @@ namespace BladeRift.SF4.Editor
             {
                 ti.wrapMode = TextureWrapMode.Clamp;
                 ti.mipmapEnabled = false;
+                ApplyIosAstc4x4(ti, 1024);
             }
+        }
+
+        private static void ApplyIosAstc4x4(TextureImporter ti, int maxSize)
+        {
+            var ios = ti.GetPlatformTextureSettings("iPhone");
+            ios.name = "iPhone";
+            ios.overridden = true;
+            ios.maxTextureSize = maxSize;
+            ios.format = TextureImporterFormat.ASTC_4x4;
+            ios.compressionQuality = 100;
+            ti.SetPlatformTextureSettings(ios);
         }
     }
 }

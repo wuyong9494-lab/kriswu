@@ -42,9 +42,10 @@ namespace BladeRift.SF4
 
         private readonly ParticleSystem hoofEmbers;
         private readonly List<Renderer> renderers = new();
+        private readonly List<Material> bodyMaterials = new();
         private readonly List<Material> ownedMaterials = new();
         private readonly List<Mesh> ownedMeshes = new();
-        private MaterialPropertyBlock mpb;
+        private float lastSpectralT = -1f;
 
         private static readonly int ShadowBlendProp = Shader.PropertyToID("_ShadowWorldBlend");
         private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
@@ -113,18 +114,39 @@ namespace BladeRift.SF4
             // 2. Bind all 39 bones & snapshot exact bind-pose local rotations!
             BindSkeletonAndCaptureRestPose();
 
-            // 3. Configure SkinnedMeshRenderers with generous static bounds (zero per-frame CPU bounds recalc!)
+            // 3. Configure SkinnedMeshRenderers with generous static bounds, ensure valid vertex tangents for normal maps,
+            //    and collect unique body materials so spectral dissolves update materials directly (preserving SRP Batcher!).
             var staticBounds = new Bounds(new Vector3(0f, 1.25f, 0f), new Vector3(4.5f, 4.0f, 4.5f));
+            var seenMats = new HashSet<Material>();
             foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
             {
+                Mesh mesh = null;
                 if (r is SkinnedMeshRenderer smr)
                 {
                     smr.updateWhenOffscreen = false;
                     smr.localBounds = staticBounds;
+                    mesh = smr.sharedMesh;
+                }
+                else if (r.TryGetComponent<MeshFilter>(out var mf))
+                {
+                    mesh = mf.sharedMesh;
+                }
+                if (mesh != null && mesh.isReadable && (mesh.tangents == null || mesh.tangents.Length == 0))
+                {
+                    mesh.RecalculateTangents();
                 }
                 r.shadowCastingMode = ShadowCastingMode.On;
                 r.receiveShadows = true;
                 renderers.Add(r);
+
+                var shared = r.sharedMaterials;
+                for (int m = 0; m < shared.Length; m++)
+                {
+                    if (shared[m] != null && seenMats.Add(shared[m]))
+                    {
+                        bodyMaterials.Add(shared[m]);
+                    }
+                }
             }
 
             // 4. Mount subtle dark-fantasy Legion accents directly onto real head & eye bones (zero boxy shapes!)
@@ -139,6 +161,13 @@ namespace BladeRift.SF4
 
             hoofEmbers = BuildHoofEmbers(Root.transform);
             Root.SetActive(false);
+        }
+
+        public void SetParticlesPaused(bool paused)
+        {
+            if (hoofEmbers == null) return;
+            if (paused) hoofEmbers.Pause(true);
+            else if (Root != null && Root.activeInHierarchy) hoofEmbers.Play(true);
         }
 
         private void BindSkeletonAndCaptureRestPose()
@@ -219,7 +248,7 @@ namespace BladeRift.SF4
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
             var eyeMat = new Material(pbr) { name = "SF4_WarhorseSpectralEye" };
             if (eyeMat.HasProperty("_BaseColor")) eyeMat.SetColor("_BaseColor", new Color(0.55f, 0.98f, 1.0f, 1f));
-            if (eyeMat.HasProperty("_EmissionColor")) eyeMat.SetColor("_EmissionColor", new Color(0.95f, 2.65f, 3.20f, 1f));
+            if (eyeMat.HasProperty("_EmissionColor")) eyeMat.SetVector("_EmissionColor", new Vector4(0.95f, 2.65f, 3.20f, 1f));
             if (eyeMat.HasProperty("_Roughness")) eyeMat.SetFloat("_Roughness", 0.12f);
             ownedMaterials.Add(eyeMat);
 
@@ -257,7 +286,7 @@ namespace BladeRift.SF4
                     ? cam.transform.position + cam.transform.forward * 4.2f
                     : new Vector3(0f, 1.15f, -1.0f);
                 Root.transform.position = anchor;
-                Root.transform.localScale = Vector3.one * 0.002f;
+                Root.transform.localScale = Vector3.one * 0.015f;
                 if (hoofEmbers != null)
                 {
                     var em = hoofEmbers.emission;
@@ -470,7 +499,8 @@ namespace BladeRift.SF4
             float lowY = GetLowestHoofWorldY();
             if (lowY < targetMinY)
             {
-                modelRoot.localPosition += new Vector3(0f, targetMinY - lowY, 0f);
+                float rootScaleY = Mathf.Max(0.1f, Root.transform.localScale.y);
+                modelRoot.localPosition += new Vector3(0f, (targetMinY - lowY) / rootScaleY, 0f);
             }
         }
 
@@ -481,7 +511,9 @@ namespace BladeRift.SF4
             if (rToe01 != null) lowHind = Mathf.Min(lowHind, rToe01.position.y - 0.088f);
             if (lowHind < float.MaxValue * 0.5f)
             {
-                modelRoot.localPosition += new Vector3(0f, -lowHind, 0f);
+                // Compensate for Root.localScale.y during spectral dissolve shrink so hooves stay flush at Y=0!
+                float rootScaleY = Mathf.Max(0.1f, Root.transform.localScale.y);
+                modelRoot.localPosition += new Vector3(0f, -lowHind / rootScaleY, 0f);
             }
         }
 
@@ -548,6 +580,7 @@ namespace BladeRift.SF4
             DestroySafe(Root);
             for (int i = 0; i < ownedMaterials.Count; i++) DestroySafe(ownedMaterials[i]);
             ownedMaterials.Clear();
+            bodyMaterials.Clear();
             for (int i = 0; i < ownedMeshes.Count; i++) DestroySafe(ownedMeshes[i]);
             ownedMeshes.Clear();
         }
@@ -559,19 +592,28 @@ namespace BladeRift.SF4
                 var em = hoofEmbers.emission;
                 em.rateOverTime = emberRate;
             }
-            if (mpb == null) mpb = new MaterialPropertyBlock();
             float d = Mathf.Clamp01(dissolve);
             // Keep solid armored destrier 100% authentic blackened obsidian steel + warm hammered antique gold
             // (ZERO neon cyan Tron bleed on gold trims!). Spectral cyan fade activates ONLY as horse dissolves!
             float spectralT = Mathf.Clamp01((d - 0.18f) / 0.82f);
+            if (Mathf.Abs(spectralT - lastSpectralT) < 0.005f) return;
+            lastSpectralT = spectralT;
+
             Color warmBronzeRim = new Color(0.95f, 0.78f, 0.44f, 1f);
             Color spectralCyanRim = new Color(0.24f, 1.85f, 2.55f, 1f);
-            mpb.SetFloat(ShadowBlendProp, spectralT * 0.82f);
-            mpb.SetColor(RimColorProp, Color.Lerp(warmBronzeRim, spectralCyanRim, spectralT));
-            mpb.SetFloat(RimIntensityProp, 0.14f + spectralT * 1.45f);
-            for (int i = 0; i < renderers.Count; i++)
+            Color rimCol = Color.Lerp(warmBronzeRim, spectralCyanRim, spectralT);
+            Vector4 rimVec = new Vector4(rimCol.r, rimCol.g, rimCol.b, 1f);
+            float shadowBlend = spectralT * 0.82f;
+            float rimInt = 0.14f + spectralT * 1.45f;
+
+            // Direct unique material update (preserves URP SRP Batcher; zero SetPropertyBlock overhead!)
+            for (int i = 0; i < bodyMaterials.Count; i++)
             {
-                if (renderers[i] != null) renderers[i].SetPropertyBlock(mpb);
+                var mat = bodyMaterials[i];
+                if (mat == null) continue;
+                mat.SetFloat(ShadowBlendProp, shadowBlend);
+                mat.SetVector(RimColorProp, rimVec);
+                mat.SetFloat(RimIntensityProp, rimInt);
             }
         }
 
@@ -598,10 +640,11 @@ namespace BladeRift.SF4
             var psr = go.GetComponent<ParticleSystemRenderer>();
             Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
             var mat = new Material(sh) { name = "SF4_WarhorseHoofEmberMat" };
+            mat.renderQueue = 3005;
             Texture2D wispy = Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke");
             if (wispy != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", wispy);
             if (mat.HasProperty("_Grid")) mat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
-            if (mat.HasProperty("_Tint")) mat.SetColor("_Tint", new Color(1.45f, 0.48f, 0.16f, 0.85f));
+            if (mat.HasProperty("_Tint")) mat.SetVector("_Tint", new Vector4(1.45f, 0.48f, 0.16f, 0.85f));
             if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.One);
             ownedMaterials.Add(mat);

@@ -18,9 +18,9 @@ struct DuelSettingsAndStoreSheet: View {
     @ObservedObject private var storeKit = DuelStoreKitService.shared
     @ObservedObject private var recorder = DuelHighlightRecorder.shared
     @ObservedObject private var gameCenter = DuelGameCenterService.shared
-    @ObservedObject private var unityRuntime = DuelUnityRuntime.shared
 
     @State private var selectedTab: Tab
+    @State private var preferUnityRenderer: Bool = DuelUnityRuntime.shared.preferUnityRendererWhenBundled
     @State private var connectedPads: [String] = []
     @State private var externalScreenConnected: Bool = UIScreen.screens.count > 1
     @State private var screenCaptured: Bool = UIScreen.main.isCaptured
@@ -275,12 +275,17 @@ struct DuelSettingsAndStoreSheet: View {
             }
 
             sectionCard(title: "3D 战斗渲染引擎（路线一 · Unity URP）") {
-                if unityRuntime.isFrameworkAvailable {
-                    Toggle(isOn: $unityRuntime.preferUnityRendererWhenBundled) {
+                if DuelUnityRuntime.shared.isFrameworkAvailable {
+                    Toggle(isOn: $preferUnityRenderer) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("启用 Unity URP 暗影格斗引擎").font(.subheadline.bold()).foregroundStyle(.white)
                             Text("真 HDR Bloom · 屏幕折射冲击波 · 3D 弧面刀光 · 64 帧序列特效")
                                 .font(.caption2).foregroundStyle(.white.opacity(0.68))
+                        }
+                    }
+                    .onChange(of: preferUnityRenderer) { newValue in
+                        if DuelUnityRuntime.shared.preferUnityRendererWhenBundled != newValue {
+                            DuelUnityRuntime.shared.preferUnityRendererWhenBundled = newValue
                         }
                     }
                     .tint(Color(red: 0.38, green: 0.88, blue: 1.0))

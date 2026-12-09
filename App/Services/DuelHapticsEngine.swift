@@ -8,11 +8,27 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.wumind.duel.corehaptics", qos: .userInteractive)
     private var engine: CHHapticEngine?
     private var engineStarted = false
+    private var isAppActive = true
     private var cachedPlayers: [DuelHapticsEngine.Pattern: CHHapticPatternPlayer] = [:]
+
+    func setAppActive(_ active: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.isAppActive = active
+            if !active {
+                self.engineStarted = false
+                self.cachedPlayers.removeAll()
+                self.engine?.stop(completionHandler: nil)
+            } else if self.engine != nil {
+                self.startEngineIfNeededLocked()
+                self.prewarmPlayersIfNeededLocked()
+            }
+        }
+    }
 
     func prepare() {
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.isAppActive else { return }
             self.prepareEngineIfNeededLocked()
             self.startEngineIfNeededLocked()
             self.prewarmPlayersIfNeededLocked()
@@ -21,7 +37,7 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
 
     func play(_ pattern: DuelHapticsEngine.Pattern, scale: Float) {
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.isAppActive else { return }
             self.prepareEngineIfNeededLocked()
             self.startEngineIfNeededLocked()
             guard let engine = self.engine, self.engineStarted else { return }
@@ -32,6 +48,8 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
             )
             if let cached = self.cachedPlayers[pattern] {
                 do {
+                    // Stop any in-flight continuous envelope before re-triggering at immediate time.
+                    try? cached.stop(atTime: CHHapticTimeImmediate)
                     try cached.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
                     try cached.start(atTime: CHHapticTimeImmediate)
                     return
@@ -69,6 +87,8 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
                     guard let self else { return }
                     self.engineStarted = false
                     self.cachedPlayers.removeAll()
+                    // Never restart CHHapticEngine while app is suspended/backgrounded.
+                    guard self.isAppActive else { return }
                     self.startEngineIfNeededLocked()
                     self.prewarmPlayersIfNeededLocked()
                 }
@@ -80,7 +100,7 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
     }
 
     private func startEngineIfNeededLocked() {
-        guard let engine, !engineStarted else { return }
+        guard isAppActive, let engine, !engineStarted else { return }
         do {
             try engine.start()
             engineStarted = true
@@ -90,7 +110,7 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
     }
 
     private func prewarmPlayersIfNeededLocked() {
-        guard let engine, engineStarted else { return }
+        guard isAppActive, let engine, engineStarted else { return }
         for pattern in DuelHapticsEngine.Pattern.allCases where cachedPlayers[pattern] == nil {
             if let player = DuelHapticsEngine.buildCoreHapticPlayer(pattern, engine: engine, scale: 1.0) {
                 cachedPlayers[pattern] = player
@@ -130,11 +150,24 @@ final class DuelHapticsEngine {
     private let fallbackRigid = UIImpactFeedbackGenerator(style: .rigid)
     private let fallbackSoft = UIImpactFeedbackGenerator(style: .soft)
     private let fallbackNotify = UINotificationFeedbackGenerator()
+    private var lifecycleTokens: [NSObjectProtocol] = []
 
     private init() {
         let supported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
         self.supportsHaptics = supported
-        self.worker = supported ? DuelCoreHapticsWorker() : nil
+        let coreWorker = supported ? DuelCoreHapticsWorker() : nil
+        self.worker = coreWorker
+        coreWorker?.setAppActive(UIApplication.shared.applicationState == .active)
+        let center = NotificationCenter.default
+        lifecycleTokens.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            coreWorker?.setAppActive(false)
+        })
+        lifecycleTokens.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+            coreWorker?.setAppActive(false)
+        })
+        lifecycleTokens.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            coreWorker?.setAppActive(true)
+        })
     }
 
     func prepare() {

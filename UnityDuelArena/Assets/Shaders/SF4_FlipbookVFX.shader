@@ -48,6 +48,7 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
 
             CBUFFER_START(UnityPerMaterial)
+                float4 _MainTex_ST;
                 float4 _Grid;
                 half   _Progress;
                 half4  _Tint;
@@ -95,8 +96,8 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
                     half4 c1 = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv1);
                     col = lerp(col, c1, IN.frameBlend);
                 }
-                col.rgb *= _Tint.rgb * IN.color.rgb;
-                col.a *= _Tint.a * IN.color.a;
+                col.rgb = clamp(col.rgb * _Tint.rgb * IN.color.rgb, half3(0.0h, 0.0h, 0.0h), half3(5.5h, 5.5h, 5.5h));
+                col.a = saturate(col.a * _Tint.a * IN.color.a);
                 return col;
             }
             ENDHLSL

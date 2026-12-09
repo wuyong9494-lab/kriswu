@@ -48,6 +48,7 @@ namespace BladeRift.SF4
         private readonly GltfImport ownedGltf;
         private readonly Dictionary<string, string> clipLookup = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Renderer> armorRenderers = new();
+        private readonly List<Material> armorMaterials = new();
         private readonly List<Material> eyeMaterials = new();
         private readonly List<Material> ownedMaterials = new();
         private readonly List<Mesh> ownedMeshes = new();
@@ -67,11 +68,17 @@ namespace BladeRift.SF4
         private bool strikeHitApplied;
         private float smoothedX;
         private float currentZ = 0.84f;
+        private Vector3 prevSimPos;
+        private Vector3 simPos;
         private bool hasSmoothedX;
         private float shadowStepFade;
         private float lastFacing;
         private float idlePhaseOffset = 0.38f;
-        private MaterialPropertyBlock mpb;
+        private bool paletteInitialized;
+        private bool lastIsCrimson;
+        private float lastRimStrength = -1f;
+        private float lastShadowBlend = -1f;
+        private CompanionPhase lastSmokePhase = (CompanionPhase)(-1);
 
         private const int WindupTicks = 13;
         private const int Strike1Ticks = 11;
@@ -229,6 +236,7 @@ namespace BladeRift.SF4
                     var mat = new Material(sharedMats[m]) { name = sharedMats[m].name + "_Retainer" };
                     mats[m] = mat;
                     ownedMaterials.Add(mat);
+                    armorMaterials.Add(mat);
                     string mn = mat.name.ToLowerInvariant();
                     Color baseCol = mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor") : Color.white;
                     if (mn.Contains("wpn") || mn.Contains("weapon") || mn.Contains("katana") || mn.Contains("odachi") || mn.Contains("blade"))
@@ -304,12 +312,42 @@ namespace BladeRift.SF4
             hasSmoothedX = true;
             currentZ = 0.84f;
             shadowStepFade = 0f;
+            simPos = new Vector3(WorldX, 0f, currentZ);
+            prevSimPos = simPos;
             Root.SetActive(true);
             Root.transform.localScale = Vector3.one;
-            Root.transform.position = new Vector3(WorldX, 0f, currentZ);
+            Root.transform.position = simPos;
             Root.transform.rotation = Quaternion.Euler(0f, Facing >= 0f ? 90f : -90f, 0f);
             DriveClip("idle", idlePhaseOffset);
             GroundImmediate();
+        }
+
+        public void RetractToFollow()
+        {
+            if (Phase != CompanionPhase.Follow)
+            {
+                Phase = CompanionPhase.Recover;
+                phaseTicks = 0;
+                strikeHitApplied = true;
+            }
+        }
+
+        public void StepIdleDuringWait(float timeSec, float facing)
+        {
+            if (Root == null) return;
+            if (!Root.activeSelf) Root.SetActive(true);
+            Facing = facing;
+            Root.transform.localScale = Vector3.one;
+            Root.transform.rotation = Quaternion.Euler(0f, facing >= 0f ? 90f : -90f, 0f);
+            DriveLoop("idle", timeSec, 0.90f);
+            ApplySpectralPalette(isCrimson: false, rimStrength: 1.35f, shadowBlend: 0.48f);
+            GroundImmediate();
+        }
+
+        public void ApplyInterpolatedTransform(float alpha)
+        {
+            if (Root == null || !Root.activeSelf) return;
+            Root.transform.position = Vector3.Lerp(prevSimPos, simPos, Mathf.Clamp01(alpha));
         }
 
         public void SetPrewarmVisible(bool active, Camera cam = null)
@@ -322,7 +360,7 @@ namespace BladeRift.SF4
                     ? cam.transform.position + cam.transform.forward * 4.2f
                     : new Vector3(0f, 1.15f, -1.0f);
                 Root.transform.position = anchor + new Vector3(0.02f, 0f, 0f);
-                Root.transform.localScale = Vector3.one * 0.002f;
+                Root.transform.localScale = Vector3.one * 0.015f;
             }
             else
             {
@@ -356,7 +394,9 @@ namespace BladeRift.SF4
             WorldX = x;
             smoothedX = x;
             currentZ = 0.84f;
-            Root.transform.position = new Vector3(x, 0f, currentZ);
+            simPos = new Vector3(x, 0f, currentZ);
+            prevSimPos = simPos;
+            Root.transform.position = simPos;
             Root.transform.rotation = Quaternion.Euler(0f, facing >= 0f ? 90f : -90f, 0f);
 
             if (localT < 0.72f)
@@ -392,6 +432,8 @@ namespace BladeRift.SF4
             if (Root == null || owner == null || opponent == null) return false;
             if (!Root.activeSelf) Root.SetActive(true);
             if (Root.transform.localScale != Vector3.one) Root.transform.localScale = Vector3.one;
+
+            prevSimPos = simPos;
 
             bool ownerInCinematicMove = owner.CurrentMove == MoveId.Phase2Ultimate
                 || owner.CurrentMove == MoveId.ThrowForward
@@ -502,7 +544,8 @@ namespace BladeRift.SF4
                     if (!strikeHitApplied && phaseTicks >= 3 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
                     {
                         float signedDx = (opponent.transform.position.x - WorldX) * Facing;
-                        if (signedDx >= -0.45f && signedDx <= 2.15f && opponent.transform.position.y < 1.35f)
+                        // 0.95m ceiling lets a clean jump clear the Retainer's ground ambush!
+                        if (signedDx >= -0.45f && signedDx <= 2.15f && opponent.transform.position.y < 0.95f)
                         {
                             strikeHitApplied = true;
                             landedHit = true;
@@ -540,7 +583,7 @@ namespace BladeRift.SF4
                     if (!strikeHitApplied && phaseTicks >= 3 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
                     {
                         float signedDx = (opponent.transform.position.x - WorldX) * Facing;
-                        if (signedDx >= -0.45f && signedDx <= 2.25f && opponent.transform.position.y < 1.35f)
+                        if (signedDx >= -0.45f && signedDx <= 2.25f && opponent.transform.position.y < 0.95f)
                         {
                             strikeHitApplied = true;
                             landedHit = true;
@@ -585,7 +628,8 @@ namespace BladeRift.SF4
                 smoothedX = Mathf.Lerp(smoothedX, WorldX, alpha);
             }
 
-            Root.transform.position = new Vector3(smoothedX, 0f, currentZ);
+            simPos = new Vector3(smoothedX, 0f, currentZ);
+            Root.transform.position = simPos;
             Root.transform.rotation = Quaternion.Euler(0f, Facing >= 0f ? 90f : -90f, 0f);
             GroundImmediate();
             return landedHit;
@@ -597,6 +641,8 @@ namespace BladeRift.SF4
             DestroySafe(Root);
             for (int i = 0; i < ownedMaterials.Count; i++) DestroySafe(ownedMaterials[i]);
             ownedMaterials.Clear();
+            armorMaterials.Clear();
+            eyeMaterials.Clear();
             for (int i = 0; i < ownedMeshes.Count; i++) DestroySafe(ownedMeshes[i]);
             ownedMeshes.Clear();
         }
@@ -669,28 +715,47 @@ namespace BladeRift.SF4
 
         private void ApplySpectralPalette(bool isCrimson, float rimStrength, float shadowBlend)
         {
-            Color rimCol = isCrimson
-                ? new Color(2.40f, 0.32f, 0.25f, 1f)
-                : new Color(0.32f, 1.88f, 2.55f, 1f);
-            if (mpb == null) mpb = new MaterialPropertyBlock();
-            mpb.SetColor(RimColorProp, rimCol);
-            mpb.SetFloat(RimIntensityProp, rimStrength);
-            mpb.SetFloat(ShadowBlendProp, shadowBlend);
-            mpb.SetFloat(ImpactFlashProp, 0f);
-            for (int i = 0; i < armorRenderers.Count; i++)
+            if (inkSmoke != null && lastSmokePhase != Phase)
             {
-                if (armorRenderers[i] != null) armorRenderers[i].SetPropertyBlock(mpb);
+                lastSmokePhase = Phase;
+                var em = inkSmoke.emission;
+                em.rateOverTime = (Phase == CompanionPhase.Strike || Phase == CompanionPhase.Strike2)
+                    ? 14f
+                    : (Phase == CompanionPhase.Windup ? 10f : 4f);
             }
-            Color eyeCol = isCrimson ? new Color(2.8f, 0.42f, 0.30f, 1f) : new Color(0.55f, 2.35f, 2.85f, 1f);
+
+            if (paletteInitialized
+                && lastIsCrimson == isCrimson
+                && Mathf.Abs(lastRimStrength - rimStrength) < 0.01f
+                && Mathf.Abs(lastShadowBlend - shadowBlend) < 0.01f)
+            {
+                return;
+            }
+            paletteInitialized = true;
+            lastIsCrimson = isCrimson;
+            lastRimStrength = rimStrength;
+            lastShadowBlend = shadowBlend;
+
+            // Direct unique material update (restores 100% URP SRP Batcher; linear HDR via SetVector!)
+            Vector4 rimVec = isCrimson
+                ? new Vector4(2.40f, 0.32f, 0.25f, 1f)
+                : new Vector4(0.32f, 1.88f, 2.55f, 1f);
+            for (int i = 0; i < armorMaterials.Count; i++)
+            {
+                var mat = armorMaterials[i];
+                if (mat == null) continue;
+                mat.SetVector(RimColorProp, rimVec);
+                mat.SetFloat(RimIntensityProp, rimStrength);
+                mat.SetFloat(ShadowBlendProp, shadowBlend);
+                mat.SetFloat(ImpactFlashProp, 0f);
+            }
+            Vector4 eyeVec = isCrimson
+                ? new Vector4(2.8f, 0.42f, 0.30f, 1f)
+                : new Vector4(0.55f, 2.35f, 2.85f, 1f);
             for (int i = 0; i < eyeMaterials.Count; i++)
             {
                 if (eyeMaterials[i] != null && eyeMaterials[i].HasProperty(EmissionColorProp))
-                    eyeMaterials[i].SetColor(EmissionColorProp, eyeCol);
-            }
-            if (inkSmoke != null)
-            {
-                var em = inkSmoke.emission;
-                em.rateOverTime = Phase == CompanionPhase.Strike ? 14f : (Phase == CompanionPhase.Windup ? 10f : 4f);
+                    eyeMaterials[i].SetVector(EmissionColorProp, eyeVec);
             }
         }
 
@@ -767,17 +832,18 @@ namespace BladeRift.SF4
             var headRoot = new GameObject("SF4_RetainerKabutoRoot");
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
 
-            Material lacquerMat = MakeKabutoMat(pbr, "KabutoLacquer", new Color(0.055f, 0.072f, 0.110f, 1f), 0.72f, 0.25f, Color.black, 1.45f, true);
-            Material menpoMat = MakeKabutoMat(pbr, "KabutoMenpo", new Color(0.088f, 0.100f, 0.135f, 1f), 0.80f, 0.24f, Color.black, 1.55f, true);
-            Material goldMat = MakeKabutoMat(pbr, "KabutoGold", new Color(0.84f, 0.66f, 0.30f, 1f), 0.94f, 0.20f, Color.black, 0.65f, true);
-            Material voidMat = MakeKabutoMat(pbr, "KabutoVoid", new Color(0.015f, 0.018f, 0.032f, 1f), 0.05f, 0.90f, Color.black, 0f, false);
-            Material eyeMat = MakeKabutoMat(pbr, "KabutoOniEye", new Color(0.45f, 0.98f, 1.0f, 1f), 0f, 0.2f, new Color(0.55f, 2.35f, 2.85f, 1f), 0.5f, false);
+            Material domeLacquerMat = MakeKabutoMat(pbr, "KabutoDomeLacquer", new Color(0.055f, 0.072f, 0.110f, 1f), 0.72f, 0.25f, Color.black, 1.45f, false, addToRimList: true);
+            Material lacquerMat = MakeKabutoMat(pbr, "KabutoLacquer", new Color(0.055f, 0.072f, 0.110f, 1f), 0.72f, 0.25f, Color.black, 1.45f, true, addToRimList: true);
+            Material menpoMat = MakeKabutoMat(pbr, "KabutoMenpo", new Color(0.088f, 0.100f, 0.135f, 1f), 0.80f, 0.24f, Color.black, 1.55f, true, addToRimList: true);
+            Material goldMat = MakeKabutoMat(pbr, "KabutoGold", new Color(0.84f, 0.66f, 0.30f, 1f), 0.94f, 0.20f, Color.black, 0.65f, true, addToRimList: true);
+            Material voidMat = MakeKabutoMat(pbr, "KabutoVoid", new Color(0.015f, 0.018f, 0.032f, 1f), 0.05f, 0.90f, Color.black, 0f, false, addToRimList: false);
+            Material eyeMat = MakeKabutoMat(pbr, "KabutoOniEye", new Color(0.45f, 0.98f, 1.0f, 1f), 0f, 0.2f, new Color(0.55f, 2.35f, 2.85f, 1f), 0.5f, false, addToRimList: false);
             eyeMaterials.Add(eyeMat);
 
             // Inner dark skull shell sealing eye cavity cleanly
             AddHeadPart(PrimitiveType.Sphere, "SkullLiner", headRoot.transform, new Vector3(0f, 0.048f, 0.006f), new Vector3(0.176f, 0.202f, 0.198f), Quaternion.identity, voidMat, addToRimList: false);
 
-            // 1. Suji-bachi Kabuto Dome (lathe surface!)
+            // 1. Suji-bachi Kabuto Dome (closed 360° lathe surface with outward CW winding + CullMode.Back!)
             Mesh dome = TrackMesh(BuildLatheMesh(new[]
             {
                 new Vector3(0.114f, 0.058f, 0.004f),
@@ -788,7 +854,7 @@ namespace BladeRift.SF4
                 new Vector3(0.042f, 0.186f, -0.004f),
                 new Vector3(0.014f, 0.194f, -0.005f)
             }, 22, -Mathf.PI, Mathf.PI, 1.14f));
-            AddHeadMesh(dome, "KabutoDome", headRoot.transform, Vector3.zero, Quaternion.identity, lacquerMat);
+            AddHeadMesh(dome, "KabutoDome", headRoot.transform, Vector3.zero, Quaternion.identity, domeLacquerMat);
 
             // Crown Tehen-kanamono gold finial
             Mesh finial = TrackMesh(SF4LegionWarhorse.BuildTorusMesh(0.022f, 0.0065f, 16, 8));
@@ -896,8 +962,9 @@ namespace BladeRift.SF4
                     int i1 = i0 + 1;
                     int i2 = (r + 1) * cols + c;
                     int i3 = i2 + 1;
-                    tris.Add(i0); tris.Add(i2); tris.Add(i1);
-                    tris.Add(i1); tris.Add(i2); tris.Add(i3);
+                    // Outward CW winding in Unity LH space: Cross(i1 - i0 [+X], i2 - i0 [+Y]) = +Z (outward!)
+                    tris.Add(i0); tris.Add(i1); tris.Add(i2);
+                    tris.Add(i1); tris.Add(i3); tris.Add(i2);
                 }
             }
             var m = new Mesh { name = "SF4_KabutoLathe" };
@@ -912,8 +979,7 @@ namespace BladeRift.SF4
         private static Mesh BuildSweptCrescentHorn(float side)
         {
             const int steps = 12;
-            var verts = new List<Vector3>((steps + 1) * 4);
-            var tris = new List<int>(steps * 24);
+            var centers = new Vector3[steps + 1];
             for (int i = 0; i <= steps; i++)
             {
                 float u = i / (float)steps;
@@ -921,15 +987,36 @@ namespace BladeRift.SF4
                 float x = side * (0.018f + Mathf.Sin(u * Mathf.PI * 0.72f) * 0.215f);
                 float y = 0.102f + Mathf.Pow(u, 1.15f) * 0.305f;
                 float z = 0.138f + Mathf.Sin(u * Mathf.PI * 0.5f) * 0.032f - u * u * 0.048f;
-                float halfW = Mathf.Lerp(0.026f, 0.004f, u);
-                float halfT = Mathf.Lerp(0.010f, 0.002f, u);
-                Vector3 c = new Vector3(x, y, z);
-                verts.Add(c + new Vector3(-side * halfW * 0.4f, 0f, halfT));
-                verts.Add(c + new Vector3( side * halfW * 0.4f, halfW * 0.6f, 0f));
-                verts.Add(c + new Vector3(-side * halfW * 0.4f, 0f, -halfT));
-                verts.Add(c + new Vector3( side * halfW * 0.4f, -halfW * 0.6f, 0f));
+                centers[i] = new Vector3(x, y, z);
             }
-            bool flip = side < 0f;
+
+            var verts = new List<Vector3>((steps + 1) * 4);
+            var uvs = new List<Vector2>((steps + 1) * 4);
+            var tris = new List<int>(steps * 24);
+            for (int i = 0; i <= steps; i++)
+            {
+                float u = i / (float)steps;
+                Vector3 c = centers[i];
+                Vector3 tan = (i == 0 ? (centers[1] - centers[0]) : (i == steps ? (centers[steps] - centers[steps - 1]) : (centers[i + 1] - centers[i - 1]))).normalized;
+                // Tangent-aligned diamond cross-section prevents pinching/twisting along the crescent arc!
+                Vector3 normal = Vector3.Cross(tan, Vector3.forward);
+                if (normal.sqrMagnitude < 1e-5f) normal = Vector3.right;
+                normal.Normalize();
+                Vector3 binormal = Vector3.Cross(normal, tan).normalized;
+
+                float halfW = Mathf.Lerp(0.025f, 0.003f, u);
+                float halfT = Mathf.Lerp(0.011f, 0.002f, u);
+                verts.Add(c + normal * halfW);
+                verts.Add(c + binormal * halfT);
+                verts.Add(c - normal * halfW);
+                verts.Add(c - binormal * halfT);
+                uvs.Add(new Vector2(0.00f, u));
+                uvs.Add(new Vector2(0.25f, u));
+                uvs.Add(new Vector2(0.50f, u));
+                uvs.Add(new Vector2(0.75f, u));
+            }
+
+            // Consistent outward CW winding on both left and right horns
             for (int i = 0; i < steps; i++)
             {
                 int a = i * 4;
@@ -937,37 +1024,31 @@ namespace BladeRift.SF4
                 for (int f = 0; f < 4; f++)
                 {
                     int fn = (f + 1) % 4;
-                    if (!flip)
-                    {
-                        tris.Add(a + f); tris.Add(b + f); tris.Add(b + fn);
-                        tris.Add(a + f); tris.Add(b + fn); tris.Add(a + fn);
-                    }
-                    else
-                    {
-                        tris.Add(a + f); tris.Add(b + fn); tris.Add(b + f);
-                        tris.Add(a + f); tris.Add(a + fn); tris.Add(b + fn);
-                    }
+                    tris.Add(a + f); tris.Add(b + f); tris.Add(b + fn);
+                    tris.Add(a + f); tris.Add(b + fn); tris.Add(a + fn);
                 }
             }
             var m = new Mesh { name = "SF4_KuwaGataHorn" };
             m.vertices = verts.ToArray();
+            m.uv = uvs.ToArray();
             m.triangles = tris.ToArray();
             m.RecalculateNormals();
             m.RecalculateBounds();
             return m;
         }
 
-        private Material MakeKabutoMat(Shader sh, string name, Color col, float met, float rgh, Color em, float rim, bool doubleSided)
+        private Material MakeKabutoMat(Shader sh, string name, Color col, float met, float rgh, Color em, float rim, bool doubleSided, bool addToRimList)
         {
             var m = new Material(sh) { name = name };
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", col);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", met);
             if (m.HasProperty("_Roughness")) m.SetFloat("_Roughness", rgh);
-            if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", em);
+            if (m.HasProperty("_EmissionColor")) m.SetVector("_EmissionColor", new Vector4(em.r, em.g, em.b, em.a));
             if (m.HasProperty("_RimPower")) m.SetFloat("_RimPower", 2.35f);
             if (m.HasProperty("_RimIntensity")) m.SetFloat("_RimIntensity", rim);
             if (m.HasProperty("_Cull")) m.SetFloat("_Cull", (float)(doubleSided ? CullMode.Off : CullMode.Back));
             ownedMaterials.Add(m);
+            if (addToRimList) armorMaterials.Add(m);
             return m;
         }
 
@@ -1024,10 +1105,11 @@ namespace BladeRift.SF4
             var psr = go.GetComponent<ParticleSystemRenderer>();
             Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
             var mat = new Material(sh) { name = "SF4_RetainerInkSmokeMat" };
+            mat.renderQueue = 3005;
             Texture2D wispy = Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke");
             if (wispy != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", wispy);
             if (mat.HasProperty("_Grid")) mat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
-            if (mat.HasProperty("_Tint")) mat.SetColor("_Tint", new Color(0.14f, 0.24f, 0.34f, 0.62f));
+            if (mat.HasProperty("_Tint")) mat.SetVector("_Tint", new Vector4(0.14f, 0.24f, 0.34f, 0.62f));
             if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
             psr.sharedMaterial = mat;

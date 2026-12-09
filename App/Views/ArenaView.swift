@@ -104,16 +104,24 @@ enum ArenaOrientation {
         let wanted = !holders.isEmpty
         guard UIDevice.current.userInterfaceIdiom == .phone, wanted != landscape else { return }
         landscape = wanted
+        let targetMask: UIInterfaceOrientationMask = wanted ? .landscape : .portrait
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             guard scene.session.role == .windowApplication else { continue }
             for window in scene.windows {
+                // Skip hidden windows & Unity's takeover UIWindow so UIKit never asserts on a detached Unity VC!
+                if window.isHidden || DuelUnityRuntime.isUnityWindowStatic(window) { continue }
                 var controller = window.rootViewController
                 while let current = controller {
                     current.setNeedsUpdateOfSupportedInterfaceOrientations()
                     controller = current.presentedViewController
                 }
             }
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: wanted ? .landscape : .portrait))
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { [weak scene] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    guard let scene, ArenaOrientation.landscape == wanted else { return }
+                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { _ in }
+                }
+            }
         }
     }
 }

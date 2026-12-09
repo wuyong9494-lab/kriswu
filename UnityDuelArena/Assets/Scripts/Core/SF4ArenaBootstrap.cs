@@ -35,6 +35,7 @@ namespace BladeRift.SF4
         private GameObject fighterContainer;
         private Light keySunLight;
         private readonly List<GltfImport> activeGltfImports = new();
+        private readonly List<Material> fallbackOwnedMaterials = new();
         private bool isLoadingMatch;
         private MatchLaunchConfig? queuedLaunchConfig;
 
@@ -43,20 +44,29 @@ namespace BladeRift.SF4
             Application.targetFrameRate = 60;
             QualitySettings.vSyncCount = 0;
 
-#if !UNITY_EDITOR && UNITY_IOS
-            // Cap 3D render target height to ~864p on 3x Retina iPhones (saves ~50% Metal pixel fillrate while SwiftUI HUD stays native 3x!)
-            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
-            {
-                int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
-                urpAsset.renderScale = Mathf.Clamp(864f / sh, 0.62f, 0.85f);
-            }
-#endif
+            UpdateRenderScaleForScreen(tvCast60Mode: false);
 
             EnsureBridge();
             SetupCameraAndLighting();
             SetupSubsystems();
 
             SF4NativeBridge.Instance.OnLaunchRequested += HandleLaunchRequested;
+            SF4NativeBridge.Instance.OnUnloadRequested += HandleUnloadRequested;
+        }
+
+        private static void UpdateRenderScaleForScreen(bool tvCast60Mode)
+        {
+#if !UNITY_EDITOR && UNITY_IOS
+            // Cap 3D render target height to ~864p on 3x Retina iPhones without downscaling 750p iPhone SE/mini!
+            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
+            {
+                int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
+                float targetH = tvCast60Mode ? 900f : 864f;
+                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.62f, 1.00f);
+            }
+#else
+            _ = tvCast60Mode;
+#endif
         }
 
         private void Start()
@@ -84,6 +94,7 @@ namespace BladeRift.SF4
             if (SF4NativeBridge.Instance != null)
             {
                 SF4NativeBridge.Instance.OnLaunchRequested -= HandleLaunchRequested;
+                SF4NativeBridge.Instance.OnUnloadRequested -= HandleUnloadRequested;
             }
             DisposeActiveGltfs();
         }
@@ -95,6 +106,25 @@ namespace BladeRift.SF4
                 activeGltfImports[i]?.Dispose();
             }
             activeGltfImports.Clear();
+            for (int i = 0; i < fallbackOwnedMaterials.Count; i++)
+            {
+                if (fallbackOwnedMaterials[i] != null) Destroy(fallbackOwnedMaterials[i]);
+            }
+            fallbackOwnedMaterials.Clear();
+        }
+
+        private void HandleUnloadRequested()
+        {
+            // Release ~150-300MB of stage/hero/beast/prop GLB textures cleanly when player exits Duel back to ShiftReminder!
+            queuedLaunchConfig = null;
+            combatEngine?.ResetBeforeReload();
+            vfxPool?.ClearAll();
+            hitFeel?.ResetAllTransientState();
+            propsDirector?.ClearProps();
+            if (stageContainer != null) { stageContainer.SetActive(false); Destroy(stageContainer); stageContainer = null; }
+            if (fighterContainer != null) { fighterContainer.SetActive(false); Destroy(fighterContainer); fighterContainer = null; }
+            DisposeActiveGltfs();
+            Resources.UnloadUnusedAssets();
         }
 
         private void EnsureBridge()
@@ -114,7 +144,6 @@ namespace BladeRift.SF4
                 var camGo = new GameObject("SF4_MainCamera");
                 camGo.tag = "MainCamera";
                 mainCamera = camGo.AddComponent<Camera>();
-                camGo.AddComponent<AudioListener>();
             }
             mainCamera.clearFlags = CameraClearFlags.SolidColor;
             mainCamera.backgroundColor = new Color(0.08f, 0.10f, 0.14f, 1f);
@@ -130,9 +159,7 @@ namespace BladeRift.SF4
             keySunLight.color = new Color(1.00f, 0.90f, 0.72f);
             keySunLight.intensity = 2.35f;
             keySunLight.shadows = LightShadows.Soft;
-            keySunLight.shadowStrength = 0.84f;
-            keySunLight.shadowBias = 0.02f;
-            keySunLight.shadowNormalBias = 0.28f;
+            keySunLight.shadowStrength = 0.92f;
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = new Color(0.28f, 0.30f, 0.34f);
@@ -170,6 +197,8 @@ namespace BladeRift.SF4
 
         private async void HandleLaunchRequested(MatchLaunchConfig cfg)
         {
+            // Acknowledge immediately so Swift cancels cold-boot retries and never triggers a double GLB reload!
+            SF4NativeBridge.Instance?.NotifyLaunchAck();
             if (isLoadingMatch)
             {
                 // Queue latest launch config instead of silently dropping rapid Exit -> Re-enter!
@@ -180,6 +209,7 @@ namespace BladeRift.SF4
             try
             {
                 Application.targetFrameRate = 60;
+                UpdateRenderScaleForScreen(cfg.tvCast60Mode);
                 // Halt CombatEngine & clear transient state BEFORE destroying active fighters to prevent MissingReferenceException!
                 combatEngine?.ResetBeforeReload();
                 vfxPool?.ClearAll();
@@ -189,8 +219,9 @@ namespace BladeRift.SF4
                 stageAtmosphere.ConfigureForStage(cfg.stageTheme);
 
                 propsDirector.ClearProps();
-                if (stageContainer != null) Destroy(stageContainer);
-                if (fighterContainer != null) Destroy(fighterContainer);
+                // Hide containers BEFORE destroying & disposing GLBs so deferred Destroy never renders freed textures for 1 frame!
+                if (stageContainer != null) { stageContainer.SetActive(false); Destroy(stageContainer); }
+                if (fighterContainer != null) { fighterContainer.SetActive(false); Destroy(fighterContainer); }
                 DisposeActiveGltfs();
 
                 stageContainer = new GameObject("SF4_StageRoot");
@@ -198,11 +229,15 @@ namespace BladeRift.SF4
 
                 string assetRoot = ResolveAssetRoot(cfg.glbRootPath);
                 await LoadStageAsync(cfg.stageTheme, assetRoot, stageContainer.transform);
+                if (this == null) return;
 
                 var p1 = await SpawnFighterAsync(cfg.playerHero, 0, assetRoot, fighterContainer.transform);
+                if (this == null) return;
                 var p2 = await SpawnFighterAsync(cfg.opponentHero, 1, assetRoot, fighterContainer.transform);
+                if (this == null) return;
 
                 await propsDirector.PreloadForFightersAsync(p1, p2, assetRoot);
+                if (this == null) return;
 
                 if (queuedLaunchConfig.HasValue)
                 {
@@ -219,7 +254,7 @@ namespace BladeRift.SF4
             finally
             {
                 isLoadingMatch = false;
-                if (queuedLaunchConfig.HasValue)
+                if (this != null && queuedLaunchConfig.HasValue)
                 {
                     var next = queuedLaunchConfig.Value;
                     queuedLaunchConfig = null;
@@ -357,6 +392,7 @@ namespace BladeRift.SF4
                     m.SetFloat("_Metallic", 0.0f);
                     m.SetFloat("_Roughness", 0.82f);
                     mr.sharedMaterial = m;
+                    fallbackOwnedMaterials.Add(m);
                 }
             }
         }
@@ -456,7 +492,7 @@ namespace BladeRift.SF4
                     beastHolder.transform.SetParent(rootGo.transform, false);
                     var bMatGen = new SF4GltfMaterialGenerator(isHero: true);
                     var bGltf = new GltfImport(materialGenerator: bMatGen);
-                    var bImport = new ImportSettings { AnimationMethod = AnimationMethod.Legacy, GenerateMipMaps = true };
+                    var bImport = new ImportSettings { AnimationMethod = AnimationMethod.Legacy, GenerateMipMaps = true, AnisotropicFilterLevel = 4 };
                     if (await LoadGlbFromDiskAsync(bGltf, beastPath, bImport))
                     {
                         var bInst = new GameObjectInstantiator(bGltf, beastHolder.transform, null,
@@ -534,7 +570,7 @@ namespace BladeRift.SF4
 
             var matGen = new SF4GltfMaterialGenerator(isHero: true);
             var gltf = new GltfImport(materialGenerator: matGen);
-            if (await LoadGlbFromDiskAsync(gltf, wpnPath, new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true }))
+            if (await LoadGlbFromDiskAsync(gltf, wpnPath, new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true, AnisotropicFilterLevel = 4 }))
             {
                 if (await gltf.InstantiateMainSceneAsync(holder)) activeGltfImports.Add(gltf);
                 else gltf.Dispose();
@@ -607,7 +643,7 @@ namespace BladeRift.SF4
             return minY < maxY;
         }
 
-        private static void BuildFallbackSilhouetteRig(Transform parent, HeroId hero)
+        private void BuildFallbackSilhouetteRig(Transform parent, HeroId hero)
         {
             Color tint = SF4HeroCatalog.SignatureHdrColor(hero) * 0.25f;
             tint.a = 1f;
@@ -640,6 +676,7 @@ namespace BladeRift.SF4
                 mat.SetColor("_BaseColor", tint);
                 mat.SetFloat("_Metallic", 0.55f);
                 mat.SetFloat("_Roughness", 0.42f);
+                fallbackOwnedMaterials.Add(mat);
                 foreach (var r in parent.GetComponentsInChildren<Renderer>(true))
                 {
                     r.sharedMaterial = mat;

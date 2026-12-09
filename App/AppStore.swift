@@ -111,6 +111,12 @@ final class AppStore: ObservableObject {
     }
     /// 部门周工作台正在同步或写入云端
     @Published var isSyncingWeeklyPlanner = false
+    /// 并发同步/写入计数，防止一个先结束的请求把正在运行的同步指示器误置为 false
+    var weeklyPlannerSyncCount: Int = 0
+    /// 单条工作项的递增变更序号，防止连点 +20% 与后台拉取乱序互相覆盖或误回滚
+    var weeklyWorkMutationSeq: [Int: Int] = [:]
+    /// 全局工作台写入代际：任意本地写入递增，丢弃早于本次写入发起的陈旧快照拉取
+    var weeklyMutationGeneration: Int = 0
     /// WorkBuddy 会话已过期，需要重新登录
     @Published var weeklyPlannerNeedsRelogin = false
     /// WorkBuddy 是否存在可用本机登录态（由 Keychain 同步驱动，避免每次视图刷新同步读钥匙串）

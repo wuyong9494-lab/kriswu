@@ -46,10 +46,11 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
             TEXTURE2D(_NoiseTex); SAMPLER(sampler_NoiseTex);
 
             CBUFFER_START(UnityPerMaterial)
-                half4 _RingTint;
-                half  _RingOpacity;
-                half  _Progress;
-                half  _DistortionStrength;
+                float4 _NoiseTex_ST;
+                half4  _RingTint;
+                half   _RingOpacity;
+                half   _Progress;
+                half   _DistortionStrength;
             CBUFFER_END
 
             Varyings vert(Attributes IN)

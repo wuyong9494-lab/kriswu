@@ -1,10 +1,12 @@
+import AudioToolbox
 import AVFoundation
 import Foundation
 
 /// 100% original procedural adaptive Eastern martial-arts BGM engine for Shadow Arena.
 /// Synthesizes two seamlessly looping stereo PCM layers off the main thread (Base Temple Taiko +
 /// Guzheng pentatonic ostinato + Shakuhachi breath motif, and a Match-Point Intense Percussion layer)
-/// routed through a real-time `AVAudioUnitEQ` low-pass filter that muffles smoothly inside Shadow World.
+/// routed through a real-time `AVAudioUnitEQ` low-pass filter and Apple PeakLimiter, with all
+/// `AVAudioEngine` / `AVAudioNode` mutations strictly serialized onto `bgmQueue`.
 @MainActor
 final class DuelAdaptiveBGM: NSObject {
     static let shared = DuelAdaptiveBGM()
@@ -15,11 +17,98 @@ final class DuelAdaptiveBGM: NSObject {
         case battle
     }
 
-    private let engine = AVAudioEngine()
-    private let basePlayer = AVAudioPlayerNode()
-    private let intensePlayer = AVAudioPlayerNode()
-    private let mixNode = AVAudioMixerNode()
-    private let eq = AVAudioUnitEQ(numberOfBands: 1)
+    private final class BGMAudioGraph: @unchecked Sendable {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
+        var engine = AVAudioEngine()
+        var basePlayer = AVAudioPlayerNode()
+        var intensePlayer = AVAudioPlayerNode()
+        var mixNode = AVAudioMixerNode()
+        var eq = AVAudioUnitEQ(numberOfBands: 1)
+        var peakLimiter = BGMAudioGraph.makePeakLimiter()
+        var installed = false
+
+        static func makePeakLimiter() -> AVAudioUnitEffect {
+            let desc = AudioComponentDescription(
+                componentType: kAudioUnitType_Effect,
+                componentSubType: kAudioUnitSubType_PeakLimiter,
+                componentManufacturer: kAudioUnitManufacturer_Apple,
+                componentFlags: 0,
+                componentFlagsMask: 0
+            )
+            return AVAudioUnitEffect(audioComponentDescription: desc)
+        }
+
+        func installOrRebuild() {
+            basePlayer.stop()
+            intensePlayer.stop()
+            if engine.isRunning { engine.stop() }
+            engine.reset()
+            engine = AVAudioEngine()
+            basePlayer = AVAudioPlayerNode()
+            intensePlayer = AVAudioPlayerNode()
+            mixNode = AVAudioMixerNode()
+            eq = AVAudioUnitEQ(numberOfBands: 1)
+            peakLimiter = Self.makePeakLimiter()
+
+            engine.attach(basePlayer)
+            engine.attach(intensePlayer)
+            engine.attach(mixNode)
+            engine.attach(eq)
+            engine.attach(peakLimiter)
+
+            if let band = eq.bands.first {
+                band.filterType = .lowPass
+                band.frequency = 16_000
+                band.bandwidth = 0.8
+                band.bypass = false
+            }
+
+            engine.connect(basePlayer, to: mixNode, format: format)
+            engine.connect(intensePlayer, to: mixNode, format: format)
+            engine.connect(mixNode, to: eq, format: format)
+            engine.connect(eq, to: peakLimiter, format: format)
+            engine.connect(peakLimiter, to: engine.mainMixerNode, format: nil)
+            installed = true
+
+            let outFmt = engine.outputNode.outputFormat(forBus: 0)
+            if outFmt.channelCount > 0 && outFmt.sampleRate > 0 && outFmt.sampleRate.isFinite {
+                engine.prepare()
+            }
+        }
+
+        func ensureConnections() {
+            guard installed else {
+                installOrRebuild()
+                return
+            }
+            if engine.outputConnectionPoints(for: basePlayer, outputBus: 0).isEmpty {
+                engine.connect(basePlayer, to: mixNode, format: format)
+            }
+            if engine.outputConnectionPoints(for: intensePlayer, outputBus: 0).isEmpty {
+                engine.connect(intensePlayer, to: mixNode, format: format)
+            }
+            if engine.outputConnectionPoints(for: mixNode, outputBus: 0).isEmpty {
+                engine.connect(mixNode, to: eq, format: format)
+            }
+            if engine.outputConnectionPoints(for: eq, outputBus: 0).isEmpty {
+                engine.connect(eq, to: peakLimiter, format: format)
+            }
+            if engine.outputConnectionPoints(for: peakLimiter, outputBus: 0).isEmpty {
+                engine.connect(peakLimiter, to: engine.mainMixerNode, format: nil)
+            }
+        }
+
+        func playersConnected() -> Bool {
+            installed
+                && !engine.outputConnectionPoints(for: basePlayer, outputBus: 0).isEmpty
+                && !engine.outputConnectionPoints(for: intensePlayer, outputBus: 0).isEmpty
+                && !engine.outputConnectionPoints(for: mixNode, outputBus: 0).isEmpty
+                && !engine.outputConnectionPoints(for: eq, outputBus: 0).isEmpty
+                && !engine.outputConnectionPoints(for: peakLimiter, outputBus: 0).isEmpty
+        }
+    }
+
+    private let graph = BGMAudioGraph()
     private let sampleRate: Double = 44_100
     private var format: AVAudioFormat {
         AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
@@ -36,22 +125,39 @@ final class DuelAdaptiveBGM: NSObject {
     private var mode: Mode = .stopped
     private var isPaused = false
     private var interrupted = false
+    private var secondaryAudioSilenced = false
     private var running = false
     private var shadowWorldAmount: Float = 0
     private var matchPointIntensity: Float = 0
 
     override init() {
         super.init()
+        secondaryAudioSilenced = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interruption(_:)),
                            name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(configurationChanged),
-                           name: .AVAudioEngineConfigurationChange, object: engine)
+                           name: .AVAudioEngineConfigurationChange, object: nil)
         center.addObserver(self, selector: #selector(routeChanged(_:)),
                            name: AVAudioSession.routeChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(mediaServicesReset),
+                           name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        center.addObserver(self, selector: #selector(silenceSecondaryAudioHint(_:)),
+                           name: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil)
     }
 
     deinit { NotificationCenter.default.removeObserver(self) }
+
+    /// Releases cached 16-second stereo PCM buffers for inactive stages on iOS memory warnings
+    /// (~2.8 MB per stage), keeping only the currently active stage intact.
+    func evictInactiveStageBuffers() {
+        let keep = activeStageTheme
+        cachedStageBuffers = cachedStageBuffers.filter { $0.key == keep }
+    }
+
+    private var shouldPlayNow: Bool {
+        mode != .stopped && !isPaused && !interrupted && !secondaryAudioSilenced && !DuelControlPreferences.shared.bgmMuted
+    }
 
     func setStageTheme(_ theme: DuelStageTheme) {
         guard theme != activeStageTheme || baseBuffer == nil else { return }
@@ -61,7 +167,7 @@ final class DuelAdaptiveBGM: NSObject {
             if wasRunning { stopPlayback() }
             baseBuffer = cached.base
             intenseBuffer = cached.intense
-            if mode != .stopped && !isPaused && !interrupted {
+            if shouldPlayNow {
                 startPlayback()
             }
             return
@@ -75,9 +181,10 @@ final class DuelAdaptiveBGM: NSObject {
     }
 
     func refreshMuteState() {
-        if DuelControlPreferences.shared.bgmMuted {
+        secondaryAudioSilenced = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+        if DuelControlPreferences.shared.bgmMuted || secondaryAudioSilenced {
             stopPlayback()
-        } else if mode != .stopped && !isPaused && !interrupted {
+        } else if shouldPlayNow {
             applyMixParameters()
             if baseBuffer == nil {
                 prewarmAsync()
@@ -127,7 +234,7 @@ final class DuelAdaptiveBGM: NSObject {
                                 intenseL: rendered.intenseL, intenseR: rendered.intenseR,
                                 theme: theme)
             self.synthesisTask = nil
-            if self.mode != .stopped && !self.isPaused && !self.interrupted && !DuelControlPreferences.shared.bgmMuted {
+            if self.shouldPlayNow {
                 self.startPlayback()
             }
         }
@@ -151,7 +258,8 @@ final class DuelAdaptiveBGM: NSObject {
     func setMode(_ newMode: Mode, paused: Bool = false) {
         mode = newMode
         isPaused = paused
-        if newMode == .stopped || paused || DuelControlPreferences.shared.bgmMuted {
+        secondaryAudioSilenced = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+        if !shouldPlayNow {
             stopPlayback()
             return
         }
@@ -186,34 +294,12 @@ final class DuelAdaptiveBGM: NSObject {
         cachedStageBuffers[theme] = (bBuf, iBuf)
         baseBuffer = bBuf
         intenseBuffer = iBuf
-        guard !graphInstalled else {
-            applyMixParameters()
-            return
-        }
-        graphInstalled = true
-
-        engine.attach(basePlayer)
-        engine.attach(intensePlayer)
-        engine.attach(mixNode)
-        engine.attach(eq)
-
-        if let band = eq.bands.first {
-            band.filterType = .lowPass
-            band.frequency = 16_000
-            band.bandwidth = 0.8
-            band.bypass = false
-        }
-
-        // Route both layers into a dedicated AVAudioMixerNode first because AVAudioUnitEQ
-        // only exposes a single input bus (bus 0); connecting two players directly to `eq`
-        // would disconnect the first player and throw NSInternalInconsistencyException on play().
-        engine.connect(basePlayer, to: mixNode, format: fmt)
-        engine.connect(intensePlayer, to: mixNode, format: fmt)
-        engine.connect(mixNode, to: eq, format: fmt)
-        engine.connect(eq, to: engine.mainMixerNode, format: fmt)
-        let prep = BGMStopPayload(engine: engine, basePlayer: basePlayer, intensePlayer: intensePlayer)
-        bgmQueue.async {
-            prep.engine.prepare()
+        if !graphInstalled {
+            graphInstalled = true
+            let g = graph
+            bgmQueue.async {
+                g.installOrRebuild()
+            }
         }
         applyMixParameters()
     }
@@ -222,17 +308,10 @@ final class DuelAdaptiveBGM: NSObject {
     private var lifecycleEpoch: UInt64 = 0
 
     private struct BGMStartPayload: @unchecked Sendable {
-        let engine: AVAudioEngine
-        let basePlayer: AVAudioPlayerNode
-        let intensePlayer: AVAudioPlayerNode
+        let graph: BGMAudioGraph
         let baseBuffer: AVAudioPCMBuffer
         let intenseBuffer: AVAudioPCMBuffer
-    }
-
-    private struct BGMStopPayload: @unchecked Sendable {
-        let engine: AVAudioEngine
-        let basePlayer: AVAudioPlayerNode
-        let intensePlayer: AVAudioPlayerNode
+        let forceRebuild: Bool
     }
 
     private func makeStereoBuffer(left: [Float], right: [Float], format: AVAudioFormat) -> AVAudioPCMBuffer? {
@@ -249,60 +328,75 @@ final class DuelAdaptiveBGM: NSObject {
 
     private func applyMixParameters() {
         guard graphInstalled else { return }
-        if DuelControlPreferences.shared.bgmMuted {
-            basePlayer.volume = 0
-            intensePlayer.volume = 0
-            return
+        let baseVol: Float
+        let intenseVol: Float
+        let cutoffFreq: Float?
+        if DuelControlPreferences.shared.bgmMuted || secondaryAudioSilenced {
+            baseVol = 0
+            intenseVol = 0
+            cutoffFreq = nil
+        } else {
+            switch mode {
+            case .stopped:
+                baseVol = 0
+                intenseVol = 0
+                cutoffFreq = nil
+            case .lobby:
+                baseVol = 0.22 * duckingMultiplier
+                intenseVol = 0.0
+                cutoffFreq = 8_500
+            case .battle:
+                baseVol = (0.24 - 0.05 * shadowWorldAmount) * duckingMultiplier
+                intenseVol = (0.25 * matchPointIntensity * (1.0 - 0.20 * shadowWorldAmount)) * duckingMultiplier
+                // Open studio-clarity 14 kHz acoustic sheen -> deep 820 Hz Shadow World underwater pressure!
+                cutoffFreq = 14_000.0 * pow(820.0 / 14_000.0, shadowWorldAmount)
+            }
         }
-        switch mode {
-        case .stopped:
-            basePlayer.volume = 0
-            intensePlayer.volume = 0
-        case .lobby:
-            basePlayer.volume = 0.22 * duckingMultiplier
-            intensePlayer.volume = 0.0
-            eq.bands.first?.frequency = 8_500
-        case .battle:
-            basePlayer.volume = (0.24 - 0.05 * shadowWorldAmount) * duckingMultiplier
-            intensePlayer.volume = (0.25 * matchPointIntensity * (1.0 - 0.20 * shadowWorldAmount)) * duckingMultiplier
-            // Open studio-clarity 14 kHz acoustic sheen -> deep 820 Hz Shadow World underwater pressure!
-            let cutoff: Float = 14_000.0 * pow(820.0 / 14_000.0, shadowWorldAmount)
-            eq.bands.first?.frequency = cutoff
+        let g = graph
+        bgmQueue.async {
+            guard g.installed else { return }
+            g.basePlayer.volume = baseVol
+            g.intensePlayer.volume = intenseVol
+            if let cutoffFreq {
+                g.eq.bands.first?.frequency = cutoffFreq
+            }
         }
     }
 
-    private func startPlayback() {
-        guard mode != .stopped, !isPaused, !interrupted, !running,
-              !DuelControlPreferences.shared.bgmMuted,
-              graphInstalled, let baseBuffer, let intenseBuffer,
-              !engine.outputConnectionPoints(for: basePlayer, outputBus: 0).isEmpty,
-              !engine.outputConnectionPoints(for: intensePlayer, outputBus: 0).isEmpty else { return }
+    private func startPlayback(forceRebuild: Bool = false) {
+        guard shouldPlayNow, !running,
+              graphInstalled, let baseBuffer, let intenseBuffer else { return }
         applyMixParameters()
         lifecycleEpoch &+= 1
         let epoch = lifecycleEpoch
         let payload = BGMStartPayload(
-            engine: engine,
-            basePlayer: basePlayer,
-            intensePlayer: intensePlayer,
+            graph: graph,
             baseBuffer: baseBuffer,
-            intenseBuffer: intenseBuffer
+            intenseBuffer: intenseBuffer,
+            forceRebuild: forceRebuild
         )
         bgmQueue.async { [weak self] in
+            let g = payload.graph
             var started = false
             do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.ambient, mode: .default)
-                try session.setActive(true)
-                if payload.engine.outputNode.outputFormat(forBus: 0).channelCount > 0 {
-                    payload.engine.prepare()
-                    try payload.engine.start()
-                    if payload.engine.isRunning {
-                        payload.basePlayer.stop()
-                        payload.intensePlayer.stop()
-                        payload.basePlayer.scheduleBuffer(payload.baseBuffer, at: nil, options: .loops, completionHandler: nil)
-                        payload.intensePlayer.scheduleBuffer(payload.intenseBuffer, at: nil, options: .loops, completionHandler: nil)
-                        payload.basePlayer.play()
-                        payload.intensePlayer.play()
+                try DuelAudioSessionCoordinator.activateAmbientSession()
+                if payload.forceRebuild || !g.installed {
+                    g.installOrRebuild()
+                } else {
+                    g.ensureConnections()
+                }
+                let outFmt = g.engine.outputNode.outputFormat(forBus: 0)
+                if outFmt.channelCount > 0 && outFmt.sampleRate > 0 && outFmt.sampleRate.isFinite
+                    && g.playersConnected() {
+                    g.engine.prepare()
+                    try g.engine.start()
+                    if g.engine.isRunning {
+                        g.basePlayer.stop()
+                        g.intensePlayer.stop()
+                        g.basePlayer.scheduleBuffer(payload.baseBuffer, at: nil, options: .loops, completionHandler: nil)
+                        g.intensePlayer.scheduleBuffer(payload.intenseBuffer, at: nil, options: .loops, completionHandler: nil)
+                        g.basePlayer.play()
+                        g.intensePlayer.play()
                         started = true
                     }
                 }
@@ -312,20 +406,18 @@ final class DuelAdaptiveBGM: NSObject {
             let didStart = started
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard self.lifecycleEpoch == epoch,
-                      self.mode != .stopped, !self.isPaused, !self.interrupted,
-                      !DuelControlPreferences.shared.bgmMuted else {
+                guard self.lifecycleEpoch == epoch, self.shouldPlayNow else {
                     if didStart {
-                        let stop = BGMStopPayload(engine: payload.engine, basePlayer: payload.basePlayer, intensePlayer: payload.intensePlayer)
                         self.bgmQueue.async {
-                            stop.basePlayer.stop()
-                            stop.intensePlayer.stop()
-                            stop.engine.pause()
+                            g.basePlayer.stop()
+                            g.intensePlayer.stop()
+                            g.engine.pause()
                         }
                     }
                     return
                 }
                 self.running = didStart
+                self.applyMixParameters()
             }
         }
     }
@@ -334,11 +426,12 @@ final class DuelAdaptiveBGM: NSObject {
         lifecycleEpoch &+= 1
         running = false
         guard graphInstalled else { return }
-        let payload = BGMStopPayload(engine: engine, basePlayer: basePlayer, intensePlayer: intensePlayer)
+        let g = graph
         bgmQueue.async {
-            payload.basePlayer.stop()
-            payload.intensePlayer.stop()
-            payload.engine.pause()
+            guard g.installed else { return }
+            g.basePlayer.stop()
+            g.intensePlayer.stop()
+            g.engine.pause()
         }
     }
 
@@ -352,8 +445,9 @@ final class DuelAdaptiveBGM: NSObject {
                 self.stopPlayback()
             } else {
                 self.interrupted = false
+                self.secondaryAudioSilenced = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
                 if (AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) || self.mode != .stopped)
-                    && self.mode != .stopped && !self.isPaused && !DuelControlPreferences.shared.bgmMuted {
+                    && self.shouldPlayNow {
                     self.startPlayback()
                 }
             }
@@ -364,8 +458,8 @@ final class DuelAdaptiveBGM: NSObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.stopPlayback()
-            if self.mode != .stopped && !self.isPaused && !self.interrupted && !DuelControlPreferences.shared.bgmMuted {
-                self.startPlayback()
+            if self.shouldPlayNow {
+                self.startPlayback(forceRebuild: false)
             }
         }
     }
@@ -375,11 +469,40 @@ final class DuelAdaptiveBGM: NSObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.stopPlayback()
-            if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                self.interrupted = true
+            // Re-arm cleanly on speaker/route switch (fixes Lobby BGM staying permanently silent
+            // after unplugging headphones) while respecting secondary audio silence hints.
+            self.interrupted = false
+            self.secondaryAudioSilenced = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+            if self.shouldPlayNow {
+                let rebuild = reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+                self.startPlayback(forceRebuild: rebuild)
+            }
+        }
+    }
+
+    @objc nonisolated private func mediaServicesReset() {
+        DuelAudioSessionCoordinator.markNeedsReconfigure()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.stopPlayback()
+            self.interrupted = false
+            self.secondaryAudioSilenced = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+            if self.shouldPlayNow {
+                self.startPlayback(forceRebuild: true)
+            }
+        }
+    }
+
+    @objc nonisolated private func silenceSecondaryAudioHint(_ note: Notification) {
+        let hintType = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if hintType == AVAudioSession.SilenceSecondaryAudioHintType.begin.rawValue {
+                self.secondaryAudioSilenced = true
+                self.stopPlayback()
             } else {
-                self.interrupted = false
-                if self.mode != .stopped && !self.isPaused && !DuelControlPreferences.shared.bgmMuted {
+                self.secondaryAudioSilenced = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+                if self.shouldPlayNow {
                     self.startPlayback()
                 }
             }

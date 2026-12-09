@@ -12,6 +12,7 @@ Shader "BladeRift/URP/SF4_ContactShadow"
         Blend SrcAlpha OneMinusSrcAlpha
         ZWrite Off
         Cull Off
+        Offset -2, -2
 
         Pass
         {

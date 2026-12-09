@@ -621,12 +621,29 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             }
         }
     }
+    @MainActor
+    private final class IdleLinkProxy: NSObject {
+        weak var owner: DuelLobbySceneView?
+        init(_ owner: DuelLobbySceneView) { self.owner = owner }
+        @objc func tick(_ link: CADisplayLink) {
+            guard let owner else {
+                link.invalidate()
+                return
+            }
+            owner.advanceIdle(link)
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     @objc private func backgrounded() { stopIdle() }
     @objc private func foregrounded() { updateDisplayBudget(); startIdle() }
     private func startIdle() {
         guard !isHidden, window != nil, UIApplication.shared.applicationState == .active,
               (equippedActor != nil || cascadeurCharacter != nil), idleDriver == nil else { return }
-        let driver = CADisplayLink(target: self, selector: #selector(advanceIdle(_:)))
+        let driver = CADisplayLink(target: IdleLinkProxy(self), selector: #selector(IdleLinkProxy.tick(_:)))
         driver.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
         driver.add(to: .main, forMode: .common)
         idleDriver = driver
@@ -636,7 +653,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         idleDriver?.invalidate(); idleDriver = nil
         lastIdleTime = nil; accumulatedIdleTime = 0
     }
-    @objc private func advanceIdle(_ link: CADisplayLink) {
+    private func advanceIdle(_ link: CADisplayLink) {
         guard !isHidden, (equippedActor != nil && equippedIdle != nil) || cascadeurCharacter != nil else { return }
         defer { lastIdleTime = link.timestamp }
         guard let lastIdleTime else { return }
@@ -714,7 +731,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
     @objc private func flourishCharacter(_ gesture: UITapGestureRecognizer) {
         guard cascadeurCharacter != nil, flourishRemainingTicks == 0 else { return }
         flourishRemainingTicks = Self.flourishDurationTicks
-        DuelOriginalSound.shared.play(.bladeWhooshLight)
+        DuelOriginalSound.shared.playOnDemand(.bladeWhooshLight)
         DuelHapticsEngine.shared.play(.uiTick)
         setNeedsDisplay()
     }

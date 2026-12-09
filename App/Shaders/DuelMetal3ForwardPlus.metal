@@ -130,9 +130,12 @@ fragment half4 duelMetal3ForwardPlusFragment(
     float metalness = saturate(orm.b * mat.pbrParams.y);
     float matClass = mat.pbrParams.w;
 
-    // Construct orthonormal TBN frame from explicit baked TANGENT attribute
+    // Construct orthonormal TBN frame from explicit baked TANGENT attribute (zero-tangent safe under Metal fast-math)
     float3 N = normalize(in.worldNormal);
-    float3 T = normalize(in.worldTangent.xyz - N * dot(in.worldTangent.xyz, N));
+    float3 rawT = in.worldTangent.xyz - N * dot(in.worldTangent.xyz, N);
+    float rawTLenSq = dot(rawT, rawT);
+    float3 fallbackAxis = (abs(N.y) < 0.92) ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 T = (rawTLenSq > 1e-5) ? (rawT * rsqrt(rawTLenSq)) : normalize(cross(fallbackAxis, N));
     float3 B = cross(N, T) * (in.worldTangent.w < 0.0 ? -1.0 : 1.0);
     float3 nm = normalTex.sample(linearSampler, in.uv).xyz * 2.0 - 1.0;
     nm.xy *= mat.sheenAndSSS.w;
@@ -193,7 +196,7 @@ fragment half4 duelMetal3ForwardPlusFragment(
     float3 ambient = albedo * hemi * cavity * (1.0 - metalness * 0.55);
 
     float3 rimL = normalize(frame.rimLightDirIntensity.xyz);
-    float rimFres = pow(saturate(1.0 - ndv), 3.6);
+    float rimFres = pow(max(1e-4, saturate(1.0 - ndv)), 3.6);
     float3 rim = frame.rimLightColor.rgb * frame.rimLightDirIntensity.w * rimFres * cavity *
         mix(0.28, 1.0 + mat.sheenAndSSS.z, metalness) * saturate(dot(N, rimL) * 0.5 + 0.5);
 

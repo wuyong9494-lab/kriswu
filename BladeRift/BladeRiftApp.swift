@@ -23,12 +23,55 @@ struct BladeRiftApp: App {
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var orientationLock: UIInterfaceOrientationMask = .landscape
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                DuelCascadeurCharacterAsset.clearCache()
+                DuelEnvironmentAssetCache.shared.clearCache()
+                DuelHeroPortraitRenderer.clearCache()
+                DuelAdaptiveBGM.shared.evictInactiveStageBuffers()
+                DuelUnityRuntime.handleMemoryWarningIfBooted()
+            }
+        }
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
+            let cfg = UISceneConfiguration(name: "DuelTelevision", sessionRole: connectingSceneSession.role)
+            cfg.delegateClass = DuelTelevisionSceneDelegate.self
+            return cfg
+        }
+        return UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+    }
 
     func application(
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        Self.orientationLock
+        // Allow transitional/detached VCs, Unity's hidden window, and portrait-only system modals
+        // (e.g. ReplayKit/StoreKit/camera) without triggering UIApplicationInvalidInterfaceOrientationException.
+        if window == nil || DuelUnityRuntime.isUnityWindowStatic(window) {
+            return .all
+        }
+        if let presented = window?.rootViewController?.presentedViewController,
+           presented is UIImagePickerController {
+            return .all
+        }
+        return Self.orientationLock
     }
 }
 
@@ -37,11 +80,27 @@ struct ArenaLandscape: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear {
-                AppDelegate.orientationLock = .landscape
-                if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
-                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape))
+                Self.requestLandscape(retryRemaining: 2)
+            }
+    }
+
+    @MainActor
+    private static func requestLandscape(retryRemaining: Int) {
+        AppDelegate.orientationLock = .landscape
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role == .windowApplication }
+        for scene in scenes {
+            for window in scene.windows where !window.isHidden && !DuelUnityRuntime.isUnityWindowStatic(window) {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in
+                guard retryRemaining > 0 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    requestLandscape(retryRemaining: retryRemaining - 1)
                 }
             }
+        }
     }
 }
 

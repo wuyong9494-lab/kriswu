@@ -558,6 +558,9 @@ namespace BladeRift.SF4.Editor
             //    SunDeng Face Material/Shadow Audit, XuXiao White Paladin Armor + Flowing Cape Audit)!
             TestAllFourteenRealIphoneDefectFixes(assetRoot, errors);
 
+            // 7. Wave-4 Deep Combat & Tactical AI Regression Suite (Tests 17–24)!
+            TestWave4DeepCombatAndAiInvariants(assetRoot, errors);
+
             if (errors.Count > 0)
             {
                 string summary = $"[SF4AutoTest] FAILED with {errors.Count} gameplay/grounding/intro defects:\n - " + string.Join("\n - ", errors);
@@ -648,7 +651,8 @@ namespace BladeRift.SF4.Editor
             // 6. Hero Signature Ranged / Prop Skill!
             if (hero == HeroId.WuYong)
             {
-                VerifyRangedPropHits(h, tag, "RetainerRaid(Async)", 2.35f, beastMode, defenderGuarding: true,
+                // Retainer Raid is cleanly blockable/parriable (verified separately in Test 21); verify raw unguarded strike lands here.
+                VerifyRangedPropHits(h, tag, "RetainerRaid(Async)", 2.35f, beastMode, defenderGuarding: false,
                     t => t == 0 ? new FighterInputState { rangedPressed = true } : default, 120, errors);
             }
             else if (hero == HeroId.XuXiao)
@@ -1832,6 +1836,520 @@ namespace BladeRift.SF4.Editor
             }
         }
 
+        private static void TestWave4DeepCombatAndAiInvariants(string assetRoot, List<string> errors)
+        {
+            Debug.Log("[SF4AutoTest] === VERIFYING WAVE-4 DEEP COMBAT & TACTICAL AI INVARIANTS (TESTS 17–24) ===");
+
+            // -----------------------------------------------------------------
+            // 17. 7-Tick Action Buffer fires on Frame 1 out of recovery
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                h.PrepareCleanBout(2.60f);
+                int kickDur = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.Kick, false).TotalDuration;
+                bool sentBufferedWeapon = false;
+                bool kickEnded = false;
+                MoveId firstMoveAfterKick = MoveId.None;
+                for (int t = 0; t < kickDur + 12; t++)
+                {
+                    FighterInputState p1In = default;
+                    if (t == 0) p1In.kickPressed = true;
+                    if (!sentBufferedWeapon && h.P1.CurrentMove == MoveId.Kick && h.P1.MoveAge == kickDur - 4)
+                    {
+                        p1In.weaponPressed = true;
+                        sentBufferedWeapon = true;
+                    }
+                    MoveId before = h.P1.CurrentMove;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                    if (before == MoveId.Kick && h.P1.CurrentMove != MoveId.Kick)
+                    {
+                        kickEnded = true;
+                        // Next tick after recovery ends MUST fire buffered Jab on Frame 1!
+                        h.Engine.StepDeterministicFixedTick(default, default);
+                        firstMoveAfterKick = h.P1.CurrentMove;
+                        break;
+                    }
+                }
+                if (!sentBufferedWeapon || !kickEnded || firstMoveAfterKick != MoveId.Jab)
+                {
+                    errors.Add($"Test 17 ActionBuffer FAILED: sent={sentBufferedWeapon}, kickEnded={kickEnded}, firstMove={firstMoveAfterKick} (expected Jab)!");
+                }
+                Debug.Log($"[SF4AutoTest] 17. 7-tick ActionBuffer verified: firstMoveAfterKick={firstMoveAfterKick}");
+            }
+
+            // -----------------------------------------------------------------
+            // 18. True Jab -> Cross -> Finisher 3-hit link (ComboCount == 3 even vs holding guard!)
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                h.PrepareCleanBout(1.32f);
+                h.P2.GuardLockoutTicks = 18; // Allow initial Jab connect; P2 holds guard from tick 1 onward!
+                int maxCombo = 0;
+                bool queuedCross = false, queuedFinisher = false;
+                for (int t = 0; t < 130; t++)
+                {
+                    FighterInputState p1In = default;
+                    if (t == 0) p1In.weaponPressed = true;
+                    else if (!queuedCross && h.P1.CurrentMove == MoveId.Jab && h.P1.MoveAge == 10)
+                    {
+                        p1In.weaponPressed = true;
+                        queuedCross = true;
+                    }
+                    else if (!queuedFinisher && h.P1.CurrentMove == MoveId.Cross && h.P1.MoveAge == 10)
+                    {
+                        p1In.weaponPressed = true;
+                        queuedFinisher = true;
+                    }
+                    FighterInputState p2In = t == 0 ? new FighterInputState { moveX = -1 } : new FighterInputState { guardHeld = true };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    maxCombo = Mathf.Max(maxCombo, h.Engine.GetComboCount(0));
+                }
+                if (maxCombo < 3)
+                {
+                    errors.Add($"Test 18 True3HitLink FAILED: maxCombo={maxCombo} (expected >= 3 while defender held guard after Jab hit)!");
+                }
+                Debug.Log($"[SF4AutoTest] 18. True 3-hit link verified: maxCombo={maxCombo}");
+            }
+
+            // -----------------------------------------------------------------
+            // 19. Wakeup & Blockstun 1-frame meaty guard + ThrowInvulnTicks immunity
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                // 19A. Meaty Jab timed for wakeup frame 0 MUST be blocked when holding guard, and ThrowInvulnTicks must engage!
+                h.PrepareCleanBout(1.18f);
+                int jabStartup = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.Jab, false).startup;
+                h.P2.KnockdownTicks = jabStartup;
+                h.P2.KnockdownInitialTicks = 40;
+                int startHp = h.P2.Health;
+                int startGuard = h.P2.GuardMeter;
+                bool sawThrowInvulnOnWakeup = false;
+                for (int t = 0; t < jabStartup + 14; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { weaponPressed = true } : default;
+                    var p2In = new FighterInputState { guardHeld = true };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.P2.KnockdownTicks == 0 && h.P2.ThrowInvulnTicks > 0) sawThrowInvulnOnWakeup = true;
+                }
+                if (h.P2.Health != startHp || h.P2.GuardMeter >= startGuard || !sawThrowInvulnOnWakeup)
+                {
+                    errors.Add($"Test 19A WakeupMeatyGuard FAILED: hpLost={startHp - h.P2.Health}, guard={h.P2.GuardMeter}/{startGuard}, throwInvuln={sawThrowInvulnOnWakeup}!");
+                }
+
+                // 19B. Wakeup tick-throw immunity (ThrowInvulnTicks == 12) rejects Frame-0 wakeup throw!
+                h.PrepareCleanBout(1.12f);
+                h.P2.KnockdownTicks = 4;
+                h.P2.KnockdownInitialTicks = 40;
+                int hpWake = h.P2.Health;
+                for (int t = 0; t < 24; t++)
+                {
+                    var p1In = t == 4 ? new FighterInputState { quickThrowPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, new FighterInputState { guardHeld = true });
+                }
+                if (h.P2.Health < hpWake)
+                {
+                    errors.Add($"Test 19B WakeupThrowInvuln FAILED: Frame-0 wakeup throw bypassed ThrowInvulnTicks (hpLost={hpWake - h.P2.Health})!");
+                }
+
+                // 19C. Blockstun exit ThrowInvulnTicks == 6 rejects Frame-0 post-blockstun tick-throw!
+                h.PrepareCleanBout(1.12f);
+                h.P2.IsGuarding = true;
+                h.P2.StunTicks = 6;
+                h.P2.StunInitialTicks = 14;
+                int hpBlk = h.P2.Health;
+                for (int t = 0; t < 24; t++)
+                {
+                    var p1In = t == 6 ? new FighterInputState { quickThrowPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, new FighterInputState { guardHeld = true });
+                }
+                if (h.P2.Health < hpBlk)
+                {
+                    errors.Add($"Test 19C BlockstunThrowInvuln FAILED: Post-blockstun tick-throw bypassed ThrowInvulnTicks (hpLost={hpBlk - h.P2.Health})!");
+                }
+                Debug.Log("[SF4AutoTest] 19. Wakeup & blockstun 1-frame guard + ThrowInvulnTicks verified!");
+            }
+
+            // -----------------------------------------------------------------
+            // 20. Symmetric Strike vs Throw simultaneous active-frame trade (BOTH directions!)
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.SunDeng, HeroId.SunDeng, assetRoot))
+            {
+                int kickStart = SF4HeroCatalog.FrameData(HeroId.SunDeng, MoveId.Kick, false).startup;
+                int throwStart = SF4HeroCatalog.FrameData(HeroId.SunDeng, MoveId.ThrowForward, false).startup;
+                int kickDelay = Mathf.Max(0, throwStart - kickStart);
+                int throwDelay = Mathf.Max(0, kickStart - throwStart);
+
+                // Case A: P1 = Throw, P2 = Strike -> Strike MUST beat Throw!
+                h.PrepareCleanBout(1.10f);
+                int p1HpA = h.P1.Health, p2HpA = h.P2.Health;
+                for (int t = 0; t < 40; t++)
+                {
+                    var p1In = t == throwDelay ? new FighterInputState { quickThrowPressed = true } : default;
+                    var p2In = t == kickDelay ? new FighterInputState { kickPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                }
+                if (h.P1.Health >= p1HpA || h.P2.Health < p2HpA)
+                {
+                    errors.Add($"Test 20A StrikeVsThrow(P1=Throw,P2=Strike) FAILED: p1Lost={p1HpA - h.P1.Health}, p2Lost={p2HpA - h.P2.Health}!");
+                }
+
+                // Case B: P1 = Strike, P2 = Throw -> Strike MUST beat Throw identically!
+                h.PrepareCleanBout(1.10f);
+                int p1HpB = h.P1.Health, p2HpB = h.P2.Health;
+                for (int t = 0; t < 40; t++)
+                {
+                    var p1In = t == kickDelay ? new FighterInputState { kickPressed = true } : default;
+                    var p2In = t == throwDelay ? new FighterInputState { quickThrowPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                }
+                if (h.P2.Health >= p2HpB || h.P1.Health < p1HpB)
+                {
+                    errors.Add($"Test 20B StrikeVsThrow(P1=Strike,P2=Throw) FAILED: p1Lost={p1HpB - h.P1.Health}, p2Lost={p2HpB - h.P2.Health}!");
+                }
+                Debug.Log("[SF4AutoTest] 20. Symmetric Strike > Throw simultaneous trade verified in both directions!");
+            }
+
+            // -----------------------------------------------------------------
+            // 21. Wu Yong Retainer: Guardable, Parriable, Jumpable (y > 0.95m), & Gated during Stun/Knockdown
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                // 21A. Guardable (0 HP lost, GuardMeter drained)
+                h.PrepareCleanBout(2.35f);
+                int hpG = h.P2.Health, guardG = h.P2.GuardMeter;
+                for (int t = 0; t < 95; t++)
+                {
+                    var p1In = t == 10 ? new FighterInputState { rangedPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, new FighterInputState { guardHeld = true });
+                }
+                if (h.P2.Health != hpG || h.P2.GuardMeter >= guardG)
+                {
+                    errors.Add($"Test 21A RetainerGuardable FAILED: hpLost={hpG - h.P2.Health}, guard={h.P2.GuardMeter}/{guardG}!");
+                }
+
+                // 21B. Parriable (fresh guard as Retainer enters Strike1 -> 0 HP, energy gain >= 15, companion retracts!)
+                h.PrepareCleanBout(2.35f);
+                int hpP = h.P2.Health, energyP = h.P2.Energy;
+                var comp = h.Props.GetCompanion(0);
+                bool parriedRetainer = false;
+                bool triggeredFreshGuard = false;
+                for (int t = 0; t < 95; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    if (!triggeredFreshGuard && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Strike1)
+                    {
+                        triggeredFreshGuard = true;
+                    }
+                    FighterInputState p2In = triggeredFreshGuard
+                        ? new FighterInputState { guardHeld = true }
+                        : new FighterInputState { moveX = -1 };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (triggeredFreshGuard && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Retracting && h.P2.Energy >= energyP + 15)
+                    {
+                        parriedRetainer = true;
+                    }
+                }
+                if (!parriedRetainer || h.P2.Health != hpP)
+                {
+                    errors.Add($"Test 21B RetainerParriable FAILED: parried={parriedRetainer}, hpLost={hpP - h.P2.Health}, energyGain={h.P2.Energy - energyP}!");
+                }
+
+                // 21C. Jumpable (y > 0.95m clears Retainer cleanly with 0 HP and 0 GuardMeter loss!)
+                h.PrepareCleanBout(2.35f);
+                int hpJ = h.P2.Health, guardJ = h.P2.GuardMeter;
+                bool jumped = false;
+                float peakJumpY = 0f;
+                for (int t = 0; t < 95; t++)
+                {
+                    h.P2.GuardLockoutTicks = 2;
+                    var p1In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    FighterInputState p2In = default;
+                    if (!jumped && comp != null && comp.Phase == SF4ShogunCompanion.CompanionPhase.Approach && Mathf.Abs(comp.WorldX - h.P2.transform.position.x) < 1.95f)
+                    {
+                        p2In.vertical = 1;
+                        jumped = true;
+                    }
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    peakJumpY = Mathf.Max(peakJumpY, h.P2.transform.position.y);
+                }
+                if (!jumped || peakJumpY < 0.95f || h.P2.Health != hpJ || h.P2.GuardMeter != guardJ)
+                {
+                    errors.Add($"Test 21C RetainerJumpable FAILED: jumped={jumped}, peakY={peakJumpY:F2}m, hpLost={hpJ - h.P2.Health}, guard={h.P2.GuardMeter}/{guardJ}!");
+                }
+
+                // 21D. Gated during Hitstun & Knockdown (must NOT trigger RangedCooldownTicks!)
+                h.PrepareCleanBout(2.35f);
+                h.P1.StunTicks = 20;
+                h.Engine.StepDeterministicFixedTick(new FighterInputState { rangedPressed = true }, default);
+                if (h.P1.RangedCooldownTicks > 0)
+                {
+                    errors.Add("Test 21D RetainerHitstunGate FAILED: Wu Yong cast Retainer during hitstun!");
+                }
+                h.PrepareCleanBout(2.35f);
+                h.P1.KnockdownTicks = 30;
+                h.Engine.StepDeterministicFixedTick(new FighterInputState { rangedPressed = true }, default);
+                if (h.P1.RangedCooldownTicks > 0)
+                {
+                    errors.Add("Test 21D RetainerKnockdownGate FAILED: Wu Yong cast Retainer during knockdown!");
+                }
+                Debug.Log("[SF4AutoTest] 21. Wu Yong Retainer guard/parry/jump/stun-gate verified!");
+            }
+
+            // -----------------------------------------------------------------
+            // 22. Sun Deng 6-tick smooth Perch climb + distance-gated evade + EmperorTransform anti-perch + Back-Vault hit
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.SunDeng, HeroId.WuYong, assetRoot))
+            {
+                // 22A. 6-tick smooth perch climb (mid-rise y strictly between 0.15m and 1.75m, reaches >=1.82m by tick 7)
+                h.PrepareCleanBout(2.20f);
+                float tick2Y = 0f, tick7Y = 0f;
+                for (int t = 0; t < 10; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                    if (t == 2) tick2Y = h.P1.transform.position.y;
+                    if (t == 7) tick7Y = h.P1.transform.position.y;
+                }
+                if (tick2Y <= 0.15f || tick2Y >= 1.75f || tick7Y < 1.82f)
+                {
+                    errors.Add($"Test 22A SunDengSmoothPerch FAILED: tick2Y={tick2Y:F2}m (expected 0.15..1.75), tick7Y={tick7Y:F2}m (expected >=1.82)!");
+                }
+
+                // 22B. Distance-gated perch evasion: opponent whiffing Jab at 3.20m (>2.45m) MUST NOT grant free +14 evade energy!
+                h.PrepareCleanBout(3.20f);
+                int startSunE = h.P1.Energy;
+                for (int t = 0; t < 45; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    var p2In = t == 8 ? new FighterInputState { weaponPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                }
+                if (h.P1.Energy > startSunE)
+                {
+                    errors.Add($"Test 22B PerchDistanceGate FAILED: Far whiff at 3.20m granted phantom +{h.P1.Energy - startSunE} energy!");
+                }
+
+                // 22D. Sun Deng Back-Vault (`WeaponBack`) connects cleanly at mid-range 1.65m!
+                h.PrepareCleanBout(1.65f);
+                int hpBv = h.P2.Health;
+                for (int t = 0; t < 65; t++)
+                {
+                    h.P2.GuardLockoutTicks = 2;
+                    var p1In = t == 0 ? new FighterInputState { weaponPressed = true, moveX = -1 } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                }
+                if (h.P2.Health >= hpBv)
+                {
+                    errors.Add("Test 22D SunDengBackVault FAILED: WeaponBack whiffed at 1.65m!");
+                }
+            }
+            using (var h = new TestHarness(HeroId.LiuQuanwei, HeroId.SunDeng, assetRoot))
+            {
+                // 22C. Liu Quanwei EmperorTransform shockwave hits perched Sun Deng and clears IsMonkeyPerched!
+                h.PrepareCleanBout(1.50f, p1Energy: 60);
+                int hpSun = h.P2.Health;
+                for (int t = 0; t < 60; t++)
+                {
+                    var p2In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    var p1In = t == 8 ? new FighterInputState { shadowPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                }
+                if (h.P2.Health >= hpSun || h.P2.IsMonkeyPerched)
+                {
+                    errors.Add($"Test 22C EmperorTransformAntiPerch FAILED: dmg={hpSun - h.P2.Health}, perched={h.P2.IsMonkeyPerched}!");
+                }
+                Debug.Log("[SF4AutoTest] 22. Sun Deng 6-tick perch, distance gate, EmperorTransform anti-perch & Back-Vault verified!");
+            }
+
+            // -----------------------------------------------------------------
+            // 23. Tactical AI (Master): Corner-Escape Roll, Wakeup Option, 3-Hit Combo, Anti-Perch & Unblockable Counter
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                h.Engine.SetAiDifficultyForTest(2);
+
+                // 23A. Corner-escape 2-tick roll when cornered under pressure
+                h.PrepareCleanBout(1.35f);
+                h.P2.SnapSimPosition(new Vector3(4.15f, 0f, 0f));
+                h.P1.SnapSimPosition(new Vector3(2.80f, 0f, 0f));
+                bool sawCornerRoll = false;
+                for (int t = 0; t < 95; t++)
+                {
+                    var aiIn = h.Engine.SampleAiInputForTest();
+                    h.Engine.StepDeterministicFixedTick(new FighterInputState { moveX = 1 }, aiIn);
+                    if (h.P2.CurrentMove == MoveId.RollForward || h.P2.CurrentMove == MoveId.RollBack)
+                    {
+                        sawCornerRoll = true;
+                        break;
+                    }
+                }
+                if (!sawCornerRoll)
+                {
+                    errors.Add("Test 23A TacticalAI CornerRoll FAILED: Master AI did not execute corner-escape roll within 95 ticks!");
+                }
+
+                // 23B. Wakeup option during final 22 knockdown ticks
+                h.PrepareCleanBout(1.35f);
+                h.P2.KnockdownTicks = 24;
+                h.P2.KnockdownInitialTicks = 50;
+                bool sawWakeupOption = false;
+                for (int t = 0; t < 35; t++)
+                {
+                    var aiIn = h.Engine.SampleAiInputForTest();
+                    h.Engine.StepDeterministicFixedTick(default, aiIn);
+                    if (h.P2.CurrentMove == MoveId.WakeupKick || h.P2.CurrentMove == MoveId.RollForward
+                        || h.P2.CurrentMove == MoveId.RollBack || h.P2.IsGuarding)
+                    {
+                        sawWakeupOption = true;
+                        break;
+                    }
+                }
+                if (!sawWakeupOption)
+                {
+                    errors.Add("Test 23B TacticalAI WakeupOption FAILED: Master AI chose no wakeup action!");
+                }
+
+                // 23C. AI 3-Hit Combo continuation (Jab -> Cross -> Finisher) when P1 doesn't guard
+                h.PrepareCleanBout(1.22f);
+                h.P2.Energy = 0; // Keep energy below ShadowArtCost so AI finishes pure 3-hit Jab->Cross->Finisher!
+                bool sawAiJab = false, sawAiCross = false, sawAiFinisher = false;
+                // Seed AI Jab cleanly on tick 0, then let real Tactical AI drive every subsequent tick!
+                for (int t = 0; t < 110; t++)
+                {
+                    h.P1.GuardLockoutTicks = 10;
+                    FighterInputState aiIn = t == 0 ? new FighterInputState { weaponPressed = true } : h.Engine.SampleAiInputForTest();
+                    h.Engine.StepDeterministicFixedTick(new FighterInputState { moveX = 1 }, aiIn);
+                    if (h.P2.CurrentMove == MoveId.Jab) sawAiJab = true;
+                    if (h.P2.CurrentMove == MoveId.Cross) sawAiCross = true;
+                    if (h.P2.CurrentMove == MoveId.Finisher) sawAiFinisher = true;
+                }
+                if (!sawAiJab || !sawAiCross || !sawAiFinisher)
+                {
+                    errors.Add($"Test 23C TacticalAI 3HitCombo FAILED: Jab={sawAiJab}, Cross={sawAiCross}, Finisher={sawAiFinisher}!");
+                }
+
+                // 23E. AI Unblockable-Heavy Counter (rolls or interrupts — NEVER sits passively in Guard!)
+                h.PrepareCleanBout(1.55f);
+                bool aiCounteredUnblockable = false;
+                for (int t = 0; t < 45; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    var aiIn = h.Engine.SampleAiInputForTest();
+                    h.Engine.StepDeterministicFixedTick(p1In, aiIn);
+                    if (h.P2.CurrentMove == MoveId.RollForward || h.P2.CurrentMove == MoveId.RollBack
+                        || h.P2.CurrentMove == MoveId.Kick || h.P2.CurrentMove == MoveId.KickForward)
+                    {
+                        aiCounteredUnblockable = true;
+                        break;
+                    }
+                }
+                if (!aiCounteredUnblockable)
+                {
+                    errors.Add("Test 23E TacticalAI UnblockableCounter FAILED: Master AI did not roll or interrupt unblockable Heavy!");
+                }
+            }
+            using (var h = new TestHarness(HeroId.SunDeng, HeroId.WuYong, assetRoot))
+            {
+                // 23D. Anti-Perch: AI responds to perched Sun Deng with upward anti-air (WeaponUp / KickUp / Ult)!
+                h.Engine.SetAiDifficultyForTest(2);
+                h.PrepareCleanBout(1.65f);
+                bool sawAntiPerch = false;
+                for (int t = 0; t < 55; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    var aiIn = h.Engine.SampleAiInputForTest();
+                    h.Engine.StepDeterministicFixedTick(p1In, aiIn);
+                    if (h.P2.CurrentMove == MoveId.WeaponUp || h.P2.CurrentMove == MoveId.KickUp
+                        || h.P2.CurrentMove == MoveId.Phase2Ultimate || h.P1.Health < h.P1.MaxHealth)
+                    {
+                        sawAntiPerch = true;
+                        break;
+                    }
+                }
+                if (!sawAntiPerch)
+                {
+                    errors.Add("Test 23D TacticalAI AntiPerch FAILED: Master AI did not anti-air perched Sun Deng!");
+                }
+                Debug.Log("[SF4AutoTest] 23. Tactical AI (corner roll, wakeup, 3-hit combo, anti-perch, unblockable counter) verified!");
+            }
+
+            // -----------------------------------------------------------------
+            // 24. Hold-Heavy Directional Upgrade, ShogunFierce Dual Popup, Liu Beast Ult Gate, & Xu Xiao Chain Cleanup
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.XuXiao, HeroId.SunDeng, assetRoot))
+            {
+                // 24A. Hold-Heavy Directional Upgrade: WeaponForward at t=0 + weaponHeldHeavy at t=8 -> morphs cleanly to Heavy (MoveAge >= 6) & pierces guard!
+                h.PrepareCleanBout(1.48f);
+                int startHp = h.P2.Health;
+                bool sawInitialDir = false;
+                bool sawUpgradedHeavy = false;
+                int heavyUpgradeAge = -1;
+                for (int t = 0; t < 75; t++)
+                {
+                    FighterInputState p1In = default;
+                    if (t == 0) p1In = new FighterInputState { weaponPressed = true, weaponHeld = true, moveX = 1 };
+                    else if (t < 8) p1In = new FighterInputState { weaponHeld = true, moveX = 1 };
+                    else if (t == 8) p1In = new FighterInputState { weaponHeld = true, weaponHeldHeavy = true, moveX = 1 };
+                    h.Engine.StepDeterministicFixedTick(p1In, new FighterInputState { guardHeld = true });
+                    if (t <= 4 && h.P1.CurrentMove == MoveId.WeaponForward) sawInitialDir = true;
+                    if (t == 8 && h.P1.CurrentMove == MoveId.Heavy)
+                    {
+                        sawUpgradedHeavy = true;
+                        heavyUpgradeAge = h.P1.MoveAge;
+                    }
+                }
+                if (!sawInitialDir || !sawUpgradedHeavy || heavyUpgradeAge < 6 || h.P2.Health >= startHp)
+                {
+                    errors.Add($"Test 24A HoldHeavyUpgrade FAILED: initDir={sawInitialDir}, heavy={sawUpgradedHeavy}, age={heavyUpgradeAge}, dmg={startHp - h.P2.Health}!");
+                }
+
+                // 24D. Xu Xiao Shadow Chain cleans up CurrentMove == MoveId.None after yank + slam!
+                h.PrepareCleanBout(2.65f);
+                int hpChain = h.P2.Health;
+                for (int t = 0; t < 135; t++)
+                {
+                    h.P2.GuardLockoutTicks = 2;
+                    var p1In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                }
+                if (h.P2.Health >= hpChain || h.P1.CurrentMove != MoveId.None || Mathf.Abs(h.P1.transform.position.y) > 0.01f || Mathf.Abs(h.P2.transform.position.y) > 0.01f)
+                {
+                    errors.Add($"Test 24D XuXiaoChainCleanup FAILED: dmg={hpChain - h.P2.Health}, p1Move={h.P1.CurrentMove}, y=({h.P1.transform.position.y:F2},{h.P2.transform.position.y:F2})!");
+                }
+            }
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                // 24B. ShogunFierce simultaneous Damage + Heal dual popup channels!
+                h.PrepareCleanBout(1.50f, p1Energy: 60);
+                h.P1.Health = 3000;
+                int hitSeqBefore = h.Engine.HitPopupSeq;
+                int healSeqBefore = h.Engine.HealPopupSeq;
+                for (int t = 0; t < 130; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { shadowPressed = true, moveX = 1 } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                }
+                if (h.Engine.HitPopupSeq <= hitSeqBefore || h.Engine.HealPopupSeq <= healSeqBefore
+                    || h.Engine.LastHealPopupAmt <= 0 || h.P1.Health <= 3000)
+                {
+                    errors.Add($"Test 24B ShogunFierceDualPopup FAILED: hitSeq={hitSeqBefore}->{h.Engine.HitPopupSeq}, healSeq={healSeqBefore}->{h.Engine.HealPopupSeq}, healAmt={h.Engine.LastHealPopupAmt}, hp={h.P1.Health}!");
+                }
+            }
+            using (var h = new TestHarness(HeroId.LiuQuanwei, HeroId.SunDeng, assetRoot))
+            {
+                // 24C. Human Liu IsPhase2UltimateReady == false at 100 energy; Beast Liu == true at 100 energy!
+                h.PrepareCleanBout(1.60f, p1Energy: 100, p1Beast: false);
+                bool humanReady = h.P1.IsPhase2UltimateReady;
+                h.PrepareCleanBout(1.60f, p1Energy: 100, p1Beast: true);
+                bool beastReady = h.P1.IsPhase2UltimateReady;
+                if (humanReady || !beastReady)
+                {
+                    errors.Add($"Test 24C LiuUltimateGate FAILED: humanReady={humanReady} (expected false), beastReady={beastReady} (expected true)!");
+                }
+                Debug.Log("[SF4AutoTest] 24. Hold-Heavy upgrade, ShogunFierce dual popup, Liu Beast ult gate & Xu Xiao chain cleanup verified!");
+            }
+        }
+
         // =====================================================================
         // PART 2: 14-SHOT URP 14 HEADLESS IN-GAME SCREENSHOT RENDERER
         // =====================================================================
@@ -2550,7 +3068,7 @@ namespace BladeRift.SF4.Editor
                 gltf.Dispose();
                 throw new Exception($"[SF4VisualSelfCheck] Failed to load GLB: {Path.GetFileName(path)}");
             }
-            var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = true };
+            var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = false };
             var instantiator = new GameObjectInstantiator(gltf, parent, null, instSettings);
             bool instOk = SF4iOSFrameworkBuilder.RunSyncOnMainThread(() => gltf.InstantiateMainSceneAsync(instantiator), 30);
             if (!instOk)
@@ -2635,7 +3153,7 @@ namespace BladeRift.SF4.Editor
             l.type = LightType.Directional;
             l.color = col;
             l.intensity = intensity;
-            l.shadows = shadows ? LightShadows.Hard : LightShadows.None;
+            l.shadows = shadows ? LightShadows.Soft : LightShadows.None;
             l.shadowStrength = 0.86f;
             l.shadowBias = 0.025f;
             l.shadowNormalBias = 0.30f;

@@ -52,7 +52,28 @@ namespace BladeRift.SF4
                 || def.CurrentMove == MoveId.RollForward
                 || def.CurrentMove == MoveId.RollBack;
             bool downed = def.KnockdownTicks > 0 && fy <= 0.04f;
-            float duckOffset = downed ? -0.96f : (manualCrouch ? -0.58f : (lowAction ? -0.40f : 0f));
+            if (downed)
+            {
+                // Prone hurtboxes flush to stone floor so OTG moves genuinely connect and non-OTG ground swings clear cleanly!
+                head = new Capsule(
+                    new Vector3(fx - dir * 0.48f, 0.16f, 0f),
+                    new Vector3(fx - dir * 0.30f, 0.34f, 0f),
+                    0.14f
+                );
+                torso = new Capsule(
+                    new Vector3(fx - dir * 0.24f, 0.12f, 0f),
+                    new Vector3(fx + dir * 0.22f, 0.30f, 0f),
+                    0.22f
+                );
+                legs = new Capsule(
+                    new Vector3(fx + dir * 0.18f, 0.08f, 0f),
+                    new Vector3(fx + dir * 0.56f, 0.24f, 0f),
+                    0.18f
+                );
+                return;
+            }
+
+            float duckOffset = manualCrouch ? -0.58f : (lowAction ? -0.40f : 0f);
 
             head = new Capsule(
                 new Vector3(fx + dir * 0.04f, Mathf.Max(0.24f, fy + 1.40f + duckOffset), 0f),
@@ -79,7 +100,8 @@ namespace BladeRift.SF4
             float dir = atk.Facing;
             float u = Mathf.Clamp01(t);
             float baseLen = WeaponLengthMeters(atk.Hero, atk.IsBeastForm);
-            bool airborne = fy > 0.12f;
+            // Lock airborne capsule profile using MoveStartedAirborne so touching ground mid-active NEVER teleports the hitbox!
+            bool airborne = atk.MoveStartedAirborne || fy > 0.12f;
 
             float originY = 1.06f;
             float originFwd = 0.20f;
@@ -189,7 +211,7 @@ namespace BladeRift.SF4
 
                 case MoveId.MonkeyAscensionPlunge:
                     originY = 0.92f; originFwd = 0.22f;
-                    length = baseLen * 1.28f;
+                    length = baseLen * (atk.MoveChargeTicks == 1 ? 1.36f : 1.28f);
                     startAng = 0.28f; endAng = -0.68f; radius = 0.24f;
                     break;
 
@@ -233,11 +255,11 @@ namespace BladeRift.SF4
                     break;
 
                 case MoveId.EmperorTransform:
-                    // 2.65m radial shockwave centered around Liu Quanwei
+                    // 2.65m radial void burst tall enough (Y=1.15, r=0.72 -> top 1.87m) to blast perched Sun Deng cleanly!
                     return new Capsule(
-                        new Vector3(fx - 2.35f, fy + 0.95f, 0f),
-                        new Vector3(fx + 2.35f, fy + 0.95f, 0f),
-                        0.45f
+                        new Vector3(fx - 2.35f, fy + 1.15f, 0f),
+                        new Vector3(fx + 2.35f, fy + 1.15f, 0f),
+                        0.72f
                     );
 
                 case MoveId.Phase2Ultimate:
@@ -258,6 +280,8 @@ namespace BladeRift.SF4
         /// <summary>
         /// Evaluates continuous swept attack-capsule intersection against Head / Torso / Legs hurt capsules,
         /// AND unions with the live 3D weapon blade sweep for physical contact precision.
+        /// Uses true 3D capsule geometry for Sun Deng's elevated Pillar Perch (so jumping attacks, WeaponUp,
+        /// KickUp, EmperorTransform & Phase2Ultimate naturally reach perched Sun Deng while grounded mids/lows miss below!).
         /// </summary>
         public static bool TestStrikeContact(
             SF4FighterController atk,
@@ -272,21 +296,14 @@ namespace BladeRift.SF4
             hitZone = HitZone.Mid;
             contactPoint = def.transform.position + Vector3.up * 1.05f;
 
-            // Sun Deng perched high atop his Jingu Pillar evades grounded low & mid strikes!
-            if (def.IsMonkeyPerched && move != MoveId.WeaponUp && move != MoveId.KickUp
-                && move != MoveId.Phase2Ultimate && move != MoveId.MonkeyHeavenlyPillar
-                && move != MoveId.EmperorTransform)
-            {
-                return false;
-            }
-
             if (def.KnockdownTicks > 0 && !hitsDowned) return false;
             if (def.InvulnTicks > 0) return false;
 
             GetHurtCapsules(def, out Capsule head, out Capsule torso, out Capsule legs);
 
             MoveFrameData moveData = SF4HeroCatalog.FrameData(atk.Hero, move, atk.IsBeastForm, atk.MoveChargeTicks);
-            bool preferHigh = moveData.isHigh || atk.transform.position.y > 0.15f;
+            bool atkAirborne = atk.MoveStartedAirborne || atk.transform.position.y > 0.15f;
+            bool preferHigh = moveData.isHigh || atkAirborne;
             float defRootY = def.transform.position.y;
 
             // 1. Continuous 4-substep swept anatomical weapon/kick arc capsule
@@ -297,7 +314,24 @@ namespace BladeRift.SF4
                 return true;
             }
 
-            // 2. For weapon attacks, ALSO test live 3D skeletal blade segment sweep (ignoring Z depth skew!)
+            // 1b. Dedicated ground-sweep OTG extension for hitsDowned Shadow Arts / Ultimates against prone opponents
+            if (hitsDowned && def.KnockdownTicks > 0 && def.transform.position.y <= 0.04f)
+            {
+                float dir = atk.Facing;
+                float fx = atk.transform.position.x;
+                float otgReach = move == MoveId.Phase2Ultimate ? 2.95f : 2.35f;
+                var otgCap = new Capsule(
+                    new Vector3(fx + dir * 0.10f, 0.24f, 0f),
+                    new Vector3(fx + dir * otgReach, 0.24f, 0f),
+                    0.34f
+                );
+                if (TestSweptAgainstZones(otgCap, otgCap, head, torso, legs, false, defRootY, out hitZone, out contactPoint))
+                {
+                    return true;
+                }
+            }
+
+            // 2. For weapon attacks, ALSO test live 3D skeletal blade segment sweep (gated on forward facing & low clamp!)
             bool isMeleeWeapon = !SF4HeroCatalog.IsKickMove(move)
                 && move != MoveId.ThrowForward && move != MoveId.ThrowBack
                 && move != MoveId.Ranged && move != MoveId.EmperorTransform;
@@ -307,10 +341,27 @@ namespace BladeRift.SF4
                 // Project onto Z=0 combat plane so anti-clipping Z-separation never causes false whiffs!
                 prevBase.z = 0f; prevTip.z = 0f;
                 curBase.z = 0f; curTip.z = 0f;
-                // Only accept skeletal segment if its forward reach is sane (guards against bind-pose glitches)
                 float segLen = Vector3.Distance(curBase, curTip);
-                if (segLen > 0.15f && segLen < 3.5f)
+                // Gate skeletal union on defender being in front of attacker (prevents Sun Deng 0.93m rear-staff back-hits!)
+                bool omniHit = move == MoveId.Phase2Ultimate && atk.Hero == HeroId.WuYong;
+                float signedDefDx = (def.transform.position.x - atk.transform.position.x) * atk.Facing;
+                if (segLen > 0.15f && segLen < 3.5f && (omniHit || signedDefDx >= -0.15f))
                 {
+                    if (!omniHit)
+                    {
+                        // Clamp blade base forward of attacker's rear plane so long rear staff butt never clips behind!
+                        float minRearX = atk.transform.position.x - atk.Facing * 0.10f;
+                        if ((curBase.x - minRearX) * atk.Facing < 0f) curBase.x = minRearX;
+                        if ((prevBase.x - minRearX) * atk.Facing < 0f) prevBase.x = minRearX;
+                    }
+                    // Grounded low sweeps stay below Y=0.62m so jumping ALWAYS clears WeaponDown cleanly!
+                    if (moveData.isLow && !atkAirborne)
+                    {
+                        prevBase.y = Mathf.Min(prevBase.y, 0.62f);
+                        prevTip.y = Mathf.Min(prevTip.y, 0.62f);
+                        curBase.y = Mathf.Min(curBase.y, 0.62f);
+                        curTip.y = Mathf.Min(curTip.y, 0.62f);
+                    }
                     var skelA = new Capsule(prevBase, prevTip, 0.14f);
                     var skelB = new Capsule(curBase, curTip, 0.14f);
                     if (TestSweptAgainstZones(skelA, skelB, head, torso, legs, preferHigh, defRootY, out hitZone, out contactPoint))

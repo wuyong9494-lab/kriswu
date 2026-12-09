@@ -95,7 +95,12 @@ namespace BladeRift.SF4
                 {
                     unlitMat.SetFloat(AlphaClipId, 1f);
                     unlitMat.SetFloat(CutoffId, gltfMaterial.alphaCutoff);
+                    unlitMat.EnableKeyword("_ALPHATEST_ON");
                     unlitMat.renderQueue = (int)RenderQueue.AlphaTest;
+                }
+                else
+                {
+                    unlitMat.DisableKeyword("_ALPHATEST_ON");
                 }
                 return unlitMat;
             }
@@ -107,6 +112,7 @@ namespace BladeRift.SF4
             float roughness = 0.85f;
             Color baseColor = Color.white;
             bool hasMRTex = false;
+            bool appliedST = false;
 
             var pbr = gltfMaterial.PbrMetallicRoughness;
             if (pbr != null)
@@ -117,11 +123,12 @@ namespace BladeRift.SF4
 
                 if (pbr.BaseColorTexture != null)
                 {
-                    AssignTexture(mat, BaseMapId, pbr.BaseColorTexture.index, gltf, applyST: true);
+                    appliedST = AssignTexture(mat, BaseMapId, pbr.BaseColorTexture.index, gltf, applyST: true);
                 }
                 if (pbr.MetallicRoughnessTexture != null)
                 {
-                    hasMRTex = AssignTexture(mat, MetallicGlossMapId, pbr.MetallicRoughnessTexture.index, gltf, applyST: false);
+                    hasMRTex = AssignTexture(mat, MetallicGlossMapId, pbr.MetallicRoughnessTexture.index, gltf, applyST: !appliedST);
+                    if (hasMRTex) appliedST = true;
                 }
             }
 
@@ -145,6 +152,7 @@ namespace BladeRift.SF4
             bool isMonkeyPillar = lower.Contains("monkey_pillar") || lower.Contains("pillar");
             bool isXuXiaoPlate = isHero && lower.Contains("legion_king_arm");
             bool isXuXiaoSurcoat = isHero && lower.Contains("legion_king_cloak");
+            bool isWarhorseHideOrLeather = isHero && (lower == "main" || lower == "reins");
             bool isStageFloor = !isHero && (
                 lower.Contains("floor") || lower.Contains("slate") || lower.Contains("basalt")
                 || lower.Contains("deck") || lower.Contains("flagstone") || lower.Contains("ground")
@@ -195,6 +203,12 @@ namespace BladeRift.SF4
                 metallic = Mathf.Max(metallic, 0.78f);
                 roughness = Mathf.Clamp(roughness * 0.65f, 0.28f, 0.55f);
             }
+            else if (isWarhorseHideOrLeather)
+            {
+                // Organic horse hide/velvet/leather MUST be pure dielectric (fixes waxy metallic=0.18 plastic sheen!)
+                metallic = 0.0f;
+                roughness = Mathf.Clamp(roughness, 0.58f, 0.82f);
+            }
 
             mat.SetColor(BaseColorId, baseColor);
             mat.SetFloat(MetallicId, metallic);
@@ -202,8 +216,9 @@ namespace BladeRift.SF4
 
             if (gltfMaterial.NormalTexture != null && gltfMaterial.NormalTexture.index >= 0)
             {
-                if (AssignTexture(mat, BumpMapId, gltfMaterial.NormalTexture.index, gltf, applyST: false))
+                if (AssignTexture(mat, BumpMapId, gltfMaterial.NormalTexture.index, gltf, applyST: !appliedST))
                 {
+                    appliedST = true;
                     mat.SetFloat(HasNormalMapId, 1f);
                     mat.SetFloat(BumpScaleId, Mathf.Clamp(gltfMaterial.NormalTexture.scale, 0.1f, 2.2f));
                 }
@@ -225,16 +240,18 @@ namespace BladeRift.SF4
             if (!isWarhorseGold && gltfMaterial.EmissiveTexture != null && gltfMaterial.EmissiveTexture.index >= 0)
             {
                 AssignTexture(mat, EmissionMapId, gltfMaterial.EmissiveTexture.index, gltf, applyST: false);
-                mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * (isFireOrLantern ? 1.50f : 1.10f) : Color.white);
+                Color linearEm = hasEmissiveColor ? emissive * (isFireOrLantern ? 1.50f : 1.10f) : Color.white;
+                // Upload true linear HDR emissive directly via SetVector (avoids Material.SetColor double-gamma crushing!)
+                mat.SetVector(EmissionColorId, new Vector4(linearEm.r, linearEm.g, linearEm.b, 1f));
             }
             else if (hasEmissiveColor)
             {
-                float boost = isFireOrLantern ? 1.65f : (isMonkeyPillar ? 0.35f : 0.85f);
-                mat.SetColor(EmissionColorId, new Color(emissive.r * boost, emissive.g * boost, emissive.b * boost, 1f));
+                float boost = isFireOrLantern ? 1.65f : (isMonkeyPillar ? 0.55f : 0.90f);
+                mat.SetVector(EmissionColorId, new Vector4(emissive.r * boost, emissive.g * boost, emissive.b * boost, 1f));
             }
             else
             {
-                mat.SetColor(EmissionColorId, Color.black);
+                mat.SetVector(EmissionColorId, Vector4.zero);
             }
 
             if (gltfMaterial.GetAlphaMode() == MaterialBase.AlphaMode.Mask)

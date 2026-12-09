@@ -94,8 +94,13 @@ struct TodayView: View {
                 }
             }
             .refreshable {
-                // 下拉刷新后在顶部显示几秒「同步完成：没有变动 / 3 处变动」
-                let ok = await store.sync(userInitiated: true)
+                // 使用独立 Task 防止下拉回弹或 TimelineView 刷新触发 SwiftUI 取消导致误报失败
+                guard store.canSync else { return }
+                let syncTask = Task { @MainActor in
+                    await store.sync(userInitiated: true)
+                }
+                let ok = await syncTask.value
+                guard !Task.isCancelled else { return }
                 ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "已同步" : "同步失败"),
                                         style: ok ? .success : .error)
             }

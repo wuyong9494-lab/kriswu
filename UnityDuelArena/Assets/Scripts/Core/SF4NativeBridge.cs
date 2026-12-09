@@ -15,6 +15,7 @@ namespace BladeRift.SF4
         public static SF4NativeBridge Instance { get; private set; }
 
         public event Action<MatchLaunchConfig> OnLaunchRequested;
+        public event Action OnUnloadRequested;
         public event Action<FighterInputState> OnHostInputUpdated;
         public event Action OnPauseToggled;
         public event Action<bool> OnPauseStateSet;
@@ -33,6 +34,7 @@ namespace BladeRift.SF4
             public bool shadow;
             public bool guard;
             public bool quickThrow;
+            public bool ultimate;
         }
 
         [Serializable]
@@ -44,18 +46,30 @@ namespace BladeRift.SF4
             public int p1Guard;
             public bool p1UltReady;
             public int p1RangedCd;
+            public int p1RangedCdSecTenths;
             public bool p1ShadowActive;
+            public bool p1BeastForm;
+            public int p1IaidoPct;
+            public int p1PerchPct;
+            public bool p1WakeupReady;
+            public bool p1ReviveReady;
             public int p2Hp;
             public int p2MaxHp;
             public int p2Energy;
             public int p2Guard;
+            public bool p2UltReady;
             public bool p2ShadowActive;
+            public bool p2BeastForm;
+            public bool p2ReviveReady;
             public int p1Wins;
             public int p2Wins;
             public int roundNumber;
             public int roundTimeSeconds;
+            public bool isIntroActive;
             public int comboHits;
             public int comboDamage;
+            public int p2ComboHits;
+            public int p2ComboDamage;
             public int maxCombo;
             public int counterHits;
             public int parryCount;
@@ -68,12 +82,18 @@ namespace BladeRift.SF4
             public int hitKind;
             public float hitScreenX;
             public float hitScreenY;
+            public int healSeq;
+            public int healAmt;
+            public int healTarget;
             public int p1ThrowMode; // 0 = none, 1 = forward throw, 2 = back throw, 3 = throw tech
         }
 
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")]
         private static extern void BladeRiftUnity_OnBridgeReady();
+
+        [DllImport("__Internal")]
+        private static extern void BladeRiftUnity_OnLaunchAck();
 
         [DllImport("__Internal")]
         private static extern void BladeRiftUnity_OnHudSnapshot(string json);
@@ -114,12 +134,28 @@ namespace BladeRift.SF4
             }
         }
 
-        /// <summary>Called by SwiftUI host touch/gamepad controller at 60Hz.</summary>
-        public void PushInputJson(string json)
+        /// <summary>Called by SwiftUI host when exiting Duel back to main app to release 100% of stage/hero GLBs & GPU buffers!</summary>
+        public void UnloadMatch(string _)
         {
+            OnUnloadRequested?.Invoke();
+        }
+
+        /// <summary>
+        /// Called by SwiftUI host touch/gamepad controller at 60Hz (only on state delta).
+        /// Supports zero-GC compact format `"moveX,vertical,bitmask"` AND legacy JSON fallback.
+        /// Bitmask: 0=weapon, 1=weaponHeld, 2=heavy, 3=kick, 4=ranged, 5=shadow, 6=guard, 7=quickThrow, 8=ultimate.
+        /// </summary>
+        public void PushInputJson(string payload)
+        {
+            if (string.IsNullOrEmpty(payload)) return;
+            if (payload[0] != '{' && TryParseCompactInput(payload, out FighterInputState compactState))
+            {
+                OnHostInputUpdated?.Invoke(compactState);
+                return;
+            }
             try
             {
-                var p = JsonUtility.FromJson<InputPacket>(json);
+                var p = JsonUtility.FromJson<InputPacket>(payload);
                 OnHostInputUpdated?.Invoke(new FighterInputState
                 {
                     moveX = Mathf.Clamp(p.moveX, -1, 1),
@@ -131,13 +167,67 @@ namespace BladeRift.SF4
                     rangedPressed = p.ranged,
                     shadowPressed = p.shadow,
                     guardHeld = p.guard,
-                    quickThrowPressed = p.quickThrow
+                    quickThrowPressed = p.quickThrow,
+                    ultimatePressed = p.ultimate
                 });
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[SF4NativeBridge] Bad input packet: {ex.Message}");
             }
+        }
+
+        private static bool TryParseCompactInput(string s, out FighterInputState state)
+        {
+            state = default;
+            int c1 = s.IndexOf(',');
+            if (c1 <= 0) return false;
+            int c2 = s.IndexOf(',', c1 + 1);
+            if (c2 <= c1 + 1 || c2 + 1 >= s.Length) return false;
+            if (!TryParseIntSlice(s, 0, c1, out int mx)
+                || !TryParseIntSlice(s, c1 + 1, c2, out int vy)
+                || !TryParseIntSlice(s, c2 + 1, s.Length, out int bits))
+            {
+                return false;
+            }
+            state = new FighterInputState
+            {
+                moveX = Mathf.Clamp(mx, -1, 1),
+                vertical = Mathf.Clamp(vy, -1, 1),
+                weaponPressed = (bits & (1 << 0)) != 0,
+                weaponHeld = (bits & (1 << 1)) != 0,
+                weaponHeldHeavy = (bits & (1 << 2)) != 0,
+                kickPressed = (bits & (1 << 3)) != 0,
+                rangedPressed = (bits & (1 << 4)) != 0,
+                shadowPressed = (bits & (1 << 5)) != 0,
+                guardHeld = (bits & (1 << 6)) != 0,
+                quickThrowPressed = (bits & (1 << 7)) != 0,
+                ultimatePressed = (bits & (1 << 8)) != 0
+            };
+            return true;
+        }
+
+        private static bool TryParseIntSlice(string s, int start, int end, out int value)
+        {
+            value = 0;
+            if (start >= end) return false;
+            int idx = start;
+            bool neg = false;
+            if (s[idx] == '-')
+            {
+                neg = true;
+                idx++;
+                if (idx >= end) return false;
+            }
+            int acc = 0;
+            for (; idx < end; idx++)
+            {
+                char ch = s[idx];
+                if (ch < '0' || ch > '9') return false;
+                acc = acc * 10 + (ch - '0');
+            }
+            value = neg ? -acc : acc;
+            return true;
         }
 
         public void TogglePause(string _) => OnPauseToggled?.Invoke();
@@ -154,8 +244,8 @@ namespace BladeRift.SF4
 
         public void HandleMemoryWarning(string _)
         {
+            // Async asset sweep without synchronous stop-the-world GC.Collect() mid-combat!
             Resources.UnloadUnusedAssets();
-            GC.Collect();
         }
 
         public void NotifyBridgeReady()
@@ -165,10 +255,17 @@ namespace BladeRift.SF4
 #endif
         }
 
+        public void NotifyLaunchAck()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            BladeRiftUnity_OnLaunchAck();
+#endif
+        }
+
         public void EmitHudSnapshot(HudSnapshotPacket snapshot)
         {
-            if (float.IsNaN(snapshot.hitScreenX) || float.IsInfinity(snapshot.hitScreenX)) snapshot.hitScreenX = 0.5f;
-            if (float.IsNaN(snapshot.hitScreenY) || float.IsInfinity(snapshot.hitScreenY)) snapshot.hitScreenY = 0.5f;
+            if (!float.IsFinite(snapshot.hitScreenX)) snapshot.hitScreenX = 0.5f;
+            if (!float.IsFinite(snapshot.hitScreenY)) snapshot.hitScreenY = 0.5f;
 #if UNITY_IOS && !UNITY_EDITOR
             BladeRiftUnity_OnHudSnapshot(JsonUtility.ToJson(snapshot));
 #endif
@@ -176,20 +273,25 @@ namespace BladeRift.SF4
 
         public void EmitHaptic(int style, float intensity)
         {
+            float safeIntensity = float.IsFinite(intensity) ? Mathf.Clamp01(intensity) : 0.5f;
 #if UNITY_IOS && !UNITY_EDITOR
-            BladeRiftUnity_OnHapticEvent(style, Mathf.Clamp01(intensity));
+            BladeRiftUnity_OnHapticEvent(style, safeIntensity);
+#else
+            _ = (style, safeIntensity);
 #endif
         }
 
         public void EmitSound(string cueRaw, float volume = 0.80f, float pan = 0f)
         {
+            float safeVol = float.IsFinite(volume) ? Mathf.Clamp01(volume) : 0.80f;
+            float safePan = float.IsFinite(pan) ? Mathf.Clamp(pan, -1f, 1f) : 0f;
 #if UNITY_IOS && !UNITY_EDITOR
             if (!string.IsNullOrEmpty(cueRaw))
             {
-                BladeRiftUnity_OnSoundEvent(cueRaw, Mathf.Clamp01(volume), Mathf.Clamp(pan, -1f, 1f));
+                BladeRiftUnity_OnSoundEvent(cueRaw, safeVol, safePan);
             }
 #else
-            _ = (cueRaw, volume, pan);
+            _ = (cueRaw, safeVol, safePan);
 #endif
         }
 
@@ -197,6 +299,8 @@ namespace BladeRift.SF4
         {
 #if UNITY_IOS && !UNITY_EDITOR
             BladeRiftUnity_OnMatchFinished(winnerIndex);
+#else
+            _ = winnerIndex;
 #endif
         }
     }

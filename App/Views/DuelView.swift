@@ -820,7 +820,7 @@ final class DuelSession: ObservableObject {
             if weaponJustPressed && !cancelled {
                 unityWeaponHoldTask?.cancel()
                 unityWeaponHoldTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 175_000_000)
+                    try? await Task.sleep(nanoseconds: 145_000_000)
                     guard let self, !Task.isCancelled else { return }
                     let live = self.physicalInput.combined
                     guard live.actions.contains(.weapon),
@@ -1117,7 +1117,7 @@ final class DuelSession: ObservableObject {
                 moveX: live.x,
                 vertical: live.y,
                 weapon: false,
-                weaponHeld: false,
+                weaponHeld: live.actions.contains(.weapon),
                 heavy: false,
                 kick: false,
                 ranged: false,
@@ -1138,15 +1138,16 @@ final class DuelSession: ObservableObject {
         if usesUnityRenderer {
             let live = physicalInput.combined
             DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
-                moveX: 0,
-                vertical: 1,
+                moveX: live.x,
+                vertical: live.y,
                 weapon: false,
-                weaponHeld: false,
+                weaponHeld: live.actions.contains(.weapon),
                 heavy: false,
                 kick: false,
                 ranged: false,
                 shadow: true,
-                guardHeld: live.guardHeld
+                guardHeld: live.guardHeld,
+                ultimate: true
             ))
             DuelHapticsEngine.shared.play(.heavyImpact, intensity: 0.90)
             return
@@ -1555,7 +1556,9 @@ final class DuelSession: ObservableObject {
             }
             if var tracker = activeComboTrial {
                 let justFinished = tracker.observe(game: presentedGame, playerSide: localFighterIndex)
-                activeComboTrial = tracker
+                if activeComboTrial != tracker {
+                    activeComboTrial = tracker
+                }
                 if justFinished {
                     DuelRiftTowerStore.shared.completeComboTrial(tracker.trial)
                     setMajorCallout("试炼达成!")
@@ -2033,6 +2036,9 @@ final class DuelSession: ObservableObject {
         let preparationInvalidated = takePendingNetworkPreparationInvalidation()
         pause(); renderPause = nil; inputReset = nil; refreshControlsReadiness = nil; didSimulateStep = nil; didReset = nil
         didRequestAuthoritativeStop = nil
+        if usesUnityRenderer {
+            DuelUnityRuntime.shared.onHudSnapshotUpdated = nil
+        }
         if usesVerifiedPreparedResources {
             let prepared = preparedResources
             preparedResources = nil; preparedSessionClaim = nil
@@ -2597,7 +2603,32 @@ private struct DuelMatchContent: View {
         .foregroundStyle(.white).preferredColorScheme(.dark)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
+        .background(DuelSystemGestureDeferringHost())
         .modifier(ArenaLandscape())
+    }
+}
+
+/// Defers system edge gestures (Home Indicator & Control Center) across all four edges
+/// while a match is mounted so aggressive bottom/corner thumb swipes never hijack controls.
+private struct DuelSystemGestureDeferringHost: UIViewControllerRepresentable {
+    final class Controller: UIViewController {
+        override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
+        override var prefersHomeIndicatorAutoHidden: Bool { true }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+            setNeedsUpdateOfHomeIndicatorAutoHidden()
+        }
+    }
+    func makeUIViewController(context: Context) -> Controller {
+        let vc = Controller()
+        vc.view.backgroundColor = .clear
+        vc.view.isUserInteractionEnabled = false
+        return vc
+    }
+    func updateUIViewController(_ uiViewController: Controller, context: Context) {
+        uiViewController.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        uiViewController.setNeedsUpdateOfHomeIndicatorAutoHidden()
     }
 }
 
@@ -2634,6 +2665,7 @@ private struct DuelMatchHUDOverlay: View {
     @State private var recordedOutcome = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var session: DuelSession
     var preparation: DuelNetworkMatchPreparation? = nil
     var loadingText: String? = nil
@@ -2747,7 +2779,7 @@ private struct DuelMatchHUDOverlay: View {
                     }
                 }
                 Spacer()
-            }.padding(.horizontal, 18).padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 18 : 8).allowsHitTesting(false)
+            }.padding(.horizontal, (UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .compact) ? 6 : 18).padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 18 : 8).allowsHitTesting(false)
             VStack {
                 HStack(spacing: 6) {
                     Button {
@@ -3167,7 +3199,7 @@ private struct DuelMatchHUDOverlay: View {
                 }.frame(width: 65)
             }
             fighterHUD(1)
-        }.padding(.horizontal, isSF4 ? 46 : 50)
+        }.padding(.horizontal, (UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .compact) ? 38 : (isSF4 ? 46 : 50))
     }
     private func heroPortraitBadge(for i: Int) -> some View {
         let f = session.game.fighters[i]
@@ -4517,15 +4549,42 @@ struct DuelWeaponControls: UIViewRepresentable {
     // stays unchanged across ticks, so a plain reference can leave UIKit's
     // readiness/accessibility state stale when SwiftUI skips this child.
     @ObservedObject var session: DuelSession
-    @ObservedObject private var unity = DuelUnityRuntime.shared
     var requiresSourceArt: Bool = true
     var onPauseOverride: (() -> Void)? = nil
+
+    @MainActor
+    final class Coordinator {
+        var cancellables = Set<AnyCancellable>()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> DuelSourceControlsView {
         let view = DuelSourceControlsView(assetDirectory: session.weaponAssets?.directory)
         guard bind(view) else { return view }
+        if session.usesUnityRenderer {
+            let runtime = DuelUnityRuntime.shared
+            runtime.$isMatchPaused
+                .removeDuplicates()
+                .dropFirst()
+                .sink { [weak session] _ in
+                    session?.refreshControlsReadiness?()
+                }
+                .store(in: &context.coordinator.cancellables)
+            runtime.$lastMatchWinnerIndex
+                .removeDuplicates()
+                .dropFirst()
+                .sink { [weak session] _ in
+                    session?.refreshControlsReadiness?()
+                }
+                .store(in: &context.coordinator.cancellables)
+        }
         if requiresSourceArt && !view.sourceArtAvailable { session.characterFailed() }
         updateUIView(view, context: context)
         return view
+    }
+    static func dismantleUIView(_ uiView: DuelSourceControlsView, coordinator: Coordinator) {
+        coordinator.cancellables.removeAll()
     }
     @discardableResult
     func bind(_ view: DuelSourceControlsView) -> Bool {
@@ -4626,8 +4685,21 @@ struct DuelWeaponControls: UIViewRepresentable {
         return true
     }
     func updateUIView(_ view: DuelSourceControlsView, context: Context) { updateReadiness(view) }
+    private func enabledReadinessMask(_ view: DuelSourceControlsView) -> UInt8 {
+        var mask: UInt8 = view.inputEnabled ? 1 : 0
+        if view.state(for: .weapon).enabled { mask |= 1 << 1 }
+        if view.state(for: .kick).enabled { mask |= 1 << 2 }
+        if view.state(for: .ranged).enabled { mask |= 1 << 3 }
+        if view.state(for: .shadow).enabled { mask |= 1 << 4 }
+        return mask
+    }
     func updateReadiness(_ view: DuelSourceControlsView) {
-        guard session.acceptsWeaponControls(view) else { view.inputEnabled = false; return }
+        let prevMask = enabledReadinessMask(view)
+        guard session.acceptsWeaponControls(view) else {
+            view.inputEnabled = false
+            if enabledReadinessMask(view) != prevMask { view.peripheralInput.refreshReadiness() }
+            return
+        }
         view.isHidden = session.isReplaying
         if session.usesUnityRenderer {
             let u = DuelUnityRuntime.shared
@@ -4635,7 +4707,9 @@ struct DuelWeaponControls: UIViewRepresentable {
             view.inputEnabled = !u.isMatchPaused && !matchOver && session.loadError == nil
             view.opponentProne = false
             updateUnityArenaReadiness(view, hero: session.setup.hero, snap: u.latestHud)
-            view.peripheralInput.refreshReadiness()
+            if enabledReadinessMask(view) != prevMask {
+                view.peripheralInput.refreshReadiness()
+            }
             return
         }
         view.inputEnabled = !session.paused && !session.isReplaying && session.loadError == nil
@@ -4643,9 +4717,15 @@ struct DuelWeaponControls: UIViewRepresentable {
         let index = session.localFighterIndex
         let fighter = session.localFighter
         guard let fight = session.game.weaponFight else {
-            guard !requiresSourceArt else { view.inputEnabled = false; return }
+            guard !requiresSourceArt else {
+                view.inputEnabled = false
+                if enabledReadinessMask(view) != prevMask { view.peripheralInput.refreshReadiness() }
+                return
+            }
             updateShadowArenaReadiness(view, index: index, fighter: fighter)
-            view.peripheralInput.refreshReadiness()
+            if enabledReadinessMask(view) != prevMask {
+                view.peripheralInput.refreshReadiness()
+            }
             return
         }
         let profile = fight.profiles[index]
@@ -4708,7 +4788,9 @@ struct DuelWeaponControls: UIViewRepresentable {
                                 description: readiness,
                                 accessibilityLabel: label), for: action)
         }
-        view.peripheralInput.refreshReadiness()
+        if enabledReadinessMask(view) != prevMask {
+            view.peripheralInput.refreshReadiness()
+        }
     }
 
     private func updateShadowArenaReadiness(_ view: DuelSourceControlsView, index: Int, fighter: DuelGame.Fighter) {

@@ -31,7 +31,6 @@ namespace BladeRift.SF4
         private readonly Mesh mesh;
         private readonly MeshRenderer meshRenderer;
         private readonly Material material;
-        private readonly MaterialPropertyBlock mpb;
 
         private readonly Sample[] samples = new Sample[MaxSamples];
         private int sampleCount;
@@ -86,27 +85,37 @@ namespace BladeRift.SF4
             var slashNoise = Resources.Load<Texture2D>("VFX/Textures/T_VFX_SlashNoiseFlow");
             Shader sh = Shader.Find("BladeRift/URP/SF4_BladeSlash3D") ?? Shader.Find("Universal Render Pipeline/Unlit");
             material = new Material(sh) { name = $"{name}_Mat" };
+            material.renderQueue = 3012; // Strictly above dark smoke (3005) and fissures (3008), below bright sparks (3025)
             if (slashNoise != null && material.HasProperty("_NoiseTex")) material.SetTexture("_NoiseTex", slashNoise);
             if (material.HasProperty(IsRibbonProp)) material.SetFloat(IsRibbonProp, 1.0f);
             if (material.HasProperty("_InkColor")) material.SetColor("_InkColor", new Color(0.03f, 0.04f, 0.06f, 1f));
             if (material.HasProperty("_ScrollSpeed")) material.SetVector("_ScrollSpeed", new Vector4(-2.2f, 0.18f, 0f, 0f));
+            ApplyMaterialColors();
             meshRenderer.sharedMaterial = material;
 
-            mpb = new MaterialPropertyBlock();
             Root.SetActive(false);
+        }
+
+        private void ApplyMaterialColors()
+        {
+            if (material == null) return;
+            // Upload true linear HDR directly via SetVector (avoids Material.SetColor double-gamma blowout & preserves URP SRP Batcher!)
+            material.SetVector(CoreColorProp, new Vector4(activeCoreColor.r, activeCoreColor.g, activeCoreColor.b, 1f));
+            material.SetVector(EdgeColorProp, new Vector4(activeEdgeColor.r, activeEdgeColor.g, activeEdgeColor.b, 1f));
         }
 
         public void SetStyle(Color hdrEdgeColor, float lifetimeSec)
         {
-            // Keep HDR edge peak cleanly saturated (avoid neon pastel washout under ACES!)
+            // Keep HDR edge peak cleanly saturated under true HDR ACES tonemapping
             float maxC = Mathf.Max(1f, Mathf.Max(hdrEdgeColor.r, Mathf.Max(hdrEdgeColor.g, hdrEdgeColor.b)));
-            float cap = maxC > 2.35f ? (2.35f / maxC) : 1f;
+            float cap = maxC > 2.40f ? (2.40f / maxC) : 1f;
             activeEdgeColor = new Color(hdrEdgeColor.r * cap, hdrEdgeColor.g * cap, hdrEdgeColor.b * cap, 1f);
             bool isCrimson = hdrEdgeColor.r > 1.75f && hdrEdgeColor.g < 0.48f && hdrEdgeColor.b < 0.40f;
             activeCoreColor = isCrimson
-                ? new Color(2.45f, 0.42f, 0.18f, 1f)
-                : Color.Lerp(new Color(2.10f, 1.98f, 1.72f, 1f), activeEdgeColor * 1.15f, 0.25f);
+                ? new Color(2.55f, 0.45f, 0.18f, 1f)
+                : Color.Lerp(new Color(2.15f, 2.02f, 1.76f, 1f), activeEdgeColor * 1.15f, 0.25f);
             sampleLifetime = Mathf.Clamp(lifetimeSec, 0.12f, 0.36f);
+            ApplyMaterialColors();
         }
 
         public void PushSegment(Vector3 basePos, Vector3 tipPos)
@@ -239,9 +248,6 @@ namespace BladeRift.SF4
             mesh.SetUVs(0, uvs);
             mesh.SetColors(colors);
 
-            mpb.SetColor(CoreColorProp, activeCoreColor);
-            mpb.SetColor(EdgeColorProp, activeEdgeColor);
-            meshRenderer.SetPropertyBlock(mpb);
             ActiveVertexCount = ringCount * 2;
             if (!Root.activeSelf) Root.SetActive(true);
         }

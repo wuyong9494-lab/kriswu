@@ -15,8 +15,11 @@ namespace BladeRift.SF4
     public sealed class SF4StageAtmosphere : MonoBehaviour
     {
         private Cubemap activeCubemap;
+        private StageThemeId? cachedCubemapTheme;
+        private StageThemeId? cachedParticlesTheme;
         private ParticleSystem ambientParticles;
         private Light shadowAccentLight;
+        private bool prewarmShadowLightActive;
         private readonly List<Light> stageLocalLights = new();
         private readonly List<float> stageLightBaseIntensity = new();
         private readonly List<GameObject> volumetricObjects = new();
@@ -32,6 +35,27 @@ namespace BladeRift.SF4
             RebuildVolumetricGodRaysAndMist(theme);
             RebuildAmbientParticles(theme);
             EnsureShadowAccentLight();
+            enabled = stageLocalLights.Count > 0;
+        }
+
+        public void SetPrewarmShadowLight(bool active)
+        {
+            prewarmShadowLightActive = active;
+            EnsureShadowAccentLight();
+            if (shadowAccentLight == null) return;
+            if (active)
+            {
+                // Forces URP to compile `_ADDITIONAL_LIGHTS` Metal PSO during blackout prewarm BEFORE Round 1 Frame 0!
+                shadowAccentLight.transform.position = new Vector3(0f, 2.0f, -1.5f);
+                shadowAccentLight.color = Color.white;
+                shadowAccentLight.intensity = 0.001f;
+                shadowAccentLight.enabled = true;
+            }
+            else
+            {
+                shadowAccentLight.intensity = 0f;
+                shadowAccentLight.enabled = false;
+            }
         }
 
         public void SimulateParticlesForCapture(float seconds)
@@ -44,7 +68,7 @@ namespace BladeRift.SF4
 
         public void UpdateShadowLight(Vector3 focusPos, Color heroHdrColor, float shadowBlend)
         {
-            if (shadowAccentLight == null) return;
+            if (shadowAccentLight == null || prewarmShadowLightActive) return;
             shadowAccentLight.transform.position = new Vector3(focusPos.x, 2.0f, -1.5f);
             Color norm = heroHdrColor;
             float maxC = Mathf.Max(0.01f, Mathf.Max(norm.r, Mathf.Max(norm.g, norm.b)));
@@ -141,30 +165,35 @@ namespace BladeRift.SF4
             Texture2D shaftTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_GodRayShaft");
 
             Color rayCol, mistCol;
+            float rayTiltZ = -26f;
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
                     rayCol = new Color(0.55f, 0.88f, 1.25f, 0.14f);
-                    mistCol = new Color(0.32f, 0.58f, 0.72f, 0.13f);
+                    mistCol = new Color(0.32f, 0.58f, 0.72f, 0.11f);
+                    rayTiltZ = 24f; // Matches moonlit upper-right sky highlight
                     break;
                 case StageThemeId.CrimsonCliff:
                     rayCol = new Color(1.45f, 0.58f, 0.20f, 0.14f);
-                    mistCol = new Color(0.90f, 0.28f, 0.11f, 0.12f);
+                    mistCol = new Color(0.90f, 0.28f, 0.11f, 0.10f);
+                    rayTiltZ = -26f;
                     break;
                 case StageThemeId.FrostBridge:
                     rayCol = new Color(0.95f, 1.15f, 1.40f, 0.12f);
-                    mistCol = new Color(0.68f, 0.84f, 0.98f, 0.13f);
+                    mistCol = new Color(0.68f, 0.84f, 0.98f, 0.11f);
+                    rayTiltZ = 22f;
                     break;
                 default: // Sanctuary golden hour sun shafts + temple dust haze
                     rayCol = new Color(1.48f, 1.12f, 0.62f, 0.15f);
-                    mistCol = new Color(0.92f, 0.72f, 0.48f, 0.11f);
+                    mistCol = new Color(0.92f, 0.72f, 0.48f, 0.10f);
+                    rayTiltZ = -26f;
                     break;
             }
 
-            // Mobile-trimmed low-overdraw volumetric atmosphere: 2 crisp diagonal God Ray shafts + 1 subtle horizon mist ribbon!
-            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Left",   new Vector3(-2.1f, 2.8f, 4.8f), Quaternion.Euler(0f, 6f, -26f),  new Vector3(2.5f, 6.8f, 1f), rayCol, 2.2f, new Vector4(0.04f, -0.08f, 0f, 0f));
-            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Right",  new Vector3( 1.9f, 2.8f, 5.4f), Quaternion.Euler(0f, -6f, -27f), new Vector3(2.8f, 7.0f, 1f), rayCol * new Color(1f, 1f, 1f, 0.90f), 2.4f, new Vector4(0.04f, -0.07f, 0f, 0f));
-            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GroundMist_Near", new Vector3(0f, 0.82f, 4.20f), Quaternion.identity, new Vector3(13.5f, 1.90f, 1f), mistCol, 2.8f, new Vector4(0.06f, 0.01f, 0f, 0f));
+            // Mobile-trimmed low-overdraw volumetric atmosphere: 2 crisp diagonal God Ray shafts + 1 clear-depth horizon mist ribbon (Z=2.35 clears Torii/vines/banners!)
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Left",   new Vector3(-2.1f, 2.8f, 4.8f), Quaternion.Euler(0f, 6f, rayTiltZ),  new Vector3(2.5f, 6.8f, 1f), rayCol, 2.2f, new Vector4(0.04f, -0.08f, 0f, 0f));
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Right",  new Vector3( 1.9f, 2.8f, 5.4f), Quaternion.Euler(0f, -6f, rayTiltZ - 1f), new Vector3(2.8f, 7.0f, 1f), rayCol * new Color(1f, 1f, 1f, 0.90f), 2.4f, new Vector4(0.04f, -0.07f, 0f, 0f));
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GroundMist_Near", new Vector3(0f, 0.82f, 2.35f), Quaternion.identity, new Vector3(13.5f, 1.75f, 1f), mistCol, 2.8f, new Vector4(0.06f, 0.01f, 0f, 0f));
         }
 
         private void SpawnVolumetricQuad(Shader shader, Texture2D shaftTex, string name, Vector3 pos, Quaternion rot, Vector3 scale, Color color, float noiseScale, Vector4 scroll)
@@ -178,12 +207,13 @@ namespace BladeRift.SF4
             mf.sharedMesh = unitQuadMesh;
             var mr = go.AddComponent<MeshRenderer>();
             var mat = new Material(shader) { name = name + "_Mat" };
+            mat.renderQueue = 3002;
             if (shaftTex != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", shaftTex);
-            mat.SetColor("_BeamColor", color);
+            mat.SetVector("_BeamColor", new Vector4(color.r, color.g, color.b, color.a));
             mat.SetFloat("_NoiseScale", noiseScale);
             mat.SetVector("_ScrollSpeed", scroll);
             mat.SetFloat("_SoftFade", 0.90f);
-            mat.SetFloat("_EdgeSoftness", 0.46f);
+            mat.SetFloat("_EdgeSoftness", 0.30f);
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
@@ -194,7 +224,15 @@ namespace BladeRift.SF4
 
         private void BuildAndBindReflectionCubemap(StageThemeId theme)
         {
+            if (activeCubemap != null && cachedCubemapTheme == theme)
+            {
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+                RenderSettings.customReflectionTexture = activeCubemap;
+                RenderSettings.reflectionIntensity = 1.15f;
+                return;
+            }
             SafeDestroy(activeCubemap);
+            cachedCubemapTheme = theme;
 
             Color zenith, horizon, ground, sunCol;
             Vector3 sunDir;
@@ -274,7 +312,7 @@ namespace BladeRift.SF4
                 }
                 activeCubemap.SetPixels(pixels, face);
             }
-            activeCubemap.Apply(true, false);
+            activeCubemap.Apply(true, true);
 
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.customReflectionTexture = activeCubemap;
@@ -293,6 +331,12 @@ namespace BladeRift.SF4
 
         private void RebuildAmbientParticles(StageThemeId theme)
         {
+            if (ambientParticles != null && cachedParticlesTheme == theme)
+            {
+                if (!ambientParticles.isPlaying) ambientParticles.Play(true);
+                return;
+            }
+            cachedParticlesTheme = theme;
             if (ambientParticles != null)
             {
                 SafeDestroy(ambientParticles.gameObject);

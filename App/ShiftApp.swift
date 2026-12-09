@@ -19,6 +19,9 @@ struct ShiftApp: App {
                     _ = await NotificationService.requestAuthorization()
                     await store.rescheduleNotifications()
                     await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: WuMindStore.shared, silent: true)
+                    DuelGameCenterService.shared.configureSilently()
+                    DuelStoreKitService.shared.startListening()
+                    DuelCloudSyncStore.shared.pullControlPreferencesInto(DuelControlPreferences.shared)
                 }
         }
         .onChange(of: scenePhase) { phase in
@@ -101,6 +104,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
                 DuelCascadeurCharacterAsset.evictMemoryCaches()
                 DuelEnvironmentAssetCache.evictMemoryCaches()
                 DuelHeroPortraitRenderer.shared.evictMemoryCaches()
+                DuelAdaptiveBGM.shared.evictInactiveStageBuffers()
                 DuelUnityRuntime.handleMemoryWarningIfBooted()
             }
         }
@@ -125,12 +129,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         return configuration
     }
 
-    /// 平时竖着用；乱斗对局里横过来（ArenaOrientation）；iPad 随便转
+    /// 平时竖着用；乱斗对局里横过来（ArenaOrientation）；iPad / Unity 隐藏窗口 / 相机弹窗返回 `.all` 避免 orientation 断言崩溃
     @MainActor
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        guard let window else { return .all }
         if DuelUnityRuntime.isUnityWindowStatic(window) { return .all }
-        if window?.windowScene?.session.role == .windowExternalDisplayNonInteractive { return .landscape }
+        if window.windowScene?.session.role == .windowExternalDisplayNonInteractive { return .landscape }
         if UIDevice.current.userInterfaceIdiom == .pad { return .all }
+        var vc = window.rootViewController
+        while let current = vc {
+            if current is UIImagePickerController { return .all }
+            vc = current.presentedViewController
+        }
         return ArenaOrientation.landscape ? .landscape : .portrait
     }
 
@@ -226,6 +236,9 @@ struct RootView: View {
             ToastCenter.shared.show("值班工作区仅对内部人员开放。", style: .error)
             return
         }
+        if target != .games {
+            ArenaOrientation.releaseAll()
+        }
         if target == .duty && store.settings.wumindStandaloneMode {
             store.settings.wumindStandaloneMode = false
         }
@@ -239,6 +252,7 @@ struct RootView: View {
     }
 
     private func returnToLauncherHome() {
+        ArenaOrientation.releaseAll()
         WuMindStore.shared.flushSave()
         withAnimation(.easeInOut(duration: 0.22)) {
             activeWorkspace = .home

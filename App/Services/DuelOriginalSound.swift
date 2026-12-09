@@ -1,49 +1,181 @@
+import AudioToolbox
 import AVFoundation
 import Foundation
+import QuartzCore
+
+/// Centralized AVAudioSession configurator shared by `DuelOriginalSound` and `DuelAdaptiveBGM`
+/// so concurrent SFX/BGM starts never race on `AVAudioSession.sharedInstance()`.
+enum DuelAudioSessionCoordinator {
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var configured = false
+    }
+    private static let state = State()
+
+    static func activateAmbientSession() throws {
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        let session = AVAudioSession.sharedInstance()
+        if !state.configured || session.category != .ambient || session.mode != .default {
+            try session.setCategory(.ambient, mode: .default)
+            try? session.setPreferredIOBufferDuration(0.012)
+            state.configured = true
+        }
+        try session.setActive(true)
+    }
+
+    static func markNeedsReconfigure() {
+        state.lock.lock()
+        state.configured = false
+        state.lock.unlock()
+    }
+}
 
 /// 100% original procedural martial combat SFX player for Shadow Arena mode.
 /// Pre-synthesizes every `DuelOriginalAudioPCM.Cue` buffer once and plays them through a
-/// bounded 14-voice `AVAudioEngine` pool (5 voices reserved for impact layers so footsteps / whooshes
-/// never steal a hit crunch) with zero disk I/O during combat frames.
+/// bounded 14-voice `AVAudioEngine` pool (6 voices reserved for impact layers, 8 general,
+/// preferring idle voices before stealing, and brickwall-limited via Apple's PeakLimiter)
+/// with all AVAudioEngine graph mutations strictly serialized onto `audioDispatchQueue`.
 @MainActor
 final class DuelOriginalSound: NSObject {
     static let shared = DuelOriginalSound()
 
-    private let engine = AVAudioEngine()
-    private let voiceBusMixer = AVAudioMixerNode()
-    private let stageReverb = AVAudioUnitReverb()
-    private var busAttached = false
-    private let format = AVAudioFormat(
-        standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
-        channels: 1
-    )!
-    private let stereoFormat = AVAudioFormat(
-        standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
-        channels: 2
-    )!
     private struct Voice {
         let player: AVAudioPlayerNode
         let mixer: AVAudioMixerNode
         let varispeed: AVAudioUnitVarispeed
     }
-    private var voices: [Voice] = []
+
+    /// Exclusively accessed on `audioDispatchQueue` — eliminates all main-thread vs audio-queue
+    /// AVAudioEngine graph data races and enables clean teardown/rebuild on mediaServicesWereReset.
+    private final class SFXAudioGraph: @unchecked Sendable {
+        let monoFormat = AVAudioFormat(
+            standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
+            channels: 1
+        )!
+        let stereoFormat = AVAudioFormat(
+            standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
+            channels: 2
+        )!
+        var engine = AVAudioEngine()
+        var voiceBusMixer = AVAudioMixerNode()
+        var stageReverb = AVAudioUnitReverb()
+        var peakLimiter = SFXAudioGraph.makePeakLimiter()
+        var voices: [Voice] = []
+        var busAttached = false
+        var reverbPresetRaw: Int = AVAudioUnitReverbPreset.mediumHall.rawValue
+        var reverbWetDryMix: Float = 11
+
+        static func makePeakLimiter() -> AVAudioUnitEffect {
+            let desc = AudioComponentDescription(
+                componentType: kAudioUnitType_Effect,
+                componentSubType: kAudioUnitSubType_PeakLimiter,
+                componentManufacturer: kAudioUnitManufacturer_Apple,
+                componentFlags: 0,
+                componentFlagsMask: 0
+            )
+            return AVAudioUnitEffect(audioComponentDescription: desc)
+        }
+
+        func installOrRebuild(voiceCount: Int) {
+            for voice in voices { voice.player.stop() }
+            if engine.isRunning { engine.stop() }
+            engine.reset()
+            engine = AVAudioEngine()
+            voiceBusMixer = AVAudioMixerNode()
+            stageReverb = AVAudioUnitReverb()
+            peakLimiter = Self.makePeakLimiter()
+            voices.removeAll(keepingCapacity: true)
+            busAttached = false
+
+            if let preset = AVAudioUnitReverbPreset(rawValue: reverbPresetRaw) {
+                stageReverb.loadFactoryPreset(preset)
+            }
+            stageReverb.wetDryMix = reverbWetDryMix
+            voiceBusMixer.outputVolume = 0.88
+
+            engine.attach(voiceBusMixer)
+            engine.attach(stageReverb)
+            engine.attach(peakLimiter)
+            engine.connect(voiceBusMixer, to: stageReverb, format: stereoFormat)
+            engine.connect(stageReverb, to: peakLimiter, format: stereoFormat)
+            engine.connect(peakLimiter, to: engine.mainMixerNode, format: nil)
+            busAttached = true
+
+            for _ in 0..<voiceCount {
+                let player = AVAudioPlayerNode()
+                let mixer = AVAudioMixerNode()
+                let varispeed = AVAudioUnitVarispeed()
+                engine.attach(player)
+                engine.attach(mixer)
+                engine.attach(varispeed)
+                engine.connect(player, to: mixer, format: monoFormat)
+                engine.connect(mixer, to: varispeed, format: stereoFormat)
+                engine.connect(varispeed, to: voiceBusMixer, format: stereoFormat)
+                player.volume = 0.72
+                voices.append(Voice(player: player, mixer: mixer, varispeed: varispeed))
+            }
+            let outFmt = engine.outputNode.outputFormat(forBus: 0)
+            if outFmt.channelCount > 0 && outFmt.sampleRate > 0 && outFmt.sampleRate.isFinite {
+                engine.prepare()
+            }
+        }
+
+        func ensureConnections() {
+            guard busAttached else { return }
+            if engine.outputConnectionPoints(for: voiceBusMixer, outputBus: 0).isEmpty {
+                engine.connect(voiceBusMixer, to: stageReverb, format: stereoFormat)
+            }
+            if engine.outputConnectionPoints(for: stageReverb, outputBus: 0).isEmpty {
+                engine.connect(stageReverb, to: peakLimiter, format: stereoFormat)
+            }
+            if engine.outputConnectionPoints(for: peakLimiter, outputBus: 0).isEmpty {
+                engine.connect(peakLimiter, to: engine.mainMixerNode, format: nil)
+            }
+            for voice in voices {
+                if engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty {
+                    engine.connect(voice.player, to: voice.mixer, format: monoFormat)
+                }
+                if engine.outputConnectionPoints(for: voice.mixer, outputBus: 0).isEmpty {
+                    engine.connect(voice.mixer, to: voice.varispeed, format: stereoFormat)
+                }
+                if engine.outputConnectionPoints(for: voice.varispeed, outputBus: 0).isEmpty {
+                    engine.connect(voice.varispeed, to: voiceBusMixer, format: stereoFormat)
+                }
+            }
+        }
+
+        func allVoicesConnected() -> Bool {
+            guard busAttached, !voices.isEmpty else { return false }
+            guard !engine.outputConnectionPoints(for: voiceBusMixer, outputBus: 0).isEmpty,
+                  !engine.outputConnectionPoints(for: stageReverb, outputBus: 0).isEmpty,
+                  !engine.outputConnectionPoints(for: peakLimiter, outputBus: 0).isEmpty else {
+                return false
+            }
+            for voice in voices {
+                if engine.outputConnectionPoints(for: voice.player, outputBus: 0).isEmpty
+                    || engine.outputConnectionPoints(for: voice.mixer, outputBus: 0).isEmpty
+                    || engine.outputConnectionPoints(for: voice.varispeed, outputBus: 0).isEmpty {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private let graph = SFXAudioGraph()
+    private let format = AVAudioFormat(
+        standardFormatWithSampleRate: Double(DuelOriginalAudioPCM.sampleRate),
+        channels: 1
+    )!
     private var buffers: [DuelOriginalAudioPCM.Cue: [AVAudioPCMBuffer]] = [:]
     private var cueRoundRobin: [DuelOriginalAudioPCM.Cue: Int] = [:]
+    private var voiceBusyUntil: [CFTimeInterval] = []
     private var nextVoice = 0
     private var nextImpactVoice = 0
-    private static let voiceCount = 10
-    private static let impactVoiceCount = 4
+    private static let voiceCount = 14
+    private static let impactVoiceCount = 6
     private let audioDispatchQueue = DispatchQueue(label: "com.wumind.duel.sfx.dispatch", qos: .userInteractive)
-    private struct VoicePlayPayload: @unchecked Sendable {
-        let engine: AVAudioEngine
-        let player: AVAudioPlayerNode
-        let mixer: AVAudioMixerNode
-        let varispeed: AVAudioUnitVarispeed
-        let buffer: AVAudioPCMBuffer
-        let volume: Float
-        let pan: Float
-        let rate: Float
-    }
     private static let impactCues: Set<DuelOriginalAudioPCM.Cue> = [
         .hitLight, .hitHeavy, .headHit, .criticalHit, .blockClang, .guardBreak, .throwSlam, .koFinishBoom,
         .odachiSlice, .axeCleave, .greatswordChime, .ninjatoTwinSlice,
@@ -56,38 +188,32 @@ final class DuelOriginalSound: NSObject {
     private var active = false
     private var interrupted = false
     private(set) var running = false
+    private var voicesInstalled = false
+    private var voicesVerifiedConnected = false
     private var lifecycleEpoch: UInt64 = 0
     private var prewarmTask: Task<Void, Never>?
+    private var onDemandIdleTask: Task<Void, Never>?
 
-    private struct ReverbConfigPayload: @unchecked Sendable {
-        let reverb: AVAudioUnitReverb
-        let preset: AVAudioUnitReverbPreset
-        let wetDryMix: Float
-    }
-
-    private struct EngineStartPayload: @unchecked Sendable {
-        let engine: AVAudioEngine
-        let players: [AVAudioPlayerNode]
-        let mixers: [AVAudioMixerNode]
-        let varispeeds: [AVAudioUnitVarispeed]
-        let voiceBusMixer: AVAudioMixerNode
-        let stageReverb: AVAudioUnitReverb
+    private struct VoicePlayPayload: @unchecked Sendable {
+        let graph: SFXAudioGraph
+        let voiceIndex: Int
+        let buffer: AVAudioPCMBuffer
+        let volume: Float
+        let pan: Float
+        let rate: Float
     }
 
     override init() {
         super.init()
-        let initReverb = ReverbConfigPayload(reverb: stageReverb, preset: .mediumHall, wetDryMix: 11)
-        audioDispatchQueue.async {
-            initReverb.reverb.loadFactoryPreset(initReverb.preset)
-            initReverb.reverb.wetDryMix = initReverb.wetDryMix
-        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interruption(_:)),
                            name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(configurationChanged),
-                           name: .AVAudioEngineConfigurationChange, object: engine)
+                           name: .AVAudioEngineConfigurationChange, object: nil)
         center.addObserver(self, selector: #selector(routeChanged(_:)),
                            name: AVAudioSession.routeChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(mediaServicesReset),
+                           name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
     }
 
     deinit { NotificationCenter.default.removeObserver(self) }
@@ -106,19 +232,24 @@ final class DuelOriginalSound: NSObject {
         case .frostBridge:
             preset = .mediumHall2; mix = 12
         }
-        let payload = ReverbConfigPayload(reverb: stageReverb, preset: preset, wetDryMix: mix)
+        let presetRaw = preset.rawValue
+        let g = graph
         audioDispatchQueue.async {
-            payload.reverb.loadFactoryPreset(payload.preset)
-            payload.reverb.wetDryMix = payload.wetDryMix
+            g.reverbPresetRaw = presetRaw
+            g.reverbWetDryMix = mix
+            if let resolved = AVAudioUnitReverbPreset(rawValue: presetRaw) {
+                g.stageReverb.loadFactoryPreset(resolved)
+            }
+            g.stageReverb.wetDryMix = mix
         }
     }
 
-    var isPrewarmed: Bool { !voices.isEmpty }
+    var isPrewarmed: Bool { voicesInstalled }
 
     /// Awaits background SFX buffer synthesis & voice installation inside the loading screen so
     /// Round-1 intro foley cues NEVER drop on first launch.
     func prewarmAndWait() async {
-        if !voices.isEmpty { return }
+        if voicesInstalled { return }
         if prewarmTask == nil {
             prewarmAsync()
         }
@@ -130,7 +261,7 @@ final class DuelOriginalSound: NSObject {
     /// Loads bundled studio Foley WAV/CAF round-robin variations (`<cue>_01.wav..04.wav`) when present,
     /// falling back cleanly to 3 subtle spectral round-robin procedural variations off the main thread.
     func prewarmAsync() {
-        guard voices.isEmpty, prewarmTask == nil else { return }
+        guard !voicesInstalled, prewarmTask == nil else { return }
         let cues = DuelOriginalAudioPCM.Cue.allCases
         let targetRate = Double(DuelOriginalAudioPCM.sampleRate)
         prewarmTask = Task { [weak self] in
@@ -250,6 +381,8 @@ final class DuelOriginalSound: NSObject {
     }
 
     func setActive(_ isActive: Bool) {
+        onDemandIdleTask?.cancel()
+        onDemandIdleTask = nil
         active = isActive
         if !isActive {
             pause()
@@ -259,16 +392,41 @@ final class DuelOriginalSound: NSObject {
         resume()
     }
 
-    private func installBuffersIfNeeded(_ prepared: [(DuelOriginalAudioPCM.Cue, [[Float]])]) {
-        guard voices.isEmpty else { return }
-        if !busAttached {
-            engine.attach(voiceBusMixer)
-            engine.attach(stageReverb)
-            // Multi-input sub-mixer sums all 14 voices cleanly before the single-input stageReverb unit!
-            engine.connect(voiceBusMixer, to: stageReverb, format: nil)
-            engine.connect(stageReverb, to: engine.mainMixerNode, format: nil)
-            busAttached = true
+    /// Plays a one-shot flourish SFX outside an active battle (e.g. tapping a hero in the 3D lobby),
+    /// waking the SFX engine briefly and auto-pausing after idle so lobby taps are never silent.
+    func playOnDemand(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05, pitchScale: Float = 1.0) {
+        guard !DuelControlPreferences.shared.sfxMuted else { return }
+        if active && running && voicesVerifiedConnected {
+            play(cue, volume: volume, pan: pan, pitchJitter: pitchJitter, pitchScale: pitchScale)
+            return
         }
+        onDemandIdleTask?.cancel()
+        active = true
+        interrupted = false
+        onDemandIdleTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.prewarmAndWait()
+            guard !Task.isCancelled else { return }
+            if !self.running {
+                self.startEngine()
+                // Give audioDispatchQueue a brief moment to start the engine before firing the one-shot.
+                try? await Task.sleep(nanoseconds: 85_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            self.play(cue, volume: volume, pan: pan, pitchJitter: pitchJitter, pitchScale: pitchScale)
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard !Task.isCancelled else { return }
+            // Only auto-pause if a real battle did not take ownership via setActive(true).
+            if self.onDemandIdleTask != nil {
+                self.onDemandIdleTask = nil
+                self.active = false
+                self.pause()
+            }
+        }
+    }
+
+    private func installBuffersIfNeeded(_ prepared: [(DuelOriginalAudioPCM.Cue, [[Float]])]) {
+        guard !voicesInstalled else { return }
         for (cue, variations) in prepared {
             var cueBuffers: [AVAudioPCMBuffer] = []
             for samples in variations {
@@ -285,36 +443,18 @@ final class DuelOriginalSound: NSObject {
                 buffers[cue] = cueBuffers
             }
         }
-        for _ in 0..<Self.voiceCount {
-            let player = AVAudioPlayerNode()
-            let mixer = AVAudioMixerNode()
-            let varispeed = AVAudioUnitVarispeed()
-            engine.attach(player)
-            engine.attach(mixer)
-            engine.attach(varispeed)
-            // Mono player -> stereo voice mixer (native pan) -> stereo varispeed -> voiceBusMixer -> stageReverb -> mainMixerNode.
-            engine.connect(player, to: mixer, format: format)
-            engine.connect(mixer, to: varispeed, format: stereoFormat)
-            engine.connect(varispeed, to: voiceBusMixer, format: stereoFormat)
-            player.volume = 0.72
-            voices.append(Voice(player: player, mixer: mixer, varispeed: varispeed))
-        }
-        let prepEngine = EnginePausePayload(engine: engine, players: [])
+        voiceBusyUntil = [CFTimeInterval](repeating: 0, count: Self.voiceCount)
+        voicesInstalled = true
+        let g = graph
+        let count = Self.voiceCount
         audioDispatchQueue.async {
-            prepEngine.engine.prepare()
+            g.installOrRebuild(voiceCount: count)
         }
-    }
-
-    private func loadIfNeeded() {
-        guard voices.isEmpty else { return }
-        let synthesized = DuelOriginalAudioPCM.Cue.allCases.map { ($0, [DuelOriginalAudioPCM.samples(for: $0)]) }
-        installBuffersIfNeeded(synthesized)
     }
 
     private func resume() {
         guard active, !interrupted, !running else { return }
-        if voices.isEmpty {
-            // If prewarm is already in progress, let it finish and call startEngine() without blocking UI.
+        if !voicesInstalled {
             if prewarmTask != nil { return }
             prewarmAsync()
             return
@@ -322,47 +462,34 @@ final class DuelOriginalSound: NSObject {
         startEngine()
     }
 
-    private var voicesVerifiedConnected = false
-
-    private func startEngine() {
-        guard active, !interrupted, !running, !voices.isEmpty else { return }
+    private func startEngine(forceRebuild: Bool = false) {
+        guard active, !interrupted, !running, voicesInstalled else { return }
         lifecycleEpoch &+= 1
         let epoch = lifecycleEpoch
-        let payload = EngineStartPayload(
-            engine: engine,
-            players: voices.map(\.player),
-            mixers: voices.map(\.mixer),
-            varispeeds: voices.map(\.varispeed),
-            voiceBusMixer: voiceBusMixer,
-            stageReverb: stageReverb
-        )
+        let g = graph
+        let count = Self.voiceCount
         audioDispatchQueue.async { [weak self] in
             var started = false
             var allConnected = false
             do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.ambient, mode: .default)
-                try? session.setPreferredIOBufferDuration(0.012)
-                try session.setActive(true)
-                if payload.engine.outputNode.outputFormat(forBus: 0).channelCount > 0 {
-                    payload.engine.prepare()
-                    try payload.engine.start()
-                    if payload.engine.isRunning {
-                        let busOK = !payload.engine.outputConnectionPoints(for: payload.voiceBusMixer, outputBus: 0).isEmpty
-                            && !payload.engine.outputConnectionPoints(for: payload.stageReverb, outputBus: 0).isEmpty
-                        allConnected = busOK
-                        for idx in payload.players.indices {
-                            let connected = busOK
-                                && !payload.engine.outputConnectionPoints(for: payload.players[idx], outputBus: 0).isEmpty
-                                && !payload.engine.outputConnectionPoints(for: payload.mixers[idx], outputBus: 0).isEmpty
-                                && !payload.engine.outputConnectionPoints(for: payload.varispeeds[idx], outputBus: 0).isEmpty
-                            if connected {
-                                payload.players[idx].play()
-                            } else {
-                                allConnected = false
+                try DuelAudioSessionCoordinator.activateAmbientSession()
+                if forceRebuild || !g.busAttached || g.voices.isEmpty {
+                    g.installOrRebuild(voiceCount: count)
+                } else {
+                    g.ensureConnections()
+                }
+                let outFmt = g.engine.outputNode.outputFormat(forBus: 0)
+                if outFmt.channelCount > 0 && outFmt.sampleRate > 0 && outFmt.sampleRate.isFinite {
+                    g.engine.prepare()
+                    try g.engine.start()
+                    if g.engine.isRunning {
+                        allConnected = g.allVoicesConnected()
+                        if allConnected {
+                            for voice in g.voices {
+                                voice.player.play()
                             }
+                            started = true
                         }
-                        started = true
                     }
                 }
             } catch {
@@ -375,10 +502,9 @@ final class DuelOriginalSound: NSObject {
                 guard let self else { return }
                 guard self.lifecycleEpoch == epoch, self.active, !self.interrupted else {
                     if didStart {
-                        let stopPayload = EnginePausePayload(engine: payload.engine, players: payload.players)
                         self.audioDispatchQueue.async {
-                            for p in stopPayload.players { p.stop() }
-                            stopPayload.engine.pause()
+                            for voice in g.voices { voice.player.stop() }
+                            g.engine.pause()
                         }
                     }
                     return
@@ -389,23 +515,19 @@ final class DuelOriginalSound: NSObject {
         }
     }
 
-    private struct EnginePausePayload: @unchecked Sendable {
-        let engine: AVAudioEngine
-        let players: [AVAudioPlayerNode]
-    }
-
     private func pause() {
         lifecycleEpoch &+= 1
         running = false
         voicesVerifiedConnected = false
         nextVoice = 0
         nextImpactVoice = 0
-        let payload = EnginePausePayload(engine: engine, players: voices.map(\.player))
+        for i in voiceBusyUntil.indices { voiceBusyUntil[i] = 0 }
+        let g = graph
         audioDispatchQueue.async {
-            for player in payload.players {
-                player.stop()
+            for voice in g.voices {
+                voice.player.stop()
             }
-            payload.engine.pause()
+            g.engine.pause()
         }
     }
 
@@ -422,46 +544,74 @@ final class DuelOriginalSound: NSObject {
         return 1.0 + (unit * 2.0 - 1.0) * jitter
     }
 
+    private func pickVoiceIndex(isImpact: Bool, now: CFTimeInterval) -> Int {
+        let generalCount = Self.voiceCount - Self.impactVoiceCount
+        let start = isImpact ? generalCount : 0
+        let count = isImpact ? Self.impactVoiceCount : generalCount
+        let cursor = isImpact ? nextImpactVoice : nextVoice
+
+        // Prefer the first idle voice starting from our round-robin cursor; if all voices in the lane
+        // are currently active, steal the voice whose scheduled buffer expires earliest.
+        var chosen = start + (cursor % count)
+        var earliestExpiry = CFTimeInterval.greatestFiniteMagnitude
+        var foundIdle = false
+        for step in 0..<count {
+            let idx = start + ((cursor + step) % count)
+            let expiry = idx < voiceBusyUntil.count ? voiceBusyUntil[idx] : 0
+            if expiry <= now {
+                chosen = idx
+                foundIdle = true
+                break
+            }
+            if expiry < earliestExpiry {
+                earliestExpiry = expiry
+                chosen = idx
+            }
+        }
+        if isImpact {
+            nextImpactVoice = (foundIdle ? (chosen - start + 1) : (cursor + 1)) % count
+        } else {
+            nextVoice = (foundIdle ? (chosen - start + 1) : (cursor + 1)) % count
+        }
+        return chosen
+    }
+
     func play(_ cue: DuelOriginalAudioPCM.Cue, volume: Float = 0.72, pan: Float = 0, pitchJitter: Float = 0.05, pitchScale: Float = 1.0) {
         guard !DuelControlPreferences.shared.sfxMuted,
               active, !interrupted, running, voicesVerifiedConnected,
-              let variations = buffers[cue], !variations.isEmpty, !voices.isEmpty else { return }
+              voicesInstalled,
+              let variations = buffers[cue], !variations.isEmpty else { return }
         let rrIndex = cueRoundRobin[cue, default: 0]
         let buffer = variations[rrIndex % variations.count]
         cueRoundRobin[cue] = (rrIndex + 1) % variations.count
-        let voice: Voice
-        if voices.count > Self.impactVoiceCount + 1 {
-            let generalCount = voices.count - Self.impactVoiceCount
-            if Self.impactCues.contains(cue) {
-                voice = voices[generalCount + nextImpactVoice % Self.impactVoiceCount]
-                nextImpactVoice = (nextImpactVoice + 1) % Self.impactVoiceCount
-            } else {
-                voice = voices[nextVoice % generalCount]
-                nextVoice = (nextVoice + 1) % generalCount
-            }
-        } else {
-            voice = voices[nextVoice % voices.count]
-            nextVoice = (nextVoice + 1) % voices.count
+
+        let rate = max(0.5, min(2.0, nextPitchRate(jitter: pitchJitter) * pitchScale))
+        let now = CACurrentMediaTime()
+        let voiceIndex = pickVoiceIndex(isImpact: Self.impactCues.contains(cue), now: now)
+        let durSec = Double(buffer.frameLength) / (Double(DuelOriginalAudioPCM.sampleRate) * Double(rate))
+        if voiceIndex < voiceBusyUntil.count {
+            voiceBusyUntil[voiceIndex] = now + durSec
         }
+
         let payload = VoicePlayPayload(
-            engine: engine,
-            player: voice.player,
-            mixer: voice.mixer,
-            varispeed: voice.varispeed,
+            graph: graph,
+            voiceIndex: voiceIndex,
             buffer: buffer,
             volume: min(1.0, max(0.0, volume)),
             pan: max(-1.0, min(1.0, pan)),
-            rate: max(0.5, min(2.0, nextPitchRate(jitter: pitchJitter) * pitchScale))
+            rate: rate
         )
         audioDispatchQueue.async {
-            guard payload.engine.isRunning else { return }
-            payload.player.volume = payload.volume
-            payload.mixer.pan = payload.pan
-            payload.varispeed.rate = payload.rate
-            if !payload.player.isPlaying {
-                payload.player.play()
+            let g = payload.graph
+            guard g.engine.isRunning, payload.voiceIndex < g.voices.count else { return }
+            let voice = g.voices[payload.voiceIndex]
+            voice.player.volume = payload.volume
+            voice.mixer.pan = payload.pan
+            voice.varispeed.rate = payload.rate
+            if !voice.player.isPlaying {
+                voice.player.play()
             }
-            payload.player.scheduleBuffer(payload.buffer, at: nil, options: .interrupts, completionHandler: nil)
+            voice.player.scheduleBuffer(payload.buffer, at: nil, options: .interrupts, completionHandler: nil)
         }
     }
 
@@ -484,8 +634,11 @@ final class DuelOriginalSound: NSObject {
 
     @objc nonisolated private func configurationChanged() {
         Task { @MainActor [weak self] in
-            self?.pause()
-            self?.resume()
+            guard let self else { return }
+            self.pause()
+            if self.active && !self.interrupted && self.voicesInstalled {
+                self.startEngine(forceRebuild: false)
+            }
         }
     }
 
@@ -494,13 +647,24 @@ final class DuelOriginalSound: NSObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.pause()
-            if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                // Rebuild audio route cleanly on speaker only when user resumes or reconnects a device;
-                // never keep `interrupted` stuck forever once active session resumes!
-                self.interrupted = true
-            } else {
-                self.interrupted = false
-                self.resume()
+            // Re-arm cleanly on the new output route (including headphone unplug -> built-in speaker)
+            // instead of leaving `interrupted = true` stuck permanently.
+            self.interrupted = false
+            if self.active && self.voicesInstalled {
+                let rebuild = reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+                self.startEngine(forceRebuild: rebuild)
+            }
+        }
+    }
+
+    @objc nonisolated private func mediaServicesReset() {
+        DuelAudioSessionCoordinator.markNeedsReconfigure()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.pause()
+            self.interrupted = false
+            if self.active && self.voicesInstalled {
+                self.startEngine(forceRebuild: true)
             }
         }
     }

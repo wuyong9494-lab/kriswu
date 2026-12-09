@@ -128,6 +128,7 @@ namespace BladeRift.SF4
         public bool shadowPressed;
         public bool guardHeld;
         public bool quickThrowPressed;
+        public bool ultimatePressed; // dedicated Phase-2 Ultimate trigger (avoids hijacking Up/Jump!)
     }
 
     public static class SF4HeroCatalog
@@ -217,10 +218,10 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Authentic 60Hz Shadow Fight 4 calibrated frame data matching DuelGame.calibratedForShadowArena:
-        /// - Weighty 1.0x martial-arts tempo (NO 2x chopped 0.3s animations!)
-        /// - Guaranteed positive on-hit advantage (+4..+6f) so links and pressure feel crisp
-        /// - Continuous forward lunge windows so mid-range swings naturally step into contact
+        /// Authentic 60Hz Shadow Fight 4 calibrated frame data:
+        /// - Accounts for remaining `(active - 1)` frames on first-active-frame contact so on-hit advantage is genuinely
+        ///   positive (+6f Jab -> Cross, +7f Cross -> Finisher) and safe pokes (Jab/Kick) are -2f safe on block!
+        /// - Continuous forward lunge windows so mid-range swings naturally step into contact.
         /// - Full hyper-armor & invulnerability frames for Legion, Shogun, Beast, Rolls, and Ultimates.
         /// </summary>
         public static MoveFrameData FrameData(HeroId hero, MoveId move, bool isBeastForm = false, int chargeTicks = 0)
@@ -233,11 +234,12 @@ namespace BladeRift.SF4
                     int st = (hero == HeroId.LiuQuanwei && !isBeastForm) ? 12 : 14;
                     int act = 7;
                     int rec = 21;
+                    // On first active frame, remaining recovery = (act - 1) + rec = 27t; stun 33t -> +6f true on-hit, block 25t -> -2f safe!
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = isBeastForm ? 265 : 240, hitStop = 6,
-                        stunTicks = rec + 7, blockStunTicks = rec - 2, hitCount = 1,
+                        stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 2, hitCount = 1,
                         knockback = 0.48f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = hero == HeroId.WuYong ? 1.85f : 1.35f, lungeStartTick = 4, lungeEndTick = st + 3
                     };
@@ -245,11 +247,12 @@ namespace BladeRift.SF4
                 case MoveId.Cross:
                 {
                     int st = 15, act = 8, rec = 23;
+                    // Remaining = 30t -> stun 37t (+7f on hit, links cleanly into Finisher!), block 27t (-3f safe!)
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = isBeastForm ? 330 : 295, hitStop = 7,
-                        stunTicks = rec + 8, blockStunTicks = rec - 2, hitCount = 1,
+                        stunTicks = (act - 1) + rec + 7, blockStunTicks = (act - 1) + rec - 3, hitCount = 1,
                         knockback = 0.65f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = 1.95f, lungeStartTick = 4, lungeEndTick = st + 4
                     };
@@ -262,7 +265,7 @@ namespace BladeRift.SF4
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = hits > 1 ? 260 : 450, hitStop = 9,
-                        stunTicks = rec + 10, blockStunTicks = Mathf.Max(10, rec - 14), hitCount = hits,
+                        stunTicks = (act - 1) + rec + 8, blockStunTicks = (act - 1) + rec - 10, hitCount = hits,
                         knockback = 1.48f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = 2.35f, lungeStartTick = 5, lungeEndTick = st + 5,
                         knocksDown = true
@@ -279,7 +282,7 @@ namespace BladeRift.SF4
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = fullIaido ? 690 : (hero == HeroId.XuXiao ? 540 : 510),
-                        hitStop = 11, stunTicks = rec + 12, blockStunTicks = 14, hitCount = 1,
+                        hitStop = 11, stunTicks = (act - 1) + rec + 10, blockStunTicks = 18, hitCount = 1,
                         knockback = 1.72f,
                         armorStart = hasArmor ? 7 : -1, armorEnd = hasArmor ? st + 4 : -1,
                         lungeSpeed = lunge, lungeStartTick = 5, lungeEndTick = st + 6,
@@ -300,7 +303,7 @@ namespace BladeRift.SF4
                         // Wu Yong WeaponForward is the signature Impale-Lift-Throw starter (扎穿人摔到另一边);
                         // initial skewer applies starter damage and hands off opposite-side slam + knockdown to ActiveImpaleState!
                         damage = hero == HeroId.WuYong ? 245 : (hits == 2 ? 235 : 175),
-                        hitStop = 8, stunTicks = rec + 9, blockStunTicks = 15, hitCount = hits,
+                        hitStop = 8, stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 9, hitCount = hits,
                         knockback = hero == HeroId.WuYong ? 0.25f : 1.05f,
                         armorStart = armored ? 6 : -1, armorEnd = armored ? st + 6 : -1,
                         lungeSpeed = hero == HeroId.WuYong ? 3.85f : 3.25f, lungeStartTick = 4, lungeEndTick = st + act - 2,
@@ -313,7 +316,7 @@ namespace BladeRift.SF4
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        damage = 370, hitStop = 8, stunTicks = rec + 12, blockStunTicks = 16, hitCount = 1,
+                        damage = 370, hitStop = 8, stunTicks = (act - 1) + rec + 10, blockStunTicks = (act - 1) + rec - 8, hitCount = 1,
                         knockback = 0.65f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = 1.75f, lungeStartTick = 5, lungeEndTick = st + 4,
                         launches = true, isHigh = true
@@ -323,11 +326,12 @@ namespace BladeRift.SF4
                 {
                     int st = 16, act = 10, rec = 27;
                     int hits = hero == HeroId.LiuQuanwei ? 2 : 1;
+                    // Remaining = 36t -> stun 42t (+6f true on-hit link!), block 27t (-9f punishable on block!)
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = hits > 1 ? 195 : 340, hitStop = 8,
-                        stunTicks = rec + 8, blockStunTicks = 14, hitCount = hits,
+                        stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 9, hitCount = hits,
                         knockback = 0.85f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = 1.95f, lungeStartTick = 5, lungeEndTick = st + 4,
                         // Matches original Swift DuelGame: WeaponDown low-cuts without knocking down so Stage-1 Shadow Arts ALWAYS link cleanly!
@@ -343,7 +347,7 @@ namespace BladeRift.SF4
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = hits > 1 ? 205 : 365, hitStop = 8,
-                        stunTicks = rec + 9, blockStunTicks = 16, hitCount = hits,
+                        stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 7, hitCount = hits,
                         knockback = 1.15f,
                         armorStart = armored ? 6 : -1, armorEnd = armored ? st + 4 : -1,
                         lungeSpeed = 1.10f, lungeStartTick = 5, lungeEndTick = st + 2
@@ -359,7 +363,7 @@ namespace BladeRift.SF4
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = hits > 1 ? 130 : 210, hitStop = 6,
-                        stunTicks = rec + 6, blockStunTicks = rec - 2, hitCount = hits,
+                        stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 2, hitCount = hits,
                         knockback = 0.52f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = 1.45f, lungeStartTick = 3, lungeEndTick = st + 3
                     };
@@ -375,7 +379,7 @@ namespace BladeRift.SF4
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = hits > 1 ? 175 : 295, hitStop = 7,
-                        stunTicks = rec + 8, blockStunTicks = 13, hitCount = hits,
+                        stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 8, hitCount = hits,
                         knockback = hero == HeroId.XuXiao ? 1.25f : 0.95f,
                         armorStart = armored ? 6 : -1, armorEnd = armored ? st + 6 : -1,
                         lungeSpeed = 3.85f, lungeStartTick = 4, lungeEndTick = st + 8
@@ -387,7 +391,7 @@ namespace BladeRift.SF4
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        damage = 265, hitStop = 7, stunTicks = rec + 8, blockStunTicks = 15, hitCount = 1,
+                        damage = 265, hitStop = 7, stunTicks = (act - 1) + rec + 7, blockStunTicks = (act - 1) + rec - 6, hitCount = 1,
                         knockback = 0.65f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = 1.55f, lungeStartTick = 4, lungeEndTick = st + 3,
                         isHigh = true
@@ -401,7 +405,7 @@ namespace BladeRift.SF4
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = hits > 1 ? 145 : 250, hitStop = 7,
-                        stunTicks = rec + 8, blockStunTicks = 13, hitCount = hits,
+                        stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 10, hitCount = hits,
                         knockback = 0.68f, armorStart = -1, armorEnd = -1,
                         lungeSpeed = 1.50f, lungeStartTick = 4, lungeEndTick = st + 3,
                         knocksDown = true, isLow = true
@@ -414,7 +418,7 @@ namespace BladeRift.SF4
                     {
                         move = move, startup = st, active = act, recovery = rec,
                         damage = hero == HeroId.XuXiao ? 285 : 250, hitStop = 7,
-                        stunTicks = rec + 8, blockStunTicks = 15, hitCount = 1,
+                        stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 6, hitCount = 1,
                         knockback = hero == HeroId.XuXiao ? 1.65f : 1.35f,
                         armorStart = -1, armorEnd = -1,
                         lungeSpeed = 0.85f, lungeStartTick = 3, lungeEndTick = st + 2
@@ -426,7 +430,7 @@ namespace BladeRift.SF4
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        damage = 235, hitStop = 7, stunTicks = 28, blockStunTicks = 11, hitCount = 1,
+                        damage = 235, hitStop = 7, stunTicks = 32, blockStunTicks = 14, hitCount = 1,
                         knockback = 1.15f, armorStart = -1, armorEnd = -1, invulnEnd = 13,
                         lungeSpeed = 1.25f, lungeStartTick = 2, lungeEndTick = st + 3,
                         knocksDown = true, isLow = true
@@ -477,7 +481,7 @@ namespace BladeRift.SF4
                         return new MoveFrameData
                         {
                             move = move, startup = 17, active = 14, recovery = 28,
-                            damage = 240, hitStop = 8, stunTicks = 40, blockStunTicks = 15, hitCount = 1,
+                            damage = 240, hitStop = 8, stunTicks = 40, blockStunTicks = 18, hitCount = 1,
                             knockback = -1.65f, armorStart = -1, armorEnd = -1,
                             launches = true, isHigh = true
                         };
@@ -486,21 +490,22 @@ namespace BladeRift.SF4
                     return new MoveFrameData
                     {
                         move = move, startup = 14, active = 8, recovery = 24,
-                        damage = 285, hitStop = 7, stunTicks = 30, blockStunTicks = 14, hitCount = 1,
+                        damage = 285, hitStop = 7, stunTicks = 30, blockStunTicks = 16, hitCount = 1,
                         knockback = 0.95f, armorStart = -1, armorEnd = -1, isHigh = true
                     };
                 }
                 case MoveId.MonkeyAscensionPlunge:
                 {
-                    // chargeTicks == 1: Sun Deng Back-Ascension Evasive Vault Strike!
+                    // chargeTicks == 1: Sun Deng Back-Ascension Evasive Vault Strike (extends long Jingu staff forward while vaulting!)
                     // chargeTicks == 0: Forward Ascension Plunge (+2.7m unblockable overhead dive!)
                     bool backVault = chargeTicks == 1;
                     return new MoveFrameData
                     {
-                        move = move, startup = backVault ? 13 : 15, active = 14, recovery = 26,
-                        damage = backVault ? 395 : 445, hitStop = 10, stunTicks = 38, blockStunTicks = 16, hitCount = 1,
+                        move = move, startup = backVault ? 11 : 15, active = 14, recovery = 24,
+                        damage = backVault ? 395 : 445, hitStop = 10, stunTicks = 42, blockStunTicks = 20, hitCount = 1,
                         knockback = backVault ? 1.75f : 1.55f, armorStart = 4, armorEnd = 22,
-                        lungeSpeed = backVault ? -2.90f : 5.40f, lungeStartTick = 2, lungeEndTick = backVault ? 14 : 24,
+                        // Back-vault steps back cleanly AFTER active onset so mid-range staff sweep connects instead of whiffing behind!
+                        lungeSpeed = backVault ? -1.45f : 5.40f, lungeStartTick = backVault ? 12 : 2, lungeEndTick = backVault ? 24 : 24,
                         knocksDown = true, breaksBlock = true, isHigh = true
                     };
                 }

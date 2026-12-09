@@ -291,9 +291,19 @@ jobs:
 
           mkdir -p Vendor
           rm -rf Vendor/UnityFramework.xcframework
-          xcodebuild -create-xcframework \
-            -framework "$FW_PATH" \
-            -output Vendor/UnityFramework.xcframework
+          DSYM_PATH="$PWD/build/ufw-out/Release-iphoneos/UnityFramework.framework.dSYM"
+          if [ -d "$DSYM_PATH" ]; then
+            echo "Including UnityFramework.framework.dSYM for TestFlight crash symbolication"
+            xcodebuild -create-xcframework \
+              -framework "$FW_PATH" \
+              -debug-symbols "$DSYM_PATH" \
+              -output Vendor/UnityFramework.xcframework
+          else
+            echo "::warning::UnityFramework.framework.dSYM not found at $DSYM_PATH; creating XCFramework without dSYM"
+            xcodebuild -create-xcframework \
+              -framework "$FW_PATH" \
+              -output Vendor/UnityFramework.xcframework
+          fi
           du -sh Vendor/UnityFramework.xcframework
 
       - name: Upload UnityFramework.xcframework artifact
@@ -419,6 +429,14 @@ jobs:
               raise SystemExit(f"::error::Signed Unity app WuMindGatewayURL mismatch: actual={actual!r}, expected={expected!r}")
           print(f"Verified Unity app WuMindGatewayURL: {actual}")
           PY
+
+          APP_BUNDLE="build/ShiftReminder-Unity.xcarchive/Products/Applications/ShiftReminder.app"
+          codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+          test -d "$APP_BUNDLE/Frameworks/UnityFramework.framework/Data" || { echo "::error::UnityFramework.framework/Data missing from archive!"; exit 1; }
+          for glb in DuelChar_liuQuanwei_beast.glb DuelProp_MonkeyPillar.glb DuelProp_LegionChain.glb; do
+            find "$APP_BUNDLE" -name "$glb" -size +1k | grep -q . || { echo "::error::Required private asset $glb missing from signed archive!"; exit 1; }
+          done
+          echo "Verified deep codesign, UnityFramework Data/, and private 4-hero GLB assets inside archive."
 
           cat > ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>

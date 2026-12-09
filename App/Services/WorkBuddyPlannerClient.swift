@@ -245,8 +245,9 @@ actor WorkBuddyPlannerClient {
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 25
-        cfg.timeoutIntervalForResource = 45
+        cfg.waitsForConnectivity = true
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 35
         cfg.httpShouldSetCookies = false
         cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         cfg.urlCache = nil
@@ -410,7 +411,13 @@ actor WorkBuddyPlannerClient {
         do {
             let (data, resp) = try await session.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if (200...299).contains(status) { return .valid(creds) }
+            if (200...299).contains(status) {
+                var enriched = creds
+                if enriched.userID.isEmpty, let uid = Self.extractUserID(from: [:], jwt: enriched.accessToken) {
+                    enriched.userID = uid
+                }
+                return .valid(enriched)
+            }
             let msg = extractErrorMessage(from: data)
             if status == 401 { return .unauthorized(status: status, detail: msg) }
             return .transientError(status: status, detail: msg.isEmpty ? "HTTP \(status)" : msg)
@@ -531,13 +538,14 @@ actor WorkBuddyPlannerClient {
     }
 
     func deleteWork(id: Int) async throws {
-        _ = try await restRequest(
+        let data = try await restRequest(
             method: "DELETE",
             path: "/works",
             query: [URLQueryItem(name: "id", value: "eq.\(id)")],
             body: nil,
-            returnRepresentation: false
+            returnRepresentation: true
         )
+        _ = try verifyPatchedWorkResponse(data)
     }
 
     // MARK: - 周例会信息
@@ -666,6 +674,7 @@ actor WorkBuddyPlannerClient {
     private func restRequest(method: String, path: String, query: [URLQueryItem],
                              body: Data? = nil, returnRepresentation: Bool = false,
                              allowRetryAfterRefresh: Bool = true,
+                             allowCookieRefresh: Bool = true,
                              preResolvedCreds: WorkBuddySessionCredentials? = nil) async throws -> Data {
         let creds: WorkBuddySessionCredentials
         if let preResolvedCreds {
@@ -698,14 +707,29 @@ actor WorkBuddyPlannerClient {
             req.setValue(cookie, forHTTPHeaderField: "Cookie")
         }
 
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await session.data(for: req)
-        } catch {
-            if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                throw CancellationError()
+        // 前后台切换/Wi-Fi↔5G 瞬断时 iOS 会回收空闲 HTTP/2 连接（-1005/-1009），对 GET 最多重试 2 次、写操作对陈旧连接重试 1 次
+        let maxAttempts = (method == "GET") ? 3 : 2
+        var data = Data()
+        var response: URLResponse = URLResponse()
+        for attempt in 1...maxAttempts {
+            do {
+                (data, response) = try await session.data(for: req)
+                break
+            } catch {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw CancellationError()
+                }
+                let code = (error as? URLError)?.code
+                let isTransientSocket: Bool = (method == "GET")
+                    ? (code == .networkConnectionLost || code == .timedOut || code == .notConnectedToInternet || code == .cannotConnectToHost)
+                    : (code == .networkConnectionLost)
+                if attempt < maxAttempts && isTransientSocket {
+                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 350_000_000)
+                    if Task.isCancelled { throw CancellationError() }
+                    continue
+                }
+                throw WorkBuddyPlannerError.networkError(error.localizedDescription)
             }
-            throw WorkBuddyPlannerError.networkError(error.localizedDescription)
         }
 
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -715,6 +739,7 @@ actor WorkBuddyPlannerClient {
                     method: method, path: path, query: query,
                     body: body, returnRepresentation: returnRepresentation,
                     allowRetryAfterRefresh: false,
+                    allowCookieRefresh: allowCookieRefresh,
                     preResolvedCreds: latest
                 )
             }
@@ -723,8 +748,26 @@ actor WorkBuddyPlannerClient {
                 method: method, path: path, query: query,
                 body: body, returnRepresentation: returnRepresentation,
                 allowRetryAfterRefresh: false,
+                allowCookieRefresh: allowCookieRefresh,
                 preResolvedCreds: refreshed
             )
+        }
+        // 分享网关 Cookie (__wb_rsc) 过期时可能返回 403 或 HTML 拦截页；自动续签一次分享 Cookie 后重试
+        let contentType = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+        let isGatewayIntercept = (status == 403 || contentType.contains("text/html"))
+        if isGatewayIntercept && allowCookieRefresh, let code = creds.sharecode, !code.isEmpty {
+            if let freshCookie = await fetchShareCookie(origin: creds.origin, sharecode: code), !freshCookie.isEmpty {
+                var updated = creds
+                updated.shareCookie = freshCookie
+                persistUpdatedShareCookie(updated)
+                return try await restRequest(
+                    method: method, path: path, query: query,
+                    body: body, returnRepresentation: returnRepresentation,
+                    allowRetryAfterRefresh: allowRetryAfterRefresh,
+                    allowCookieRefresh: false,
+                    preResolvedCreds: updated
+                )
+            }
         }
         if (200...299).contains(status) {
             return data
@@ -736,6 +779,18 @@ actor WorkBuddyPlannerClient {
         throw WorkBuddyPlannerError.serverError(status, msg)
     }
 
+    private func persistUpdatedShareCookie(_ updated: WorkBuddySessionCredentials) {
+        // 仅回写 shareCookie，不递增 sessionEpoch，绝不取消正在进行的 refresh_token 任务
+        if var existing = cachedCreds, existing.accessToken == updated.accessToken {
+            existing.shareCookie = updated.shareCookie
+            cachedCreds = existing
+            _ = existing.saveToKeychain()
+        } else {
+            cachedCreds = updated
+            _ = updated.saveToKeychain()
+        }
+    }
+
     private func activeCredentials() async throws -> WorkBuddySessionCredentials {
         guard var creds = currentCredentials(), creds.isUsable else {
             throw WorkBuddyPlannerError.notSignedIn
@@ -743,7 +798,7 @@ actor WorkBuddyPlannerClient {
         if creds.shareCookie.isEmpty, let code = creds.sharecode, !code.isEmpty {
             if let cookie = await fetchShareCookie(origin: creds.origin, sharecode: code) {
                 creds.shareCookie = cookie
-                _ = setCredentials(creds)
+                persistUpdatedShareCookie(creds)
             }
         }
         if creds.needsRefresh {
@@ -763,9 +818,10 @@ actor WorkBuddyPlannerClient {
         if let latest = cachedCreds, latest.isUsable, latest.accessToken != creds.accessToken, !latest.needsRefresh {
             return latest
         }
+        // 短冷却（4 秒）防止 5 路并行瞬时重试风暴，同时绝不把用户手动下拉刷新锁死 60 秒！
         if let fail = lastNonAuthRefreshFailure,
            fail.token == creds.refreshToken,
-           Date().timeIntervalSince(fail.at) < 60 {
+           Date().timeIntervalSince(fail.at) < 4 {
             throw WorkBuddyPlannerError.networkError("网络波动，请稍后重试刷新会话")
         }
         if let existing = inFlightRefresh {

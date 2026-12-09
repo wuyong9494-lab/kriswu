@@ -38,16 +38,18 @@ Shader "BladeRift/URP/SF4_SkyBeam"
             {
                 float4 positionCS : SV_POSITION;
                 float2 uv         : TEXCOORD0;
-                half   fresnel    : TEXCOORD1;
+                float3 positionWS : TEXCOORD1;
+                float3 normalWS   : TEXCOORD2;
                 half4  color      : COLOR;
             };
 
             TEXTURE2D(_NoiseTex); SAMPLER(sampler_NoiseTex);
 
             CBUFFER_START(UnityPerMaterial)
-                half4 _CoreColor;
-                half4 _EdgeColor;
-                half  _Progress;
+                float4 _NoiseTex_ST;
+                half4  _CoreColor;
+                half4  _EdgeColor;
+                half   _Progress;
             CBUFFER_END
 
             Varyings vert(Attributes IN)
@@ -55,17 +57,20 @@ Shader "BladeRift/URP/SF4_SkyBeam"
                 Varyings OUT;
                 VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
                 OUT.positionCS = posInputs.positionCS;
+                OUT.positionWS = posInputs.positionWS;
+                OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 OUT.uv = IN.uv;
-                float3 nWS = SafeNormalize(TransformObjectToWorldNormal(IN.normalOS));
-                float3 vWS = SafeNormalize(GetWorldSpaceViewDir(posInputs.positionWS));
-                // Soft cylindrical silhouette fade: bright in center of column, smoothly vanishes at edges (Metal NaN-safe!)
-                OUT.fresnel = (half)pow(max(1e-4, saturate(abs(dot(nWS, vWS)))), 2.1);
                 OUT.color = IN.color;
                 return OUT;
             }
 
             half4 frag(Varyings IN) : SV_Target
             {
+                // Smooth per-pixel cylindrical falloff (eliminates 24-segment vertical faceting during close-up Ultimate orbit!)
+                half3 nWS = (half3)SafeNormalize(IN.normalWS);
+                half3 vWS = (half3)SafeNormalize(GetWorldSpaceViewDir(IN.positionWS));
+                half cylFresnel = pow(max(1e-4h, saturate(abs(dot(nWS, vWS)))), 1.85h);
+
                 // U wraps around cylinder seamlessly, V rises 0 (floor) -> 1 (sky)
                 float2 uv1 = float2(IN.uv.x * 2.0, IN.uv.y * 2.5 - _Progress * 2.4);
                 float2 uv2 = float2(IN.uv.x * 3.0 + 0.35, IN.uv.y * 4.0 - _Progress * 3.8);
@@ -76,13 +81,13 @@ Shader "BladeRift/URP/SF4_SkyBeam"
                 half life = smoothstep(0.0h, 0.12h, _Progress) * smoothstep(1.0h, 0.42h, _Progress);
 
                 half streaks = saturate(n1.r * 0.65h + n2.r * 0.45h);
-                half inkVeil = smoothstep(0.28h, 0.72h, n1.g) * IN.fresnel * vFade * life * 0.42h;
-                half energy = pow(max(1e-4h, saturate(streaks * IN.fresnel)), 1.35h) * vFade * life * IN.color.a;
-                half core = pow(max(1e-4h, saturate(IN.fresnel * (0.65h + 0.55h * n2.r))), 2.8h) * vFade * life;
+                half inkVeil = smoothstep(0.28h, 0.72h, n1.g) * cylFresnel * vFade * life * 0.42h;
+                half energy = pow(max(1e-4h, saturate(streaks * cylFresnel)), 1.35h) * vFade * life * IN.color.a;
+                half core = pow(max(1e-4h, saturate(cylFresnel * (0.65h + 0.55h * n2.r))), 2.2h) * vFade * life;
 
                 half3 col = lerp(_EdgeColor.rgb, _CoreColor.rgb, saturate(core * 1.4h)) * IN.color.rgb;
                 half alpha = saturate(max(inkVeil, energy * 0.85h));
-                half3 premul = min(half3(0.03h, 0.04h, 0.07h) * inkVeil + col * energy, half3(4.5h, 4.5h, 4.5h));
+                half3 premul = clamp(half3(0.03h, 0.04h, 0.07h) * inkVeil + col * energy, half3(0.0h, 0.0h, 0.0h), half3(4.5h, 4.5h, 4.5h));
                 return half4(premul, alpha);
             }
             ENDHLSL

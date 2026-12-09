@@ -54,8 +54,9 @@ jobs:
       # 和传 TestFlight 用同一个 Xcode（26 或更新）：新系统才有的功能、新编译器才报的错在这一步就能发现
       - name: 选用最新的 Xcode（26 或更新）
         run: |
-          XCODE=/Applications/Xcode_26.6.app
-          test -d "$XCODE"
+          XCODE=$( (ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9]*.app 2>/dev/null || true) | (grep -vi beta || true) | sort -V | tail -1 )
+          [ -n "$XCODE" ] || XCODE=$( (ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_*.app 2>/dev/null || true) | sort -V | tail -1 )
+          [ -n "$XCODE" ] || { echo "::error::这台云端电脑上没有 Xcode 26 或更新版本"; exit 1; }
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
@@ -138,9 +139,10 @@ jobs:
       - name: 写入 entitlements（ad-hoc 签名）
         run: |
           APP=build/Build/Products/Release-iphoneos/ShiftReminder.app
-          # 侧载用的免费账号没有「通讯通知」权限，带着会装不上：去掉（TestFlight 版保留）
+          # 侧载用的免费账号没有「通讯通知 / Game Center」权限，带着会装不上：去掉（TestFlight 版保留）
           /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.usernotifications.communication" App/ShiftReminder.entitlements || true
           /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.usernotifications.time-sensitive" App/ShiftReminder.entitlements || true
+          /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.game-center" App/ShiftReminder.entitlements || true
           codesign -f -s - --entitlements Widget/ShiftWidget.entitlements "$APP/PlugIns/ShiftWidget.appex"
           codesign -f -s - --entitlements TenderShareExtension/TenderShareExtension.entitlements "$APP/PlugIns/TenderShareExtension.appex"
           codesign -f -s - --entitlements App/ShiftReminder.entitlements "$APP"
@@ -176,6 +178,7 @@ jobs:
           # https://github.com/<仓库>/releases/latest/download/sidestore.json，以后在 SideStore 里直接安装、更新，不用手动下载 ipa
           SIZE=$(stat -f%z ShiftReminder.ipa)
           DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          MARKETING_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/Build/Products/Release-iphoneos/ShiftReminder.app/Info.plist 2>/dev/null || echo "1.2")
           BASE="https://github.com/${GITHUB_REPOSITORY}"
           cat > sidestore.json <<JSON
           {
@@ -191,7 +194,7 @@ jobs:
               "iconURL": "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
               "tintColor": "4F46E5",
               "versions": [{
-                "version": "1.0",
+                "version": "$MARKETING_VER",
                 "buildVersion": "${{ github.run_number }}",
                 "date": "$DATE",
                 "localizedDescription": "build ${{ github.run_number }}（${GITHUB_SHA::7}）",

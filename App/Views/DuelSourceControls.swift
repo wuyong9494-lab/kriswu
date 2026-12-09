@@ -380,14 +380,15 @@ final class DuelSourceControlsView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds != lastLayoutBounds || safeAreaInsets != lastSafeArea {
+        if bounds.size != lastLayoutBounds.size || safeAreaInsets != lastSafeArea {
             // Orientation and safe-area changes cannot leave a finger attached to an old zone.
             cancelAll()
             setCharacterOcclusion([]) // Old coordinates are invalid after rotation.
             lastLayoutBounds = bounds
             lastSafeArea = safeAreaInsets
         }
-        layoutSnapshot = Self.makeLayout(in: bounds, safeArea: safeAreaInsets)
+        let touchScale = CGFloat(max(0.85, min(1.25, DuelControlPreferences.shared.buttonScale)))
+        layoutSnapshot = Self.makeLayout(in: bounds, safeArea: safeAreaInsets, actionTouchScale: touchScale)
         let s = layoutSnapshot.scale
         // Preserve active floating joystick anchor across layout passes so thumb drag never snaps away!
         stick.bounds = CGRect(origin: .zero, size: layoutSnapshot.joystick.size)
@@ -418,8 +419,14 @@ final class DuelSourceControlsView: UIView {
             button.transform = .identity
             button.frame = frame
             if action == .shadow {
-                // Keep status beside the cluster, clear of the kick below shadow.
-                shadowStatus.frame = CGRect(x: frame.minX - 126, y: frame.midY - 9, width: 120, height: 18)
+                // Keep status beside the cluster, clear of the kick below shadow, scaled cleanly across phone/iPad.
+                let statusScale = max(0.75, min(1.35, s / 0.30))
+                shadowStatus.frame = CGRect(
+                    x: frame.minX - 126 * statusScale,
+                    y: frame.midY - 9 * statusScale,
+                    width: 120 * statusScale,
+                    height: 18 * statusScale
+                )
             }
             button.layer.cornerRadius = frame.width / 2
             if sprites[action.sprite] != nil {
@@ -493,7 +500,7 @@ final class DuelSourceControlsView: UIView {
     /// Source reference canvas is 2732 x 1536. Preserve its control sizes, offsets,
     /// and bottom/edge margins inside the current device's safe drawing area.
     /// This is an explicit UIKit adaptation, not a claim to reproduce Unity's scaler.
-    static func makeLayout(in bounds: CGRect, safeArea: UIEdgeInsets) -> Layout {
+    static func makeLayout(in bounds: CGRect, safeArea: UIEdgeInsets, actionTouchScale: CGFloat = 1.0) -> Layout {
         let safe = bounds.inset(by: safeArea)
         guard safe.width > 0, safe.height > 0 else { return .empty }
         let s = min(safe.width / 2732, safe.height / 1536)
@@ -513,11 +520,15 @@ final class DuelSourceControlsView: UIView {
             .shadow: rect(center: offset(-100, 5), width: 210, height: 210)
         ]
         // The original touch zones are deliberately larger than the painted glyphs.
+        let clampedTouchScale = max(0.85, min(1.25, actionTouchScale))
+        func scaledZone(center: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
+            rect(center: center, width: width * clampedTouchScale, height: height * clampedTouchScale)
+        }
         let zones: [Action: CGRect] = [
-            .weapon: rect(center: offset(154.5, 50.75), width: 314, height: 296),
-            .kick: rect(center: offset(-1.1249542, -246), width: 462, height: 288),
-            .ranged: rect(center: offset(2, 249.7), width: 460, height: 277),
-            .shadow: rect(center: offset(-152.75, 48.75), width: 315.5, height: 297.5)
+            .weapon: scaledZone(center: offset(154.5, 50.75), width: 314, height: 296),
+            .kick: scaledZone(center: offset(-1.1249542, -246), width: 462, height: 288),
+            .ranged: scaledZone(center: offset(2, 249.7), width: 460, height: 277),
+            .shadow: scaledZone(center: offset(-152.75, 48.75), width: 315.5, height: 297.5)
         ]
         return Layout(scale: s, joystick: rect(center: left, width: 500, height: 500),
                       joystickTouch: rect(center: left, width: 700, height: 700),
@@ -562,7 +573,8 @@ final class DuelSourceControlsView: UIView {
     private func isFloatingJoystickCandidate(_ point: CGPoint) -> Bool {
         guard DuelControlPreferences.shared.floatingJoystick else { return false }
         guard bounds.width > 0, bounds.height > 0, layoutSnapshot.joystick.width > 0 else { return false }
-        let inLeftHalf = point.x >= safeAreaInsets.left && point.x <= bounds.width * 0.43 &&
+        // Start from x = 0 so Dynamic Island left bezel edge never forms a dead strip.
+        let inLeftHalf = point.x >= 0 && point.x <= bounds.width * 0.43 &&
             point.y >= bounds.height * 0.36 && point.y <= bounds.height
         guard inLeftHalf else { return false }
         return !layoutSnapshot.actionTouch.values.contains { $0.contains(point) }
@@ -627,9 +639,9 @@ final class DuelSourceControlsView: UIView {
             floatingJoystickOrigin = anchor
             joystickOwner = pointer.id
             contacts[pointer.id] = .joystick
-            UIView.animate(withDuration: 0.08, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                self.stick.center = anchor
-            }
+            // Snap stick ring immediately under thumb (no 80ms visual chase jump!).
+            stick.layer.removeAllAnimations()
+            stick.center = anchor
             moveJoystick(to: pointer.location)
         }
         for pointer in pointers {
@@ -655,14 +667,22 @@ final class DuelSourceControlsView: UIView {
         }
         for pointer in pointers {
             guard let contact = contacts[pointer.id] else { continue }
+            let action: Action
             let zone: CGRect
             switch contact {
             case .joystick: continue
-            case .action(let action):
-                guard let frame = layoutSnapshot.actionTouch[action] else { continue }
+            case .action(let owned):
+                guard let frame = layoutSnapshot.actionTouch[owned] else { continue }
+                action = owned
                 zone = frame
             }
-            if !zone.insetBy(dx: -12, dy: -12).contains(pointer.location) {
+            // Forgive thumb wobble during Hold-Heavy on .weapon while still cancelling immediately
+            // if the finger slides directly onto a different button's visual disc.
+            let draggedOntoOtherButton = Action.allCases.contains { other in
+                other != action && (layoutSnapshot.actions[other]?.contains(pointer.location) == true)
+            }
+            let pad: CGFloat = action == .weapon ? -36 : -18
+            if draggedOntoOtherButton || !zone.insetBy(dx: pad, dy: pad).contains(pointer.location) {
                 release(pointer.id, cancelled: true)
             }
         }
@@ -735,6 +755,7 @@ final class DuelSourceControlsView: UIView {
         if !DuelControlPreferences.shared.floatingJoystick && floatingJoystickOrigin != nil && joystickOwner == nil {
             resetStickVisuals()
         }
+        setNeedsLayout()
         for action in Action.allCases { refresh(action) }
         refreshStickDirection()
     }

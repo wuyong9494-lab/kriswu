@@ -316,7 +316,9 @@ final class DuelHighlightRecorder: NSObject, ObservableObject {
 
     private override init() {
         super.init()
-        isAvailable = RPScreenRecorder.shared().isAvailable
+        let recorder = RPScreenRecorder.shared()
+        recorder.delegate = self
+        isAvailable = recorder.isAvailable
     }
 
     func toggleRecording() {
@@ -329,6 +331,17 @@ final class DuelHighlightRecorder: NSObject, ObservableObject {
                     shared.isRecording = false
                     if let preview = previewController, let host = Self.topViewController() {
                         preview.previewControllerDelegate = shared
+                        // Configure popover anchor on iPad so ReplayKit presentation never crashes with NSGenericException.
+                        if let pop = preview.popoverPresentationController {
+                            pop.sourceView = host.view
+                            pop.sourceRect = CGRect(
+                                x: host.view.bounds.midX,
+                                y: host.view.bounds.midY,
+                                width: 1,
+                                height: 1
+                            )
+                            pop.permittedArrowDirections = []
+                        }
                         host.present(preview, animated: true)
                     }
                 }
@@ -358,9 +371,24 @@ final class DuelHighlightRecorder: NSObject, ObservableObject {
     }
 }
 
+extension DuelHighlightRecorder: RPScreenRecorderDelegate {
+    nonisolated func screenRecorderDidChangeAvailability(_ screenRecorder: RPScreenRecorder) {
+        let available = screenRecorder.isAvailable
+        Task { @MainActor in
+            DuelHighlightRecorder.shared.isAvailable = available
+        }
+    }
+
+    nonisolated func screenRecorder(_ screenRecorder: RPScreenRecorder, didStopRecordingWith previewViewController: RPPreviewViewController?, error: Error?) {
+        Task { @MainActor in
+            DuelHighlightRecorder.shared.isRecording = false
+        }
+    }
+}
+
 extension DuelHighlightRecorder: RPPreviewViewControllerDelegate {
     nonisolated func previewControllerDidFinish(_ previewController: RPPreviewViewController) {
-        MainActor.assumeIsolated {
+        Task { @MainActor in
             previewController.dismiss(animated: true)
         }
     }

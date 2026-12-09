@@ -283,6 +283,15 @@ struct WeeklyWorkEditorSheet: View {
                         Slider(value: $progress, in: 0...100, step: 5)
                             .tint(WeeklyPlannerStyle.color(for: status))
                             .accessibilityLabel("完成进度百分比")
+                            .onChange(of: progress) { newVal in
+                                if Int(newVal) >= 100 && status != .completed && status != .stopped {
+                                    status = .completed
+                                    if !hasCompletedDate {
+                                        hasCompletedDate = true
+                                        completedDate = Date()
+                                    }
+                                }
+                            }
                         HStack(spacing: DS.Space.xs) {
                             ForEach([0, 30, 50, 80, 100], id: \.self) { preset in
                                 Button("\(preset)%") {

@@ -1545,7 +1545,7 @@ private struct WeeklyDashboardTab: View {
                             .font(DS.Font.callout)
                             .foregroundStyle(.primary)
                         Spacer()
-                        Text("共 \(r.total) 项 · 未闭环 \(r.matched) 项" + (r.delayed > 0 ? "（含延期 \(r.delayed)）" : ""))
+                        Text("共 \(r.total) 项 · 未闭环 \(r.matched) 项" + (r.delayed > 0 ? "（含延期 \(r.delayed)）" : "") + " · 均进度 \(r.avgProgress)%")
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(DS.Palette.danger)
                     }

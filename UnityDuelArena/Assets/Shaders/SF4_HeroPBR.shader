@@ -92,8 +92,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_local_fragment _ _ALPHATEST_ON
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fog
 
@@ -131,7 +131,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 if (rawTanLenSq > 1e-4)
                 {
                     float3 tWS = SafeNormalize(TransformObjectToWorldDir(IN.tangentOS.xyz));
-                    float signW = (IN.tangentOS.w < 0.0) ? -1.0 : 1.0;
+                    float signW = ((IN.tangentOS.w < 0.0) ? -1.0 : 1.0) * GetOddNegativeScale();
                     OUT.tangentWS = float4(tWS, signW);
                 }
                 else
@@ -170,21 +170,51 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 vfaceN = IS_FRONT_VFACE(facing, geoN, -geoN);
                 geoN = (half3)SafeNormalize(lerp(vfaceN, geoN, preserveOutward));
 
-                // Always sample normal map outside divergent control flow (Metal/OpenGL gradient safety)
+                // Always sample normal map & compute screen-space derivatives outside divergent control flow (Metal safety!)
                 half3 rawN = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, IN.uv).rgb * 2.0h - 1.0h;
                 rawN.xy *= (half)_BumpScale;
                 rawN.z = max(0.05h, rawN.z);
                 half3 nTS = (half3)SafeNormalize(rawN);
 
+                float3 dPosX = ddx(IN.positionWS);
+                float3 dPosY = ddy(IN.positionWS);
+                float2 dUvX  = ddx(IN.uv);
+                float2 dUvY  = ddy(IN.uv);
+                float3 dp2perp = cross(dPosY, (float3)geoN);
+                float3 dp1perp = cross((float3)geoN, dPosX);
+                float3 cotanT = dp2perp * dUvX.x + dp1perp * dUvY.x;
+                float3 cotanB = dp2perp * dUvX.y + dp1perp * dUvY.y;
+                float cotanMax = max(dot(cotanT, cotanT), dot(cotanB, cotanB));
+                bool hasCotan = cotanMax > 1e-8;
+                float cotanInv = hasCotan ? rsqrt(cotanMax) : 0.0;
+
                 float tanLenSq = dot(IN.tangentWS.xyz, IN.tangentWS.xyz);
-                half3 safeT = (tanLenSq > 0.01) ? (half3)SafeNormalize(IN.tangentWS.xyz) : half3(1.0h, 0.0h, 0.0h);
-                safeT = (half3)SafeNormalize(safeT - geoN * dot(geoN, safeT));
-                half3 rawB = cross(geoN, safeT);
-                half3 safeB = (dot(rawB, rawB) > 1e-4h)
-                    ? (half3)SafeNormalize(rawB) * (IN.tangentWS.w < 0.0 ? -1.0h : 1.0h)
-                    : (half3)SafeNormalize(cross(geoN, abs(geoN.y) < 0.9h ? half3(0.0h, 1.0h, 0.0h) : half3(1.0h, 0.0h, 0.0h)));
+                bool hasVertexTan = tanLenSq > 0.01;
+                half3 fallbackOrth = (abs(geoN.x) < 0.9h) ? half3(1.0h, 0.0h, 0.0h) : half3(0.0h, 0.0h, 1.0h);
+                half3 safeT;
+                half3 safeB;
+                if (hasVertexTan)
+                {
+                    safeT = (half3)SafeNormalize(IN.tangentWS.xyz - (float3)geoN * dot((float3)geoN, IN.tangentWS.xyz));
+                    half3 rawB = cross(geoN, safeT);
+                    safeB = (dot(rawB, rawB) > 1e-4h)
+                        ? (half3)SafeNormalize(rawB) * (IN.tangentWS.w < 0.0 ? -1.0h : 1.0h)
+                        : (half3)SafeNormalize(cross(geoN, fallbackOrth));
+                }
+                else if (hasCotan)
+                {
+                    // Activates sculpted normal maps + anisotropic steel glints on GLB submeshes lacking TANGENT (e.g. Warhorse barding/hair)!
+                    safeT = (half3)SafeNormalize(cotanT * cotanInv);
+                    safeB = (half3)SafeNormalize(cotanB * cotanInv);
+                }
+                else
+                {
+                    safeT = (half3)SafeNormalize(fallbackOrth - geoN * dot(geoN, fallbackOrth));
+                    safeB = (half3)SafeNormalize(cross(geoN, safeT));
+                }
+
                 half3 mappedN = (half3)SafeNormalize(nTS.x * safeT + nTS.y * safeB + nTS.z * geoN);
-                half useNormal = ((_HasNormalMap > 0.5) && (tanLenSq > 0.01) && (dot(mappedN, geoN) > 0.05h)) ? 1.0h : 0.0h;
+                half useNormal = ((_HasNormalMap > 0.5) && (hasVertexTan || hasCotan) && (dot(mappedN, geoN) > 0.05h)) ? 1.0h : 0.0h;
                 half3 N = (half3)SafeNormalize(lerp(geoN, mappedN, useNormal));
 
                 // Stage floor wet/worn stone specular glaze (SF4-signature grazing reflections across courtyard flagstones!)
@@ -194,34 +224,34 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half wetPatch = smoothstep(-0.15h, 0.65h, (half)(puddleWave * 0.65 + puddleDetail * 0.35)) * floorMask;
                 roughness = lerp(roughness, min(roughness, 0.24h), wetPatch * 0.82h);
 
-                // Royal White-Ivory & 24k Gold Paladin Armor transformation for Xu Xiao (immune to private-assets zip updates!)
+                // Royal White-Ivory Porcelain Enamel & 24k Gold Paladin Armor for Xu Xiao (physically calibrated for linear HDR ACES!)
                 if (_PaladinArmorMode > 0.5)
                 {
                     half rawLuma = dot(albedoTex.rgb, half3(0.299h, 0.587h, 0.114h));
                     if (_PaladinArmorMode < 1.5)
                     {
                         // Mode 1 (`mat_legion_king_arm`): preserve gold filigree trim as gleaming 24k gold,
-                        // transform dark steel plates into sculpted royal white-ivory porcelain/enamel plate!
+                        // transform dark steel plates into sculpted royal white-ivory porcelain/enamel plate (0.48..0.72 linear, zero chalky blowout!)
                         half rawMetal = smoothstep(0.32h, 0.62h, metallic);
-                        half isGoldTrim = smoothstep(0.035h, 0.11h, albedoTex.r - albedoTex.b) * rawMetal;
+                        half isGoldTrim = smoothstep(0.015h, 0.065h, albedoTex.r - albedoTex.b) * rawMetal;
                         half plateMask = rawMetal * (1.0h - isGoldTrim);
-                        half3 royalWhitePlate = lerp(half3(0.72h, 0.72h, 0.74h), half3(0.96h, 0.95h, 0.92h), smoothstep(0.03h, 0.42h, rawLuma));
-                        half3 royalGoldTrim = clamp(albedoTex.rgb * half3(1.55h, 1.30h, 0.78h) + half3(0.18h, 0.13h, 0.03h), 0.0h, 1.0h);
-                        half3 royalUndercloth = lerp(half3(0.20h, 0.19h, 0.22h), half3(0.56h, 0.54h, 0.56h), smoothstep(0.02h, 0.35h, rawLuma));
+                        half3 royalWhitePlate = lerp(half3(0.46h, 0.47h, 0.50h), half3(0.72h, 0.71h, 0.67h), smoothstep(0.02h, 0.38h, rawLuma));
+                        half3 royalGoldTrim = clamp(albedoTex.rgb * half3(1.45h, 1.22h, 0.72h) + half3(0.14h, 0.10h, 0.02h), 0.0h, 0.88h);
+                        half3 royalUndercloth = lerp(half3(0.14h, 0.14h, 0.17h), half3(0.42h, 0.41h, 0.44h), smoothstep(0.02h, 0.32h, rawLuma));
                         albedoTex.rgb = lerp(royalUndercloth, royalWhitePlate, plateMask);
                         albedoTex.rgb = lerp(albedoTex.rgb, royalGoldTrim, isGoldTrim);
-                        metallic = lerp(lerp(0.10h, 0.24h, plateMask), 0.90h, isGoldTrim);
-                        roughness = lerp(lerp(0.62h, 0.26h, plateMask), 0.22h, isGoldTrim);
+                        metallic = lerp(lerp(0.06h, 0.12h, plateMask), 0.88h, isGoldTrim);
+                        roughness = lerp(lerp(0.68h, 0.28h, plateMask), 0.22h, isGoldTrim);
                     }
                     else
                     {
-                        // Mode 2 (`mat_legion_king_cloak` waist skirt & front tabard): luminous pearl-white cloth with royal gold trim!
-                        half isGoldBorder = smoothstep(0.03h, 0.10h, albedoTex.r - albedoTex.b);
-                        half3 whiteCloth = lerp(half3(0.66h, 0.66h, 0.69h), half3(0.95h, 0.94h, 0.91h), smoothstep(0.02h, 0.38h, rawLuma));
-                        half3 goldThread = half3(0.86h, 0.68h, 0.28h);
+                        // Mode 2 (`mat_legion_king_cloak` waist skirt & front tabard): rich pearl-ivory woven cloth matching cape albedo!
+                        half isGoldBorder = smoothstep(0.015h, 0.060h, albedoTex.r - albedoTex.b);
+                        half3 whiteCloth = lerp(half3(0.40h, 0.41h, 0.44h), half3(0.64h, 0.63h, 0.59h), smoothstep(0.02h, 0.36h, rawLuma));
+                        half3 goldThread = half3(0.74h, 0.56h, 0.20h);
                         albedoTex.rgb = lerp(whiteCloth, goldThread, isGoldBorder * 0.85h);
-                        metallic = lerp(0.04h, 0.72h, isGoldBorder * 0.85h);
-                        roughness = lerp(0.68h, 0.30h, isGoldBorder * 0.85h);
+                        metallic = lerp(0.02h, 0.76h, isGoldBorder * 0.85h);
+                        roughness = lerp(0.72h, 0.28h, isGoldBorder * 0.85h);
                     }
                 }
 
@@ -232,17 +262,17 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 dNdx = ddx(N);
                 half3 dNdy = ddy(N);
                 half curvature = saturate((length(dNdx) + length(dNdy)) * 3.2h);
-                half edgeWear = curvature * metalMask * (half)_EdgeWearStrength * ao;
-                half3 albedo = albedoTex.rgb * lerp(1.0h, 0.78h, wetPatch * 0.55h) + edgeWear * half3(0.18h, 0.20h, 0.24h);
+                half edgeWear = curvature * max(metalMask, (_PaladinArmorMode > 0.5 && _PaladinArmorMode < 1.5) ? 0.35h : 0.0h) * (half)_EdgeWearStrength * ao;
+                half3 albedo = albedoTex.rgb * lerp(1.0h, 0.78h, wetPatch * 0.55h) + edgeWear * half3(0.14h, 0.16h, 0.19h);
 
                 // Dramatic SF4 Shadow-World plunge on stage geometry (arena sinks into deep indigo shadow while heroes blaze!)
                 half stageShadowDim = saturate((half)_SF4GlobalShadowWorld) * step(0.5h, (half)_IsStage);
                 albedo = lerp(albedo, albedo * half3(0.24h, 0.30h, 0.44h), stageShadowDim * 0.86h);
 
-                // Sculpted Trilight Hemisphere GI
-                half upFactor = saturate(N.y * 0.5h + 0.5h);
-                half3 hemiBottom = lerp((half3)unity_AmbientGround.rgb, (half3)unity_AmbientEquator.rgb, saturate(N.y + 1.0h));
-                half3 hemiAmbient = lerp(hemiBottom, (half3)unity_AmbientSky.rgb, upFactor);
+                // True Trilight Hemisphere GI (no zenith sky leak onto downward undersides!)
+                half3 hemiAmbient = (N.y >= 0.0h)
+                    ? lerp((half3)unity_AmbientEquator.rgb, (half3)unity_AmbientSky.rgb, saturate(N.y))
+                    : lerp((half3)unity_AmbientEquator.rgb, (half3)unity_AmbientGround.rgb, saturate(-N.y));
                 half3 gi = max(SampleSH(N), hemiAmbient) * lerp(1.0h, 0.28h, stageShadowDim);
 
                 InputData inputData = (InputData)0;
@@ -253,7 +283,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 inputData.shadowCoord = TransformWorldToShadowCoord(IN.positionWS);
                 inputData.shadowMask = half4(1.0h, 1.0h, 1.0h, 1.0h);
                 inputData.fogCoord = IN.fogFactor;
-                inputData.bakedGI = gi * ao;
+                // FIX Double-AO (AO²): URP UniversalFragmentPBR already multiplies bakedGI by surf.occlusion!
+                inputData.bakedGI = gi;
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(IN.positionCS);
 
                 SurfaceData surf = (SurfaceData)0;
@@ -266,23 +297,20 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 half4 lit = UniversalFragmentPBR(inputData, surf);
 
-                // Single cheap shadow-free main light fetch (avoids duplicate 9-tap PCF!)
+                // Single shadow-free main light fetch (ZERO duplicate PCF shadow taps on floor!)
                 Light mainLight = GetMainLight();
                 half ndl = dot(N, (half3)mainLight.direction);
-                half shadowVis = (floorMask > 0.01h) ? MainLightRealtimeShadow(inputData.shadowCoord) : 1.0h;
 
-                // Crisp SF4 sculptural cast-shadow contrast on the courtyard floor so fighter shadows pop clearly!
-                lit.rgb *= lerp(1.0h, lerp(0.56h, 1.0h, shadowVis), floorMask * 0.68h);
-
-                // Zero-cost analytical 3-point Portrait Fill + Back Rim Kicker (replaces 2 extra URP Directional Lights!)
+                // Zero-cost analytical 3-point Stage-Tinted Portrait Fill + Back Rim Kicker
                 half isHeroMask = 1.0h - step(0.5h, (half)_IsStage);
                 half3 fillDir = half3(-0.56h, 0.31h, -0.77h);
                 half3 backRimDir = half3(-0.35h, 0.34h, 0.87h);
                 half fillNdl = saturate(dot(N, fillDir));
                 half backRimNdl = saturate(dot(N, backRimDir));
-                half3 fillBounce = albedo * (1.0h - metallic * 0.65h) * half3(0.46h, 0.44h, 0.42h) * fillNdl * ao * isHeroMask;
-                half3 kickerCol = lerp((half3)mainLight.color, (half3)unity_AmbientSky.rgb * 2.2h, 0.35h);
-                half3 backKicker = albedo * kickerCol * backRimNdl * 0.24h * ao * isHeroMask;
+                half3 stageFillTint = lerp(half3(0.42h, 0.42h, 0.42h), (half3)unity_AmbientEquator.rgb * 1.95h, 0.55h);
+                half3 fillBounce = albedo * (1.0h - metallic * 0.65h) * stageFillTint * fillNdl * ao * isHeroMask;
+                half3 kickerCol = lerp((half3)mainLight.color, (half3)unity_AmbientSky.rgb * 2.1h, 0.35h);
+                half3 backKicker = albedo * (1.0h - metallic * 0.50h) * kickerCol * backRimNdl * 0.24h * ao * isHeroMask;
                 lit.rgb += (fillBounce + backKicker) * lerp(1.0h, 0.40h, saturate((half)_SF4GlobalShadowWorld));
 
                 // Sculpted 3/4 warm portrait skin lighting (symmetric camera-front bounce ensures P1 AND P2 faces read clearly on ALL 4 stages!)
@@ -302,25 +330,27 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.68h) * 0.60h);
                 lit.rgb *= lerp(1.0h, skinRoll, isSkinMask);
 
-                // Forged steel anisotropic catchlight band across armor & weapons
+                // Forged steel anisotropic catchlight band across armor & weapons (works on cotangent warhorse barding too!)
                 half3 H = (half3)SafeNormalize((half3)mainLight.direction + V);
                 half anisoBase = max(1e-4h, saturate(1.0h - abs(dot(safeT, H))));
-                half aniso = pow(anisoBase, 14.0h) * max(0.0h, ndl) * ((tanLenSq > 0.01) ? 1.0h : 0.0h);
-                lit.rgb += (half3)mainLight.color * aniso * metalMask * (half)_AnisoHighlight * ao * 0.52h;
+                half aniso = pow(anisoBase, 14.0h) * max(0.0h, ndl) * ((hasVertexTan || hasCotan) ? 1.0h : 0.0h);
+                lit.rgb += (half3)mainLight.color * aniso * metalMask * (half)_AnisoHighlight * ao * 0.48h;
 
                 // Grazing Fresnel sky/sun reflection glaze on damp/worn stone flagstones
                 half fresnelBase = max(1e-4h, 1.0h - saturate(dot(N, V)));
-                half floorGlaze = pow(fresnelBase, 4.2h) * wetPatch * (0.35h + 0.65h * shadowVis);
-                lit.rgb += lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.45h) * floorGlaze * 0.42h;
+                half floorGlaze = pow(fresnelBase, 4.2h) * wetPatch * 0.72h;
+                lit.rgb += lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.45h) * floorGlaze * 0.40h;
 
-                // Controlled silhouette rim in normal combat; razor-focused edge during Shadow World (STRICTLY capped on skin!)
+                // Controlled silhouette rim in normal combat; razor-focused edge during Shadow World (capped linear radiance — zero double-gamma blowout!)
                 half rimPow = max(1.2h, (half)_RimPower);
                 half fresnel = pow(fresnelBase, rimPow);
                 half skinRimCap = lerp(1.0h, 0.16h, isSkinMask);
-                half3 subtleRimCol = (half3)SafeNormalize(max((half3)_RimColor.rgb, half3(0.05h, 0.05h, 0.05h)));
+                half3 cappedRimCol = min((half3)_RimColor.rgb, half3(2.8h, 2.8h, 2.8h));
+                half3 subtleRimCol = (half3)SafeNormalize(max(cappedRimCol, half3(0.05h, 0.05h, 0.05h)));
                 lit.rgb += subtleRimCol * fresnel * (half)_RimIntensity * (0.35h + 0.65h * metalMask) * skinRimCap;
-                lit.rgb += (half3)_RimColor.rgb * pow(fresnelBase, rimPow + 0.6h) * ((half)_ShadowWorldBlend * 0.78h * skinRimCap);
-                lit.rgb += (half3)_ImpactFlashColor.rgb * (0.14h + 0.52h * fresnel) * ((half)_ImpactFlash * 0.62h * lerp(1.0h, 0.35h, isSkinMask));
+                lit.rgb += cappedRimCol * pow(fresnelBase, rimPow + 0.6h) * ((half)_ShadowWorldBlend * 0.68h * skinRimCap);
+                half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(2.8h, 2.8h, 2.8h));
+                lit.rgb += cappedFlashCol * (0.14h + 0.52h * fresnel) * ((half)_ImpactFlash * 0.58h * lerp(1.0h, 0.35h, isSkinMask));
 
                 // SF4 Height-Exponential Atmospheric Depth Haze + Sun Mie Glow (keeps Z=0 fighters 100% razor sharp!)
                 float camDist = length(_WorldSpaceCameraPos - IN.positionWS);
@@ -332,12 +362,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 hazeCol = lerp(hazeCol, half3(0.03h, 0.07h, 0.14h), stageShadowDim * 0.88h);
                 lit.rgb = lerp(lit.rgb, hazeCol, aerialMist * 0.62h);
 
-                // Final NaN/Inf safety guard
-                if (any(isnan(lit.rgb)) || any(isinf(lit.rgb)))
-                {
-                    lit.rgb = albedo * max(hemiAmbient, half3(0.14h, 0.12h, 0.11h)) + surf.emission;
-                }
-
+                // Explicit finite HDR bounds (Apple Metal -ffast-math safe — prevents FP16 Kawase Bloom overflow!)
+                lit.rgb = clamp(lit.rgb, half3(0.0h, 0.0h, 0.0h), half3(6.0h, 6.0h, 6.0h));
                 lit.rgb = MixFog(lit.rgb, IN.fogFactor);
                 return half4(max(half3(0.0h, 0.0h, 0.0h), lit.rgb), 1.0h);
             }

@@ -15,6 +15,7 @@ Shader "BladeRift/URP/SF4_GroundFissure"
         Blend One OneMinusSrcAlpha
         ZWrite Off
         Cull Off
+        Offset -1, -1
 
         Pass
         {
@@ -44,10 +45,11 @@ Shader "BladeRift/URP/SF4_GroundFissure"
             TEXTURE2D(_NoiseTex); SAMPLER(sampler_NoiseTex);
 
             CBUFFER_START(UnityPerMaterial)
-                half4 _CoreColor;
-                half4 _EdgeColor;
-                half4 _CrustColor;
-                half  _Progress;
+                float4 _NoiseTex_ST;
+                half4  _CoreColor;
+                half4  _EdgeColor;
+                half4  _CrustColor;
+                half   _Progress;
             CBUFFER_END
 
             Varyings vert(Attributes IN)
@@ -85,7 +87,7 @@ Shader "BladeRift/URP/SF4_GroundFissure"
 
                 half3 glowCol = lerp(_EdgeColor.rgb, _CoreColor.rgb, saturate(crackCore * 1.35h)) * IN.color.rgb;
                 half finalAlpha = saturate(max(crustAlpha, glowMask * 0.90h));
-                half3 premul = _CrustColor.rgb * crustAlpha + glowCol * glowMask;
+                half3 premul = clamp(_CrustColor.rgb * crustAlpha + glowCol * glowMask, half3(0.0h, 0.0h, 0.0h), half3(5.0h, 5.0h, 5.0h));
                 return half4(premul, finalAlpha);
             }
             ENDHLSL

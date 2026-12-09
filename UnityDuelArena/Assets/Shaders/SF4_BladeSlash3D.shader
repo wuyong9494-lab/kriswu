@@ -123,7 +123,7 @@ Shader "BladeRift/URP/SF4_BladeSlash3D"
                 half3 glowCol = lerp(accent, hotCore, coreWeight);
 
                 half finalAlpha = saturate(max(inkAlpha, glowMask * 0.92h));
-                half3 premulRgb = _InkColor.rgb * inkAlpha + glowCol * glowMask;
+                half3 premulRgb = clamp(_InkColor.rgb * inkAlpha + glowCol * glowMask, half3(0.0h, 0.0h, 0.0h), half3(5.0h, 5.0h, 5.0h));
                 return half4(premulRgb, finalAlpha);
             }
             ENDHLSL

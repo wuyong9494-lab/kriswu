@@ -1692,6 +1692,7 @@ final class DuelWorldView: SCNView {
         let driver = window?.windowScene?.screen.displayLink(withTarget: target, selector: #selector(DuelDisplayTarget.tick(_:))) ?? CADisplayLink(target: target, selector: #selector(DuelDisplayTarget.tick(_:)))
         driver.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         driver.add(to: .main, forMode: .common); link = driver; Self.activeClocks += 1
+        UIApplication.shared.isIdleTimerDisabled = true
     }
     private func stopClock() {
         if link != nil { Self.activeClocks -= 1 }
@@ -1701,6 +1702,9 @@ final class DuelWorldView: SCNView {
         if !session.setup.originalWeapons {
             DuelOriginalSound.shared.setActive(false)
             DuelAdaptiveBGM.shared.setMode(.battle, paused: true)
+        }
+        if !DuelUnityRuntime.shared.isArenaMounted && Self.activeClocks == 0 {
+            UIApplication.shared.isIdleTimerDisabled = false
         }
     }
     func shutdown(preparationFailure: PreparationFailure = .replaced) {

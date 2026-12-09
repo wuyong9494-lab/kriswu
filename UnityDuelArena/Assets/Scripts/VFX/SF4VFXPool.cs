@@ -74,6 +74,7 @@ namespace BladeRift.SF4
         private readonly List<ActiveInstance> beamPool = new();
         private readonly List<ActiveInstance> fissurePool = new();
         private readonly List<GameObject> prewarmDummies = new();
+        private readonly List<UnityEngine.Object> ownedProceduralFallbacks = new();
         private int lightningSeedCycle;
 
         private static readonly int ProgressProp = Shader.PropertyToID("_Progress");
@@ -84,14 +85,20 @@ namespace BladeRift.SF4
 
         public Texture2D SharedWispySmokeTexture => wispySmokeTex;
 
+        private T TrackFallback<T>(T obj) where T : UnityEngine.Object
+        {
+            if (obj != null) ownedProceduralFallbacks.Add(obj);
+            return obj;
+        }
+
         public void Initialize()
         {
-            crescentMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_CrescentSlash3D") ?? BuildFallbackQuad();
-            wideArcMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_WideHorizontalArc3D") ?? crescentMesh;
-            shockwaveRingMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_ShockwaveDome3D") ?? BuildFallbackQuad();
-            fissureMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_GroundFissure3D") ?? BuildFallbackQuad();
-            skyBeamMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_SkyBeamColumn3D") ?? BuildFallbackQuad();
             quadMesh = BuildFallbackQuad();
+            crescentMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_CrescentSlash3D") ?? quadMesh;
+            wideArcMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_WideHorizontalArc3D") ?? crescentMesh;
+            shockwaveRingMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_ShockwaveDome3D") ?? quadMesh;
+            fissureMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_GroundFissure3D") ?? quadMesh;
+            skyBeamMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_SkyBeamColumn3D") ?? quadMesh;
             lightningBoltMeshes = new[]
             {
                 BuildJaggedLightningMesh(17),
@@ -102,7 +109,7 @@ namespace BladeRift.SF4
             var slashNoise = Resources.Load<Texture2D>("VFX/Textures/T_VFX_SlashNoiseFlow");
             var inkAtlas = Resources.Load<Texture2D>("VFX/Textures/T_VFX_InkShadow_8x8");
             var cloudAtlas = Resources.Load<Texture2D>("VFX/Textures/T_VFX_GoldenCloud_8x8");
-            wispySmokeTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke") ?? BuildFallbackSmokeTexture(64);
+            wispySmokeTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke") ?? TrackFallback(BuildFallbackSmokeTexture(64));
 
             sparkStreakTex = BuildSparkStreakTexture(64);
             steelGlintTex = BuildSteelClashGlintTexture(64);
@@ -110,15 +117,24 @@ namespace BladeRift.SF4
             lightningCoreTex = BuildLightningCoreTexture(64);
 
             slashMat = MakeMaterial("BladeRift/URP/SF4_BladeSlash3D", "_NoiseTex", slashNoise);
+            slashMat.renderQueue = 3012;
             if (slashMat.HasProperty("_IsRibbonTrail")) slashMat.SetFloat("_IsRibbonTrail", 0f);
             shockRingMat = MakeMaterial("BladeRift/URP/SF4_ShockwaveDistortion", "_NoiseTex", slashNoise);
+            shockRingMat.renderQueue = 3030;
             flashCoreMat = MakeSingleFrameParticleMat(steelGlintTex, additive: true);
+            flashCoreMat.renderQueue = 3025;
             ringMat = MakeSingleFrameParticleMat(energyRingTex, additive: true);
+            ringMat.renderQueue = 3025;
             inkFlipbookMat = MakeFlipbookMaterial(inkAtlas, additive: false);
+            inkFlipbookMat.renderQueue = 3005;
             lightningBoltMat = MakeSingleFrameParticleMat(lightningCoreTex, additive: true);
+            lightningBoltMat.renderQueue = 3025;
             cloudFlipbookMat = MakeFlipbookMaterial(cloudAtlas, additive: false);
+            cloudFlipbookMat.renderQueue = 3005;
             beamMat = MakeMaterial("BladeRift/URP/SF4_SkyBeam", "_NoiseTex", slashNoise);
+            beamMat.renderQueue = 3015;
             fissureMat = MakeMaterial("BladeRift/URP/SF4_GroundFissure", "_NoiseTex", slashNoise);
+            fissureMat.renderQueue = 3008;
 
             AllocatePool(slashPool, "Slash3D", crescentMesh, slashMat, 14);
             AllocatePool(shockRingPool, "ShockwaveRing3D", shockwaveRingMesh, shockRingMat, 8);
@@ -136,13 +152,14 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Places tiny 0.002m micro-quads directly IN FRONT of the active camera during the 3-frame prewarm gate
-        /// so Apple Metal genuinely compiles every VFX shader PSO before Round-1 Frame 0 (zero first-skill hitch!).
+        /// Places 0.018m (~6-8px, guaranteed non-culled on Metal TBDR!) quads AND 1 particle per ParticleSystem
+        /// directly IN FRONT of the active camera during the prewarm gate so Apple Metal genuinely compiles
+        /// every VFX MeshRenderer & ParticleSystemRenderer PSO before Round-1 Frame 0!
         /// </summary>
         public void SetPrewarmVfxVisible(bool active, Camera cam)
         {
             Vector3 anchor = cam != null
-                ? cam.transform.position + cam.transform.forward * 3.8f
+                ? cam.transform.position + cam.transform.forward * 3.6f
                 : new Vector3(0f, 1.15f, -1.5f);
             for (int i = 0; i < prewarmDummies.Count; i++)
             {
@@ -151,10 +168,36 @@ namespace BladeRift.SF4
                 g.SetActive(active);
                 if (active)
                 {
-                    g.transform.position = anchor + new Vector3((i - 4) * 0.006f, 0f, 0f);
-                    g.transform.localScale = Vector3.one * 0.002f;
+                    g.transform.position = anchor + new Vector3((i - 4) * 0.04f, -0.05f, 0f);
+                    g.transform.localScale = Vector3.one * 0.018f;
                 }
             }
+            if (active)
+            {
+                PrewarmParticleSystem(gpuSparkSystem, anchor);
+                PrewarmParticleSystem(gpuShadowSmokeSystem, anchor);
+                PrewarmParticleSystem(gpuShadowEmberSystem, anchor);
+            }
+            else
+            {
+                if (gpuSparkSystem != null) gpuSparkSystem.Clear(true);
+                if (gpuShadowSmokeSystem != null) gpuShadowSmokeSystem.Clear(true);
+                if (gpuShadowEmberSystem != null) gpuShadowEmberSystem.Clear(true);
+            }
+        }
+
+        private static void PrewarmParticleSystem(ParticleSystem ps, Vector3 anchor)
+        {
+            if (ps == null) return;
+            var ep = new ParticleSystem.EmitParams
+            {
+                position = anchor,
+                velocity = Vector3.zero,
+                startSize = 0.025f,
+                startLifetime = 0.08f,
+                startColor = new Color(1f, 1f, 1f, 0.01f)
+            };
+            ps.Emit(ep, 1);
         }
 
         private void BuildPsoPrewarmDummies()
@@ -182,8 +225,9 @@ namespace BladeRift.SF4
         private void BuildGpuSparkShowerSystem()
         {
             gpuSparkMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
-            // Rich molten forged-steel orange-gold HDR tint (capped cleanly for ACES — zero neon pastel!)
-            gpuSparkMat.SetColor(TintProp, new Color(3.4f, 1.65f, 0.42f, 1f));
+            gpuSparkMat.renderQueue = 3025;
+            // True linear HDR via SetVector (avoids Material.SetColor double-gamma 3.4 -> 14.8 FP16 Bloom blowout!)
+            gpuSparkMat.SetVector(TintProp, new Vector4(3.2f, 1.55f, 0.42f, 1f));
             var go = new GameObject("SF4_GPU_SteelSparks");
             go.transform.SetParent(transform, false);
             gpuSparkSystem = go.AddComponent<ParticleSystem>();
@@ -239,11 +283,13 @@ namespace BladeRift.SF4
 
         private void BuildGpuShadowAuraSystems()
         {
-            // Organic multi-lobe sumi-e billowing smoke (replaces blurry circular cotton balls!)
+            // Organic multi-lobe sumi-e billowing smoke strictly sorted BEHIND slashes/sparks (queue 3005!)
             gpuSmokeMat = MakeSingleFrameParticleMat(wispySmokeTex, additive: false);
-            gpuSmokeMat.SetColor(TintProp, new Color(0.10f, 0.12f, 0.18f, 0.82f));
+            gpuSmokeMat.renderQueue = 3005;
+            gpuSmokeMat.SetVector(TintProp, new Vector4(0.10f, 0.12f, 0.18f, 0.82f));
             gpuWispMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
-            gpuWispMat.SetColor(TintProp, new Color(0.45f, 1.15f, 2.85f, 1f));
+            gpuWispMat.renderQueue = 3025;
+            gpuWispMat.SetVector(TintProp, new Vector4(0.55f, 1.45f, 2.85f, 1f));
 
             var smokeGo = new GameObject("SF4_GPU_ShadowSmoke");
             smokeGo.transform.SetParent(transform, false);
@@ -341,6 +387,8 @@ namespace BladeRift.SF4
             }
         }
 
+        private static Vector4 ToLinearHdrVec(Color c) => new Vector4(c.r, c.g, c.b, c.a);
+
         private static Color ClampHdrSaturation(Color c, float maxPeak = 2.25f)
         {
             float m = Mathf.Max(1f, Mathf.Max(c.r, Mathf.Max(c.g, c.b)));
@@ -364,8 +412,8 @@ namespace BladeRift.SF4
             Color core = coreOverride.HasValue
                 ? ClampHdrSaturation(coreOverride.Value, 2.50f)
                 : new Color(2.25f, 2.08f, 1.78f, 1f);
-            inst.mpb.SetColor(CoreColorProp, core);
-            inst.mpb.SetColor(EdgeColorProp, ClampHdrSaturation(hdrEdge, 2.35f));
+            inst.mpb.SetVector(CoreColorProp, ToLinearHdrVec(core));
+            inst.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(ClampHdrSaturation(hdrEdge, 2.35f)));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * inst.startScale;
@@ -381,7 +429,7 @@ namespace BladeRift.SF4
             if (inst == null) return;
             bool groundRing = pos.y < 0.25f;
             Quaternion rot = groundRing ? Quaternion.identity : Quaternion.Euler(78f, 0f, 0f);
-            Vector3 p = groundRing ? new Vector3(pos.x, 0.04f, pos.z) : (pos + new Vector3(0f, 0f, -0.14f));
+            Vector3 p = groundRing ? new Vector3(pos.x, 0.045f, pos.z) : (pos + new Vector3(0f, 0f, -0.14f));
             inst.go.transform.SetPositionAndRotation(p, rot);
             inst.startScale = 0.22f;
             inst.endScale = Mathf.Min(maxScale * 1.15f, 2.25f);
@@ -390,7 +438,7 @@ namespace BladeRift.SF4
             inst.faceCamera = false;
             inst.fadeAlpha = false;
             inst.velocity = Vector3.zero;
-            inst.mpb.SetColor(RingTintProp, ClampHdrSaturation(hdrTint, 2.15f));
+            inst.mpb.SetVector(RingTintProp, ToLinearHdrVec(ClampHdrSaturation(hdrTint, 2.15f)));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * inst.startScale;
@@ -404,26 +452,19 @@ namespace BladeRift.SF4
             _ = duration;
             Vector3 burstPos = pos + new Vector3(0f, 0f, -0.34f);
 
-            if (gpuSparkSystem != null)
-            {
-                int count = heavy ? 28 : 14;
-                var emitParams = new ParticleSystem.EmitParams
-                {
-                    position = burstPos,
-                    applyShapeToPosition = true
-                };
-                for (int i = 0; i < count; i++)
-                {
-                    Vector3 dir = Random.onUnitSphere;
-                    dir.y = dir.y * 0.78f + 0.36f;
-                    dir.z *= 0.28f;
-                    emitParams.velocity = dir.normalized * Random.Range(heavy ? 4.0f : 3.0f, heavy ? 10.2f : 7.0f);
-                    emitParams.startSize = Random.Range(heavy ? 0.022f : 0.018f, heavy ? 0.048f : 0.036f);
-                    emitParams.startLifetime = Random.Range(0.22f, heavy ? 0.46f : 0.30f);
-                    emitParams.startColor = Color.Lerp(new Color(1.0f, 0.90f, 0.62f, 1f), new Color(1.0f, 0.44f, 0.08f, 1f), Random.value);
-                    gpuSparkSystem.Emit(emitParams, 1);
-                }
-            }
+            EmitDirectionalSparks(
+                pos,
+                Vector3.up,
+                radial: true,
+                count: heavy ? 28 : 14,
+                minSpeed: heavy ? 4.0f : 3.0f,
+                maxSpeed: heavy ? 10.2f : 7.0f,
+                colA: new Color(1.0f, 0.90f, 0.62f, 1f),
+                colB: new Color(1.0f, 0.44f, 0.08f, 1f),
+                minSize: heavy ? 0.022f : 0.018f,
+                maxSize: heavy ? 0.048f : 0.036f,
+                minLife: 0.22f,
+                maxLife: heavy ? 0.46f : 0.30f);
 
             Color coreGlow = Color.Lerp(new Color(2.8f, 1.95f, 1.05f, 1f), ClampHdrSaturation(hdrTint, 2.0f), 0.22f);
             SpawnFlipbook(flashCorePool, burstPos, coreGlow, 0.12f, heavy ? 0.28f : 0.18f, 0.13f, Vector3.zero);
@@ -460,35 +501,31 @@ namespace BladeRift.SF4
                 Mathf.Clamp01(energyHdrTint.b / maxC),
                 1f
             );
+            float rad = Mathf.Max(0.08f, spreadRadius);
             if (gpuShadowSmokeSystem != null && cappedSmoke > 0)
             {
-                var p = new ParticleSystem.EmitParams();
-                for (int i = 0; i < cappedSmoke; i++)
-                {
-                    Vector3 off = Random.insideUnitSphere * spreadRadius;
-                    off.z = off.z * 0.30f - 0.10f;
-                    p.position = center + off;
-                    p.velocity = new Vector3(Random.Range(-0.55f, 0.55f), Random.Range(0.40f, 1.25f), Random.Range(-0.18f, 0.18f));
-                    p.startSize = Random.Range(0.42f, 0.86f);
-                    p.startLifetime = Random.Range(0.50f, 0.98f);
-                    p.startColor = Color.Lerp(new Color(0.18f, 0.22f, 0.32f, 0.78f), normTint * 0.58f, 0.28f);
-                    gpuShadowSmokeSystem.Emit(p, 1);
-                }
+                // Batched single C++ Emit call (replaces 12 per-particle icalls!)
+                gpuShadowSmokeSystem.transform.position = center + new Vector3(0f, 0f, -0.10f);
+                var smShape = gpuShadowSmokeSystem.shape;
+                smShape.enabled = true;
+                smShape.shapeType = ParticleSystemShapeType.Sphere;
+                smShape.radius = rad;
+                smShape.scale = new Vector3(1f, 1f, 0.30f);
+                var smMain = gpuShadowSmokeSystem.main;
+                smMain.startColor = Color.Lerp(new Color(0.18f, 0.22f, 0.32f, 0.78f), normTint * 0.58f, 0.28f);
+                gpuShadowSmokeSystem.Emit(cappedSmoke);
             }
             if (gpuShadowEmberSystem != null && cappedEmber > 0)
             {
-                var e = new ParticleSystem.EmitParams();
-                for (int i = 0; i < cappedEmber; i++)
-                {
-                    Vector3 off = Random.insideUnitSphere * (spreadRadius * 0.90f);
-                    off.z = off.z * 0.30f - 0.18f;
-                    e.position = center + off;
-                    e.velocity = new Vector3(Random.Range(-0.85f, 0.85f), Random.Range(1.1f, 2.6f), Random.Range(-0.20f, 0.20f));
-                    e.startSize = Random.Range(0.045f, 0.095f);
-                    e.startLifetime = Random.Range(0.35f, 0.78f);
-                    e.startColor = Color.Lerp(Color.white, normTint, 0.65f);
-                    gpuShadowEmberSystem.Emit(e, 1);
-                }
+                gpuShadowEmberSystem.transform.position = center + new Vector3(0f, 0f, -0.18f);
+                var emShape = gpuShadowEmberSystem.shape;
+                emShape.enabled = true;
+                emShape.shapeType = ParticleSystemShapeType.Sphere;
+                emShape.radius = rad * 0.90f;
+                emShape.scale = new Vector3(1f, 1f, 0.30f);
+                var emMain = gpuShadowEmberSystem.main;
+                emMain.startColor = Color.Lerp(Color.white, normTint, 0.65f);
+                gpuShadowEmberSystem.Emit(cappedEmber);
             }
         }
 
@@ -518,7 +555,7 @@ namespace BladeRift.SF4
             inst.baseTint = ClampHdrSaturation(hdrTint * 1.35f, 2.60f);
             inst.baseTint.a = 1f;
             inst.velocity = Vector3.zero;
-            inst.mpb.SetColor(TintProp, inst.baseTint);
+            inst.mpb.SetVector(TintProp, ToLinearHdrVec(inst.baseTint));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * inst.startScale;
@@ -539,8 +576,8 @@ namespace BladeRift.SF4
                 beam.age = 0f;
                 beam.faceCamera = false;
                 beam.fadeAlpha = false;
-                beam.mpb.SetColor(CoreColorProp, new Color(2.15f, 2.05f, 1.95f, 1f));
-                beam.mpb.SetColor(EdgeColorProp, ClampHdrSaturation(sig, 2.10f));
+                beam.mpb.SetVector(CoreColorProp, ToLinearHdrVec(new Color(2.15f, 2.05f, 1.95f, 1f)));
+                beam.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(ClampHdrSaturation(sig, 2.10f)));
                 beam.mpb.SetFloat(ProgressProp, 0f);
                 beam.renderer.SetPropertyBlock(beam.mpb);
                 beam.go.transform.localScale = Vector3.one * beam.startScale;
@@ -560,8 +597,9 @@ namespace BladeRift.SF4
         {
             var inst = Acquire(fissurePool);
             if (inst == null) return;
+            // Lift cleanly to Y=0.038f (above floor & contact shadow at 0.018f) to prevent mobile depth Z-fighting
             inst.go.transform.SetPositionAndRotation(
-                new Vector3(groundPos.x, 0.02f, groundPos.z),
+                new Vector3(groundPos.x, 0.038f, groundPos.z),
                 Quaternion.Euler(0f, facing >= 0 ? 180f : 0f, 0f));
             inst.startScale = scale;
             inst.endScale = scale;
@@ -570,8 +608,8 @@ namespace BladeRift.SF4
             inst.faceCamera = false;
             inst.fadeAlpha = false;
             Color clamped = ClampHdrSaturation(hdrGlow, 2.15f);
-            inst.mpb.SetColor(CoreColorProp, Color.Lerp(clamped, new Color(2.4f, 1.95f, 1.25f, 1f), 0.35f));
-            inst.mpb.SetColor(EdgeColorProp, clamped * 0.78f);
+            inst.mpb.SetVector(CoreColorProp, ToLinearHdrVec(Color.Lerp(clamped, new Color(2.4f, 1.95f, 1.25f, 1f), 0.35f)));
+            inst.mpb.SetVector(EdgeColorProp, ToLinearHdrVec(clamped * 0.78f));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * scale;
@@ -691,30 +729,39 @@ namespace BladeRift.SF4
             }
         }
 
-        private void EmitDirectionalSparks(Vector3 pos, Vector3 biasDir, bool radial, int count, float minSpeed, float maxSpeed, Color colA, Color colB)
+        private void EmitDirectionalSparks(
+            Vector3 pos, Vector3 biasDir, bool radial, int count,
+            float minSpeed, float maxSpeed, Color colA, Color colB,
+            float minSize = 0.022f, float maxSize = 0.050f,
+            float minLife = 0.22f, float maxLife = 0.46f)
         {
-            if (gpuSparkSystem == null) return;
-            Vector3 burstPos = pos + new Vector3(0f, 0f, -0.34f);
-            var emitParams = new ParticleSystem.EmitParams
+            if (gpuSparkSystem == null || count <= 0) return;
+            // Batched single C++ Emit call (replaces up to 38 per-particle Emit icalls on impact frames!)
+            gpuSparkSystem.transform.position = pos + new Vector3(0f, 0f, -0.34f);
+            var shape = gpuSparkSystem.shape;
+            shape.enabled = true;
+            if (!radial && biasDir.sqrMagnitude > 0.01f)
             {
-                position = burstPos,
-                applyShapeToPosition = true
-            };
-            for (int i = 0; i < count; i++)
-            {
-                Vector3 dir = Random.onUnitSphere;
-                if (!radial && biasDir.sqrMagnitude > 0.01f)
-                {
-                    dir = (dir * 0.65f + biasDir.normalized * 1.15f).normalized;
-                }
-                dir.y = dir.y * 0.78f + 0.34f;
-                dir.z *= 0.28f;
-                emitParams.velocity = dir.normalized * Random.Range(minSpeed, maxSpeed);
-                emitParams.startSize = Random.Range(0.022f, 0.050f);
-                emitParams.startLifetime = Random.Range(0.22f, 0.46f);
-                emitParams.startColor = Color.Lerp(colA, colB, Random.value);
-                gpuSparkSystem.Emit(emitParams, 1);
+                gpuSparkSystem.transform.rotation = Quaternion.LookRotation(biasDir.normalized, Vector3.up);
+                shape.shapeType = ParticleSystemShapeType.Cone;
+                shape.angle = 36f;
+                shape.radius = 0.04f;
+                shape.scale = Vector3.one;
             }
+            else
+            {
+                gpuSparkSystem.transform.rotation = Quaternion.LookRotation(new Vector3(0f, 1f, 0.01f), Vector3.forward);
+                shape.shapeType = ParticleSystemShapeType.Cone;
+                shape.angle = 74f;
+                shape.radius = 0.05f;
+                shape.scale = Vector3.one;
+            }
+            var main = gpuSparkSystem.main;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(minSpeed, maxSpeed);
+            main.startSize = new ParticleSystem.MinMaxCurve(minSize, maxSize);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(minLife, maxLife);
+            main.startColor = new ParticleSystem.MinMaxGradient(colA, colB);
+            gpuSparkSystem.Emit(count);
         }
 
         public void StepUnscaled(float unscaledDt, Camera cam)
@@ -763,13 +810,14 @@ namespace BladeRift.SF4
                 {
                     inst.go.transform.rotation = Quaternion.LookRotation(cam.transform.forward, cam.transform.up);
                 }
-                // Crackling multi-frame lightning jitter (swaps fractal geometry every 2 frames so bolts crackle alive!)
+                // Frame-rate-independent crackling lightning jitter (~30Hz mesh swap regardless of 60Hz/120Hz!)
                 if (inst.isLightning && lightningBoltMeshes != null && lightningBoltMeshes.Length > 1)
                 {
-                    inst.lightningFrame++;
-                    if (inst.lightningFrame % 2 == 0 && inst.filter != null)
+                    int bucket = Mathf.FloorToInt(inst.age / 0.033f);
+                    if (bucket != inst.lightningFrame && inst.filter != null)
                     {
-                        inst.filter.sharedMesh = lightningBoltMeshes[(inst.lightningFrame / 2 + i) % lightningBoltMeshes.Length];
+                        inst.lightningFrame = bucket;
+                        inst.filter.sharedMesh = lightningBoltMeshes[(bucket + i) % lightningBoltMeshes.Length];
                     }
                 }
                 if (inst.fadeAlpha)
@@ -777,7 +825,7 @@ namespace BladeRift.SF4
                     float a = Mathf.Clamp01(1f - t * t);
                     Color c = inst.baseTint;
                     c.a *= a;
-                    inst.mpb.SetColor(TintProp, c);
+                    inst.mpb.SetVector(TintProp, ToLinearHdrVec(c));
                 }
                 inst.mpb.SetFloat(ProgressProp, t);
                 inst.renderer.SetPropertyBlock(inst.mpb);
@@ -798,7 +846,7 @@ namespace BladeRift.SF4
             inst.fadeAlpha = (pool == ringPool || pool == flashCorePool);
             inst.baseTint = hdrTint;
             inst.velocity = velocity;
-            inst.mpb.SetColor(TintProp, hdrTint);
+            inst.mpb.SetVector(TintProp, ToLinearHdrVec(hdrTint));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * startScale;
@@ -1148,6 +1196,9 @@ namespace BladeRift.SF4
             DestroySafe(cloudFlipbookMat);
             DestroySafe(beamMat);
             DestroySafe(fissureMat);
+            DestroySafe(gpuSparkMat);
+            DestroySafe(gpuSmokeMat);
+            DestroySafe(gpuWispMat);
             DestroySafe(sparkStreakTex);
             DestroySafe(steelGlintTex);
             DestroySafe(energyRingTex);
@@ -1157,6 +1208,8 @@ namespace BladeRift.SF4
             {
                 for (int i = 0; i < lightningBoltMeshes.Length; i++) DestroySafe(lightningBoltMeshes[i]);
             }
+            for (int i = 0; i < ownedProceduralFallbacks.Count; i++) DestroySafe(ownedProceduralFallbacks[i]);
+            ownedProceduralFallbacks.Clear();
         }
 
         private static void DestroySafe(UnityEngine.Object obj)

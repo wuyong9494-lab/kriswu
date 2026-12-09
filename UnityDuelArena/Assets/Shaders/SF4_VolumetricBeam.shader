@@ -47,6 +47,7 @@ Shader "BladeRift/URP/SF4_VolumetricBeam"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
 
             CBUFFER_START(UnityPerMaterial)
+                float4 _MainTex_ST;
                 float4 _BeamColor;
                 float4 _ScrollSpeed;
                 float  _SoftFade;
@@ -68,17 +69,20 @@ Shader "BladeRift/URP/SF4_VolumetricBeam"
 
             half4 frag(Varyings IN) : SV_Target
             {
-                // Lightweight animated god-ray breath + feathered UV edge falloff (ZERO expensive per-pixel noise!)
-                half edge = clamp((half)_EdgeSoftness, 0.10h, 0.48h);
+                // Lightweight animated god-ray breath + clean feathered silhouette (avoids crushing pre-feathered T_VFX_GodRayShaft!)
+                half edge = clamp((half)_EdgeSoftness, 0.08h, 0.36h);
                 half edgeFade = smoothstep(0.0h, edge, (half)IN.uv.x) * smoothstep(1.0h, 1.0h - edge, (half)IN.uv.x)
                               * smoothstep(0.0h, 0.14h, (half)IN.uv.y) * smoothstep(1.0h, 0.18h, (half)IN.uv.y);
-                float2 driftUV = float2(saturate(IN.uv.x), saturate(IN.uv.y));
+                float2 driftUV = float2(
+                    saturate(IN.uv.x + sin(_Time.y * 0.35 + IN.uv.y * 2.2) * _ScrollSpeed.x * 0.45),
+                    saturate(IN.uv.y)
+                );
                 half baseMask = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, driftUV).a;
-                half breath = 0.84h + 0.16h * sin(_Time.y * (half)(abs(_ScrollSpeed.y) * 9.0 + 0.65) + (half)(IN.uv.x * _NoiseScale * 2.2));
+                half breath = 0.86h + 0.14h * sin(_Time.y * (half)(abs(_ScrollSpeed.y) * 9.0 + 0.65) + (half)(IN.uv.x * _NoiseScale * 2.2));
                 half mask = baseMask * edgeFade * breath;
                 half shadowWorld = (half)saturate(_SF4GlobalShadowWorld);
                 half3 shadowTint = half3(0.24h, 0.68h, 1.35h);
-                half3 col = lerp((half3)_BeamColor.rgb, shadowTint, shadowWorld * 0.85h);
+                half3 col = clamp(lerp((half3)_BeamColor.rgb, shadowTint, shadowWorld * 0.85h), half3(0.0h, 0.0h, 0.0h), half3(4.0h, 4.0h, 4.0h));
                 half alpha = (half)_BeamColor.a * mask * IN.facing * lerp(1.0h, 0.65h, shadowWorld);
                 return half4(col, saturate(alpha));
             }

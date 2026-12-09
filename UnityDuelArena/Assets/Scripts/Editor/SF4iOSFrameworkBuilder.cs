@@ -44,7 +44,6 @@ namespace BladeRift.SF4.Editor
             "BladeRift/URP/SF4_BladeSlash3D",
             "BladeRift/URP/SF4_ShockwaveDistortion",
             "BladeRift/URP/SF4_FlipbookVFX",
-            "BladeRift/URP/SF4_ShadowMistDissolve",
             "BladeRift/URP/SF4_VolumetricBeam",
             "BladeRift/URP/SF4_GroundFissure",
             "BladeRift/URP/SF4_SkyBeam"
@@ -96,16 +95,19 @@ namespace BladeRift.SF4.Editor
             ResourceReloader.ReloadAllNullIn(pipelineAsset, UrpPackagePath);
 
             // Locked 60fps Apple Metal TBDR profile:
-            // - Single FXAA pass (msaa=1) + HDR ACES Bloom
+            // - True HDR ACES ColorGradingMode (required in URP 14 so TonemappingMode.ACES actually executes!)
+            // - Single FXAA pass (msaa=1) + fast Kawase HDR Bloom
             // - Zero DepthPrepass / CopyDepth / CopyColor DRAM flush (all VFX shaders are depth-free!)
-            // - 1024 1-cascade Low-PCF crisp fighter shadow + 1 additional light slot (Shadow Accent)
+            // - Tight 12m 1024 1-cascade Low-PCF crisp fighter shadow (~4x sharper texel density!) + 1 additional light slot
             pipelineAsset.supportsHDR = true;
+            pipelineAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
+            pipelineAsset.colorGradingLutSize = 32;
             pipelineAsset.msaaSampleCount = 1;
             pipelineAsset.renderScale = 1.0f; // Runtime iOS dynamically caps to <=864p in SF4ArenaBootstrap.Awake()
             pipelineAsset.supportsCameraOpaqueTexture = false;
             pipelineAsset.supportsCameraDepthTexture = false;
             pipelineAsset.maxAdditionalLightsCount = 1;
-            pipelineAsset.shadowDistance = 24f;
+            pipelineAsset.shadowDistance = 12f;
             pipelineAsset.shadowCascadeCount = 1;
 
             var pipeSO = new SerializedObject(pipelineAsset);
@@ -145,12 +147,13 @@ namespace BladeRift.SF4.Editor
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
 
+            DisableUnityFmodAudio();
             RegisterAlwaysIncludedShaders();
             BuildMainArenaScene();
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("[SF4iOSFrameworkBuilder] URP Pipeline (with PostProcessData + built-in shaders), Always-Included Shaders, and SF4Arena.unity ready.");
+            Debug.Log("[SF4iOSFrameworkBuilder] URP Pipeline (HDR ACES, 12m crisp shadow, FOG_EXP2 kept, FMOD disabled), Always-Included Shaders, and SF4Arena.unity ready.");
         }
 
         [MenuItem("BladeRift SF4/2. Export iOS UnityFramework Xcode Project")]
@@ -472,6 +475,12 @@ namespace BladeRift.SF4.Editor
         {
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
+            // Enable ExponentialSquared fog in the baked scene so Unity's iOS build stripper NEVER strips FOG_EXP2!
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogDensity = 0.008f;
+            RenderSettings.fogColor = new Color(0.24f, 0.19f, 0.15f, 1f);
+
             var bridgeGo = new GameObject("SF4NativeBridge");
             bridgeGo.AddComponent<SF4NativeBridge>();
 
@@ -482,12 +491,30 @@ namespace BladeRift.SF4.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         }
 
+        private static void DisableUnityFmodAudio()
+        {
+            // 100% of game audio (37 Foley cues + adaptive BGM) is synthesized in native Swift AVAudioEngine.
+            // Disabling Unity's unused FMOD thread prevents AVAudioSession hijack & saves a permanent 48kHz audio thread!
+            var audioSettingsObj = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/AudioManager.asset").FirstOrDefault();
+            if (audioSettingsObj == null) return;
+            var so = new SerializedObject(audioSettingsObj);
+            SetSerializedBool(so, "m_DisableAudio", true);
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(audioSettingsObj);
+            Debug.Log("[SF4iOSFrameworkBuilder] Disabled unused Unity FMOD audio (m_DisableAudio = true) for clean Swift AVAudioSession ownership.");
+        }
+
         private static void RegisterAlwaysIncludedShaders()
         {
             var graphicsSettingsObj = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset").FirstOrDefault();
             if (graphicsSettingsObj == null) return;
 
             var serialized = new SerializedObject(graphicsSettingsObj);
+            // Force Custom fog stripping keeping ONLY FOG_EXP2 so runtime stage fog works identically on Release iPhone!
+            SetSerializedInt(serialized, "m_FogStripping", 1);
+            SetSerializedBool(serialized, "m_FogKeepLinear", false);
+            SetSerializedBool(serialized, "m_FogKeepExp", false);
+            SetSerializedBool(serialized, "m_FogKeepExp2", true);
             SerializedProperty prop = serialized.FindProperty("m_AlwaysIncludedShaders");
             if (prop == null) return;
 
@@ -548,7 +575,7 @@ namespace BladeRift.SF4.Editor
 
             serialized.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(graphicsSettingsObj);
-            Debug.Log($"[SF4iOSFrameworkBuilder] Verified all BladeRift/URP/SF4_* shaders (zero HLSL errors; added {addedCount} to AlwaysIncludedShaders, total={prop.arraySize}).");
+            Debug.Log($"[SF4iOSFrameworkBuilder] Verified all BladeRift/URP/SF4_* shaders (zero HLSL errors; added {addedCount} to AlwaysIncludedShaders, total={prop.arraySize}, FOG_EXP2 locked).");
         }
 
         private static void PatchXcodeProjectForUAAL(string outputDir)

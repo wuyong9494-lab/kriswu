@@ -53,10 +53,36 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
+      - name: Inject private 4-hero 3D pack into BladeRift bundle
+        env:
+          PRIVATE_ASSETS_TOKEN: ${{ secrets.DUEL_PRIVATE_ASSETS_TOKEN }}
+          UPLOAD_ENABLED: ${{ inputs.upload_to_testflight }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ]; then
+            if [ "$UPLOAD_ENABLED" = "true" ]; then
+              echo "::error::DUEL_PRIVATE_ASSETS_TOKEN secret is missing! Refusing to upload placeholder characters."
+              exit 1
+            fi
+            echo "::warning::DUEL_PRIVATE_ASSETS_TOKEN not set; skipping private 4-hero injection for dry-run build."
+            exit 0
+          fi
+          AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
+            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+          unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
+          find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
+            -exec cp -f {} App/Resources/DuelCharacters/ \;
+          rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
+          test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
+          test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
+
       - name: Audit Original IP PBR Material Quality Gate
         run: |
           set -euo pipefail
-          python3 ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py App/Resources/DuelCharacters/DuelStage_Sanctuary.glb || true
+          python3 ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py App/Resources/DuelCharacters/DuelStage_Sanctuary.glb
           test -f BladeRift/PrivacyInfo.xcprivacy
           test -f BladeRift/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 
@@ -92,6 +118,7 @@ jobs:
           KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
           umask 077
           printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          echo "ASC_KEY_PATH=$KEY" >> "$GITHUB_ENV"
           xcodebuild archive \
             -project ShiftReminder.xcodeproj \
             -scheme BladeRift \
@@ -106,6 +133,7 @@ jobs:
             CODE_SIGN_STYLE=Automatic \
             MARKETING_VERSION="${{ inputs.version }}" \
             CURRENT_PROJECT_VERSION="${{ inputs.build_number }}"
+          codesign --verify --deep --strict --verbose=2 build/BladeRift.xcarchive/Products/Applications/BladeRift.app
           cat > build/ExportOptions.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -127,3 +155,14 @@ jobs:
             -authenticationKeyPath "$KEY" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Revoke runner temporary development certificates and remove API key
+        if: always()
+        run: |
+          if [ -n "${ASC_KEY_PATH:-}" ] && [ -f "$ASC_KEY_PATH" ]; then
+            SERIALS=$( (security find-certificate -a -c 'Apple Development' -p 2>/dev/null || true) \
+              | awk '/BEGIN CERT/{n++} {print > ("/tmp/cert" n ".pem")}'; \
+              for f in /tmp/cert*.pem; do if [ -s "$f" ]; then openssl x509 -in "$f" -noout -serial | cut -d= -f2; fi; done ) || true
+            python3 .github/scripts/asc_dev_certs.py cleanup $SERIALS || echo "::warning::Temporary dev cert cleanup failed"
+            rm -f "$ASC_KEY_PATH" /tmp/cert*.pem
+          fi

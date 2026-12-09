@@ -91,7 +91,9 @@ namespace BladeRift.SF4
         private readonly bool[] introBurstFired = new bool[2];
         private readonly bool[] introSlowMoFired = new bool[2];
         private readonly bool[] introCrimsonSlashFired = new bool[2];
-        private int introTrailTick;
+        private float lastIntroElapsed = -1f;
+        private float introTrailAccum;
+        private bool introTrailPulseThisFrame;
         private bool introPropsActive;
         private int chainWaveFrame;
 
@@ -180,8 +182,8 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Briefly activates every prop renderer INSIDE the camera frustum at micro-scale during the initial
-        /// blackout prewarm frames so Metal/URP actually rasterizes & caches every prop PSO before Round 1 Frame 0!
+        /// Briefly activates every prop renderer INSIDE the camera frustum at ~0.015x (guaranteed non-culled on Metal TBDR)
+        /// during the prewarm frames so Metal/URP compiles & caches every prop PSO before Round 1 Frame 0!
         /// </summary>
         public void SetPrewarmAllProps(bool active, Camera cam = null)
         {
@@ -198,7 +200,7 @@ namespace BladeRift.SF4
                     if (active)
                     {
                         chains[i].root.transform.position = anchor + new Vector3((i - 0.5f) * 0.2f, -0.25f, 0f);
-                        chains[i].root.transform.localScale = Vector3.one * 0.002f;
+                        chains[i].root.transform.localScale = Vector3.one * 0.015f;
                     }
                     else
                     {
@@ -212,7 +214,7 @@ namespace BladeRift.SF4
                     {
                         pillars[i].SetActive(true);
                         pillars[i].transform.position = anchor + new Vector3(0.15f * (i + 1), -0.25f, 0f);
-                        pillars[i].transform.localScale = Vector3.one * 0.002f;
+                        pillars[i].transform.localScale = Vector3.one * 0.015f;
                     }
                     else
                     {
@@ -227,7 +229,7 @@ namespace BladeRift.SF4
                     if (active)
                     {
                         darts[i].go.transform.position = anchor + new Vector3(-0.15f * (i + 1), -0.25f, 0f);
-                        darts[i].go.transform.localScale = Vector3.one * 0.002f;
+                        darts[i].go.transform.localScale = Vector3.one * 0.015f;
                     }
                     else
                     {
@@ -239,7 +241,9 @@ namespace BladeRift.SF4
 
         public void ResetIntroSequence(SF4FighterController[] fighters)
         {
-            introTrailTick = 0;
+            lastIntroElapsed = -1f;
+            introTrailAccum = 0f;
+            introTrailPulseThisFrame = false;
             introPropsActive = true;
             for (int i = 0; i < 2; i++)
             {
@@ -302,15 +306,36 @@ namespace BladeRift.SF4
             }
         }
 
+        public void ApplyCompanionInterpolation(float alpha)
+        {
+            for (int i = 0; i < 2; i++) companions[i]?.ApplyInterpolatedTransform(alpha);
+        }
+
+        public void RetractCompanion(int side)
+        {
+            if (side >= 0 && side < 2) companions[side]?.RetractToFollow();
+        }
+
         /// <summary>
-        /// Drives all 4 heroes' full 6.20s Dual-Spotlight Round-1 Entrances with authentic poses,
+        /// Drives all 4 heroes' full Dual-Spotlight Round-1 Entrances with authentic poses,
         /// slower dignified warhorse ride-in, crimson-red mounted greatsword draw, saddle vault dismount,
         /// slow-mo beats, trails, decals & impact flashes!
         /// </summary>
         public void StepIntroEntrances(float introElapsed, SF4FighterController[] fighters, SF4VFXPool vfx, SF4HitFeelDirector hitFeel)
         {
             if (!introPropsActive || fighters == null || fighters.Length < 2) return;
-            introTrailTick++;
+            float dt = lastIntroElapsed < 0f ? 0.016f : Mathf.Clamp(introElapsed - lastIntroElapsed, 0f, 0.1f);
+            lastIntroElapsed = introElapsed;
+            introTrailAccum += dt;
+            if (introTrailAccum >= 0.133f)
+            {
+                introTrailAccum -= 0.133f;
+                introTrailPulseThisFrame = true;
+            }
+            else
+            {
+                introTrailPulseThisFrame = false;
+            }
 
             StepSingleHeroEntrance(0, introElapsed, P1SpotlightStart, P1SpotlightDur, fighters[0], vfx, hitFeel);
             StepSingleHeroEntrance(1, introElapsed, P2SpotlightStart, P2SpotlightDur, fighters[1], vfx, hitFeel);
@@ -349,7 +374,7 @@ namespace BladeRift.SF4
                 return;
             }
 
-            // Finish faceoff phase cleanly in combat idle stance
+            // Finish faceoff phase cleanly in combat idle stance (and keep P1 Wu Yong companion breathing alive during P2 intro!)
             if (localT >= dur + 0.18f)
             {
                 warhorses[idx]?.Hide();
@@ -357,6 +382,7 @@ namespace BladeRift.SF4
                 f.SetIntroWeaponTrail(null);
                 f.transform.position = new Vector3(baseX, 0f, 0f);
                 f.ClearIntroPose();
+                companions[idx]?.StepIdleDuringWait(t, facing);
                 return;
             }
 
@@ -383,12 +409,6 @@ namespace BladeRift.SF4
             int idx, SF4FighterController f, float baseX, float facing, float pan,
             float localT, float u, SF4VFXPool vfx, SF4HitFeelDirector hitFeel)
         {
-            // Authentic 4-Beat Xu Xiao Royal Paladin Entrance over 2.95s / 2.55s:
-            // [0.00..0.38]: Dignified, unhurried warhorse canter into frame (`10.2 rad/s` stride, white cape streaming!)
-            // [0.38..0.68]: MOUNTED CRIMSON-RED GREATSWORD DRAW (`在马上拔剑 红色的`): horse settles into `PoseProudHalt`,
-            //               Xu Xiao stays seated (`riderWeight = 1.0`) and unsheathes/sweeps greatsword in blazing crimson-red arc + slow-mo!
-            // [0.68..0.86]: Horse rears high (`PoseRear`) + Xu Xiao executes athletic saddle vault dismount (`下马`)!
-            // [0.86..1.00]: Grounded seismic landing slam + royal sword salute + warhorse spectral dissolve!
             const float gallopEnd = 0.38f;
             const float mountedDrawEnd = 0.68f;
             const float vaultEnd = 0.86f;
@@ -413,7 +433,7 @@ namespace BladeRift.SF4
                 f.transform.position = new Vector3(hx - facing * 0.08f, 0.72f + bob, 0.08f);
                 f.SetIntroWeaponTrail(null);
                 f.SetIntroPose("idle", (localT * 0.62f) % 1f, riderWeight: 1.0f, armRaiseDeg: -10f, torsoLeanDeg: 8f, opacity: 1f);
-                if (introTrailTick % 8 == 0)
+                if (introTrailPulseThisFrame)
                 {
                     vfx?.SpawnInkCloud(new Vector3(hx - facing * 0.68f, 0.22f, 0.12f), new Color(0.28f, 0.22f, 0.20f, 0.62f), 0.90f, 0.42f);
                 }
@@ -509,7 +529,7 @@ namespace BladeRift.SF4
                 f.transform.position = new Vector3(wx, 0f, 0f);
                 f.SetIntroPose("walk", gu, opacity: 1f);
                 companions[idx]?.PoseIntroFormation(wx, facing, localT, false, vfx);
-                if (introTrailTick % 8 == 0)
+                if (introTrailPulseThisFrame)
                 {
                     vfx?.SpawnInkCloud(new Vector3(wx, 0.85f, 0.15f), SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.72f, 1.05f, 0.40f);
                 }
@@ -564,7 +584,7 @@ namespace BladeRift.SF4
                     introSlowMoFired[idx] = true;
                     hitFeel?.TriggerIntroSlowMo(0.40f, 0.38f);
                 }
-                if (introTrailTick % 8 == 0)
+                if (introTrailPulseThisFrame)
                 {
                     vfx?.SpawnGoldenCloud(new Vector3(sx, Mathf.Max(0.22f, sy + 0.08f), 0.12f), 1.65f, 0.58f, new Vector3(0f, -0.35f, 0f));
                 }
@@ -623,7 +643,7 @@ namespace BladeRift.SF4
                     SF4NativeBridge.Instance?.EmitSound("shadowActivate", 0.86f, pan);
                     vfx?.SpawnLightning(new Vector3(baseX, 1.45f, 0.08f), SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei), 2.5f, 0.36f);
                 }
-                if (introTrailTick % 8 == 0)
+                if (introTrailPulseThisFrame)
                 {
                     vfx?.SpawnShadowSmokePlume(new Vector3(lx, 0.95f, 0.12f), SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei), 8, 10, 0.62f);
                 }
@@ -652,7 +672,7 @@ namespace BladeRift.SF4
             }
         }
 
-        // MARK: - Live Combat Props (Retainer Raid, 18-Link Bezier Chain, Monkey Pillar, Liu Shadow Dart)
+        // MARK: - Live Combat Props (Retainer Raid, 26-Link Bezier Chain, Monkey Pillar, Liu Shadow Dart)
 
         public bool TriggerWuYongRetainerRaid(int idx, SF4FighterController owner, SF4FighterController opp, SF4VFXPool vfx, bool bypassCooldown = false)
         {
@@ -677,14 +697,47 @@ namespace BladeRift.SF4
             SF4NativeBridge.Instance?.EmitSound("legionChainRattle", 0.92f, pan);
         }
 
+        public void SetChainSnagged(int idx, bool snagged, SF4FighterController target = null)
+        {
+            if (idx < 0 || idx >= 2 || chains[idx] == null) return;
+            chainSnagged[idx] = snagged;
+            if (snagged)
+            {
+                if (target != null)
+                {
+                    chainEnd[idx] = target.ChestTransform != null
+                        ? target.ChestTransform.position
+                        : target.transform.position + Vector3.up * 1.08f;
+                }
+                chainDuration[idx] = 0.58f;
+                chainTimer[idx] = Mathf.Max(chainTimer[idx], 0.48f);
+            }
+        }
+
+        public void CancelChain(int idx)
+        {
+            if (idx < 0 || idx >= 2) return;
+            chainSnagged[idx] = false;
+            chainTimer[idx] = 0f;
+            if (chains[idx]?.root != null) chains[idx].root.SetActive(false);
+        }
+
         public void ShowSunDengPillar(int idx, float xPos, float durationSec, SF4VFXPool vfx)
         {
             if (pillars[idx] == null) return;
+            bool alreadyRaised = pillars[idx].activeSelf && pillars[idx].transform.position.y > -0.35f;
             pillarAnchorX[idx] = xPos;
             pillarDuration[idx] = Mathf.Max(0.45f, durationSec);
             pillarTimer[idx] = pillarDuration[idx];
             pillars[idx].SetActive(true);
-            pillars[idx].transform.position = new Vector3(xPos, -1.55f, 0.04f);
+            if (!alreadyRaised)
+            {
+                pillars[idx].transform.position = new Vector3(xPos, -1.55f, 0.02f);
+            }
+            else
+            {
+                pillars[idx].transform.position = new Vector3(xPos, pillars[idx].transform.position.y, 0.02f);
+            }
             vfx?.SpawnGoldenCloud(new Vector3(xPos, 0.35f, 0f), 1.85f, 0.56f);
         }
 
@@ -762,13 +815,13 @@ namespace BladeRift.SF4
                     if (chainTimer[i] <= 0f) chains[i].root.SetActive(false);
                 }
 
-                // 3. Sun Deng 1.53m Calibrated Ascension Pillar (emerges/holds while perched, smoothly sinks without re-spawning when unperched!)
+                // 3. Sun Deng 1.53m Calibrated Ascension Pillar (emerges/holds while perched, smoothly sinks without Z-pop when unperched!)
                 if (pillars[i] != null)
                 {
                     if (owner.IsMonkeyPerched)
                     {
                         pillars[i].SetActive(true);
-                        float elapsed = Mathf.Clamp01((150 - owner.MonkeyPerchTicks) / 7f);
+                        float elapsed = Mathf.Clamp01((150 - owner.MonkeyPerchTicks) / 6f);
                         float y = Mathf.Lerp(-1.55f, 0f, elapsed * elapsed * (3f - 2f * elapsed));
                         pillarAnchorX[i] = owner.transform.position.x;
                         pillars[i].transform.position = new Vector3(pillarAnchorX[i], y, 0.02f);
@@ -793,7 +846,7 @@ namespace BladeRift.SF4
                                 ? Mathf.Lerp(-1.55f, 0f, u / 0.18f)
                                 : (u > 0.76f ? Mathf.Lerp(0f, -1.75f, (u - 0.76f) / 0.24f) : 0f);
                         }
-                        pillars[i].transform.position = new Vector3(pillarAnchorX[i], y, 0.24f);
+                        pillars[i].transform.position = new Vector3(pillarAnchorX[i], y, 0.02f);
                         if (pillarTimer[i] <= 0f) pillars[i].SetActive(false);
                     }
                 }
@@ -864,7 +917,9 @@ namespace BladeRift.SF4
 
                 Vector3 tan = (next - pos);
                 if (tan.sqrMagnitude < 1e-6f) tan = Vector3.right;
-                Quaternion rot = Quaternion.LookRotation(tan.normalized, Vector3.up) * Quaternion.Euler(0f, 0f, (k % 2 == 0) ? 0f : 90f);
+                Vector3 tanDir = tan.normalized;
+                Vector3 safeUp = Mathf.Abs(Vector3.Dot(tanDir, Vector3.up)) > 0.96f ? Vector3.forward : Vector3.up;
+                Quaternion rot = Quaternion.LookRotation(tanDir, safeUp) * Quaternion.Euler(0f, 0f, (k % 2 == 0) ? 0f : 90f);
                 rig.links[k].position = pos;
                 rig.links[k].rotation = rot;
                 rig.links[k].localScale = new Vector3(1.00f, 1.00f, linkScaleZ);
@@ -875,8 +930,9 @@ namespace BladeRift.SF4
                 // Wicked blackened-iron & gold 4-barbed gothic executioner harpoon biting into the spiked shackle!
                 rig.tipHook.gameObject.SetActive(true);
                 Vector3 dir = (p3 - p2).sqrMagnitude > 1e-5f ? (p3 - p2).normalized : Vector3.right;
+                Vector3 safeUp = Mathf.Abs(Vector3.Dot(dir, Vector3.up)) > 0.96f ? Vector3.forward : Vector3.up;
                 rig.tipHook.position = showShackle ? (p3 - dir * 0.34f) : p3;
-                rig.tipHook.rotation = Quaternion.LookRotation(dir, Vector3.up);
+                rig.tipHook.rotation = Quaternion.LookRotation(dir, safeUp);
             }
             if (rig.shackleRoot != null)
             {
@@ -950,7 +1006,7 @@ namespace BladeRift.SF4
             EnsureChainDynamicBuffers(rig);
             Vector3 camBack = new Vector3(0f, 0f, -1f);
 
-            // 1. Dark Abyssal Charcoal Shadow-Smoke Ribbon (zero-GC fixed topology)
+            // 1. Dark Abyssal Charcoal Shadow-Smoke Ribbon (zero-GC fixed topology + static arena bounds!)
             if (rig.shadowWispMesh != null && rig.shadowWispGo != null)
             {
                 Vector3[] pts = rig.wispPtsBuf;
@@ -997,12 +1053,12 @@ namespace BladeRift.SF4
                     rig.shadowWispMesh.uv = rig.wispUvs;
                     rig.shadowWispMesh.colors = rig.wispCols;
                     rig.shadowWispMesh.triangles = rig.wispTris;
+                    rig.shadowWispMesh.bounds = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(14f, 6f, 4f));
                 }
-                rig.shadowWispMesh.RecalculateBounds();
                 rig.shadowWispGo.SetActive(true);
             }
 
-            // 2. Subtle Razor-Fine Molten Forge-Ember & Bronze Heat Streak (zero-GC fixed topology)
+            // 2. Subtle Razor-Fine Molten Forge-Ember & Bronze Heat Streak (zero-GC fixed topology + static arena bounds!)
             if (rig.soulArcMesh == null || rig.soulArcGo == null) return;
             Vector3[] ePts = rig.arcPtsBuf;
             for (int s = 0; s <= segs; s++)
@@ -1052,9 +1108,9 @@ namespace BladeRift.SF4
                 rig.soulArcMesh.uv = rig.arcUvs;
                 rig.soulArcMesh.colors = rig.arcCols;
                 rig.soulArcMesh.triangles = rig.arcTris;
+                rig.soulArcMesh.bounds = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(14f, 6f, 4f));
                 rig.dynamicTopologiesInitialized = true;
             }
-            rig.soulArcMesh.RecalculateBounds();
             rig.soulArcGo.SetActive(true);
         }
 
@@ -1077,8 +1133,8 @@ namespace BladeRift.SF4
             rig.darkIronMat.SetColor("_BaseColor", new Color(0.045f, 0.045f, 0.055f, 1f));
             rig.darkIronMat.SetFloat("_Metallic", 0.72f);
             rig.darkIronMat.SetFloat("_Roughness", 0.50f);
-            rig.darkIronMat.SetColor("_EmissionColor", Color.black);
-            rig.darkIronMat.SetColor("_RimColor", new Color(0.62f, 0.50f, 0.34f, 1f));
+            rig.darkIronMat.SetVector("_EmissionColor", Vector4.zero);
+            rig.darkIronMat.SetVector("_RimColor", new Vector4(0.62f, 0.50f, 0.34f, 1f));
             rig.darkIronMat.SetFloat("_RimIntensity", 0.14f);
             rig.darkIronMat.SetFloat("_RimPower", 3.6f);
             rig.darkIronMat.SetFloat("_ShadowWorldBlend", 0.0f);
@@ -1088,34 +1144,36 @@ namespace BladeRift.SF4
             rig.goldAccentMat.SetColor("_BaseColor", new Color(0.76f, 0.56f, 0.20f, 1f));
             rig.goldAccentMat.SetFloat("_Metallic", 0.88f);
             rig.goldAccentMat.SetFloat("_Roughness", 0.28f);
-            rig.goldAccentMat.SetColor("_EmissionColor", Color.black);
-            rig.goldAccentMat.SetColor("_RimColor", new Color(0.95f, 0.78f, 0.42f, 1f));
+            rig.goldAccentMat.SetVector("_EmissionColor", Vector4.zero);
+            rig.goldAccentMat.SetVector("_RimColor", new Vector4(0.95f, 0.78f, 0.42f, 1f));
             rig.goldAccentMat.SetFloat("_RimIntensity", 0.28f);
             rig.goldAccentMat.SetFloat("_ShadowWorldBlend", 0.0f);
 
             // 3. Smoldering Molten Forge-Ember Rune Seal (warm dark-fantasy ember heat instead of clashing cyan!)
             rig.spectralRimMat = new Material(pbr) { name = "SF4_ChainForgeEmberCore" };
             rig.spectralRimMat.SetColor("_BaseColor", new Color(0.92f, 0.44f, 0.12f, 1f));
-            rig.spectralRimMat.SetColor("_EmissionColor", new Color(1.75f, 0.62f, 0.10f, 1f));
+            rig.spectralRimMat.SetVector("_EmissionColor", new Vector4(1.75f, 0.62f, 0.10f, 1f));
 
             // 4. Alpha-Blended Dark Abyssal Shadow-Smoke Ribbon + Fine Additive Molten Forge-Ember Streak!
             rig.soulArcTex = BuildChainSoulArcTexture(64);
             Shader vfxSh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
 
             rig.shadowWispMat = new Material(vfxSh) { name = "SF4_ChainShadowSmokeMat" };
+            rig.shadowWispMat.renderQueue = 3005;
             if (rig.shadowWispMat.HasProperty("_MainTex")) rig.shadowWispMat.SetTexture("_MainTex", rig.soulArcTex);
             if (rig.shadowWispMat.HasProperty("_Grid")) rig.shadowWispMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
             if (rig.shadowWispMat.HasProperty("_Progress")) rig.shadowWispMat.SetFloat("_Progress", 0f);
-            if (rig.shadowWispMat.HasProperty("_Tint")) rig.shadowWispMat.SetColor("_Tint", new Color(0.18f, 0.14f, 0.16f, 0.85f));
+            if (rig.shadowWispMat.HasProperty("_Tint")) rig.shadowWispMat.SetVector("_Tint", new Vector4(0.18f, 0.14f, 0.16f, 0.85f));
             if (rig.shadowWispMat.HasProperty("_SoftFade")) rig.shadowWispMat.SetFloat("_SoftFade", 0.16f);
             if (rig.shadowWispMat.HasProperty("_SrcBlend")) rig.shadowWispMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (rig.shadowWispMat.HasProperty("_DstBlend")) rig.shadowWispMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
 
             rig.soulArcMat = new Material(vfxSh) { name = "SF4_ChainForgeEmberMat" };
+            rig.soulArcMat.renderQueue = 3022;
             if (rig.soulArcMat.HasProperty("_MainTex")) rig.soulArcMat.SetTexture("_MainTex", rig.soulArcTex);
             if (rig.soulArcMat.HasProperty("_Grid")) rig.soulArcMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
             if (rig.soulArcMat.HasProperty("_Progress")) rig.soulArcMat.SetFloat("_Progress", 0f);
-            if (rig.soulArcMat.HasProperty("_Tint")) rig.soulArcMat.SetColor("_Tint", new Color(2.20f, 0.94f, 0.24f, 1f));
+            if (rig.soulArcMat.HasProperty("_Tint")) rig.soulArcMat.SetVector("_Tint", new Vector4(2.20f, 0.94f, 0.24f, 1f));
             if (rig.soulArcMat.HasProperty("_SoftFade")) rig.soulArcMat.SetFloat("_SoftFade", 0.14f);
             if (rig.soulArcMat.HasProperty("_SrcBlend")) rig.soulArcMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (rig.soulArcMat.HasProperty("_DstBlend")) rig.soulArcMat.SetFloat("_DstBlend", (float)BlendMode.One);
@@ -1215,6 +1273,8 @@ namespace BladeRift.SF4
             amr.shadowCastingMode = ShadowCastingMode.Off;
             amr.receiveShadows = false;
 
+            // Pre-allocate dynamic chain buffers at load time (zero first-cast GC!)
+            EnsureChainDynamicBuffers(rig);
             rig.root.SetActive(false);
             return rig;
         }
@@ -1278,7 +1338,7 @@ namespace BladeRift.SF4
                 }
             }
 
-            // Central heavy forged iron stud crossbar (authentic warship/medieval anchor stud-link look!)
+            // Central heavy forged iron stud crossbar (authentic warship/medieval anchor stud-link with outward CW winding!)
             int studBase = verts.Count;
             float studR = tubeR * 0.72f;
             for (int end = 0; end < 2; end++)
@@ -1297,8 +1357,9 @@ namespace BladeRift.SF4
             {
                 int jn = (j + 1) % 6;
                 int a = studBase + j, b = studBase + jn, c = studBase + 6 + j, d = studBase + 6 + jn;
-                tris.Add(a); tris.Add(b); tris.Add(c);
-                tris.Add(b); tris.Add(d); tris.Add(c);
+                // Outward CW winding: Cross(c - a [+X], b - a [+Y]) = +Z (matches vertex normal!)
+                tris.Add(a); tris.Add(c); tris.Add(b);
+                tris.Add(b); tris.Add(c); tris.Add(d);
             }
 
             var m = new Mesh { name = "SF4_ForgedWarChainLink" };
@@ -1310,15 +1371,19 @@ namespace BladeRift.SF4
             return m;
         }
 
-        /// <summary>Builds a wicked faceted 4-barbed Gothic Legion Harpoon Spearhead aligned along +Z!</summary>
+        /// <summary>Builds a wicked faceted 4-barbed Gothic Legion Harpoon Spearhead aligned along +Z (all 4 faces per barb + UVs)!</summary>
         private static Mesh BuildBarbedHarpoonMesh()
         {
             var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
             var tris = new List<int>();
             void AddTri(Vector3 a, Vector3 b, Vector3 c)
             {
                 int s = verts.Count;
                 verts.Add(a); verts.Add(b); verts.Add(c);
+                uvs.Add(new Vector2(a.x * 2f + 0.5f, a.z * 1.5f + 0.3f));
+                uvs.Add(new Vector2(b.x * 2f + 0.5f, b.z * 1.5f + 0.3f));
+                uvs.Add(new Vector2(c.x * 2f + 0.5f, c.z * 1.5f + 0.3f));
                 tris.Add(s); tris.Add(s + 1); tris.Add(s + 2);
             }
             // Main faceted diamond spearhead blade (+Z tip at 0.42, socket at -0.10, outward CW winding!)
@@ -1337,7 +1402,7 @@ namespace BladeRift.SF4
                 AddTri(mid[i], mid[ni], tip);
                 AddTri(mid[ni], mid[i], basePt);
             }
-            // 4 swept-back wicked gothic barbs flaring outward & backward!
+            // 4 swept-back wicked gothic barbs flaring outward & backward (watertight 4-sided pyramids!)
             Vector3[] barbTips =
             {
                 new Vector3( 0.185f,  0.032f, -0.12f),
@@ -1354,9 +1419,11 @@ namespace BladeRift.SF4
                 AddTri(rootA + perp, rootB + perp, bt);
                 AddTri(rootB - perp, rootA - perp, bt);
                 AddTri(rootA - perp, rootA + perp, bt);
+                AddTri(rootB + perp, rootB - perp, bt);
             }
             var m = new Mesh { name = "SF4_BarbedGothicHarpoon" };
             m.SetVertices(verts);
+            m.SetUVs(0, uvs);
             m.SetTriangles(tris, 0);
             m.RecalculateNormals();
             m.RecalculateBounds();
@@ -1421,7 +1488,7 @@ namespace BladeRift.SF4
                 mat.SetColor("_BaseColor", new Color(0.24f, 0.18f, 0.44f, 1f));
                 mat.SetFloat("_Metallic", 0.90f);
                 mat.SetFloat("_Roughness", 0.24f);
-                mat.SetColor("_EmissionColor", new Color(1.45f, 0.65f, 2.75f, 1f));
+                mat.SetVector("_EmissionColor", new Vector4(1.45f, 0.65f, 2.75f, 1f));
                 mr.sharedMaterial = mat;
                 mr.shadowCastingMode = ShadowCastingMode.Off;
                 mr.receiveShadows = false;
@@ -1437,6 +1504,7 @@ namespace BladeRift.SF4
             for (int i = 0; i < 2; i++)
             {
                 companions[i]?.SetParticlesPaused(paused);
+                warhorses[i]?.SetParticlesPaused(paused);
             }
         }
 
@@ -1500,7 +1568,7 @@ namespace BladeRift.SF4
             holder.transform.SetParent(transform, false);
             var matGen = new SF4GltfMaterialGenerator(isHero: true);
             var gltf = new GltfImport(materialGenerator: matGen);
-            var settings = new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true };
+            var settings = new ImportSettings { AnimationMethod = AnimationMethod.None, GenerateMipMaps = true, AnisotropicFilterLevel = 4 };
             byte[] bytes = await Task.Run(() => File.ReadAllBytes(path));
             if (await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(path)), settings))
             {
@@ -1536,7 +1604,7 @@ namespace BladeRift.SF4
         private static void CalibrateMonkeyPillar(Transform root)
         {
             if (root == null) return;
-            // CRITICAL: Always reset to unit scale & active state before reading world bounds so prewarm's 0.002x micro-scale
+            // CRITICAL: Always reset to unit scale & active state before reading world bounds so prewarm's micro-scale
             // or prior calibration NEVER inflates the pillar to 4.0x (9m) or collapses it to 0.2x on rematch!
             bool wasActive = root.gameObject.activeSelf;
             root.localScale = Vector3.one;
@@ -1557,9 +1625,13 @@ namespace BladeRift.SF4
 
         private GameObject BuildFallbackPillar(int idx)
         {
+            // Wrap cylinder under root so CalibrateMonkeyPillar preserves 0.24m radius XZ scale cleanly!
+            var holder = new GameObject($"SF4_FallbackPillar_{idx}");
+            holder.transform.SetParent(transform, false);
             var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            go.name = $"SF4_FallbackPillar_{idx}";
-            go.transform.SetParent(transform, false);
+            go.name = "PillarShaft";
+            go.transform.SetParent(holder.transform, false);
+            go.transform.localPosition = new Vector3(0f, 0.78f, 0f);
             go.transform.localScale = new Vector3(0.24f, 0.78f, 0.24f);
             DestroySafe(go.GetComponent<Collider>());
             var mr = go.GetComponent<MeshRenderer>();
@@ -1570,11 +1642,11 @@ namespace BladeRift.SF4
                 m.SetColor("_BaseColor", new Color(0.86f, 0.62f, 0.16f, 1f));
                 m.SetFloat("_Metallic", 0.85f);
                 m.SetFloat("_Roughness", 0.28f);
-                m.SetColor("_EmissionColor", new Color(0.45f, 0.28f, 0.05f, 1f));
+                m.SetVector("_EmissionColor", new Vector4(0.45f, 0.28f, 0.05f, 1f));
                 mr.sharedMaterial = m;
                 fallbackPillarMats.Add(m);
             }
-            return go;
+            return holder;
         }
 
         private static void DestroySafe(UnityEngine.Object obj)
