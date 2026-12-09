@@ -1283,19 +1283,19 @@ namespace BladeRift.SF4.Editor
             }
             else if (special == ScenarioSpecial.BladeTrailAndParryClash)
             {
-                // Step Wu Yong through 11 REAL consecutive WeaponForward odachi swing frames so SF4BladeRibbonTrail curves cleanly mid-air!
-                p1.CurrentMove = MoveId.WeaponForward;
-                p1.PlayMoveAnimation(MoveId.WeaponForward);
-                var wd = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.WeaponForward, false);
+                // Step Wu Yong through 13 REAL consecutive WeaponUp sweeping odachi slash frames so SF4BladeRibbonTrail carves a dramatic luminous 3D arc!
+                p1.CurrentMove = MoveId.WeaponUp;
+                p1.PlayMoveAnimation(MoveId.WeaponUp);
+                var wd = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.WeaponUp, false);
                 int startTick = Mathf.Max(2, wd.startup - 4);
-                for (int k = 0; k < 11; k++)
+                for (int k = 0; k < 13; k++)
                 {
                     p1.MoveAge = startTick + k;
                     p1.SyncLocomotionAnimation(0, false, false, 0f);
                     p1.ApplyPostAnimationPoseImmediate();
                     p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 }
-                Vector3 clashPt = new Vector3(0.24f, 1.22f, 0f);
+                Vector3 clashPt = new Vector3(0.20f, 1.24f, 0f);
                 vfx?.SpawnParryBurst(clashPt);
                 vfx?.SpawnSparkImpact(clashPt, new Color(3.6f, 2.5f, 0.95f, 1f), 1.45f, 0.34f, heavy: true);
                 p2.TriggerGuardImpactFlash();
@@ -1310,27 +1310,27 @@ namespace BladeRift.SF4.Editor
                 p1.MonkeyAuraTicks = 240;
                 p1.UpdateVisuals(0.016f, 1f, false, 1f);
                 p2.UpdateVisuals(0.016f, 1f, false, 1f);
-                // Sun Deng Phase-2 Ultimate: Golden Sky Beam + Somersault Cloud Sea + Crisp 3D Jagged Golden Lightning + Ground Fissure!
+                // Sun Deng Phase-2 Ultimate: Golden Sky Beam + Somersault Cloud Sea + Dual-Layer 3D Jagged Golden Lightning + Ground Fissure!
                 vfx?.SpawnUltimateSuperFlash(sunPos, HeroId.SunDeng);
                 vfx?.SpawnGoldenCloud(sunPos + new Vector3(-0.72f, 0.36f, 0.08f), 1.75f, 0.72f);
                 vfx?.SpawnGoldenCloud(sunPos + new Vector3(0.52f, 0.42f, -0.05f), 1.85f, 0.72f);
-                vfx?.SpawnLightning(sunPos + new Vector3(0.32f, 1.48f, 0f), goldSig * 1.35f, 2.85f, 0.42f);
+                vfx?.SpawnLightning(sunPos + new Vector3(0.58f, 1.52f, -0.08f), goldSig * 1.45f, 2.95f, 0.44f);
                 vfx?.SpawnGroundFissure(sunPos, 1f, goldSig, 1.38f, 1.85f);
-                // Liu Quanwei Shadow Beast: Compact Ferocious Triple Indigo-Violet Claw Rip + 3D Jagged Abyssal Lightning!
+                // Liu Quanwei Shadow Beast: Compact Ferocious Triple Indigo-Violet Claw Rip + Dual-Layer 3D Jagged Abyssal Lightning!
                 vfx?.SpawnBeastClawRip(beastPos + Vector3.up * 1.08f, -1f, heavy: true);
-                vfx?.SpawnLightning(beastPos + new Vector3(-0.22f, 1.48f, 0f), beastSig * 1.35f, 2.75f, 0.40f);
+                vfx?.SpawnLightning(beastPos + new Vector3(-0.14f, 1.52f, -0.08f), beastSig * 1.45f, 2.85f, 0.44f);
                 vfx?.SpawnStateRing(beastPos + Vector3.up * 1.12f, new Color(1.45f, 0.45f, 3.2f, 1f), 0.24f, 1.25f, 0.36f);
             }
             else if (special == ScenarioSpecial.GuardBreakKickAndArmor)
             {
-                // Xu Xiao real Hyper-Armor platinum Fresnel rim + compact crimson-gold Unblockable warning glint + live greatsword ribbon!
+                // Xu Xiao real Hyper-Armor platinum Fresnel rim + blazing Heavy greatsword 3D ribbon trail (ticks 18..29 stay 100% inside armorStart=7..armorEnd=29!)
                 p1.CurrentMove = MoveId.Heavy;
                 p1.PlayMoveAnimation(MoveId.Heavy);
                 var xd = SF4HeroCatalog.FrameData(HeroId.XuXiao, MoveId.Heavy, false);
-                int armorTick = xd.armorStart >= 0 ? xd.armorStart : 4;
-                for (int k = 0; k < 8; k++)
+                int startTick = Mathf.Max(xd.armorStart, xd.startup - 6);
+                for (int k = 0; k < 11; k++)
                 {
-                    p1.MoveAge = Mathf.Max(2, armorTick) + k;
+                    p1.MoveAge = Mathf.Min(xd.armorEnd, startTick + k);
                     p1.SyncLocomotionAnimation(0, false, false, 0f);
                     p1.ApplyPostAnimationPoseImmediate();
                     p1.UpdateVisuals(0.016f, 0f, false, 1f);
@@ -1338,9 +1338,9 @@ namespace BladeRift.SF4.Editor
                 vfx?.SpawnHyperArmorPulse(p1.transform.position + Vector3.up * 1.12f);
                 vfx?.SpawnUnblockableGlint(p1.SampleStrikeLimbPosition(false));
                 vfx?.SpawnGroundFissure(p1.transform.position, 1f, SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao), 1.30f, 1.75f);
-                // Wu Yong Extended Kick Wind Arc + Crisp Guard-Break Crimson-Orange Hairline Shatter!
+                // Wu Yong Sleek Foot-Tight Kick Wind Crescent + Cleanly Separated Deep Crimson Guard-Break Shatter!
                 vfx?.SpawnKickWindArc(p2.SampleStrikeLimbPosition(true), -1f, MoveId.KickForward);
-                vfx?.SpawnGuardBreakShatter(new Vector3(0.32f, 1.12f, 0f), 1f);
+                vfx?.SpawnGuardBreakShatter(new Vector3(0.68f, 1.10f, 0f), 1f);
             }
 
             if (vfx != null)

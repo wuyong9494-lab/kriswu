@@ -153,6 +153,9 @@ namespace BladeRift.SF4
                 return;
             }
 
+            // Enforce world-origin alignment so world-space weapon bone samples map 1:1 even if parent transforms move
+            Root.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+
             // Build Catmull-Rom subdivided smooth rings from newest (head, u=1) to oldest (tail, u=0)
             int ringCount = 0;
             for (int i = 0; i < sampleCount - 1; i++)
@@ -172,14 +175,14 @@ namespace BladeRift.SF4
                     float age = Mathf.Lerp(samples[i1].age, samples[i2].age, t);
 
                     // Subtle camera-toward Z bias so the ribbon stays crisp over dark armor silhouettes without self-clipping
-                    bPos.z -= 0.04f;
-                    tPos.z -= 0.06f;
+                    bPos.z -= 0.06f;
+                    tPos.z -= 0.10f;
 
                     float lifeFade = Mathf.Clamp01(1f - age / sampleLifetime);
-                    float smoothFade = lifeFade * lifeFade;
+                    float smoothFade = Mathf.Pow(lifeFade, 1.15f);
 
-                    // Slightly extend inner base edge toward tip so ribbon reads as a sleek forged-blade wake (not a bulky tarp!)
-                    Vector3 wakeInner = Vector3.Lerp(bPos, tPos, 0.22f);
+                    // Cover 86% of full forged blade span for an unmistakable sweeping martial-arts arc
+                    Vector3 wakeInner = Vector3.Lerp(bPos, tPos, 0.14f);
 
                     int vi = ringCount * 2;
                     verts[vi] = wakeInner;
@@ -190,7 +193,7 @@ namespace BladeRift.SF4
                     uvs[vi + 1] = new Vector2(u, 1f);
 
                     // Inner edge silky hero energy wake, outer blade tip razor-bright white-hot HDR core!
-                    colors[vi] = new Color(0.88f, 0.94f, 1.0f, smoothFade * 0.62f);
+                    colors[vi] = new Color(0.85f, 0.94f, 1.0f, smoothFade * 0.74f);
                     colors[vi + 1] = new Color(1.0f, 1.0f, 1.0f, smoothFade * 1.0f);
                     ringCount++;
                 }
@@ -261,19 +264,19 @@ namespace BladeRift.SF4
             for (int y = 0; y < size; y++)
             {
                 float v = (y + 0.5f) / size; // 0 = inner wake, 1 = razor-sharp outer blade edge
-                // Razor-bright forged-steel outer tip + layered aerodynamic energy filaments across wake
-                float outerEdge = Mathf.SmoothStep(0.72f, 0.94f, v) * Mathf.SmoothStep(1.0f, 0.95f, v);
-                float midStreak = Mathf.Pow(Mathf.Sin(v * Mathf.PI), 1.15f) * (0.58f + 0.28f * Mathf.Sin(v * 20f) * Mathf.Sin(v * 20f));
+                // Razor-bright forged-steel outer tip + silky aerodynamic wind-shear filaments across full blade width
+                float outerEdge = Mathf.SmoothStep(0.70f, 0.93f, v) * Mathf.SmoothStep(1.0f, 0.96f, v);
+                float midStreak = Mathf.Pow(Mathf.Sin(v * Mathf.PI), 0.95f) * (0.68f + 0.28f * Mathf.Sin(v * 20f) * Mathf.Sin(v * 20f));
                 for (int x = 0; x < size; x++)
                 {
                     float u = (x + 0.5f) / size; // 0 = oldest tail, 1 = newest live blade head
-                    float headTaper = Mathf.SmoothStep(1.0f, 0.92f, u);
-                    float tailTaper = Mathf.SmoothStep(0.0f, 0.28f, u);
-                    float streakMask = Mathf.Clamp01((outerEdge * 1.45f + midStreak * 0.72f) * headTaper * tailTaper);
-                    float core = Mathf.Clamp01(outerEdge * 1.45f);
+                    float headTaper = Mathf.SmoothStep(1.0f, 0.96f, u);
+                    float tailTaper = Mathf.SmoothStep(0.0f, 0.24f, u);
+                    float streakMask = Mathf.Clamp01((outerEdge * 1.60f + midStreak * 0.85f) * headTaper * tailTaper);
+                    float core = Mathf.Clamp01(outerEdge * 1.50f);
                     cols[y * size + x] = new Color(
-                        Mathf.Lerp(0.72f, 1.0f, core),
-                        Mathf.Lerp(0.86f, 1.0f, core),
+                        Mathf.Lerp(0.76f, 1.0f, core),
+                        Mathf.Lerp(0.88f, 1.0f, core),
                         1.0f,
                         streakMask
                     );
