@@ -104,6 +104,7 @@ namespace BladeRift.SF4
 
         public SF4ShogunCompanion GetCompanion(int side) => (side >= 0 && side < 2) ? companions[side] : null;
         public SF4LegionWarhorse GetWarhorse(int side) => (side >= 0 && side < 2) ? warhorses[side] : null;
+        public GameObject GetMonkeyPillar(int side) => (side >= 0 && side < 2) ? pillars[side] : null;
         public ProceduralChainRig GetChain(int side) => (side >= 0 && side < 2) ? chains[side] : null;
 
         public async Task PreloadForFightersAsync(SF4FighterController p1, SF4FighterController p2, string assetRoot)
@@ -190,7 +191,7 @@ namespace BladeRift.SF4
             for (int i = 0; i < 2; i++)
             {
                 warhorses[i]?.SetPrewarmVisible(active, cam);
-                if (companions[i] != null && active) companions[i].SetPrewarmVisible(true, cam);
+                companions[i]?.SetPrewarmVisible(active, cam);
                 if (chains[i]?.root != null)
                 {
                     chains[i].root.SetActive(active);
@@ -207,15 +208,17 @@ namespace BladeRift.SF4
                 }
                 if (pillars[i] != null)
                 {
-                    pillars[i].SetActive(active);
                     if (active)
                     {
+                        pillars[i].SetActive(true);
                         pillars[i].transform.position = anchor + new Vector3(0.15f * (i + 1), -0.25f, 0f);
                         pillars[i].transform.localScale = Vector3.one * 0.002f;
                     }
                     else
                     {
+                        pillars[i].transform.position = Vector3.zero;
                         CalibrateMonkeyPillar(pillars[i].transform);
+                        pillars[i].SetActive(false);
                     }
                 }
                 if (darts[i]?.go != null)
@@ -712,7 +715,8 @@ namespace BladeRift.SF4
             int tickCount,
             SF4VFXPool vfx,
             Action<int, Vector3> onRetainerHit,
-            Action<int, Vector3, bool> onShadowDartHit)
+            Action<int, Vector3, bool, float> onShadowDartHit,
+            bool suppressPropHits = false)
         {
             if (fighters == null || fighters.Length < 2) return;
             chainWaveFrame++;
@@ -724,8 +728,8 @@ namespace BladeRift.SF4
                 var opp = fighters[1 - i];
                 bool shadowAura = owner.Energy >= 100 || owner.ShadowEmpowerTicks > 0 || SF4HeroCatalog.IsShadowMove(owner.CurrentMove);
 
-                // 1. Live Rigged Oni-Kabuto Shogun Companion (ALWAYS active on field for Wu Yong!)
-                if (companions[i] != null)
+                // 1. Live Rigged Oni-Kabuto Shogun Companion (ALWAYS active on field for Wu Yong! Never consume ambush while choreo active!)
+                if (companions[i] != null && !suppressPropHits)
                 {
                     if (companions[i].Step60Hz(owner, opp, tickCount, shadowAura, vfx, out Vector3 retHitPt))
                     {
@@ -733,7 +737,7 @@ namespace BladeRift.SF4
                     }
                 }
 
-                // 2. Live 22-Link Forged Dark-Iron & Electric Soul-Arc Legion Chain (Xu Xiao!)
+                // 2. Live 26-Link Forged Dark-Iron & Antique Gold Legion Chain (Xu Xiao!)
                 if (chainTimer[i] > 0f && chains[i] != null)
                 {
                     chainTimer[i] -= dt;
@@ -758,7 +762,7 @@ namespace BladeRift.SF4
                     if (chainTimer[i] <= 0f) chains[i].root.SetActive(false);
                 }
 
-                // 3. Sun Deng 1.53m Calibrated Ascension Pillar (emerges/holds while perched or slams/sinks!)
+                // 3. Sun Deng 1.53m Calibrated Ascension Pillar (emerges/holds while perched, smoothly sinks without re-spawning when unperched!)
                 if (pillars[i] != null)
                 {
                     if (owner.IsMonkeyPerched)
@@ -766,21 +770,35 @@ namespace BladeRift.SF4
                         pillars[i].SetActive(true);
                         float elapsed = Mathf.Clamp01((150 - owner.MonkeyPerchTicks) / 7f);
                         float y = Mathf.Lerp(-1.55f, 0f, elapsed * elapsed * (3f - 2f * elapsed));
-                        pillars[i].transform.position = new Vector3(owner.transform.position.x, y, 0.02f);
+                        pillarAnchorX[i] = owner.transform.position.x;
+                        pillars[i].transform.position = new Vector3(pillarAnchorX[i], y, 0.02f);
+                        // Arm a short post-unperch retraction timer (never re-emerge from underground!)
+                        pillarDuration[i] = 0.36f;
+                        pillarTimer[i] = 0.36f;
                     }
                     else if (pillarTimer[i] > 0f)
                     {
                         pillarTimer[i] -= dt;
-                        float u = 1f - Mathf.Clamp01(pillarTimer[i] / Mathf.Max(0.1f, pillarDuration[i]));
-                        float y = u < 0.18f
-                            ? Mathf.Lerp(-1.55f, 0f, u / 0.18f)
-                            : (u > 0.76f ? Mathf.Lerp(0f, -1.75f, (u - 0.76f) / 0.24f) : 0f);
+                        float rem = Mathf.Clamp01(pillarTimer[i] / Mathf.Max(0.1f, pillarDuration[i]));
+                        float y;
+                        if (pillarDuration[i] <= 0.45f)
+                        {
+                            // Smooth retraction straight down from floor after unperch/hit!
+                            y = Mathf.Lerp(-1.75f, 0f, rem);
+                        }
+                        else
+                        {
+                            float u = 1f - rem;
+                            y = u < 0.18f
+                                ? Mathf.Lerp(-1.55f, 0f, u / 0.18f)
+                                : (u > 0.76f ? Mathf.Lerp(0f, -1.75f, (u - 0.76f) / 0.24f) : 0f);
+                        }
                         pillars[i].transform.position = new Vector3(pillarAnchorX[i], y, 0.24f);
                         if (pillarTimer[i] <= 0f) pillars[i].SetActive(false);
                     }
                 }
 
-                // 4. Liu Quanwei 3D Shadow Dart / Beast Venom Stinger Projectile (crouch-duckable!)
+                // 4. Liu Quanwei 3D Shadow Dart / Beast Venom Stinger Projectile (crouch/roll/low-attack duckable!)
                 if (darts[i] != null && darts[i].active)
                 {
                     var d = darts[i];
@@ -789,7 +807,13 @@ namespace BladeRift.SF4
                     d.go.transform.position = new Vector3(d.x, d.y, 0f);
                     d.go.transform.Rotate(0f, 0f, 720f * dt, Space.Self);
 
-                    if (!d.hitApplied && opp.KnockdownTicks == 0 && opp.InvulnTicks == 0 && !opp.IsCrouching && !opp.IsMonkeyPerched)
+                    bool oppLowDuck = opp.IsCrouching
+                        || opp.CurrentMove == MoveId.RollForward
+                        || opp.CurrentMove == MoveId.RollBack
+                        || opp.CurrentMove == MoveId.KickDown
+                        || opp.CurrentMove == MoveId.WeaponDown;
+
+                    if (!suppressPropHits && !d.hitApplied && opp.KnockdownTicks == 0 && opp.InvulnTicks == 0 && !oppLowDuck && !opp.IsMonkeyPerched)
                     {
                         float dx = Mathf.Abs(opp.transform.position.x - d.x);
                         float dy = Mathf.Abs((opp.transform.position.y + 1.12f) - d.y);
@@ -798,7 +822,7 @@ namespace BladeRift.SF4
                             d.hitApplied = true;
                             d.active = false;
                             d.go.SetActive(false);
-                            onShadowDartHit?.Invoke(i, new Vector3(d.x, d.y, 0f), d.isBeast);
+                            onShadowDartHit?.Invoke(i, new Vector3(d.x, d.y, 0f), d.isBeast, d.dir);
                         }
                     }
                     if (d.lifeTicks <= 0 || Mathf.Abs(d.x) > 4.65f)
@@ -1249,8 +1273,8 @@ namespace BladeRift.SF4
                 {
                     int a = i * stride + j;
                     int b = (i + 1) * stride + j;
-                    tris.Add(a); tris.Add(b); tris.Add(a + 1);
-                    tris.Add(a + 1); tris.Add(b); tris.Add(b + 1);
+                    tris.Add(a); tris.Add(a + 1); tris.Add(b);
+                    tris.Add(a + 1); tris.Add(b + 1); tris.Add(b);
                 }
             }
 
@@ -1273,8 +1297,8 @@ namespace BladeRift.SF4
             {
                 int jn = (j + 1) % 6;
                 int a = studBase + j, b = studBase + jn, c = studBase + 6 + j, d = studBase + 6 + jn;
-                tris.Add(a); tris.Add(c); tris.Add(b);
-                tris.Add(b); tris.Add(c); tris.Add(d);
+                tris.Add(a); tris.Add(b); tris.Add(c);
+                tris.Add(b); tris.Add(d); tris.Add(c);
             }
 
             var m = new Mesh { name = "SF4_ForgedWarChainLink" };
@@ -1297,7 +1321,7 @@ namespace BladeRift.SF4
                 verts.Add(a); verts.Add(b); verts.Add(c);
                 tris.Add(s); tris.Add(s + 1); tris.Add(s + 2);
             }
-            // Main faceted diamond spearhead blade (+Z tip at 0.42, socket at -0.10)
+            // Main faceted diamond spearhead blade (+Z tip at 0.42, socket at -0.10, outward CW winding!)
             Vector3 tip = new Vector3(0f, 0f, 0.42f);
             Vector3 basePt = new Vector3(0f, 0f, -0.10f);
             Vector3[] mid =
@@ -1310,8 +1334,8 @@ namespace BladeRift.SF4
             for (int i = 0; i < 4; i++)
             {
                 int ni = (i + 1) % 4;
-                AddTri(mid[i], tip, mid[ni]);
-                AddTri(mid[ni], basePt, mid[i]);
+                AddTri(mid[i], mid[ni], tip);
+                AddTri(mid[ni], mid[i], basePt);
             }
             // 4 swept-back wicked gothic barbs flaring outward & backward!
             Vector3[] barbTips =
@@ -1406,6 +1430,21 @@ namespace BladeRift.SF4
             return new ShadowDartState { go = go, active = false, mat = mat };
         }
 
+        private readonly List<Material> fallbackPillarMats = new();
+
+        public void SetParticlesPaused(bool paused)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                companions[i]?.SetParticlesPaused(paused);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            ClearProps();
+        }
+
         public void ClearProps()
         {
             for (int i = 0; i < 2; i++)
@@ -1439,6 +1478,8 @@ namespace BladeRift.SF4
                 chainTimer[i] = 0f;
                 pillarTimer[i] = 0f;
             }
+            for (int i = 0; i < fallbackPillarMats.Count; i++) DestroySafe(fallbackPillarMats[i]);
+            fallbackPillarMats.Clear();
             for (int i = 0; i < ownedPropGltfs.Count; i++) ownedPropGltfs[i]?.Dispose();
             ownedPropGltfs.Clear();
         }
@@ -1494,14 +1535,24 @@ namespace BladeRift.SF4
 
         private static void CalibrateMonkeyPillar(Transform root)
         {
-            // Calibrate Dragon Monkey Pillar cleanly to 1.53m height (matching Swift DuelMonkeyPillarNode 2.25m * 0.68)
+            if (root == null) return;
+            // CRITICAL: Always reset to unit scale & active state before reading world bounds so prewarm's 0.002x micro-scale
+            // or prior calibration NEVER inflates the pillar to 4.0x (9m) or collapses it to 0.2x on rematch!
+            bool wasActive = root.gameObject.activeSelf;
+            root.localScale = Vector3.one;
+            if (!wasActive) root.gameObject.SetActive(true);
             var renderers = root.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0) return;
+            if (renderers.Length == 0)
+            {
+                if (!wasActive) root.gameObject.SetActive(false);
+                return;
+            }
             Bounds b = renderers[0].bounds;
             for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
             float h = Mathf.Max(0.2f, b.size.y);
             float sy = Mathf.Clamp(1.53f / h, 0.2f, 4f);
             root.localScale = new Vector3(1.0f, sy, 1.0f);
+            if (!wasActive) root.gameObject.SetActive(false);
         }
 
         private GameObject BuildFallbackPillar(int idx)
@@ -1521,6 +1572,7 @@ namespace BladeRift.SF4
                 m.SetFloat("_Roughness", 0.28f);
                 m.SetColor("_EmissionColor", new Color(0.45f, 0.28f, 0.05f, 1f));
                 mr.sharedMaterial = m;
+                fallbackPillarMats.Add(m);
             }
             return go;
         }

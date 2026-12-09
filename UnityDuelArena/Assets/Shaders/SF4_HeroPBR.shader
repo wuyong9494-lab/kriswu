@@ -33,6 +33,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _ImpactFlash ("Impact Flash Weight", Range(0, 1)) = 0.0
         _ShadowWorldBlend ("Shadow World Blend", Range(0, 1)) = 0.0
         _PaladinArmorMode ("XuXiao White Paladin Armor Mode (0=Off, 1=Plate, 2=Surcoat)", Float) = 0.0
+        _PreserveOutwardNormal ("Skip VFACE Flip (Outward Normals)", Float) = 0.0
     }
 
     SubShader
@@ -75,6 +76,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _ImpactFlash;
             float  _ShadowWorldBlend;
             float  _PaladinArmorMode;
+            float  _PreserveOutwardNormal;
         CBUFFER_END
         ENDHLSL
 
@@ -89,7 +91,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
-            #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma multi_compile_local_fragment _ _ALPHATEST_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
@@ -160,12 +162,12 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 V = (half3)SafeNormalize(GetWorldSpaceViewDir(IN.positionWS));
                 half3 geoN = (half3)SafeNormalize(IN.normalWS);
 
-                // CRITICAL PORTRAIT FIX: Donor photogrammetry heads (SunDeng/WuYong/Liu/Xu) contain 13-40% inverted-winding
-                // triangles whose vertex NORMALs are already 100% outward! Never flip geoN inward on skin meshes!
+                // CRITICAL PORTRAIT & WARHORSE FIX: Donor photogrammetry heads & warhorse barding/hair contain inverted-winding
+                // triangles whose vertex NORMALs are already outward! Never flip geoN inward on skin or _PreserveOutwardNormal meshes!
                 half skinWrap = max(0.0h, (half)_SkinWrap);
-                half isSkinMask = step(0.05h, skinWrap);
+                half preserveOutward = step(0.05h, max(skinWrap, (half)_PreserveOutwardNormal));
                 half3 vfaceN = IS_FRONT_VFACE(facing, geoN, -geoN);
-                geoN = (half3)SafeNormalize(lerp(vfaceN, geoN, isSkinMask));
+                geoN = (half3)SafeNormalize(lerp(vfaceN, geoN, preserveOutward));
 
                 // Always sample normal map outside divergent control flow (Metal/OpenGL gradient safety)
                 half3 rawN = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, IN.uv).rgb * 2.0h - 1.0h;
@@ -354,7 +356,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma target 3.5
             #pragma vertex ShadowVert
             #pragma fragment ShadowFrag
-            #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma multi_compile_local_fragment _ _ALPHATEST_ON
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -419,7 +421,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma target 3.5
             #pragma vertex DepthVert
             #pragma fragment DepthFrag
-            #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma multi_compile_local_fragment _ _ALPHATEST_ON
 
             struct DepthAttributes
             {
@@ -463,7 +465,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma target 3.5
             #pragma vertex DepthNormVert
             #pragma fragment DepthNormFrag
-            #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma multi_compile_local_fragment _ _ALPHATEST_ON
 
             struct DepthNormAttributes
             {

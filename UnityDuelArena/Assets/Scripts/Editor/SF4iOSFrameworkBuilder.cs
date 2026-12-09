@@ -105,14 +105,14 @@ namespace BladeRift.SF4.Editor
             pipelineAsset.supportsCameraOpaqueTexture = false;
             pipelineAsset.supportsCameraDepthTexture = false;
             pipelineAsset.maxAdditionalLightsCount = 1;
-            pipelineAsset.shadowDistance = 14f;
+            pipelineAsset.shadowDistance = 24f;
             pipelineAsset.shadowCascadeCount = 1;
 
             var pipeSO = new SerializedObject(pipelineAsset);
             SetSerializedBool(pipeSO, "m_MainLightShadowsSupported", true);
             SetSerializedInt(pipeSO, "m_MainLightShadowmapResolution", 1024);
             SetSerializedBool(pipeSO, "m_SoftShadowsSupported", true);
-            SetSerializedInt(pipeSO, "m_SoftShadowQuality", 0);
+            SetSerializedInt(pipeSO, "m_SoftShadowQuality", 1); // SoftShadowQuality.Low (0 is invalid UsePipelineSettings sentinel)
             SetSerializedInt(pipeSO, "m_MainLightRenderingMode", (int)LightRenderingMode.PerPixel);
             SetSerializedInt(pipeSO, "m_AdditionalLightsRenderingMode", (int)LightRenderingMode.PerPixel);
             SetSerializedInt(pipeSO, "m_AdditionalLightsPerObjectLimit", 1);
@@ -123,16 +123,20 @@ namespace BladeRift.SF4.Editor
             EditorUtility.SetDirty(rendererData);
             EditorUtility.SetDirty(pipelineAsset);
 
-            // Bind URP asset to GraphicsSettings AND every QualitySettings level so iOS never picks a null fallback
+            // Bind URP asset + 4-bone skinning (required by Liu Beast 21.8% & WuYong 6.6% 3-4 bone vertices!) to ALL Quality levels
             GraphicsSettings.defaultRenderPipeline = pipelineAsset;
             int prevQuality = QualitySettings.GetQualityLevel();
             for (int q = 0; q < QualitySettings.names.Length; q++)
             {
                 QualitySettings.SetQualityLevel(q, false);
                 QualitySettings.renderPipeline = pipelineAsset;
+                QualitySettings.skinWeights = SkinWeights.FourBones;
+                QualitySettings.globalTextureMipmapLimit = 0;
+                QualitySettings.anisotropicFiltering = AnisotropicFiltering.Enable;
             }
             QualitySettings.SetQualityLevel(prevQuality, false);
             QualitySettings.renderPipeline = pipelineAsset;
+            QualitySettings.skinWeights = SkinWeights.FourBones;
 
             // Guarantee UAAL AutoRotation across Portrait & Landscape in both preview and iOS export
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;

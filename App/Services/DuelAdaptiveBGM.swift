@@ -133,6 +133,12 @@ final class DuelAdaptiveBGM: NSObject {
         }
     }
 
+    var currentMode: Mode { mode }
+
+    func hasPrewarmed(theme: DuelStageTheme) -> Bool {
+        cachedStageBuffers[theme] != nil
+    }
+
     /// Awaits background loop synthesis + audio graph installation inside the loading screen so
     /// `AVAudioEngine.start()` NEVER fires mid-Round-1 and freezes frame rendering!
     func prewarmAndWait(theme: DuelStageTheme) async {
@@ -344,9 +350,10 @@ final class DuelAdaptiveBGM: NSObject {
             if type == AVAudioSession.InterruptionType.began.rawValue {
                 self.interrupted = true
                 self.stopPlayback()
-            } else if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
+            } else {
                 self.interrupted = false
-                if self.mode != .stopped && !self.isPaused && !DuelControlPreferences.shared.bgmMuted {
+                if (AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) || self.mode != .stopped)
+                    && self.mode != .stopped && !self.isPaused && !DuelControlPreferences.shared.bgmMuted {
                     self.startPlayback()
                 }
             }
@@ -370,8 +377,11 @@ final class DuelAdaptiveBGM: NSObject {
             self.stopPlayback()
             if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
                 self.interrupted = true
-            } else if self.mode != .stopped && !self.isPaused && !DuelControlPreferences.shared.bgmMuted {
-                self.startPlayback()
+            } else {
+                self.interrupted = false
+                if self.mode != .stopped && !self.isPaused && !DuelControlPreferences.shared.bgmMuted {
+                    self.startPlayback()
+                }
             }
         }
     }

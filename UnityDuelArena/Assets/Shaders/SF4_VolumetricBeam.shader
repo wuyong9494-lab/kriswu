@@ -68,8 +68,14 @@ Shader "BladeRift/URP/SF4_VolumetricBeam"
 
             half4 frag(Varyings IN) : SV_Target
             {
-                // Single pre-baked texture tap (ZERO per-pixel Hash21 SmoothNoise, ZERO SampleSceneDepth!)
-                half mask = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv).a;
+                // Lightweight animated god-ray breath + feathered UV edge falloff (ZERO expensive per-pixel noise!)
+                half edge = clamp((half)_EdgeSoftness, 0.10h, 0.48h);
+                half edgeFade = smoothstep(0.0h, edge, (half)IN.uv.x) * smoothstep(1.0h, 1.0h - edge, (half)IN.uv.x)
+                              * smoothstep(0.0h, 0.14h, (half)IN.uv.y) * smoothstep(1.0h, 0.18h, (half)IN.uv.y);
+                float2 driftUV = float2(saturate(IN.uv.x), saturate(IN.uv.y));
+                half baseMask = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, driftUV).a;
+                half breath = 0.84h + 0.16h * sin(_Time.y * (half)(abs(_ScrollSpeed.y) * 9.0 + 0.65) + (half)(IN.uv.x * _NoiseScale * 2.2));
+                half mask = baseMask * edgeFade * breath;
                 half shadowWorld = (half)saturate(_SF4GlobalShadowWorld);
                 half3 shadowTint = half3(0.24h, 0.68h, 1.35h);
                 half3 col = lerp((half3)_BeamColor.rgb, shadowTint, shadowWorld * 0.85h);

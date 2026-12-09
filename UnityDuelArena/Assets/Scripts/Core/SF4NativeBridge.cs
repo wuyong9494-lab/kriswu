@@ -17,6 +17,7 @@ namespace BladeRift.SF4
         public event Action<MatchLaunchConfig> OnLaunchRequested;
         public event Action<FighterInputState> OnHostInputUpdated;
         public event Action OnPauseToggled;
+        public event Action<bool> OnPauseStateSet;
         public event Action OnRematchRequested;
 
         [Serializable]
@@ -52,6 +53,7 @@ namespace BladeRift.SF4
             public int p1Wins;
             public int p2Wins;
             public int roundNumber;
+            public int roundTimeSeconds;
             public int comboHits;
             public int comboDamage;
             public int maxCombo;
@@ -139,7 +141,22 @@ namespace BladeRift.SF4
         }
 
         public void TogglePause(string _) => OnPauseToggled?.Invoke();
+
+        /// <summary>Explicit idempotent pause control ("1"/"true" or "0"/"false") preventing blind toggle inversion!</summary>
+        public void SetPaused(string state)
+        {
+            bool shouldPause = string.Equals(state, "1", StringComparison.Ordinal)
+                || string.Equals(state, "true", StringComparison.OrdinalIgnoreCase);
+            OnPauseStateSet?.Invoke(shouldPause);
+        }
+
         public void RequestRematch(string _) => OnRematchRequested?.Invoke();
+
+        public void HandleMemoryWarning(string _)
+        {
+            Resources.UnloadUnusedAssets();
+            GC.Collect();
+        }
 
         public void NotifyBridgeReady()
         {
@@ -150,6 +167,8 @@ namespace BladeRift.SF4
 
         public void EmitHudSnapshot(HudSnapshotPacket snapshot)
         {
+            if (float.IsNaN(snapshot.hitScreenX) || float.IsInfinity(snapshot.hitScreenX)) snapshot.hitScreenX = 0.5f;
+            if (float.IsNaN(snapshot.hitScreenY) || float.IsInfinity(snapshot.hitScreenY)) snapshot.hitScreenY = 0.5f;
 #if UNITY_IOS && !UNITY_EDITOR
             BladeRiftUnity_OnHudSnapshot(JsonUtility.ToJson(snapshot));
 #endif

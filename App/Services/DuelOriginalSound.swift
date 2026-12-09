@@ -113,6 +113,20 @@ final class DuelOriginalSound: NSObject {
         }
     }
 
+    var isPrewarmed: Bool { !voices.isEmpty }
+
+    /// Awaits background SFX buffer synthesis & voice installation inside the loading screen so
+    /// Round-1 intro foley cues NEVER drop on first launch.
+    func prewarmAndWait() async {
+        if !voices.isEmpty { return }
+        if prewarmTask == nil {
+            prewarmAsync()
+        }
+        if let pending = prewarmTask {
+            await pending.value
+        }
+    }
+
     /// Loads bundled studio Foley WAV/CAF round-robin variations (`<cue>_01.wav..04.wav`) when present,
     /// falling back cleanly to 3 subtle spectral round-robin procedural variations off the main thread.
     func prewarmAsync() {
@@ -459,9 +473,11 @@ final class DuelOriginalSound: NSObject {
             if type == AVAudioSession.InterruptionType.began.rawValue {
                 self.interrupted = true
                 self.pause()
-            } else if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
+            } else {
                 self.interrupted = false
-                self.resume()
+                if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) || self.active {
+                    self.resume()
+                }
             }
         }
     }
@@ -479,8 +495,11 @@ final class DuelOriginalSound: NSObject {
             guard let self else { return }
             self.pause()
             if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                // Rebuild audio route cleanly on speaker only when user resumes or reconnects a device;
+                // never keep `interrupted` stuck forever once active session resumes!
                 self.interrupted = true
             } else {
+                self.interrupted = false
                 self.resume()
             }
         }

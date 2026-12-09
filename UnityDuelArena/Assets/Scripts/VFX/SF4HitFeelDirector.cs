@@ -137,19 +137,44 @@ namespace BladeRift.SF4
             _ = camDistToFighters;
         }
 
-        public void StartRoundIntro(int roundNum)
+        private Light keySunLight;
+        private float baseKeySunIntensity = 2.35f;
+
+        public void SetKeySunLight(Light sun, float baseIntensity)
+        {
+            keySunLight = sun;
+            baseKeySunIntensity = Mathf.Max(0.2f, baseIntensity);
+        }
+
+        public void ResetAllTransientState()
         {
             koCinematicActive = false;
             koCinematicElapsed = 0f;
             ultimateOrbitActive = false;
             ultimateFreezeRemaining = 0f;
             slowMoRemaining = 0f;
+            introSlowMoRemaining = 0f;
             SimulationTimeScale = 1f;
+            IntroTimeScale = 1f;
+            shadowWorldBlend = 0f;
+            Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
+            if (keySunLight != null) keySunLight.intensity = baseKeySunIntensity;
+            shakeAmp = 0f;
+            rollKick = 0f;
+            fovPunch = 0f;
+            impactPulse = 0f;
+            chromaPulse = 0f;
+            smoothedCamZ = 5.45f;
+            smoothedFocus = new Vector3(0f, 1.05f, 0f);
+            ActiveBanner = "";
+        }
+
+        public void StartRoundIntro(int roundNum)
+        {
+            ResetAllTransientState();
             introRoundNumber = Mathf.Max(1, roundNum);
             introActive = true;
             introElapsed = 0f;
-            introSlowMoRemaining = 0f;
-            IntroTimeScale = 1f;
             activeIntroDuration = introRoundNumber == 1 ? Round1IntroDuration : Round2IntroDuration;
             ActiveBanner = $"第 {introRoundNumber} 回合";
         }
@@ -161,7 +186,9 @@ namespace BladeRift.SF4
             introActive = false;
             introElapsed = activeIntroDuration;
             introSlowMoRemaining = 0f;
+            slowMoRemaining = 0f;
             IntroTimeScale = 1f;
+            SimulationTimeScale = 1f;
             ActiveBanner = "";
         }
 
@@ -222,6 +249,14 @@ namespace BladeRift.SF4
             slowMoRemaining = 0f;
             ultimateFreezeRemaining = 0f;
             SimulationTimeScale = 1f;
+            shakeAmp = 0f;
+            rollKick = 0f;
+            fovPunch = 0f;
+            impactPulse = 0f;
+            chromaPulse = 0f;
+            shadowWorldBlend = 0f;
+            Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
+            if (keySunLight != null) keySunLight.intensity = baseKeySunIntensity;
             ActiveBanner = "";
         }
 
@@ -329,10 +364,14 @@ namespace BladeRift.SF4
                 }
             }
 
-            // 3. Drive live URP Global Volume + Global Shadow-World Stage Plunge!
+            // 3. Drive live URP Global Volume + Global Shadow-World Stage Plunge + Runtime KeySun Dimming!
             float targetShadow = (shadowWorldActive || ultimateOrbitActive) ? 1f : 0f;
             shadowWorldBlend = Mathf.Lerp(shadowWorldBlend, targetShadow, 1f - Mathf.Exp(-9f * unscaledDt));
             Shader.SetGlobalFloat(GlobalShadowWorldProp, shadowWorldBlend);
+            if (keySunLight != null)
+            {
+                keySunLight.intensity = Mathf.Lerp(baseKeySunIntensity, baseKeySunIntensity * 0.44f, shadowWorldBlend);
+            }
 
             impactPulse = Mathf.MoveTowards(impactPulse, 0f, unscaledDt * 3.4f);
             chromaPulse = Mathf.MoveTowards(chromaPulse, 0f, unscaledDt * 3.8f);
@@ -373,11 +412,15 @@ namespace BladeRift.SF4
 
             float sep = Mathf.Abs(p1.x - p2.x);
             float maxAir = Mathf.Max(p1.y, p2.y);
-            float targetZ = Mathf.Clamp(5.15f + Mathf.Max(0f, sep - 1.3f) * 0.34f + maxAir * 0.65f, 4.75f, 11.5f);
+            float aspect = Mathf.Clamp(MainCamera.aspect, 1.25f, 2.35f);
+            float halfTanV = Mathf.Tan(BaseFov * 0.5f * Mathf.Deg2Rad);
+            float minZForAspect = (sep * 0.5f + 1.38f) / Mathf.Max(0.32f, halfTanV * aspect);
+            float baseZ = 5.15f + Mathf.Max(0f, sep - 1.3f) * 0.34f + maxAir * 0.95f;
+            float targetZ = Mathf.Clamp(Mathf.Max(baseZ, minZForAspect), 4.75f, 11.5f);
             smoothedCamZ = Mathf.Lerp(smoothedCamZ, targetZ, 1f - Mathf.Exp(-(targetZ > smoothedCamZ ? 12f : 6f) * dt));
-            Vector3 battleLook = new Vector3((p1.x + p2.x) * 0.5f, 0.98f + maxAir * 0.45f, 0f);
+            Vector3 battleLook = new Vector3((p1.x + p2.x) * 0.5f, 0.98f + maxAir * 0.52f, 0f);
             smoothedFocus = Vector3.Lerp(smoothedFocus, battleLook, 1f - Mathf.Exp(-11f * dt));
-            Vector3 battlePos = new Vector3(smoothedFocus.x, 1.14f + (smoothedCamZ - 5.15f) * 0.07f + maxAir * 0.45f, -smoothedCamZ);
+            Vector3 battlePos = new Vector3(smoothedFocus.x, 1.14f + (smoothedCamZ - 5.15f) * 0.07f + maxAir * 0.48f, -smoothedCamZ);
 
             Vector3 camPos = battlePos;
             Vector3 lookAt = smoothedFocus;
@@ -391,7 +434,8 @@ namespace BladeRift.SF4
                 float e = 1f - Mathf.Pow(1f - Mathf.Min(1f, u * 2.2f), 3f);
                 float dir = koWinnerIdx == 0 ? 1f : -1f;
                 float ang = dir * Mathf.Lerp(0.18f, 0.34f, u);
-                float rad = Mathf.Lerp(smoothedCamZ, 3.25f, e);
+                float koMinRad = Mathf.Clamp(Mathf.Max(3.25f, sep * 0.72f), 3.25f, 6.20f);
+                float rad = Mathf.Lerp(smoothedCamZ, koMinRad, e);
                 lookAt = Vector3.Lerp(battleLook, Vector3.Lerp(winner, loser, 0.62f) + Vector3.up * (0.86f + loser.y * 0.35f), e);
                 camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(battlePos.y, 0.94f + loser.y * 0.25f, e), -Mathf.Cos(ang) * rad);
                 fov = BaseFov - 4.0f * e - fovPunch * 0.4f;
@@ -405,31 +449,33 @@ namespace BladeRift.SF4
                 {
                     float e = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / 0.42f), 3f);
                     float ang = ultimateDir * 0.40f * e;
-                    float rad = Mathf.Lerp(smoothedCamZ, 2.95f, e);
+                    float rad = Mathf.Lerp(smoothedCamZ, 3.25f + Mathf.Max(0f, caster.y) * 0.45f, e);
                     lookAt = Vector3.Lerp(battleLook, caster + Vector3.up * 1.12f, e);
-                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(battlePos.y, caster.y + 0.92f, e), -Mathf.Cos(ang) * rad);
-                    fov = BaseFov - 4.4f * e;
+                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(battlePos.y, caster.y + 0.96f, e), -Mathf.Cos(ang) * rad);
+                    fov = BaseFov - 4.0f * e;
                 }
                 else if (t < 1.25f)
                 {
                     float u = Mathf.Clamp01((t - 0.42f) / 0.83f);
                     float e = u * u * (3f - 2f * u);
                     float ang = ultimateDir * Mathf.Lerp(0.40f, -0.22f, e);
-                    float rad = Mathf.Lerp(2.95f, 3.68f, e);
+                    float rad = Mathf.Lerp(3.25f + Mathf.Max(0f, caster.y) * 0.45f, Mathf.Max(3.85f, sep * 0.75f), e);
                     lookAt = Vector3.Lerp(caster + Vector3.up * 1.08f, victim + Vector3.up * 1.02f, 0.35f + 0.30f * e);
-                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(0.92f, 1.06f, e), -Mathf.Cos(ang) * rad);
-                    fov = BaseFov - Mathf.Lerp(4.4f, 3.0f, e);
+                    // Smoothly descend from caster.y + 0.96f instead of hard 2.0m single-frame drop!
+                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(caster.y + 0.96f, 1.08f, e), -Mathf.Cos(ang) * rad);
+                    fov = BaseFov - Mathf.Lerp(4.0f, 2.8f, e);
                 }
                 else
                 {
                     float u = Mathf.Clamp01((t - 1.25f) / Mathf.Max(0.1f, ultimateOrbitDuration - 1.25f));
                     float e = u * u * (3f - 2f * u);
                     float ang = -ultimateDir * 0.22f;
+                    float endRad = Mathf.Max(3.85f, sep * 0.75f);
                     Vector3 endLook = Vector3.Lerp(caster + Vector3.up * 1.08f, victim + Vector3.up * 1.02f, 0.65f);
-                    Vector3 fromPos = new Vector3(endLook.x + Mathf.Sin(ang) * 3.68f, 1.06f, -Mathf.Cos(ang) * 3.68f);
+                    Vector3 fromPos = new Vector3(endLook.x + Mathf.Sin(ang) * endRad, 1.08f, -Mathf.Cos(ang) * endRad);
                     lookAt = Vector3.Lerp(endLook, battleLook, e);
                     camPos = Vector3.Lerp(fromPos, battlePos, e);
-                    fov = BaseFov - 3.0f * (1f - e);
+                    fov = BaseFov - 2.8f * (1f - e);
                 }
             }
             else if (introActive && introRoundNumber == 1)
@@ -442,35 +488,41 @@ namespace BladeRift.SF4
                 {
                     float u = Mathf.Clamp01(t / p1End);
                     float ang = f1 * (0.40f - 0.14f * u);
-                    float rad = (h1 == HeroId.XuXiao && u < 0.72f) ? 4.05f : 3.30f;
-                    lookAt = new Vector3(p1.x, 1.06f + Mathf.Min(2.0f, Mathf.Max(0f, p1.y)) * 0.42f, 0f);
-                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, 1.10f + Mathf.Max(0f, p1.y) * 0.28f, -Mathf.Cos(ang) * rad);
-                    fov = BaseFov - 2.6f - fovPunch * 0.6f;
+                    float xuRad = Mathf.Lerp(4.45f, 3.35f, Mathf.SmoothStep(0.66f, 0.90f, u));
+                    float airRad = 3.35f + Mathf.Max(0f, p1.y) * 0.68f;
+                    float rad = h1 == HeroId.XuXiao ? Mathf.Max(xuRad, airRad) : airRad;
+                    float airY = Mathf.Max(0f, p1.y);
+                    lookAt = new Vector3(p1.x, 1.08f + airY * (h1 == HeroId.SunDeng ? 0.88f : 0.48f), 0f);
+                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, 1.12f + airY * (h1 == HeroId.SunDeng ? 0.74f : 0.34f), -Mathf.Cos(ang) * rad);
+                    fov = BaseFov - 2.4f - fovPunch * 0.5f;
                 }
                 else if (t < p2End)
                 {
                     float localT = t - p1End;
-                    float pan = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(localT / 0.30f));
+                    float pan = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(localT / 0.28f));
                     float u = Mathf.Clamp01(localT / SF4HeroPropsDirector.P2SpotlightDur);
-                    Vector3 fromLook = new Vector3(p1.x, 1.06f, 0f);
-                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(f1 * 0.26f) * 3.30f, 1.10f, -Mathf.Cos(f1 * 0.26f) * 3.30f);
+                    Vector3 fromLook = new Vector3(p1.x, 1.08f, 0f);
+                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(f1 * 0.26f) * 3.35f, 1.12f, -Mathf.Cos(f1 * 0.26f) * 3.35f);
 
                     float ang2 = f2 * (0.40f - 0.14f * u);
-                    float rad2 = (h2 == HeroId.XuXiao && u < 0.72f) ? 4.05f : 3.30f;
-                    Vector3 toLook = new Vector3(p2.x, 1.06f + Mathf.Min(2.0f, Mathf.Max(0f, p2.y)) * 0.42f, 0f);
-                    Vector3 toPos = new Vector3(toLook.x + Mathf.Sin(ang2) * rad2, 1.10f + Mathf.Max(0f, p2.y) * 0.28f, -Mathf.Cos(ang2) * rad2);
+                    float xuRad2 = Mathf.Lerp(4.45f, 3.35f, Mathf.SmoothStep(0.66f, 0.90f, u));
+                    float airRad2 = 3.35f + Mathf.Max(0f, p2.y) * 0.68f;
+                    float rad2 = h2 == HeroId.XuXiao ? Mathf.Max(xuRad2, airRad2) : airRad2;
+                    float airY2 = Mathf.Max(0f, p2.y);
+                    Vector3 toLook = new Vector3(p2.x, 1.08f + airY2 * (h2 == HeroId.SunDeng ? 0.88f : 0.48f), 0f);
+                    Vector3 toPos = new Vector3(toLook.x + Mathf.Sin(ang2) * rad2, 1.12f + airY2 * (h2 == HeroId.SunDeng ? 0.74f : 0.34f), -Mathf.Cos(ang2) * rad2);
                     lookAt = Vector3.Lerp(fromLook, toLook, pan);
                     camPos = Vector3.Lerp(fromPos, toPos, pan);
-                    fov = BaseFov - 2.6f - fovPunch * 0.6f;
+                    fov = BaseFov - 2.4f - fovPunch * 0.5f;
                 }
                 else
                 {
                     float e = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - p2End) / (Round1IntroDuration - p2End)));
-                    Vector3 fromLook = new Vector3(p2.x, 1.06f, 0f);
-                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(f2 * 0.26f) * 3.30f, 1.10f, -Mathf.Cos(f2 * 0.26f) * 3.30f);
+                    Vector3 fromLook = new Vector3(p2.x, 1.08f, 0f);
+                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(f2 * 0.26f) * 3.35f, 1.12f, -Mathf.Cos(f2 * 0.26f) * 3.35f);
                     lookAt = Vector3.Lerp(fromLook, battleLook, e);
                     camPos = Vector3.Lerp(fromPos, battlePos, e);
-                    fov = BaseFov - 2.6f * (1f - e);
+                    fov = BaseFov - 2.4f * (1f - e);
                 }
             }
 
@@ -488,6 +540,18 @@ namespace BladeRift.SF4
                 MainCamera.transform.Rotate(0f, 0f, rollKick, Space.Self);
             }
             MainCamera.fieldOfView = Mathf.Clamp(fov, 26f, 44f);
+        }
+
+        private void OnDestroy()
+        {
+            Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
+            if (postVolume != null && postVolume.sharedProfile != null)
+            {
+                var p = postVolume.sharedProfile;
+                postVolume.sharedProfile = null;
+                if (Application.isPlaying) Destroy(p);
+                else DestroyImmediate(p);
+            }
         }
     }
 }

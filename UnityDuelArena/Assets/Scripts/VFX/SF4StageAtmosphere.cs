@@ -53,9 +53,16 @@ namespace BladeRift.SF4
             shadowAccentLight.enabled = shadowBlend > 0.02f;
         }
 
+        public void SetParticlesPaused(bool paused)
+        {
+            if (ambientParticles == null) return;
+            if (paused) ambientParticles.Pause(true);
+            else ambientParticles.Play(true);
+        }
+
         private void Update()
         {
-            if (stageLocalLights.Count == 0) return;
+            if (SF4CombatEngine.IsGloballyPaused || stageLocalLights.Count == 0) return;
             float t = Time.time;
             for (int i = 0; i < stageLocalLights.Count; i++)
             {
@@ -77,6 +84,10 @@ namespace BladeRift.SF4
         private void OnDestroy()
         {
             ClearStageExtras();
+            if (RenderSettings.customReflectionTexture == activeCubemap)
+            {
+                RenderSettings.customReflectionTexture = null;
+            }
             SafeDestroy(activeCubemap);
             SafeDestroy(particleMat);
             SafeDestroy(softDotTex);

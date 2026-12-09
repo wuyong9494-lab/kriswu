@@ -284,7 +284,7 @@ namespace BladeRift.SF4
                         armorStart = hasArmor ? 7 : -1, armorEnd = hasArmor ? st + 4 : -1,
                         lungeSpeed = lunge, lungeStartTick = 5, lungeEndTick = st + 6,
                         knocksDown = true, breaksBlock = true,
-                        isHigh = hero == HeroId.SunDeng || hero == HeroId.XuXiao
+                        isHigh = false
                     };
                 }
                 case MoveId.WeaponForward:
@@ -567,7 +567,7 @@ namespace BladeRift.SF4
                     {
                         move = move, startup = 22, active = 12, recovery = 26,
                         damage = 480, hitStop = 11, stunTicks = 44, blockStunTicks = 18, hitCount = 1,
-                        knockback = 2.05f, armorStart = 0, armorEnd = 30, invulnEnd = 18,
+                        knockback = 2.05f, armorStart = 0, armorEnd = 30, invulnEnd = 24,
                         lungeSpeed = 2.60f, lungeStartTick = 4, lungeEndTick = 22,
                         knocksDown = true, breaksBlock = true, isShadowSkill = true, hitsDowned = true
                     };

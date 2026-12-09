@@ -650,8 +650,8 @@ namespace BladeRift.SF4
                 {
                     int a = i * stride + j;
                     int b = (i + 1) * stride + j;
-                    tris[ti++] = a; tris[ti++] = b; tris[ti++] = a + 1;
-                    tris[ti++] = a + 1; tris[ti++] = b; tris[ti++] = b + 1;
+                    tris[ti++] = a; tris[ti++] = a + 1; tris[ti++] = b;
+                    tris[ti++] = a + 1; tris[ti++] = b + 1; tris[ti++] = b;
                 }
             }
             var m = new Mesh { name = "SF4_Torus" };

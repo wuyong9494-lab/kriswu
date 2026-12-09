@@ -345,11 +345,16 @@ final class DuelHighlightRecorder: NSObject, ObservableObject {
     }
 
     private static func topViewController() -> UIViewController? {
-        UIApplication.shared.connectedScenes
+        let hostWindow = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role != .windowExternalDisplayNonInteractive }
             .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
-            .rootViewController
+            .first { $0.isKeyWindow && !DuelUnityRuntime.isUnityWindowStatic($0) }
+        var top = hostWindow?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
     }
 }
 

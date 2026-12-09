@@ -62,7 +62,7 @@ namespace BladeRift.SF4
 
         private void LateUpdate()
         {
-            if (!initialized || joints.Count == 0) return;
+            if (SF4CombatEngine.IsGloballyPaused || !initialized || joints.Count == 0) return;
 
             float dt = Mathf.Min(0.05f, Time.unscaledDeltaTime);
             if (dt <= 0.0001f) return;

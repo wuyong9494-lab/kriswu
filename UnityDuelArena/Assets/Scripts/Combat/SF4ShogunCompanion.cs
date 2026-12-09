@@ -83,6 +83,7 @@ namespace BladeRift.SF4
         private static readonly int RimIntensityProp = Shader.PropertyToID("_RimIntensity");
         private static readonly int ShadowBlendProp = Shader.PropertyToID("_ShadowWorldBlend");
         private static readonly int ImpactFlashProp = Shader.PropertyToID("_ImpactFlash");
+        private static readonly int EmissionColorProp = Shader.PropertyToID("_EmissionColor");
 
         private SF4ShogunCompanion(
             GameObject root,
@@ -96,6 +97,18 @@ namespace BladeRift.SF4
             legacyAnim = anim;
             inkSmoke = smoke;
             ownedGltf = ownedImport;
+            if (smoke != null)
+            {
+                var psr = smoke.GetComponent<ParticleSystemRenderer>();
+                if (psr != null && psr.sharedMaterial != null) ownedMaterials.Add(psr.sharedMaterial);
+            }
+        }
+
+        public void SetParticlesPaused(bool paused)
+        {
+            if (inkSmoke == null) return;
+            if (paused) inkSmoke.Pause(true);
+            else if (Root != null && Root.activeInHierarchy) inkSmoke.Play(true);
         }
 
         public static async Task<SF4ShogunCompanion> CreateAsync(Transform parent, int sideIndex, string glbPath)
@@ -292,6 +305,7 @@ namespace BladeRift.SF4
             currentZ = 0.84f;
             shadowStepFade = 0f;
             Root.SetActive(true);
+            Root.transform.localScale = Vector3.one;
             Root.transform.position = new Vector3(WorldX, 0f, currentZ);
             Root.transform.rotation = Quaternion.Euler(0f, Facing >= 0f ? 90f : -90f, 0f);
             DriveClip("idle", idlePhaseOffset);
@@ -334,6 +348,7 @@ namespace BladeRift.SF4
         {
             if (Root == null) return;
             Root.SetActive(true);
+            Root.transform.localScale = Vector3.one;
             Facing = facing;
             float u = Mathf.Clamp01(localT / 0.65f);
             float ease = 1f - Mathf.Pow(1f - u, 3f);
@@ -376,6 +391,7 @@ namespace BladeRift.SF4
             hitContactPt = Vector3.zero;
             if (Root == null || owner == null || opponent == null) return false;
             if (!Root.activeSelf) Root.SetActive(true);
+            if (Root.transform.localScale != Vector3.one) Root.transform.localScale = Vector3.one;
 
             bool ownerInCinematicMove = owner.CurrentMove == MoveId.Phase2Ultimate
                 || owner.CurrentMove == MoveId.ThrowForward
@@ -668,8 +684,8 @@ namespace BladeRift.SF4
             Color eyeCol = isCrimson ? new Color(2.8f, 0.42f, 0.30f, 1f) : new Color(0.55f, 2.35f, 2.85f, 1f);
             for (int i = 0; i < eyeMaterials.Count; i++)
             {
-                if (eyeMaterials[i] != null && eyeMaterials[i].HasProperty("_EmissionColor"))
-                    eyeMaterials[i].SetColor("_EmissionColor", eyeCol);
+                if (eyeMaterials[i] != null && eyeMaterials[i].HasProperty(EmissionColorProp))
+                    eyeMaterials[i].SetColor(EmissionColorProp, eyeCol);
             }
             if (inkSmoke != null)
             {
@@ -908,11 +924,12 @@ namespace BladeRift.SF4
                 float halfW = Mathf.Lerp(0.026f, 0.004f, u);
                 float halfT = Mathf.Lerp(0.010f, 0.002f, u);
                 Vector3 c = new Vector3(x, y, z);
-                verts.Add(c + new Vector3(-halfW * 0.4f, 0f, halfT));
-                verts.Add(c + new Vector3( halfW * 0.4f, halfW * 0.6f, 0f));
-                verts.Add(c + new Vector3(-halfW * 0.4f, 0f, -halfT));
-                verts.Add(c + new Vector3( halfW * 0.4f, -halfW * 0.6f, 0f));
+                verts.Add(c + new Vector3(-side * halfW * 0.4f, 0f, halfT));
+                verts.Add(c + new Vector3( side * halfW * 0.4f, halfW * 0.6f, 0f));
+                verts.Add(c + new Vector3(-side * halfW * 0.4f, 0f, -halfT));
+                verts.Add(c + new Vector3( side * halfW * 0.4f, -halfW * 0.6f, 0f));
             }
+            bool flip = side < 0f;
             for (int i = 0; i < steps; i++)
             {
                 int a = i * 4;
@@ -920,8 +937,16 @@ namespace BladeRift.SF4
                 for (int f = 0; f < 4; f++)
                 {
                     int fn = (f + 1) % 4;
-                    tris.Add(a + f); tris.Add(b + f); tris.Add(b + fn);
-                    tris.Add(a + f); tris.Add(b + fn); tris.Add(a + fn);
+                    if (!flip)
+                    {
+                        tris.Add(a + f); tris.Add(b + f); tris.Add(b + fn);
+                        tris.Add(a + f); tris.Add(b + fn); tris.Add(a + fn);
+                    }
+                    else
+                    {
+                        tris.Add(a + f); tris.Add(b + fn); tris.Add(b + f);
+                        tris.Add(a + f); tris.Add(a + fn); tris.Add(b + fn);
+                    }
                 }
             }
             var m = new Mesh { name = "SF4_KuwaGataHorn" };

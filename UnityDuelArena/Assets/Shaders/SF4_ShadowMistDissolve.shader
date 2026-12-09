@@ -72,15 +72,15 @@ Shader "BladeRift/URP/SF4_ShadowMistDissolve"
                 half cut = noise - _Dissolve;
                 clip(cut);
 
-                half3 N = normalize(IN.normalWS);
-                half3 V = normalize(GetWorldSpaceViewDir(IN.positionWS));
+                half3 N = (half3)SafeNormalize(IN.normalWS);
+                half3 V = (half3)SafeNormalize(GetWorldSpaceViewDir(IN.positionWS));
                 Light mainLight = GetMainLight();
-                half ndl = saturate(dot(N, mainLight.direction)) * 0.55h + 0.45h;
+                half ndl = saturate(dot(N, (half3)mainLight.direction)) * 0.55h + 0.45h;
 
                 half3 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv).rgb * _BaseColor.rgb * ndl;
-                half fresnel = pow(1.0h - saturate(dot(N, V)), _RimPower);
+                half fresnel = pow(max(1e-4h, 1.0h - saturate(dot(N, V))), _RimPower);
                 half edgeBurn = 1.0h - smoothstep(0.0h, _EdgeWidth, cut);
-                half3 hdrCol = tex + _RimColor.rgb * (fresnel * 1.15h + edgeBurn * 2.1h);
+                half3 hdrCol = min(tex + _RimColor.rgb * (fresnel * 1.15h + edgeBurn * 2.1h), half3(4.5h, 4.5h, 4.5h));
                 return half4(hdrCol, 1.0h);
             }
             ENDHLSL

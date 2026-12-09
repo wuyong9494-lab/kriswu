@@ -1444,8 +1444,14 @@ namespace BladeRift.SF4.Editor
             using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
             {
                 h.PrepareCleanBout(1.18f);
+                // Neutral at 1.18m must report 0 (neutral Weapon executes Jab, never false-glows "前投"!)
+                if (h.Engine.LastHudSnapshot.p1ThrowMode != 0)
+                    errors.Add($"ThrowMode-Neutral FAILED: expected p1ThrowMode=0 at neutral sep=1.18m, got {h.Engine.LastHudSnapshot.p1ThrowMode}!");
+
+                // Holding forward at 1.18m shows p1ThrowMode == 1 ("前投")
+                h.Engine.StepDeterministicIntroFrame(1f / 60f, new FighterInputState { moveX = 1 });
                 if (h.Engine.LastHudSnapshot.p1ThrowMode != 1)
-                    errors.Add($"ThrowMode FAILED: expected p1ThrowMode=1 at sep=1.18m, got {h.Engine.LastHudSnapshot.p1ThrowMode}!");
+                    errors.Add($"ThrowMode-Forward FAILED: expected p1ThrowMode=1 when holding forward at sep=1.18m, got {h.Engine.LastHudSnapshot.p1ThrowMode}!");
 
                 // Holding back at 1.18m shows p1ThrowMode == 2 ("背投")
                 h.Engine.StepDeterministicIntroFrame(1f / 60f, new FighterInputState { moveX = -1 });
@@ -1609,6 +1615,201 @@ namespace BladeRift.SF4.Editor
                         errors.Add($"XuXiao Paladin Cape Audit FAILED: Cape bone did not billow during dash (delta={capeDelta:F2} deg)!");
                     Debug.Log($"[SF4AutoTest] 8/9. SunDeng Face & XuXiao Paladin Cape verified: sunSkin={foundSunSkinMat}, sunHeadNoShadow={foundSunHeadNoShadow}, paladinMat={foundPaladinMat}, capeBillow={capeDelta:F1} deg");
                 }
+            }
+
+            // -----------------------------------------------------------------
+            // 10. Deep-Audit P0: Real `prewarmFrames = 3` Prop Scale Preservation (Companion 1.0x & Pillar ~1.53m!)
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot, prewarmFrames: 3))
+            {
+                for (int f = 0; f < 8; f++)
+                {
+                    h.Engine.StepDeterministicIntroFrame(1f / 60f);
+                }
+                var comp = h.Props.GetCompanion(0);
+                if (comp == null || comp.Root == null)
+                {
+                    errors.Add("PrewarmPropScale FAILED: WuYong companion missing after prewarmFrames=3!");
+                }
+                else
+                {
+                    Vector3 s = comp.Root.transform.localScale;
+                    if (s.x < 0.95f || s.y < 0.95f || s.z < 0.95f)
+                    {
+                        errors.Add($"PrewarmPropScale FAILED: WuYong companion stuck at micro scale {s} after prewarmFrames=3!");
+                    }
+                }
+                h.Props.ShowSunDengPillar(1, 0.5f, 1.5f, h.Vfx);
+                var pillar = h.Props.GetMonkeyPillar(1);
+                if (pillar == null || !pillar.activeSelf)
+                {
+                    errors.Add("PrewarmPropScale FAILED: SunDeng pillar missing/inactive after prewarmFrames=3!");
+                }
+                else
+                {
+                    var rends = pillar.GetComponentsInChildren<Renderer>(true);
+                    if (rends.Length > 0)
+                    {
+                        Bounds b = rends[0].bounds;
+                        for (int r = 1; r < rends.Length; r++) b.Encapsulate(rends[r].bounds);
+                        if (b.size.y < 1.15f || b.size.y > 1.95f)
+                        {
+                            errors.Add($"PrewarmPropScale FAILED: SunDeng pillar height corrupted to {b.size.y:F2}m (expected ~1.53m) after prewarmFrames=3!");
+                        }
+                        Debug.Log($"[SF4AutoTest] 10. Real prewarmFrames=3 verified: companionScale={comp?.Root?.transform.localScale}, pillarHeight={b.size.y:F2}m");
+                    }
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // 11 & 12. Deep-Audit P0: Sun Deng Perched Anti-Air Clears `IsMonkeyPerched` + Unblockable Heavy Clears `IsGuarding`
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                // 11. Perched Sun Deng hit by anti-air WeaponUp must immediately clear IsMonkeyPerched & land cleanly!
+                h.PrepareCleanBout(1.22f);
+                bool hitPerched = false;
+                bool snappedBackHigh = false;
+                int perchedStartHp = h.P2.Health;
+                for (int t = 0; t < 75; t++)
+                {
+                    FighterInputState p1In = t == 4 ? new FighterInputState { weaponPressed = true, vertical = 1 } : default;
+                    FighterInputState p2In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.P2.Health < perchedStartHp)
+                    {
+                        if (!hitPerched)
+                        {
+                            hitPerched = true;
+                            if (h.P2.IsMonkeyPerched)
+                                errors.Add("PerchedAntiAir FAILED: IsMonkeyPerched remained true after SunDeng was anti-aired!");
+                        }
+                        else if (h.P2.IsMonkeyPerched)
+                        {
+                            snappedBackHigh = true;
+                        }
+                    }
+                }
+                if (!hitPerched || snappedBackHigh || h.P2.transform.position.y > 0.08f)
+                    errors.Add($"PerchedAntiAir FAILED: hitPerched={hitPerched}, snappedBack={snappedBackHigh}, endY={h.P2.transform.position.y:F2}m!");
+
+                // 12. Unblockable Heavy hitting a guarding defender MUST clear IsGuarding on hitstun!
+                h.PrepareCleanBout(1.30f);
+                h.P2.GuardLockoutTicks = 0;
+                bool sawHeavyStun = false;
+                bool stillGuardingInStun = false;
+                for (int t = 0; t < 55; t++)
+                {
+                    var p1In = t == 4 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    var p2In = new FighterInputState { guardHeld = true };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.P2.StunTicks > 0 && h.P2.Health < h.P2.MaxHealth)
+                    {
+                        sawHeavyStun = true;
+                        if (h.P2.IsGuarding) stillGuardingInStun = true;
+                    }
+                }
+                if (!sawHeavyStun || stillGuardingInStun)
+                    errors.Add($"UnblockableGuardClear FAILED: sawStun={sawHeavyStun}, stillGuardingInStun={stillGuardingInStun}!");
+
+                // 16. Neutral GuardMeter regeneration check
+                h.PrepareCleanBout(2.20f);
+                h.P1.GuardMeter = 400;
+                for (int t = 0; t < 25; t++) h.Engine.StepDeterministicFixedTick(default, default);
+                if (h.P1.GuardMeter <= 430)
+                    errors.Add($"NeutralGuardRegen FAILED: GuardMeter remained {h.P1.GuardMeter} after 25 neutral ticks (expected >430)!");
+                Debug.Log($"[SF4AutoTest] 11/12/16. PerchedAntiAir, UnblockableGuardClear & NeutralGuardRegen verified (guard={h.P1.GuardMeter})");
+            }
+
+            // -----------------------------------------------------------------
+            // 13. Deep-Audit P0: Armored Revive Clears CurrentMove, Velocity & Grounds Y=0
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot))
+            {
+                h.PrepareCleanBout(1.28f);
+                h.P2.Health = 35;
+                bool checkedReviveFrame = false;
+                for (int t = 0; t < 50; t++)
+                {
+                    // Xu Xiao begins armored Heavy at t=0 (armorStart=8..28); Wu Yong lands Jab mid-armor!
+                    var p2In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    var p1In = t == 4 ? new FighterInputState { weaponPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.P2.HasUsedDarkIncarnation && !checkedReviveFrame)
+                    {
+                        checkedReviveFrame = true;
+                        if (h.P2.CurrentMove != MoveId.None || h.P2.Velocity.magnitude > 0.05f || Mathf.Abs(h.P2.transform.position.y) > 0.02f)
+                        {
+                            errors.Add($"ArmoredRevive FAILED: move={h.P2.CurrentMove}, vel={h.P2.Velocity}, y={h.P2.transform.position.y:F3}!");
+                        }
+                    }
+                }
+                if (!checkedReviveFrame)
+                    errors.Add("ArmoredRevive FAILED: Dark Incarnation did not trigger during armored Heavy!");
+                Debug.Log($"[SF4AutoTest] 13. ArmoredRevive state cleanup verified: triggered={checkedReviveFrame}");
+            }
+
+            // -----------------------------------------------------------------
+            // 14. Deep-Audit P0: Simultaneous Double KO & 99s Round Timeout Resolution
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.SunDeng, HeroId.SunDeng, assetRoot))
+            {
+                // 14A. Simultaneous KickForward trade -> true Double KO -> both get +1 win & advance to Round 2!
+                h.PrepareCleanBout(1.12f);
+                h.P1.Health = 30;
+                h.P2.Health = 30;
+                h.P1.GuardLockoutTicks = 20;
+                h.P2.GuardLockoutTicks = 20;
+                bool sawDoubleKo = false;
+                for (int t = 0; t < 110; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { kickPressed = true, moveX = 1 } : default;
+                    var p2In = t == 0 ? new FighterInputState { kickPressed = true, moveX = -1 } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.Engine.IsKoSequenceActive && h.P1.Health == 0 && h.P2.Health == 0) sawDoubleKo = true;
+                }
+                if (!sawDoubleKo || h.Engine.Wins[0] != 1 || h.Engine.Wins[1] != 1 || h.Engine.RoundNumber != 2)
+                    errors.Add($"DoubleKO FAILED: sawDoubleKo={sawDoubleKo}, wins={h.Engine.Wins[0]}-{h.Engine.Wins[1]}, round={h.Engine.RoundNumber}!");
+
+                // 14B. 99s Round Timeout awards round cleanly to higher HP% fighter!
+                h.PrepareCleanBout(2.00f);
+                h.P1.Health = 4200;
+                h.P2.Health = 2100;
+                h.Engine.SetRoundTimerTicks(2);
+                for (int t = 0; t < 80; t++)
+                {
+                    h.Engine.StepDeterministicFixedTick(default, default);
+                }
+                if (!h.Engine.IsMatchOver || h.Engine.WinnerIndex != 0 || h.Engine.Wins[0] != 2)
+                    errors.Add($"RoundTimeout FAILED: matchOver={h.Engine.IsMatchOver}, winner={h.Engine.WinnerIndex}, wins={h.Engine.Wins[0]}-{h.Engine.Wins[1]}!");
+                Debug.Log($"[SF4AutoTest] 14. Simultaneous Double KO & 99s Round Timeout verified (final wins={h.Engine.Wins[0]}-{h.Engine.Wins[1]})");
+            }
+
+            // -----------------------------------------------------------------
+            // 15. Deep-Audit P0: Liu Quanwei Beast -> Rematch Clean Rest-Pose & `lastTapTick` Reset (No Phantom Dash!)
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.LiuQuanwei, HeroId.SunDeng, assetRoot))
+            {
+                h.PrepareCleanBout(1.80f, p1Beast: true);
+                if (!h.P1.IsBeastForm) errors.Add("LiuBeastRematch SETUP FAILED: P1 did not transform to Beast!");
+                // Prime a forward tap right before rematch
+                h.Engine.StepDeterministicFixedTick(new FighterInputState { moveX = 1 }, default);
+                h.Engine.TriggerRematch();
+                if (h.HitFeel.IsIntroActive)
+                {
+                    h.HitFeel.SkipIntro();
+                    h.Props.EndIntroAndCleanup(h.Engine.Fighters);
+                }
+                // Single tap forward immediately after rematch must walk (NEVER trigger phantom DashForward from stale lastTapTick!)
+                h.Engine.StepDeterministicFixedTick(new FighterInputState { moveX = 1 }, default);
+                float humanPelvisY = h.P1.PelvisTransform != null ? h.P1.PelvisTransform.position.y : 1f;
+                if (h.P1.IsBeastForm)
+                    errors.Add("LiuBeastRematch FAILED: Liu stayed in Beast form after TriggerRematch()!");
+                if (h.P1.CurrentMove == MoveId.DashForward)
+                    errors.Add("RematchTapReset FAILED: Single forward tap after Rematch triggered phantom DashForward!");
+                if (humanPelvisY < 0.68f)
+                    errors.Add($"LiuBeastRematch FAILED: Human pelvis collapsed to {humanPelvisY:F3}m after Beast->Human reset!");
+                Debug.Log($"[SF4AutoTest] 15. Liu Beast->Rematch rest-pose & lastTapTick reset verified: isBeast={h.P1.IsBeastForm}, pelvisY={humanPelvisY:F2}m, move={h.P1.CurrentMove}");
             }
         }
 

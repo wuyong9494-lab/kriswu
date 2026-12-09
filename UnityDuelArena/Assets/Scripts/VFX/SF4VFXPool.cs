@@ -601,17 +601,18 @@ namespace BladeRift.SF4
             SpawnSlash3D(footPos + new Vector3(facing * 0.18f, 0.02f, 0f), rot, windEdge, scale, 0.19f, wide: false);
         }
 
+        private static readonly float[] BeastClawYOffsets = { 0.16f, 0.0f, -0.15f };
+        private static readonly float[] BeastClawRollOffsets = { -18f, -12f, -6f };
+
         public void SpawnBeastClawRip(Vector3 origin, float facing, bool heavy = false)
         {
             Color clawEdge = heavy ? new Color(0.95f, 0.36f, 2.25f, 1f) : new Color(0.76f, 0.38f, 2.05f, 1f);
             float baseScale = heavy ? 0.68f : 0.56f;
             float dur = heavy ? 0.24f : 0.19f;
-            float[] yOffsets = { 0.16f, 0.0f, -0.15f };
-            float[] rollOffsets = { -18f, -12f, -6f };
             for (int i = 0; i < 3; i++)
             {
-                Vector3 pos = origin + new Vector3(facing * (0.34f + i * 0.03f), yOffsets[i], -0.04f * i);
-                Quaternion rot = Quaternion.Euler(-10f + i * 6f, facing >= 0f ? 0f : 180f, rollOffsets[i]);
+                Vector3 pos = origin + new Vector3(facing * (0.34f + i * 0.03f), BeastClawYOffsets[i], -0.04f * i);
+                Quaternion rot = Quaternion.Euler(-10f + i * 6f, facing >= 0f ? 0f : 180f, BeastClawRollOffsets[i]);
                 SpawnSlash3D(pos, rot, clawEdge, baseScale * (i == 1 ? 1.08f : 0.92f), dur, wide: false);
             }
             SpawnShadowSmokePlume(origin + new Vector3(facing * 0.34f, 0f, 0f), clawEdge, smokeCount: heavy ? 8 : 5, emberCount: heavy ? 12 : 7, spreadRadius: 0.44f);
@@ -1091,6 +1092,78 @@ namespace BladeRift.SF4
             m.triangles = new[] { 0, 2, 1, 0, 3, 2 };
             m.RecalculateNormals();
             return m;
+        }
+
+        public void ClearAll()
+        {
+            DeactivatePool(slashPool);
+            DeactivatePool(shockRingPool);
+            DeactivatePool(flashCorePool);
+            DeactivatePool(ringPool);
+            DeactivatePool(inkPool);
+            DeactivatePool(lightningPool);
+            DeactivatePool(cloudPool);
+            DeactivatePool(beamPool);
+            DeactivatePool(fissurePool);
+            if (gpuSparkSystem != null) gpuSparkSystem.Clear(true);
+            if (gpuShadowSmokeSystem != null) gpuShadowSmokeSystem.Clear(true);
+            if (gpuEmberSystem != null) gpuEmberSystem.Clear(true);
+        }
+
+        public void SetParticlesPaused(bool paused)
+        {
+            SetParticlePause(gpuSparkSystem, paused);
+            SetParticlePause(gpuShadowSmokeSystem, paused);
+            SetParticlePause(gpuEmberSystem, paused);
+        }
+
+        private static void SetParticlePause(ParticleSystem ps, bool paused)
+        {
+            if (ps == null) return;
+            if (paused) ps.Pause(true);
+            else ps.Play(true);
+        }
+
+        private static void DeactivatePool(List<ActiveInstance> pool)
+        {
+            if (pool == null) return;
+            for (int i = 0; i < pool.Count; i++)
+            {
+                var inst = pool[i];
+                if (inst == null) continue;
+                inst.active = false;
+                inst.age = 0f;
+                if (inst.go != null && inst.go.activeSelf) inst.go.SetActive(false);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            DestroySafe(slashMat);
+            DestroySafe(shockRingMat);
+            DestroySafe(flashCoreMat);
+            DestroySafe(ringMat);
+            DestroySafe(inkFlipbookMat);
+            DestroySafe(lightningBoltMat);
+            DestroySafe(cloudFlipbookMat);
+            DestroySafe(beamMat);
+            DestroySafe(fissureMat);
+            DestroySafe(sparkStreakTex);
+            DestroySafe(steelGlintTex);
+            DestroySafe(energyRingTex);
+            DestroySafe(lightningCoreTex);
+            DestroySafe(quadMesh);
+            if (lightningBoltMeshes != null)
+            {
+                for (int i = 0; i < lightningBoltMeshes.Length; i++) DestroySafe(lightningBoltMeshes[i]);
+            }
+        }
+
+        private static void DestroySafe(UnityEngine.Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Destroy(obj);
+            else DestroyImmediate(obj);
         }
     }
 }

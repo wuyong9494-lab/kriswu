@@ -25,6 +25,7 @@ Shader "BladeRift/URP/SF4_Unlit"
             #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_local_fragment _ _ALPHATEST_ON
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
@@ -62,10 +63,9 @@ Shader "BladeRift/URP/SF4_Unlit"
             half4 frag(Varyings IN) : SV_Target
             {
                 half4 col = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv) * _BaseColor;
-                if (_AlphaClip > 0.5h)
-                {
+                #ifdef _ALPHATEST_ON
                     clip(col.a - _Cutoff);
-                }
+                #endif
                 // Plunge sky backdrop into dramatic SF4 Shadow-World midnight indigo when Shadow Form activates
                 half sw = saturate((half)_SF4GlobalShadowWorld);
                 half luma = dot(col.rgb, half3(0.2126h, 0.7152h, 0.0722h));

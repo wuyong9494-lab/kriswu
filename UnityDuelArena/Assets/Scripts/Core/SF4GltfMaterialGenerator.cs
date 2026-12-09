@@ -218,9 +218,11 @@ namespace BladeRift.SF4
             }
 
             Color emissive = ReadSafeEmissive(gltfMaterial);
-            bool hasEmissiveColor = emissive.r > 0.001f || emissive.g > 0.001f || emissive.b > 0.001f;
+            bool isWarhorseGold = lower.Contains("legion_barding_gold");
+            bool isWarhorseOutward = lower.Contains("legion_barding") || lower.Contains("legion_horsehair");
+            bool hasEmissiveColor = !isWarhorseGold && (emissive.r > 0.001f || emissive.g > 0.001f || emissive.b > 0.001f);
             bool isFireOrLantern = lower.Contains("ember") || lower.Contains("lantern") || lower.Contains("glow") || lower.Contains("fire");
-            if (gltfMaterial.EmissiveTexture != null && gltfMaterial.EmissiveTexture.index >= 0)
+            if (!isWarhorseGold && gltfMaterial.EmissiveTexture != null && gltfMaterial.EmissiveTexture.index >= 0)
             {
                 AssignTexture(mat, EmissionMapId, gltfMaterial.EmissiveTexture.index, gltf, applyST: false);
                 mat.SetColor(EmissionColorId, hasEmissiveColor ? emissive * (isFireOrLantern ? 1.50f : 1.10f) : Color.white);
@@ -254,6 +256,7 @@ namespace BladeRift.SF4
             mat.SetFloat("_ImpactFlash", 0f);
             mat.SetFloat("_ShadowWorldBlend", 0f);
             mat.SetFloat("_PaladinArmorMode", isXuXiaoPlate ? 1.0f : (isXuXiaoSurcoat ? 2.0f : 0.0f));
+            mat.SetFloat("_PreserveOutwardNormal", isWarhorseOutward ? 1.0f : 0.0f);
             mat.SetFloat(IsStageId, isHero ? 0.0f : 1.0f);
             mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);
 

@@ -105,9 +105,19 @@ final class DuelSourceControlsView: UIView {
     var gamepadConnected = false {
         didSet {
             guard gamepadConnected != oldValue else { return }
+            if !gamepadConnected { lastInputWasTouch = true }
             for action in Action.allCases { refresh(action) }
             refreshStickDirection()
         }
+    }
+
+    /// Marks physical controller/keyboard activity so the optional "hide touch controls on gamepad"
+    /// preference fades virtual controls out until the player touches the screen again.
+    func notePeripheralInputUsed() {
+        guard lastInputWasTouch else { return }
+        lastInputWasTouch = false
+        for action in Action.allCases { refresh(action) }
+        refreshStickDirection()
     }
     private(set) var obscuredActions: Set<Action> = []
 
@@ -579,6 +589,11 @@ final class DuelSourceControlsView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !lastInputWasTouch {
+            lastInputWasTouch = true
+            for action in Action.allCases { refresh(action) }
+            refreshStickDirection()
+        }
         var initial = touches
         // UIKit can dispatch the two fingers of a chord to different children.
         // Apply the simultaneous stick direction before the first weapon press.

@@ -36,12 +36,12 @@ namespace BladeRift.SF4
         private Light keySunLight;
         private readonly List<GltfImport> activeGltfImports = new();
         private bool isLoadingMatch;
+        private MatchLaunchConfig? queuedLaunchConfig;
 
         private void Awake()
         {
             Application.targetFrameRate = 60;
             QualitySettings.vSyncCount = 0;
-            Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
 #if !UNITY_EDITOR && UNITY_IOS
             // Cap 3D render target height to ~864p on 3x Retina iPhones (saves ~50% Metal pixel fillrate while SwiftUI HUD stays native 3x!)
@@ -170,11 +170,21 @@ namespace BladeRift.SF4
 
         private async void HandleLaunchRequested(MatchLaunchConfig cfg)
         {
-            if (isLoadingMatch) return;
+            if (isLoadingMatch)
+            {
+                // Queue latest launch config instead of silently dropping rapid Exit -> Re-enter!
+                queuedLaunchConfig = cfg;
+                return;
+            }
             isLoadingMatch = true;
             try
             {
                 Application.targetFrameRate = 60;
+                // Halt CombatEngine & clear transient state BEFORE destroying active fighters to prevent MissingReferenceException!
+                combatEngine?.ResetBeforeReload();
+                vfxPool?.ClearAll();
+                hitFeel?.ResetAllTransientState();
+
                 ApplyStageLightingPreset(cfg.stageTheme);
                 stageAtmosphere.ConfigureForStage(cfg.stageTheme);
 
@@ -194,6 +204,12 @@ namespace BladeRift.SF4
 
                 await propsDirector.PreloadForFightersAsync(p1, p2, assetRoot);
 
+                if (queuedLaunchConfig.HasValue)
+                {
+                    // Superseded mid-load — skip starting stale match and immediately reload latest request in finally!
+                    return;
+                }
+
                 combatEngine.BeginMatch(cfg, p1, p2, hitFeel, vfxPool, stageAtmosphere, propsDirector, prewarmFrames: 3);
             }
             catch (Exception ex)
@@ -203,6 +219,12 @@ namespace BladeRift.SF4
             finally
             {
                 isLoadingMatch = false;
+                if (queuedLaunchConfig.HasValue)
+                {
+                    var next = queuedLaunchConfig.Value;
+                    queuedLaunchConfig = null;
+                    HandleLaunchRequested(next);
+                }
             }
         }
 
@@ -247,6 +269,7 @@ namespace BladeRift.SF4
                     RenderSettings.fogColor = new Color(0.24f, 0.19f, 0.15f, 1f);
                     break;
             }
+            hitFeel?.SetKeySunLight(keySunLight, keySunLight.intensity);
             DynamicGI.UpdateEnvironment();
         }
 

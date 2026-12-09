@@ -58,8 +58,8 @@ Shader "BladeRift/URP/SF4_SkyBeam"
                 OUT.uv = IN.uv;
                 float3 nWS = SafeNormalize(TransformObjectToWorldNormal(IN.normalOS));
                 float3 vWS = SafeNormalize(GetWorldSpaceViewDir(posInputs.positionWS));
-                // Soft cylindrical silhouette fade: bright in center of column, smoothly vanishes at edges!
-                OUT.fresnel = (half)pow(saturate(abs(dot(nWS, vWS))), 2.1);
+                // Soft cylindrical silhouette fade: bright in center of column, smoothly vanishes at edges (Metal NaN-safe!)
+                OUT.fresnel = (half)pow(max(1e-4, saturate(abs(dot(nWS, vWS)))), 2.1);
                 OUT.color = IN.color;
                 return OUT;
             }
@@ -77,12 +77,12 @@ Shader "BladeRift/URP/SF4_SkyBeam"
 
                 half streaks = saturate(n1.r * 0.65h + n2.r * 0.45h);
                 half inkVeil = smoothstep(0.28h, 0.72h, n1.g) * IN.fresnel * vFade * life * 0.42h;
-                half energy = pow(saturate(streaks * IN.fresnel), 1.35h) * vFade * life * IN.color.a;
-                half core = pow(saturate(IN.fresnel * (0.65h + 0.55h * n2.r)), 2.8h) * vFade * life;
+                half energy = pow(max(1e-4h, saturate(streaks * IN.fresnel)), 1.35h) * vFade * life * IN.color.a;
+                half core = pow(max(1e-4h, saturate(IN.fresnel * (0.65h + 0.55h * n2.r))), 2.8h) * vFade * life;
 
                 half3 col = lerp(_EdgeColor.rgb, _CoreColor.rgb, saturate(core * 1.4h)) * IN.color.rgb;
                 half alpha = saturate(max(inkVeil, energy * 0.85h));
-                half3 premul = half3(0.03h, 0.04h, 0.07h) * inkVeil + col * energy;
+                half3 premul = min(half3(0.03h, 0.04h, 0.07h) * inkVeil + col * energy, half3(4.5h, 4.5h, 4.5h));
                 return half4(premul, alpha);
             }
             ENDHLSL

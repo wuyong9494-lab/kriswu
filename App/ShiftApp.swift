@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
                 DuelCascadeurCharacterAsset.evictMemoryCaches()
                 DuelEnvironmentAssetCache.evictMemoryCaches()
                 DuelHeroPortraitRenderer.shared.evictMemoryCaches()
+                DuelUnityRuntime.handleMemoryWarningIfBooted()
             }
         }
         return true
@@ -127,7 +128,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     /// 平时竖着用；乱斗对局里横过来（ArenaOrientation）；iPad 随便转
     @MainActor
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        if DuelUnityRuntime.shared.isUnityWindow(window) { return .all }
+        if DuelUnityRuntime.isUnityWindowStatic(window) { return .all }
         if window?.windowScene?.session.role == .windowExternalDisplayNonInteractive { return .landscape }
         if UIDevice.current.userInterfaceIdiom == .pad { return .all }
         return ArenaOrientation.landscape ? .landscape : .portrait

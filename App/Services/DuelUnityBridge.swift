@@ -111,6 +111,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     let p1Wins: Int
     let p2Wins: Int
     let roundNumber: Int
+    let roundTimeSeconds: Int
     let comboHits: Int
     let comboDamage: Int
     let maxCombo: Int
@@ -143,6 +144,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         p1Wins: Int,
         p2Wins: Int,
         roundNumber: Int = 1,
+        roundTimeSeconds: Int = 99,
         comboHits: Int,
         comboDamage: Int = 0,
         maxCombo: Int = 0,
@@ -174,6 +176,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         self.p1Wins = p1Wins
         self.p2Wins = p2Wins
         self.roundNumber = roundNumber
+        self.roundTimeSeconds = roundTimeSeconds
         self.comboHits = comboHits
         self.comboDamage = comboDamage
         self.maxCombo = maxCombo
@@ -194,7 +197,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case p1Hp, p1MaxHp, p1Energy, p1Guard, p1UltReady, p1RangedCd, p1ShadowActive
         case p2Hp, p2MaxHp, p2Energy, p2Guard, p2ShadowActive
-        case p1Wins, p2Wins, roundNumber
+        case p1Wins, p2Wins, roundNumber, roundTimeSeconds
         case comboHits, comboDamage, maxCombo, counterHits, parryCount
         case banner, matchOver, winnerIndex
         case hitSeq, hitDmg, hitTarget, hitKind, hitScreenX, hitScreenY, p1ThrowMode
@@ -217,6 +220,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         p1Wins = try c.decode(Int.self, forKey: .p1Wins)
         p2Wins = try c.decode(Int.self, forKey: .p2Wins)
         roundNumber = try c.decodeIfPresent(Int.self, forKey: .roundNumber) ?? 1
+        roundTimeSeconds = try c.decodeIfPresent(Int.self, forKey: .roundTimeSeconds) ?? 99
         comboHits = try c.decode(Int.self, forKey: .comboHits)
         comboDamage = try c.decodeIfPresent(Int.self, forKey: .comboDamage) ?? 0
         maxCombo = try c.decodeIfPresent(Int.self, forKey: .maxCombo) ?? 0
@@ -242,22 +246,26 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
 final class DuelUnityRuntime: ObservableObject {
     static let shared = DuelUnityRuntime()
 
+    private static weak var sharedInstanceRef: DuelUnityRuntime?
+    private static weak var sharedUnityWindowRef: UIWindow?
+
     @Published private(set) var latestHud: DuelUnityHudSnapshot?
     @Published private(set) var lastMatchWinnerIndex: Int?
     @Published private(set) var isMatchPaused: Bool = false
     @Published var preferUnityRendererWhenBundled: Bool = true
 
-    /// Lightweight callback for UIKit controls (`DuelWeaponControls`) so 60Hz HUD updates refresh
+    /// Lightweight callback for UIKit controls (`DuelWeaponControls`) so 20Hz HUD updates refresh
     /// Shadow/Ultimate/Ranged button gauges without triggering SwiftUI hierarchy relayouts.
     var onHudSnapshotUpdated: ((DuelUnityHudSnapshot) -> Void)?
 
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var isSceneReady = false
+    private(set) var isArenaMounted = false
+    private var activeMountEpoch: Int = 0
+    private var matchEpoch: Int = 0
     private var pendingLaunchPayload: DuelUnityLaunchPayload?
-    private var hasDispatchedPendingLaunch = false
-    private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
-    private let heavyHaptic = UIImpactFeedbackGenerator(style: .heavy)
+    private var coldBootRetryTask: Task<Void, Never>?
 
 #if canImport(UnityFramework)
     private var ufw: UnityFramework?
@@ -265,12 +273,11 @@ final class DuelUnityRuntime: ObservableObject {
 #endif
     private weak var unityWindowRef: UIWindow?
 
-    /// Returns true if `window` is UnityFramework's internal hidden takeover window.
-    /// Returning `.all` for Unity's hidden window prevents UIKit's `-[UIViewController __supportedInterfaceOrientations]`
-    /// from throwing `NSInternalInconsistencyException` when transitioning back from landscape duel to portrait app.
-    func isUnityWindow(_ window: UIWindow?) -> Bool {
+    /// Non-eager static window check for `AppDelegate.supportedInterfaceOrientationsFor` so cold launch
+    /// NEVER constructs `DuelUnityRuntime.shared` before the user actually enters a duel.
+    static func isUnityWindowStatic(_ window: UIWindow?) -> Bool {
         guard let window else { return false }
-        if let unityWindowRef, window === unityWindowRef { return true }
+        if let ref = sharedUnityWindowRef, window === ref { return true }
         if let rootVC = window.rootViewController {
             let className = NSStringFromClass(type(of: rootVC))
             if className.hasPrefix("Unity") { return true }
@@ -278,28 +285,42 @@ final class DuelUnityRuntime: ObservableObject {
         return false
     }
 
+    static func handleMemoryWarningIfBooted() {
+        sharedInstanceRef?.handleMemoryWarning()
+    }
+
+    /// Returns true if `window` is UnityFramework's internal hidden takeover window.
+    func isUnityWindow(_ window: UIWindow?) -> Bool {
+        guard let window else { return false }
+        if let unityWindowRef, window === unityWindowRef { return true }
+        return Self.isUnityWindowStatic(window)
+    }
+
     private var observers: [NSObjectProtocol] = []
 
     private init() {
+        Self.sharedInstanceRef = self
         let nc = NotificationCenter.default
+        // Synchronous MainActor.assumeIsolated on queue: .main preserves strict FIFO event order
+        // with zero per-snapshot Task allocations!
         observers.append(nc.addObserver(
             forName: Notification.Name("BladeRiftUnity.OnBridgeReady"),
             object: nil,
             queue: .main
-        ) { _ in
-            Task { @MainActor in
-                DuelUnityRuntime.shared.handleBridgeReady()
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleBridgeReady()
             }
         })
         observers.append(nc.addObserver(
             forName: Notification.Name("BladeRiftUnity.OnHudSnapshot"),
             object: nil,
             queue: .main
-        ) { note in
+        ) { [weak self] note in
             let json = note.userInfo?["json"] as? String
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 if let json {
-                    DuelUnityRuntime.shared.handleHudSnapshotJSON(json)
+                    self?.handleHudSnapshotJSON(json)
                 }
             }
         })
@@ -307,24 +328,24 @@ final class DuelUnityRuntime: ObservableObject {
             forName: Notification.Name("BladeRiftUnity.OnHapticEvent"),
             object: nil,
             queue: .main
-        ) { note in
+        ) { [weak self] note in
             let style = (note.userInfo?["style"] as? NSNumber)?.intValue ?? 0
             let intensity = (note.userInfo?["intensity"] as? NSNumber)?.floatValue ?? 0.7
-            Task { @MainActor in
-                DuelUnityRuntime.shared.handleHapticEvent(style: style, intensity: intensity)
+            MainActor.assumeIsolated {
+                self?.handleHapticEvent(style: style, intensity: intensity)
             }
         })
         observers.append(nc.addObserver(
             forName: Notification.Name("BladeRiftUnity.OnSoundEvent"),
             object: nil,
             queue: .main
-        ) { note in
+        ) { [weak self] note in
             let cueRaw = note.userInfo?["cue"] as? String
             let volume = (note.userInfo?["volume"] as? NSNumber)?.floatValue ?? 0.80
             let pan = (note.userInfo?["pan"] as? NSNumber)?.floatValue ?? 0.0
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 if let cueRaw {
-                    DuelUnityRuntime.shared.handleSoundEvent(cueRaw: cueRaw, volume: volume, pan: pan)
+                    self?.handleSoundEvent(cueRaw: cueRaw, volume: volume, pan: pan)
                 }
             }
         })
@@ -332,10 +353,24 @@ final class DuelUnityRuntime: ObservableObject {
             forName: Notification.Name("BladeRiftUnity.OnMatchFinished"),
             object: nil,
             queue: .main
-        ) { note in
+        ) { [weak self] note in
             let winner = (note.userInfo?["winnerIndex"] as? NSNumber)?.intValue ?? 0
-            Task { @MainActor in
-                DuelUnityRuntime.shared.handleMatchFinished(winnerIndex: winner)
+            MainActor.assumeIsolated {
+                self?.handleMatchFinished(winnerIndex: winner)
+            }
+        })
+        // Guard against UnityFramework's internal `applicationDidBecomeActive:` secretly resuming its
+        // 60fps Metal loop in the background after the player already returned to Shift/WuMind!
+        observers.append(nc.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !self.isArenaMounted {
+                    self.pauseUnity(true)
+                }
             }
         })
     }
@@ -369,8 +404,14 @@ final class DuelUnityRuntime: ObservableObject {
         }
         let hostWindow = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role != .windowExternalDisplayNonInteractive }
             .flatMap(\.windows)
-            .first(where: \.isKeyWindow)
+            .first { $0.isKeyWindow && !isUnityWindow($0) }
+            ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role != .windowExternalDisplayNonInteractive }
+            .flatMap(\.windows)
+            .first { !isUnityWindow($0) }
 
         if !bundle.isLoaded {
             bundle.load()
@@ -387,6 +428,7 @@ final class DuelUnityRuntime: ObservableObject {
         }
         if let unityWindow = ufw.appController()?.window {
             unityWindowRef = unityWindow
+            Self.sharedUnityWindowRef = unityWindow
             unityWindow.isHidden = true
             unityWindow.isUserInteractionEnabled = false
             unityWindow.windowLevel = .normal - 1
@@ -398,13 +440,67 @@ final class DuelUnityRuntime: ObservableObject {
 #endif
     }
 
+    func mountArena(into container: UIView, setup: DuelSetup, tvCast60Mode: Bool) -> Int {
+        activeMountEpoch &+= 1
+        let epoch = activeMountEpoch
+        isArenaMounted = true
+        updateIdleTimer()
+        if let unityView = ensureRootView() {
+            unityView.removeFromSuperview()
+            unityView.frame = container.bounds
+            unityView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            unityView.isUserInteractionEnabled = false
+            container.addSubview(unityView)
+            pauseUnity(false)
+            launchMatch(setup: setup, tvCast60Mode: tvCast60Mode)
+        }
+        return epoch
+    }
+
+    func unmountArena(mountEpoch: Int, container: UIView) {
+        // Ignore stale dismantle callbacks if a replacement arena has already mounted!
+        guard mountEpoch == activeMountEpoch else { return }
+        coldBootRetryTask?.cancel()
+        coldBootRetryTask = nil
+        pendingLaunchPayload = nil
+        isArenaMounted = false
+        isMatchPaused = false
+        updateIdleTimer()
+
+#if canImport(UnityFramework)
+        // Re-home Unity's rootView cleanly back onto its hidden window so Unity's rootViewController
+        // NEVER holds a detached view during portrait orientation transitions!
+        if let unityView = ufw?.appController()?.rootView, unityView.superview === container {
+            unityView.removeFromSuperview()
+            if let unityWindow = unityWindowRef {
+                unityView.frame = unityWindow.bounds
+                if let rootVC = unityWindow.rootViewController, rootVC.view !== unityView {
+                    rootVC.view.addSubview(unityView)
+                } else {
+                    unityWindow.addSubview(unityView)
+                }
+            }
+        }
+#endif
+        stopMatchAudio()
+        pauseUnity(true)
+    }
+
+    private func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = isArenaMounted && !isMatchPaused
+    }
+
     func launchMatch(setup: DuelSetup, tvCast60Mode: Bool) {
         let payload = DuelUnityLaunchPayload(setup: setup, tvCast60Mode: tvCast60Mode)
+        matchEpoch &+= 1
+        let epoch = matchEpoch
+        coldBootRetryTask?.cancel()
+        coldBootRetryTask = nil
         pendingLaunchPayload = payload
-        hasDispatchedPendingLaunch = false
         latestHud = nil
         lastMatchWinnerIndex = nil
         isMatchPaused = false
+        updateIdleTimer()
 
         // Activate native 37-cue Foley synthesizer + stage-themed adaptive Eastern martial BGM.
         DuelOriginalSound.shared.setStageTheme(setup.stageTheme)
@@ -412,47 +508,75 @@ final class DuelUnityRuntime: ObservableObject {
         DuelAdaptiveBGM.shared.setStageTheme(setup.stageTheme)
         DuelAdaptiveBGM.shared.setMode(.battle, paused: false)
         DuelAdaptiveBGM.shared.updateCombatMood(shadowBlend: 0, intense: 0)
-        mediumHaptic.prepare()
-        heavyHaptic.prepare()
+        DuelHapticsEngine.shared.prepare()
 
         if isSceneReady {
-            flushPendingLaunch()
+            sendLaunchPayload(payload)
         } else {
-            // Fallback retry ONLY if bridgeReady has not yet arrived after 700ms
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 700_000_000)
-                if self.pendingLaunchPayload != nil && !self.hasDispatchedPendingLaunch {
-                    self.flushPendingLaunch()
+            // Cold-boot resilience: retry dispatch if OnBridgeReady hasn't arrived yet, keeping payload
+            // intact until OnBridgeReady or the first OnHudSnapshot proves Unity received it!
+            coldBootRetryTask = Task { @MainActor [weak self] in
+                for delayMs in [700, 900] {
+                    try? await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
+                    guard let self, !Task.isCancelled, self.isArenaMounted, self.matchEpoch == epoch else { return }
+                    if let pending = self.pendingLaunchPayload {
+                        self.sendLaunchPayload(pending)
+                    } else {
+                        return
+                    }
                 }
             }
         }
     }
 
-    private func flushPendingLaunch() {
-        guard !hasDispatchedPendingLaunch,
-              let payload = pendingLaunchPayload,
-              let json = encodeJSON(payload) else { return }
-        hasDispatchedPendingLaunch = true
-        pendingLaunchPayload = nil
+    private func sendLaunchPayload(_ payload: DuelUnityLaunchPayload) {
+        guard let json = encodeJSON(payload) else { return }
         sendMessage(object: "SF4NativeBridge", method: "LaunchMatchJson", message: json)
     }
 
     func pushInput(_ input: DuelUnityInputPayload) {
-        guard !isMatchPaused else { return }
+        guard isArenaMounted, !isMatchPaused else { return }
         guard let json = encodeJSON(input) else { return }
         sendMessage(object: "SF4NativeBridge", method: "PushInputJson", message: json)
     }
 
+    func setMatchPaused(_ paused: Bool) {
+        guard isArenaMounted else { return }
+        if paused {
+            // Flush a neutral input packet BEFORE pausing so lifted thumbs never stick on resume!
+            let neutral = DuelUnityInputPayload(
+                moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
+                heavy: false, kick: false, ranged: false, shadow: false, guardHeld: false
+            )
+            if let json = encodeJSON(neutral) {
+                sendMessage(object: "SF4NativeBridge", method: "PushInputJson", message: json)
+            }
+        }
+        isMatchPaused = paused
+        updateIdleTimer()
+        DuelOriginalSound.shared.setActive(!paused)
+        DuelAdaptiveBGM.shared.setMode(.battle, paused: paused)
+        sendMessage(object: "SF4NativeBridge", method: "SetPaused", message: paused ? "1" : "0")
+    }
+
     func togglePause() {
-        isMatchPaused.toggle()
-        DuelOriginalSound.shared.setActive(!isMatchPaused)
-        DuelAdaptiveBGM.shared.setMode(.battle, paused: isMatchPaused)
-        sendMessage(object: "SF4NativeBridge", method: "TogglePause", message: "")
+        setMatchPaused(!isMatchPaused)
+    }
+
+    func handleSystemInterruption() {
+        guard isArenaMounted, !isMatchPaused else { return }
+        let over = (latestHud?.matchOver ?? false) || (lastMatchWinnerIndex != nil)
+        guard !over else { return }
+        setMatchPaused(true)
     }
 
     func requestRematch() {
+        guard isArenaMounted else { return }
+        matchEpoch &+= 1
+        latestHud = nil
         lastMatchWinnerIndex = nil
         isMatchPaused = false
+        updateIdleTimer()
         DuelOriginalSound.shared.setActive(true)
         DuelAdaptiveBGM.shared.setMode(.battle, paused: false)
         DuelAdaptiveBGM.shared.updateCombatMood(shadowBlend: 0, intense: 0)
@@ -462,7 +586,17 @@ final class DuelUnityRuntime: ObservableObject {
     func stopMatchAudio() {
         isMatchPaused = false
         DuelOriginalSound.shared.setActive(false)
-        DuelAdaptiveBGM.shared.setMode(.stopped)
+        // Never kill Lobby BGM if the Lobby already took over audio before dismantleUIView ran!
+        if DuelAdaptiveBGM.shared.currentMode != .lobby {
+            DuelAdaptiveBGM.shared.setMode(.stopped)
+        }
+    }
+
+    func handleMemoryWarning() {
+#if canImport(UnityFramework)
+        guard isBooted else { return }
+        sendMessage(object: "SF4NativeBridge", method: "HandleMemoryWarning", message: "")
+#endif
     }
 
     func pauseUnity(_ paused: Bool) {
@@ -493,16 +627,28 @@ final class DuelUnityRuntime: ObservableObject {
 
     fileprivate func handleBridgeReady() {
         isSceneReady = true
-        flushPendingLaunch()
+        coldBootRetryTask?.cancel()
+        coldBootRetryTask = nil
+        if let payload = pendingLaunchPayload {
+            pendingLaunchPayload = nil
+            sendLaunchPayload(payload)
+        }
     }
 
     fileprivate func handleHudSnapshotJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let snapshot = try? decoder.decode(DuelUnityHudSnapshot.self, from: data) else {
+        guard isArenaMounted else { return }
+        guard let data = json.data(using: .utf8) else { return }
+        let snapshot: DuelUnityHudSnapshot
+        do {
+            snapshot = try decoder.decode(DuelUnityHudSnapshot.self, from: data)
+        } catch {
+            NSLog("[DuelUnityBridge] Failed to decode HudSnapshot JSON: %@", String(describing: error))
             return
         }
         isSceneReady = true
         pendingLaunchPayload = nil
+        coldBootRetryTask?.cancel()
+        coldBootRetryTask = nil
         if latestHud != snapshot {
             latestHud = snapshot
         }
@@ -519,18 +665,20 @@ final class DuelUnityRuntime: ObservableObject {
     }
 
     fileprivate func handleHapticEvent(style: Int, intensity: Float) {
-        guard DuelControlPreferences.shared.hapticsEnabled else { return }
-        let clamped = CGFloat(min(1.0, max(0.2, intensity)))
-        if style >= 1 {
-            heavyHaptic.impactOccurred(intensity: clamped)
-            heavyHaptic.prepare()
+        guard isArenaMounted else { return }
+        let pattern: DuelHapticsEngine.Pattern
+        if style >= 2 {
+            pattern = .koFinishSlam
+        } else if style == 1 {
+            pattern = .heavyImpact
         } else {
-            mediumHaptic.impactOccurred(intensity: clamped)
-            mediumHaptic.prepare()
+            pattern = .lightTap
         }
+        DuelHapticsEngine.shared.play(pattern, intensity: intensity)
     }
 
     fileprivate func handleSoundEvent(cueRaw: String, volume: Float, pan: Float) {
+        guard isArenaMounted else { return }
         guard let cue = DuelOriginalAudioPCM.Cue(rawValue: cueRaw) else { return }
         DuelOriginalSound.shared.play(cue, volume: volume, pan: pan)
         switch cue {
@@ -548,7 +696,12 @@ final class DuelUnityRuntime: ObservableObject {
     }
 
     fileprivate func handleMatchFinished(winnerIndex: Int) {
+        guard isArenaMounted else { return }
         lastMatchWinnerIndex = winnerIndex
+        if isMatchPaused {
+            isMatchPaused = false
+            updateIdleTimer()
+        }
     }
 }
 
@@ -557,20 +710,21 @@ struct DuelUnityArenaHostView: UIViewRepresentable {
     let setup: DuelSetup
     let tvCast60Mode: Bool
 
+    final class Coordinator {
+        var mountEpoch: Int = 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> UIView {
         let container = UIView(frame: UIScreen.main.bounds)
         container.backgroundColor = .black
         container.isUserInteractionEnabled = false
-
-        if let unityView = DuelUnityRuntime.shared.ensureRootView() {
-            unityView.removeFromSuperview()
-            unityView.frame = container.bounds
-            unityView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            unityView.isUserInteractionEnabled = false
-            container.addSubview(unityView)
-            DuelUnityRuntime.shared.pauseUnity(false)
-            DuelUnityRuntime.shared.launchMatch(setup: setup, tvCast60Mode: tvCast60Mode)
-        }
+        context.coordinator.mountEpoch = DuelUnityRuntime.shared.mountArena(
+            into: container,
+            setup: setup,
+            tvCast60Mode: tvCast60Mode
+        )
         return container
     }
 
@@ -580,9 +734,8 @@ struct DuelUnityArenaHostView: UIViewRepresentable {
         }
     }
 
-    static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
-        DuelUnityRuntime.shared.stopMatchAudio()
-        DuelUnityRuntime.shared.pauseUnity(true)
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        DuelUnityRuntime.shared.unmountArena(mountEpoch: coordinator.mountEpoch, container: uiView)
     }
 }
 
@@ -643,21 +796,24 @@ private struct UnityFloatingDamageView: View {
 /// Features SF4 delayed gold damage drain bars, guard integrity gauges, pulsing Shadow Energy,
 /// real-time floating damage popups, combo damage tracker, dynamic combat callout banners, and post-match telemetry summary.
 struct DuelUnityHudOverlay: View {
+    let session: DuelSession
     let setup: DuelSetup
     let onExit: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var unity = DuelUnityRuntime.shared
-    @State private var pauseOpen = false
     @State private var p1DrainRatio: Double = 1.0
     @State private var p2DrainRatio: Double = 1.0
     @State private var damagePopups: [UnityFloatingDamageItem] = []
     @State private var lastSeenHitSeq: Int = 0
+    @State private var popupGeneration: Int = 0
 
     private var snap: DuelUnityHudSnapshot {
         unity.latestHud ?? DuelUnityHudSnapshot(
             p1Hp: 5400, p1MaxHp: 5400, p1Energy: 0, p1Guard: 1000, p1UltReady: false,
             p2Hp: 5400, p2MaxHp: 5400, p2Energy: 0, p2Guard: 1000,
-            p1Wins: 0, p2Wins: 0, comboHits: 0, banner: "", matchOver: false, winnerIndex: -1
+            p1Wins: 0, p2Wins: 0, roundNumber: 1, roundTimeSeconds: 99,
+            comboHits: 0, banner: "", matchOver: false, winnerIndex: -1
         )
     }
 
@@ -673,12 +829,18 @@ struct DuelUnityHudOverlay: View {
         snap.matchOver || unity.lastMatchWinnerIndex != nil
     }
 
+    private var isPauseModalVisible: Bool {
+        unity.isMatchPaused && !isMatchOver
+    }
+
     private var resolvedWinnerIndex: Int {
         snap.matchOver ? snap.winnerIndex : (unity.lastMatchWinnerIndex ?? snap.winnerIndex)
     }
 
     var body: some View {
         ZStack {
+            // Full-screen normalized viewport coordinate space matching Unity's camera projection 1:1
+            // even on Dynamic Island / notch landscape safe-area insets!
             GeometryReader { geo in
                 ForEach(damagePopups) { item in
                     UnityFloatingDamageView(item: item)
@@ -688,6 +850,7 @@ struct DuelUnityHudOverlay: View {
                         )
                 }
             }
+            .ignoresSafeArea()
             .allowsHitTesting(false)
 
             VStack(spacing: 8) {
@@ -701,11 +864,27 @@ struct DuelUnityHudOverlay: View {
                 Spacer()
             }
 
-            if pauseOpen || isMatchOver {
+            if isPauseModalVisible || isMatchOver {
+                Color.black.opacity(0.46)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
                 overlayModalCard
             }
         }
+        .onChange(of: scenePhase) { phase in
+            if phase != .active && !isMatchOver {
+                session.clearInput()
+                unity.setMatchPaused(true)
+            }
+        }
+        .onDisappear {
+            session.shutdown()
+        }
         .onChange(of: snap.hitSeq) { newSeq in
+            if newSeq < lastSeenHitSeq {
+                lastSeenHitSeq = newSeq
+                return
+            }
             guard newSeq > lastSeenHitSeq else { return }
             lastSeenHitSeq = newSeq
             let label: String
@@ -731,7 +910,9 @@ struct DuelUnityHudOverlay: View {
                 damagePopups.removeFirst(damagePopups.count - 10)
             }
             let seqToRemove = newSeq
+            let gen = popupGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.78) {
+                guard popupGeneration == gen else { return }
                 damagePopups.removeAll { $0.id == seqToRemove }
             }
         }
@@ -758,6 +939,7 @@ struct DuelUnityHudOverlay: View {
         .onChange(of: snap.roundNumber) { _ in
             p1DrainRatio = p1HpRatio
             p2DrainRatio = p2HpRatio
+            popupGeneration &+= 1
             damagePopups.removeAll()
         }
     }
@@ -775,29 +957,43 @@ struct DuelUnityHudOverlay: View {
                 shadowActive: snap.p1ShadowActive,
                 trailing: false
             )
-            VStack(spacing: 4) {
+            VStack(spacing: 2) {
                 Button {
-                    pauseOpen.toggle()
-                    unity.togglePause()
+                    guard !isMatchOver else { return }
+                    let willPause = !unity.isMatchPaused
+                    session.clearInput()
+                    if !willPause {
+                        session.resume()
+                    }
+                    unity.setMatchPaused(willPause)
                 } label: {
-                    Image(systemName: pauseOpen ? "play.fill" : "pause.fill")
+                    Image(systemName: unity.isMatchPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 34, height: 34)
                         .background(.black.opacity(0.68), in: Circle())
                         .overlay(Circle().stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.42), lineWidth: 1))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(isMatchOver)
+                .opacity(isMatchOver ? 0.35 : 1.0)
                 .accessibilityLabel("暂停或继续对决")
                 .accessibilityIdentifier("duel.unity.pause")
 
-                Text("R\(max(1, snap.roundNumber))")
-                    .font(.system(size: 10, weight: .black, design: .rounded))
-                    .foregroundStyle(Color(red: 0.96, green: 0.84, blue: 0.52))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.black.opacity(0.62), in: Capsule())
-                    .allowsHitTesting(false)
+                HStack(spacing: 4) {
+                    Text("R\(max(1, snap.roundNumber))")
+                        .font(.system(size: 10, weight: .black, design: .rounded))
+                        .foregroundStyle(Color(red: 0.96, green: 0.84, blue: 0.52))
+                    Text("\(max(0, min(99, snap.roundTimeSeconds)))")
+                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                        .foregroundStyle(snap.roundTimeSeconds <= 15 ? Color(red: 1.0, green: 0.36, blue: 0.28) : .white)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(.black.opacity(0.66), in: Capsule())
+                .allowsHitTesting(false)
             }
             fighterGauge(
                 name: setup.opponentHero.name,
@@ -812,7 +1008,7 @@ struct DuelUnityHudOverlay: View {
             )
         }
         .padding(.horizontal, 18)
-        .padding(.top, 10)
+        .padding(.top, 8)
     }
 
     private func calloutBanner(_ text: String) -> some View {
@@ -900,28 +1096,37 @@ struct DuelUnityHudOverlay: View {
 
             HStack(spacing: 12) {
                 if !isMatchOver {
-                    Button("继续战斗") {
-                        pauseOpen = false
-                        unity.togglePause()
+                    Button {
+                        session.resume()
+                        unity.setMatchPaused(false)
+                    } label: {
+                        Text("继续战斗").lineLimit(1).minimumScaleFactor(0.75)
                     }
                     .buttonStyle(.borderedProminent)
                     .accessibilityLabel("继续战斗")
                     .accessibilityIdentifier("duel.unity.resume")
                 }
-                Button("再来一局") {
-                    pauseOpen = false
+                Button {
                     p1DrainRatio = 1.0
                     p2DrainRatio = 1.0
+                    popupGeneration &+= 1
+                    lastSeenHitSeq = 0
+                    damagePopups.removeAll()
+                    session.resume()
                     unity.requestRematch()
+                } label: {
+                    Text("再来一局").lineLimit(1).minimumScaleFactor(0.75)
                 }
                 .buttonStyle(.bordered)
                 .accessibilityLabel("再来一局")
                 .accessibilityIdentifier("duel.unity.rematch")
-                Button("返回大厅") {
-                    pauseOpen = false
+                Button {
+                    session.clearInput()
                     unity.stopMatchAudio()
                     unity.pauseUnity(true)
                     if let onExit { onExit() } else { dismiss() }
+                } label: {
+                    Text("返回大厅").lineLimit(1).minimumScaleFactor(0.75)
                 }
                 .buttonStyle(.bordered)
                 .tint(.red)
@@ -976,6 +1181,8 @@ struct DuelUnityHudOverlay: View {
                 Text(name)
                     .font(.system(size: 12, weight: .heavy))
                     .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 if !trailing {
                     roundDots(wins: wins)
                     statusChip(ultReady: ultReady, shadowActive: shadowActive)

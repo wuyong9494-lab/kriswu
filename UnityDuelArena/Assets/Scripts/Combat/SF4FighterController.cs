@@ -339,11 +339,13 @@ namespace BladeRift.SF4
                 }
             }
             beastGroundModelY = beastModelGo.transform.localPosition.y;
-            // Analyze Beast combat clips once while hidden/inactive right before hiding!
+            // Analyze Beast combat clips once while IsBeastForm=true so f_main4_m_r socket & beast claw offsets bind cleanly!
             var prevRoot = modelRoot;
             var prevAnim = legacyAnim;
             var prevLookup = clipLookup;
             var prevTiming = clipTiming;
+            bool prevBeast = IsBeastForm;
+            IsBeastForm = true;
             RefreshActiveRenderersAndSockets(beastModelGo);
             AnalyzeCombatClipPeaks(beastModelGo, beastLegacyAnim, beastClipTiming);
             if (beastLegacyAnim != null && beastClipLookup.TryGetValue("idle", out string idleName))
@@ -354,6 +356,7 @@ namespace BladeRift.SF4
             CaptureRestPoseAndSoleMarkers(beastModelGo.transform);
 
             beastModelGo.SetActive(false);
+            IsBeastForm = prevBeast;
             modelRoot = prevRoot;
             legacyAnim = prevAnim;
             clipLookup = prevLookup;
@@ -374,13 +377,21 @@ namespace BladeRift.SF4
             modelRoot = beastModelGo.transform;
             groundModelBaseY = beastGroundModelY;
             modelRoot.localPosition = new Vector3(0f, groundModelBaseY, 0f);
+            modelRoot.localRotation = Quaternion.identity;
             legacyAnim = beastLegacyAnim;
             clipLookup = beastClipLookup;
             clipTiming = beastClipTiming;
             activeClipName = "";
             desiredLocomotionClip = "";
             RefreshActiveRenderersAndSockets(beastModelGo);
+            // Sample clean idle pose BEFORE capturing rest pose so rematch/re-transform NEVER freezes a bent/prone pose!
+            if (beastLegacyAnim != null && beastClipLookup.TryGetValue("idle", out string bIdle))
+            {
+                beastLegacyAnim.Play(bIdle, PlayMode.StopAll);
+                beastLegacyAnim.Sample();
+            }
             CaptureRestPoseAndSoleMarkers(beastModelGo.transform);
+            ResetBladeSample();
             springBone?.BindFromModel(modelRoot);
             PlayNormalizedClip("emperor_transition", fade: 0f, forceRestart: true, loop: false, fallback: "skill2");
             return true;
@@ -394,7 +405,11 @@ namespace BladeRift.SF4
             if (baseModelGo != null) baseModelGo.SetActive(true);
             modelRoot = baseModelGo != null ? baseModelGo.transform : null;
             groundModelBaseY = baseGroundModelY;
-            if (modelRoot != null) modelRoot.localPosition = new Vector3(0f, groundModelBaseY, 0f);
+            if (modelRoot != null)
+            {
+                modelRoot.localPosition = new Vector3(0f, groundModelBaseY, 0f);
+                modelRoot.localRotation = Quaternion.identity;
+            }
             legacyAnim = baseLegacyAnim;
             clipLookup = baseClipLookup;
             clipTiming = baseClipTiming;
@@ -403,10 +418,17 @@ namespace BladeRift.SF4
             if (baseModelGo != null)
             {
                 RefreshActiveRenderersAndSockets(baseModelGo);
+                // Sample clean idle BEFORE capturing rest pose so Human Liu is never frozen in tick-22 emperor_transition!
+                PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
+                if (legacyAnim != null) legacyAnim.Sample();
                 CaptureRestPoseAndSoleMarkers(baseModelGo.transform);
+                ResetBladeSample();
                 springBone?.BindFromModel(modelRoot);
             }
-            PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
+            else
+            {
+                PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
+            }
         }
 
         public void ResetTransientVisualState()
@@ -419,6 +441,7 @@ namespace BladeRift.SF4
             impactFlashWeight = 0f;
             crouchBlend = 0f;
             desiredLocomotionClip = "";
+            paladinCapeHasPrevPos = false;
             ClearGrappleVictimPose();
             SetIntroWeaponTrail(null);
             ResetBladeSample();
@@ -426,6 +449,15 @@ namespace BladeRift.SF4
             {
                 modelRoot.localRotation = Quaternion.identity;
                 modelRoot.localPosition = new Vector3(0f, groundModelBaseY, 0f);
+            }
+        }
+
+        public void SetAnimationsPaused(bool paused)
+        {
+            if (legacyAnim == null) return;
+            foreach (AnimationState st in legacyAnim)
+            {
+                if (st != null) st.speed = paused ? 0f : 1f;
             }
         }
 
@@ -547,9 +579,10 @@ namespace BladeRift.SF4
                 return;
             }
 
-            // World-space upper-torso recoil (applied strictly to spine/chest, NEVER whipping head backward!)
-            hitRecoilVel = -directionSign * (heavy ? 12f : 8f);
-            hitRecoilAngle = Mathf.Clamp(hitRecoilAngle - directionSign * (heavy ? 10f : 6f), -16f, 16f);
+            // Fighter-local torso recoil (pitchAxis already incorporates Facing: negative = lean backward away from attacker!)
+            float localDir = (Facing >= 0f ? 1f : -1f) * (directionSign >= 0f ? 1f : -1f);
+            hitRecoilVel = localDir * (heavy ? 12f : 8f);
+            hitRecoilAngle = Mathf.Clamp(hitRecoilAngle + localDir * (heavy ? 10f : 6f), -16f, 16f);
 
             if (highHit)
             {
@@ -569,8 +602,9 @@ namespace BladeRift.SF4
         {
             impactFlashColor = new Color(0.85f, 1.45f, 2.0f, 1f);
             impactFlashWeight = Mathf.Max(impactFlashWeight, 0.18f);
-            hitRecoilVel = -Facing * 6f;
-            hitRecoilAngle = Mathf.Clamp(hitRecoilAngle - Facing * 4f, -10f, 10f);
+            // pitchAxis already incorporates Facing: negative always pitches torso backward away from blocked strike on BOTH P1 & P2!
+            hitRecoilVel = -6f;
+            hitRecoilAngle = Mathf.Clamp(hitRecoilAngle - 4f, -10f, 10f);
         }
 
         public void PlayMoveAnimation(MoveId move)
@@ -1552,7 +1586,7 @@ namespace BladeRift.SF4
             outerMat.SetFloat("_Roughness", 0.74f);
             outerMat.SetColor("_RimColor", new Color(0.96f, 0.84f, 0.56f, 1f));
             outerMat.SetFloat("_RimIntensity", 0.14f);
-            outerMat.SetFloat("_Cull", 0f);
+            outerMat.SetFloat("_Cull", 2f); // CullMode.Back: outer/inner are distinct outward-wound shells (prevents 8mm Z-fighting!)
             paladinCapeOwnedAssets.Add(outerMat);
 
             var innerMat = new Material(pbr) { name = "SF4_XuXiao_PaladinCapeInnerMat" };
@@ -1561,7 +1595,7 @@ namespace BladeRift.SF4
             innerMat.SetFloat("_Roughness", 0.76f);
             innerMat.SetColor("_RimColor", new Color(0.92f, 0.28f, 0.14f, 1f));
             innerMat.SetFloat("_RimIntensity", 0.15f);
-            innerMat.SetFloat("_Cull", 0f);
+            innerMat.SetFloat("_Cull", 2f); // CullMode.Back
             paladinCapeOwnedAssets.Add(innerMat);
 
             var smr = paladinCapeGo.AddComponent<SkinnedMeshRenderer>();
@@ -1687,7 +1721,7 @@ namespace BladeRift.SF4
 
         private void UpdatePaladinCapePhysics()
         {
-            if (paladinCapeBones == null || paladinCapeBones.Length == 0 || paladinCapeGo == null || !paladinCapeGo.activeInHierarchy)
+            if (SF4CombatEngine.IsGloballyPaused || paladinCapeBones == null || paladinCapeBones.Length == 0 || paladinCapeGo == null || !paladinCapeGo.activeInHierarchy)
             {
                 return;
             }
@@ -1774,7 +1808,9 @@ namespace BladeRift.SF4
             Shader sh = Shader.Find("BladeRift/URP/SF4_ContactShadow");
             if (mr != null && sh != null)
             {
-                mr.sharedMaterial = new Material(sh);
+                var shadowMat = new Material(sh);
+                mr.sharedMaterial = shadowMat;
+                paladinCapeOwnedAssets.Add(shadowMat);
                 mr.shadowCastingMode = ShadowCastingMode.Off;
                 mr.receiveShadows = false;
             }

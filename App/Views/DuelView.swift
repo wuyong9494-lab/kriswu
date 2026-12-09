@@ -86,6 +86,15 @@ struct DuelSetup: Identifiable {
         }
         return set
     }
+
+    /// True strictly for offline 1v1 Versus Shadow Arena matches when UnityFramework is bundled & enabled.
+    /// Multiplayer, Rift Tower, 3v3 Squad, Practice Lab, Tutorial Prologue, and Legacy Original Weapons
+    /// stay cleanly on the native engine.
+    @MainActor
+    var supportsUnityArenaRenderer: Bool {
+        !originalWeapons && towerFloor == nil && mode == .versus && matchFormat == .solo1v1
+            && DuelUnityRuntime.shared.shouldUseUnityRenderer
+    }
 }
 
 struct DuelDamagePopup: Equatable, Sendable {
@@ -119,6 +128,8 @@ final class DuelSession: ObservableObject {
 
     let setup: DuelSetup
     let driver: Driver
+    /// Latched once at init so mid-match Settings changes never split-brain Viewport / HUD / Input.
+    let usesUnityRenderer: Bool
     /// Host remains 0 and guest remains 1 on both devices. Never reorder game arrays.
     let localFighterIndex: Int
     let committedConfiguration: DuelNetworkStartBarrier.Configuration?
@@ -337,7 +348,7 @@ final class DuelSession: ObservableObject {
         offlineControls = nil
         inputReset = nil
         refreshControlsReadiness = nil
-        if DuelUnityRuntime.shared.shouldUseUnityRenderer {
+        if usesUnityRenderer {
             DuelUnityRuntime.shared.onHudSnapshotUpdated = nil
         }
         clearInput()
@@ -388,7 +399,9 @@ final class DuelSession: ObservableObject {
          verifiedIndex: DuelWeaponAssetIndex? = nil,
          preparedLocalPalace: DuelStageAsset.PreparedPalace? = nil) {
         self.setup = setup
-        driver = .offline; localFighterIndex = 0; committedConfiguration = nil
+        driver = .offline
+        usesUnityRenderer = setup.supportsUnityArenaRenderer
+        localFighterIndex = 0; committedConfiguration = nil
         self.preparedLocalPalace = preparedLocalPalace
         var assets: DuelWeaponAssets?
         var failure: String?
@@ -473,7 +486,9 @@ final class DuelSession: ObservableObject {
         setup = .init(hero: game.fighters[localFighterIndex].hero, difficulty: game.difficulty,
                       mode: game.mode, originalWeapons: game.weaponFight != nil,
                       opponentHero: game.fighters[1 - localFighterIndex].hero)
-        driver = .externalAuthoritative; self.localFighterIndex = localFighterIndex
+        driver = .externalAuthoritative
+        usesUnityRenderer = false
+        self.localFighterIndex = localFighterIndex
         committedConfiguration = configuration; self.game = game; weaponAssets = assets
         preparedResources = prepared; preparedSessionClaim = claim
         usesVerifiedPreparedResources = prepared != nil
@@ -607,6 +622,17 @@ final class DuelSession: ObservableObject {
     private enum AudioEvent: Sendable { case began, ended, routeRemoved, servicesReset }
     private func receiveAudioEvent(_ event: AudioEvent) {
         guard !ended else { return }
+        if usesUnityRenderer {
+            switch event {
+            case .ended, .servicesReset:
+                audioInterrupted = false
+            case .began, .routeRemoved:
+                if case .began = event { audioInterrupted = true }
+                clearInput()
+                DuelUnityRuntime.shared.handleSystemInterruption()
+            }
+            return
+        }
         switch event {
         case .ended, .servicesReset:
             audioInterrupted = false
@@ -773,7 +799,7 @@ final class DuelSession: ObservableObject {
         for action in DuelWeaponInput.Action.allCases where !previous.actions.contains(action) && next.actions.contains(action) {
             weaponInput.action(action, down: true)
         }
-        if driver == .offline && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+        if usesUnityRenderer {
             let weaponJustPressed = !previous.actions.contains(.weapon) && next.actions.contains(.weapon)
             let weaponHeld = next.actions.contains(.weapon)
             if !weaponHeld || cancelled {
@@ -798,8 +824,7 @@ final class DuelSession: ObservableObject {
                     guard let self, !Task.isCancelled else { return }
                     let live = self.physicalInput.combined
                     guard live.actions.contains(.weapon),
-                          self.driver == .offline,
-                          DuelUnityRuntime.shared.shouldUseUnityRenderer else { return }
+                          self.usesUnityRenderer else { return }
                     DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
                         moveX: live.x,
                         vertical: live.y,
@@ -822,7 +847,7 @@ final class DuelSession: ObservableObject {
         weaponInput.cancelAll()
         if driver == .offline {
             game.cancelBufferedInputs()
-            if DuelUnityRuntime.shared.shouldUseUnityRenderer {
+            if usesUnityRenderer {
                 DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
                     moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
                     heavy: false, kick: false, ranged: false, shadow: false, guardHeld: false
@@ -840,7 +865,7 @@ final class DuelSession: ObservableObject {
         // never erase the host's already accepted combo/hit-stop buffers.
         if driver == .offline {
             game.cancelBufferedInputs()
-            if DuelUnityRuntime.shared.shouldUseUnityRenderer {
+            if usesUnityRenderer {
                 DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
                     moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
                     heavy: false, kick: false, ranged: false, shadow: false, guardHeld: false
@@ -1086,7 +1111,7 @@ final class DuelSession: ObservableObject {
 
     func triggerCloseThrow() {
         guard acceptsPhysicalInput, !setup.originalWeapons else { return }
-        if driver == .offline && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+        if usesUnityRenderer {
             let live = physicalInput.combined
             DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
                 moveX: live.x,
@@ -1110,7 +1135,7 @@ final class DuelSession: ObservableObject {
 
     func triggerPhase2Ultimate() {
         guard acceptsPhysicalInput, !setup.originalWeapons else { return }
-        if driver == .offline && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+        if usesUnityRenderer {
             let live = physicalInput.combined
             DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
                 moveX: 0,
@@ -2317,22 +2342,32 @@ private struct DuelPreparingOriginalMatch: View {
         self.verifiedIndex = verifiedIndex
         self.onTowerAdvance = onTowerAdvance
         self.onTowerRestart = onTowerRestart
-        let heroes = setup.allInvolvedHeroes
-        let allHeroesCached = heroes.allSatisfy {
-            DuelCascadeurCharacterAsset.bundledURL(for: $0) == nil ||
-            DuelCascadeurCharacterAsset.cached(for: $0) != nil
-        }
-        let stageName = setup.stageTheme.glbResourceName
-        let stageCached = DuelEnvironmentAssetCache.bundledResourceURL(name: stageName, ext: "glb") == nil ||
-            DuelEnvironmentAssetCache.preloadedStage(theme: setup.stageTheme) != nil
-        let allPortraitsCached = heroes.allSatisfy { hero in
-            DuelHeroPortraitRenderer.shared.portrait(for: hero) != nil &&
-                (hero != .liu || DuelHeroPortraitRenderer.shared.portrait(for: hero, alternateForm: true) != nil)
-        }
-        let canFastEnter = allHeroesCached && stageCached && DuelProceduralVFXAssets.isPrepared && allPortraitsCached
-        if canFastEnter {
-            DuelGroundDecalPool.prewarmTextures()
-            DuelAdaptiveBGM.shared.setStageTheme(setup.stageTheme)
+        let canFastEnter: Bool
+        if setup.supportsUnityArenaRenderer {
+            canFastEnter = DuelOriginalSound.shared.isPrewarmed
+                && DuelAdaptiveBGM.shared.hasPrewarmed(theme: setup.stageTheme)
+            if canFastEnter {
+                DuelOriginalSound.shared.setStageTheme(setup.stageTheme)
+                DuelAdaptiveBGM.shared.setStageTheme(setup.stageTheme)
+            }
+        } else {
+            let heroes = setup.allInvolvedHeroes
+            let allHeroesCached = heroes.allSatisfy {
+                DuelCascadeurCharacterAsset.bundledURL(for: $0) == nil ||
+                DuelCascadeurCharacterAsset.cached(for: $0) != nil
+            }
+            let stageName = setup.stageTheme.glbResourceName
+            let stageCached = DuelEnvironmentAssetCache.bundledResourceURL(name: stageName, ext: "glb") == nil ||
+                DuelEnvironmentAssetCache.preloadedStage(theme: setup.stageTheme) != nil
+            let allPortraitsCached = heroes.allSatisfy { hero in
+                DuelHeroPortraitRenderer.shared.portrait(for: hero) != nil &&
+                    (hero != .liu || DuelHeroPortraitRenderer.shared.portrait(for: hero, alternateForm: true) != nil)
+            }
+            canFastEnter = allHeroesCached && stageCached && DuelProceduralVFXAssets.isPrepared && allPortraitsCached
+            if canFastEnter {
+                DuelGroundDecalPool.prewarmTextures()
+                DuelAdaptiveBGM.shared.setStageTheme(setup.stageTheme)
+            }
         }
         _ready = State(initialValue: canFastEnter)
     }
@@ -2355,17 +2390,19 @@ private struct DuelPreparingOriginalMatch: View {
             .background(Color(red: 0.045, green: 0.055, blue: 0.10).ignoresSafeArea())
             .accessibilityIdentifier("duel.match.preparation")
             .task {
-                DuelOriginalSound.shared.prewarmAsync()
                 let theme = setup.stageTheme
-                if !setup.originalWeapons && DuelUnityRuntime.shared.shouldUseUnityRenderer {
-                    // Unity URP loads its own GLBs & shaders directly; skip redundant SceneKit GLB/portrait unpack
-                    // so RAM & thermals stay completely clear for silky 60fps Unity entrances!
-                    await DuelAdaptiveBGM.shared.prewarmAndWait(theme: theme)
+                if setup.supportsUnityArenaRenderer {
+                    // Unity URP loads its own GLBs & shaders directly; await BOTH SFX & BGM synthesis
+                    // before entering so Round-1 intro foley cues NEVER drop on first launch!
+                    async let sfxReady: Void = DuelOriginalSound.shared.prewarmAndWait()
+                    async let bgmReady: Void = DuelAdaptiveBGM.shared.prewarmAndWait(theme: theme)
+                    _ = await (sfxReady, bgmReady)
                     if !Task.isCancelled {
                         ready = true
                     }
                     return
                 }
+                DuelOriginalSound.shared.prewarmAsync()
                 let heroes = setup.allInvolvedHeroes
                 async let bgmReady: Void = DuelAdaptiveBGM.shared.prewarmAndWait(theme: theme)
                 async let vfxReady: Void = DuelProceduralVFXAssets.prepareAsync()
@@ -2523,10 +2560,11 @@ private struct DuelMatchContent: View {
     @State private var networkMenuOpen = false
 
     var body: some View {
+        let useUnity = preparation == nil && session.usesUnityRenderer
         ZStack {
             // Decoupled from @ObservedObject DuelSession: HUD snapshots never trigger SwiftUI
             // relayouts or updateUIView churn on the 3D viewport or UIKit touch layer.
-            if preparation == nil && !session.setup.originalWeapons && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+            if useUnity {
                 DuelUnityArenaHostView(
                     setup: session.setup,
                     tvCast60Mode: DuelControlPreferences.shared.tvProjectionBoost
@@ -2539,8 +2577,8 @@ private struct DuelMatchContent: View {
                 preparation: preparation,
                 onPauseOverride: onNetworkReturnToLobby != nil ? { networkMenuOpen.toggle() } : nil
             )
-            if preparation == nil && !session.setup.originalWeapons && DuelUnityRuntime.shared.shouldUseUnityRenderer {
-                DuelUnityHudOverlay(setup: session.setup, onExit: onExit)
+            if useUnity {
+                DuelUnityHudOverlay(session: session, setup: session.setup, onExit: onExit)
             } else {
                 DuelMatchHUDOverlay(
                     networkMenuOpen: $networkMenuOpen,
@@ -2557,6 +2595,8 @@ private struct DuelMatchContent: View {
             }
         }
         .foregroundStyle(.white).preferredColorScheme(.dark)
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
         .modifier(ArenaLandscape())
     }
 }
@@ -4477,6 +4517,7 @@ struct DuelWeaponControls: UIViewRepresentable {
     // stays unchanged across ticks, so a plain reference can leave UIKit's
     // readiness/accessibility state stale when SwiftUI skips this child.
     @ObservedObject var session: DuelSession
+    @ObservedObject private var unity = DuelUnityRuntime.shared
     var requiresSourceArt: Bool = true
     var onPauseOverride: (() -> Void)? = nil
     func makeUIView(context: Context) -> DuelSourceControlsView {
@@ -4496,12 +4537,23 @@ struct DuelWeaponControls: UIViewRepresentable {
         session.bindArtworkControls(view)
         view.peripheralInput.canAccept = { [weak session, weak view] in
             guard let session, let view else { return false }
-            return session.acceptsWeaponControls(view) && !session.paused &&
+            let unityPaused = session.usesUnityRenderer && DuelUnityRuntime.shared.isMatchPaused
+            return session.acceptsWeaponControls(view) && !session.paused && !unityPaused &&
                 view.inputEnabled && view.window != nil && !view.isShutdown
         }
         let pauseOverride = onPauseOverride
         view.peripheralInput.onPausePressed = { [weak session, weak view] in
             guard let session, let view, session.acceptsWeaponControls(view) else { return }
+            if session.usesUnityRenderer {
+                let u = DuelUnityRuntime.shared
+                let matchOver = (u.latestHud?.matchOver ?? false) || (u.lastMatchWinnerIndex != nil)
+                guard !matchOver else { return }
+                let willPause = !u.isMatchPaused
+                session.clearInput()
+                if !willPause { session.resume() }
+                u.setMatchPaused(willPause)
+                return
+            }
             if let pauseOverride {
                 if case .fighting = session.game.phase { pauseOverride() }
             } else if !session.paused, case .fighting = session.game.phase {
@@ -4518,6 +4570,9 @@ struct DuelWeaponControls: UIViewRepresentable {
         view.gamepadConnected = !view.peripheralInput.connectedControllerNames.isEmpty
         view.peripheralInput.onState = { [weak session, weak view] source, state, cancelled in
             guard let session, let view, session.acceptsWeaponControls(view) else { return }
+            if !cancelled && (state.x != 0 || state.y != 0 || !state.actions.isEmpty || state.guardHeld) {
+                view.notePeripheralInputUsed()
+            }
             var filtered = state
             filtered.actions = Set(state.actions.filter {
                 guard let action = DuelSourceControlsView.Action(rawValue: $0.rawValue) else { return false }
@@ -4562,7 +4617,7 @@ struct DuelWeaponControls: UIViewRepresentable {
             guard let session, let view, session.acceptsWeaponControls(view) else { return }
             DuelWeaponControls(session: session, requiresSourceArt: reqSource, onPauseOverride: pauseOverride).updateReadiness(view)
         }
-        if session.driver == .offline && !session.setup.originalWeapons && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+        if session.usesUnityRenderer {
             DuelUnityRuntime.shared.onHudSnapshotUpdated = { [weak session] _ in
                 session?.refreshControlsReadiness?()
             }
@@ -4574,12 +4629,12 @@ struct DuelWeaponControls: UIViewRepresentable {
     func updateReadiness(_ view: DuelSourceControlsView) {
         guard session.acceptsWeaponControls(view) else { view.inputEnabled = false; return }
         view.isHidden = session.isReplaying
-        if session.driver == .offline && !session.setup.originalWeapons && DuelUnityRuntime.shared.shouldUseUnityRenderer {
-            let unity = DuelUnityRuntime.shared
-            let matchOver = unity.latestHud?.matchOver ?? false
-            view.inputEnabled = !unity.isMatchPaused && !matchOver && session.loadError == nil
+        if session.usesUnityRenderer {
+            let u = DuelUnityRuntime.shared
+            let matchOver = (u.latestHud?.matchOver ?? false) || (u.lastMatchWinnerIndex != nil)
+            view.inputEnabled = !u.isMatchPaused && !matchOver && session.loadError == nil
             view.opponentProne = false
-            updateUnityArenaReadiness(view, hero: session.setup.hero, snap: unity.latestHud)
+            updateUnityArenaReadiness(view, hero: session.setup.hero, snap: u.latestHud)
             view.peripheralInput.refreshReadiness()
             return
         }
@@ -5084,6 +5139,7 @@ struct DuelWeaponControls: UIViewRepresentable {
         session.lastShadowControlsSig = sig
 
         let shadowIceCyan = UIColor(red: 0.34, green: 0.88, blue: 1.0, alpha: 1)
+        let legionCrimsonGold = UIColor(red: 0.96, green: 0.36, blue: 0.22, alpha: 1)
         let emperorViolet = UIColor(red: 0.78, green: 0.38, blue: 1.0, alpha: 1)
         let monkeyGold = UIColor(red: 1.0, green: 0.80, blue: 0.22, alpha: 1)
         let throwAmber = UIColor(red: 1.0, green: 0.56, blue: 0.16, alpha: 1)
@@ -5104,8 +5160,8 @@ struct DuelWeaponControls: UIViewRepresentable {
             ultTitle = "瞬狱杀二段奥义"; ultBadge = "瞬狱杀"; ultColor = UIColor(red: 0.24, green: 0.90, blue: 1.0, alpha: 1.0)
         case .gale:
             weaponTitle = "军团巨剑"; weaponBadge = "巨剑"
-            rangedTitle = "暗影锁链"; rangedBadge = "锁链"; rangedAccent = shadowIceCyan
-            ultTitle = "军团裁决二段奥义"; ultBadge = "裁决斩"; ultColor = UIColor(red: 0.24, green: 0.92, blue: 1.0, alpha: 1.0)
+            rangedTitle = "铁焰锁链"; rangedBadge = "锁链"; rangedAccent = legionCrimsonGold
+            ultTitle = "军团裁决二段奥义"; ultBadge = "裁决斩"; ultColor = UIColor(red: 1.0, green: 0.42, blue: 0.20, alpha: 1.0)
         case .ember:
             weaponTitle = "如意金箍棒"; weaponBadge = "金箍"
             rangedTitle = "腾云攀棍"; rangedBadge = "攀棍"; rangedAccent = monkeyGold
