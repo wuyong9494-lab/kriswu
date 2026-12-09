@@ -100,10 +100,13 @@ namespace BladeRift.SF4
         {
             // Keep HDR edge peak cleanly saturated (avoid neon pastel washout under ACES!)
             float maxC = Mathf.Max(1f, Mathf.Max(hdrEdgeColor.r, Mathf.Max(hdrEdgeColor.g, hdrEdgeColor.b)));
-            float cap = maxC > 2.25f ? (2.25f / maxC) : 1f;
+            float cap = maxC > 2.35f ? (2.35f / maxC) : 1f;
             activeEdgeColor = new Color(hdrEdgeColor.r * cap, hdrEdgeColor.g * cap, hdrEdgeColor.b * cap, 1f);
-            activeCoreColor = Color.Lerp(new Color(2.10f, 1.98f, 1.72f, 1f), activeEdgeColor * 1.15f, 0.25f);
-            sampleLifetime = Mathf.Clamp(lifetimeSec, 0.12f, 0.34f);
+            bool isCrimson = hdrEdgeColor.r > 1.75f && hdrEdgeColor.g < 0.48f && hdrEdgeColor.b < 0.40f;
+            activeCoreColor = isCrimson
+                ? new Color(2.45f, 0.42f, 0.18f, 1f)
+                : Color.Lerp(new Color(2.10f, 1.98f, 1.72f, 1f), activeEdgeColor * 1.15f, 0.25f);
+            sampleLifetime = Mathf.Clamp(lifetimeSec, 0.12f, 0.36f);
         }
 
         public void PushSegment(Vector3 basePos, Vector3 tipPos)

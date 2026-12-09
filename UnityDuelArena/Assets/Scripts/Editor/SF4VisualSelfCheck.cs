@@ -1770,23 +1770,29 @@ namespace BladeRift.SF4.Editor
                 // Shot 08: Xu Xiao in Royal White Paladin Armor + Flowing Cape seated on halted warhorse drawing his greatsword in BLAZING CRIMSON-RED!
                 previewHorse = CreateLegionWarhorseSync(root.transform, 0, assetRoot, disposables);
                 float hx = -1.65f;
-                Color crimsonHdr = new Color(2.65f, 0.20f, 0.08f, 1f);
-                Color crimsonGoldHdr = new Color(2.35f, 0.44f, 0.12f, 1f);
+                Color crimsonHdr = new Color(2.65f, 0.14f, 0.06f, 1f);
+                Color crimsonCore = new Color(2.55f, 0.36f, 0.14f, 1f);
                 p1.SetIntroWeaponTrail(crimsonHdr);
-                // Step 11 frames across mounted draw sweep so live crimson 3D blade ribbon trail + billowing white cape render authentically!
-                for (int k = 0; k < 11; k++)
+                // Step 14 frames across wide mounted unsheathe sweep so live BLAZING CRIMSON 3D blade ribbon trail + billowing white cape render authentically!
+                for (int k = 0; k < 14; k++)
                 {
-                    float drawU = 0.20f + k * 0.038f;
+                    float drawU = 0.08f + k * 0.040f;
                     previewHorse?.PoseProudHalt(hx, 1f, progress: drawU, dissolve: 0f);
                     float swayY = Mathf.Sin(drawU * Mathf.PI) * 0.04f;
                     p1.transform.position = new Vector3(hx - 0.06f, 0.72f + swayY, 0.08f);
-                    float armDeg = Mathf.Lerp(-36f, 24f, drawU * drawU * (3f - 2f * drawU));
+                    float armDeg = Mathf.Lerp(52f, -18f, drawU * drawU * (3f - 2f * drawU));
                     p1.SetIntroPose("victory", 0.08f + drawU * 0.54f, riderWeight: 1.0f, armRaiseDeg: armDeg, torsoLeanDeg: Mathf.Lerp(10f, -5f, drawU), opacity: 1f);
                     p1.UpdateVisuals(0.016f, 0f, false, 1f);
                     p1.ApplyPostAnimationPoseImmediate();
                 }
-                vfx?.SpawnSlash3D(new Vector3(hx + 1.15f, 1.82f, -0.04f), Quaternion.Euler(-16f, 0f, -22f), crimsonHdr, scale: 1.18f, duration: 0.42f, wide: true);
-                vfx?.SpawnSparkImpact(new Vector3(hx + 1.08f, 1.86f, -0.04f), crimsonGoldHdr, 1.45f, 0.40f, heavy: true);
+                int mountedTrailVerts = p1.ActiveBladeTrail != null ? p1.ActiveBladeTrail.ActiveVertexCount : 0;
+                Debug.Log($"[SF4VisualSelfCheck] Shot 08 Mounted Crimson Draw bladeTrailVerts={mountedTrailVerts}");
+                if (mountedTrailVerts < 6)
+                {
+                    failures.Add($"Shot 08 Mounted Crimson Draw FAILED: blade ribbon trail only had {mountedTrailVerts} verts (expected >= 6)!");
+                }
+                vfx?.SpawnSlash3D(new Vector3(hx + 0.44f, 1.92f, -0.06f), Quaternion.Euler(10f, 0f, 18f), crimsonHdr, scale: 0.78f, duration: 0.38f, wide: false, coreOverride: crimsonCore);
+                vfx?.SpawnSparkImpact(new Vector3(hx + 1.12f, 2.08f, -0.06f), crimsonHdr, 1.45f, 0.40f, heavy: true);
                 vfx?.SpawnShadowSmokePlume(new Vector3(hx - 0.90f, 0.20f, 0.14f), new Color(1.25f, 0.68f, 0.28f, 0.72f), smokeCount: 8, emberCount: 14, spreadRadius: 0.42f);
             }
             else if (special == ScenarioSpecial.XuXiaoDismountDraw)

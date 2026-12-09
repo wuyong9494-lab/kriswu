@@ -348,7 +348,7 @@ namespace BladeRift.SF4
             return new Color(c.r * sc, c.g * sc, c.b * sc, c.a);
         }
 
-        public void SpawnSlash3D(Vector3 pos, Quaternion rot, Color hdrEdge, float scale = 1.0f, float duration = 0.22f, bool wide = false)
+        public void SpawnSlash3D(Vector3 pos, Quaternion rot, Color hdrEdge, float scale = 1.0f, float duration = 0.22f, bool wide = false, Color? coreOverride = null)
         {
             var inst = Acquire(slashPool);
             if (inst == null) return;
@@ -361,8 +361,11 @@ namespace BladeRift.SF4
             inst.faceCamera = false;
             inst.fadeAlpha = false;
             inst.velocity = Vector3.zero;
-            inst.mpb.SetColor(CoreColorProp, new Color(2.25f, 2.08f, 1.78f, 1f));
-            inst.mpb.SetColor(EdgeColorProp, ClampHdrSaturation(hdrEdge, 2.20f));
+            Color core = coreOverride.HasValue
+                ? ClampHdrSaturation(coreOverride.Value, 2.50f)
+                : new Color(2.25f, 2.08f, 1.78f, 1f);
+            inst.mpb.SetColor(CoreColorProp, core);
+            inst.mpb.SetColor(EdgeColorProp, ClampHdrSaturation(hdrEdge, 2.35f));
             inst.mpb.SetFloat(ProgressProp, 0f);
             inst.renderer.SetPropertyBlock(inst.mpb);
             inst.go.transform.localScale = Vector3.one * inst.startScale;

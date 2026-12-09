@@ -423,8 +423,8 @@ namespace BladeRift.SF4
                 float swayY = Mathf.Sin(drawU * Mathf.PI) * 0.04f;
                 f.transform.position = new Vector3(stopHorseX - facing * 0.06f, 0.72f + swayY, 0.08f);
                 f.SetIntroWeaponTrail(crimsonHdr);
-                // Smoothly raise & sweep the greatsword across the front while seated astride the halted warhorse!
-                float armDeg = Mathf.Lerp(-36f, 24f, drawU * drawU * (3f - 2f * drawU));
+                // Sweep greatsword cleanly from low hip scabbard (+52° down) up-forward (-18° raised) in blazing crimson mounted draw!
+                float armDeg = Mathf.Lerp(52f, -18f, drawU * drawU * (3f - 2f * drawU));
                 f.SetIntroPose("victory", 0.08f + drawU * 0.54f, riderWeight: 1.0f, armRaiseDeg: armDeg, torsoLeanDeg: Mathf.Lerp(10f, -5f, drawU), opacity: 1f);
 
                 if (!introSlowMoFired[idx] && drawU >= 0.26f)
@@ -437,10 +437,11 @@ namespace BladeRift.SF4
                 if (!introCrimsonSlashFired[idx] && drawU >= 0.42f)
                 {
                     introCrimsonSlashFired[idx] = true;
-                    Vector3 bladeArcPos = new Vector3(stopHorseX + facing * 1.15f, 1.82f, -0.04f);
-                    vfx?.SpawnSlash3D(bladeArcPos, Quaternion.Euler(-16f, facing >= 0f ? 0f : 180f, -22f),
-                        crimsonHdr, scale: 1.18f, duration: 0.42f, wide: true);
-                    vfx?.SpawnSparkImpact(new Vector3(stopHorseX + facing * 1.08f, 1.86f, -0.04f), crimsonGoldHdr, 1.45f, 0.40f, heavy: true);
+                    Color crimsonCore = new Color(2.55f, 0.36f, 0.14f, 1f);
+                    Vector3 bladeArcPos = new Vector3(stopHorseX + facing * 0.44f, 1.92f, -0.06f);
+                    vfx?.SpawnSlash3D(bladeArcPos, Quaternion.Euler(10f, facing >= 0f ? 0f : 180f, 18f),
+                        crimsonHdr, scale: 0.78f, duration: 0.38f, wide: false, coreOverride: crimsonCore);
+                    vfx?.SpawnSparkImpact(new Vector3(stopHorseX + facing * 1.12f, 2.08f, -0.06f), crimsonHdr, 1.45f, 0.40f, heavy: true);
                     SF4NativeBridge.Instance?.EmitHaptic(2, 0.82f);
                 }
             }
@@ -1049,13 +1050,13 @@ namespace BladeRift.SF4
 
             // 1. Authentic Heavy Cold-Forged Blackened Executioner Iron (ZERO neon blue! Heavy hammered steel!)
             rig.darkIronMat = new Material(pbr) { name = "SF4_ChainForgedObsidianIron" };
-            rig.darkIronMat.SetColor("_BaseColor", new Color(0.11f, 0.11f, 0.13f, 1f));
-            rig.darkIronMat.SetFloat("_Metallic", 0.84f);
-            rig.darkIronMat.SetFloat("_Roughness", 0.44f);
+            rig.darkIronMat.SetColor("_BaseColor", new Color(0.045f, 0.045f, 0.055f, 1f));
+            rig.darkIronMat.SetFloat("_Metallic", 0.72f);
+            rig.darkIronMat.SetFloat("_Roughness", 0.50f);
             rig.darkIronMat.SetColor("_EmissionColor", Color.black);
-            rig.darkIronMat.SetColor("_RimColor", new Color(0.72f, 0.62f, 0.44f, 1f));
-            rig.darkIronMat.SetFloat("_RimIntensity", 0.18f);
-            rig.darkIronMat.SetFloat("_RimPower", 3.2f);
+            rig.darkIronMat.SetColor("_RimColor", new Color(0.62f, 0.50f, 0.34f, 1f));
+            rig.darkIronMat.SetFloat("_RimIntensity", 0.14f);
+            rig.darkIronMat.SetFloat("_RimPower", 3.6f);
             rig.darkIronMat.SetFloat("_ShadowWorldBlend", 0.0f);
 
             // 2. Burnished Antique Legion Bronze-Gold collars & barbs (matches Xu Xiao's ornate gothic gold trim 1-to-1!)

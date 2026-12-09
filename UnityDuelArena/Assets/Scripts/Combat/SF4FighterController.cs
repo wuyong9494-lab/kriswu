@@ -159,6 +159,7 @@ namespace BladeRift.SF4
         private float introOpacity = 1f;
         private bool introTrailEnabled;
         private Color introTrailColor = new Color(2.55f, 0.22f, 0.08f, 1f);
+        private float lastVisualDt = 0.016f;
 
         // Live grapple / impale / chain-whip victim pose override
         public bool IsGrappleVictim { get; private set; }
@@ -1134,8 +1135,9 @@ namespace BladeRift.SF4
                 if (heroRenderers[i] != null) heroRenderers[i].SetPropertyBlock(mpb);
             }
 
-            // Live Dynamic 3D Weapon Blade Ribbon Trail (active during combat swings AND Xu Xiao mounted crimson draw!)
-            if (bladeTrail != null)
+            // Live Dynamic 3D Weapon Blade Ribbon Trail (combat swings sampled here; mounted intro draw sampled post-armRaiseDeg in LateUpdate!)
+            lastVisualDt = dt;
+            if (bladeTrail != null && !(introPoseActive && introTrailEnabled))
             {
                 bool emitCombatTrail = !introPoseActive
                     && CurrentMove != MoveId.None
@@ -1144,13 +1146,7 @@ namespace BladeRift.SF4
                     && MoveAge >= Mathf.Max(1, curData.startup - 3)
                     && MoveAge <= curData.startup + curData.active + 5;
 
-                if (introPoseActive && introTrailEnabled)
-                {
-                    bladeTrail.SetStyle(introTrailColor, 0.34f);
-                    SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);
-                    bladeTrail.PushSegment(bPos, tPos);
-                }
-                else if (emitCombatTrail && !hitStopFrozen)
+                if (emitCombatTrail && !hitStopFrozen)
                 {
                     Color trailCol;
                     float trailLife;
@@ -1309,9 +1305,23 @@ namespace BladeRift.SF4
 
             if (introPoseActive && introRiderWeight > 0.01f)
             {
-                // Mounted astride warhorse saddle: keep saddle-straddle elevation intact & animate white cape!
+                // Mounted astride warhorse saddle: keep saddle-straddle elevation intact, sample post-armRaiseDeg crimson draw ribbon, & animate white cape!
+                if (introTrailEnabled && bladeTrail != null)
+                {
+                    bladeTrail.SetStyle(introTrailColor, 0.36f);
+                    SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);
+                    bladeTrail.PushSegment(bPos, tPos);
+                    bladeTrail.StepAndRebuild(lastVisualDt);
+                }
                 UpdatePaladinCapePhysics();
                 return;
+            }
+            if (introPoseActive && introTrailEnabled && bladeTrail != null)
+            {
+                bladeTrail.SetStyle(introTrailColor, 0.34f);
+                SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);
+                bladeTrail.PushSegment(bPos, tPos);
+                bladeTrail.StepAndRebuild(lastVisualDt);
             }
 
             if (transform.position.y <= 0.04f && !IsMonkeyPerched)
@@ -1720,21 +1730,21 @@ namespace BladeRift.SF4
             Vector3 splayAxis = new Vector3(fSign, 0f, 0f);
             if (thighLeftBone != null)
             {
-                ApplyWorldDeltaRotation(thighLeftBone, -20.0f * w, pitchAxis);
-                ApplyWorldDeltaRotation(thighLeftBone, -28.0f * w, splayAxis);
+                ApplyWorldDeltaRotation(thighLeftBone, -16.0f * w, pitchAxis);
+                ApplyWorldDeltaRotation(thighLeftBone, -18.0f * w, splayAxis);
             }
             if (kneeLeftBone != null)
             {
-                ApplyWorldDeltaRotation(kneeLeftBone, 54.0f * w, pitchAxis);
+                ApplyWorldDeltaRotation(kneeLeftBone, 24.0f * w, pitchAxis);
             }
             if (thighRightBone != null)
             {
-                ApplyWorldDeltaRotation(thighRightBone, -48.0f * w, pitchAxis);
-                ApplyWorldDeltaRotation(thighRightBone, 28.0f * w, splayAxis);
+                ApplyWorldDeltaRotation(thighRightBone, -24.0f * w, pitchAxis);
+                ApplyWorldDeltaRotation(thighRightBone, 20.0f * w, splayAxis);
             }
             if (kneeRightBone != null)
             {
-                ApplyWorldDeltaRotation(kneeRightBone, 56.0f * w, pitchAxis);
+                ApplyWorldDeltaRotation(kneeRightBone, 28.0f * w, pitchAxis);
             }
         }
 
@@ -2157,12 +2167,12 @@ namespace BladeRift.SF4
                 if (chestBone == null && (n == "chest" || n == "spine2")) chestBone = t;
                 if (headBone == null && n == "head") headBone = t;
                 if (handLeftBone == null && (n == "hand_l" || n == "hand.l" || n == "lefthand")) handLeftBone = t;
-                if (upperArmRightBone == null && (n == "upperarm_r" || n == "biceps_r" || n == "arm_r" || n == "rightarm")) upperArmRightBone = t;
-                if (forearmRightBone == null && (n == "forearm_r" || n == "lowerarm_r" || n == "rightforearm")) forearmRightBone = t;
-                if (thighLeftBone == null && (n == "thigh_l" || n == "upleg_l" || n == "leftupleg")) thighLeftBone = t;
-                if (kneeLeftBone == null && (n == "calf_l" || n == "shin_l" || n == "knee_l" || n == "leg_l" || n == "leftleg")) kneeLeftBone = t;
-                if (thighRightBone == null && (n == "thigh_r" || n == "upleg_r" || n == "rightupleg")) thighRightBone = t;
-                if (kneeRightBone == null && (n == "calf_r" || n == "shin_r" || n == "knee_r" || n == "leg_r" || n == "rightleg")) kneeRightBone = t;
+                if (upperArmRightBone == null && (n == "upperarm_r" || n == "upperarm.r" || n == "biceps_r" || n == "arm_r" || n == "rightarm")) upperArmRightBone = t;
+                if (forearmRightBone == null && (n == "forearm_r" || n == "forearm.r" || n == "lowerarm_r" || n == "rightforearm")) forearmRightBone = t;
+                if (thighLeftBone == null && (n == "thigh_l" || n == "thigh.l" || n == "upleg_l" || n == "leftupleg")) thighLeftBone = t;
+                if (kneeLeftBone == null && (n == "calf_l" || n == "shin_l" || n == "shin.l" || n == "knee_l" || n == "leg_l" || n == "leftleg")) kneeLeftBone = t;
+                if (thighRightBone == null && (n == "thigh_r" || n == "thigh.r" || n == "upleg_r" || n == "rightupleg")) thighRightBone = t;
+                if (kneeRightBone == null && (n == "calf_r" || n == "shin_r" || n == "shin.r" || n == "knee_r" || n == "leg_r" || n == "rightleg")) kneeRightBone = t;
                 if (footRightBone == null && (n == "foot_r" || n == "foot.r" || n == "rightfoot")) footRightBone = t;
                 if (footLeftBone == null && (n == "foot_l" || n == "foot.l" || n == "leftfoot")) footLeftBone = t;
                 if (!string.IsNullOrEmpty(requestedBone) && n == requestedBone) weaponBaseBone = t;
