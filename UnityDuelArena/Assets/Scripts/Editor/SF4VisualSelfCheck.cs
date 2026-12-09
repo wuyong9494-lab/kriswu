@@ -341,6 +341,11 @@ namespace BladeRift.SF4.Editor
                     SF4ShogunCompanion comp = CreateShogunCompanionSync(Props.transform, side, assetRoot, disposables);
                     Props.AttachSyncPropsForTesting(side, hero, comp: comp);
                 }
+                else if (hero == HeroId.XuXiao)
+                {
+                    SF4LegionWarhorse horse = CreateLegionWarhorseSync(Props.transform, side, assetRoot, disposables);
+                    Props.AttachSyncPropsForTesting(side, hero, horse: horse);
+                }
                 else if (hero == HeroId.SunDeng)
                 {
                     string pilPath = Path.Combine(assetRoot, "DuelProp_MonkeyPillar.glb");
@@ -1069,12 +1074,12 @@ namespace BladeRift.SF4.Editor
             // Special Hero Entrance & Prop Showcase Poses (Shots 08, 09, 10)
             if (special == ScenarioSpecial.XuXiaoWarhorseRiding)
             {
-                previewHorse = new SF4LegionWarhorse(root.transform, 0);
-                float hx = -1.60f;
+                previewHorse = CreateLegionWarhorseSync(root.transform, 0, assetRoot, disposables);
+                float hx = -1.55f;
                 float gallopT = 0.08f;
                 float bob = Mathf.Abs(Mathf.Sin(gallopT * 17.5f)) * 0.12f;
-                previewHorse.PoseGallop(hx, 1f, gallopT, dissolve: 0f);
-                p1.transform.position = new Vector3(hx - 0.05f, 0.72f + bob, 0.08f);
+                previewHorse?.PoseGallop(hx, 1f, gallopT, dissolve: 0f);
+                p1.transform.position = new Vector3(hx - 0.16f, 0.68f + bob, 0.08f);
                 p1.SetIntroPose("idle", 0.22f, riderWeight: 1.0f, armRaiseDeg: -14f, torsoLeanDeg: 10f, opacity: 1f);
                 p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 p1.ApplyPostAnimationPoseImmediate();
@@ -1082,16 +1087,16 @@ namespace BladeRift.SF4.Editor
             }
             else if (special == ScenarioSpecial.XuXiaoDismountDraw)
             {
-                previewHorse = new SF4LegionWarhorse(root.transform, 0);
+                previewHorse = CreateLegionWarhorseSync(root.transform, 0, assetRoot, disposables);
                 float stopHorseX = -2.55f;
-                previewHorse.PoseRear(stopHorseX, 1f, progress: 0.90f, dissolve: 0.10f);
-                p1.transform.position = new Vector3(-1.22f, 0f, 0f);
+                previewHorse?.PoseRear(stopHorseX, 1f, progress: 0.90f, dissolve: 0.08f);
+                p1.transform.position = new Vector3(-1.18f, 0f, 0f);
                 p1.SetIntroPose("victory", 0.48f, riderWeight: 0f, opacity: 1f);
                 p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 p1.ApplyPostAnimationPoseImmediate();
                 Color sig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
-                vfx?.SpawnGroundFissure(new Vector3(-1.22f, 0f, 0f), 1f, sig, 1.42f, 1.50f);
-                vfx?.SpawnSparkImpact(new Vector3(-0.95f, 0.62f, 0f), sig, 1.55f, 0.40f, heavy: true);
+                vfx?.SpawnGroundFissure(new Vector3(-1.18f, 0f, 0f), 1f, sig, 1.42f, 1.50f);
+                vfx?.SpawnSparkImpact(new Vector3(-0.92f, 0.62f, 0f), sig, 1.55f, 0.40f, heavy: true);
                 vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.08f, 0.10f), sig, smokeCount: 20, emberCount: 30, spreadRadius: 0.85f);
             }
             else if (special == ScenarioSpecial.WuYongRetainerAndXuXiaoChain)
@@ -1203,6 +1208,20 @@ namespace BladeRift.SF4.Editor
             var g = LoadGlbInto(wuPath, holder.transform, isHero: true, legacyAnim: true, out Animation anim, out AnimationClip[] clips);
             if (g != null) disposables.Add(g);
             return SF4ShogunCompanion.CreateSync(parent, sideIndex, holder, anim, clips);
+        }
+
+        private static SF4LegionWarhorse CreateLegionWarhorseSync(
+            Transform parent, int sideIndex, string assetRoot, List<GltfImport> disposables)
+        {
+            string horsePath = Path.Combine(assetRoot, "DuelProp_LegionWarhorse.glb");
+            if (!File.Exists(horsePath))
+            {
+                throw new Exception($"[SF4VisualSelfCheck] Missing real 39-bone warhorse GLB at {horsePath}!");
+            }
+            var holder = new GameObject($"SF4_WarhorseModel_{sideIndex}");
+            var g = LoadGlbInto(horsePath, holder.transform, isHero: true, legacyAnim: false, out _, out _);
+            if (g != null) disposables.Add(g);
+            return SF4LegionWarhorse.CreateSync(parent, sideIndex, holder);
         }
 
         private static SF4FighterController SpawnRuntimeFighterSync(

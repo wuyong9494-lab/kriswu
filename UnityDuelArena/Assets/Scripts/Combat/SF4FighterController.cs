@@ -1082,7 +1082,7 @@ namespace BladeRift.SF4
             if (thighLeftBone != null)
             {
                 ApplyWorldDeltaRotation(thighLeftBone, -43.5f * w, pitchAxis);
-                ApplyWorldDeltaRotation(thighLeftBone, -30.0f * w, splayAxis);
+                ApplyWorldDeltaRotation(thighLeftBone, -24.0f * w, splayAxis);
             }
             if (kneeLeftBone != null)
             {
@@ -1091,7 +1091,7 @@ namespace BladeRift.SF4
             if (thighRightBone != null)
             {
                 ApplyWorldDeltaRotation(thighRightBone, -43.5f * w, pitchAxis);
-                ApplyWorldDeltaRotation(thighRightBone, 30.0f * w, splayAxis);
+                ApplyWorldDeltaRotation(thighRightBone, 24.0f * w, splayAxis);
             }
             if (kneeRightBone != null)
             {

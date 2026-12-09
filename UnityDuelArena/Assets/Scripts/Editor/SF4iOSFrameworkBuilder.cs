@@ -240,6 +240,13 @@ namespace BladeRift.SF4.Editor
                 minDecodedTextures: 6,
                 requireSkyAndFloor: false
             );
+
+            VerifyGlbAsset(
+                Path.GetFullPath("../App/Resources/DuelCharacters/DuelProp_LegionWarhorse.glb"),
+                isHero: true,
+                minDecodedTextures: 4,
+                requireSkyAndFloor: false
+            );
         }
 
         private static void VerifyGlbAsset(string glbPath, bool isHero, int minDecodedTextures, bool requireSkyAndFloor)

@@ -93,9 +93,12 @@ namespace BladeRift.SF4
                 switch (list[i].Hero)
                 {
                     case HeroId.XuXiao:
-                        warhorses[i] = new SF4LegionWarhorse(transform, i);
+                    {
+                        string horsePath = FindFile(assetRoot, "DuelProp_LegionWarhorse.glb");
+                        warhorses[i] = await SF4LegionWarhorse.CreateAsync(transform, i, horsePath);
                         chains[i] = BuildProceduralChain(i);
                         break;
+                    }
 
                     case HeroId.WuYong:
                     {
@@ -123,13 +126,13 @@ namespace BladeRift.SF4
         }
 
         /// <summary>Synchronous attachment helper for headless Editor gameplay & visual self-checks.</summary>
-        public void AttachSyncPropsForTesting(int side, HeroId hero, SF4ShogunCompanion comp = null, GameObject pillarGo = null)
+        public void AttachSyncPropsForTesting(int side, HeroId hero, SF4ShogunCompanion comp = null, GameObject pillarGo = null, SF4LegionWarhorse horse = null)
         {
             ResetIntroFlags(side);
             if (hero == HeroId.XuXiao)
             {
                 warhorses[side]?.Dispose();
-                warhorses[side] = new SF4LegionWarhorse(transform, side);
+                warhorses[side] = horse;
                 if (chains[side] == null) chains[side] = BuildProceduralChain(side);
             }
             else if (hero == HeroId.WuYong && comp != null)
@@ -340,7 +343,7 @@ namespace BladeRift.SF4
                 float hx = Mathf.Lerp(startHorseX, stopHorseX, ease);
                 float bob = Mathf.Abs(Mathf.Sin(localT * 17.5f)) * 0.12f;
                 horse?.PoseGallop(hx, facing, localT, 0f);
-                f.transform.position = new Vector3(hx - facing * 0.05f, 0.72f + bob, 0.08f);
+                f.transform.position = new Vector3(hx - facing * 0.16f, 0.68f + bob, 0.08f);
                 f.SetIntroPose("idle", (localT * 0.75f) % 1f, riderWeight: 1.0f, armRaiseDeg: -14f, torsoLeanDeg: 10f, opacity: 1f);
                 if (introTrailTick % 3 == 0)
                 {
@@ -359,8 +362,8 @@ namespace BladeRift.SF4
                     SF4NativeBridge.Instance?.EmitSound("bladeWhooshHeavy", 0.82f, pan);
                 }
                 horse?.PoseRear(stopHorseX, facing, vu, 0f);
-                float fx = Mathf.Lerp(stopHorseX - facing * 0.05f, baseX, ease);
-                float fy = 0.72f * (1f - ease) + Mathf.Sin(vu * Mathf.PI) * 0.85f;
+                float fx = Mathf.Lerp(stopHorseX - facing * 0.16f, baseX, ease);
+                float fy = 0.68f * (1f - ease) + Mathf.Sin(vu * Mathf.PI) * 0.85f;
                 float fz = Mathf.Lerp(0.08f, 0f, ease);
                 f.transform.position = new Vector3(fx, Mathf.Max(0f, fy), fz);
                 f.SetIntroPose("heavy", 0.14f + vu * 0.50f, riderWeight: Mathf.Max(0f, 1f - vu * 2.2f), armRaiseDeg: -24f * (1f - vu), torsoLeanDeg: 11f * vu, opacity: 1f);
