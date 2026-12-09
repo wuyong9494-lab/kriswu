@@ -1236,8 +1236,8 @@ namespace BladeRift.SF4.Editor
                 {
                     retainerComp.Root.SetActive(true);
                     bool isAmbushShot = special == ScenarioSpecial.WuYongRetainerAndXuXiaoChain;
-                    float rx = isAmbushShot ? 0.26f : -0.08f;
-                    float rz = isAmbushShot ? 0.72f : 0.78f;
+                    float rx = isAmbushShot ? 0.06f : -0.08f;
+                    float rz = isAmbushShot ? 0.88f : 0.78f;
                     retainerComp.Root.transform.position = new Vector3(rx, 0f, rz);
                     retainerComp.Root.transform.rotation = Quaternion.Euler(0f, 92f, 0f);
                     retainerComp.DriveClip("shogun_fierce", isAmbushShot ? 0.34f : 0.28f, fallback: "victory");
@@ -1282,7 +1282,7 @@ namespace BladeRift.SF4.Editor
                 p1.SetIntroPose("idle", 0.22f, riderWeight: 1.0f, armRaiseDeg: -14f, torsoLeanDeg: 10f, opacity: 1f);
                 p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 p1.ApplyPostAnimationPoseImmediate();
-                vfx?.SpawnInkCloud(new Vector3(hx - 0.72f, 0.25f, 0.12f), new Color(0.24f, 1.55f, 2.15f, 0.85f), 1.15f, 0.45f);
+                vfx?.SpawnShadowSmokePlume(new Vector3(hx - 0.95f, 0.18f, 0.12f), new Color(1.25f, 0.72f, 0.30f, 0.75f), smokeCount: 8, emberCount: 14, spreadRadius: 0.42f);
             }
             else if (special == ScenarioSpecial.XuXiaoDismountDraw)
             {
@@ -1296,7 +1296,7 @@ namespace BladeRift.SF4.Editor
                 Color sig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
                 vfx?.SpawnGroundFissure(new Vector3(-1.18f, 0f, 0f), 1f, sig, 1.42f, 1.50f);
                 vfx?.SpawnSparkImpact(new Vector3(-0.92f, 0.62f, 0f), sig, 1.55f, 0.40f, heavy: true);
-                vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.08f, 0.10f), sig, smokeCount: 20, emberCount: 30, spreadRadius: 0.85f);
+                vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.08f, 0.10f), sig, smokeCount: 14, emberCount: 22, spreadRadius: 0.75f);
             }
             else if (special == ScenarioSpecial.WuYongRetainerAndXuXiaoChain)
             {
@@ -1311,17 +1311,15 @@ namespace BladeRift.SF4.Editor
                 Color xSig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
                 Color wSig = SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong);
 
-                // Xu Xiao cast-gauntlet spectral rune shockwave + mid-chain abyssal smoke & soul embers + heavy spiked-cage chest snag!
-                vfx?.SpawnStateRing(p0 + new Vector3(-0.04f, 0f, -0.05f), xSig * 1.35f, 0.14f, 0.58f, 0.28f);
-                vfx?.SpawnShadowSmokePlume(p0, xSig, smokeCount: 6, emberCount: 12, spreadRadius: 0.30f);
-                vfx?.SpawnShadowSmokePlume((p0 + p3) * 0.5f, xSig, smokeCount: 8, emberCount: 18, spreadRadius: 0.46f);
-                vfx?.SpawnStateRing(p3 + new Vector3(0f, 0f, -0.05f), xSig * 1.45f, 0.22f, 0.96f, 0.32f);
-                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, -0.06f), xSig * 1.35f, 1.45f, 0.36f, heavy: true);
+                // Xu Xiao cast-gauntlet spectral rune ring + clean mid-chain soul embers + heavy spiked-cage chest snag!
+                vfx?.SpawnStateRing(p0 + new Vector3(-0.04f, 0f, -0.05f), xSig * 1.25f, 0.10f, 0.42f, 0.28f);
+                vfx?.SpawnShadowSmokePlume((p0 + p3) * 0.5f, xSig, smokeCount: 3, emberCount: 14, spreadRadius: 0.32f);
+                vfx?.SpawnStateRing(p3 + new Vector3(0f, 0f, -0.05f), xSig * 1.35f, 0.20f, 0.88f, 0.32f);
+                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, -0.06f), xSig * 1.35f, 1.40f, 0.36f, heavy: true);
 
-                // Center-Arena Oni-Kabuto Puppet executing Twin-Slash Sneak Ambush toward Xu Xiao!
-                vfx?.SpawnInkCloud(new Vector3(0.18f, 0.85f, 0.78f), wSig, 0.95f, 0.35f);
-                vfx?.SpawnSlash3D(new Vector3(0.78f, 1.24f, 0.56f), Quaternion.Euler(24f, 0f, -18f), wSig * 1.25f, 0.84f, 0.28f, wide: true);
-                vfx?.SpawnSlash3D(new Vector3(0.86f, 1.10f, 0.50f), Quaternion.Euler(-22f, 0f, 20f), wSig * 1.25f, 0.78f, 0.28f, wide: false);
+                // Center-Arena Oni-Kabuto Puppet executing compact crossed Twin-Slash Sneak Ambush right at Odachi tip!
+                vfx?.SpawnSlash3D(new Vector3(0.86f, 1.22f, 0.62f), Quaternion.Euler(22f, 0f, -28f), wSig * 1.25f, 0.44f, 0.28f, wide: false);
+                vfx?.SpawnSlash3D(new Vector3(0.92f, 1.08f, 0.56f), Quaternion.Euler(-22f, 0f, 28f), wSig * 1.25f, 0.38f, 0.28f, wide: false);
             }
             else if (special == ScenarioSpecial.BladeTrailAndParryClash)
             {

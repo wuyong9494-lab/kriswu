@@ -741,8 +741,8 @@ namespace BladeRift.SF4
 
             float whipAmp = showShackle ? 0.025f : 0.085f;
             float spacing = dist / ChainLinkCount;
-            // Tightly interlocked stadium-link spacing so adjacent forged iron links physically hook into each other!
-            float linkScaleZ = Mathf.Clamp(spacing / 0.118f, 0.78f, 1.75f);
+            // Tightly interlocked heavy medieval stud-link spacing so forged iron & gold rings physically hook together!
+            float linkScaleZ = Mathf.Clamp(spacing / 0.145f, 0.78f, 1.65f);
 
             for (int k = 0; k < rig.links.Length; k++)
             {
@@ -759,15 +759,15 @@ namespace BladeRift.SF4
                 Quaternion rot = Quaternion.LookRotation(tan.normalized, Vector3.up) * Quaternion.Euler(0f, 0f, (k % 2 == 0) ? 0f : 90f);
                 rig.links[k].position = pos;
                 rig.links[k].rotation = rot;
-                rig.links[k].localScale = new Vector3(1.06f, 1.06f, linkScaleZ);
+                rig.links[k].localScale = new Vector3(1.12f, 1.12f, linkScaleZ);
             }
 
             if (rig.tipHook != null)
             {
-                // Keep barbed gothic harpoon spearhead visibly driven into the shackle collar or flying at the tip!
+                // Keep wicked 4-barbed gothic harpoon spearhead visibly biting into the spiked shackle collar!
                 rig.tipHook.gameObject.SetActive(true);
                 Vector3 dir = (p3 - p2).sqrMagnitude > 1e-5f ? (p3 - p2).normalized : Vector3.right;
-                rig.tipHook.position = showShackle ? (p3 - dir * 0.30f) : p3;
+                rig.tipHook.position = showShackle ? (p3 - dir * 0.36f) : p3;
                 rig.tipHook.rotation = Quaternion.LookRotation(dir, Vector3.up);
             }
             if (rig.shackleRoot != null)
@@ -779,7 +779,7 @@ namespace BladeRift.SF4
                 rig.shackleRoot.rotation = Quaternion.Euler(0f, u * 38f, 0f);
             }
 
-            // Rebuild twin live counter-spiraling 3D crackling electric soul-arcs wrapping the entire forged-iron chain!
+            // Rebuild twin razor-sharp crackling 3D fractal electric arcs tightly snapping across the forged-iron war-chain!
             RebuildChainSoulArcMesh(rig, p0, p1, p2, p3, whipAmp, u);
         }
 
@@ -787,18 +787,17 @@ namespace BladeRift.SF4
             ProceduralChainRig rig, Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float whipAmp, float u)
         {
             if (rig.soulArcMesh == null || rig.soulArcGo == null) return;
-            const int segs = 32;
+            const int segs = 28;
             var verts = new List<Vector3>((segs + 1) * 8);
             var uvs = new List<Vector2>((segs + 1) * 8);
             var cols = new List<Color>((segs + 1) * 8);
             var tris = new List<int>(segs * 24);
 
             Vector3 camBack = new Vector3(0f, 0f, -1f);
-            // Two counter-spiraling jagged electric soul arcs + one subtle core aura filament!
+            // Two razor-thin jagged crackling electric filaments hugging the dark-iron war-chain (ZERO fat sine-wave blobs!)
             for (int strand = 0; strand < 2; strand++)
             {
                 float dirSign = strand == 0 ? 1f : -1f;
-                float phaseBase = strand * 3.14159f + chainWaveFrame * 0.38f + u * 6.0f;
                 var pts = new Vector3[segs + 1];
                 for (int s = 0; s <= segs; s++)
                 {
@@ -816,23 +815,24 @@ namespace BladeRift.SF4
                     Vector3 upN = Vector3.Cross(tan, camBack).normalized;
                     if (upN.sqrMagnitude < 1e-4f) upN = Vector3.up;
 
-                    // Crisp jagged deterministic fractal crackle spiraling tightly around the heavy dark-iron links!
+                    // Crisp angular fractal lightning kinks tightly snapping from iron link to iron link!
                     float env = Mathf.Sin(t * Mathf.PI);
-                    float helixAng = dirSign * t * Mathf.PI * 7.5f + phaseBase;
-                    float jag = Mathf.Sin(s * 12.9898f + strand * 78.233f + chainWaveFrame * 1.7f);
-                    float jagSigned = (jag - Mathf.Floor(jag)) * 2f - 1f;
-                    float rHelix = (0.095f + 0.085f * Mathf.Abs(jagSigned)) * (0.28f + 0.72f * env);
-                    Vector3 offset = upN * (Mathf.Sin(helixAng) * rHelix + jagSigned * 0.055f * env)
-                                   + camBack * (Mathf.Cos(helixAng) * rHelix * 0.55f + 0.14f);
-                    pts[s] = cPos + offset;
+                    float h1 = Mathf.Sin(s * 19.317f + strand * 73.11f + chainWaveFrame * 2.3f);
+                    float h2 = Mathf.Sin(s * 43.729f + strand * 19.47f + u * 11.3f);
+                    float kink = ((h1 - Mathf.Floor(h1)) * 2f - 1f) * 0.72f + ((h2 - Mathf.Floor(h2)) * 2f - 1f) * 0.28f;
+                    // Alternating sharp sawtooth polarity gives authentic crackling electric bolts instead of smooth sine waves
+                    float altPolarity = ((s + strand) % 2 == 0) ? 1f : -1f;
+                    float radialOffset = (altPolarity * 0.042f + kink * 0.068f) * (0.20f + 0.80f * env) * dirSign;
+                    float depthOffset = (Mathf.Cos(s * 1.45f + strand * 3.14f) * 0.045f + 0.06f) * env;
+                    pts[s] = cPos + upN * radialOffset + camBack * depthOffset;
                 }
 
-                // Dual-layer electric ribbon (wide cyan corona + blazing white-hot jagged core!)
+                // Razor-thin dual-layer electric filament (delicate cyan corona + piercing white-hot jagged lightning hair!)
                 for (int layer = 0; layer < 2; layer++)
                 {
-                    float hw = layer == 0 ? 0.068f : 0.022f;
-                    Color vCol = layer == 0 ? new Color(0.50f, 0.92f, 1.0f, 0.62f) : new Color(1.0f, 1.0f, 1.0f, 1.0f);
-                    float zBias = layer == 0 ? 0.01f : -0.02f;
+                    float hw = layer == 0 ? 0.023f : 0.0078f;
+                    Color vCol = layer == 0 ? new Color(0.40f, 0.88f, 1.0f, 0.46f) : new Color(0.95f, 1.0f, 1.0f, 0.96f);
+                    float zBias = layer == 0 ? 0.008f : -0.015f;
                     int startV = verts.Count;
                     for (int s = 0; s <= segs; s++)
                     {
@@ -886,46 +886,46 @@ namespace BladeRift.SF4
 
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
 
-            // 1. Heavy Blackened Forged Iron with razor spectral-cyan edge Fresnel rim & cold steel sheen (NO plastic turquoise!)
+            // 1. Heavy Brushed Blackened Gunmetal Iron with crisp cold-steel sheen & controlled cyan edge rim!
             rig.darkIronMat = new Material(pbr) { name = "SF4_ChainForgedObsidianIron" };
-            rig.darkIronMat.SetColor("_BaseColor", new Color(0.14f, 0.17f, 0.22f, 1f));
-            rig.darkIronMat.SetFloat("_Metallic", 0.94f);
-            rig.darkIronMat.SetFloat("_Roughness", 0.24f);
-            rig.darkIronMat.SetColor("_EmissionColor", new Color(0.05f, 0.16f, 0.26f, 1f));
-            rig.darkIronMat.SetColor("_RimColor", new Color(0.35f, 2.55f, 3.85f, 1f));
-            rig.darkIronMat.SetFloat("_RimIntensity", 1.65f);
-            rig.darkIronMat.SetFloat("_RimPower", 2.3f);
-            rig.darkIronMat.SetFloat("_ShadowWorldBlend", 0.45f);
+            rig.darkIronMat.SetColor("_BaseColor", new Color(0.26f, 0.30f, 0.36f, 1f));
+            rig.darkIronMat.SetFloat("_Metallic", 0.86f);
+            rig.darkIronMat.SetFloat("_Roughness", 0.26f);
+            rig.darkIronMat.SetColor("_EmissionColor", new Color(0.03f, 0.08f, 0.14f, 1f));
+            rig.darkIronMat.SetColor("_RimColor", new Color(0.40f, 1.95f, 2.90f, 1f));
+            rig.darkIronMat.SetFloat("_RimIntensity", 0.90f);
+            rig.darkIronMat.SetFloat("_RimPower", 2.6f);
+            rig.darkIronMat.SetFloat("_ShadowWorldBlend", 0.16f);
 
-            // 2. Hammered Antique Legion Gold accent collars (matching Xu Xiao's gothic gold trim!)
+            // 2. Hammered Antique Legion Gold stud links & shackle spikes (matching Xu Xiao's gothic gold trim!)
             rig.goldAccentMat = new Material(pbr) { name = "SF4_ChainLegionGold" };
-            rig.goldAccentMat.SetColor("_BaseColor", new Color(0.88f, 0.68f, 0.24f, 1f));
-            rig.goldAccentMat.SetFloat("_Metallic", 0.94f);
-            rig.goldAccentMat.SetFloat("_Roughness", 0.22f);
-            rig.goldAccentMat.SetColor("_EmissionColor", new Color(0.14f, 0.10f, 0.02f, 1f));
-            rig.goldAccentMat.SetColor("_RimColor", new Color(0.65f, 2.25f, 3.20f, 1f));
-            rig.goldAccentMat.SetFloat("_RimIntensity", 1.25f);
+            rig.goldAccentMat.SetColor("_BaseColor", new Color(0.90f, 0.70f, 0.24f, 1f));
+            rig.goldAccentMat.SetFloat("_Metallic", 0.84f);
+            rig.goldAccentMat.SetFloat("_Roughness", 0.26f);
+            rig.goldAccentMat.SetColor("_EmissionColor", new Color(0.10f, 0.07f, 0.01f, 1f));
+            rig.goldAccentMat.SetColor("_RimColor", new Color(0.95f, 0.82f, 0.45f, 1f));
+            rig.goldAccentMat.SetFloat("_RimIntensity", 0.45f);
 
-            // 3. Blazing Inner Spectral Soul-Rune Seal Material
+            // 3. Controlled Jewel-Like Spectral Soul-Rune Seal Material
             rig.spectralRimMat = new Material(pbr) { name = "SF4_ChainSpectralCore" };
             rig.spectralRimMat.SetColor("_BaseColor", new Color(0.45f, 0.95f, 1.0f, 1f));
-            rig.spectralRimMat.SetColor("_EmissionColor", new Color(0.85f, 3.05f, 4.35f, 1f));
+            rig.spectralRimMat.SetColor("_EmissionColor", new Color(0.55f, 2.25f, 3.45f, 1f));
 
-            // 4. Additive HDR Electric Soul-Arc Material (with SmoothRange crisp lightning core texture!)
+            // 4. Additive HDR Electric Soul-Arc Material (razor-thin crackling lightning bolts!)
             rig.soulArcTex = BuildChainSoulArcTexture(64);
             Shader vfxSh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
             rig.soulArcMat = new Material(vfxSh) { name = "SF4_ChainSoulArcMat" };
             if (rig.soulArcMat.HasProperty("_MainTex")) rig.soulArcMat.SetTexture("_MainTex", rig.soulArcTex);
             if (rig.soulArcMat.HasProperty("_Grid")) rig.soulArcMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
             if (rig.soulArcMat.HasProperty("_Progress")) rig.soulArcMat.SetFloat("_Progress", 0f);
-            if (rig.soulArcMat.HasProperty("_Tint")) rig.soulArcMat.SetColor("_Tint", new Color(0.50f, 2.95f, 4.45f, 1f));
+            if (rig.soulArcMat.HasProperty("_Tint")) rig.soulArcMat.SetColor("_Tint", new Color(0.48f, 2.65f, 3.95f, 1f));
             if (rig.soulArcMat.HasProperty("_SoftFade")) rig.soulArcMat.SetFloat("_SoftFade", 0.14f);
             if (rig.soulArcMat.HasProperty("_SrcBlend")) rig.soulArcMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (rig.soulArcMat.HasProperty("_DstBlend")) rig.soulArcMat.SetFloat("_DstBlend", (float)BlendMode.One);
 
-            rig.linkMesh = BuildForgedChainLinkMesh(halfLen: 0.050f, halfWidth: 0.038f, tubeR: 0.0175f);
-            rig.shackleMesh = SF4LegionWarhorse.BuildTorusMesh(0.31f, 0.028f, 18, 6);
-            rig.spikeMesh = SF4LegionWarhorse.BuildConeMesh(0.026f, 0.002f, 0.125f, 6);
+            rig.linkMesh = BuildForgedChainLinkMesh(halfLen: 0.064f, halfWidth: 0.048f, tubeR: 0.023f);
+            rig.shackleMesh = SF4LegionWarhorse.BuildTorusMesh(0.32f, 0.030f, 18, 6);
+            rig.spikeMesh = SF4LegionWarhorse.BuildConeMesh(0.028f, 0.002f, 0.135f, 6);
             rig.hookMesh = BuildBarbedHarpoonMesh();
 
             rig.links = new Transform[ChainLinkCount];
@@ -935,8 +935,8 @@ namespace BladeRift.SF4
                 lgo.transform.SetParent(rig.root.transform, false);
                 lgo.AddComponent<MeshFilter>().sharedMesh = rig.linkMesh;
                 var mr = lgo.AddComponent<MeshRenderer>();
-                // Heavy obsidian iron links with hammered-gold stud links every 4th ring!
-                mr.sharedMaterial = (k % 4 == 2) ? rig.goldAccentMat : rig.darkIronMat;
+                // Heavy gunmetal forged-iron links with hammered antique gold accent rings every 3rd link!
+                mr.sharedMaterial = (k % 3 == 1) ? rig.goldAccentMat : rig.darkIronMat;
                 mr.shadowCastingMode = ShadowCastingMode.On;
                 rig.links[k] = lgo.transform;
             }
@@ -953,8 +953,8 @@ namespace BladeRift.SF4
             coreGo.name = "HarpoonSoulCore";
             DestroySafe(coreGo.GetComponent<Collider>());
             coreGo.transform.SetParent(hookGo.transform, false);
-            coreGo.transform.localPosition = new Vector3(0f, 0f, 0.08f);
-            coreGo.transform.localScale = new Vector3(0.068f, 0.068f, 0.115f);
+            coreGo.transform.localPosition = new Vector3(0f, 0f, 0.10f);
+            coreGo.transform.localScale = new Vector3(0.078f, 0.078f, 0.135f);
             var cmr = coreGo.GetComponent<MeshRenderer>();
             if (cmr != null) { cmr.sharedMaterial = rig.spectralRimMat; cmr.shadowCastingMode = ShadowCastingMode.Off; }
             rig.tipHook = hookGo.transform;

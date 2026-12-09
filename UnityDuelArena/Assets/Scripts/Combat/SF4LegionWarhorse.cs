@@ -505,9 +505,14 @@ namespace BladeRift.SF4
             }
             if (mpb == null) mpb = new MaterialPropertyBlock();
             float d = Mathf.Clamp01(dissolve);
-            mpb.SetFloat(ShadowBlendProp, 0.14f + d * 0.80f);
-            mpb.SetColor(RimColorProp, new Color(0.24f, 1.85f, 2.55f, 1f));
-            mpb.SetFloat(RimIntensityProp, 0.42f + d * 1.45f);
+            // Keep solid armored destrier 100% authentic blackened obsidian steel + warm hammered antique gold
+            // (ZERO neon cyan Tron bleed on gold trims!). Spectral cyan fade activates ONLY as horse dissolves!
+            float spectralT = Mathf.Clamp01((d - 0.18f) / 0.82f);
+            Color warmBronzeRim = new Color(0.95f, 0.78f, 0.44f, 1f);
+            Color spectralCyanRim = new Color(0.24f, 1.85f, 2.55f, 1f);
+            mpb.SetFloat(ShadowBlendProp, spectralT * 0.82f);
+            mpb.SetColor(RimColorProp, Color.Lerp(warmBronzeRim, spectralCyanRim, spectralT));
+            mpb.SetFloat(RimIntensityProp, 0.14f + spectralT * 1.45f);
             for (int i = 0; i < renderers.Count; i++)
             {
                 if (renderers[i] != null) renderers[i].SetPropertyBlock(mpb);
