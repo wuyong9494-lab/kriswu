@@ -1671,7 +1671,7 @@ namespace BladeRift.SF4.Editor
                 bool hitPerched = false;
                 bool snappedBackHigh = false;
                 int perchedStartHp = h.P2.Health;
-                for (int t = 0; t < 75; t++)
+                for (int t = 0; t < 120; t++)
                 {
                     FighterInputState p1In = t == 4 ? new FighterInputState { weaponPressed = true, vertical = 1 } : default;
                     FighterInputState p2In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
