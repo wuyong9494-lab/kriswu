@@ -1008,18 +1008,18 @@ namespace BladeRift.SF4
                     float trailLife;
                     if (curData.isShadowSkill || curData.isPhase2Ultimate || ShadowEmpowerTicks > 0 || IsBeastForm)
                     {
-                        trailCol = SF4HeroCatalog.SignatureHdrColor(Hero) * 2.45f;
-                        trailLife = 0.28f;
+                        trailCol = SF4HeroCatalog.SignatureHdrColor(Hero) * 1.85f;
+                        trailLife = 0.26f;
                     }
                     else if (curData.breaksBlock || CurrentMove == MoveId.Heavy || CurrentMove == MoveId.Finisher || MoveChargeTicks >= 18)
                     {
-                        trailCol = new Color(4.50f, 0.92f, 0.16f, 1f);
-                        trailLife = 0.26f;
+                        trailCol = new Color(3.60f, 0.52f, 0.12f, 1f);
+                        trailLife = 0.24f;
                     }
                     else
                     {
-                        trailCol = Color.Lerp(new Color(1.65f, 3.05f, 4.35f, 1f), SF4HeroCatalog.SignatureHdrColor(Hero) * 1.95f, 0.50f);
-                        trailLife = 0.24f;
+                        trailCol = Color.Lerp(new Color(1.05f, 2.25f, 3.55f, 1f), SF4HeroCatalog.SignatureHdrColor(Hero) * 1.50f, 0.55f);
+                        trailLife = 0.22f;
                     }
                     bladeTrail.SetStyle(trailCol, trailLife);
                     SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);

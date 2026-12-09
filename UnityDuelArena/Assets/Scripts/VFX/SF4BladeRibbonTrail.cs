@@ -253,6 +253,12 @@ namespace BladeRift.SF4
             );
         }
 
+        private static float SmoothRange(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
         private static Texture2D BuildRibbonStreakTexture(int size)
         {
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
@@ -265,18 +271,18 @@ namespace BladeRift.SF4
             {
                 float v = (y + 0.5f) / size; // 0 = inner wake, 1 = razor-sharp outer blade edge
                 // Razor-bright forged-steel outer tip + silky aerodynamic wind-shear filaments across full blade width
-                float outerEdge = Mathf.SmoothStep(0.70f, 0.93f, v) * Mathf.SmoothStep(1.0f, 0.96f, v);
-                float midStreak = Mathf.Pow(Mathf.Sin(v * Mathf.PI), 0.95f) * (0.68f + 0.28f * Mathf.Sin(v * 20f) * Mathf.Sin(v * 20f));
+                float outerEdge = SmoothRange(0.72f, 0.93f, v) * SmoothRange(1.0f, 0.955f, v);
+                float midStreak = Mathf.Pow(Mathf.Sin(v * Mathf.PI), 1.10f) * (0.52f + 0.30f * Mathf.Sin(v * 20f) * Mathf.Sin(v * 20f));
                 for (int x = 0; x < size; x++)
                 {
                     float u = (x + 0.5f) / size; // 0 = oldest tail, 1 = newest live blade head
-                    float headTaper = Mathf.SmoothStep(1.0f, 0.96f, u);
-                    float tailTaper = Mathf.SmoothStep(0.0f, 0.24f, u);
-                    float streakMask = Mathf.Clamp01((outerEdge * 1.60f + midStreak * 0.85f) * headTaper * tailTaper);
-                    float core = Mathf.Clamp01(outerEdge * 1.50f);
+                    float headTaper = SmoothRange(1.0f, 0.94f, u);
+                    float tailTaper = SmoothRange(0.0f, 0.28f, u);
+                    float streakMask = Mathf.Clamp01((outerEdge * 1.35f + midStreak * 0.62f) * headTaper * tailTaper);
+                    float core = Mathf.Clamp01(outerEdge * 1.45f);
                     cols[y * size + x] = new Color(
-                        Mathf.Lerp(0.76f, 1.0f, core),
-                        Mathf.Lerp(0.88f, 1.0f, core),
+                        Mathf.Lerp(0.72f, 1.0f, core),
+                        Mathf.Lerp(0.86f, 1.0f, core),
                         1.0f,
                         streakMask
                     );

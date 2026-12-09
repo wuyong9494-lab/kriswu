@@ -425,7 +425,7 @@ namespace BladeRift.SF4
             inst.age = 0f;
             inst.faceCamera = false;
             inst.fadeAlpha = true;
-            inst.baseTint = hdrTint * 2.85f;
+            inst.baseTint = hdrTint * 1.65f;
             inst.baseTint.a = 1f;
             inst.velocity = Vector3.zero;
             inst.mpb.SetColor(TintProp, inst.baseTint);
@@ -864,6 +864,12 @@ namespace BladeRift.SF4
             return tex;
         }
 
+        private static float SmoothRange(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
         private static Texture2D BuildLightningCoreTexture(int size)
         {
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
@@ -875,12 +881,12 @@ namespace BladeRift.SF4
             for (int y = 0; y < size; y++)
             {
                 float v = (y + 0.5f) / size;
-                float endFade = Mathf.SmoothStep(0.0f, 0.05f, v) * Mathf.SmoothStep(1.0f, 0.94f, v);
+                float endFade = SmoothRange(0.0f, 0.06f, v) * SmoothRange(1.0f, 0.93f, v);
                 for (int x = 0; x < size; x++)
                 {
                     float u = (x + 0.5f) / size * 2f - 1f; // -1..+1 across bolt width
-                    float core = Mathf.Exp(-u * u * 7.5f);
-                    float halo = Mathf.Exp(-u * u * 1.9f) * 0.68f;
+                    float core = Mathf.Exp(-u * u * 12.0f);
+                    float halo = Mathf.Exp(-u * u * 2.6f) * 0.52f;
                     float a = Mathf.Clamp01((core + halo) * endFade);
                     cols[y * size + x] = new Color(1f, 1f, 1f, a);
                 }
@@ -912,7 +918,7 @@ namespace BladeRift.SF4
                     if (tangent.sqrMagnitude < 1e-6f) tangent = Vector3.up;
                     tangent.Normalize();
                     Vector3 perp = new Vector3(-tangent.y, tangent.x, 0f);
-                    float taper = Mathf.Lerp(1.0f, 0.45f, t);
+                    float taper = Mathf.Lerp(1.0f, 0.42f, t);
                     float hw = baseHalfWidth * taper;
                     Vector3 p = new Vector3(pts[i].x, pts[i].y, pts[i].z + zOffset);
 
@@ -944,15 +950,15 @@ namespace BladeRift.SF4
                 float y = Mathf.Lerp(0.52f, -0.48f, t);
                 if (i > 0 && i < segs)
                 {
-                    float kick = ((float)rng.NextDouble() * 2f - 1f) * 0.095f;
+                    float kick = ((float)rng.NextDouble() * 2f - 1f) * 0.092f;
                     x = Mathf.Clamp(x * 0.50f + kick, -0.15f, 0.15f);
                 }
                 else x = 0f;
                 trunk.Add(new Vector3(x, y, 0f));
             }
-            // Dual-layer bolt: vivid outer electric corona + blazing razor-sharp white-hot core!
-            AddBoltChain(trunk, baseHalfWidth: 0.072f, zOffset: 0.01f, new Color(0.88f, 0.90f, 1.0f, 0.65f));
-            AddBoltChain(trunk, baseHalfWidth: 0.026f, zOffset: -0.01f, new Color(1.0f, 1.0f, 1.0f, 1.0f));
+            // Dual-layer razor bolt: saturated outer electric corona + blazing white-hot jagged core!
+            AddBoltChain(trunk, baseHalfWidth: 0.044f, zOffset: 0.01f, new Color(0.85f, 0.88f, 1.0f, 0.48f));
+            AddBoltChain(trunk, baseHalfWidth: 0.015f, zOffset: -0.01f, new Color(1.0f, 1.0f, 1.0f, 1.0f));
 
             // 5 crisp branching angular sub-forks shooting outward & downward
             int[] branchIndices = { 2, 5, 8, 11, 13 };
@@ -965,14 +971,14 @@ namespace BladeRift.SF4
                 for (int s = 1; s <= 5; s++)
                 {
                     cur += new Vector3(
-                        dirX * (0.036f + (float)rng.NextDouble() * 0.052f),
-                        -(0.042f + (float)rng.NextDouble() * 0.038f),
+                        dirX * (0.036f + (float)rng.NextDouble() * 0.050f),
+                        -(0.042f + (float)rng.NextDouble() * 0.036f),
                         0f
                     );
                     fork.Add(cur);
                 }
-                AddBoltChain(fork, baseHalfWidth: 0.038f, zOffset: 0.01f, new Color(0.85f, 0.88f, 1.0f, 0.52f));
-                AddBoltChain(fork, baseHalfWidth: 0.015f, zOffset: -0.01f, new Color(1.0f, 1.0f, 1.0f, 0.92f));
+                AddBoltChain(fork, baseHalfWidth: 0.024f, zOffset: 0.01f, new Color(0.85f, 0.88f, 1.0f, 0.40f));
+                AddBoltChain(fork, baseHalfWidth: 0.009f, zOffset: -0.01f, new Color(1.0f, 1.0f, 1.0f, 0.90f));
             }
 
             var m = new Mesh { name = $"SF4_FractalLightning_{seed}" };

@@ -1283,12 +1283,12 @@ namespace BladeRift.SF4.Editor
             }
             else if (special == ScenarioSpecial.BladeTrailAndParryClash)
             {
-                // Step Wu Yong through 13 REAL consecutive WeaponUp sweeping odachi slash frames so SF4BladeRibbonTrail carves a dramatic luminous 3D arc!
-                p1.CurrentMove = MoveId.WeaponUp;
-                p1.PlayMoveAnimation(MoveId.WeaponUp);
-                var wd = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.WeaponUp, false);
-                int startTick = Mathf.Max(2, wd.startup - 4);
-                for (int k = 0; k < 13; k++)
+                // Step Wu Yong through 12 REAL consecutive Cross sweeping odachi slash frames so SF4BladeRibbonTrail carves a razor-sharp icy-cyan 3D arc right into Xu Xiao's Parry!
+                p1.CurrentMove = MoveId.Cross;
+                p1.PlayMoveAnimation(MoveId.Cross);
+                var wd = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.Cross, false);
+                int startTick = Mathf.Max(2, wd.startup - 5);
+                for (int k = 0; k < 12; k++)
                 {
                     p1.MoveAge = startTick + k;
                     p1.SyncLocomotionAnimation(0, false, false, 0f);
