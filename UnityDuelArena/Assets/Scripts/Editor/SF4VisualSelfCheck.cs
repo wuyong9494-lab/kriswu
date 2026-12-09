@@ -324,12 +324,12 @@ namespace BladeRift.SF4.Editor
                 Engine.transform.SetParent(Root.transform, false);
                 var cfg = new MatchLaunchConfig
                 {
-                    p1Hero = p1Hero,
-                    p2Hero = p2Hero,
-                    stage = StageThemeId.Sanctuary,
+                    playerHero = p1Hero,
+                    opponentHero = p2Hero,
+                    stageTheme = StageThemeId.Sanctuary,
                     aiDifficulty = 1,
-                    isTraining = false,
-                    assetsRoot = assetRoot
+                    tvCast60Mode = false,
+                    glbRootPath = assetRoot
                 };
                 Engine.BeginMatch(cfg, P1, P2, HitFeel, Vfx, null, Props, prewarmFrames: prewarmFrames);
             }
