@@ -1107,14 +1107,14 @@ namespace BladeRift.SF4
             DeactivatePool(fissurePool);
             if (gpuSparkSystem != null) gpuSparkSystem.Clear(true);
             if (gpuShadowSmokeSystem != null) gpuShadowSmokeSystem.Clear(true);
-            if (gpuEmberSystem != null) gpuEmberSystem.Clear(true);
+            if (gpuShadowEmberSystem != null) gpuShadowEmberSystem.Clear(true);
         }
 
         public void SetParticlesPaused(bool paused)
         {
             SetParticlePause(gpuSparkSystem, paused);
             SetParticlePause(gpuShadowSmokeSystem, paused);
-            SetParticlePause(gpuEmberSystem, paused);
+            SetParticlePause(gpuShadowEmberSystem, paused);
         }
 
         private static void SetParticlePause(ParticleSystem ps, bool paused)

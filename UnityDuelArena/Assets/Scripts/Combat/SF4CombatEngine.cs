@@ -147,6 +147,7 @@ namespace BladeRift.SF4
         public int TickCount => tickCount;
         public int PrewarmFramesRemaining => prewarmFramesRemaining;
         public bool IsKoSequenceActive => koSequenceActive;
+        public bool IsTimeoutKoActive => koIsTimeout;
         public int HitPopupSeq => hitPopupSeq;
         public int LastHitPopupDmg => hitPopupDmg;
         public int LastHitPopupKind => hitPopupKind;
