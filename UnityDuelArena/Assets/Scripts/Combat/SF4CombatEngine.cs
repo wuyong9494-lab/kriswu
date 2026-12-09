@@ -29,6 +29,7 @@ namespace BladeRift.SF4
         private readonly int[] lastTapDir = new int[2];
         private readonly int[] lastTapTick = new int[2];
         private readonly int[] prevBackHeld = new int[2];
+        private readonly int[] prevGuardHeld = new int[2];
         private readonly int[] rollChordGrace = new int[2];
 
         private int hitStopTicks;
@@ -124,6 +125,7 @@ namespace BladeRift.SF4
                 lastTapDir[i] = 0;
                 lastTapTick[i] = -100;
                 prevBackHeld[i] = 0;
+                prevGuardHeld[i] = 0;
                 rollChordGrace[i] = 0;
             }
             matchOver = false;
@@ -905,14 +907,16 @@ namespace BladeRift.SF4
                 return;
             }
 
-            // Auto-Block + Fresh-Edge 8-Tick Perfect Parry (Guard button OR fresh Back-pull!)
+            // Auto-Block + Fresh-Edge 8-Tick Perfect Parry (fresh Guard press OR fresh Back-pull ONLY — holding Guard never auto-parries!)
             bool holdingBack = input.moveX == -(int)f.Facing;
             bool freshBackEdge = holdingBack && prevBackHeld[idx] == 0;
             prevBackHeld[idx] = holdingBack ? 1 : 0;
+            bool freshGuardEdge = input.guardHeld && prevGuardHeld[idx] == 0;
+            prevGuardHeld[idx] = input.guardHeld ? 1 : 0;
 
             bool canGuard = f.GuardLockoutTicks == 0 && (input.guardHeld || input.moveX == 0 || holdingBack);
             f.IsGuarding = canGuard;
-            if ((input.guardHeld || freshBackEdge) && f.ParryCooldownTicks == 0)
+            if ((freshGuardEdge || freshBackEdge) && f.ParryCooldownTicks == 0)
             {
                 f.ParryWindowTicks = 8;
                 f.ParryCooldownTicks = 18;
