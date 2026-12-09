@@ -102,6 +102,22 @@ jobs:
               for g in groups:
                   gbuilds = asc("GET", f"/v1/betaGroups/{g['id']}/builds?limit=10").get("data", [])
                   print(f"Group {g['attributes'].get('name')} (id={g['id']}, internal={g['attributes'].get('isInternalGroup')}, allBuilds={g['attributes'].get('hasAccessToAllBuilds')}): {[(x['attributes'].get('version'), x['attributes'].get('processingState')) for x in gbuilds]}")
+              try:
+                  rev_detail = asc("GET", f"/v1/apps/{app_id}/betaAppReviewDetail")
+                  print("betaAppReviewDetail:", json.dumps(rev_detail.get("data", {}).get("attributes", {}), ensure_ascii=False))
+              except Exception as e:
+                  print("betaAppReviewDetail err:", e)
+              try:
+                  ids = ",".join(b["id"] for b in recent[:8])
+                  subs = asc("GET", f"/v1/betaAppReviewSubmissions?filter[build]={ids}&limit=20")
+                  print("betaAppReviewSubmissions:", json.dumps(subs.get("data", []), ensure_ascii=False))
+              except Exception as e:
+                  print("betaAppReviewSubmissions err:", e)
+              try:
+                  prv = asc("GET", f"/v1/preReleaseVersions?filter[app]={app_id}&limit=10")
+                  print("preReleaseVersions:", json.dumps([x.get("attributes") for x in prv.get("data", [])], ensure_ascii=False))
+              except Exception as e:
+                  print("preReleaseVersions err:", e)
               raise SystemExit(0)
 
           build = None
