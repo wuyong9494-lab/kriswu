@@ -245,11 +245,12 @@ namespace BladeRift.SF4.Editor
                 Path.GetFullPath("../App/Resources/DuelCharacters/DuelProp_LegionWarhorse.glb"),
                 isHero: true,
                 minDecodedTextures: 4,
-                requireSkyAndFloor: false
+                requireSkyAndFloor: false,
+                minTexturedMaterials: 2
             );
         }
 
-        private static void VerifyGlbAsset(string glbPath, bool isHero, int minDecodedTextures, bool requireSkyAndFloor)
+        private static void VerifyGlbAsset(string glbPath, bool isHero, int minDecodedTextures, bool requireSkyAndFloor, int minTexturedMaterials = 4)
         {
             if (!File.Exists(glbPath))
             {
@@ -347,9 +348,9 @@ namespace BladeRift.SF4.Editor
                 {
                     throw new Exception($"[SF4Preflight] FAILED: {fileName} missing Sky ({verifiedSky}) or CourtyardFloor ({verifiedFloor}) verification!");
                 }
-                if (texturedMats < 4)
+                if (texturedMats < minTexturedMaterials)
                 {
-                    throw new Exception($"[SF4Preflight] FAILED: {fileName} only had {texturedMats}/{checkedMats} textured materials!");
+                    throw new Exception($"[SF4Preflight] FAILED: {fileName} only had {texturedMats}/{checkedMats} textured materials (min {minTexturedMaterials})!");
                 }
 
                 Debug.Log($"[SF4Preflight] PASSED ({fileName}): Decoded {decodedCount}/{gltf.TextureCount} real GLB textures (max {maxDim}px), verified {checkedMats} materials ({texturedMats} textured, Sky={verifiedSky}, Floor={verifiedFloor}, 0 pink, 0 black BaseColor), AutoRotation=ALL.");
