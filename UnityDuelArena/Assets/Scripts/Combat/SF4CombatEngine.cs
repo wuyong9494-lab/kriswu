@@ -1952,10 +1952,11 @@ namespace BladeRift.SF4
             var data = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
             f.MoveAge++;
 
-            // SF4 Hyper-Armor onset platinum steel halo pulse!
+            // SF4 Hyper-Armor onset platinum steel halo pulse anchored directly on chest plate!
             if (data.armorStart >= 0 && f.MoveAge == data.armorStart)
             {
-                vfxPool?.SpawnHyperArmorPulse(f.transform.position + Vector3.up * 1.12f);
+                Vector3 chestPt = f.ChestTransform != null ? f.ChestTransform.position : (f.transform.position + Vector3.up * 1.12f);
+                vfxPool?.SpawnHyperArmorPulse(chestPt);
             }
             // Trailing golden somersault clouds & rising motes during Monkey King Ascension Plunge!
             if (f.CurrentMove == MoveId.MonkeyAscensionPlunge && f.MoveAge % 4 == 0)
@@ -3184,7 +3185,7 @@ namespace BladeRift.SF4
             {
                 def.TriggerHitRecoil(hitDir, false, false, false, armorAbsorbed: true);
                 vfxPool?.SpawnSparkImpact(contactPt, new Color(1.8f, 2.0f, 2.4f, 1f), 1.25f, 0.26f, false, new Vector3(hitDir, 0.1f, 0f));
-                vfxPool?.SpawnHyperArmorPulse(def.transform.position + Vector3.up * 1.10f);
+                vfxPool?.SpawnHyperArmorPulse(def.ChestTransform != null ? def.ChestTransform.position : (def.transform.position + Vector3.up * 1.10f));
                 RecordHitPopup(1 - ownerIdx, dmg, kind: 0, contactPt);
                 SF4NativeBridge.Instance?.EmitSound("blockClang", 0.86f, pan);
                 SF4NativeBridge.Instance?.EmitHaptic(10, 0.68f);
@@ -3304,7 +3305,7 @@ namespace BladeRift.SF4
             {
                 def.TriggerHitRecoil(hitDir, false, false, false, armorAbsorbed: true);
                 vfxPool?.SpawnSparkImpact(contactPt, new Color(1.8f, 2.0f, 2.4f, 1f), 1.20f, 0.24f, false, new Vector3(hitDir, 0.1f, 0f));
-                vfxPool?.SpawnHyperArmorPulse(def.transform.position + Vector3.up * 1.10f);
+                vfxPool?.SpawnHyperArmorPulse(def.ChestTransform != null ? def.ChestTransform.position : (def.transform.position + Vector3.up * 1.10f));
                 RecordHitPopup(1 - ownerIdx, dmg, kind: 0, contactPt);
                 SF4NativeBridge.Instance?.EmitSound("blockClang", 0.84f, pan);
                 SF4NativeBridge.Instance?.EmitHaptic(10, 0.65f);
@@ -3870,7 +3871,7 @@ namespace BladeRift.SF4
                 def.TriggerHitRecoil(atk.Facing, false, false, false, armorAbsorbed: true);
                 hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, 5) : 5;
                 vfxPool?.SpawnSparkImpact(contactPt, new Color(1.8f, 2.0f, 2.4f, 1f), 1.30f, 0.26f, false, new Vector3(atk.Facing, 0.1f, 0f));
-                vfxPool?.SpawnHyperArmorPulse(def.transform.position + Vector3.up * 1.10f);
+                vfxPool?.SpawnHyperArmorPulse(def.ChestTransform != null ? def.ChestTransform.position : (def.transform.position + Vector3.up * 1.10f));
                 RecordHitPopup(defIdx, finalDmg, kind: 0, contactPt);
                 SF4NativeBridge.Instance?.EmitSound("blockClang", 0.88f, pan);
                 SF4NativeBridge.Instance?.EmitHaptic(10, 0.72f);

@@ -633,16 +633,28 @@ namespace BladeRift.SF4
             var inst = Acquire(slashGashPool);
             if (inst == null) return;
             if (inst.filter != null) inst.filter.sharedMesh = curvedClaw ? clawArcMesh : quadMesh;
-            inst.go.transform.SetPositionAndRotation(
-                pos + new Vector3(0f, 0f, -0.34f),
-                Quaternion.Euler(0f, 0f, curvedClaw ? angleDeg : (angleDeg - 90f))
-            );
+            Quaternion rot;
+            if (curvedClaw)
+            {
+                // Normalize angle to [0, 360) and mirror across Y for left-facing strikes so the claw crescent arches UP-FORWARD on both sides!
+                float normAng = ((angleDeg % 360f) + 360f) % 360f;
+                bool facingLeft = normAng > 90f && normAng < 270f;
+                rot = facingLeft
+                    ? Quaternion.Euler(0f, 180f, 180f - normAng)
+                    : Quaternion.Euler(0f, 0f, angleDeg);
+            }
+            else
+            {
+                rot = Quaternion.Euler(0f, 0f, angleDeg - 90f);
+            }
+            inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.34f), rot);
             inst.useNonUniformScale = true;
-            // `vfx_spark_streak.png` runs vertically along Y (with ~20% horizontal halo footprint) -> scale X by 2.4x for crisp razor streak!
+            // For curvedClaw, keep proportional arch height (~0.84*length) so the curved crescent NEVER squashes flat!
+            // For straight quadMesh gashes, `vfx_spark_streak.png` runs vertically along Y (~20% horizontal halo) -> scale X by 2.4x.
             inst.nonUniformScale = curvedClaw
-                ? new Vector3(length, width, 1f)
+                ? new Vector3(length, Mathf.Max(length * 0.84f, width * 4.2f), 1f)
                 : new Vector3(width * 2.40f, length, 1f);
-            inst.startScale = 0.70f;
+            inst.startScale = 0.72f;
             inst.endScale = 1.15f;
             inst.duration = duration;
             inst.age = 0f;
@@ -1007,28 +1019,28 @@ namespace BladeRift.SF4
                 MoveId.KickBack => facing >= 0f ? 8f : 172f,
                 _ => facing >= 0f ? 10f : 170f
             };
-            Color windCol = new Color(1.55f, 1.95f, 2.40f, 1f);
-            SpawnSlashGash(footPos + new Vector3(facing * 0.16f, 0.04f, 0f), ang, windCol, length: 0.96f, width: 0.18f, duration: 0.18f, curvedClaw: true);
+            Color windCol = new Color(0.55f, 2.25f, 2.85f, 1f);
+            SpawnSlashGash(footPos + new Vector3(facing * 0.22f, 0.06f, -0.06f), ang, windCol, length: 1.12f, width: 0.20f, duration: 0.22f, curvedClaw: true);
             EmitDirectionalSparks(footPos, new Vector3(facing, 0.18f, 0f), radial: false, count: 6,
                 minSpeed: 2.6f, maxSpeed: 5.2f, colA: new Color(0.95f, 0.98f, 1.0f, 1f), colB: new Color(0.55f, 0.85f, 1.0f, 1f),
                 minSize: 0.018f, maxSize: 0.032f, minLife: 0.14f, maxLife: 0.24f);
         }
 
-        private static readonly float[] BeastClawYOffsets = { 0.18f, 0.0f, -0.17f };
+        private static readonly float[] BeastClawYOffsets = { 0.23f, 0.0f, -0.22f };
         private static readonly float[] BeastClawAngles = { -24f, -18f, -12f };
 
         /// <summary>Ferocious triple curved tapered violet-crimson claw rip arcs (ZERO straight fluorescent bars!).</summary>
         public void SpawnBeastClawRip(Vector3 origin, float facing, bool heavy = false)
         {
-            Color clawCol = heavy ? new Color(1.65f, 0.42f, 2.75f, 1f) : new Color(1.25f, 0.48f, 2.45f, 1f);
-            float baseLen = heavy ? 1.48f : 1.15f;
-            float baseW = heavy ? 0.22f : 0.16f;
-            float dur = heavy ? 0.24f : 0.19f;
+            Color clawCol = heavy ? new Color(2.05f, 0.42f, 2.85f, 1f) : new Color(1.55f, 0.48f, 2.55f, 1f);
+            float baseLen = heavy ? 1.52f : 1.18f;
+            float baseW = heavy ? 0.24f : 0.18f;
+            float dur = heavy ? 0.26f : 0.20f;
             for (int i = 0; i < 3; i++)
             {
-                Vector3 pos = origin + new Vector3(facing * (0.42f + i * 0.05f), BeastClawYOffsets[i], -0.02f * i);
+                Vector3 pos = origin + new Vector3(facing * (0.52f + i * 0.05f), BeastClawYOffsets[i], -0.04f - 0.02f * i);
                 float ang = facing >= 0f ? BeastClawAngles[i] : (180f - BeastClawAngles[i]);
-                SpawnSlashGash(pos, ang, clawCol, baseLen * (i == 1 ? 1.12f : 0.90f), baseW, dur, curvedClaw: true);
+                SpawnSlashGash(pos, ang, clawCol, baseLen * (i == 1 ? 1.14f : 0.92f), baseW, dur, curvedClaw: true);
             }
             SpawnShadowSmokePlume(origin + new Vector3(facing * 0.44f, 0f, 0f), clawCol, smokeCount: heavy ? 8 : 5, emberCount: heavy ? 12 : 7, spreadRadius: 0.42f);
         }
@@ -1077,8 +1089,8 @@ namespace BladeRift.SF4
         public void SpawnHyperArmorPulse(Vector3 torsoPos)
         {
             Color steelWhite = new Color(1.95f, 2.25f, 2.65f, 1f);
-            SpawnShockwaveDistortion(torsoPos, steelWhite, maxScale: 0.86f, duration: 0.20f);
-            SpawnFlipbook(flashCorePool, torsoPos + new Vector3(0f, 0f, -0.34f), steelWhite, 0.18f, 0.58f, 0.16f, Vector3.zero, randomRoll: true);
+            SpawnShockwaveDistortion(torsoPos, steelWhite, maxScale: 0.70f, duration: 0.20f);
+            SpawnFlipbook(flashCorePool, torsoPos + new Vector3(0f, 0f, -0.34f), steelWhite, 0.16f, 0.48f, 0.16f, Vector3.zero, randomRoll: true);
         }
 
         public void SpawnKoFinisherBurst(Vector3 contactPt, Vector3 groundPos, float facing, HeroId atkHero)
@@ -1647,18 +1659,20 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// 14-segment curved claw-slash ribbon arc tapering smoothly to exact 0.00 needle points at BOTH ends.
-        /// U maps across blade thickness [0..1], V maps along the curved arc [0..1] to match `vfx_spark_streak.png`!
+        /// 16-segment curved claw-slash crescent ribbon tapering smoothly to exact 0.00 needle points at BOTH ends.
+        /// Clamps sin(t*PI) >= 0 so t=1 NEVER triggers Mathf.Pow(-8.7e-8, 0.72) -> NaN frustum-cull bounds!
+        /// U maps cleanly across the active luminous band [0.43..0.57] of `vfx_spark_streak.png`; V maps trailing tail -> blazing tip!
         /// </summary>
         private static Mesh BuildCurvedClawArcMesh()
         {
-            const int segs = 14;
-            const float halfSweepRad = 28f * Mathf.Deg2Rad;
-            const float radius = 1.05f;
+            const int segs = 16;
+            const float halfSweepRad = 38f * Mathf.Deg2Rad;
+            const float radius = 0.812f; // sin(38 deg) * 0.812 = 0.500 -> exact 1.00m span, 0.172m bold crescent arch!
             float baseCenterY = -radius * Mathf.Cos(halfSweepRad);
 
             var verts = new Vector3[(segs + 1) * 2];
             var uvs = new Vector2[(segs + 1) * 2];
+            var colors = new Color[(segs + 1) * 2];
             var tris = new int[segs * 6];
 
             for (int i = 0; i <= segs; i++)
@@ -1669,13 +1683,17 @@ namespace BladeRift.SF4
                 float cy = Mathf.Cos(ang);
                 Vector3 center = new Vector3(sx * radius, baseCenterY + cy * radius, 0f);
                 Vector3 radialOut = new Vector3(sx, cy, 0f);
-                // Smooth double-pointed needle taper: 0 at both tips, crisp bulge at center!
-                float halfW = 0.50f * Mathf.Pow(Mathf.Sin(t * Mathf.PI), 0.72f);
+                // Safe non-negative base (Mathf.Sin(Mathf.PI) is -8.74e-8 in float32!) -> ZERO NaN bounds ever!
+                float sinT = Mathf.Max(0f, Mathf.Sin(t * Mathf.PI));
+                float halfW = 0.095f * Mathf.Pow(sinT, 0.72f);
 
                 verts[i * 2] = center - radialOut * halfW;
                 verts[i * 2 + 1] = center + radialOut * halfW;
-                uvs[i * 2] = new Vector2(0.34f, t);
-                uvs[i * 2 + 1] = new Vector2(0.66f, t);
+                float v = Mathf.Lerp(0.20f, 0.95f, t);
+                uvs[i * 2] = new Vector2(0.43f, v);
+                uvs[i * 2 + 1] = new Vector2(0.57f, v);
+                colors[i * 2] = Color.white;
+                colors[i * 2 + 1] = Color.white;
 
                 if (i < segs)
                 {
@@ -1693,6 +1711,7 @@ namespace BladeRift.SF4
             var m = new Mesh { name = "SF4_CurvedClawArc" };
             m.vertices = verts;
             m.uv = uvs;
+            m.colors = colors;
             m.triangles = tris;
             m.RecalculateNormals();
             m.RecalculateBounds();

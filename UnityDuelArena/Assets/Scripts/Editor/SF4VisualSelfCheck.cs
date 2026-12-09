@@ -2701,7 +2701,8 @@ namespace BladeRift.SF4.Editor
                     p1.ApplyPostAnimationPoseImmediate();
                     p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 }
-                vfx?.SpawnHyperArmorPulse(p1.transform.position + Vector3.up * 1.12f);
+                Vector3 armorChest = p1.ChestTransform != null ? p1.ChestTransform.position : (p1.transform.position + Vector3.up * 1.12f);
+                vfx?.SpawnHyperArmorPulse(armorChest);
                 vfx?.SpawnUnblockableGlint(p1.SampleStrikeLimbPosition(false));
                 vfx?.SpawnGroundFissure(p1.transform.position, 1f, SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao), 1.30f, 1.75f);
                 // Wu Yong Sleek Foot-Tight Kick Wind Crescent + Cleanly Separated Deep Crimson Guard-Break Shatter!
