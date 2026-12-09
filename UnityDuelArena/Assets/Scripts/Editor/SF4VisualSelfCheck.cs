@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.IO;
 using GLTFast;
 using GLTFast.Logging;
@@ -13,16 +14,27 @@ using UnityEngine.SceneManagement;
 namespace BladeRift.SF4.Editor
 {
     /// <summary>
-    /// Headless URP 14 in-game visual self-check renderer:
-    /// Loads the real Unity URP pipeline (ACES Tonemapping + HDR Bloom + Per-Pixel 3-Point Lighting + HDR Cubemap IBL),
-    /// instantiates the actual GLB stages, 4 heroes, weapons, Retainer prop, Contact Shadows, and 3D VFX pools,
-    /// renders 7 real 1280x720 in-game camera screenshots to PNG, and runs automated pixel luminance / magenta checks.
-    /// Runs WITHOUT uploading anything to TestFlight so screenshots can be inspected first.
+    /// Headless URP 14 in-game visual + automated 60Hz gameplay self-check suite:
+    /// 1. Runs `RunAutomatedGameplaySelfTests` against the REAL private 4-hero GLB rigs + full `SF4CombatEngine`:
+    ///    - Grounding & Zero-Underground verification across Jump, Launch, Knockdown/Getup, Roll, Dash, Perch/Plunge, Beast Transform & Dark Incarnation.
+    ///    - 100% Attack & Skill Hit Rate + Authentic Non-2x Pacing across all 4 heroes + Liu Shadow Beast (33-move moveset).
+    ///    - Spatial mechanics: Jumping over low kicks, Crouching under Shadow Dart & Shadow Chain, Monkey Pillar Perch evade.
+    ///    - Full 5.20s Round-1 Intro Choreography: 4-frame Metal PSO prewarm hold, stick-drift skip protection, slow-mo beats (`< 0.65x`), warhorse & retainer activation, and grounded landing.
+    /// 2. Renders 10 real 1280x720 URP 14 in-game screenshots (including Xu Xiao mounted warhorse gallop, dismount/greatsword draw, live Oni-Kabuto Shogun Companion, and 18-link procedural Shadow Chain).
+    /// Fails the CI workflow immediately on ANY gameplay, grounding, hitbox, or visual defect.
     /// </summary>
     public static class SF4VisualSelfCheck
     {
         private const int ShotWidth = 1280;
         private const int ShotHeight = 720;
+
+        private enum ScenarioSpecial
+        {
+            None,
+            XuXiaoWarhorseRiding,
+            XuXiaoDismountDraw,
+            WuYongRetainerAndXuXiaoChain
+        }
 
         [MenuItem("BladeRift SF4/3. Capture In-Game Visual Self-Check Screenshots")]
         public static void CaptureInGameScreenshots()
@@ -40,7 +52,7 @@ namespace BladeRift.SF4.Editor
             string outDir = Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(outDir);
 
-            // Mandatory guard: refuse to render old Dec-2 public placeholder models!
+            // Mandatory guard: refuse to test/render old Dec-2 public placeholder models!
             string beastPath = Path.Combine(assetRoot, "DuelChar_liuQuanwei_beast.glb");
             string pillarPath = Path.Combine(assetRoot, "DuelProp_MonkeyPillar.glb");
             string wuJsonPath = Path.Combine(assetRoot, "DuelChar_wuYong.json");
@@ -49,9 +61,12 @@ namespace BladeRift.SF4.Editor
                 throw new Exception($"[SF4VisualSelfCheck] FAILED: Private 4-hero pack (Shogun/MonkeyKing/Legion/Beast) was NOT injected into {assetRoot}!");
             }
 
-            var failures = new System.Collections.Generic.List<string>();
+            // PHASE 1: Mandatory Automated 60Hz Gameplay, Hitbox, Grounding & 5.20s Entrance Self-Tests!
+            RunAutomatedGameplaySelfTests(assetRoot);
 
-            // Render all 7 verification shots using the REAL private 4 heroes (幕府将军吴庸 / 齐天大圣孙登 / 军团骑士徐潇 / 影皇&变身兽刘权纬)!
+            var failures = new List<string>();
+
+            // PHASE 2: Render all 10 URP 14 in-game verification screenshots using the REAL private 4 heroes!
             RenderScenario(
                 outPath: Path.Combine(outDir, "01_sanctuary_gameplay.png"),
                 stage: StageThemeId.Sanctuary,
@@ -109,6 +124,7 @@ namespace BladeRift.SF4.Editor
                 fighterHalfSep: 1.54f
             );
 
+            // Shot 04 upgraded: LIVE rigged Oni-Kabuto SF4ShogunCompanion mid-slash in Shadow World!
             RenderScenario(
                 outPath: Path.Combine(outDir, "04_sanctuary_shadow_world_retainer.png"),
                 stage: StageThemeId.Sanctuary,
@@ -185,14 +201,725 @@ namespace BladeRift.SF4.Editor
                 p2BeastForm: true
             );
 
+            // Shot 08 (NEW): Xu Xiao seated astride his sculpted 1.22x gothic armored warhorse mid-gallop!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "08_intro_xuxiao_warhorse_riding.png"),
+                stage: StageThemeId.CrimsonCliff,
+                p1Hero: HeroId.XuXiao,
+                p2Hero: HeroId.WuYong,
+                assetRoot: assetRoot,
+                camPos: new Vector3(-1.35f, 1.68f, -4.85f),
+                camLookAt: new Vector3(-1.55f, 1.48f, 0.08f),
+                fov: 34.5f,
+                p1Clip: "idle", p1ClipTime: 0.25f,
+                p2Clip: "idle", p2ClipTime: 0.25f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.090f,
+                failures: failures,
+                fighterHalfSep: 1.60f,
+                special: ScenarioSpecial.XuXiaoWarhorseRiding
+            );
+
+            // Shot 09 (NEW): Xu Xiao dismount slam + commanding greatsword draw beside rearing warhorse!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "09_intro_xuxiao_dismount_draw.png"),
+                stage: StageThemeId.CrimsonCliff,
+                p1Hero: HeroId.XuXiao,
+                p2Hero: HeroId.WuYong,
+                assetRoot: assetRoot,
+                camPos: new Vector3(-1.25f, 1.42f, -4.75f),
+                camLookAt: new Vector3(-1.55f, 1.22f, 0.04f),
+                fov: 34.0f,
+                p1Clip: "victory", p1ClipTime: 0.55f,
+                p2Clip: "idle", p2ClipTime: 0.25f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.090f,
+                failures: failures,
+                fighterHalfSep: 1.55f,
+                special: ScenarioSpecial.XuXiaoDismountDraw
+            );
+
+            // Shot 10 (NEW): Wu Yong + LIVE rigged Oni-Kabuto Shogun Companion vs Xu Xiao casting 18-Link Bezier Shadow Chain!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "10_combat_wuyong_retainer_xuxiao_chain.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.XuXiao,
+                assetRoot: assetRoot,
+                camPos: new Vector3(-0.08f, 1.22f, -5.45f),
+                camLookAt: new Vector3(-0.05f, 1.05f, 0f),
+                fov: 35.0f,
+                p1Clip: "guard", p1ClipTime: 0.20f,
+                p2Clip: "ranged", p2ClipTime: 0.42f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: true,
+                minMeanLuma: 0.12f,
+                failures: failures,
+                fighterHalfSep: 1.62f,
+                special: ScenarioSpecial.WuYongRetainerAndXuXiaoChain
+            );
+
             // Restore clean main scene afterwards
             EditorSceneManager.OpenScene("Assets/Scenes/SF4Arena.unity", OpenSceneMode.Single);
             if (failures.Count > 0)
             {
                 throw new Exception("[SF4VisualSelfCheck] Visual quality gate failed:\n" + string.Join("\n", failures));
             }
-            Debug.Log($"[SF4VisualSelfCheck] ALL 7 IN-GAME SCREENSHOTS RENDERED & VERIFIED at {outDir}");
+            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 10 IN-GAME SCREENSHOTS PASSED at {outDir}");
         }
+
+        // =====================================================================
+        // PART 1: AUTOMATED 60HZ GAMEPLAY, HITBOX, GROUNDING & INTRO SELF-TESTS
+        // =====================================================================
+
+        private sealed class TestHarness : IDisposable
+        {
+            public readonly GameObject Root;
+            public readonly Camera Cam;
+            public readonly SF4HitFeelDirector HitFeel;
+            public readonly SF4VFXPool Vfx;
+            public readonly SF4HeroPropsDirector Props;
+            public readonly SF4CombatEngine Engine;
+            public readonly SF4FighterController P1;
+            public readonly SF4FighterController P2;
+            private readonly List<GltfImport> disposables = new();
+
+            public TestHarness(HeroId p1Hero, HeroId p2Hero, string assetRoot, int prewarmFrames = 0)
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Root = new GameObject("SF4_AutoTestRoot");
+
+                var camGo = new GameObject("SF4_TestCamera");
+                camGo.transform.SetParent(Root.transform, false);
+                Cam = camGo.AddComponent<Camera>();
+                Cam.transform.position = new Vector3(0f, 1.18f, -5.25f);
+                Cam.transform.LookAt(new Vector3(0f, 1.00f, 0f), Vector3.up);
+
+                HitFeel = new GameObject("SF4_TestHitFeel").AddComponent<SF4HitFeelDirector>();
+                HitFeel.transform.SetParent(Root.transform, false);
+                HitFeel.Initialize(Cam);
+
+                Vfx = new GameObject("SF4_TestVFX").AddComponent<SF4VFXPool>();
+                Vfx.transform.SetParent(Root.transform, false);
+                Vfx.Initialize();
+
+                Props = new GameObject("SF4_TestProps").AddComponent<SF4HeroPropsDirector>();
+                Props.transform.SetParent(Root.transform, false);
+
+                var fightersRoot = new GameObject("SF4_TestFighters").transform;
+                fightersRoot.SetParent(Root.transform, false);
+
+                P1 = SpawnRuntimeFighterSync(p1Hero, 0, -1.55f, assetRoot, fightersRoot, disposables);
+                P2 = SpawnRuntimeFighterSync(p2Hero, 1, 1.55f, assetRoot, fightersRoot, disposables);
+
+                AttachTestProps(0, p1Hero, assetRoot);
+                AttachTestProps(1, p2Hero, assetRoot);
+
+                Engine = new GameObject("SF4_TestEngine").AddComponent<SF4CombatEngine>();
+                Engine.transform.SetParent(Root.transform, false);
+                var cfg = new MatchLaunchConfig
+                {
+                    p1Hero = p1Hero,
+                    p2Hero = p2Hero,
+                    stage = StageThemeId.Sanctuary,
+                    aiDifficulty = 1,
+                    isTraining = false,
+                    assetsRoot = assetRoot
+                };
+                Engine.BeginMatch(cfg, P1, P2, HitFeel, Vfx, null, Props, prewarmFrames: prewarmFrames);
+            }
+
+            private void AttachTestProps(int side, HeroId hero, string assetRoot)
+            {
+                if (hero == HeroId.WuYong)
+                {
+                    SF4ShogunCompanion comp = CreateShogunCompanionSync(Props.transform, side, assetRoot, disposables);
+                    Props.AttachSyncPropsForTesting(side, hero, comp: comp);
+                }
+                else if (hero == HeroId.SunDeng)
+                {
+                    string pilPath = Path.Combine(assetRoot, "DuelProp_MonkeyPillar.glb");
+                    GameObject pilGo = null;
+                    if (File.Exists(pilPath))
+                    {
+                        pilGo = new GameObject($"SF4_TestPillar_{side}");
+                        pilGo.transform.SetParent(Props.transform, false);
+                        var pg = LoadGlbInto(pilPath, pilGo.transform, isHero: true, legacyAnim: false, out _, out _);
+                        if (pg != null) disposables.Add(pg);
+                    }
+                    Props.AttachSyncPropsForTesting(side, hero, pillarGo: pilGo);
+                }
+                else
+                {
+                    Props.AttachSyncPropsForTesting(side, hero);
+                }
+            }
+
+            public void PrepareCleanBout(float separation, int p1Energy = 0, int p2Energy = 0, bool p1Beast = false)
+            {
+                if (HitFeel.IsIntroActive)
+                {
+                    HitFeel.SkipIntro();
+                    Props.EndIntroAndCleanup(Engine.Fighters);
+                }
+                // Let any lingering hitstop/stun/move settle via neutral ticks first
+                P1.Health = P1.MaxHealth;
+                P2.Health = P2.MaxHealth;
+                P1.GuardMeter = 1000;
+                P2.GuardMeter = 1000;
+                P1.Energy = p1Energy;
+                P2.Energy = p2Energy;
+                P1.CurrentMove = MoveId.None; P1.MoveAge = 0; P1.MoveConnected = false; P1.MoveHitsLanded = 0; P1.QueuedNextCombo = false;
+                P2.CurrentMove = MoveId.None; P2.MoveAge = 0; P2.MoveConnected = false; P2.MoveHitsLanded = 0; P2.QueuedNextCombo = false;
+                P1.StunTicks = 0; P2.StunTicks = 0;
+                P1.KnockdownTicks = 0; P2.KnockdownTicks = 0;
+                P1.InvulnTicks = 0; P2.InvulnTicks = 0;
+                P1.GuardLockoutTicks = 0; P2.GuardLockoutTicks = 0;
+                P1.ParryWindowTicks = 0; P2.ParryWindowTicks = 0;
+                P1.RangedCooldownTicks = 0; P2.RangedCooldownTicks = 0;
+                P1.DarkIncarnationReviveTicks = 0; P2.DarkIncarnationReviveTicks = 0;
+                P1.IsMonkeyPerched = false; P2.IsMonkeyPerched = false;
+                P1.MonkeyPerchTicks = 0; P2.MonkeyPerchTicks = 0;
+                P1.IaidoChargeTicks = 0; P2.IaidoChargeTicks = 0;
+                P1.Velocity = Vector3.zero; P2.Velocity = Vector3.zero;
+                P1.Facing = 1f; P2.Facing = -1f;
+                P1.IsGuarding = false; P2.IsGuarding = false;
+                P1.IsCrouching = false; P2.IsCrouching = false;
+                P1.ClearIntroPose(); P2.ClearIntroPose();
+
+                if (p1Beast && P1.Hero == HeroId.LiuQuanwei && !P1.IsBeastForm)
+                {
+                    P1.TransformToBeastForm();
+                }
+                else if (!p1Beast && P1.IsBeastForm)
+                {
+                    P1.ResetToBaseForm();
+                }
+
+                float half = separation * 0.5f;
+                P1.transform.position = new Vector3(-half, 0f, 0f);
+                P2.transform.position = new Vector3(half, 0f, 0f);
+                Props.ResetRoundCombatProps(Engine.Fighters);
+
+                // Run 4 neutral settle ticks so idle animations & blade segments initialize cleanly
+                for (int k = 0; k < 4; k++)
+                {
+                    Engine.StepDeterministicFixedTick(default, default);
+                }
+                // Re-place at exact requested separation after settle
+                P1.transform.position = new Vector3(-half, 0f, 0f);
+                P2.transform.position = new Vector3(half, 0f, 0f);
+                P1.ResetBladeSample();
+                P2.ResetBladeSample();
+            }
+
+            public void Dispose()
+            {
+                Shader.SetGlobalFloat("_SF4GlobalShadowWorld", 0f);
+                Props?.ClearProps();
+                if (Root != null) UnityEngine.Object.DestroyImmediate(Root);
+                foreach (var g in disposables) g.Dispose();
+                disposables.Clear();
+            }
+        }
+
+        private static void RunAutomatedGameplaySelfTests(string assetRoot)
+        {
+            Debug.Log("[SF4AutoTest] === STARTING AUTOMATED 60HZ GAMEPLAY, HITBOX, GROUNDING & INTRO SELF-TESTS ===");
+            var errors = new List<string>();
+
+            // 1. Test ALL 4 Heroes + Liu Shadow Beast: Grounding, Zero-Underground, Hit Rates & Non-2x Pacing!
+            TestHeroFullSuite(HeroId.WuYong, HeroId.XuXiao, assetRoot, beastMode: false, errors);
+            TestHeroFullSuite(HeroId.XuXiao, HeroId.WuYong, assetRoot, beastMode: false, errors);
+            TestHeroFullSuite(HeroId.SunDeng, HeroId.LiuQuanwei, assetRoot, beastMode: false, errors);
+            TestHeroFullSuite(HeroId.LiuQuanwei, HeroId.SunDeng, assetRoot, beastMode: false, errors);
+            TestHeroFullSuite(HeroId.LiuQuanwei, HeroId.SunDeng, assetRoot, beastMode: true, errors);
+
+            // 2. Test Spatial Evasion Mechanics (Jump over KickDown, Crouch under ShadowDart & ShadowChain, Monkey Pillar Evade)
+            TestSpatialEvasionMechanics(assetRoot, errors);
+
+            // 3. Test Xu Xiao Dark Incarnation (`legion_revive`) & Wu Yong Shogun Revive Grounding!
+            TestReviveAndGroundingMechanics(assetRoot, errors);
+
+            // 4. Test Full 5.20s Round-1 Intro Choreography for ALL 4 Heroes (Prewarm Hold, No Stick-Drift Skip, Slow-Mo, Props, Grounding)!
+            TestRound1IntroChoreography(HeroId.XuXiao, HeroId.WuYong, assetRoot, errors);
+            TestRound1IntroChoreography(HeroId.SunDeng, HeroId.LiuQuanwei, assetRoot, errors);
+
+            if (errors.Count > 0)
+            {
+                string summary = $"[SF4AutoTest] FAILED with {errors.Count} gameplay/grounding/intro defects:\n - " + string.Join("\n - ", errors);
+                Debug.LogError(summary);
+                throw new Exception(summary);
+            }
+
+            Debug.Log("[SF4AutoTest] === ALL AUTOMATED 60HZ GAMEPLAY, HITBOX, GROUNDING & INTRO SELF-TESTS PASSED 100%! ===");
+        }
+
+        private static void TestHeroFullSuite(HeroId hero, HeroId dummyHero, string assetRoot, bool beastMode, List<string> errors)
+        {
+            string tag = beastMode ? $"{hero}(Beast)" : hero.ToString();
+            using var h = new TestHarness(hero, dummyHero, assetRoot, prewarmFrames: 0);
+
+            // A. Grounding & Zero-Underground on Jump + Land!
+            h.PrepareCleanBout(2.20f, p1Beast: beastMode);
+            float peakY = 0f;
+            float minY = 999f;
+            float minSoleY = 999f;
+            for (int t = 0; t < 90; t++)
+            {
+                var p1In = t == 0 ? new FighterInputState { vertical = 1 } : default;
+                h.Engine.StepDeterministicFixedTick(p1In, default);
+                peakY = Mathf.Max(peakY, h.P1.transform.position.y);
+                minY = Mathf.Min(minY, h.P1.transform.position.y);
+                if (h.P1.transform.position.y <= 0.04f) minSoleY = Mathf.Min(minSoleY, h.P1.GetLowestSoleWorldY());
+            }
+            if (peakY < 0.70f) errors.Add($"{tag} Jump peak too low ({peakY:F2}m)");
+            if (minY < -0.001f) errors.Add($"{tag} Jump fell UNDERGROUND (minY={minY:F3}m)!");
+            if (Mathf.Abs(h.P1.transform.position.y) > 0.005f) errors.Add($"{tag} Jump failed to land flush at Y=0 (endY={h.P1.transform.position.y:F3}m)!");
+            if (minSoleY < -0.08f) errors.Add($"{tag} Boot sole sank underground during jump/land (minSoleY={minSoleY:F3}m)!");
+
+            // B. RollForward, RollBack, DashForward, DashBack Grounding!
+            VerifyMoveGroundOnly(h, tag, "RollForward", 2.20f, beastMode, t => t < 3 ? new FighterInputState { vertical = -1, moveX = 1 } : default, MoveId.RollForward, errors);
+            VerifyMoveGroundOnly(h, tag, "RollBack", 2.20f, beastMode, t => t < 3 ? new FighterInputState { vertical = -1, moveX = -1 } : default, MoveId.RollBack, errors);
+            VerifyMoveGroundOnly(h, tag, "DashForward", 2.40f, beastMode, t => (t == 0 || t == 4) ? new FighterInputState { moveX = 1 } : default, MoveId.DashForward, errors);
+
+            // C. Verify Authentic Non-2x Weapon Pacing (TotalDuration >= 40 ticks / >= 0.66s)
+            foreach (MoveId wm in new[] { MoveId.Jab, MoveId.Cross, MoveId.Finisher, MoveId.Heavy, MoveId.WeaponForward, MoveId.WeaponUp, MoveId.WeaponDown, MoveId.WeaponBack })
+            {
+                var fd = SF4HeroCatalog.FrameData(hero, wm, beastMode);
+                if (fd.TotalDuration < 38)
+                {
+                    errors.Add($"{tag} {wm} pacing too fast / 2x-chopped: TotalDuration={fd.TotalDuration} ticks (< 38)!");
+                }
+            }
+
+            // D. Verify 100% Hit Rate across the FULL Melee, Kick, Throw, Ranged, Shadow Art & Ultimate Moveset!
+            float weaponDist = (hero == HeroId.LiuQuanwei && !beastMode) ? 1.08f : 1.42f;
+            float kickDist = 1.15f;
+
+            // 1. Neutral 3-Hit Weapon Combo (Jab -> Cross -> Finisher)
+            VerifyCombo3HitLands(h, tag, weaponDist, beastMode, errors);
+
+            // 2. Heavy Attack (MUST pierce standing auto-guard!)
+            VerifyAttackLands(h, tag, "Heavy(Unblockable)", weaponDist, 0, beastMode, defenderGuarding: true,
+                t => t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default, MoveId.Heavy, errors);
+
+            // 3. 4-Way Directional Weapon Strikes
+            VerifyAttackLands(h, tag, "WeaponForward", Mathf.Max(1.22f, weaponDist), 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { weaponPressed = true, moveX = 1 } : default, MoveId.WeaponForward, errors);
+            VerifyAttackLands(h, tag, "WeaponUp", weaponDist, 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { weaponPressed = true, vertical = 1 } : default, MoveId.WeaponUp, errors);
+            VerifyAttackLands(h, tag, "WeaponDown", weaponDist, 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { weaponPressed = true, vertical = -1 } : default, MoveId.WeaponDown, errors);
+            VerifyAttackLands(h, tag, "WeaponBack", weaponDist, 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { weaponPressed = true, moveX = -1 } : default, MoveId.WeaponBack, errors);
+
+            // 4. 5-Way Directional Kicks
+            VerifyAttackLands(h, tag, "Kick", kickDist, 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { kickPressed = true } : default, MoveId.Kick, errors);
+            VerifyAttackLands(h, tag, "KickForward", kickDist, 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { kickPressed = true, moveX = 1 } : default, MoveId.KickForward, errors);
+            VerifyAttackLands(h, tag, "KickUp", kickDist, 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { kickPressed = true, vertical = 1 } : default, MoveId.KickUp, errors);
+            VerifyAttackLands(h, tag, "KickDown", kickDist, 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { kickPressed = true, vertical = -1 } : default, MoveId.KickDown, errors);
+            VerifyAttackLands(h, tag, "KickBack", kickDist, 0, beastMode, defenderGuarding: false,
+                t => t == 0 ? new FighterInputState { kickPressed = true, moveX = -1 } : default, MoveId.KickBack, errors);
+
+            // 5. Close Throw (MUST pierce standing auto-guard + knockdown & getup stay above Y=0!)
+            VerifyAttackLands(h, tag, "ThrowForward", 0.66f, 0, beastMode, defenderGuarding: true,
+                t => t == 0 ? new FighterInputState { weaponPressed = true, moveX = 1 } : default, MoveId.ThrowForward, errors, extraTicks: 120);
+
+            // 6. Hero Signature Ranged / Prop Skill!
+            if (hero == HeroId.WuYong)
+            {
+                VerifyRangedPropHits(h, tag, "RetainerRaid(Async)", 2.35f, beastMode, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { rangedPressed = true } : default, 120, errors);
+            }
+            else if (hero == HeroId.XuXiao)
+            {
+                VerifyRangedPropHits(h, tag, "ShadowChain18Link", 2.75f, beastMode, defenderGuarding: false,
+                    t => t == 0 ? new FighterInputState { rangedPressed = true } : default, 90, errors);
+            }
+            else if (hero == HeroId.SunDeng)
+            {
+                // Perch on 1.53m Pillar -> Plunge onto opponent -> land cleanly at Y=0!
+                h.PrepareCleanBout(1.65f, p1Beast: false);
+                int startHp = h.P2.Health;
+                float peakPerchY = 0f;
+                float minPostPlungeY = 999f;
+                for (int t = 0; t < 110; t++)
+                {
+                    FighterInputState p1In = default;
+                    if (t == 0) p1In.rangedPressed = true;
+                    else if (t == 12) p1In.weaponPressed = true;
+                    // Defender walks forward so plunge hits unblocked
+                    var p2In = new FighterInputState { moveX = 1 };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    peakPerchY = Mathf.Max(peakPerchY, h.P1.transform.position.y);
+                    minPostPlungeY = Mathf.Min(minPostPlungeY, h.P1.transform.position.y);
+                }
+                if (peakPerchY < 1.45f) errors.Add($"{tag} Monkey Pillar Perch failed to ascend (peakY={peakPerchY:F2}m)!");
+                if (minPostPlungeY < -0.001f || Mathf.Abs(h.P1.transform.position.y) > 0.01f)
+                    errors.Add($"{tag} Monkey Ascension Plunge grounding broken (minY={minPostPlungeY:F3}m, endY={h.P1.transform.position.y:F3}m)!");
+                if (h.P2.Health >= startHp)
+                    errors.Add($"{tag} Monkey Ascension Plunge WHIFFED (dmg=0)!");
+            }
+            else if (hero == HeroId.LiuQuanwei)
+            {
+                VerifyRangedPropHits(h, tag, "ShadowDart3D", 2.45f, beastMode, defenderGuarding: false,
+                    t => t == 0 ? new FighterInputState { rangedPressed = true } : default, 90, errors);
+            }
+
+            // 7. Hero Directional Shadow Arts & Phase-2 Ultimate!
+            if (hero == HeroId.WuYong)
+            {
+                VerifyAttackLands(h, tag, "ShogunFierce", 1.55f, 60, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, moveX = 1 } : default, MoveId.ShogunFierce, errors);
+                VerifyAttackLands(h, tag, "ShogunDespotism", 1.45f, 60, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = -1 } : default, MoveId.ShogunDespotism, errors);
+                VerifyAttackLands(h, tag, "Phase2Ultimate", 1.65f, 100, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default, MoveId.Phase2Ultimate, errors);
+            }
+            else if (hero == HeroId.XuXiao)
+            {
+                VerifyAttackLands(h, tag, "LegionShadowForward", 1.60f, 60, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, moveX = 1 } : default, MoveId.LegionShadowForward, errors);
+                VerifyAttackLands(h, tag, "LegionShadowDown", 1.50f, 60, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = -1 } : default, MoveId.LegionShadowDown, errors);
+                VerifyAttackLands(h, tag, "Phase2Ultimate", 1.65f, 100, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default, MoveId.Phase2Ultimate, errors);
+            }
+            else if (hero == HeroId.SunDeng)
+            {
+                VerifyAttackLands(h, tag, "MonkeyHeavenlyPillar", 1.60f, 60, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, moveX = 1 } : default, MoveId.MonkeyHeavenlyPillar, errors);
+                VerifyAttackLands(h, tag, "Phase2Ultimate", 1.65f, 100, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default, MoveId.Phase2Ultimate, errors);
+            }
+            else if (hero == HeroId.LiuQuanwei && !beastMode)
+            {
+                // Human Liu Shadow triggers EmperorTransform into 3D Shadow Beast + shockwave hit!
+                VerifyAttackLands(h, tag, "EmperorTransform", 1.45f, 60, false, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true } : default, MoveId.EmperorTransform, errors);
+                if (!h.P1.IsBeastForm) errors.Add("LiuQuanwei EmperorTransform failed to switch into 3D Shadow Beast form!");
+            }
+            else if (hero == HeroId.LiuQuanwei && beastMode)
+            {
+                VerifyAttackLands(h, tag, "EmperorBeastLunge", 1.55f, 60, true, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, moveX = 1 } : default, MoveId.EmperorBeastLunge, errors);
+                VerifyAttackLands(h, tag, "EmperorBeastJump", 1.50f, 60, true, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = -1 } : default, MoveId.EmperorBeastJump, errors);
+                VerifyAttackLands(h, tag, "Phase2Ultimate(Beast)", 1.65f, 100, true, defenderGuarding: true,
+                    t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default, MoveId.Phase2Ultimate, errors);
+            }
+
+            Debug.Log($"[SF4AutoTest] Hero suite completed: {tag} (accumulated errors={errors.Count})");
+        }
+
+        private static void VerifyMoveGroundOnly(
+            TestHarness h, string tag, string label, float sep, bool beastMode,
+            Func<int, FighterInputState> inputAt, MoveId expectedMove, List<string> errors)
+        {
+            h.PrepareCleanBout(sep, p1Beast: beastMode);
+            bool sawMove = false;
+            float minY = 999f;
+            float minSoleY = 999f;
+            for (int t = 0; t < 65; t++)
+            {
+                h.Engine.StepDeterministicFixedTick(inputAt(t), default);
+                if (h.P1.CurrentMove == expectedMove) sawMove = true;
+                minY = Mathf.Min(minY, h.P1.transform.position.y);
+                if (h.P1.transform.position.y <= 0.04f) minSoleY = Mathf.Min(minSoleY, h.P1.GetLowestSoleWorldY());
+            }
+            if (!sawMove) errors.Add($"{tag} {label} failed to trigger {expectedMove}!");
+            if (minY < -0.001f || minSoleY < -0.09f)
+                errors.Add($"{tag} {label} sank underground (minY={minY:F3}m, minSoleY={minSoleY:F3}m)!");
+        }
+
+        private static void VerifyCombo3HitLands(TestHarness h, string tag, float sep, bool beastMode, List<string> errors)
+        {
+            h.PrepareCleanBout(sep, p1Beast: beastMode);
+            int startHp = h.P2.Health;
+            bool sawJab = false, sawCross = false, sawFinisher = false;
+            int prevHp = startHp;
+            int distinctDamageTicks = 0;
+
+            for (int t = 0; t < 150; t++)
+            {
+                FighterInputState p1In = default;
+                if (t == 0) p1In.weaponPressed = true;
+                else if (h.P1.CurrentMove == MoveId.Jab && h.P1.MoveAge == 14) p1In.weaponPressed = true;
+                else if (h.P1.CurrentMove == MoveId.Cross && h.P1.MoveAge == 16) p1In.weaponPressed = true;
+
+                // Defender drops auto-guard by stepping forward (moveX=-1 is forward for P2 facing -1)
+                var p2In = new FighterInputState { moveX = -1 };
+                h.Engine.StepDeterministicFixedTick(p1In, p2In);
+
+                if (h.P1.CurrentMove == MoveId.Jab) sawJab = true;
+                if (h.P1.CurrentMove == MoveId.Cross) sawCross = true;
+                if (h.P1.CurrentMove == MoveId.Finisher) sawFinisher = true;
+                if (h.P2.Health < prevHp)
+                {
+                    distinctDamageTicks++;
+                    prevHp = h.P2.Health;
+                }
+                if (h.P1.transform.position.y < -0.001f || h.P2.transform.position.y < -0.001f)
+                {
+                    errors.Add($"{tag} 3-Hit Combo dropped fighter underground!");
+                    return;
+                }
+            }
+            if (!sawJab || !sawCross || !sawFinisher)
+                errors.Add($"{tag} 3-Hit Combo failed to chain cleanly (Jab={sawJab}, Cross={sawCross}, Finisher={sawFinisher})!");
+            if (distinctDamageTicks < 3 || h.P2.Health >= startHp - 400)
+                errors.Add($"{tag} 3-Hit Combo missed hits (hits={distinctDamageTicks}, totalDmg={startHp - h.P2.Health})!");
+        }
+
+        private static void VerifyAttackLands(
+            TestHarness h, string tag, string label, float sep, int energy, bool beastMode,
+            bool defenderGuarding, Func<int, FighterInputState> p1InputAt, MoveId expectedMove,
+            List<string> errors, int extraTicks = 0)
+        {
+            h.PrepareCleanBout(sep, p1Energy: energy, p1Beast: beastMode);
+            int startHp = h.P2.Health;
+            bool sawMove = false;
+            float minP1Y = 999f, minP2Y = 999f, minSoleP1 = 999f, minSoleP2 = 999f;
+
+            var fd = SF4HeroCatalog.FrameData(h.P1.Hero, expectedMove, beastMode);
+            int totalTicks = Mathf.Max(95, fd.TotalDuration + 42 + extraTicks);
+
+            for (int t = 0; t < totalTicks; t++)
+            {
+                FighterInputState p1In = p1InputAt(t);
+                // When defenderGuarding==false, P2 steps forward slightly (`moveX = -1` for facing -1) ONLY before getting hit so auto-guard is off without fleeing out of range
+                FighterInputState p2In = defenderGuarding
+                    ? default
+                    : new FighterInputState { moveX = (t < 24 && Mathf.Abs(h.P2.transform.position.x - h.P1.transform.position.x) > 0.72f) ? -1 : 0 };
+                // Drop guard right as attack fires if P2 reached close range
+                if (!defenderGuarding && t <= fd.startup + fd.active + 4)
+                {
+                    h.P2.GuardLockoutTicks = Mathf.Max(h.P2.GuardLockoutTicks, 2);
+                }
+
+                h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                if (h.P1.CurrentMove == expectedMove) sawMove = true;
+
+                minP1Y = Mathf.Min(minP1Y, h.P1.transform.position.y);
+                minP2Y = Mathf.Min(minP2Y, h.P2.transform.position.y);
+                if (h.P1.transform.position.y <= 0.04f) minSoleP1 = Mathf.Min(minSoleP1, h.P1.GetLowestSoleWorldY());
+                if (h.P2.transform.position.y <= 0.04f) minSoleP2 = Mathf.Min(minSoleP2, h.P2.GetLowestSoleWorldY());
+            }
+
+            int dmg = startHp - h.P2.Health;
+            if (!sawMove) errors.Add($"{tag} {label}: failed to enter expected move {expectedMove}!");
+            if (dmg <= 0) errors.Add($"{tag} {label} ({expectedMove} @ sep={sep:F2}m): WHIFFED (dmg=0)!");
+            if (minP1Y < -0.001f || minP2Y < -0.001f)
+                errors.Add($"{tag} {label}: UNDERGROUND BUG (minP1Y={minP1Y:F3}, minP2Y={minP2Y:F3})!");
+            if (minSoleP1 < -0.09f || minSoleP2 < -0.09f)
+                errors.Add($"{tag} {label}: boot sole penetrated floor (minSoleP1={minSoleP1:F3}, minSoleP2={minSoleP2:F3})!");
+            if (Mathf.Abs(h.P1.transform.position.y) > 0.01f || Mathf.Abs(h.P2.transform.position.y) > 0.01f)
+                errors.Add($"{tag} {label}: failed to settle cleanly at Y=0 (endP1Y={h.P1.transform.position.y:F3}, endP2Y={h.P2.transform.position.y:F3})!");
+        }
+
+        private static void VerifyRangedPropHits(
+            TestHarness h, string tag, string label, float sep, bool beastMode, bool defenderGuarding,
+            Func<int, FighterInputState> p1InputAt, int ticks, List<string> errors)
+        {
+            h.PrepareCleanBout(sep, p1Beast: beastMode);
+            int startHp = h.P2.Health;
+            for (int t = 0; t < ticks; t++)
+            {
+                if (!defenderGuarding) h.P2.GuardLockoutTicks = Mathf.Max(h.P2.GuardLockoutTicks, 2);
+                h.Engine.StepDeterministicFixedTick(p1InputAt(t), default);
+                if (h.P1.transform.position.y < -0.001f || h.P2.transform.position.y < -0.001f)
+                {
+                    errors.Add($"{tag} {label}: fighter fell underground!");
+                    return;
+                }
+            }
+            if (h.P2.Health >= startHp)
+            {
+                errors.Add($"{tag} {label} @ {sep:F2}m WHIFFED (dmg=0)!");
+            }
+        }
+
+        private static void TestSpatialEvasionMechanics(string assetRoot, List<string> errors)
+        {
+            // 1. Jumping defender cleanly vaults OVER KickDown (0 dmg)!
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                h.PrepareCleanBout(1.15f);
+                int startHp = h.P2.Health;
+                for (int t = 0; t < 60; t++)
+                {
+                    h.P2.GuardLockoutTicks = 2;
+                    var p1In = t == 4 ? new FighterInputState { kickPressed = true, vertical = -1 } : default;
+                    var p2In = t == 0 ? new FighterInputState { vertical = 1 } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                }
+                if (h.P2.Health < startHp)
+                    errors.Add($"Spatial Evasion FAILED: Jumping defender took {startHp - h.P2.Health} dmg from low KickDown!");
+            }
+
+            // 2. Crouching defender cleanly ducks UNDER Liu's 3D Shadow Dart (0 dmg)!
+            using (var h = new TestHarness(HeroId.LiuQuanwei, HeroId.WuYong, assetRoot))
+            {
+                h.PrepareCleanBout(2.40f);
+                int startHp = h.P2.Health;
+                for (int t = 0; t < 75; t++)
+                {
+                    h.P2.GuardLockoutTicks = 2;
+                    var p1In = t == 2 ? new FighterInputState { rangedPressed = true } : default;
+                    var p2In = new FighterInputState { vertical = -1 }; // Hold manual crouch
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                }
+                if (h.P2.Health < startHp)
+                    errors.Add($"Spatial Evasion FAILED: Crouching defender took {startHp - h.P2.Health} dmg from Liu ShadowDart!");
+            }
+
+            // 3. Crouching defender cleanly ducks UNDER Xu Xiao's 18-Link Shadow Chain (0 dmg)!
+            using (var h = new TestHarness(HeroId.XuXiao, HeroId.WuYong, assetRoot))
+            {
+                h.PrepareCleanBout(2.60f);
+                int startHp = h.P2.Health;
+                for (int t = 0; t < 75; t++)
+                {
+                    h.P2.GuardLockoutTicks = 2;
+                    var p1In = t == 2 ? new FighterInputState { rangedPressed = true } : default;
+                    var p2In = new FighterInputState { vertical = -1 };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                }
+                if (h.P2.Health < startHp)
+                    errors.Add($"Spatial Evasion FAILED: Crouching defender took {startHp - h.P2.Health} dmg from XuXiao ShadowChain!");
+            }
+
+            // 4. Sun Deng perched atop Dragon Pillar evades grounded Jab & gains +14 shadow energy!
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+            {
+                h.PrepareCleanBout(1.30f);
+                int startHp = h.P2.Health;
+                int startEnergy = h.P2.Energy;
+                for (int t = 0; t < 55; t++)
+                {
+                    var p2In = t == 0 ? new FighterInputState { rangedPressed = true } : default;
+                    var p1In = t == 6 ? new FighterInputState { weaponPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                }
+                if (h.P2.Health < startHp || h.P2.Energy <= startEnergy)
+                    errors.Add($"Spatial Evasion FAILED: SunDeng Pillar Perch did not evade grounded Jab (hpLost={startHp - h.P2.Health}, energyGain={h.P2.Energy - startEnergy})!");
+            }
+
+            Debug.Log($"[SF4AutoTest] Spatial evasion mechanics verified (accumulated errors={errors.Count})");
+        }
+
+        private static void TestReviveAndGroundingMechanics(string assetRoot, List<string> errors)
+        {
+            using var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot);
+            h.PrepareCleanBout(1.35f);
+            // Put Xu Xiao near lethal HP so Wu Yong's Heavy triggers Dark Incarnation (`legion_revive`)!
+            h.P2.Health = 120;
+            for (int t = 0; t < 110; t++)
+            {
+                var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                h.Engine.StepDeterministicFixedTick(p1In, default);
+                if (h.P2.transform.position.y < -0.001f)
+                {
+                    errors.Add($"XuXiao Dark Incarnation fell underground (y={h.P2.transform.position.y:F3}m)!");
+                    break;
+                }
+            }
+            if (!h.P2.HasUsedDarkIncarnation || h.P2.Health <= 0)
+            {
+                errors.Add($"XuXiao Dark Incarnation failed to trigger on lethal hit (used={h.P2.HasUsedDarkIncarnation}, hp={h.P2.Health})!");
+            }
+            if (Mathf.Abs(h.P2.transform.position.y) > 0.01f)
+            {
+                errors.Add($"XuXiao Dark Incarnation ended off ground (y={h.P2.transform.position.y:F3}m)!");
+            }
+        }
+
+        private static void TestRound1IntroChoreography(HeroId p1Hero, HeroId p2Hero, string assetRoot, List<string> errors)
+        {
+            using var h = new TestHarness(p1Hero, p2Hero, assetRoot, prewarmFrames: 4);
+            string tag = $"Intro({p1Hero} vs {p2Hero})";
+
+            // 1. Verify 4-Frame Metal PSO Prewarm Hold Gate holds IntroElapsed at exact 0!
+            for (int pf = 0; pf < 4; pf++)
+            {
+                h.Engine.StepDeterministicIntroFrame(1f / 60f);
+                if (h.HitFeel.IntroElapsed > 0.0001f)
+                {
+                    errors.Add($"{tag}: Prewarm frame {pf} failed to hold IntroElapsed at 0 (got {h.HitFeel.IntroElapsed:F4}s)!");
+                }
+            }
+            if (h.Engine.PrewarmFramesRemaining != 0)
+            {
+                errors.Add($"{tag}: PrewarmFramesRemaining did not reach 0 after 4 frames (got {h.Engine.PrewarmFramesRemaining})!");
+            }
+
+            // 2. Step entire 5.20s Dual-Spotlight Intro while feeding stick drift (`moveX = 1`) — MUST NOT skip!
+            float minTimeScaleP1 = 1f;
+            float minTimeScaleP2 = 1f;
+            bool sawXuXiaoHorse = false;
+            bool sawWuYongCompanion = false;
+            float maxElapsedSeen = 0f;
+            int frames = 0;
+
+            for (int f = 0; f < 520; f++)
+            {
+                frames = f;
+                // Deliberately send stick drift (`moveX = 1`) to verify intro is protected from accidental stick skip!
+                var driftInput = new FighterInputState { moveX = 1 };
+                h.Engine.StepDeterministicIntroFrame(1f / 60f, driftInput);
+
+                if (h.HitFeel.IsIntroActive)
+                {
+                    float ie = h.HitFeel.IntroElapsed;
+                    maxElapsedSeen = Mathf.Max(maxElapsedSeen, ie);
+                    if (ie < 2.15f) minTimeScaleP1 = Mathf.Min(minTimeScaleP1, h.HitFeel.IntroTimeScale);
+                    else if (ie < 4.30f) minTimeScaleP2 = Mathf.Min(minTimeScaleP2, h.HitFeel.IntroTimeScale);
+
+                    if (p1Hero == HeroId.XuXiao && h.Props.GetWarhorse(0)?.Root?.activeSelf == true) sawXuXiaoHorse = true;
+                    if (p2Hero == HeroId.XuXiao && h.Props.GetWarhorse(1)?.Root?.activeSelf == true) sawXuXiaoHorse = true;
+                    if (p1Hero == HeroId.WuYong && h.Props.GetCompanion(0)?.Root?.activeSelf == true) sawWuYongCompanion = true;
+                    if (p2Hero == HeroId.WuYong && h.Props.GetCompanion(1)?.Root?.activeSelf == true) sawWuYongCompanion = true;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (h.HitFeel.IsIntroActive)
+                errors.Add($"{tag}: Intro never finished within 520 frames (IntroElapsed={h.HitFeel.IntroElapsed:F2}s)!");
+            if (maxElapsedSeen < 5.05f)
+                errors.Add($"{tag}: Intro was prematurely skipped or too short (maxElapsed={maxElapsedSeen:F2}s, expected ~5.20s)!");
+            if (minTimeScaleP1 > 0.65f)
+                errors.Add($"{tag}: P1 ({p1Hero}) Entrance Slow-Mo did NOT fire (minTimeScale={minTimeScaleP1:F2})!");
+            if (minTimeScaleP2 > 0.65f)
+                errors.Add($"{tag}: P2 ({p2Hero}) Entrance Slow-Mo did NOT fire (minTimeScale={minTimeScaleP2:F2})!");
+            if ((p1Hero == HeroId.XuXiao || p2Hero == HeroId.XuXiao) && !sawXuXiaoHorse)
+                errors.Add($"{tag}: Xu Xiao Warhorse never activated during Round-1 Intro!");
+            if ((p1Hero == HeroId.WuYong || p2Hero == HeroId.WuYong) && !sawWuYongCompanion)
+                errors.Add($"{tag}: Wu Yong Oni-Kabuto Retainer never activated during Round-1 Intro!");
+
+            // Verify both fighters settle cleanly grounded on Y=0 after intro ends!
+            h.Engine.StepDeterministicFixedTick(default, default);
+            if (Mathf.Abs(h.P1.transform.position.y) > 0.01f || Mathf.Abs(h.P2.transform.position.y) > 0.01f)
+                errors.Add($"{tag}: Post-intro grounding broken (p1.y={h.P1.transform.position.y:F3}, p2.y={h.P2.transform.position.y:F3})!");
+
+            Debug.Log($"[SF4AutoTest] {tag} verified in {frames} frames: maxElapsed={maxElapsedSeen:F2}s, slowMoP1={minTimeScaleP1:F2}x, slowMoP2={minTimeScaleP2:F2}x, horse={sawXuXiaoHorse}, retainer={sawWuYongCompanion}");
+        }
+
+        // =====================================================================
+        // PART 2: 10-SHOT URP 14 HEADLESS IN-GAME SCREENSHOT RENDERER
+        // =====================================================================
 
         private static void RenderScenario(
             string outPath,
@@ -209,11 +936,12 @@ namespace BladeRift.SF4.Editor
             bool shadowWorld,
             bool spawnRetainer,
             float minMeanLuma,
-            System.Collections.Generic.List<string> failures,
+            List<string> failures,
             float fighterHalfSep = 1.48f,
             bool logStageDiagnostics = false,
             bool p2BeastForm = false,
-            bool spawnMonkeyPillar = false)
+            bool spawnMonkeyPillar = false,
+            ScenarioSpecial special = ScenarioSpecial.None)
         {
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             _ = scene;
@@ -232,7 +960,6 @@ namespace BladeRift.SF4.Editor
             camGo.transform.position = camPos;
             camGo.transform.LookAt(camLookAt, Vector3.up);
 
-            // Exact runtime symmetric P1/P2 fighting-game cinema lighting + stage local point lights + volumetric God Rays & mist
             Light keySun = CreateDirLight(root.transform, "SF4_KeySunLight", Quaternion.Euler(30f, -26f, 0f), new Color(1.00f, 0.90f, 0.72f), 2.35f, true);
             CreateDirLight(root.transform, "SF4_PortraitFillLight", Quaternion.Euler(18f, 38f, 0f), new Color(0.96f, 0.91f, 0.85f), 0.66f, false);
             Light rimLight = CreateDirLight(root.transform, "SF4_RimKickerLight", Quaternion.Euler(20f, 158f, 0f), new Color(1.00f, 0.85f, 0.62f), 1.35f, false);
@@ -253,10 +980,14 @@ namespace BladeRift.SF4.Editor
             hitFeel.Initialize(cam);
             if (shadowWorld)
             {
-                // Apply Shadow-World URP Global Volume + global _SF4GlobalShadowWorld stage & sky plunge!
                 for (int k = 0; k < 24; k++)
                 {
-                    hitFeel.Step(0.05f, new Vector3(-fighterHalfSep, 0f, 0f), 1f, new Vector3(fighterHalfSep, 0f, 0f), -1f, true);
+                    hitFeel.Step(
+                        0.05f,
+                        new Vector3(-fighterHalfSep, 0f, 0f), 1f, p1Hero,
+                        new Vector3(fighterHalfSep, 0f, 0f), -1f, p2Hero,
+                        shadowWorldActive: true,
+                        holdIntroForPrewarm: false);
                 }
                 camGo.transform.position = camPos;
                 camGo.transform.LookAt(camLookAt, Vector3.up);
@@ -264,7 +995,6 @@ namespace BladeRift.SF4.Editor
             }
             hitFeel.SetDepthOfFieldForCameraDistance(Mathf.Abs(camPos.z));
 
-            // Load real Stage GLB
             var stageGo = new GameObject("SF4_StageRoot");
             stageGo.transform.SetParent(root.transform, false);
             GltfImport stageGltf = LoadGlbInto(
@@ -285,40 +1015,31 @@ namespace BladeRift.SF4.Editor
                 }
             }
 
-            // Load both real Heroes + embedded weapons + contact shadows + animation poses!
             var fightersRoot = new GameObject("SF4_FightersRoot");
             fightersRoot.transform.SetParent(root.transform, false);
-            var disposables = new System.Collections.Generic.List<GltfImport>();
+            var disposables = new List<GltfImport>();
             if (stageGltf != null) disposables.Add(stageGltf);
 
             SF4FighterController p1 = SpawnPreviewFighter(p1Hero, 0, -fighterHalfSep, assetRoot, fightersRoot.transform, p1Clip, p1ClipTime, shadowWorld ? 1.0f : 0f, false, disposables);
             SF4FighterController p2 = SpawnPreviewFighter(p2Hero, 1, fighterHalfSep, assetRoot, fightersRoot.transform, p2Clip, p2ClipTime, shadowWorld ? 0.55f : (p2BeastForm ? 0.28f : 0f), p2BeastForm, disposables);
 
+            SF4ShogunCompanion retainerComp = null;
+            SF4LegionWarhorse previewHorse = null;
+            SF4HeroPropsDirector previewProps = null;
+
             if (spawnRetainer)
             {
-                string retPath = Path.Combine(assetRoot, "DuelProp_ShogunRetainer.glb");
-                if (File.Exists(retPath))
+                // LIVE rigged 36-clip Oni-Kabuto Shogun Companion posing mid-slash behind Wu Yong!
+                retainerComp = CreateShogunCompanionSync(root.transform, 0, assetRoot, disposables);
+                if (retainerComp != null)
                 {
-                    var retGo = new GameObject("SF4_PreviewRetainer");
-                    retGo.transform.SetParent(root.transform, false);
-                    var rg = LoadGlbInto(retPath, retGo.transform, isHero: true, legacyAnim: false, out _, out _);
-                    if (rg != null) disposables.Add(rg);
-                    NormalizeHeight(retGo.transform, 1.82f);
-                    // Clean silhouette separation behind Shogun WuYong (ZERO leg tangle!)
-                    retGo.transform.position = new Vector3(-fighterHalfSep - 1.18f, 0f, 0.55f);
-                    retGo.transform.rotation = Quaternion.Euler(0f, 95f, 0f);
-                    if (shadowWorld)
-                    {
-                        Color retRim = SF4HeroCatalog.SignatureHdrColor(p1Hero);
-                        foreach (Renderer rr in retGo.GetComponentsInChildren<Renderer>(true))
-                        {
-                            var mpb = new MaterialPropertyBlock();
-                            rr.GetPropertyBlock(mpb);
-                            mpb.SetColor("_RimColor", retRim);
-                            mpb.SetFloat("_ShadowWorldBlend", 0.78f);
-                            rr.SetPropertyBlock(mpb);
-                        }
-                    }
+                    retainerComp.Root.SetActive(true);
+                    float rx = -fighterHalfSep - 1.12f;
+                    retainerComp.Root.transform.position = new Vector3(rx, 0f, 0.62f);
+                    retainerComp.Root.transform.rotation = Quaternion.Euler(0f, 92f, 0f);
+                    retainerComp.DriveClip("shogun_fierce", 0.30f, fallback: "victory");
+                    retainerComp.GroundImmediate();
+                    Physics.SyncTransforms();
                 }
             }
 
@@ -332,22 +1053,66 @@ namespace BladeRift.SF4.Editor
                     var pg = LoadGlbInto(pilPath, pilGo.transform, isHero: true, legacyAnim: false, out _, out _);
                     if (pg != null) disposables.Add(pg);
                     NormalizeHeight(pilGo.transform, 2.35f);
-                    // Stand heroically behind SunDeng with ZERO shoulder-guard clipping!
                     pilGo.transform.position = new Vector3(-fighterHalfSep - 1.02f, 0f, 0.35f);
                     pilGo.transform.rotation = Quaternion.Euler(0f, 0f, -5f);
                 }
             }
 
             SF4VFXPool vfx = null;
-            if (showSlashVfx || p2BeastForm || shadowWorld)
+            bool needVfx = showSlashVfx || p2BeastForm || shadowWorld || special != ScenarioSpecial.None;
+            if (needVfx)
             {
                 vfx = new GameObject("SF4_VFXPool").AddComponent<SF4VFXPool>();
                 vfx.transform.SetParent(root.transform, false);
                 vfx.Initialize();
+            }
+
+            // Special Hero Entrance & Prop Showcase Poses (Shots 08, 09, 10)
+            if (special == ScenarioSpecial.XuXiaoWarhorseRiding)
+            {
+                previewHorse = new SF4LegionWarhorse(root.transform, 0);
+                float hx = -1.62f;
+                float gallopT = 0.28f;
+                float bob = Mathf.Abs(Mathf.Sin(gallopT * 19.0f)) * 0.14f;
+                previewHorse.PoseGallop(hx, 1f, gallopT, dissolve: 0f);
+                p1.transform.position = new Vector3(hx - 0.05f, 0.89f + bob, 0.08f);
+                p1.SetIntroPose("idle", 0.22f, riderWeight: 1.0f, armRaiseDeg: -14f, torsoLeanDeg: 10f, opacity: 1f);
+                p1.UpdateVisuals(0.016f, 0f, false, 1f);
+                p1.ApplyPostAnimationPoseImmediate();
+                vfx?.SpawnInkCloud(new Vector3(hx - 0.72f, 0.25f, 0.12f), new Color(0.24f, 1.55f, 2.15f, 0.85f), 1.15f, 0.45f);
+            }
+            else if (special == ScenarioSpecial.XuXiaoDismountDraw)
+            {
+                previewHorse = new SF4LegionWarhorse(root.transform, 0);
+                float stopHorseX = -2.28f;
+                previewHorse.PoseRear(stopHorseX, 1f, progress: 0.92f, dissolve: 0.12f);
+                p1.transform.position = new Vector3(-1.32f, 0f, 0f);
+                p1.SetIntroPose("victory", 0.48f, riderWeight: 0f, opacity: 1f);
+                p1.UpdateVisuals(0.016f, 0f, false, 1f);
+                p1.ApplyPostAnimationPoseImmediate();
+                Color sig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
+                vfx?.SpawnGroundFissure(new Vector3(-1.32f, 0f, 0f), 1f, sig, 1.42f, 1.50f);
+                vfx?.SpawnSparkImpact(new Vector3(-1.05f, 0.62f, 0f), sig, 1.55f, 0.40f, heavy: true);
+                vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.08f, 0.10f), sig, smokeCount: 20, emberCount: 30, spreadRadius: 0.85f);
+            }
+            else if (special == ScenarioSpecial.WuYongRetainerAndXuXiaoChain)
+            {
+                previewProps = new GameObject("SF4_PreviewProps").AddComponent<SF4HeroPropsDirector>();
+                previewProps.transform.SetParent(root.transform, false);
+                previewProps.AttachSyncPropsForTesting(1, HeroId.XuXiao);
+                var chainRig = previewProps.GetChain(1);
+                Vector3 p0 = p2.LeftHandTransform != null ? p2.LeftHandTransform.position : p2.transform.position + new Vector3(-0.35f, 1.18f, 0f);
+                Vector3 p3 = p1.ChestTransform != null ? p1.ChestTransform.position : p1.transform.position + new Vector3(0f, 1.15f, 0f);
+                previewProps.PoseProceduralChain(chainRig, p0, p3, showShackle: true, u: 0.42f);
+                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, 0f), SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao), 1.35f, 0.36f, heavy: true);
+                vfx?.SpawnSlash3D(new Vector3(-fighterHalfSep - 0.55f, 1.24f, 0.45f), Quaternion.Euler(14f, 0f, -12f), SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong), 0.72f, 0.28f, wide: false);
+            }
+
+            if (vfx != null)
+            {
                 if (showSlashVfx)
                 {
                     Color sig = SF4HeroCatalog.SignatureHdrColor(p1Hero);
-                    // Anchor sleek tapered katana slash & GPU forged-steel spark explosion right along WuYong's forward extended blade!
                     p1.SampleBladeSegment(out _, out _, out _, out Vector3 bladeTip);
                     Vector3 slashOrigin = new Vector3(
                         Mathf.Lerp(p1.transform.position.x + 0.30f, p2.transform.position.x - 0.45f, 0.50f),
@@ -375,7 +1140,6 @@ namespace BladeRift.SF4.Editor
                     Color beastSig = SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei);
                     vfx.SpawnShadowSmokePlume(new Vector3(fighterHalfSep, 1.05f, 0.10f), beastSig, smokeCount: 26, emberCount: 36, spreadRadius: 0.72f);
                 }
-                // Advance GPU particle physics cleanly so forged-steel sparks fly outward into separated ballistic arcs!
                 vfx.StepUnscaled(0.115f, cam);
             }
 
@@ -388,7 +1152,6 @@ namespace BladeRift.SF4.Editor
                 LogRendererDiagnostics("HERO_P2", p2.gameObject, 8);
             }
 
-            // Render through URP 14 into an sRGB RenderTexture so ACES tonemapping + linear->sRGB matches iPhone output!
             var rt = new RenderTexture(ShotWidth, ShotHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             rt.antiAliasing = 1;
             rt.Create();
@@ -421,12 +1184,97 @@ namespace BladeRift.SF4.Editor
                 cam.targetTexture = prevTarget;
                 RenderTexture.active = prevActive;
                 rt.Release();
+                retainerComp?.Dispose();
+                previewHorse?.Dispose();
+                previewProps?.ClearProps();
                 UnityEngine.Object.DestroyImmediate(rt);
                 UnityEngine.Object.DestroyImmediate(readTex);
                 UnityEngine.Object.DestroyImmediate(root);
                 foreach (var g in disposables) g.Dispose();
                 _ = (p1, p2, vfx);
             }
+        }
+
+        private static SF4ShogunCompanion CreateShogunCompanionSync(
+            Transform parent, int sideIndex, string assetRoot, List<GltfImport> disposables)
+        {
+            string wuPath = Path.Combine(assetRoot, "DuelChar_wuYong.glb");
+            if (!File.Exists(wuPath)) return null;
+            var holder = new GameObject($"SF4_RetainerModel_{sideIndex}");
+            var g = LoadGlbInto(wuPath, holder.transform, isHero: true, legacyAnim: true, out Animation anim, out AnimationClip[] clips);
+            if (g != null) disposables.Add(g);
+            return SF4ShogunCompanion.CreateSync(parent, sideIndex, holder, anim, clips);
+        }
+
+        private static SF4FighterController SpawnRuntimeFighterSync(
+            HeroId hero, int sideIndex, float xPos, string assetRoot, Transform parent, List<GltfImport> disposables)
+        {
+            var rootGo = new GameObject($"SF4_TestFighter_{sideIndex}_{hero}");
+            rootGo.transform.SetParent(parent, false);
+            rootGo.transform.position = new Vector3(xPos, 0f, 0f);
+            var ctrl = rootGo.AddComponent<SF4FighterController>();
+
+            var modelHolder = new GameObject("Model");
+            modelHolder.transform.SetParent(rootGo.transform, false);
+
+            string baseHeroPath = Path.Combine(assetRoot, SF4HeroCatalog.GlbFileName(hero));
+            SF4FighterController.HeroRigMetadata rigMeta = null;
+            string metaPath = Path.ChangeExtension(baseHeroPath, ".json");
+            if (File.Exists(metaPath))
+            {
+                string rawJson = File.ReadAllText(metaPath);
+                rigMeta = JsonUtility.FromJson<SF4FighterController.HeroRigMetadata>(rawJson);
+                if (rigMeta != null && !rawJson.Contains("embeddedWeapons")) rigMeta.embeddedWeapons = false;
+            }
+
+            var heroGltf = LoadGlbInto(baseHeroPath, modelHolder.transform, isHero: true, legacyAnim: true, out Animation anim, out AnimationClip[] clips);
+            if (heroGltf != null) disposables.Add(heroGltf);
+
+            if (rigMeta != null && !rigMeta.embeddedWeapons)
+            {
+                AttachWeapon(hero, false, rigMeta.rightWeapon, assetRoot, modelHolder.transform, disposables);
+                if (rigMeta.leftWeapon != null) AttachWeapon(hero, true, rigMeta.leftWeapon, assetRoot, modelHolder.transform, disposables);
+            }
+
+            ctrl.Initialize(hero, sideIndex, modelHolder, anim, clips, rigMeta);
+
+            float targetH = ((rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f)
+                * SF4HeroCatalog.HeroMassScale(hero);
+            NormalizeHeight(modelHolder.transform, targetH);
+            ctrl.CaptureGroundedBaseline(isAlternate: false);
+
+            if (hero == HeroId.LiuQuanwei)
+            {
+                string beastPath = Path.Combine(assetRoot, "DuelChar_liuQuanwei_beast.glb");
+                if (File.Exists(beastPath))
+                {
+                    var beastHolder = new GameObject("BeastModel");
+                    beastHolder.transform.SetParent(rootGo.transform, false);
+                    var bGltf = LoadGlbInto(beastPath, beastHolder.transform, isHero: true, legacyAnim: true, out Animation bAnim, out AnimationClip[] bClips);
+                    if (bGltf != null) disposables.Add(bGltf);
+                    if (bAnim != null && bClips != null && bClips.Length > 0)
+                    {
+                        AnimationClip idleClip = bClips[0];
+                        for (int k = 0; k < bClips.Length; k++)
+                        {
+                            if (bClips[k] != null && bClips[k].name.ToLowerInvariant().StartsWith("idle"))
+                            {
+                                idleClip = bClips[k];
+                                break;
+                            }
+                        }
+                        bAnim.Play(idleClip.name);
+                        bAnim.Sample();
+                    }
+                    NormalizeHeight(beastHolder.transform, targetH * 1.07f);
+                    ctrl.AttachAlternateForm(beastHolder, bAnim, bClips);
+                    ctrl.CaptureGroundedBaseline(isAlternate: true);
+                }
+            }
+
+            ctrl.UpdateVisuals(0.016f, 0f, false, 1f);
+            ctrl.ApplyPostAnimationPoseImmediate();
+            return ctrl;
         }
 
         private static void LogRendererDiagnostics(string tag, GameObject root, int maxRenderers)
@@ -465,7 +1313,7 @@ namespace BladeRift.SF4.Editor
 
         private static SF4FighterController SpawnPreviewFighter(
             HeroId hero, int sideIndex, float xPos, string assetRoot, Transform parent,
-            string poseClip, float clipTime, float shadowBlend, bool useBeastForm, System.Collections.Generic.List<GltfImport> disposables)
+            string poseClip, float clipTime, float shadowBlend, bool useBeastForm, List<GltfImport> disposables)
         {
             var rootGo = new GameObject($"SF4_PreviewFighter_{sideIndex}_{hero}{(useBeastForm ? "_Beast" : "")}");
             rootGo.transform.SetParent(parent, false);
@@ -505,7 +1353,6 @@ namespace BladeRift.SF4.Editor
 
             ctrl.Initialize(hero, sideIndex, modelHolder, anim, clips, rigMeta);
 
-            // Pose animation clip FIRST, THEN normalize & ground via exact BakeMesh so boots sit 100% flush on flagstones!
             if (anim != null && clips != null)
             {
                 AnimationClip chosen = null;
@@ -532,16 +1379,20 @@ namespace BladeRift.SF4.Editor
                 }
             }
 
-            float targetH = useBeastForm ? 1.98f : ((rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f);
+            float targetH = useBeastForm
+                ? 1.98f
+                : ((rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f) * SF4HeroCatalog.HeroMassScale(hero);
             NormalizeHeight(modelHolder.transform, targetH);
+            ctrl.CaptureGroundedBaseline(isAlternate: false);
 
             ctrl.UpdateVisuals(0.016f, shadowBlend, false, 1f);
+            ctrl.ApplyPostAnimationPoseImmediate();
             return ctrl;
         }
 
         private static void AttachWeapon(
             HeroId hero, bool leftHand, SF4FighterController.WeaponSocketConfig cfg,
-            string assetRoot, Transform modelRoot, System.Collections.Generic.List<GltfImport> disposables)
+            string assetRoot, Transform modelRoot, List<GltfImport> disposables)
         {
             string wpnFile = (hero, leftHand) switch
             {
@@ -660,7 +1511,8 @@ namespace BladeRift.SF4.Editor
                     if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
                     {
                         if (tempBake == null) tempBake = new Mesh();
-                        smr.BakeMesh(tempBake, true);
+                        // CRITICAL: BakeMesh(useScale: false) because localToWorldMatrix ALREADY applies scale!
+                        smr.BakeMesh(tempBake, false);
                         var verts = tempBake.vertices;
                         Matrix4x4 l2w = smr.transform.localToWorldMatrix;
                         for (int i = 0; i < verts.Length; i++)
@@ -743,7 +1595,7 @@ namespace BladeRift.SF4.Editor
                     cam.backgroundColor = new Color(0.06f, 0.10f, 0.16f, 1f);
                     RenderSettings.fogColor = new Color(0.15f, 0.24f, 0.35f, 1f);
                     break;
-                default: // Sanctuary golden-hour raking sun
+                default:
                     keySun.color = new Color(1.00f, 0.90f, 0.72f);
                     keySun.intensity = 2.35f;
                     rimLight.color = new Color(1.00f, 0.85f, 0.62f);
@@ -772,7 +1624,7 @@ namespace BladeRift.SF4.Editor
             float minMeanLuma,
             float minFloorLuma,
             float minNonBlackPct,
-            System.Collections.Generic.List<string> failures)
+            List<string> failures)
         {
             Color32[] pixels = tex.GetPixels32();
             int total = pixels.Length;

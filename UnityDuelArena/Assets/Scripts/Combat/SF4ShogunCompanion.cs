@@ -1,0 +1,918 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using GLTFast;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace BladeRift.SF4
+{
+    /// <summary>
+    /// Live rigged 3D Spectral Oni-Kabuto Samurai Companion for Wu Yong (Shogun) —
+    /// 1:1 Unity URP 14 port of Swift's `DuelShogunCompanionNode`:
+    /// - Instantiates the FULL rigged `DuelChar_wuYong.glb` with all 36 Legacy animations (0.96x height ~1.77m).
+    /// - Strips the human portrait head mesh (`WuYong_HighResHead` / face/hair) and mounts a sculpted
+    ///   Dark-Lacquer Suji-bachi Samurai Kabuto + Mabizashi Visor + Gold Brow Trim + 3-Tier Layered Shikoro +
+    ///   Demon Oni Menpo War Mask + Swept Hammered-Gold Kuwa-gata Crescent Horns + Blazing Cyan/Crimson Oni Slit Eyes
+    ///   directly onto the live `head` bone!
+    /// - Applies forged obsidian-steel PBR + intense spectral cyan/crimson Fresnel rim + billowing GPU ink smoke.
+    /// - ALWAYS present on the battlefield following behind Wu Yong (`Z = +0.62m` in Unity camera depth!),
+    ///   breathing/walking independently, shadow-stepping when switching sides, and executing an asynchronous
+    ///   3-phase Odachi raid (`Windup: dash_forward -> heavy_charge` -> `Strike: shogun_fierce 0.18..0.44`
+    ///   with live Odachi slash VFX & unblockable hit -> `Recover: shogun_fierce 0.44..0.86`).
+    /// - Grounds itself every frame via exact bind-pose boot sole markers so it NEVER floats or sinks underground!
+    /// </summary>
+    public sealed class SF4ShogunCompanion
+    {
+        public enum CompanionPhase
+        {
+            Follow = 0,
+            Windup = 1,
+            Strike = 2,
+            Recover = 3
+        }
+
+        public readonly GameObject Root;
+        public CompanionPhase Phase { get; private set; } = CompanionPhase.Follow;
+        public float WorldX { get; private set; }
+        public float Facing { get; private set; } = 1f;
+        public bool IsRaidReady => Phase == CompanionPhase.Follow && cooldownTicks <= 0;
+        public int CooldownTicks => cooldownTicks;
+        public int MaxCooldownTicks => 180; // 3.0s
+
+        private readonly Transform modelRoot;
+        private readonly Animation legacyAnim;
+        private readonly Dictionary<string, string> clipLookup = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<Renderer> armorRenderers = new();
+        private readonly List<Material> eyeMaterials = new();
+        private readonly List<Material> ownedMaterials = new();
+        private readonly List<Mesh> ownedMeshes = new();
+        private readonly ParticleSystem inkSmoke;
+
+        private Transform pelvisBone;
+        private Vector3 pelvisRestPos;
+        private Transform soleLeft;
+        private Transform soleRight;
+        private Transform weaponBone;
+        private float groundBaseY;
+        private string activeClip = "";
+
+        private int phaseTicks;
+        private int cooldownTicks;
+        private bool strikeHitApplied;
+        private float smoothedX;
+        private float currentZ = 0.62f;
+        private bool hasSmoothedX;
+        private float shadowStepFade;
+        private float lastFacing;
+        private float idlePhaseOffset = 0.38f;
+        private MaterialPropertyBlock mpb;
+
+        private const int WindupTicks = 15;
+        private const int StrikeTicks = 12;
+        private const int RecoverTicks = 16;
+
+        private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
+        private static readonly int RimIntensityProp = Shader.PropertyToID("_RimIntensity");
+        private static readonly int ShadowBlendProp = Shader.PropertyToID("_ShadowWorldBlend");
+        private static readonly int ImpactFlashProp = Shader.PropertyToID("_ImpactFlash");
+
+        private SF4ShogunCompanion(
+            GameObject root,
+            Transform modelRoot,
+            Animation anim,
+            ParticleSystem smoke)
+        {
+            Root = root;
+            this.modelRoot = modelRoot;
+            legacyAnim = anim;
+            inkSmoke = smoke;
+        }
+
+        public static async Task<SF4ShogunCompanion> CreateAsync(Transform parent, int sideIndex, string glbPath)
+        {
+            if (string.IsNullOrEmpty(glbPath) || !File.Exists(glbPath)) return null;
+
+            var root = new GameObject($"SF4_ShogunCompanion_{sideIndex}");
+            root.transform.SetParent(parent, false);
+            var modelHolder = new GameObject("Model");
+            modelHolder.transform.SetParent(root.transform, false);
+
+            var matGen = new SF4GltfMaterialGenerator(isHero: true);
+            var gltf = new GltfImport(materialGenerator: matGen);
+            var settings = new ImportSettings
+            {
+                AnimationMethod = AnimationMethod.Legacy,
+                GenerateMipMaps = true,
+                AnisotropicFilterLevel = 4
+            };
+            byte[] bytes = await Task.Run(() => File.ReadAllBytes(glbPath));
+            bool ok = await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(glbPath)), settings);
+            if (!ok)
+            {
+                DestroySafe(root);
+                return null;
+            }
+            var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = true };
+            var instantiator = new GameObjectInstantiator(gltf, modelHolder.transform, null, instSettings);
+            if (!await gltf.InstantiateMainSceneAsync(instantiator))
+            {
+                DestroySafe(root);
+                return null;
+            }
+
+            Animation anim = instantiator.SceneInstance?.LegacyAnimation ?? modelHolder.GetComponentInChildren<Animation>(true);
+            AnimationClip[] clips = gltf.GetAnimationClips();
+            var smoke = BuildInkSmoke(root.transform);
+            var comp = new SF4ShogunCompanion(root, modelHolder.transform, anim, smoke);
+            comp.InitializeRig(clips);
+            return comp;
+        }
+
+        /// <summary>Synchronous Editor factory for headless URP batchmode visual & gameplay self-checks.</summary>
+        public static SF4ShogunCompanion CreateSync(
+            Transform parent, int sideIndex, GameObject loadedModelHolder,
+            Animation anim, AnimationClip[] clips)
+        {
+            var root = new GameObject($"SF4_ShogunCompanion_{sideIndex}");
+            root.transform.SetParent(parent, false);
+            loadedModelHolder.transform.SetParent(root.transform, false);
+            var smoke = BuildInkSmoke(root.transform);
+            var comp = new SF4ShogunCompanion(root, loadedModelHolder.transform, anim, smoke);
+            comp.InitializeRig(clips);
+            return comp;
+        }
+
+        private void InitializeRig(AnimationClip[] clips)
+        {
+            if (legacyAnim != null)
+            {
+                legacyAnim.playAutomatically = false;
+                legacyAnim.cullingType = AnimationCullingType.AlwaysAnimate;
+                if (clips != null)
+                {
+                    for (int i = 0; i < clips.Length; i++)
+                    {
+                        var c = clips[i];
+                        if (c == null) continue;
+                        c.legacy = true;
+                        if (legacyAnim.GetClip(c.name) == null) legacyAnim.AddClip(c, c.name);
+                    }
+                }
+                foreach (AnimationState st in legacyAnim)
+                {
+                    if (st == null || st.clip == null) continue;
+                    string norm = st.name.Trim().ToLowerInvariant();
+                    if (norm.EndsWith("_wuyong_rig", StringComparison.Ordinal))
+                        norm = norm.Substring(0, norm.Length - "_wuyong_rig".Length);
+                    if (!clipLookup.ContainsKey(st.name)) clipLookup[st.name] = st.name;
+                    if (!clipLookup.ContainsKey(norm)) clipLookup[norm] = st.name;
+                }
+            }
+
+            // Strip human portrait head mesh & re-tint samurai armor to forged obsidian-steel spectral aesthetic!
+            var stripTargets = new List<GameObject>();
+            foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+                string rn = r.name.ToLowerInvariant();
+                bool isPortraitHead = rn.Contains("highreshead") || rn.Contains("cleanhead")
+                    || rn.Contains("portrait") || rn.Contains("head_donor") || rn.Contains("hair")
+                    || rn.Contains("neck_bridge") || rn.Contains("wuyong_neck");
+                if (!isPortraitHead && r.sharedMaterial != null)
+                {
+                    string mn = r.sharedMaterial.name.ToLowerInvariant();
+                    if (mn.Contains("skin") || mn.Contains("head") || mn.Contains("face") || mn.Contains("neck") || mn.StartsWith("material."))
+                        isPortraitHead = true;
+                }
+                if (isPortraitHead)
+                {
+                    stripTargets.Add(r.gameObject);
+                    continue;
+                }
+
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                var sharedMats = r.sharedMaterials;
+                var mats = new Material[sharedMats.Length];
+                for (int m = 0; m < sharedMats.Length; m++)
+                {
+                    if (sharedMats[m] == null) continue;
+                    var mat = new Material(sharedMats[m]) { name = sharedMats[m].name + "_Retainer" };
+                    mats[m] = mat;
+                    ownedMaterials.Add(mat);
+                    string mn = mat.name.ToLowerInvariant();
+                    Color baseCol = mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor") : Color.white;
+                    if (mn.Contains("wpn") || mn.Contains("weapon") || mn.Contains("katana") || mn.Contains("odachi") || mn.Contains("blade"))
+                    {
+                        mat.SetColor("_BaseColor", baseCol * new Color(0.55f, 0.72f, 0.90f, 1f));
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.92f);
+                        if (mat.HasProperty("_Roughness")) mat.SetFloat("_Roughness", 0.22f);
+                    }
+                    else if (mn.Contains("cloth") || mn.Contains("tie") || mn.Contains("sash") || mn.Contains("belt") || mn.Contains("skirt"))
+                    {
+                        mat.SetColor("_BaseColor", baseCol * new Color(0.24f, 0.30f, 0.44f, 1f));
+                    }
+                    else
+                    {
+                        mat.SetColor("_BaseColor", baseCol * new Color(0.34f, 0.42f, 0.56f, 1f));
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", Mathf.Max(0.68f, mat.GetFloat("_Metallic")));
+                        if (mat.HasProperty("_Roughness")) mat.SetFloat("_Roughness", Mathf.Min(0.36f, mat.GetFloat("_Roughness")));
+                    }
+                    if (mat.HasProperty("_RimPower")) mat.SetFloat("_RimPower", 2.35f);
+                    if (mat.HasProperty("_RimIntensity")) mat.SetFloat("_RimIntensity", 1.55f);
+                }
+                r.sharedMaterials = mats;
+                armorRenderers.Add(r);
+            }
+            for (int i = 0; i < stripTargets.Count; i++)
+            {
+                var r = stripTargets[i].GetComponent<Renderer>();
+                if (r != null) r.enabled = false;
+            }
+
+            // Locate skeleton sockets & mount the sculpted Oni-Kabuto + Demon Menpo + Kuwa-gata Horns onto `head`!
+            Transform headBone = null, footL = null, footR = null;
+            foreach (Transform t in modelRoot.GetComponentsInChildren<Transform>(true))
+            {
+                string n = t.name.ToLowerInvariant();
+                if (pelvisBone == null && (n == "pelvis" || n == "hips")) pelvisBone = t;
+                if (headBone == null && n == "head") headBone = t;
+                if (footL == null && (n == "foot_l" || n == "foot.l" || n == "leftfoot")) footL = t;
+                if (footR == null && (n == "foot_r" || n == "foot.r" || n == "rightfoot")) footR = t;
+                if (weaponBone == null && (n == "weapon_r" || n == "hand_r")) weaponBone = t;
+            }
+
+            if (headBone != null)
+            {
+                GameObject kabuto = BuildSamuraiKabutoAndOniMask();
+                kabuto.transform.SetParent(headBone, false);
+                // Align Kabuto cleanly forward along head bone (+Z forward in glTFast space)
+                kabuto.transform.localPosition = new Vector3(0f, 0.02f, 0.01f);
+                kabuto.transform.localRotation = Quaternion.identity;
+            }
+
+            // Sample idle once, normalize height to 0.96x Shogun (~1.77m) and attach boot sole markers!
+            DriveClip("idle", 0f);
+            if (pelvisBone != null) pelvisRestPos = pelvisBone.localPosition;
+            NormalizeAndGround(1.77f);
+            soleLeft = AttachSoleMarker(footL, "SF4_RetainerSole_L");
+            soleRight = AttachSoleMarker(footR, "SF4_RetainerSole_R");
+            ApplySpectralPalette(isCrimson: false, rimStrength: 1.35f, shadowBlend: 0.48f);
+        }
+
+        public void ResetForRound(float ownerX, float ownerFacing)
+        {
+            Phase = CompanionPhase.Follow;
+            phaseTicks = 0;
+            cooldownTicks = 0;
+            strikeHitApplied = false;
+            Facing = ownerFacing;
+            lastFacing = ownerFacing;
+            WorldX = Mathf.Clamp(ownerX - ownerFacing * 1.16f, -4.25f, 4.25f);
+            smoothedX = WorldX;
+            hasSmoothedX = true;
+            currentZ = 0.68f;
+            shadowStepFade = 0f;
+            Root.SetActive(true);
+            Root.transform.position = new Vector3(WorldX, 0f, currentZ);
+            Root.transform.rotation = Quaternion.Euler(0f, Facing >= 0f ? 90f : -90f, 0f);
+            DriveClip("idle", idlePhaseOffset);
+            GroundImmediate();
+        }
+
+        public void SetPrewarmVisible(bool active)
+        {
+            if (Root == null) return;
+            Root.SetActive(active);
+            if (active)
+            {
+                Root.transform.position = new Vector3(-36f, -20f, -18f);
+            }
+        }
+
+        public bool TriggerRaid(SF4FighterController owner, SF4FighterController target, SF4VFXPool vfx)
+        {
+            if (!IsRaidReady || owner == null || target == null) return false;
+            Phase = CompanionPhase.Windup;
+            phaseTicks = 0;
+            strikeHitApplied = false;
+            cooldownTicks = MaxCooldownTicks;
+            Facing = target.transform.position.x >= owner.transform.position.x ? 1f : -1f;
+            vfx?.SpawnInkCloud(Root.transform.position + Vector3.up * 1.0f, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.85f, 1.45f, 0.45f);
+            return true;
+        }
+
+        /// <summary>Poses the live Oni-Kabuto Retainer dramatically beside Wu Yong during Round-1 Intro!</summary>
+        public void PoseIntroFormation(float ownerX, float facing, float localT, bool flashSalute, SF4VFXPool vfx)
+        {
+            if (Root == null) return;
+            Root.SetActive(true);
+            Facing = facing;
+            float u = Mathf.Clamp01(localT / 0.65f);
+            float ease = 1f - Mathf.Pow(1f - u, 3f);
+            float x = ownerX - facing * Mathf.Lerp(2.10f, 1.08f, ease);
+            WorldX = x;
+            smoothedX = x;
+            currentZ = 0.62f;
+            Root.transform.position = new Vector3(x, 0f, currentZ);
+            Root.transform.rotation = Quaternion.Euler(0f, facing >= 0f ? 90f : -90f, 0f);
+
+            if (localT < 0.72f)
+            {
+                DriveClip("walk", (localT * 1.15f) % 1f);
+            }
+            else
+            {
+                float su = Mathf.Clamp01((localT - 0.72f) / 1.10f);
+                DriveClip("shogun_fierce", 0.08f + su * 0.36f, fallback: "victory");
+            }
+            ApplySpectralPalette(isCrimson: false, rimStrength: flashSalute ? 2.15f : 1.45f, shadowBlend: flashSalute ? 0.78f : 0.50f);
+            GroundImmediate();
+            _ = vfx;
+        }
+
+        /// <summary>
+        /// Steps autonomous 60Hz Shogun Companion logic & live Odachi raid hit detection.
+        /// Returns true on the exact tick the Retainer's unblockable Odachi cleave lands on `opponent`!
+        /// </summary>
+        public bool Step60Hz(
+            SF4FighterController owner,
+            SF4FighterController opponent,
+            int tickCount,
+            bool shadowAura,
+            SF4VFXPool vfx,
+            out Vector3 hitContactPt)
+        {
+            hitContactPt = Vector3.zero;
+            if (Root == null || owner == null || opponent == null) return false;
+            if (!Root.activeSelf) Root.SetActive(true);
+
+            if (cooldownTicks > 0) cooldownTicks--;
+            bool landedHit = false;
+            float dt = 1f / 60f;
+
+            switch (Phase)
+            {
+                case CompanionPhase.Follow:
+                {
+                    float desiredX = Mathf.Clamp(owner.transform.position.x - owner.Facing * 1.16f, -4.25f, 4.25f);
+                    float diff = desiredX - WorldX;
+                    float maxStep = 2.90f * dt;
+                    int moveDir = 0;
+                    if (Mathf.Abs(diff) > 0.06f)
+                    {
+                        WorldX += Mathf.Clamp(diff, -maxStep, maxStep);
+                        moveDir = diff > 0f ? 1 : -1;
+                    }
+                    Facing = owner.Facing;
+                    if (lastFacing != 0f && Facing != lastFacing)
+                    {
+                        shadowStepFade = 10f;
+                    }
+                    lastFacing = Facing;
+                    if (shadowStepFade > 0f) shadowStepFade = Mathf.Max(0f, shadowStepFade - 1f);
+
+                    currentZ = Mathf.Lerp(currentZ, shadowStepFade > 0.5f ? 1.15f : 0.68f, 0.22f);
+                    if (moveDir != 0)
+                    {
+                        bool forward = (moveDir > 0 && Facing > 0f) || (moveDir < 0 && Facing < 0f);
+                        DriveLoop(forward ? "walk" : "backstep", (tickCount + 11) / 60f, 0.96f);
+                    }
+                    else
+                    {
+                        DriveLoop("idle", (tickCount + 23) / 60f, 0.95f);
+                    }
+                    ApplySpectralPalette(shadowAura, shadowAura ? 1.65f : 1.25f, shadowAura ? 0.66f : 0.45f);
+                    break;
+                }
+
+                case CompanionPhase.Windup:
+                {
+                    phaseTicks++;
+                    float oppX = opponent.transform.position.x;
+                    Facing = oppX >= WorldX ? 1f : -1f;
+                    float targetStrikeX = oppX - Facing * 1.15f;
+                    float u = Mathf.Clamp01(phaseTicks / (float)WindupTicks);
+                    WorldX = Mathf.Lerp(WorldX, targetStrikeX, 0.24f);
+                    currentZ = Mathf.Lerp(currentZ, 0.36f, 0.25f);
+                    if (u < 0.48f) DriveClip("dash_forward", 0.14f + (u / 0.48f) * 0.72f, "walk");
+                    else DriveClip("heavy_charge", 0.25f + ((u - 0.48f) / 0.52f) * 0.52f, "heavy");
+                    ApplySpectralPalette(shadowAura, 1.85f, 0.72f);
+
+                    if (phaseTicks >= WindupTicks)
+                    {
+                        Phase = CompanionPhase.Strike;
+                        phaseTicks = 0;
+                        Vector3 slashPos = new Vector3(WorldX + Facing * 0.62f, 1.15f, 0.15f);
+                        vfx?.SpawnSlash3D(slashPos, Quaternion.Euler(8f, Facing >= 0f ? 0f : 180f, -12f),
+                            SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.15f, scale: 1.28f, duration: 0.26f, wide: true);
+                        float pan = Mathf.Clamp(WorldX / 4.0f, -0.7f, 0.7f);
+                        SF4NativeBridge.Instance?.EmitSound("odachiSlice", 0.90f, pan);
+                    }
+                    break;
+                }
+
+                case CompanionPhase.Strike:
+                {
+                    phaseTicks++;
+                    float u = Mathf.Clamp01(phaseTicks / (float)StrikeTicks);
+                    currentZ = Mathf.Lerp(currentZ, 0.26f, 0.35f);
+                    WorldX += Facing * 2.2f * dt;
+                    WorldX = Mathf.Clamp(WorldX, -4.25f, 4.25f);
+                    // Authentic 1.0x swing arc 0.18 -> 0.44 over 12 ticks!
+                    DriveClip("shogun_fierce", 0.18f + u * 0.26f, "heavy");
+                    ApplySpectralPalette(shadowAura, 2.35f, 0.85f);
+
+                    if (!strikeHitApplied && phaseTicks >= 3 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
+                    {
+                        float signedDx = (opponent.transform.position.x - WorldX) * Facing;
+                        if (signedDx >= -0.35f && signedDx <= 2.15f && opponent.transform.position.y < 1.35f)
+                        {
+                            strikeHitApplied = true;
+                            landedHit = true;
+                            hitContactPt = opponent.transform.position + new Vector3(-Facing * 0.22f, 1.08f, 0f);
+                        }
+                    }
+
+                    if (phaseTicks >= StrikeTicks)
+                    {
+                        Phase = CompanionPhase.Recover;
+                        phaseTicks = 0;
+                    }
+                    break;
+                }
+
+                case CompanionPhase.Recover:
+                {
+                    phaseTicks++;
+                    float u = Mathf.Clamp01(phaseTicks / (float)RecoverTicks);
+                    currentZ = Mathf.Lerp(currentZ, 0.56f, 0.20f);
+                    DriveClip("shogun_fierce", 0.44f + u * 0.42f, "heavy");
+                    ApplySpectralPalette(shadowAura, 1.35f, 0.52f);
+                    if (phaseTicks >= RecoverTicks)
+                    {
+                        Phase = CompanionPhase.Follow;
+                        phaseTicks = 0;
+                    }
+                    break;
+                }
+            }
+
+            if (!hasSmoothedX || Mathf.Abs(WorldX - smoothedX) > 2.4f)
+            {
+                smoothedX = WorldX;
+                hasSmoothedX = true;
+            }
+            else
+            {
+                float alpha = (Phase == CompanionPhase.Strike || Phase == CompanionPhase.Windup) ? 0.52f : 0.30f;
+                smoothedX = Mathf.Lerp(smoothedX, WorldX, alpha);
+            }
+
+            Root.transform.position = new Vector3(smoothedX, 0f, currentZ);
+            Root.transform.rotation = Quaternion.Euler(0f, Facing >= 0f ? 90f : -90f, 0f);
+            GroundImmediate();
+            return landedHit;
+        }
+
+        public void Dispose()
+        {
+            DestroySafe(Root);
+            for (int i = 0; i < ownedMaterials.Count; i++) DestroySafe(ownedMaterials[i]);
+            ownedMaterials.Clear();
+            for (int i = 0; i < ownedMeshes.Count; i++) DestroySafe(ownedMeshes[i]);
+            ownedMeshes.Clear();
+        }
+
+        public void GroundImmediate()
+        {
+            if (pelvisBone != null)
+            {
+                Vector3 lp = pelvisBone.localPosition;
+                float dz = lp.z - pelvisRestPos.z;
+                lp.z = pelvisRestPos.z + Mathf.Clamp(dz, -0.18f, 0.18f);
+                pelvisBone.localPosition = lp;
+            }
+            modelRoot.localPosition = new Vector3(0f, groundBaseY, 0f);
+            float minY = float.MaxValue;
+            if (soleLeft != null) minY = Mathf.Min(minY, soleLeft.position.y);
+            if (soleRight != null) minY = Mathf.Min(minY, soleRight.position.y);
+            if (minY < float.MaxValue)
+            {
+                float corr = Mathf.Clamp(0.002f - minY, -0.26f, 0.38f);
+                modelRoot.localPosition = new Vector3(0f, groundBaseY + corr, 0f);
+            }
+        }
+
+        private void DriveLoop(string key, float timeSec, float speedScale)
+        {
+            if (legacyAnim == null) return;
+            string resolved = ResolveClip(key, "idle");
+            if (string.IsNullOrEmpty(resolved)) return;
+            AnimationState st = legacyAnim[resolved];
+            if (st == null || st.clip == null) return;
+            float len = Mathf.Max(0.2f, st.clip.length);
+            float wrapped = (timeSec * speedScale) % len;
+            st.wrapMode = WrapMode.Loop;
+            st.speed = 0f;
+            st.time = wrapped;
+            if (!string.Equals(activeClip, resolved, StringComparison.Ordinal) || !legacyAnim.isPlaying)
+            {
+                legacyAnim.Play(resolved, PlayMode.StopAll);
+                activeClip = resolved;
+            }
+            legacyAnim.Sample();
+        }
+
+        public void DriveClip(string key, float normalized, string fallback = "idle")
+        {
+            if (legacyAnim == null) return;
+            string resolved = ResolveClip(key, fallback);
+            if (string.IsNullOrEmpty(resolved)) return;
+            AnimationState st = legacyAnim[resolved];
+            if (st == null || st.clip == null) return;
+            st.wrapMode = WrapMode.ClampForever;
+            st.speed = 0f;
+            st.time = Mathf.Clamp01(normalized) * Mathf.Max(0.05f, st.clip.length);
+            if (!string.Equals(activeClip, resolved, StringComparison.Ordinal) || !legacyAnim.isPlaying)
+            {
+                legacyAnim.Play(resolved, PlayMode.StopAll);
+                activeClip = resolved;
+            }
+            legacyAnim.Sample();
+        }
+
+        private string ResolveClip(string key, string fallback)
+        {
+            if (!string.IsNullOrEmpty(key) && clipLookup.TryGetValue(key, out string exact)) return exact;
+            if (!string.IsNullOrEmpty(fallback) && clipLookup.TryGetValue(fallback, out string fb)) return fb;
+            if (clipLookup.TryGetValue("idle", out string idle)) return idle;
+            return null;
+        }
+
+        private void ApplySpectralPalette(bool isCrimson, float rimStrength, float shadowBlend)
+        {
+            Color rimCol = isCrimson
+                ? new Color(2.40f, 0.32f, 0.25f, 1f)
+                : new Color(0.32f, 1.88f, 2.55f, 1f);
+            if (mpb == null) mpb = new MaterialPropertyBlock();
+            mpb.SetColor(RimColorProp, rimCol);
+            mpb.SetFloat(RimIntensityProp, rimStrength);
+            mpb.SetFloat(ShadowBlendProp, shadowBlend);
+            mpb.SetFloat(ImpactFlashProp, 0f);
+            for (int i = 0; i < armorRenderers.Count; i++)
+            {
+                if (armorRenderers[i] != null) armorRenderers[i].SetPropertyBlock(mpb);
+            }
+            Color eyeCol = isCrimson ? new Color(2.8f, 0.42f, 0.30f, 1f) : new Color(0.55f, 2.35f, 2.85f, 1f);
+            for (int i = 0; i < eyeMaterials.Count; i++)
+            {
+                if (eyeMaterials[i] != null && eyeMaterials[i].HasProperty("_EmissionColor"))
+                    eyeMaterials[i].SetColor("_EmissionColor", eyeCol);
+            }
+            if (inkSmoke != null)
+            {
+                var em = inkSmoke.emission;
+                em.rateOverTime = Phase == CompanionPhase.Strike ? 14f : (Phase == CompanionPhase.Windup ? 10f : 4f);
+            }
+        }
+
+        private void NormalizeAndGround(float targetHeight)
+        {
+            modelRoot.localScale = Vector3.one;
+            modelRoot.localPosition = Vector3.zero;
+            if (!ComputeExactSpan(modelRoot, out float minY, out float maxY)) return;
+            float h = Mathf.Max(0.25f, maxY - minY);
+            float sc = Mathf.Clamp(targetHeight / h, 0.15f, 4.0f);
+            modelRoot.localScale = Vector3.one * sc;
+            if (ComputeExactSpan(modelRoot, out float sMinY, out _))
+            {
+                float rootY = modelRoot.parent != null ? modelRoot.parent.position.y : 0f;
+                groundBaseY = rootY - sMinY;
+                modelRoot.localPosition = new Vector3(0f, groundBaseY, 0f);
+            }
+        }
+
+        private static bool ComputeExactSpan(Transform root, out float minY, out float maxY)
+        {
+            minY = float.MaxValue;
+            maxY = float.MinValue;
+            Mesh tmp = null;
+            try
+            {
+                foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null || !r.enabled) continue;
+                    if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
+                    {
+                        if (tmp == null) tmp = new Mesh();
+                        smr.BakeMesh(tmp, false);
+                        var verts = tmp.vertices;
+                        Matrix4x4 l2w = smr.transform.localToWorldMatrix;
+                        for (int i = 0; i < verts.Length; i++)
+                        {
+                            float wy = l2w.MultiplyPoint3x4(verts[i]).y;
+                            if (wy < minY) minY = wy;
+                            if (wy > maxY) maxY = wy;
+                        }
+                    }
+                    else
+                    {
+                        Bounds b = r.bounds;
+                        if (b.min.y < minY) minY = b.min.y;
+                        if (b.max.y > maxY) maxY = b.max.y;
+                    }
+                }
+            }
+            finally { DestroySafe(tmp); }
+            return minY < maxY;
+        }
+
+        private Transform AttachSoleMarker(Transform foot, string name)
+        {
+            if (foot == null) return null;
+            Vector3 fLocal = modelRoot.InverseTransformPoint(foot.position);
+            float drop = Mathf.Clamp(fLocal.y, 0.04f, 0.13f);
+            Vector3 soleW = modelRoot.TransformPoint(new Vector3(fLocal.x, fLocal.y - drop, fLocal.z));
+            var m = new GameObject(name).transform;
+            m.SetParent(foot, false);
+            m.localPosition = foot.InverseTransformPoint(soleW);
+            return m;
+        }
+
+        /// <summary>
+        /// Sculpted Dark-Lacquer Suji-bachi Samurai Kabuto + Mabizashi Visor + Gold Brow Trim +
+        /// 3-Tier Layered Shikoro + Fierce Demon Oni Menpo + Swept Hammered-Gold Kuwa-gata Crescent Horns + Blazing Oni Eyes!
+        /// Ported directly from Swift `DuelShogunCompanionNode.buildSamuraiKabutoAndOniMask`.
+        /// </summary>
+        private GameObject BuildSamuraiKabutoAndOniMask()
+        {
+            var headRoot = new GameObject("SF4_RetainerKabutoRoot");
+            Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
+
+            Material lacquerMat = MakeKabutoMat(pbr, "KabutoLacquer", new Color(0.055f, 0.072f, 0.110f, 1f), 0.72f, 0.25f, Color.black, 1.45f, true);
+            Material menpoMat = MakeKabutoMat(pbr, "KabutoMenpo", new Color(0.088f, 0.100f, 0.135f, 1f), 0.80f, 0.24f, Color.black, 1.55f, true);
+            Material goldMat = MakeKabutoMat(pbr, "KabutoGold", new Color(0.84f, 0.66f, 0.30f, 1f), 0.94f, 0.20f, Color.black, 0.65f, true);
+            Material voidMat = MakeKabutoMat(pbr, "KabutoVoid", new Color(0.015f, 0.018f, 0.032f, 1f), 0.05f, 0.90f, Color.black, 0f, false);
+            Material eyeMat = MakeKabutoMat(pbr, "KabutoOniEye", new Color(0.45f, 0.98f, 1.0f, 1f), 0f, 0.2f, new Color(0.55f, 2.35f, 2.85f, 1f), 0.5f, false);
+            eyeMaterials.Add(eyeMat);
+
+            // Inner dark skull shell sealing eye cavity cleanly
+            AddHeadPart(PrimitiveType.Sphere, "SkullLiner", headRoot.transform, new Vector3(0f, 0.048f, 0.006f), new Vector3(0.176f, 0.202f, 0.198f), Quaternion.identity, voidMat, addToRimList: false);
+
+            // 1. Suji-bachi Kabuto Dome (lathe surface!)
+            Mesh dome = TrackMesh(BuildLatheMesh(new[]
+            {
+                new Vector3(0.114f, 0.058f, 0.004f),
+                new Vector3(0.118f, 0.078f, 0.004f),
+                new Vector3(0.114f, 0.106f, 0.002f),
+                new Vector3(0.100f, 0.138f, 0.000f),
+                new Vector3(0.074f, 0.168f, -0.002f),
+                new Vector3(0.042f, 0.186f, -0.004f),
+                new Vector3(0.014f, 0.194f, -0.005f)
+            }, 22, -Mathf.PI, Mathf.PI, 1.14f));
+            AddHeadMesh(dome, "KabutoDome", headRoot.transform, Vector3.zero, Quaternion.identity, lacquerMat);
+
+            // Crown Tehen-kanamono gold finial
+            Mesh finial = TrackMesh(SF4LegionWarhorse.BuildTorusMesh(0.022f, 0.0065f, 16, 8));
+            AddHeadMesh(finial, "KabutoFinial", headRoot.transform, new Vector3(0f, 0.192f, -0.004f), Quaternion.identity, goldMat);
+
+            // Forward Mabizashi brow visor + gold brow trim
+            Mesh visor = TrackMesh(BuildLatheMesh(new[]
+            {
+                new Vector3(0.146f, 0.056f, 0.018f),
+                new Vector3(0.130f, 0.074f, 0.010f),
+                new Vector3(0.114f, 0.088f, 0.004f)
+            }, 14, -0.44f * Mathf.PI, 0.44f * Mathf.PI, 1.15f));
+            AddHeadMesh(visor, "MabizashiVisor", headRoot.transform, Vector3.zero, Quaternion.identity, lacquerMat);
+
+            Mesh browTrim = TrackMesh(BuildLatheMesh(new[]
+            {
+                new Vector3(0.148f, 0.055f, 0.019f),
+                new Vector3(0.143f, 0.063f, 0.016f)
+            }, 14, -0.42f * Mathf.PI, 0.42f * Mathf.PI, 1.15f));
+            AddHeadMesh(browTrim, "VisorGoldTrim", headRoot.transform, Vector3.zero, Quaternion.identity, goldMat);
+
+            // 3-tier flaring layered Shikoro neck guard
+            Vector4[] tiers =
+            {
+                new Vector4(0.066f, 0.020f, 0.116f, 0.136f),
+                new Vector4(0.024f, -0.026f, 0.132f, 0.156f),
+                new Vector4(-0.022f, -0.078f, 0.150f, 0.178f)
+            };
+            float[] zOffs = { -0.002f, -0.006f, -0.012f };
+            for (int t = 0; t < tiers.Length; t++)
+            {
+                Mesh plate = TrackMesh(BuildLatheMesh(new[]
+                {
+                    new Vector3(tiers[t].w, tiers[t].y, zOffs[t] - 0.004f),
+                    new Vector3(tiers[t].z, tiers[t].x, zOffs[t])
+                }, 16, 0.34f * Mathf.PI, 1.66f * Mathf.PI, 1.10f));
+                AddHeadMesh(plate, $"ShikoroTier_{t}", headRoot.transform, Vector3.zero, Quaternion.identity, lacquerMat);
+            }
+
+            // Fierce sculpted Demon Oni Menpo lower-face war mask + gold fang grimace
+            Mesh menpo = TrackMesh(BuildLatheMesh(new[]
+            {
+                new Vector3(0.068f, -0.088f, 0.018f),
+                new Vector3(0.094f, -0.054f, 0.024f),
+                new Vector3(0.106f, -0.016f, 0.026f),
+                new Vector3(0.110f, 0.018f, 0.020f),
+                new Vector3(0.102f, 0.036f, 0.012f)
+            }, 14, -0.45f * Mathf.PI, 0.45f * Mathf.PI, 1.06f));
+            AddHeadMesh(menpo, "OniMenpoMask", headRoot.transform, Vector3.zero, Quaternion.identity, menpoMat);
+            AddHeadPart(PrimitiveType.Cube, "OniGoldGrimace", headRoot.transform, new Vector3(0f, -0.030f, 0.130f), new Vector3(0.068f, 0.012f, 0.014f), Quaternion.identity, goldMat, addToRimList: true);
+
+            // Swept Hammered-Gold Kuwa-gata Crescent Horns + Fukigaeshi cheek wings + Blazing Oni slit eyes
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Mesh horn = TrackMesh(BuildSweptCrescentHorn(side));
+                AddHeadMesh(horn, $"KuwaGataHorn_{side}", headRoot.transform, Vector3.zero, Quaternion.identity, goldMat);
+
+                AddHeadPart(PrimitiveType.Cube, $"Fukigaeshi_{side}", headRoot.transform,
+                    new Vector3(side * 0.120f, 0.052f, 0.036f),
+                    new Vector3(0.014f, 0.068f, 0.052f),
+                    Quaternion.Euler(5f, side * 24f, -side * 14f), lacquerMat, addToRimList: true);
+
+                AddHeadPart(PrimitiveType.Cube, $"OniEye_{side}", headRoot.transform,
+                    new Vector3(side * 0.037f, 0.044f, 0.112f),
+                    new Vector3(0.036f, 0.010f, 0.012f),
+                    Quaternion.Euler(4f, -side * 15f, side * 12f), eyeMat, addToRimList: false);
+            }
+
+            // Forehead Maedate Gold War-Crest Diamond Medallion
+            AddHeadPart(PrimitiveType.Cube, "MaedateCrest", headRoot.transform,
+                new Vector3(0f, 0.104f, 0.136f), new Vector3(0.038f, 0.046f, 0.016f),
+                Quaternion.Euler(-13f, 0f, 45f), goldMat, addToRimList: true);
+
+            return headRoot;
+        }
+
+        private static Mesh BuildLatheMesh(Vector3[] profile, int segments, float arcStart, float arcEnd, float squashZ)
+        {
+            int rows = profile.Length;
+            int cols = segments + 1;
+            var verts = new Vector3[rows * cols];
+            var uvs = new Vector2[rows * cols];
+            var tris = new List<int>((rows - 1) * segments * 6);
+
+            for (int r = 0; r < rows; r++)
+            {
+                float rad = profile[r].x;
+                float y = profile[r].y;
+                float zOff = profile[r].z;
+                for (int c = 0; c < cols; c++)
+                {
+                    float u = (float)c / segments;
+                    float ang = Mathf.Lerp(arcStart, arcEnd, u);
+                    float x = Mathf.Sin(ang) * rad;
+                    float z = Mathf.Cos(ang) * rad * squashZ + zOff;
+                    verts[r * cols + c] = new Vector3(x, y, z);
+                    uvs[r * cols + c] = new Vector2(u, (float)r / Mathf.Max(1, rows - 1));
+                }
+            }
+            for (int r = 0; r < rows - 1; r++)
+            {
+                for (int c = 0; c < segments; c++)
+                {
+                    int i0 = r * cols + c;
+                    int i1 = i0 + 1;
+                    int i2 = (r + 1) * cols + c;
+                    int i3 = i2 + 1;
+                    tris.Add(i0); tris.Add(i2); tris.Add(i1);
+                    tris.Add(i1); tris.Add(i2); tris.Add(i3);
+                }
+            }
+            var m = new Mesh { name = "SF4_KabutoLathe" };
+            m.vertices = verts;
+            m.uv = uvs;
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh BuildSweptCrescentHorn(float side)
+        {
+            const int steps = 12;
+            var verts = new List<Vector3>((steps + 1) * 4);
+            var tris = new List<int>(steps * 24);
+            for (int i = 0; i <= steps; i++)
+            {
+                float u = i / (float)steps;
+                // Dramatic upward-and-outward crescent sweep from Maedate brow crest!
+                float x = side * (0.016f + Mathf.Sin(u * Mathf.PI * 0.72f) * 0.165f);
+                float y = 0.098f + Mathf.Pow(u, 1.18f) * 0.245f;
+                float z = 0.132f + Mathf.Sin(u * Mathf.PI * 0.5f) * 0.028f - u * u * 0.042f;
+                float halfW = Mathf.Lerp(0.020f, 0.003f, u);
+                float halfT = Mathf.Lerp(0.008f, 0.002f, u);
+                Vector3 c = new Vector3(x, y, z);
+                verts.Add(c + new Vector3(-halfW * 0.4f, 0f, halfT));
+                verts.Add(c + new Vector3( halfW * 0.4f, halfW * 0.6f, 0f));
+                verts.Add(c + new Vector3(-halfW * 0.4f, 0f, -halfT));
+                verts.Add(c + new Vector3( halfW * 0.4f, -halfW * 0.6f, 0f));
+            }
+            for (int i = 0; i < steps; i++)
+            {
+                int a = i * 4;
+                int b = (i + 1) * 4;
+                for (int f = 0; f < 4; f++)
+                {
+                    int fn = (f + 1) % 4;
+                    tris.Add(a + f); tris.Add(b + f); tris.Add(b + fn);
+                    tris.Add(a + f); tris.Add(b + fn); tris.Add(a + fn);
+                }
+            }
+            var m = new Mesh { name = "SF4_KuwaGataHorn" };
+            m.vertices = verts.ToArray();
+            m.triangles = tris.ToArray();
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private Material MakeKabutoMat(Shader sh, string name, Color col, float met, float rgh, Color em, float rim, bool doubleSided)
+        {
+            var m = new Material(sh) { name = name };
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", col);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", met);
+            if (m.HasProperty("_Roughness")) m.SetFloat("_Roughness", rgh);
+            if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", em);
+            if (m.HasProperty("_RimPower")) m.SetFloat("_RimPower", 2.35f);
+            if (m.HasProperty("_RimIntensity")) m.SetFloat("_RimIntensity", rim);
+            if (m.HasProperty("_Cull")) m.SetFloat("_Cull", (float)(doubleSided ? CullMode.Off : CullMode.Back));
+            ownedMaterials.Add(m);
+            return m;
+        }
+
+        private Mesh TrackMesh(Mesh m) { ownedMeshes.Add(m); return m; }
+
+        private void AddHeadMesh(Mesh mesh, string name, Transform parent, Vector3 pos, Quaternion rot, Material mat)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localRotation = rot;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            armorRenderers.Add(mr);
+        }
+
+        private void AddHeadPart(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Quaternion rot, Material mat, bool addToRimList)
+        {
+            var go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localRotation = rot;
+            go.transform.localScale = scale;
+            DestroySafe(go.GetComponent<Collider>());
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                if (addToRimList) armorRenderers.Add(mr);
+            }
+        }
+
+        private static ParticleSystem BuildInkSmoke(Transform parent)
+        {
+            var go = new GameObject("SF4_RetainerInkSmoke");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = new Vector3(0f, 0.96f, 0f);
+            var ps = go.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.loop = true;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.65f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 0.65f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.22f, 0.40f);
+            main.startColor = new Color(0.08f, 0.16f, 0.30f, 0.42f);
+            main.maxParticles = 40;
+            var em = ps.emission;
+            em.rateOverTime = 4f;
+            var psr = go.GetComponent<ParticleSystemRenderer>();
+            Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var mat = new Material(sh) { name = "SF4_RetainerInkSmokeMat" };
+            if (mat.HasProperty("_Grid")) mat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
+            if (mat.HasProperty("_Tint")) mat.SetColor("_Tint", new Color(0.18f, 0.38f, 0.65f, 0.55f));
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            psr.sharedMaterial = mat;
+            psr.shadowCastingMode = ShadowCastingMode.Off;
+            psr.receiveShadows = false;
+            return ps;
+        }
+
+        private static void DestroySafe(UnityEngine.Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
+        }
+    }
+}

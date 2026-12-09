@@ -612,7 +612,7 @@ namespace BladeRift.SF4.Editor
                 var source = settings.FindPropertyRelative("Source");
                 if (source != null) source.intValue = 0; // Depth (fast & works cleanly on iPhone + OpenGLCore!)
                 var downsample = settings.FindPropertyRelative("Downsample");
-                if (downsample != null) downsample.boolValue = false;
+                if (downsample != null) downsample.boolValue = true;
                 var afterOpaque = settings.FindPropertyRelative("AfterOpaque");
                 if (afterOpaque != null) afterOpaque.boolValue = false;
                 ssaoSO.ApplyModifiedPropertiesWithoutUndo();

@@ -138,7 +138,6 @@ namespace BladeRift.SF4
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogDensity = 0.008f;
-            DynamicGI.UpdateEnvironment();
         }
 
         private void SetupSubsystems()
@@ -411,8 +410,10 @@ namespace BladeRift.SF4
 
             ctrl.Initialize(hero, sideIndex, modelHolder, legacyAnim, clips, rigMeta);
 
-            float targetHeight = (rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f;
+            float targetHeight = ((rigMeta != null && rigMeta.heightMeters > 0.8f) ? rigMeta.heightMeters : 1.84f)
+                * SF4HeroCatalog.HeroMassScale(hero);
             NormalizeHeroHeightAndGround(modelHolder.transform, targetHeight);
+            ctrl.CaptureGroundedBaseline(isAlternate: false);
 
             // Preload Liu Quanwei's 3D Shadow Beast alternate form at match start (zero hitch mid-fight!)
             if (hero == HeroId.LiuQuanwei)
@@ -439,11 +440,21 @@ namespace BladeRift.SF4
                             var bClips = bGltf.GetAnimationClips();
                             if (bAnim != null && bClips != null && bClips.Length > 0)
                             {
-                                bAnim.Play(bClips[0].name);
+                                AnimationClip idleClip = bClips[0];
+                                for (int k = 0; k < bClips.Length; k++)
+                                {
+                                    if (bClips[k] != null && bClips[k].name.ToLowerInvariant().StartsWith("idle"))
+                                    {
+                                        idleClip = bClips[k];
+                                        break;
+                                    }
+                                }
+                                bAnim.Play(idleClip.name);
                                 bAnim.Sample();
                             }
-                            NormalizeHeroHeightAndGround(beastHolder.transform, targetHeight * 1.12f);
+                            NormalizeHeroHeightAndGround(beastHolder.transform, targetHeight * 1.07f);
                             ctrl.AttachAlternateForm(beastHolder, bAnim, bClips);
+                            ctrl.CaptureGroundedBaseline(isAlternate: true);
                         }
                         else Destroy(beastHolder);
                     }
@@ -536,7 +547,8 @@ namespace BladeRift.SF4
                     if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
                     {
                         if (tempBake == null) tempBake = new Mesh();
-                        smr.BakeMesh(tempBake, true);
+                        // CRITICAL: BakeMesh(tempBake, false) avoids double-scaling when multiplying by localToWorldMatrix!
+                        smr.BakeMesh(tempBake, false);
                         var verts = tempBake.vertices;
                         Matrix4x4 l2w = smr.transform.localToWorldMatrix;
                         for (int i = 0; i < verts.Length; i++)
@@ -621,7 +633,7 @@ namespace BladeRift.SF4
 
         private static async Task<bool> LoadGlbFromDiskAsync(GltfImport gltf, string path, ImportSettings settings)
         {
-            byte[] bytes = File.ReadAllBytes(path);
+            byte[] bytes = await Task.Run(() => File.ReadAllBytes(path));
             return await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(path)), settings);
         }
 

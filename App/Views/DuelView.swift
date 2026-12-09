@@ -784,6 +784,7 @@ final class DuelSession: ObservableObject {
                 moveX: next.x,
                 vertical: next.y,
                 weapon: weaponJustPressed,
+                weaponHeld: weaponHeld && !cancelled,
                 heavy: false,
                 kick: !previous.actions.contains(.kick) && next.actions.contains(.kick),
                 ranged: !previous.actions.contains(.ranged) && next.actions.contains(.ranged),
@@ -803,6 +804,7 @@ final class DuelSession: ObservableObject {
                         moveX: live.x,
                         vertical: live.y,
                         weapon: false,
+                        weaponHeld: true,
                         heavy: true,
                         kick: false,
                         ranged: false,
@@ -1068,14 +1070,47 @@ final class DuelSession: ObservableObject {
 
     func triggerCloseThrow() {
         guard acceptsPhysicalInput, !setup.originalWeapons else { return }
+        if driver == .offline && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+            let live = physicalInput.combined
+            DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
+                moveX: live.x,
+                vertical: live.y,
+                weapon: false,
+                weaponHeld: false,
+                heavy: false,
+                kick: false,
+                ranged: false,
+                shadow: false,
+                guardHeld: live.guardHeld,
+                quickThrow: true
+            ))
+            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.72)
+            return
+        }
         let relDir = currentDirectionalInput.x * localFighter.facing
         pendingContextualThrowCommand = relDir < 0 ? .weaponBack : .weaponForward
         DuelHapticsEngine.shared.play(.uiTick, intensity: 0.72)
     }
 
     func triggerPhase2Ultimate() {
-        guard acceptsPhysicalInput, !setup.originalWeapons,
-              game.canCastPhase2Ultimate(side: localFighterIndex) else { return }
+        guard acceptsPhysicalInput, !setup.originalWeapons else { return }
+        if driver == .offline && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+            let live = physicalInput.combined
+            DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
+                moveX: 0,
+                vertical: 1,
+                weapon: false,
+                weaponHeld: false,
+                heavy: false,
+                kick: false,
+                ranged: false,
+                shadow: true,
+                guardHeld: live.guardHeld
+            ))
+            DuelHapticsEngine.shared.play(.heavyImpact, intensity: 0.90)
+            return
+        }
+        guard game.canCastPhase2Ultimate(side: localFighterIndex) else { return }
         pendingPhase2Ultimate = true
         DuelHapticsEngine.shared.play(.heavyImpact, intensity: 0.90)
     }
@@ -2305,8 +2340,17 @@ private struct DuelPreparingOriginalMatch: View {
             .accessibilityIdentifier("duel.match.preparation")
             .task {
                 DuelOriginalSound.shared.prewarmAsync()
-                let heroes = setup.allInvolvedHeroes
                 let theme = setup.stageTheme
+                if !setup.originalWeapons && DuelUnityRuntime.shared.shouldUseUnityRenderer {
+                    // Unity URP loads its own GLBs & shaders directly; skip redundant SceneKit GLB/portrait unpack
+                    // so RAM & thermals stay completely clear for silky 60fps Unity entrances!
+                    await DuelAdaptiveBGM.shared.prewarmAndWait(theme: theme)
+                    if !Task.isCancelled {
+                        ready = true
+                    }
+                    return
+                }
+                let heroes = setup.allInvolvedHeroes
                 async let bgmReady: Void = DuelAdaptiveBGM.shared.prewarmAndWait(theme: theme)
                 async let vfxReady: Void = DuelProceduralVFXAssets.prepareAsync()
                 async let stageReady: Void = DuelEnvironmentAssetCache.prewarmStageAsync(theme: theme)
@@ -5078,7 +5122,7 @@ struct DuelWeaponControls: UIViewRepresentable {
 
         let rangedReady = rangedCdPct == 0 && !matchOver
         let rangedProgress = max(0.0, min(1.0, 1.0 - CGFloat(rangedCdPct) / 100.0))
-        let rangedSec = max(1, Int(ceil(Double(rangedCdPct) * 3.5 / 100.0)))
+        let rangedSec = max(1, Int(ceil(Double(rangedCdPct) * 3.0 / 100.0)))
         view.setState(.init(
             enabled: !matchOver,
             ready: rangedReady,
@@ -5089,7 +5133,7 @@ struct DuelWeaponControls: UIViewRepresentable {
             badgeText: rangedReady ? rangedBadge : "\(rangedSec)s"
         ), for: .ranged)
 
-        let shadowReady = energy >= 60 && !matchOver
+        let shadowReady = energy >= 50 && !matchOver
         let shadowProgress = max(0.0, min(1.0, CGFloat(energy) / 100.0))
         let shadowBadge: String
         let shadowDesc: String

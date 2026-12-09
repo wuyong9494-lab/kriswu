@@ -25,11 +25,13 @@ namespace BladeRift.SF4
             public int moveX;
             public int vertical;
             public bool weapon;
+            public bool weaponHeld;
             public bool heavy;
             public bool kick;
             public bool ranged;
             public bool shadow;
             public bool guard;
+            public bool quickThrow;
         }
 
         [Serializable]
@@ -114,11 +116,13 @@ namespace BladeRift.SF4
                     moveX = Mathf.Clamp(p.moveX, -1, 1),
                     vertical = Mathf.Clamp(p.vertical, -1, 1),
                     weaponPressed = p.weapon,
+                    weaponHeld = p.weaponHeld,
                     weaponHeldHeavy = p.heavy,
                     kickPressed = p.kick,
                     rangedPressed = p.ranged,
                     shadowPressed = p.shadow,
-                    guardHeld = p.guard
+                    guardHeld = p.guard,
+                    quickThrowPressed = p.quickThrow
                 });
             }
             catch (Exception ex)

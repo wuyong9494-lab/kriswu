@@ -6,16 +6,18 @@ namespace BladeRift.SF4
 {
     /// <summary>
     /// Shadow Fight 4-parity Hit-Feel, Camera & URP Post-Processing Director:
-    /// - True 0.42s Time-Freeze Super-Flash + 0.22x Fluid Slow-Mo + 3-Phase Low-Angle 3/4 Orbit Camera
-    /// - 3.40s Dual-Spotlight Round-1 Entrance Camera (P1 -> Whip-Pan P2 -> Pullback)
-    /// - Live URP Global Volume modulation (HDR Bloom surge, ACES Tonemapping, Chromatic Aberration, Vignette, Shadow-World Desaturation)
-    /// - Directional Hit Shake, Dutch Roll Kick & FOV Impact Punch
+    /// - 5.20s Dual-Spotlight Round-1 Entrance (P1 [0..2.15s] -> Whip-Pan P2 [2.15..4.30s] -> Pullback [4.30..5.20s])
+    ///   with dramatic 0.40x–0.42x Entrance Slow-Motion beats & 4-frame Metal PSO Prewarm Hold Gate!
+    /// - True 0.42s Time-Freeze Super-Flash + 0.22x Fluid Slow-Mo + 3-Phase Low-Angle 3/4 Orbit Camera for Phase-2 Ultimates!
+    /// - Live URP Global Volume modulation (ACES Tonemapping, HDR Bloom, Chromatic Aberration, Vignette, Gaussian DoF, Split Toning)
+    /// - Directional Hit Shake, Dutch Roll Kick & FOV Impact Punch.
     /// </summary>
     public sealed class SF4HitFeelDirector : MonoBehaviour
     {
         public Camera MainCamera { get; private set; }
         public bool IsTimeFrozen => ultimateFreezeRemaining > 0f;
         public float SimulationTimeScale { get; private set; } = 1f;
+        public float IntroTimeScale { get; private set; } = 1f;
         public string ActiveBanner { get; private set; } = "";
 
         private Volume postVolume;
@@ -46,9 +48,16 @@ namespace BladeRift.SF4
         private float slowMoRemaining;
         private float slowMoScale = 0.22f;
 
+        private float introSlowMoRemaining;
+        private float introSlowMoTarget = 0.40f;
+
         private bool introActive;
         private float introElapsed;
-        private const float IntroDuration = 3.40f;
+        private int introRoundNumber = 1;
+        public const float Round1IntroDuration = 5.20f;
+        public const float Round2IntroDuration = 1.15f;
+        public const float Round1GongTime = 4.65f;
+        private float activeIntroDuration = Round1IntroDuration;
 
         private float smoothedCamZ = 5.25f;
         private Vector3 smoothedFocus = new Vector3(0f, 1.02f, 0f);
@@ -90,15 +99,14 @@ namespace BladeRift.SF4
             vignette.intensity.Override(0.24f);
             vignette.smoothness.Override(0.48f);
 
-            // SF4 cinema lens depth separation: fighters at Z=0 stay 100% razor-sharp while distant ruins/bamboo soften cleanly!
+            // SF4 cinema lens depth separation: Z=0 fighters razor-sharp, background softened cleanly (fast mobile Gaussian DoF!)
             depthOfField = profile.Add<DepthOfField>(true);
             depthOfField.mode.Override(DepthOfFieldMode.Gaussian);
             depthOfField.gaussianStart.Override(6.8f);
             depthOfField.gaussianEnd.Override(17.5f);
-            depthOfField.gaussianMaxRadius.Override(1.15f);
-            depthOfField.highQualitySampling.Override(true);
+            depthOfField.gaussianMaxRadius.Override(1.10f);
+            depthOfField.highQualitySampling.Override(false);
 
-            // Warm sunlit highlights + rich cool slate shadows (SF4 signature cinema color grading!)
             splitToning = profile.Add<SplitToning>(true);
             splitToning.shadows.Override(new Color(0.42f, 0.50f, 0.64f, 1f));
             splitToning.highlights.Override(new Color(0.66f, 0.58f, 0.46f, 1f));
@@ -120,22 +128,41 @@ namespace BladeRift.SF4
             depthOfField.gaussianEnd.Override(d + 11.8f);
         }
 
-        public void StartRound1Intro()
+        public void StartRoundIntro(int roundNum)
         {
+            introRoundNumber = Mathf.Max(1, roundNum);
             introActive = true;
             introElapsed = 0f;
-            ActiveBanner = "第 1 回合";
+            introSlowMoRemaining = 0f;
+            IntroTimeScale = 1f;
+            activeIntroDuration = introRoundNumber == 1 ? Round1IntroDuration : Round2IntroDuration;
+            ActiveBanner = $"第 {introRoundNumber} 回合";
         }
+
+        public void StartRound1Intro() => StartRoundIntro(1);
 
         public void SkipIntro()
         {
             introActive = false;
-            introElapsed = IntroDuration;
+            introElapsed = activeIntroDuration;
+            introSlowMoRemaining = 0f;
+            IntroTimeScale = 1f;
             ActiveBanner = "";
         }
 
+        public void TriggerIntroSlowMo(float targetScale, float durationSec)
+        {
+            introSlowMoTarget = Mathf.Clamp(targetScale, 0.28f, 0.70f);
+            introSlowMoRemaining = Mathf.Max(introSlowMoRemaining, durationSec);
+            fovPunch = Mathf.Max(fovPunch, 2.2f);
+            chromaPulse = Mathf.Max(chromaPulse, 0.42f);
+            impactPulse = Mathf.Max(impactPulse, 0.36f);
+        }
+
         public bool IsIntroActive => introActive;
+        public bool IsRound1HeroIntro => introActive && introRoundNumber == 1;
         public float IntroElapsed => introElapsed;
+        public float ActiveIntroDuration => activeIntroDuration;
 
         public void TriggerImpact(Vector2 dir, bool heavy, bool isCritOrCounter)
         {
@@ -147,7 +174,7 @@ namespace BladeRift.SF4
             chromaPulse = Mathf.Max(chromaPulse, isCritOrCounter ? 0.78f : (heavy ? 0.48f : 0.22f));
             if (isCritOrCounter)
             {
-                slowMoScale = 0.36f;
+                slowMoScale = 0.38f;
                 slowMoRemaining = Mathf.Max(slowMoRemaining, 0.14f);
             }
         }
@@ -168,20 +195,48 @@ namespace BladeRift.SF4
             ActiveBanner = SF4HeroCatalog.UltimateBanner(hero);
         }
 
-        public void Step(float unscaledDt, Vector3 p1Pos, float p1Facing, Vector3 p2Pos, float p2Facing, bool shadowWorldActive)
+        public void Step(
+            float unscaledDt,
+            Vector3 p1Pos, float p1Facing, HeroId p1Hero,
+            Vector3 p2Pos, float p2Facing, HeroId p2Hero,
+            bool shadowWorldActive,
+            bool holdIntroForPrewarm = false)
         {
-            // 1. Update Round-1 3.40s Dual-Spotlight Intro timeline
+            // 1. Update Round Intro timeline with dramatic Entrance Slow-Mo!
             if (introActive)
             {
-                introElapsed += unscaledDt;
-                if (introElapsed >= 2.85f && introElapsed < IntroDuration)
+                if (holdIntroForPrewarm)
                 {
-                    ActiveBanner = "交锋！";
+                    IntroTimeScale = 1f;
                 }
-                else if (introElapsed >= IntroDuration)
+                else
                 {
-                    introActive = false;
-                    ActiveBanner = "";
+                    if (introSlowMoRemaining > 0f)
+                    {
+                        introSlowMoRemaining = Mathf.Max(0f, introSlowMoRemaining - unscaledDt);
+                        IntroTimeScale = Mathf.Lerp(IntroTimeScale, introSlowMoTarget, 1f - Mathf.Exp(-18f * unscaledDt));
+                    }
+                    else
+                    {
+                        IntroTimeScale = Mathf.Lerp(IntroTimeScale, 1f, 1f - Mathf.Exp(-12f * unscaledDt));
+                        if (Mathf.Abs(1f - IntroTimeScale) < 0.02f) IntroTimeScale = 1f;
+                    }
+
+                    // Advance choreography time at IntroTimeScale so slow-mo visibly lingers on horse dismount / sword draw / cloud slam!
+                    introElapsed += unscaledDt * IntroTimeScale;
+
+                    float gongTime = introRoundNumber == 1 ? Round1GongTime : 0.62f;
+                    if (introElapsed >= gongTime && introElapsed < activeIntroDuration)
+                    {
+                        ActiveBanner = "交锋！";
+                    }
+                    else if (introElapsed >= activeIntroDuration)
+                    {
+                        introActive = false;
+                        introSlowMoRemaining = 0f;
+                        IntroTimeScale = 1f;
+                        ActiveBanner = "";
+                    }
                 }
             }
 
@@ -195,6 +250,10 @@ namespace BladeRift.SF4
             {
                 slowMoRemaining = Mathf.Max(0f, slowMoRemaining - unscaledDt);
                 SimulationTimeScale = Mathf.Lerp(SimulationTimeScale, slowMoScale, 1f - Mathf.Exp(-18f * unscaledDt));
+            }
+            else if (introActive && introSlowMoRemaining > 0f)
+            {
+                SimulationTimeScale = IntroTimeScale;
             }
             else
             {
@@ -220,11 +279,11 @@ namespace BladeRift.SF4
             shadowWorldBlend = Mathf.Lerp(shadowWorldBlend, targetShadow, 1f - Mathf.Exp(-9f * unscaledDt));
             Shader.SetGlobalFloat(GlobalShadowWorldProp, shadowWorldBlend);
 
-            impactPulse = Mathf.MoveTowards(impactPulse, 0f, unscaledDt * 3.8f);
-            chromaPulse = Mathf.MoveTowards(chromaPulse, 0f, unscaledDt * 4.2f);
+            impactPulse = Mathf.MoveTowards(impactPulse, 0f, unscaledDt * 3.4f);
+            chromaPulse = Mathf.MoveTowards(chromaPulse, 0f, unscaledDt * 3.8f);
             shakeAmp = Mathf.MoveTowards(shakeAmp, 0f, unscaledDt * 1.15f);
             rollKick = Mathf.Lerp(rollKick, 0f, 1f - Mathf.Exp(-14f * unscaledDt));
-            fovPunch = Mathf.Lerp(fovPunch, 0f, 1f - Mathf.Exp(-12f * unscaledDt));
+            fovPunch = Mathf.Lerp(fovPunch, 0f, 1f - Mathf.Exp(-10f * unscaledDt));
 
             if (bloom != null)
             {
@@ -232,7 +291,7 @@ namespace BladeRift.SF4
                 bloom.threshold.Override(Mathf.Lerp(1.04f, 0.76f, Mathf.Max(impactPulse, shadowWorldBlend * 0.65f)));
             }
             if (chroma != null) chroma.intensity.Override(Mathf.Clamp01(chromaPulse));
-            if (vignette != null) vignette.intensity.Override(0.24f + shadowWorldBlend * 0.22f + impactPulse * 0.16f);
+            if (vignette != null) vignette.intensity.Override(0.24f + shadowWorldBlend * 0.22f + impactPulse * 0.16f + (introSlowMoRemaining > 0f ? 0.08f : 0f));
             if (colorAdjust != null)
             {
                 colorAdjust.saturation.Override(Mathf.Lerp(8f, -38f, shadowWorldBlend));
@@ -240,12 +299,12 @@ namespace BladeRift.SF4
                 colorAdjust.postExposure.Override(0.02f - shadowWorldBlend * 0.12f + impactPulse * 0.14f);
             }
 
-            // 4. Camera Framing (Battle / Dual-Spotlight Intro / 3-Phase Ultimate Orbit)
-            UpdateCamera(unscaledDt, p1Pos, p1Facing, p2Pos, p2Facing);
+            // 4. Camera Framing (Battle / Dual-Spotlight 5.20s Intro / 3-Phase Ultimate Orbit)
+            UpdateCamera(unscaledDt, p1Pos, p1Facing, p1Hero, p2Pos, p2Facing, p2Hero);
             SetDepthOfFieldForCameraDistance(Mathf.Abs(MainCamera.transform.position.z));
         }
 
-        private void UpdateCamera(float dt, Vector3 p1, float f1, Vector3 p2, float f2)
+        private void UpdateCamera(float dt, Vector3 p1, float f1, HeroId h1, Vector3 p2, float f2, HeroId h2)
         {
             if (MainCamera == null) return;
 
@@ -297,36 +356,42 @@ namespace BladeRift.SF4
                     fov = BaseFov - 3.0f * (1f - e);
                 }
             }
-            else if (introActive)
+            else if (introActive && introRoundNumber == 1)
             {
                 float t = introElapsed;
-                if (t < 1.25f)
+                const float p1End = SF4HeroPropsDirector.P1SpotlightDur;
+                const float p2End = SF4HeroPropsDirector.P2SpotlightStart + SF4HeroPropsDirector.P2SpotlightDur;
+
+                if (t < p1End)
                 {
-                    float u = t / 1.25f;
+                    float u = Mathf.Clamp01(t / p1End);
                     float ang = f1 * (0.40f - 0.14f * u);
-                    lookAt = p1 + Vector3.up * 1.05f;
-                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * 3.35f, 1.08f + p1.y * 0.28f, -Mathf.Cos(ang) * 3.35f);
-                    fov = BaseFov - 2.6f;
+                    float rad = (h1 == HeroId.XuXiao && u < 0.72f) ? 4.05f : 3.30f;
+                    lookAt = new Vector3(p1.x, 1.06f + Mathf.Min(2.0f, Mathf.Max(0f, p1.y)) * 0.42f, 0f);
+                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, 1.10f + Mathf.Max(0f, p1.y) * 0.28f, -Mathf.Cos(ang) * rad);
+                    fov = BaseFov - 2.6f - fovPunch * 0.6f;
                 }
-                else if (t < 2.50f)
+                else if (t < p2End)
                 {
-                    float localT = t - 1.25f;
-                    float pan = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(localT / 0.28f));
-                    float u = localT / 1.25f;
-                    Vector3 fromLook = p1 + Vector3.up * 1.05f;
-                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(f1 * 0.26f) * 3.35f, 1.08f, -Mathf.Cos(f1 * 0.26f) * 3.35f);
+                    float localT = t - p1End;
+                    float pan = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(localT / 0.30f));
+                    float u = Mathf.Clamp01(localT / SF4HeroPropsDirector.P2SpotlightDur);
+                    Vector3 fromLook = new Vector3(p1.x, 1.06f, 0f);
+                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(f1 * 0.26f) * 3.30f, 1.10f, -Mathf.Cos(f1 * 0.26f) * 3.30f);
+
                     float ang2 = f2 * (0.40f - 0.14f * u);
-                    Vector3 toLook = p2 + Vector3.up * 1.05f;
-                    Vector3 toPos = new Vector3(toLook.x + Mathf.Sin(ang2) * 3.35f, 1.08f + p2.y * 0.28f, -Mathf.Cos(ang2) * 3.35f);
+                    float rad2 = (h2 == HeroId.XuXiao && u < 0.72f) ? 4.05f : 3.30f;
+                    Vector3 toLook = new Vector3(p2.x, 1.06f + Mathf.Min(2.0f, Mathf.Max(0f, p2.y)) * 0.42f, 0f);
+                    Vector3 toPos = new Vector3(toLook.x + Mathf.Sin(ang2) * rad2, 1.10f + Mathf.Max(0f, p2.y) * 0.28f, -Mathf.Cos(ang2) * rad2);
                     lookAt = Vector3.Lerp(fromLook, toLook, pan);
                     camPos = Vector3.Lerp(fromPos, toPos, pan);
-                    fov = BaseFov - 2.6f;
+                    fov = BaseFov - 2.6f - fovPunch * 0.6f;
                 }
                 else
                 {
-                    float e = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - 2.50f) / 0.88f));
-                    Vector3 fromLook = p2 + Vector3.up * 1.05f;
-                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(f2 * 0.26f) * 3.35f, 1.08f, -Mathf.Cos(f2 * 0.26f) * 3.35f);
+                    float e = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - p2End) / (Round1IntroDuration - p2End)));
+                    Vector3 fromLook = new Vector3(p2.x, 1.06f, 0f);
+                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(f2 * 0.26f) * 3.30f, 1.10f, -Mathf.Cos(f2 * 0.26f) * 3.30f);
                     lookAt = Vector3.Lerp(fromLook, battleLook, e);
                     camPos = Vector3.Lerp(fromPos, battlePos, e);
                     fov = BaseFov - 2.6f * (1f - e);

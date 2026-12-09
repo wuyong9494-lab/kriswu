@@ -56,14 +56,40 @@ struct DuelUnityInputPayload: Encodable, Sendable {
     let moveX: Int
     let vertical: Int
     let weapon: Bool
+    let weaponHeld: Bool
     let heavy: Bool
     let kick: Bool
     let ranged: Bool
     let shadow: Bool
     let guardHeld: Bool
+    let quickThrow: Bool
+
+    init(
+        moveX: Int,
+        vertical: Int,
+        weapon: Bool,
+        weaponHeld: Bool = false,
+        heavy: Bool,
+        kick: Bool,
+        ranged: Bool,
+        shadow: Bool,
+        guardHeld: Bool,
+        quickThrow: Bool = false
+    ) {
+        self.moveX = moveX
+        self.vertical = vertical
+        self.weapon = weapon
+        self.weaponHeld = weaponHeld
+        self.heavy = heavy
+        self.kick = kick
+        self.ranged = ranged
+        self.shadow = shadow
+        self.guardHeld = guardHeld
+        self.quickThrow = quickThrow
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case moveX, vertical, weapon, heavy, kick, ranged, shadow
+        case moveX, vertical, weapon, weaponHeld, heavy, kick, ranged, shadow, quickThrow
         case guardHeld = "guard"
     }
 }
@@ -200,6 +226,7 @@ final class DuelUnityRuntime: ObservableObject {
     private let decoder = JSONDecoder()
     private var isSceneReady = false
     private var pendingLaunchPayload: DuelUnityLaunchPayload?
+    private var hasDispatchedPendingLaunch = false
     private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
     private let heavyHaptic = UIImpactFeedbackGenerator(style: .heavy)
 
@@ -345,6 +372,7 @@ final class DuelUnityRuntime: ObservableObject {
     func launchMatch(setup: DuelSetup, tvCast60Mode: Bool) {
         let payload = DuelUnityLaunchPayload(setup: setup, tvCast60Mode: tvCast60Mode)
         pendingLaunchPayload = payload
+        hasDispatchedPendingLaunch = false
         latestHud = nil
         lastMatchWinnerIndex = nil
         isMatchPaused = false
@@ -361,10 +389,10 @@ final class DuelUnityRuntime: ObservableObject {
         if isSceneReady {
             flushPendingLaunch()
         } else {
-            // Fallback retry in case Unity completed Start() before Swift subscribed
+            // Fallback retry ONLY if bridgeReady has not yet arrived after 700ms
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 450_000_000)
-                if self.pendingLaunchPayload != nil {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if self.pendingLaunchPayload != nil && !self.hasDispatchedPendingLaunch {
                     self.flushPendingLaunch()
                 }
             }
@@ -372,12 +400,12 @@ final class DuelUnityRuntime: ObservableObject {
     }
 
     private func flushPendingLaunch() {
-        guard let payload = pendingLaunchPayload,
+        guard !hasDispatchedPendingLaunch,
+              let payload = pendingLaunchPayload,
               let json = encodeJSON(payload) else { return }
+        hasDispatchedPendingLaunch = true
+        pendingLaunchPayload = nil
         sendMessage(object: "SF4NativeBridge", method: "LaunchMatchJson", message: json)
-        if isSceneReady {
-            pendingLaunchPayload = nil
-        }
     }
 
     func pushInput(_ input: DuelUnityInputPayload) {
