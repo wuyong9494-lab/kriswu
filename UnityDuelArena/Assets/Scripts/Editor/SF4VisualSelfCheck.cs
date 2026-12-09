@@ -945,13 +945,14 @@ namespace BladeRift.SF4.Editor
                     errors.Add($"FloatingDamagePopup FAILED: seq={h.Engine.HitPopupSeq}, dmg={h.Engine.LastHitPopupDmg} after WuYong Heavy hit!");
                 }
 
-                // Guard Break verification: drop SunDeng guard meter low & crack it with Heavy!
+                // Guard Break verification: P2 holds guard from tick 0 (parry window expires at tick 8), P1 cracks 120 posture with blockable Jab at tick 10!
                 h.PrepareCleanBout(1.30f);
                 h.P2.GuardMeter = 120;
+                h.P2.GuardLockoutTicks = 0;
                 bool sawGuardBreakPopup = false;
                 for (int t = 0; t < 55; t++)
                 {
-                    var p1In = t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    var p1In = t == 10 ? new FighterInputState { weaponPressed = true } : default;
                     var p2In = new FighterInputState { guardHeld = true };
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
                     if (h.Engine.LastHitPopupKind == 4) sawGuardBreakPopup = true;
@@ -959,6 +960,24 @@ namespace BladeRift.SF4.Editor
                 if (!sawGuardBreakPopup)
                 {
                     errors.Add("GuardBreak FAILED: Guard-Break popup (hitKind=4) did not trigger when breaking 120-posture guard!");
+                }
+
+                // Fresh-Edge Perfect Parry verification: P1 swings Jab at tick 0, P2 taps fresh guard at tick 7 -> parries cleanly & stuns P1!
+                h.PrepareCleanBout(1.30f);
+                h.P2.GuardLockoutTicks = 0;
+                h.P2.ParryCooldownTicks = 0;
+                int hpBeforeParry = h.P2.Health;
+                bool sawParryStun = false;
+                for (int t = 0; t < 35; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { weaponPressed = true } : default;
+                    var p2In = t >= 7 ? new FighterInputState { guardHeld = true } : new FighterInputState { moveX = -1 };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.P1.StunTicks >= 20) sawParryStun = true;
+                }
+                if (!sawParryStun || h.P2.Health != hpBeforeParry)
+                {
+                    errors.Add($"PerfectParry FAILED: fresh-edge guard did not parry Jab (parryStun={sawParryStun}, hpLost={hpBeforeParry - h.P2.Health})!");
                 }
 
                 // Cinematic 0.92s KO Slow-Mo Finisher verification (SunDeng has no cheat-death passive)
