@@ -558,9 +558,8 @@ namespace BladeRift.SF4.Editor
                     FighterInputState p1In = default;
                     if (t == 0) p1In.rangedPressed = true;
                     else if (t == 12) p1In.weaponPressed = true;
-                    // Defender walks forward so plunge hits unblocked
-                    var p2In = new FighterInputState { moveX = 1 };
-                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    // Defender stands neutral (guarding) — overhead Ascension Plunge must crush straight through!
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
                     peakPerchY = Mathf.Max(peakPerchY, h.P1.transform.position.y);
                     minPostPlungeY = Mathf.Min(minPostPlungeY, h.P1.transform.position.y);
                 }

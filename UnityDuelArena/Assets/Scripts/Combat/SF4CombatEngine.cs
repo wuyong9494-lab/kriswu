@@ -59,8 +59,8 @@ namespace BladeRift.SF4
 
         private const float FixedDt = 1f / 60f;
         private const float ArenaHalfWidth = 4.35f;
-        private const float MinBodySeparation = 0.96f;
-        private const float ThrowMaxDist = 1.38f;
+        private const float MinBodySeparation = 0.84f;
+        private const float ThrowMaxDist = 1.00f;
         private const int RangedCooldownMax = 180; // 3.0s
         private const int ShadowArtCost = 50;
 
@@ -547,6 +547,7 @@ namespace BladeRift.SF4
                 {
                     f.IsMonkeyPerched = false;
                     f.MonkeyPerchTicks = 0;
+                    f.Velocity = new Vector3(f.Facing * 1.35f, -2.65f, 0f);
                     StartMove(idx, f, MoveId.MonkeyAscensionPlunge);
                     vfxPool?.SpawnGoldenCloud(f.transform.position, 1.75f, 0.52f);
                     SF4NativeBridge.Instance?.EmitSound("monkeyStaffCrack", 0.88f, pan);

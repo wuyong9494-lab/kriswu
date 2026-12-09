@@ -487,14 +487,14 @@ namespace BladeRift.SF4
                 }
                 case MoveId.MonkeyAscensionPlunge:
                 {
-                    // Sun Deng Ascension Forward Plunge off the Jingu Pillar (+2.7m dive!)
+                    // Sun Deng Ascension Forward Plunge off the Jingu Pillar (+2.7m unblockable overhead dive!)
                     return new MoveFrameData
                     {
-                        move = move, startup = 15, active = 12, recovery = 26,
+                        move = move, startup = 15, active = 14, recovery = 26,
                         damage = 445, hitStop = 10, stunTicks = 38, blockStunTicks = 16, hitCount = 1,
                         knockback = 1.55f, armorStart = 4, armorEnd = 22,
                         lungeSpeed = 5.40f, lungeStartTick = 4, lungeEndTick = 24,
-                        knocksDown = true, isHigh = true
+                        knocksDown = true, breaksBlock = true, isHigh = true
                     };
                 }
                 case MoveId.ShogunFierce:
@@ -559,7 +559,7 @@ namespace BladeRift.SF4
                         move = move, startup = 22, active = 10, recovery = 26,
                         damage = 480, hitStop = 11, stunTicks = 44, blockStunTicks = 18, hitCount = 1,
                         knockback = 2.05f, armorStart = 0, armorEnd = 30, invulnEnd = 18,
-                        knocksDown = true, isShadowSkill = true
+                        knocksDown = true, breaksBlock = true, isShadowSkill = true
                     };
                 }
                 case MoveId.EmperorBeastLunge:
