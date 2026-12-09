@@ -1273,14 +1273,15 @@ namespace BladeRift.SF4
                     float dx = (opp.transform.position.x - f.transform.position.x) * f.Facing;
                     bool willReach = dx >= 0f && dx <= 4.35f && !opp.IsCrouching && !opp.IsMonkeyPerched;
                     propsDirector?.TriggerXuXiaoChain(idx, f, opp, willReach);
+                    Color forgeGold = new Color(1.95f, 0.92f, 0.26f, 1f);
                     Vector3 castPt = f.LeftHandTransform != null ? f.LeftHandTransform.position : f.transform.position + new Vector3(f.Facing * 0.42f, 1.18f, 0f);
-                    vfxPool?.SpawnStateRing(castPt, sig * 1.35f, 0.14f, 0.62f, 0.24f);
-                    vfxPool?.SpawnShadowSmokePlume(castPt, sig, smokeCount: 6, emberCount: 12, spreadRadius: 0.35f);
+                    vfxPool?.SpawnStateRing(castPt, forgeGold, 0.10f, 0.44f, 0.24f);
+                    vfxPool?.SpawnShadowSmokePlume(castPt, forgeGold, smokeCount: 6, emberCount: 12, spreadRadius: 0.32f);
                     if (willReach)
                     {
                         Vector3 hitPt = opp.ChestTransform != null ? opp.ChestTransform.position : opp.transform.position + Vector3.up * 1.12f;
-                        vfxPool?.SpawnStateRing(hitPt, sig * 1.45f, 0.22f, 1.05f, 0.30f);
-                        vfxPool?.SpawnSparkImpact(hitPt, sig * 1.30f, 1.35f, 0.32f, heavy: true);
+                        vfxPool?.SpawnStateRing(hitPt, forgeGold, 0.18f, 0.85f, 0.28f);
+                        vfxPool?.SpawnSparkImpact(hitPt, forgeGold * 1.25f, 1.35f, 0.32f, heavy: true);
                     }
                 }
                 else if (f.Hero == HeroId.LiuQuanwei)

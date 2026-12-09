@@ -29,11 +29,14 @@ namespace BladeRift.SF4
             public Transform[] links;
             public Transform tipHook;
             public Transform shackleRoot;
+            public GameObject shadowWispGo;
+            public Mesh shadowWispMesh;
             public GameObject soulArcGo;
             public Mesh soulArcMesh;
             public Material darkIronMat;
             public Material goldAccentMat;
             public Material spectralRimMat;
+            public Material shadowWispMat;
             public Material soulArcMat;
             public Texture2D soulArcTex;
             public Mesh linkMesh;
@@ -77,7 +80,7 @@ namespace BladeRift.SF4
         private bool introPropsActive;
         private int chainWaveFrame;
 
-        private const int ChainLinkCount = 22;
+        private const int ChainLinkCount = 26;
         public const float P1SpotlightStart = 0.00f;
         public const float P1SpotlightDur = 2.15f;
         public const float P2SpotlightStart = 2.15f;
@@ -667,9 +670,9 @@ namespace BladeRift.SF4
                     PoseProceduralChain(chains[i], liveStart, curTip, chainSnagged[i], u);
                     if (vfx != null && (chainWaveFrame % 4 == 0))
                     {
-                        Color xSig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
+                        Color emberCol = new Color(1.75f, 0.72f, 0.16f, 1f);
                         Vector3 midPt = Vector3.Lerp(liveStart, curTip, 0.50f + 0.25f * Mathf.Sin(chainWaveFrame * 0.7f));
-                        vfx.SpawnShadowSmokePlume(midPt, xSig, smokeCount: 3, emberCount: 6, spreadRadius: 0.28f);
+                        vfx.SpawnShadowSmokePlume(midPt, emberCol, smokeCount: 4, emberCount: 6, spreadRadius: 0.26f);
                     }
                     if (chainTimer[i] <= 0f) chains[i].root.SetActive(false);
                 }
@@ -734,20 +737,20 @@ namespace BladeRift.SF4
 
             Vector3 mid = (p0 + p3) * 0.5f;
             float dist = Mathf.Max(0.25f, Vector3.Distance(p0, p3));
-            // Taut heavy iron tension curve with a slight dramatic sag/whip (NO rubbery wavy noodle!)
-            float sag = showShackle ? (0.14f - Mathf.Sin(u * Mathf.PI) * 0.24f) : -0.14f;
-            Vector3 p1 = Vector3.Lerp(p0, mid, 0.52f) + Vector3.up * sag;
-            Vector3 p2 = Vector3.Lerp(mid, p3, 0.48f) + Vector3.up * sag;
+            // Natural heavy iron weight sag under tension (real medieval forged chain physics!)
+            float sag = showShackle ? (-0.22f + Mathf.Sin(u * Mathf.PI) * 0.08f) : -0.18f;
+            Vector3 p1 = Vector3.Lerp(p0, mid, 0.50f) + Vector3.up * sag;
+            Vector3 p2 = Vector3.Lerp(mid, p3, 0.50f) + Vector3.up * sag;
 
-            float whipAmp = showShackle ? 0.025f : 0.085f;
+            float whipAmp = showShackle ? 0.020f : 0.075f;
             float spacing = dist / ChainLinkCount;
-            // Tightly interlocked heavy medieval stud-link spacing so forged iron & gold rings physically hook together!
-            float linkScaleZ = Mathf.Clamp(spacing / 0.145f, 0.78f, 1.65f);
+            // Sleek tightly interlocked 26-link forged executioner war-chain (ZERO oversized glowing plastic blocks!)
+            float linkScaleZ = Mathf.Clamp(spacing / 0.112f, 0.78f, 1.55f);
 
             for (int k = 0; k < rig.links.Length; k++)
             {
                 float t = (k + 0.5f) / rig.links.Length;
-                float tNext = Mathf.Min(1f, t + 0.025f);
+                float tNext = Mathf.Min(1f, t + 0.022f);
                 Vector3 pos = EvalCubicBezier(p0, p1, p2, p3, t);
                 Vector3 next = EvalCubicBezier(p0, p1, p2, p3, tNext);
                 float wave = Mathf.Sin(t * Mathf.PI * 2.0f - chainWaveFrame * 0.45f) * Mathf.Sin(t * Mathf.PI) * whipAmp;
@@ -759,81 +762,70 @@ namespace BladeRift.SF4
                 Quaternion rot = Quaternion.LookRotation(tan.normalized, Vector3.up) * Quaternion.Euler(0f, 0f, (k % 2 == 0) ? 0f : 90f);
                 rig.links[k].position = pos;
                 rig.links[k].rotation = rot;
-                rig.links[k].localScale = new Vector3(1.12f, 1.12f, linkScaleZ);
+                rig.links[k].localScale = new Vector3(1.00f, 1.00f, linkScaleZ);
             }
 
             if (rig.tipHook != null)
             {
-                // Keep wicked 4-barbed gothic harpoon spearhead visibly biting into the spiked shackle collar!
+                // Wicked blackened-iron & gold 4-barbed gothic executioner harpoon biting into the spiked shackle!
                 rig.tipHook.gameObject.SetActive(true);
                 Vector3 dir = (p3 - p2).sqrMagnitude > 1e-5f ? (p3 - p2).normalized : Vector3.right;
-                rig.tipHook.position = showShackle ? (p3 - dir * 0.36f) : p3;
+                rig.tipHook.position = showShackle ? (p3 - dir * 0.34f) : p3;
                 rig.tipHook.rotation = Quaternion.LookRotation(dir, Vector3.up);
             }
             if (rig.shackleRoot != null)
             {
                 rig.shackleRoot.gameObject.SetActive(showShackle);
                 rig.shackleRoot.position = p3;
-                float shSc = Mathf.Lerp(1.16f, 1.00f, Mathf.Clamp01(u * 2.6f));
+                float shSc = Mathf.Lerp(1.14f, 0.98f, Mathf.Clamp01(u * 2.6f));
                 rig.shackleRoot.localScale = Vector3.one * shSc;
-                rig.shackleRoot.rotation = Quaternion.Euler(0f, u * 38f, 0f);
+                rig.shackleRoot.rotation = Quaternion.Euler(0f, u * 34f, 0f);
             }
 
-            // Rebuild twin razor-sharp crackling 3D fractal electric arcs tightly snapping across the forged-iron war-chain!
+            // Rebuild dark abyssal shadow-smoke veil + razor-fine molten forge-ember streaks along the blackened iron chain!
             RebuildChainSoulArcMesh(rig, p0, p1, p2, p3, whipAmp, u);
         }
 
         private void RebuildChainSoulArcMesh(
             ProceduralChainRig rig, Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float whipAmp, float u)
         {
-            if (rig.soulArcMesh == null || rig.soulArcGo == null) return;
             const int segs = 28;
-            var verts = new List<Vector3>((segs + 1) * 8);
-            var uvs = new List<Vector2>((segs + 1) * 8);
-            var cols = new List<Color>((segs + 1) * 8);
-            var tris = new List<int>(segs * 24);
-
             Vector3 camBack = new Vector3(0f, 0f, -1f);
-            // Two razor-thin jagged crackling electric filaments hugging the dark-iron war-chain (ZERO fat sine-wave blobs!)
-            for (int strand = 0; strand < 2; strand++)
+
+            // 1. Dark Abyssal Charcoal Shadow-Smoke Ribbon drifting softly behind/around the forged iron chain (dark-fantasy grit!)
+            if (rig.shadowWispMesh != null && rig.shadowWispGo != null)
             {
-                float dirSign = strand == 0 ? 1f : -1f;
-                var pts = new Vector3[segs + 1];
-                for (int s = 0; s <= segs; s++)
+                var wVerts = new List<Vector3>((segs + 1) * 4);
+                var wUvs = new List<Vector2>((segs + 1) * 4);
+                var wCols = new List<Color>((segs + 1) * 4);
+                var wTris = new List<int>(segs * 12);
+
+                for (int band = 0; band < 2; band++)
                 {
-                    float t = (float)s / segs;
-                    float tNext = Mathf.Min(1f, t + 0.02f);
-                    Vector3 cPos = EvalCubicBezier(p0, p1, p2, p3, t);
-                    Vector3 cNext = EvalCubicBezier(p0, p1, p2, p3, tNext);
-                    float wave = Mathf.Sin(t * Mathf.PI * 2.0f - chainWaveFrame * 0.45f) * Mathf.Sin(t * Mathf.PI) * whipAmp;
-                    cPos.y += wave;
-                    cNext.y += wave;
-
-                    Vector3 tan = (cNext - cPos);
-                    if (tan.sqrMagnitude < 1e-6f) tan = Vector3.right;
-                    tan.Normalize();
-                    Vector3 upN = Vector3.Cross(tan, camBack).normalized;
-                    if (upN.sqrMagnitude < 1e-4f) upN = Vector3.up;
-
-                    // Crisp angular fractal lightning kinks tightly snapping from iron link to iron link!
-                    float env = Mathf.Sin(t * Mathf.PI);
-                    float h1 = Mathf.Sin(s * 19.317f + strand * 73.11f + chainWaveFrame * 2.3f);
-                    float h2 = Mathf.Sin(s * 43.729f + strand * 19.47f + u * 11.3f);
-                    float kink = ((h1 - Mathf.Floor(h1)) * 2f - 1f) * 0.72f + ((h2 - Mathf.Floor(h2)) * 2f - 1f) * 0.28f;
-                    // Alternating sharp sawtooth polarity gives authentic crackling electric bolts instead of smooth sine waves
-                    float altPolarity = ((s + strand) % 2 == 0) ? 1f : -1f;
-                    float radialOffset = (altPolarity * 0.042f + kink * 0.068f) * (0.20f + 0.80f * env) * dirSign;
-                    float depthOffset = (Mathf.Cos(s * 1.45f + strand * 3.14f) * 0.045f + 0.06f) * env;
-                    pts[s] = cPos + upN * radialOffset + camBack * depthOffset;
-                }
-
-                // Razor-thin dual-layer electric filament (delicate cyan corona + piercing white-hot jagged lightning hair!)
-                for (int layer = 0; layer < 2; layer++)
-                {
-                    float hw = layer == 0 ? 0.023f : 0.0078f;
-                    Color vCol = layer == 0 ? new Color(0.40f, 0.88f, 1.0f, 0.46f) : new Color(0.95f, 1.0f, 1.0f, 0.96f);
-                    float zBias = layer == 0 ? 0.008f : -0.015f;
-                    int startV = verts.Count;
+                    float sign = band == 0 ? 1f : -1f;
+                    var pts = new Vector3[segs + 1];
+                    for (int s = 0; s <= segs; s++)
+                    {
+                        float t = (float)s / segs;
+                        float tNext = Mathf.Min(1f, t + 0.02f);
+                        Vector3 cPos = EvalCubicBezier(p0, p1, p2, p3, t);
+                        Vector3 cNext = EvalCubicBezier(p0, p1, p2, p3, tNext);
+                        float wave = Mathf.Sin(t * Mathf.PI * 2.0f - chainWaveFrame * 0.45f) * Mathf.Sin(t * Mathf.PI) * whipAmp;
+                        cPos.y += wave;
+                        cNext.y += wave;
+                        Vector3 tan = (cNext - cPos);
+                        if (tan.sqrMagnitude < 1e-6f) tan = Vector3.right;
+                        tan.Normalize();
+                        Vector3 upN = Vector3.Cross(tan, camBack).normalized;
+                        if (upN.sqrMagnitude < 1e-4f) upN = Vector3.up;
+                        float env = Mathf.Sin(t * Mathf.PI);
+                        float drift = Mathf.Sin(t * Mathf.PI * 3.5f + band * 2.4f + chainWaveFrame * 0.25f) * 0.075f * env * sign;
+                        // Slightly behind chain links (+0.04m Z) so crisp blackened-iron links stand sharply in front!
+                        pts[s] = cPos + upN * (drift + sign * 0.025f * env) + new Vector3(0f, 0.015f * env, 0.045f);
+                    }
+                    float hw = band == 0 ? 0.135f : 0.095f;
+                    Color wCol = band == 0 ? new Color(0.05f, 0.04f, 0.05f, 0.56f) : new Color(0.10f, 0.07f, 0.06f, 0.42f);
+                    int sv = wVerts.Count;
                     for (int s = 0; s <= segs; s++)
                     {
                         float t = (float)s / segs;
@@ -842,24 +834,91 @@ namespace BladeRift.SF4
                         if (segDir.sqrMagnitude < 1e-6f) segDir = Vector3.right;
                         segDir.Normalize();
                         Vector3 perp = new Vector3(-segDir.y, segDir.x, 0f);
-                        Vector3 pt = pts[s] + new Vector3(0f, 0f, zBias);
-
-                        verts.Add(pt - perp * hw);
-                        verts.Add(pt + perp * hw);
-                        uvs.Add(new Vector2(0f, t));
-                        uvs.Add(new Vector2(1f, t));
-                        cols.Add(vCol);
-                        cols.Add(vCol);
+                        float envW = hw * (0.35f + 0.65f * Mathf.Sin(t * Mathf.PI));
+                        wVerts.Add(pts[s] - perp * envW);
+                        wVerts.Add(pts[s] + perp * envW);
+                        wUvs.Add(new Vector2(0f, t));
+                        wUvs.Add(new Vector2(1f, t));
+                        wCols.Add(wCol);
+                        wCols.Add(wCol);
                     }
                     for (int s = 0; s < segs; s++)
                     {
-                        int a = startV + s * 2;
-                        int b = a + 1;
-                        int c = a + 2;
-                        int d = a + 3;
-                        tris.Add(a); tris.Add(b); tris.Add(c);
-                        tris.Add(b); tris.Add(d); tris.Add(c);
+                        int a = sv + s * 2;
+                        wTris.Add(a); wTris.Add(a + 1); wTris.Add(a + 2);
+                        wTris.Add(a + 1); wTris.Add(a + 3); wTris.Add(a + 2);
                     }
+                }
+                rig.shadowWispMesh.Clear();
+                rig.shadowWispMesh.SetVertices(wVerts);
+                rig.shadowWispMesh.SetUVs(0, wUvs);
+                rig.shadowWispMesh.SetColors(wCols);
+                rig.shadowWispMesh.SetTriangles(wTris, 0);
+                rig.shadowWispMesh.RecalculateBounds();
+                rig.shadowWispGo.SetActive(true);
+            }
+
+            // 2. Subtle Razor-Fine Molten Forge-Ember & Bronze Heat Streak tightly skimming the heavy iron links (ZERO neon blue!)
+            if (rig.soulArcMesh == null || rig.soulArcGo == null) return;
+            var verts = new List<Vector3>((segs + 1) * 4);
+            var uvs = new List<Vector2>((segs + 1) * 4);
+            var cols = new List<Color>((segs + 1) * 4);
+            var tris = new List<int>(segs * 12);
+
+            var ePts = new Vector3[segs + 1];
+            for (int s = 0; s <= segs; s++)
+            {
+                float t = (float)s / segs;
+                float tNext = Mathf.Min(1f, t + 0.02f);
+                Vector3 cPos = EvalCubicBezier(p0, p1, p2, p3, t);
+                Vector3 cNext = EvalCubicBezier(p0, p1, p2, p3, tNext);
+                float wave = Mathf.Sin(t * Mathf.PI * 2.0f - chainWaveFrame * 0.45f) * Mathf.Sin(t * Mathf.PI) * whipAmp;
+                cPos.y += wave;
+                cNext.y += wave;
+
+                Vector3 tan = (cNext - cPos);
+                if (tan.sqrMagnitude < 1e-6f) tan = Vector3.right;
+                tan.Normalize();
+                Vector3 upN = Vector3.Cross(tan, camBack).normalized;
+                if (upN.sqrMagnitude < 1e-4f) upN = Vector3.up;
+
+                float env = Mathf.Sin(t * Mathf.PI);
+                float spiral = Mathf.Sin(t * Mathf.PI * 5.0f + chainWaveFrame * 0.35f + u * 4.0f) * 0.048f * env;
+                float flutter = Mathf.Sin(s * 17.3f + chainWaveFrame * 1.4f) * 0.014f * env;
+                ePts[s] = cPos + upN * (spiral + flutter) + camBack * (0.045f * env);
+            }
+
+            for (int layer = 0; layer < 2; layer++)
+            {
+                float hw = layer == 0 ? 0.017f : 0.0055f;
+                Color vCol = layer == 0 ? new Color(0.95f, 0.48f, 0.14f, 0.42f) : new Color(1.0f, 0.88f, 0.55f, 0.82f);
+                float zBias = layer == 0 ? 0.006f : -0.010f;
+                int startV = verts.Count;
+                for (int s = 0; s <= segs; s++)
+                {
+                    float t = (float)s / segs;
+                    Vector3 segDir = s == 0 ? (ePts[1] - ePts[0]) : (s == segs ? (ePts[s] - ePts[s - 1]) : (ePts[s + 1] - ePts[s - 1]));
+                    segDir.z = 0f;
+                    if (segDir.sqrMagnitude < 1e-6f) segDir = Vector3.right;
+                    segDir.Normalize();
+                    Vector3 perp = new Vector3(-segDir.y, segDir.x, 0f);
+                    Vector3 pt = ePts[s] + new Vector3(0f, 0f, zBias);
+
+                    verts.Add(pt - perp * hw);
+                    verts.Add(pt + perp * hw);
+                    uvs.Add(new Vector2(0f, t));
+                    uvs.Add(new Vector2(1f, t));
+                    cols.Add(vCol);
+                    cols.Add(vCol);
+                }
+                for (int s = 0; s < segs; s++)
+                {
+                    int a = startV + s * 2;
+                    int b = a + 1;
+                    int c = a + 2;
+                    int d = a + 3;
+                    tris.Add(a); tris.Add(b); tris.Add(c);
+                    tris.Add(b); tris.Add(d); tris.Add(c);
                 }
             }
 
@@ -881,51 +940,62 @@ namespace BladeRift.SF4
         private ProceduralChainRig BuildProceduralChain(int idx)
         {
             var rig = new ProceduralChainRig();
-            rig.root = new GameObject($"SF4_LegionChain22_{idx}");
+            rig.root = new GameObject($"SF4_LegionChain26_{idx}");
             rig.root.transform.SetParent(transform, false);
 
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
 
-            // 1. Heavy Brushed Blackened Gunmetal Iron with crisp cold-steel sheen & controlled cyan edge rim!
+            // 1. Authentic Heavy Cold-Forged Blackened Executioner Iron (ZERO neon blue! Matches Xu Xiao's gothic dark steel!)
             rig.darkIronMat = new Material(pbr) { name = "SF4_ChainForgedObsidianIron" };
-            rig.darkIronMat.SetColor("_BaseColor", new Color(0.26f, 0.30f, 0.36f, 1f));
-            rig.darkIronMat.SetFloat("_Metallic", 0.86f);
-            rig.darkIronMat.SetFloat("_Roughness", 0.26f);
-            rig.darkIronMat.SetColor("_EmissionColor", new Color(0.03f, 0.08f, 0.14f, 1f));
-            rig.darkIronMat.SetColor("_RimColor", new Color(0.40f, 1.95f, 2.90f, 1f));
-            rig.darkIronMat.SetFloat("_RimIntensity", 0.90f);
-            rig.darkIronMat.SetFloat("_RimPower", 2.6f);
-            rig.darkIronMat.SetFloat("_ShadowWorldBlend", 0.16f);
+            rig.darkIronMat.SetColor("_BaseColor", new Color(0.12f, 0.12f, 0.14f, 1f));
+            rig.darkIronMat.SetFloat("_Metallic", 0.90f);
+            rig.darkIronMat.SetFloat("_Roughness", 0.28f);
+            rig.darkIronMat.SetColor("_EmissionColor", Color.black);
+            rig.darkIronMat.SetColor("_RimColor", new Color(0.76f, 0.70f, 0.58f, 1f));
+            rig.darkIronMat.SetFloat("_RimIntensity", 0.36f);
+            rig.darkIronMat.SetFloat("_RimPower", 3.2f);
+            rig.darkIronMat.SetFloat("_ShadowWorldBlend", 0.0f);
 
-            // 2. Hammered Antique Legion Gold stud links & shackle spikes (matching Xu Xiao's gothic gold trim!)
+            // 2. Burnished Antique Legion Bronze-Gold collars & barbs (matches Xu Xiao's ornate gothic gold trim 1-to-1!)
             rig.goldAccentMat = new Material(pbr) { name = "SF4_ChainLegionGold" };
-            rig.goldAccentMat.SetColor("_BaseColor", new Color(0.90f, 0.70f, 0.24f, 1f));
-            rig.goldAccentMat.SetFloat("_Metallic", 0.84f);
-            rig.goldAccentMat.SetFloat("_Roughness", 0.26f);
-            rig.goldAccentMat.SetColor("_EmissionColor", new Color(0.10f, 0.07f, 0.01f, 1f));
-            rig.goldAccentMat.SetColor("_RimColor", new Color(0.95f, 0.82f, 0.45f, 1f));
-            rig.goldAccentMat.SetFloat("_RimIntensity", 0.45f);
+            rig.goldAccentMat.SetColor("_BaseColor", new Color(0.76f, 0.56f, 0.20f, 1f));
+            rig.goldAccentMat.SetFloat("_Metallic", 0.88f);
+            rig.goldAccentMat.SetFloat("_Roughness", 0.28f);
+            rig.goldAccentMat.SetColor("_EmissionColor", Color.black);
+            rig.goldAccentMat.SetColor("_RimColor", new Color(0.95f, 0.78f, 0.42f, 1f));
+            rig.goldAccentMat.SetFloat("_RimIntensity", 0.28f);
+            rig.goldAccentMat.SetFloat("_ShadowWorldBlend", 0.0f);
 
-            // 3. Controlled Jewel-Like Spectral Soul-Rune Seal Material
-            rig.spectralRimMat = new Material(pbr) { name = "SF4_ChainSpectralCore" };
-            rig.spectralRimMat.SetColor("_BaseColor", new Color(0.45f, 0.95f, 1.0f, 1f));
-            rig.spectralRimMat.SetColor("_EmissionColor", new Color(0.55f, 2.25f, 3.45f, 1f));
+            // 3. Smoldering Molten Forge-Ember Rune Seal (warm dark-fantasy ember heat instead of clashing cyan!)
+            rig.spectralRimMat = new Material(pbr) { name = "SF4_ChainForgeEmberCore" };
+            rig.spectralRimMat.SetColor("_BaseColor", new Color(0.92f, 0.44f, 0.12f, 1f));
+            rig.spectralRimMat.SetColor("_EmissionColor", new Color(1.75f, 0.62f, 0.10f, 1f));
 
-            // 4. Additive HDR Electric Soul-Arc Material (razor-thin crackling lightning bolts!)
+            // 4. Alpha-Blended Dark Abyssal Shadow-Smoke Ribbon + Fine Additive Molten Forge-Ember Streak!
             rig.soulArcTex = BuildChainSoulArcTexture(64);
             Shader vfxSh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
-            rig.soulArcMat = new Material(vfxSh) { name = "SF4_ChainSoulArcMat" };
+
+            rig.shadowWispMat = new Material(vfxSh) { name = "SF4_ChainShadowSmokeMat" };
+            if (rig.shadowWispMat.HasProperty("_MainTex")) rig.shadowWispMat.SetTexture("_MainTex", rig.soulArcTex);
+            if (rig.shadowWispMat.HasProperty("_Grid")) rig.shadowWispMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
+            if (rig.shadowWispMat.HasProperty("_Progress")) rig.shadowWispMat.SetFloat("_Progress", 0f);
+            if (rig.shadowWispMat.HasProperty("_Tint")) rig.shadowWispMat.SetColor("_Tint", new Color(0.18f, 0.14f, 0.16f, 0.85f));
+            if (rig.shadowWispMat.HasProperty("_SoftFade")) rig.shadowWispMat.SetFloat("_SoftFade", 0.16f);
+            if (rig.shadowWispMat.HasProperty("_SrcBlend")) rig.shadowWispMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (rig.shadowWispMat.HasProperty("_DstBlend")) rig.shadowWispMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+
+            rig.soulArcMat = new Material(vfxSh) { name = "SF4_ChainForgeEmberMat" };
             if (rig.soulArcMat.HasProperty("_MainTex")) rig.soulArcMat.SetTexture("_MainTex", rig.soulArcTex);
             if (rig.soulArcMat.HasProperty("_Grid")) rig.soulArcMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
             if (rig.soulArcMat.HasProperty("_Progress")) rig.soulArcMat.SetFloat("_Progress", 0f);
-            if (rig.soulArcMat.HasProperty("_Tint")) rig.soulArcMat.SetColor("_Tint", new Color(0.48f, 2.65f, 3.95f, 1f));
+            if (rig.soulArcMat.HasProperty("_Tint")) rig.soulArcMat.SetColor("_Tint", new Color(2.20f, 0.94f, 0.24f, 1f));
             if (rig.soulArcMat.HasProperty("_SoftFade")) rig.soulArcMat.SetFloat("_SoftFade", 0.14f);
             if (rig.soulArcMat.HasProperty("_SrcBlend")) rig.soulArcMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (rig.soulArcMat.HasProperty("_DstBlend")) rig.soulArcMat.SetFloat("_DstBlend", (float)BlendMode.One);
 
-            rig.linkMesh = BuildForgedChainLinkMesh(halfLen: 0.064f, halfWidth: 0.048f, tubeR: 0.023f);
-            rig.shackleMesh = SF4LegionWarhorse.BuildTorusMesh(0.32f, 0.030f, 18, 6);
-            rig.spikeMesh = SF4LegionWarhorse.BuildConeMesh(0.028f, 0.002f, 0.135f, 6);
+            rig.linkMesh = BuildForgedChainLinkMesh(halfLen: 0.048f, halfWidth: 0.036f, tubeR: 0.0165f);
+            rig.shackleMesh = SF4LegionWarhorse.BuildTorusMesh(0.31f, 0.028f, 18, 6);
+            rig.spikeMesh = SF4LegionWarhorse.BuildConeMesh(0.026f, 0.002f, 0.125f, 6);
             rig.hookMesh = BuildBarbedHarpoonMesh();
 
             rig.links = new Transform[ChainLinkCount];
@@ -935,31 +1005,31 @@ namespace BladeRift.SF4
                 lgo.transform.SetParent(rig.root.transform, false);
                 lgo.AddComponent<MeshFilter>().sharedMesh = rig.linkMesh;
                 var mr = lgo.AddComponent<MeshRenderer>();
-                // Heavy gunmetal forged-iron links with hammered antique gold accent rings every 3rd link!
-                mr.sharedMaterial = (k % 3 == 1) ? rig.goldAccentMat : rig.darkIronMat;
+                // Heavy blackened forged-iron links with burnished antique Legion gold stud rings every 4th link!
+                mr.sharedMaterial = (k % 4 == 2) ? rig.goldAccentMat : rig.darkIronMat;
                 mr.shadowCastingMode = ShadowCastingMode.On;
                 rig.links[k] = lgo.transform;
             }
 
-            // Sculpted 3D Barbed Gothic Harpoon Spearhead
+            // Sculpted 3D Barbed Gothic Executioner Harpoon Spearhead
             var hookGo = new GameObject("ChainBarbedHarpoon");
             hookGo.transform.SetParent(rig.root.transform, false);
             hookGo.AddComponent<MeshFilter>().sharedMesh = rig.hookMesh;
             var hmr = hookGo.AddComponent<MeshRenderer>();
             hmr.sharedMaterial = rig.darkIronMat;
             hmr.shadowCastingMode = ShadowCastingMode.Off;
-            // Glowing soul crystal socket at harpoon base
+            // Subtle smoldering forge-ember socket at harpoon collar
             var coreGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            coreGo.name = "HarpoonSoulCore";
+            coreGo.name = "HarpoonEmberCore";
             DestroySafe(coreGo.GetComponent<Collider>());
             coreGo.transform.SetParent(hookGo.transform, false);
-            coreGo.transform.localPosition = new Vector3(0f, 0f, 0.10f);
-            coreGo.transform.localScale = new Vector3(0.078f, 0.078f, 0.135f);
+            coreGo.transform.localPosition = new Vector3(0f, 0f, 0.09f);
+            coreGo.transform.localScale = new Vector3(0.056f, 0.056f, 0.105f);
             var cmr = coreGo.GetComponent<MeshRenderer>();
             if (cmr != null) { cmr.sharedMaterial = rig.spectralRimMat; cmr.shadowCastingMode = ShadowCastingMode.Off; }
             rig.tipHook = hookGo.transform;
 
-            // Heavy Cursed Iron Spiked Torso Shackle Cage (3 crossed faceted iron collars + 12 outward iron spikes + inner cyan rune ring!)
+            // Heavy Blackened-Iron & Gold Spiked Torso Shackle Cage (3 crossed collars + 12 spikes + subtle ember inner lock!)
             var shackleGo = new GameObject("ChainTorsoShackles");
             shackleGo.transform.SetParent(rig.root.transform, false);
             Vector3[] rots = { new Vector3(0f, 0f, 0f), new Vector3(52f, 0f, 26f), new Vector3(-52f, 0f, -26f) };
@@ -970,17 +1040,16 @@ namespace BladeRift.SF4
                 rgo.transform.localRotation = Quaternion.Euler(rots[s]);
                 rgo.AddComponent<MeshFilter>().sharedMesh = rig.shackleMesh;
                 var smr = rgo.AddComponent<MeshRenderer>();
-                smr.sharedMaterial = s == 0 ? rig.darkIronMat : (s == 1 ? rig.goldAccentMat : rig.darkIronMat);
+                smr.sharedMaterial = s == 1 ? rig.goldAccentMat : rig.darkIronMat;
                 smr.shadowCastingMode = ShadowCastingMode.Off;
 
-                // Mount 4 forged gothic outward iron spikes on each iron collar!
                 for (int sp = 0; sp < 4; sp++)
                 {
                     float ang = (sp * 90f + s * 30f) * Mathf.Deg2Rad;
                     Vector3 radial = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
                     var spGo = new GameObject($"Spike_{s}_{sp}");
                     spGo.transform.SetParent(rgo.transform, false);
-                    spGo.transform.localPosition = radial * 0.355f;
+                    spGo.transform.localPosition = radial * 0.345f;
                     spGo.transform.localRotation = Quaternion.FromToRotation(Vector3.up, radial);
                     spGo.AddComponent<MeshFilter>().sharedMesh = rig.spikeMesh;
                     var spMr = spGo.AddComponent<MeshRenderer>();
@@ -988,20 +1057,30 @@ namespace BladeRift.SF4
                     spMr.shadowCastingMode = ShadowCastingMode.Off;
                 }
             }
-            // Inner glowing cyan soul-binding rune seal ring inside the iron shackle cage
-            var runeRing = new GameObject("InnerSpectralRuneRing");
+            var runeRing = new GameObject("InnerEmberSealRing");
             runeRing.transform.SetParent(shackleGo.transform, false);
-            runeRing.transform.localScale = new Vector3(0.86f, 0.50f, 0.86f);
+            runeRing.transform.localScale = new Vector3(0.82f, 0.44f, 0.82f);
             runeRing.AddComponent<MeshFilter>().sharedMesh = rig.shackleMesh;
             var rmr = runeRing.AddComponent<MeshRenderer>();
             rmr.sharedMaterial = rig.spectralRimMat;
             rmr.shadowCastingMode = ShadowCastingMode.Off;
             rig.shackleRoot = shackleGo.transform;
 
-            // Twin Counter-Spiraling Live 3D Crackling Electric Soul-Arcs
-            rig.soulArcGo = new GameObject($"ChainSoulArcs_{idx}");
+            // Dark Abyssal Shadow-Smoke Veil Ribbon
+            rig.shadowWispGo = new GameObject($"ChainShadowSmoke_{idx}");
+            rig.shadowWispGo.transform.SetParent(rig.root.transform, false);
+            rig.shadowWispMesh = new Mesh { name = $"SF4_ChainShadowSmokeMesh_{idx}" };
+            rig.shadowWispMesh.MarkDynamic();
+            rig.shadowWispGo.AddComponent<MeshFilter>().sharedMesh = rig.shadowWispMesh;
+            var wmr = rig.shadowWispGo.AddComponent<MeshRenderer>();
+            wmr.sharedMaterial = rig.shadowWispMat;
+            wmr.shadowCastingMode = ShadowCastingMode.Off;
+            wmr.receiveShadows = false;
+
+            // Razor-Fine Molten Forge-Ember Streak
+            rig.soulArcGo = new GameObject($"ChainEmberStreak_{idx}");
             rig.soulArcGo.transform.SetParent(rig.root.transform, false);
-            rig.soulArcMesh = new Mesh { name = $"SF4_ChainSoulArcMesh_{idx}" };
+            rig.soulArcMesh = new Mesh { name = $"SF4_ChainEmberStreakMesh_{idx}" };
             rig.soulArcMesh.MarkDynamic();
             rig.soulArcGo.AddComponent<MeshFilter>().sharedMesh = rig.soulArcMesh;
             var amr = rig.soulArcGo.AddComponent<MeshRenderer>();
@@ -1223,6 +1302,8 @@ namespace BladeRift.SF4
                     DestroySafe(chains[i].darkIronMat);
                     DestroySafe(chains[i].goldAccentMat);
                     DestroySafe(chains[i].spectralRimMat);
+                    DestroySafe(chains[i].shadowWispMat);
+                    DestroySafe(chains[i].shadowWispMesh);
                     DestroySafe(chains[i].soulArcMat);
                     DestroySafe(chains[i].soulArcTex);
                     DestroySafe(chains[i].soulArcMesh);

@@ -310,12 +310,12 @@ namespace BladeRift.SF4
             ApplyGallopHindLeg(lThigh, lCalf, lFoot, lToe0, phase + 0.35f, pitchAxis);
             ApplyGallopHindLeg(rThigh, rCalf, rFoot, rToe0, phase - 1.45f, pitchAxis);
 
-            // Flowing real 4-bone horse tail draping down & streaming back in the wind!
-            float tailWave = Mathf.Sin(phase * 1.15f) * 8f;
-            RotateWorld(tail0, -34f + tailWave, pitchAxis);
-            RotateWorld(tail1, -22f + tailWave * 0.7f, pitchAxis);
-            RotateWorld(tail2, -16f - tailWave * 0.5f, pitchAxis);
-            RotateWorld(tail3, -10f, pitchAxis);
+            // Flowing real 4-bone Friesian horsehair tail: arches proudly upward from the dock (+20°) then sweeps back in a graceful S-curve!
+            float tailWave = Mathf.Sin(phase * 1.15f) * 6f;
+            RotateWorld(tail0,  20f + tailWave, pitchAxis);
+            RotateWorld(tail1, -26f + tailWave * 0.6f, pitchAxis);
+            RotateWorld(tail2, -24f - tailWave * 0.5f, pitchAxis);
+            RotateWorld(tail3, -14f, pitchAxis);
 
             // Floor safety clamp so hooves never sink below Y=0 during gallop impact
             ClampLowestHoofAboveFloor(bounce);
@@ -398,11 +398,11 @@ namespace BladeRift.SF4
             RotateWorld(rFoot, -28.0f * rearEase, pitchAxis);
             RotateWorld(rToe0,   6.0f * rearEase, pitchAxis);
 
-            // Tail streams naturally downward behind the rearing hindquarters
-            RotateWorld(tail0, -14f * rearEase, pitchAxis);
-            RotateWorld(tail1, -18f, pitchAxis);
-            RotateWorld(tail2, -14f, pitchAxis);
-            RotateWorld(tail3, -10f, pitchAxis);
+            // Lush Friesian tail counter-lifts cleanly against -33° pelvis pitch so it arches gracefully out & cascades down!
+            RotateWorld(tail0,  36f * rearEase, pitchAxis);
+            RotateWorld(tail1, -28f * rearEase, pitchAxis);
+            RotateWorld(tail2, -24f * rearEase, pitchAxis);
+            RotateWorld(tail3, -16f * rearEase, pitchAxis);
 
             // Seat hind hooves EXACTLY flush onto Y = 0.00m!
             SeatHindHoovesOnFloor();

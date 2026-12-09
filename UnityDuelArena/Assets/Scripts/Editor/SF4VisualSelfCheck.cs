@@ -1308,14 +1308,14 @@ namespace BladeRift.SF4.Editor
                 Vector3 p3 = p1.ChestTransform != null ? p1.ChestTransform.position : p1.transform.position + new Vector3(0f, 1.15f, 0f);
                 previewProps.PoseProceduralChain(chainRig, p0, p3, showShackle: true, u: 0.42f);
 
-                Color xSig = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
+                Color forgeGold = new Color(1.95f, 0.92f, 0.26f, 1f);
                 Color wSig = SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong);
 
-                // Xu Xiao cast-gauntlet spectral rune ring + clean mid-chain soul embers + heavy spiked-cage chest snag!
-                vfx?.SpawnStateRing(p0 + new Vector3(-0.04f, 0f, -0.05f), xSig * 1.25f, 0.10f, 0.42f, 0.28f);
-                vfx?.SpawnShadowSmokePlume((p0 + p3) * 0.5f, xSig, smokeCount: 3, emberCount: 14, spreadRadius: 0.32f);
-                vfx?.SpawnStateRing(p3 + new Vector3(0f, 0f, -0.05f), xSig * 1.35f, 0.20f, 0.88f, 0.32f);
-                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, -0.06f), xSig * 1.35f, 1.40f, 0.36f, heavy: true);
+                // Dark-fantasy molten bronze-gold gauntlet shock ring + charcoal shadow smoke + fiery iron shackle clash sparks (ZERO neon blue!)
+                vfx?.SpawnStateRing(p0 + new Vector3(-0.04f, 0f, -0.05f), forgeGold, 0.08f, 0.34f, 0.26f);
+                vfx?.SpawnShadowSmokePlume((p0 + p3) * 0.5f, forgeGold, smokeCount: 5, emberCount: 14, spreadRadius: 0.34f);
+                vfx?.SpawnStateRing(p3 + new Vector3(0f, 0f, -0.05f), forgeGold, 0.16f, 0.72f, 0.30f);
+                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, -0.06f), forgeGold * 1.35f, 1.40f, 0.36f, heavy: true);
 
                 // Center-Arena Oni-Kabuto Puppet executing compact crossed Twin-Slash Sneak Ambush right at Odachi tip!
                 vfx?.SpawnSlash3D(new Vector3(0.86f, 1.22f, 0.62f), Quaternion.Euler(22f, 0f, -28f), wSig * 1.25f, 0.44f, 0.28f, wide: false);
