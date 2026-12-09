@@ -946,7 +946,7 @@ namespace BladeRift.SF4
                 bool isWinner = matchOver && winnerIndex == i;
                 bool isLoser = (!koIsTimeout && matchOver && winnerIndex >= 0 && winnerIndex != i && fighters[i].Health <= 0)
                     || (koSequenceActive && !koIsTimeout && (koIsDoubleKo || (koWinnerIndex >= 0 && koWinnerIndex != i)));
-                fighters[i].SyncLocomotionAnimation((hitFeel.IsIntroActive || koSequenceActive) ? 0 : latestMoveX[i], isWinner, isLoser, subframeTicks, animScale);
+                fighters[i].SyncLocomotionAnimation((hitFeel.IsIntroActive || koSequenceActive) ? 0 : latestMoveX[i], isWinner, isLoser, subframeTicks, animScale, unscaledDt);
                 fighters[i].UpdateVisuals(unscaledDt, shadowWorld ? 1f : 0f, frozen, animScale);
             }
 

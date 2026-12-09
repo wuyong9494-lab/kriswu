@@ -764,7 +764,7 @@ namespace BladeRift.SF4
             PlayNormalizedClip("victory", fade: 0.14f, forceRestart: true, loop: false, fallback: "idle");
         }
 
-        public void SyncLocomotionAnimation(int moveX, bool isVictory, bool isDefeated, float subframeTicks = 0f, float animTimeScale = 1f)
+        public void SyncLocomotionAnimation(int moveX, bool isVictory, bool isDefeated, float subframeTicks = 0f, float animTimeScale = 1f, float unscaledDt = 1f / 60f)
         {
             if (introPoseActive) return;
 
@@ -780,11 +780,11 @@ namespace BladeRift.SF4
             }
             if (isDefeated)
             {
-                // Scale KO collapse by animTimeScale (floor 0.25x) so KO dramatic slow-mo visually slows the fall instead of rushing past it!
+                // Weighted cinematic KO collapse (0.68x..1.0x): visibly slowed by KO slow-mo while reliably hitting the stone within the 0.92s KO window!
                 desiredLocomotionClip = "knockdown";
-                float rawUnscaled = Time.unscaledDeltaTime > 0.0001f ? Time.unscaledDeltaTime : (1f / 60f);
-                float stepDt = Mathf.Clamp(rawUnscaled, 1f / 120f, 0.05f) * Mathf.Clamp(animTimeScale, 0.25f, 1.0f);
-                koFallProgress = Mathf.MoveTowards(koFallProgress, 1f, stepDt / 0.56f);
+                float safeDt = Mathf.Clamp(unscaledDt > 0.0001f ? unscaledDt : (1f / 60f), 1f / 120f, 0.05f);
+                float koScale = Mathf.Lerp(0.68f, 1.0f, Mathf.Clamp01(animTimeScale));
+                koFallProgress = Mathf.MoveTowards(koFallProgress, 1f, (safeDt * koScale) / 0.56f);
                 float easedFall = 1f - (1f - koFallProgress) * (1f - koFallProgress);
                 DriveClipNormalized("knockdown", 0.14f + 0.80f * easedFall, "hit");
                 return;
