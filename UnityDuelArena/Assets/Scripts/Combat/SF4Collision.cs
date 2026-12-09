@@ -123,7 +123,7 @@ namespace BladeRift.SF4
                 case MoveId.WeaponUp:
                     originY = 1.08f; originFwd = 0.20f;
                     length = atk.Hero == HeroId.WuYong ? 1.54f : baseLen * 1.08f;
-                    startAng = -0.02f; endAng = 0.64f; radius = 0.18f;
+                    startAng = -0.02f; endAng = 0.94f; radius = 0.19f;
                     break;
 
                 case MoveId.WeaponDown:

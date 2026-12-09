@@ -1693,24 +1693,43 @@ namespace BladeRift.SF4.Editor
                 if (!hitPerched || snappedBackHigh || h.P2.transform.position.y > 0.08f)
                     errors.Add($"PerchedAntiAir FAILED: hitPerched={hitPerched}, snappedBack={snappedBackHigh}, endY={h.P2.transform.position.y:F2}m!");
 
-                // 12. Unblockable Heavy hitting a guarding defender MUST clear IsGuarding on hitstun!
+                // 12. Unblockable Heavy (knockdown) & ShogunDespotism (standing hitstun) hitting a guarding defender MUST clear IsGuarding!
                 h.PrepareCleanBout(1.30f);
                 h.P2.GuardLockoutTicks = 0;
-                bool sawHeavyStun = false;
-                bool stillGuardingInStun = false;
+                bool sawHeavyHit = false;
+                bool stillGuardingInHit = false;
                 for (int t = 0; t < 55; t++)
                 {
                     var p1In = t == 4 ? new FighterInputState { weaponHeldHeavy = true } : default;
                     var p2In = new FighterInputState { guardHeld = true };
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
-                    if (h.P2.StunTicks > 0 && h.P2.Health < h.P2.MaxHealth)
+                    if ((h.P2.StunTicks > 0 || h.P2.KnockdownTicks > 0) && h.P2.Health < h.P2.MaxHealth)
                     {
-                        sawHeavyStun = true;
-                        if (h.P2.IsGuarding) stillGuardingInStun = true;
+                        sawHeavyHit = true;
+                        if (h.P2.IsGuarding) stillGuardingInHit = true;
                     }
                 }
-                if (!sawHeavyStun || stillGuardingInStun)
-                    errors.Add($"UnblockableGuardClear FAILED: sawStun={sawHeavyStun}, stillGuardingInStun={stillGuardingInStun}!");
+                if (!sawHeavyHit || stillGuardingInHit)
+                    errors.Add($"UnblockableGuardClear(Heavy) FAILED: sawHit={sawHeavyHit}, stillGuarding={stillGuardingInHit}!");
+
+                // Also test standing-stun unblockable (ShogunDespotism) while defender holds guard!
+                h.PrepareCleanBout(1.45f, p1Energy: 60);
+                h.P2.GuardLockoutTicks = 0;
+                bool sawStandingStun = false;
+                bool stillGuardingInStandingStun = false;
+                for (int t = 0; t < 65; t++)
+                {
+                    var p1In = t == 4 ? new FighterInputState { shadowPressed = true, vertical = -1 } : default;
+                    var p2In = new FighterInputState { guardHeld = true };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.P2.StunTicks > 0 && h.P2.Health < h.P2.MaxHealth)
+                    {
+                        sawStandingStun = true;
+                        if (h.P2.IsGuarding) stillGuardingInStandingStun = true;
+                    }
+                }
+                if (!sawStandingStun || stillGuardingInStandingStun)
+                    errors.Add($"UnblockableGuardClear(StandingStun) FAILED: sawStun={sawStandingStun}, stillGuarding={stillGuardingInStandingStun}!");
 
                 // 16. Neutral GuardMeter regeneration check
                 h.PrepareCleanBout(2.20f);

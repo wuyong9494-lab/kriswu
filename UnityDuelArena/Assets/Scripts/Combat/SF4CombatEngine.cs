@@ -1812,8 +1812,8 @@ namespace BladeRift.SF4
                 rollChordGrace[idx] = 0;
             }
 
-            // Double-Tap Dash / Close Bypass Hop!
-            if (detectedDashDir != 0)
+            // Double-Tap Dash / Close Bypass Hop (never hijack a directional Attack/Throw input on the same tick!)
+            if (detectedDashDir != 0 && !input.weaponPressed && !input.weaponHeldHeavy && !input.kickPressed && !input.shadowPressed && !input.rangedPressed && !input.quickThrowPressed)
             {
                 bool forward = detectedDashDir == (int)f.Facing;
                 StartMove(idx, f, forward ? MoveId.DashForward : MoveId.DashBack);
