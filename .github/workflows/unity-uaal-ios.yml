@@ -108,26 +108,50 @@ jobs:
           internal_groups = [g for g in groups if g["attributes"].get("isInternalGroup")]
           external_groups = [g for g in groups if not g["attributes"].get("isInternalGroup")]
           print(f"Found betaGroups: internal={[g['attributes'].get('name') for g in internal_groups]}, external={[g['attributes'].get('name') for g in external_groups]}")
+          linked_internal = []
           for g in internal_groups:
-              if not g["attributes"].get("hasAccessToAllBuilds", False):
-                  try:
-                      asc("POST", f"/v1/builds/{build_id}/relationships/betaGroups", {"data": [{"type": "betaGroups", "id": g["id"]}]})
-                      print(f"Linked internal group: {g['attributes'].get('name')}")
-                  except urllib.error.HTTPError as e:
-                      print(f"Internal group {g['attributes'].get('name')} link note: HTTP {e.code}")
-          if external_groups:
+              name = g["attributes"].get("name")
+              if g["attributes"].get("hasAccessToAllBuilds", False):
+                  linked_internal.append(f"{name} (auto-all)")
+                  continue
               try:
-                  asc("POST", f"/v1/builds/{build_id}/relationships/betaGroups", {"data": [{"type": "betaGroups", "id": g["id"]} for g in external_groups]})
-                  print(f"Linked {len(external_groups)} external group(s)!")
+                  asc("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
+                  linked_internal.append(name)
+                  print(f"Linked internal group via betaGroups API: {name}")
               except urllib.error.HTTPError as e:
-                  print(f"External betaGroups link note: HTTP {e.code}")
+                  detail = e.read().decode("utf-8", "replace")[:300]
+                  print(f"Internal group {name} link note: HTTP {e.code} {detail}")
+          linked_external = []
+          for g in external_groups:
+              name = g["attributes"].get("name")
+              try:
+                  asc("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
+                  linked_external.append(name)
+                  print(f"Linked external group via betaGroups API: {name}")
+              except urllib.error.HTTPError as e:
+                  detail = e.read().decode("utf-8", "replace")[:300]
+                  print(f"External group {name} link note: HTTP {e.code} {detail}")
+          if external_groups:
               try:
                   asc("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions", "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
                   print("Submitted build for External TestFlight Beta App Review!")
               except urllib.error.HTTPError as e:
-                  print(f"betaAppReviewSubmissions note: HTTP {e.code}")
+                  detail = e.read().decode("utf-8", "replace")[:300]
+                  print(f"betaAppReviewSubmissions note: HTTP {e.code} {detail}")
+          beta_detail = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
           url = f"https://appstoreconnect.apple.com/apps/{app_id}/testflight/ios/{build_id}"
-          print(json.dumps({"version": "1.2", "build": target_build, "build_id": build_id, "processing_state": "VALID", "internal_groups": [g["attributes"].get("name") for g in internal_groups], "external_groups": [g["attributes"].get("name") for g in external_groups], "app_store_connect_url": url}, indent=2, ensure_ascii=False))
+          print(json.dumps({
+              "version": "1.2",
+              "build": target_build,
+              "build_id": build_id,
+              "processing_state": "VALID",
+              "internal_build_state": beta_detail.get("internalBuildState"),
+              "external_build_state": beta_detail.get("externalBuildState"),
+              "auto_notify_enabled": beta_detail.get("autoNotifyEnabled"),
+              "internal_groups": linked_internal,
+              "external_groups": linked_external,
+              "app_store_connect_url": url,
+          }, indent=2, ensure_ascii=False))
           PY
           rm -f "$KEY"
 
@@ -532,26 +556,50 @@ jobs:
           internal_groups = [g for g in groups if g["attributes"].get("isInternalGroup")]
           external_groups = [g for g in groups if not g["attributes"].get("isInternalGroup")]
           print(f"Found betaGroups: internal={[g['attributes'].get('name') for g in internal_groups]}, external={[g['attributes'].get('name') for g in external_groups]}")
+          linked_internal = []
           for g in internal_groups:
-              if not g["attributes"].get("hasAccessToAllBuilds", False):
-                  try:
-                      asc("POST", f"/v1/builds/{build_id}/relationships/betaGroups", {"data": [{"type": "betaGroups", "id": g["id"]}]})
-                      print(f"Linked internal group: {g['attributes'].get('name')}")
-                  except urllib.error.HTTPError as e:
-                      print(f"Internal group {g['attributes'].get('name')} link note: HTTP {e.code}")
-          if external_groups:
+              name = g["attributes"].get("name")
+              if g["attributes"].get("hasAccessToAllBuilds", False):
+                  linked_internal.append(f"{name} (auto-all)")
+                  continue
               try:
-                  asc("POST", f"/v1/builds/{build_id}/relationships/betaGroups", {"data": [{"type": "betaGroups", "id": g["id"]} for g in external_groups]})
-                  print(f"Linked {len(external_groups)} external group(s)!")
+                  asc("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
+                  linked_internal.append(name)
+                  print(f"Linked internal group via betaGroups API: {name}")
               except urllib.error.HTTPError as e:
-                  print(f"External betaGroups link note: HTTP {e.code}")
+                  detail = e.read().decode("utf-8", "replace")[:300]
+                  print(f"Internal group {name} link note: HTTP {e.code} {detail}")
+          linked_external = []
+          for g in external_groups:
+              name = g["attributes"].get("name")
+              try:
+                  asc("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
+                  linked_external.append(name)
+                  print(f"Linked external group via betaGroups API: {name}")
+              except urllib.error.HTTPError as e:
+                  detail = e.read().decode("utf-8", "replace")[:300]
+                  print(f"External group {name} link note: HTTP {e.code} {detail}")
+          if external_groups:
               try:
                   asc("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions", "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
                   print("Submitted build for External TestFlight Beta App Review!")
               except urllib.error.HTTPError as e:
-                  print(f"betaAppReviewSubmissions note: HTTP {e.code}")
+                  detail = e.read().decode("utf-8", "replace")[:300]
+                  print(f"betaAppReviewSubmissions note: HTTP {e.code} {detail}")
+          beta_detail = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
           url = f"https://appstoreconnect.apple.com/apps/{app_id}/testflight/ios/{build_id}"
-          print(json.dumps({"version": "1.2", "build": target_build, "build_id": build_id, "processing_state": "VALID", "internal_groups": [g["attributes"].get("name") for g in internal_groups], "external_groups": [g["attributes"].get("name") for g in external_groups], "app_store_connect_url": url}, indent=2, ensure_ascii=False))
+          print(json.dumps({
+              "version": "1.2",
+              "build": target_build,
+              "build_id": build_id,
+              "processing_state": "VALID",
+              "internal_build_state": beta_detail.get("internalBuildState"),
+              "external_build_state": beta_detail.get("externalBuildState"),
+              "auto_notify_enabled": beta_detail.get("autoNotifyEnabled"),
+              "internal_groups": linked_internal,
+              "external_groups": linked_external,
+              "app_store_connect_url": url,
+          }, indent=2, ensure_ascii=False))
           PY
 
       - name: Revoke runner temporary development certificates and remove API key
