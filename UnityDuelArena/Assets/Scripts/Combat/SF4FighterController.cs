@@ -471,8 +471,8 @@ namespace BladeRift.SF4
 
         public void TriggerGuardImpactFlash()
         {
-            impactFlashColor = new Color(0.75f, 1.45f, 2.0f, 1f);
-            impactFlashWeight = Mathf.Max(impactFlashWeight, 0.48f);
+            impactFlashColor = new Color(0.85f, 1.45f, 2.0f, 1f);
+            impactFlashWeight = Mathf.Max(impactFlashWeight, 0.18f);
             hitRecoilVel = -Facing * 8f;
             hitRecoilAngle = Mathf.Clamp(hitRecoilAngle - Facing * 5f, -14f, 14f);
         }
@@ -943,7 +943,8 @@ namespace BladeRift.SF4
 
             impactFlashWeight = Mathf.MoveTowards(impactFlashWeight, 0f, dt * 6.0f);
 
-            // SF4 Signature Visual State Signals: Hyper-Armor Platinum Sheen, Unblockable/Iaido Crimson-Gold Glow, Shadow Rim!
+            // SF4 Signature Visual State Signals: Pure Crisp Fresnel Silhouette Rim (ZERO full-body paint washout!)
+            // Hero sculpted dark-gold/obsidian/crimson armor stays 100% rich in center while edges gleam platinum / crimson-gold / shadow!
             bool hyperArmorNow = IsHyperArmored;
             MoveFrameData curData = CurrentMove != MoveId.None
                 ? SF4HeroCatalog.FrameData(Hero, CurrentMove, IsBeastForm, MoveChargeTicks)
@@ -956,28 +957,30 @@ namespace BladeRift.SF4
             float effectiveFlash = impactFlashWeight;
             Color effectiveFlashCol = impactFlashColor;
             Color rim = SF4HeroCatalog.SignatureHdrColor(Hero);
-            float rimIntensity = 0.22f;
+            float rimIntensity = 0.20f;
 
             if (hyperArmorNow)
             {
-                effectiveFlash = Mathf.Max(effectiveFlash, 0.34f + 0.18f * pulse);
-                if (impactFlashWeight < 0.45f) effectiveFlashCol = new Color(1.95f, 2.15f, 2.45f, 1f);
-                rim = new Color(2.35f, 2.65f, 3.15f, 1f);
-                rimIntensity = 1.65f + 0.30f * pulse;
+                // Subtle platinum metallic edge sheen ONLY (never washes armor into chalky grey!)
+                effectiveFlash = Mathf.Max(effectiveFlash, 0.08f + 0.05f * pulse);
+                if (impactFlashWeight < 0.25f) effectiveFlashCol = new Color(1.65f, 1.85f, 2.15f, 1f);
+                rim = new Color(2.45f, 2.85f, 3.45f, 1f);
+                rimIntensity = 1.60f + 0.30f * pulse;
             }
             else if (unblockableGlowNow)
             {
-                effectiveFlash = Mathf.Max(effectiveFlash, 0.24f + 0.16f * pulse);
-                if (impactFlashWeight < 0.40f) effectiveFlashCol = new Color(2.85f, 1.05f, 0.25f, 1f);
-                rim = new Color(3.60f, 1.25f, 0.28f, 1f);
-                rimIntensity = 1.48f + 0.32f * pulse;
+                // Crisp fiery crimson-gold rim edge ONLY (never paints hero solid orange-red!)
+                effectiveFlash = Mathf.Max(effectiveFlash, 0.06f + 0.04f * pulse);
+                if (impactFlashWeight < 0.25f) effectiveFlashCol = new Color(2.40f, 0.95f, 0.28f, 1f);
+                rim = new Color(3.60f, 1.15f, 0.26f, 1f);
+                rimIntensity = 1.45f + 0.28f * pulse;
             }
             else if (shadowEmpowerNow)
             {
                 rimIntensity = IsBeastForm ? 1.15f : 0.92f;
             }
 
-            float effectiveShadow = Mathf.Max(shadowWorldBlend, IsBeastForm ? 0.48f : (ShadowEmpowerTicks > 0 || MonkeyAuraTicks > 0 ? 0.32f : 0f));
+            float effectiveShadow = Mathf.Max(shadowWorldBlend, IsBeastForm ? 0.44f : (ShadowEmpowerTicks > 0 || MonkeyAuraTicks > 0 ? 0.28f : 0f));
             if (mpb == null) mpb = new MaterialPropertyBlock();
             mpb.SetFloat(ImpactFlashProp, effectiveFlash);
             mpb.SetColor(ImpactFlashColorProp, effectiveFlashCol);
@@ -1005,18 +1008,18 @@ namespace BladeRift.SF4
                     float trailLife;
                     if (curData.isShadowSkill || curData.isPhase2Ultimate || ShadowEmpowerTicks > 0 || IsBeastForm)
                     {
-                        trailCol = SF4HeroCatalog.SignatureHdrColor(Hero) * 1.95f;
+                        trailCol = SF4HeroCatalog.SignatureHdrColor(Hero) * 2.15f;
                         trailLife = 0.26f;
                     }
                     else if (curData.breaksBlock || CurrentMove == MoveId.Heavy || CurrentMove == MoveId.Finisher || MoveChargeTicks >= 18)
                     {
-                        trailCol = new Color(3.65f, 1.55f, 0.38f, 1f);
+                        trailCol = new Color(4.10f, 1.75f, 0.42f, 1f);
                         trailLife = 0.23f;
                     }
                     else
                     {
-                        trailCol = Color.Lerp(new Color(2.35f, 2.55f, 2.90f, 1f), SF4HeroCatalog.SignatureHdrColor(Hero) * 1.55f, 0.45f);
-                        trailLife = 0.19f;
+                        trailCol = Color.Lerp(new Color(1.45f, 2.75f, 3.95f, 1f), SF4HeroCatalog.SignatureHdrColor(Hero) * 1.75f, 0.55f);
+                        trailLife = 0.21f;
                     }
                     bladeTrail.SetStyle(trailCol, trailLife);
                     SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);

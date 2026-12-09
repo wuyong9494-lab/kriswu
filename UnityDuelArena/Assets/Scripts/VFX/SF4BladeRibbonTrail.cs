@@ -179,7 +179,7 @@ namespace BladeRift.SF4
                     float smoothFade = lifeFade * lifeFade;
 
                     // Slightly extend inner base edge toward tip so ribbon reads as a sleek forged-blade wake (not a bulky tarp!)
-                    Vector3 wakeInner = Vector3.Lerp(bPos, tPos, 0.24f);
+                    Vector3 wakeInner = Vector3.Lerp(bPos, tPos, 0.22f);
 
                     int vi = ringCount * 2;
                     verts[vi] = wakeInner;
@@ -189,9 +189,9 @@ namespace BladeRift.SF4
                     uvs[vi] = new Vector2(u, 0f);
                     uvs[vi + 1] = new Vector2(u, 1f);
 
-                    // Inner edge soft signature glow, outer blade tip razor-bright white-hot HDR core!
-                    colors[vi] = new Color(0.85f, 0.90f, 1.0f, smoothFade * 0.42f);
-                    colors[vi + 1] = new Color(1.0f, 1.0f, 1.0f, smoothFade * 0.98f);
+                    // Inner edge silky hero energy wake, outer blade tip razor-bright white-hot HDR core!
+                    colors[vi] = new Color(0.88f, 0.94f, 1.0f, smoothFade * 0.62f);
+                    colors[vi + 1] = new Color(1.0f, 1.0f, 1.0f, smoothFade * 1.0f);
                     ringCount++;
                 }
             }
@@ -261,19 +261,19 @@ namespace BladeRift.SF4
             for (int y = 0; y < size; y++)
             {
                 float v = (y + 0.5f) / size; // 0 = inner wake, 1 = razor-sharp outer blade edge
-                // Razor-bright forged-steel outer tip + subtle layered velocity filaments across wake
-                float outerEdge = Mathf.SmoothStep(0.76f, 0.96f, v) * Mathf.SmoothStep(1.0f, 0.96f, v);
-                float midStreak = Mathf.Pow(Mathf.Sin(v * Mathf.PI), 1.4f) * (0.45f + 0.30f * Mathf.Sin(v * 22f) * Mathf.Sin(v * 22f));
+                // Razor-bright forged-steel outer tip + layered aerodynamic energy filaments across wake
+                float outerEdge = Mathf.SmoothStep(0.72f, 0.94f, v) * Mathf.SmoothStep(1.0f, 0.95f, v);
+                float midStreak = Mathf.Pow(Mathf.Sin(v * Mathf.PI), 1.15f) * (0.58f + 0.28f * Mathf.Sin(v * 20f) * Mathf.Sin(v * 20f));
                 for (int x = 0; x < size; x++)
                 {
                     float u = (x + 0.5f) / size; // 0 = oldest tail, 1 = newest live blade head
-                    float headTaper = Mathf.SmoothStep(1.0f, 0.90f, u);
-                    float tailTaper = Mathf.SmoothStep(0.0f, 0.35f, u);
-                    float streakMask = Mathf.Clamp01((outerEdge * 1.25f + midStreak * 0.58f) * headTaper * tailTaper);
-                    float core = Mathf.Clamp01(outerEdge * 1.4f);
+                    float headTaper = Mathf.SmoothStep(1.0f, 0.92f, u);
+                    float tailTaper = Mathf.SmoothStep(0.0f, 0.28f, u);
+                    float streakMask = Mathf.Clamp01((outerEdge * 1.45f + midStreak * 0.72f) * headTaper * tailTaper);
+                    float core = Mathf.Clamp01(outerEdge * 1.45f);
                     cols[y * size + x] = new Color(
-                        Mathf.Lerp(0.75f, 1.0f, core),
-                        Mathf.Lerp(0.85f, 1.0f, core),
+                        Mathf.Lerp(0.72f, 1.0f, core),
+                        Mathf.Lerp(0.86f, 1.0f, core),
                         1.0f,
                         streakMask
                     );

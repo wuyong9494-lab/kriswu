@@ -267,7 +267,7 @@ namespace BladeRift.SF4.Editor
                 special: ScenarioSpecial.WuYongRetainerAndXuXiaoChain
             );
 
-            // Shot 11 (NEW): Live 3D dynamic weapon blade ribbon trail + Perfect Parry ice-cyan burst + Blade Clash sparks!
+            // Shot 11 (NEW): Live 3D dynamic weapon blade ribbon trail + Perfect Parry ice-cyan hairline burst + Blade Clash sparks!
             RenderScenario(
                 outPath: Path.Combine(outDir, "11_vfx_blade_trail_parry_clash.png"),
                 stage: StageThemeId.Sanctuary,
@@ -277,18 +277,18 @@ namespace BladeRift.SF4.Editor
                 camPos: new Vector3(0f, 1.24f, -4.95f),
                 camLookAt: new Vector3(0f, 1.06f, 0f),
                 fov: 34.5f,
-                p1Clip: "heavy", p1ClipTime: 0.56f,
+                p1Clip: "weapon_forward", p1ClipTime: 0.48f,
                 p2Clip: "guard", p2ClipTime: 0.25f,
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
                 minMeanLuma: 0.12f,
                 failures: failures,
-                fighterHalfSep: 1.08f,
+                fighterHalfSep: 1.15f,
                 special: ScenarioSpecial.BladeTrailAndParryClash
             );
 
-            // Shot 12 (NEW): Sun Deng Phase-2 Ultimate (Dragon Pillar + Golden Cloud Sea + Celestial Lightning) vs Liu Beast Triple Claw Rip!
+            // Shot 12 (NEW): Sun Deng Phase-2 Ultimate (Dragon Pillar + Golden Cloud Sea + 3D Fractal Lightning) vs Liu Beast Triple Claw Rip!
             RenderScenario(
                 outPath: Path.Combine(outDir, "12_vfx_ultimates_claw_lightning.png"),
                 stage: StageThemeId.BambooShrine,
@@ -298,7 +298,7 @@ namespace BladeRift.SF4.Editor
                 camPos: new Vector3(0f, 1.28f, -5.65f),
                 camLookAt: new Vector3(0f, 1.08f, 0f),
                 fov: 35.5f,
-                p1Clip: "monkey_climb_pillar", p1ClipTime: 0.45f,
+                p1Clip: "heavy", p1ClipTime: 0.44f,
                 p2Clip: "heavy", p2ClipTime: 0.48f,
                 showSlashVfx: false,
                 shadowWorld: true,
@@ -307,28 +307,28 @@ namespace BladeRift.SF4.Editor
                 failures: failures,
                 p2BeastForm: true,
                 spawnMonkeyPillar: true,
-                fighterHalfSep: 1.38f,
+                fighterHalfSep: 1.52f,
                 special: ScenarioSpecial.UltimatesClawAndLightning
             );
 
-            // Shot 13 (NEW): Xu Xiao Platinum Hyper-Armor + Unblockable Warning Ring vs Wu Yong Kick Wind Arc & Guard-Break Crimson Shatter!
+            // Shot 13 (NEW): Xu Xiao Platinum Hyper-Armor Fresnel Rim + Unblockable Glint vs Wu Yong High Kick Wind Arc & Guard-Break Shatter!
             RenderScenario(
                 outPath: Path.Combine(outDir, "13_vfx_guardbreak_kick_armor.png"),
-                stage: StageThemeId.FrostBridge,
+                stage: StageThemeId.CrimsonCliff,
                 p1Hero: HeroId.XuXiao,
                 p2Hero: HeroId.WuYong,
                 assetRoot: assetRoot,
-                camPos: new Vector3(0f, 1.22f, -5.20f),
+                camPos: new Vector3(0f, 1.24f, -5.25f),
                 camLookAt: new Vector3(0f, 1.04f, 0f),
                 fov: 35.0f,
                 p1Clip: "heavy", p1ClipTime: 0.36f,
-                p2Clip: "kick_up", p2ClipTime: 0.44f,
+                p2Clip: "kick_forward", p2ClipTime: 0.38f,
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.12f,
+                minMeanLuma: 0.095f,
                 failures: failures,
-                fighterHalfSep: 1.25f,
+                fighterHalfSep: 1.32f,
                 special: ScenarioSpecial.GuardBreakKickAndArmor
             );
 
@@ -1283,21 +1283,21 @@ namespace BladeRift.SF4.Editor
             }
             else if (special == ScenarioSpecial.BladeTrailAndParryClash)
             {
-                // Step Wu Yong through 10 REAL consecutive Heavy odachi frames so SF4BladeRibbonTrail builds a genuine live curved ribbon!
-                p1.CurrentMove = MoveId.Heavy;
-                p1.PlayMoveAnimation(MoveId.Heavy);
-                var hd = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.Heavy, false);
-                int startTick = Mathf.Max(2, hd.startup - 3);
-                for (int k = 0; k < 10; k++)
+                // Step Wu Yong through 11 REAL consecutive WeaponForward odachi swing frames so SF4BladeRibbonTrail curves cleanly mid-air!
+                p1.CurrentMove = MoveId.WeaponForward;
+                p1.PlayMoveAnimation(MoveId.WeaponForward);
+                var wd = SF4HeroCatalog.FrameData(HeroId.WuYong, MoveId.WeaponForward, false);
+                int startTick = Mathf.Max(2, wd.startup - 4);
+                for (int k = 0; k < 11; k++)
                 {
                     p1.MoveAge = startTick + k;
                     p1.SyncLocomotionAnimation(0, false, false, 0f);
-                    p1.UpdateVisuals(0.016f, 0f, false, 1f);
                     p1.ApplyPostAnimationPoseImmediate();
+                    p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 }
-                Vector3 clashPt = new Vector3(0.12f, 1.18f, 0f);
+                Vector3 clashPt = new Vector3(0.24f, 1.22f, 0f);
                 vfx?.SpawnParryBurst(clashPt);
-                vfx?.SpawnBladeClashExplosion(clashPt + new Vector3(0.08f, -0.05f, 0f));
+                vfx?.SpawnSparkImpact(clashPt, new Color(3.6f, 2.5f, 0.95f, 1f), 1.45f, 0.34f, heavy: true);
                 p2.TriggerGuardImpactFlash();
                 p2.UpdateVisuals(0.016f, 0f, false, 1f);
             }
@@ -1310,20 +1310,20 @@ namespace BladeRift.SF4.Editor
                 p1.MonkeyAuraTicks = 240;
                 p1.UpdateVisuals(0.016f, 1f, false, 1f);
                 p2.UpdateVisuals(0.016f, 1f, false, 1f);
-                // Sun Deng Phase-2 Ultimate: Golden Sky Beam + Somersault Cloud Sea + Celestial Lightning + Ground Fissure!
+                // Sun Deng Phase-2 Ultimate: Golden Sky Beam + Somersault Cloud Sea + Crisp 3D Jagged Golden Lightning + Ground Fissure!
                 vfx?.SpawnUltimateSuperFlash(sunPos, HeroId.SunDeng);
-                vfx?.SpawnGoldenCloud(sunPos + new Vector3(-0.70f, 0.40f, 0.05f), 2.0f, 0.72f);
-                vfx?.SpawnGoldenCloud(sunPos + new Vector3(0.55f, 0.50f, -0.05f), 2.15f, 0.72f);
-                vfx?.SpawnLightning(sunPos + new Vector3(0.35f, 1.55f, 0f), goldSig * 1.6f, 3.1f, 0.42f);
-                vfx?.SpawnGroundFissure(sunPos, 1f, goldSig, 1.45f, 1.85f);
-                // Liu Quanwei Shadow Beast: Triple Parallel Violet-Crimson Claw Rip + Abyssal Lightning + Smoke Vortex!
+                vfx?.SpawnGoldenCloud(sunPos + new Vector3(-0.72f, 0.36f, 0.08f), 1.75f, 0.72f);
+                vfx?.SpawnGoldenCloud(sunPos + new Vector3(0.52f, 0.42f, -0.05f), 1.85f, 0.72f);
+                vfx?.SpawnLightning(sunPos + new Vector3(0.32f, 1.48f, 0f), goldSig * 1.35f, 2.85f, 0.42f);
+                vfx?.SpawnGroundFissure(sunPos, 1f, goldSig, 1.38f, 1.85f);
+                // Liu Quanwei Shadow Beast: Compact Ferocious Triple Indigo-Violet Claw Rip + 3D Jagged Abyssal Lightning!
                 vfx?.SpawnBeastClawRip(beastPos + Vector3.up * 1.08f, -1f, heavy: true);
-                vfx?.SpawnLightning(beastPos + new Vector3(-0.30f, 1.48f, 0f), beastSig * 1.55f, 2.8f, 0.38f);
-                vfx?.SpawnStateRing(beastPos + Vector3.up * 1.12f, new Color(2.8f, 0.52f, 3.6f, 1f), 0.30f, 1.95f, 0.40f);
+                vfx?.SpawnLightning(beastPos + new Vector3(-0.22f, 1.48f, 0f), beastSig * 1.35f, 2.75f, 0.40f);
+                vfx?.SpawnStateRing(beastPos + Vector3.up * 1.12f, new Color(1.45f, 0.45f, 3.2f, 1f), 0.24f, 1.25f, 0.36f);
             }
             else if (special == ScenarioSpecial.GuardBreakKickAndArmor)
             {
-                // Xu Xiao real Hyper-Armor platinum steel sheen + Unblockable crimson-gold warning ring + live greatsword ribbon!
+                // Xu Xiao real Hyper-Armor platinum Fresnel rim + compact crimson-gold Unblockable warning glint + live greatsword ribbon!
                 p1.CurrentMove = MoveId.Heavy;
                 p1.PlayMoveAnimation(MoveId.Heavy);
                 var xd = SF4HeroCatalog.FrameData(HeroId.XuXiao, MoveId.Heavy, false);
@@ -1332,14 +1332,14 @@ namespace BladeRift.SF4.Editor
                 {
                     p1.MoveAge = Mathf.Max(2, armorTick) + k;
                     p1.SyncLocomotionAnimation(0, false, false, 0f);
-                    p1.UpdateVisuals(0.016f, 0f, false, 1f);
                     p1.ApplyPostAnimationPoseImmediate();
+                    p1.UpdateVisuals(0.016f, 0f, false, 1f);
                 }
                 vfx?.SpawnHyperArmorPulse(p1.transform.position + Vector3.up * 1.12f);
                 vfx?.SpawnUnblockableGlint(p1.SampleStrikeLimbPosition(false));
-                vfx?.SpawnGroundFissure(p1.transform.position, 1f, SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao), 1.35f, 1.75f);
-                // Wu Yong High Kick Wind Arc + Guard-Break Crimson-Orange Double-Ring Shatter!
-                vfx?.SpawnKickWindArc(p2.SampleStrikeLimbPosition(true), -1f, MoveId.KickUp);
+                vfx?.SpawnGroundFissure(p1.transform.position, 1f, SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao), 1.30f, 1.75f);
+                // Wu Yong Extended Kick Wind Arc + Crisp Guard-Break Crimson-Orange Hairline Shatter!
+                vfx?.SpawnKickWindArc(p2.SampleStrikeLimbPosition(true), -1f, MoveId.KickForward);
                 vfx?.SpawnGuardBreakShatter(new Vector3(0.32f, 1.12f, 0f), 1f);
             }
 

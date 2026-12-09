@@ -71,7 +71,7 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
                 VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
                 OUT.positionCS = posInputs.positionCS;
                 float totalFrames = max(1.0, _Grid.x * _Grid.y);
-                float f = saturate(_Progress) * (totalFrames - 1.001);
+                float f = saturate(_Progress) * max(0.0, totalFrames - 1.001);
                 float idx0 = floor(f);
                 float idx1 = min(totalFrames - 1.0, idx0 + 1.0);
                 OUT.uv0 = FrameUV(IN.uv, idx0, _Grid.xy);
