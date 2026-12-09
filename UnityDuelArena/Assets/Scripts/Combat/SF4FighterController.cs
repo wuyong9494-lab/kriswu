@@ -820,11 +820,11 @@ namespace BladeRift.SF4
             }
             if (isDefeated)
             {
-                // True cinematic KO slow-mo collapse (0.24x..1.0x): visibly floats in 0.22x Match KO slow-mo before slamming stone!
+                // True cinematic KO slow-mo collapse: dramatic impact float followed by full flush stone slam before round transition!
                 desiredLocomotionClip = "knockdown";
                 float safeDt = Mathf.Clamp(unscaledDt > 0.0001f ? unscaledDt : (1f / 60f), 1f / 120f, 0.05f);
-                float koScale = Mathf.Lerp(0.24f, 1.0f, Mathf.Clamp01(animTimeScale));
-                koFallProgress = Mathf.MoveTowards(koFallProgress, 1f, (safeDt * koScale) / 0.58f);
+                float koScale = Mathf.Lerp(0.46f, 1.0f, Mathf.Clamp01(animTimeScale));
+                koFallProgress = Mathf.MoveTowards(koFallProgress, 1f, (safeDt * koScale) / 0.44f);
                 float easedFall = 1f - (1f - koFallProgress) * (1f - koFallProgress);
                 DriveClipNormalized("knockdown", 0.14f + 0.80f * easedFall, "hit");
                 return;

@@ -892,8 +892,10 @@ namespace BladeRift.SF4
                 koSequenceRemaining -= unscaledDt;
                 if (!hitFeel.IsTimeFrozen)
                 {
-                    // True 0.16x..0.22x dramatic KO slow-motion collapse (NO 0.42x speed-up floor!)
-                    float simDt = unscaledDt * Mathf.Max(0.16f, hitFeel.SimulationTimeScale);
+                    // Dramatic 0.18x..0.22x initial KO slow-motion that accelerates cleanly into a heavy stone slam during the final 0.36s!
+                    float endRamp = 1f - Mathf.Clamp01(koSequenceRemaining / 0.36f);
+                    float koPhysScale = Mathf.Max(hitFeel.SimulationTimeScale, Mathf.Lerp(0.18f, 0.74f, endRamp * endRamp));
+                    float simDt = unscaledDt * koPhysScale;
                     fixedAccum += simDt;
                     int steps = 0;
                     while (fixedAccum >= FixedDt && steps < 2)

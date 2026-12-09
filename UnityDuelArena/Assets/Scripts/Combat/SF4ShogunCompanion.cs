@@ -546,11 +546,11 @@ namespace BladeRift.SF4
                     DriveClip("shogun_fierce", 0.16f + u * 0.26f, "heavy");
                     ApplySpectralPalette(shadowAura, 2.35f, 0.85f);
 
-                    if (!strikeHitApplied && phaseTicks >= 3 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
+                    if (!strikeHitApplied && phaseTicks >= 3 && phaseTicks <= 7 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
                     {
                         float signedDx = (opponent.transform.position.x - WorldX) * Facing;
-                        // 0.95m ceiling lets a clean jump clear the Retainer's ground ambush!
-                        if (signedDx >= -0.45f && signedDx <= 2.15f && opponent.transform.position.y < 0.95f)
+                        // 0.76m jump-tuck ceiling lets a crisp jump clear the Retainer's horizontal ground ambush cleanly!
+                        if (signedDx >= -0.45f && signedDx <= 2.15f && opponent.transform.position.y < 0.76f)
                         {
                             strikeHitApplied = true;
                             landedHit = true;
@@ -587,10 +587,10 @@ namespace BladeRift.SF4
                     DriveClip("cross", 0.24f + u * 0.44f, "shogun_fierce");
                     ApplySpectralPalette(true, 2.50f, 0.88f);
 
-                    if (!strikeHitApplied && phaseTicks >= 3 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
+                    if (!strikeHitApplied && phaseTicks >= 3 && phaseTicks <= 7 && opponent.KnockdownTicks == 0 && opponent.InvulnTicks == 0 && !opponent.IsMonkeyPerched)
                     {
                         float signedDx = (opponent.transform.position.x - WorldX) * Facing;
-                        if (signedDx >= -0.45f && signedDx <= 2.25f && opponent.transform.position.y < 0.95f)
+                        if (signedDx >= -0.45f && signedDx <= 2.25f && opponent.transform.position.y < 0.76f)
                         {
                             strikeHitApplied = true;
                             landedHit = true;
