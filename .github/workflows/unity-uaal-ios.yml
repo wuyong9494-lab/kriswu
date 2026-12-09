@@ -71,7 +71,26 @@ jobs:
           print("Recent ASC builds:")
           for b in recent:
               a = b["attributes"]
-              print(f"  build={a.get('version')} state={a.get('processingState')} uploaded={a.get('uploadedDate')} id={b['id']}")
+              print(f"  build={a.get('version')} state={a.get('processingState')} expired={a.get('expired')} enc={a.get('usesNonExemptEncryption')} uploaded={a.get('uploadedDate')} id={b['id']}")
+
+          if target_build == "inspect":
+              for b in recent[:4]:
+                  bid = b["id"]
+                  ver = b["attributes"].get("version")
+                  detail = asc("GET", f"/v1/builds/{bid}?include=buildBetaDetail,betaAppReviewSubmission,betaGroups")
+                  print(f"\n=== BUILD {ver} ({bid}) ===")
+                  print(json.dumps(detail, indent=2, ensure_ascii=False)[:3500])
+              try:
+                  uploads = asc("GET", f"/v1/apps/{app_id}/buildUploads?limit=6")
+                  print("\n=== BUILD UPLOADS ===")
+                  print(json.dumps(uploads, indent=2, ensure_ascii=False)[:4000])
+              except Exception as e:
+                  print(f"buildUploads note: {e}")
+              groups = asc("GET", f"/v1/apps/{app_id}/betaGroups?limit=50")["data"]
+              for g in groups:
+                  gbuilds = asc("GET", f"/v1/betaGroups/{g['id']}/builds?limit=10").get("data", [])
+                  print(f"\nGroup {g['attributes'].get('name')} (internal={g['attributes'].get('isInternalGroup')}, allBuilds={g['attributes'].get('hasAccessToAllBuilds')}): {[(x['attributes'].get('version'), x['attributes'].get('processingState')) for x in gbuilds]}")
+              raise SystemExit(0)
 
           build = None
           for attempt in range(60):
