@@ -423,9 +423,9 @@ namespace BladeRift.SF4
                 float swayY = Mathf.Sin(drawU * Mathf.PI) * 0.04f;
                 f.transform.position = new Vector3(stopHorseX - facing * 0.06f, 0.72f + swayY, 0.08f);
                 f.SetIntroWeaponTrail(crimsonHdr);
-                // Smoothly raise & flourish the greatsword while seated astride the halted warhorse!
-                float armDeg = Mathf.Lerp(-26f, 16f, drawU * drawU * (3f - 2f * drawU));
-                f.SetIntroPose("victory", 0.06f + drawU * 0.48f, riderWeight: 1.0f, armRaiseDeg: armDeg, torsoLeanDeg: Mathf.Lerp(8f, -4f, drawU), opacity: 1f);
+                // Smoothly raise & sweep the greatsword across the front while seated astride the halted warhorse!
+                float armDeg = Mathf.Lerp(-36f, 24f, drawU * drawU * (3f - 2f * drawU));
+                f.SetIntroPose("victory", 0.08f + drawU * 0.54f, riderWeight: 1.0f, armRaiseDeg: armDeg, torsoLeanDeg: Mathf.Lerp(10f, -5f, drawU), opacity: 1f);
 
                 if (!introSlowMoFired[idx] && drawU >= 0.26f)
                 {
@@ -437,11 +437,10 @@ namespace BladeRift.SF4
                 if (!introCrimsonSlashFired[idx] && drawU >= 0.42f)
                 {
                     introCrimsonSlashFired[idx] = true;
-                    Vector3 bladeArcPos = new Vector3(stopHorseX + facing * 0.72f, 2.05f, 0.02f);
-                    vfx?.SpawnSlash3D(bladeArcPos, Quaternion.Euler(-12f, facing >= 0f ? 0f : 180f, -24f),
-                        crimsonHdr, scale: 1.52f, duration: 0.42f, wide: true);
-                    vfx?.SpawnStateRing(new Vector3(stopHorseX + facing * 0.24f, 1.72f, 0.04f), crimsonHdr, 0.55f, 2.35f, 0.40f);
-                    vfx?.SpawnSparkImpact(new Vector3(stopHorseX + facing * 0.82f, 1.98f, 0f), crimsonGoldHdr, 1.68f, 0.40f, heavy: true);
+                    Vector3 bladeArcPos = new Vector3(stopHorseX + facing * 1.15f, 1.82f, -0.04f);
+                    vfx?.SpawnSlash3D(bladeArcPos, Quaternion.Euler(-16f, facing >= 0f ? 0f : 180f, -22f),
+                        crimsonHdr, scale: 1.18f, duration: 0.42f, wide: true);
+                    vfx?.SpawnSparkImpact(new Vector3(stopHorseX + facing * 1.08f, 1.86f, -0.04f), crimsonGoldHdr, 1.45f, 0.40f, heavy: true);
                     SF4NativeBridge.Instance?.EmitHaptic(2, 0.82f);
                 }
             }
@@ -1048,14 +1047,14 @@ namespace BladeRift.SF4
 
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
 
-            // 1. Authentic Heavy Cold-Forged Blackened Executioner Iron (ZERO neon blue! Matches Xu Xiao's gothic dark steel!)
+            // 1. Authentic Heavy Cold-Forged Blackened Executioner Iron (ZERO neon blue! Heavy hammered steel!)
             rig.darkIronMat = new Material(pbr) { name = "SF4_ChainForgedObsidianIron" };
-            rig.darkIronMat.SetColor("_BaseColor", new Color(0.12f, 0.12f, 0.14f, 1f));
-            rig.darkIronMat.SetFloat("_Metallic", 0.90f);
-            rig.darkIronMat.SetFloat("_Roughness", 0.28f);
+            rig.darkIronMat.SetColor("_BaseColor", new Color(0.11f, 0.11f, 0.13f, 1f));
+            rig.darkIronMat.SetFloat("_Metallic", 0.84f);
+            rig.darkIronMat.SetFloat("_Roughness", 0.44f);
             rig.darkIronMat.SetColor("_EmissionColor", Color.black);
-            rig.darkIronMat.SetColor("_RimColor", new Color(0.76f, 0.70f, 0.58f, 1f));
-            rig.darkIronMat.SetFloat("_RimIntensity", 0.36f);
+            rig.darkIronMat.SetColor("_RimColor", new Color(0.72f, 0.62f, 0.44f, 1f));
+            rig.darkIronMat.SetFloat("_RimIntensity", 0.18f);
             rig.darkIronMat.SetFloat("_RimPower", 3.2f);
             rig.darkIronMat.SetFloat("_ShadowWorldBlend", 0.0f);
 

@@ -166,7 +166,7 @@ namespace BladeRift.SF4
         public static Color SignatureHdrColor(HeroId hero) => hero switch
         {
             HeroId.WuYong => new Color(0.28f, 1.85f, 2.40f, 1f),
-            HeroId.XuXiao => new Color(0.24f, 1.95f, 2.55f, 1f),
+            HeroId.XuXiao => new Color(2.35f, 0.42f, 0.12f, 1f),
             HeroId.SunDeng => new Color(2.55f, 1.75f, 0.35f, 1f),
             HeroId.LiuQuanwei => new Color(0.58f, 0.56f, 2.55f, 1f),
             _ => new Color(0.4f, 1.8f, 2.4f, 1f)

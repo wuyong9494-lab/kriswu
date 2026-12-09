@@ -63,22 +63,26 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
 
             half4 frag(Varyings IN) : SV_Target
             {
-                // U wraps around ring [0..1], V runs inner edge (0) -> outer sharp blast crest (1)
-                float2 nUV = float2(IN.uv.x * 4.0 + _Progress * 0.35, IN.uv.y * 1.4 - _Progress * 1.2);
+                // U wraps around ring [0..1], V runs inner edge (0) -> razor outer air-pressure crest (1)
+                float2 nUV = float2(IN.uv.x * 5.0 + _Progress * 0.45, IN.uv.y * 1.6 - _Progress * 1.4);
                 half4 n = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, nUV);
+                half4 n2 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, float2(IN.uv.x * 9.0 - _Progress * 0.6, IN.uv.y * 2.2));
 
-                half env = smoothstep(0.0h, 0.08h, _Progress) * pow(saturate(1.0h - _Progress), 1.45h);
-                half outerCrest = smoothstep(0.56h, 0.86h, IN.uv.y) * smoothstep(1.0h, 0.88h, IN.uv.y);
-                half innerDust = smoothstep(0.05h, 0.55h, IN.uv.y) * smoothstep(0.95h, 0.50h, IN.uv.y) * n.g;
+                half env = smoothstep(0.0h, 0.08h, _Progress) * pow(saturate(1.0h - _Progress), 1.65h);
+                // Razor-thin air-pressure hairline (NEVER a thick plastic neon hula-hoop!)
+                half outerCrest = smoothstep(0.84h, 0.93h, IN.uv.y) * smoothstep(1.0h, 0.95h, IN.uv.y);
+                half innerMist = smoothstep(0.32h, 0.78h, IN.uv.y) * smoothstep(0.96h, 0.72h, IN.uv.y) * n.g * n2.r;
 
-                half windStreak = 0.55h + 0.65h * n.r;
-                half darkDustAlpha = saturate(innerDust * 0.42h * env * IN.color.a);
-                half crestGlow = saturate(outerCrest * windStreak * env * _RingOpacity * IN.color.a);
+                // Break ring organically into fractured directional pressure streaks
+                half windBreakup = pow(saturate(n.r * 1.15h - 0.14h), 1.35h) * (0.55h + 0.55h * n2.g);
+                half darkDustAlpha = saturate(innerMist * 0.28h * env * IN.color.a);
+                half crestGlow = saturate(outerCrest * windBreakup * env * _RingOpacity * 0.56h * IN.color.a);
 
-                half3 dustCol = half3(0.06h, 0.06h, 0.08h);
-                half3 crestCol = _RingTint.rgb * IN.color.rgb * (0.85h + 0.55h * outerCrest);
-                half alpha = saturate(max(darkDustAlpha, crestGlow * 0.85h));
-                half3 premul = dustCol * darkDustAlpha + crestCol * crestGlow;
+                half3 dustCol = half3(0.08h, 0.08h, 0.09h);
+                half3 rawCol = _RingTint.rgb * IN.color.rgb;
+                half3 airCol = lerp(rawCol, half3(0.96h, 0.94h, 0.90h), 0.36h) * 0.85h;
+                half alpha = saturate(max(darkDustAlpha, crestGlow * 0.72h));
+                half3 premul = dustCol * darkDustAlpha + airCol * crestGlow;
                 return half4(premul, alpha);
             }
             ENDHLSL

@@ -1773,21 +1773,20 @@ namespace BladeRift.SF4.Editor
                 Color crimsonHdr = new Color(2.65f, 0.20f, 0.08f, 1f);
                 Color crimsonGoldHdr = new Color(2.35f, 0.44f, 0.12f, 1f);
                 p1.SetIntroWeaponTrail(crimsonHdr);
-                // Step 11 frames across mounted draw beat [0.22..0.58] so live crimson 3D blade ribbon trail + billowing white cape render authentically!
+                // Step 11 frames across mounted draw sweep so live crimson 3D blade ribbon trail + billowing white cape render authentically!
                 for (int k = 0; k < 11; k++)
                 {
-                    float drawU = 0.22f + k * 0.036f;
+                    float drawU = 0.20f + k * 0.038f;
                     previewHorse?.PoseProudHalt(hx, 1f, progress: drawU, dissolve: 0f);
                     float swayY = Mathf.Sin(drawU * Mathf.PI) * 0.04f;
                     p1.transform.position = new Vector3(hx - 0.06f, 0.72f + swayY, 0.08f);
-                    float armDeg = Mathf.Lerp(-26f, 16f, drawU * drawU * (3f - 2f * drawU));
-                    p1.SetIntroPose("victory", 0.06f + drawU * 0.48f, riderWeight: 1.0f, armRaiseDeg: armDeg, torsoLeanDeg: Mathf.Lerp(8f, -4f, drawU), opacity: 1f);
+                    float armDeg = Mathf.Lerp(-36f, 24f, drawU * drawU * (3f - 2f * drawU));
+                    p1.SetIntroPose("victory", 0.08f + drawU * 0.54f, riderWeight: 1.0f, armRaiseDeg: armDeg, torsoLeanDeg: Mathf.Lerp(10f, -5f, drawU), opacity: 1f);
                     p1.UpdateVisuals(0.016f, 0f, false, 1f);
                     p1.ApplyPostAnimationPoseImmediate();
                 }
-                vfx?.SpawnSlash3D(new Vector3(hx + 0.72f, 2.02f, 0.02f), Quaternion.Euler(-12f, 0f, -24f), crimsonHdr, scale: 1.48f, duration: 0.42f, wide: true);
-                vfx?.SpawnStateRing(new Vector3(hx + 0.24f, 1.72f, 0.04f), crimsonHdr, 0.55f, 2.25f, 0.40f);
-                vfx?.SpawnSparkImpact(new Vector3(hx + 0.80f, 1.96f, 0f), crimsonGoldHdr, 1.65f, 0.40f, heavy: true);
+                vfx?.SpawnSlash3D(new Vector3(hx + 1.15f, 1.82f, -0.04f), Quaternion.Euler(-16f, 0f, -22f), crimsonHdr, scale: 1.18f, duration: 0.42f, wide: true);
+                vfx?.SpawnSparkImpact(new Vector3(hx + 1.08f, 1.86f, -0.04f), crimsonGoldHdr, 1.45f, 0.40f, heavy: true);
                 vfx?.SpawnShadowSmokePlume(new Vector3(hx - 0.90f, 0.20f, 0.14f), new Color(1.25f, 0.68f, 0.28f, 0.72f), smokeCount: 8, emberCount: 14, spreadRadius: 0.42f);
             }
             else if (special == ScenarioSpecial.XuXiaoDismountDraw)
@@ -1808,7 +1807,7 @@ namespace BladeRift.SF4.Editor
                 Color crimsonHdr = new Color(2.55f, 0.22f, 0.08f, 1f);
                 vfx?.SpawnGroundFissure(new Vector3(-1.18f, 0f, 0f), 1f, crimsonGoldHdr, 1.42f, 1.50f);
                 vfx?.SpawnGroundImpactDust(new Vector3(-1.18f, 0.05f, 0f), crimsonGoldHdr, 1.25f);
-                vfx?.SpawnSparkImpact(new Vector3(-0.92f, 0.62f, 0f), crimsonHdr, 1.55f, 0.40f, heavy: true);
+                vfx?.SpawnSparkImpact(new Vector3(-0.92f, 0.62f, 0f), crimsonHdr, 1.40f, 0.36f, heavy: true);
                 vfx?.SpawnShadowSmokePlume(new Vector3(stopHorseX, 1.08f, 0.10f), crimsonGoldHdr, smokeCount: 14, emberCount: 22, spreadRadius: 0.75f);
             }
             else if (special == ScenarioSpecial.WuYongRetainerAndXuXiaoChain)
@@ -1827,8 +1826,8 @@ namespace BladeRift.SF4.Editor
                 // Dark-fantasy molten bronze-gold gauntlet shock ring + charcoal shadow smoke + fiery iron shackle clash sparks (ZERO neon blue!)
                 vfx?.SpawnStateRing(p0 + new Vector3(-0.04f, 0f, -0.05f), forgeGold, 0.08f, 0.34f, 0.26f);
                 vfx?.SpawnShadowSmokePlume((p0 + p3) * 0.5f, forgeGold, smokeCount: 5, emberCount: 14, spreadRadius: 0.34f);
-                vfx?.SpawnStateRing(p3 + new Vector3(0f, 0f, -0.05f), forgeGold, 0.16f, 0.72f, 0.30f);
-                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, -0.06f), forgeGold * 1.35f, 1.40f, 0.36f, heavy: true);
+                vfx?.SpawnStateRing(p3 + new Vector3(0f, 0f, -0.05f), forgeGold, 0.16f, 0.62f, 0.26f);
+                vfx?.SpawnSparkImpact(p3 + new Vector3(0.18f, 0.05f, -0.06f), forgeGold * 1.35f, 1.20f, 0.34f, heavy: true);
 
                 // Center-Arena Oni-Kabuto Puppet executing compact crossed Twin-Slash Sneak Ambush right at Odachi tip!
                 vfx?.SpawnSlash3D(new Vector3(0.86f, 1.22f, 0.62f), Quaternion.Euler(22f, 0f, -28f), wSig * 1.25f, 0.44f, 0.28f, wide: false);
@@ -1850,7 +1849,7 @@ namespace BladeRift.SF4.Editor
                 }
                 Vector3 clashPt = new Vector3(0.20f, 1.24f, 0f);
                 vfx?.SpawnParryBurst(clashPt);
-                vfx?.SpawnSparkImpact(clashPt, new Color(3.6f, 2.5f, 0.95f, 1f), 1.45f, 0.34f, heavy: true);
+                vfx?.SpawnSparkImpact(clashPt, new Color(3.6f, 2.5f, 0.95f, 1f), 1.35f, 0.32f, heavy: true);
                 p2.TriggerGuardImpactFlash();
                 p2.UpdateVisuals(0.016f, 0f, false, 1f);
             }
@@ -1872,7 +1871,7 @@ namespace BladeRift.SF4.Editor
                 // Liu Quanwei Shadow Beast: Compact Ferocious Triple Indigo-Violet Claw Rip + Dual-Layer 3D Jagged Abyssal Lightning!
                 vfx?.SpawnBeastClawRip(beastPos + Vector3.up * 1.08f, -1f, heavy: true);
                 vfx?.SpawnLightning(beastPos + new Vector3(-0.14f, 1.52f, -0.08f), beastSig * 1.45f, 2.85f, 0.44f);
-                vfx?.SpawnStateRing(beastPos + Vector3.up * 1.12f, new Color(1.45f, 0.45f, 3.2f, 1f), 0.24f, 1.25f, 0.36f);
+                vfx?.SpawnStateRing(beastPos + Vector3.up * 1.12f, new Color(1.45f, 0.45f, 3.2f, 1f), 0.24f, 1.05f, 0.34f);
             }
             else if (special == ScenarioSpecial.GuardBreakKickAndArmor)
             {
@@ -1897,7 +1896,7 @@ namespace BladeRift.SF4.Editor
             }
             else if (special == ScenarioSpecial.KnockdownAndImpaleSlam)
             {
-                // Shot 14: Drive REAL runtime KnockdownTicks prone dwell on P2 so lowSoleY lift is bypassed and P2 lies FLAT on the flagstones!
+                // Shot 14: Drive REAL runtime KnockdownTicks prone dwell on P2 so P2 lies FLAT on the flagstones!
                 p2.KnockdownInitialTicks = 80;
                 p2.KnockdownTicks = 44; // Middle of flat prone dwell (knockdown 0.94)
                 p2.SyncLocomotionAnimation(0, false, false, 0f);
@@ -1910,9 +1909,8 @@ namespace BladeRift.SF4.Editor
                     failures.Add($"Shot 14 Knockdown FAILED: Knocked-down fighter pelvis hovered at {kdPelvisY:F3}m (expected <= 0.46m)!");
                 }
                 Color wSig = SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong);
-                vfx?.SpawnGroundFissure(p2.transform.position, 1f, wSig, 1.35f, 1.85f);
-                vfx?.SpawnGroundImpactDust(p2.transform.position + Vector3.up * 0.05f, wSig, 1.30f);
-                vfx?.SpawnStateRing(p2.transform.position + Vector3.up * 0.08f, wSig * 1.35f, 0.25f, 1.55f, 0.34f);
+                vfx?.SpawnGroundFissure(p2.transform.position, 1f, wSig, 1.32f, 1.85f);
+                vfx?.SpawnGroundImpactDust(p2.transform.position + Vector3.up * 0.05f, wSig, 1.25f);
             }
 
             if (vfx != null)

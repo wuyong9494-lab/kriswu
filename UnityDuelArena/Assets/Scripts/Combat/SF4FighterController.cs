@@ -1458,9 +1458,8 @@ namespace BladeRift.SF4
             for (int r = 0; r <= rows; r++)
             {
                 float v = (float)r / rows; // 0 = shoulder clasp, 1 = ankle hem
-                float y = -v * capeLen;
-                float halfW = Mathf.Lerp(0.25f, 0.49f, Mathf.Pow(v, 0.82f));
-                float baseBackZ = -v * 0.21f;
+                float halfW = Mathf.Lerp(0.24f, 0.48f, Mathf.Pow(v, 0.85f));
+                float baseBackZ = -v * 0.22f;
 
                 // Smooth linear blend between adjacent vertical cape bones
                 float bf = v * (boneCount - 1);
@@ -1474,20 +1473,25 @@ namespace BladeRift.SF4
                     float u = (float)c / cols; // 0..1 across width
                     float sx = (u * 2f - 1f);
                     float x = sx * halfW;
-                    // Curve outer shoulders slightly forward to hug pauldrons; drape rich 4-fold pleats lower down
-                    float shoulderWrap = (1f - v) * (sx * sx) * 0.085f;
-                    float pleats = Mathf.Sin(u * Mathf.PI * 4.0f) * 0.030f * Mathf.SmoothStep(0f, 1f, v);
-                    float z = baseBackZ + shoulderWrap + pleats;
+                    // Sculpted swallowtail/curved medieval hem taper (longer royal center, natural drape lift at sides)
+                    float hemCurve = 1.0f - 0.11f * (sx * sx) * v;
+                    float y = -v * capeLen * hemCurve;
+                    // Curve outer shoulders forward to hug pauldrons; deep 5-fold sculptural vertical cloth pleats below
+                    float shoulderWrap = (1f - v) * (sx * sx) * 0.088f;
+                    float edgeCurl = v * (sx * sx) * 0.045f;
+                    float pleats = Mathf.Sin(u * Mathf.PI * 5.0f) * 0.048f * Mathf.SmoothStep(0f, 1f, v);
+                    float z = baseBackZ + shoulderWrap + edgeCurl + pleats;
 
                     int idxOut = r * (cols + 1) + c;
                     int idxIn = gridVerts + idxOut;
 
+                    float foldSlope = Mathf.Cos(u * Mathf.PI * 5.0f) * 0.34f * v;
                     verts[idxOut] = new Vector3(x, y, z - 0.004f);
-                    norms[idxOut] = new Vector3(sx * 0.18f, 0.06f, -1f).normalized;
+                    norms[idxOut] = new Vector3(sx * 0.18f + foldSlope, 0.06f, -1f).normalized;
                     uvs[idxOut] = new Vector2(u, 1f - v);
 
                     verts[idxIn] = new Vector3(x, y, z + 0.004f);
-                    norms[idxIn] = new Vector3(-sx * 0.18f, -0.06f, 1f).normalized;
+                    norms[idxIn] = new Vector3(-sx * 0.18f - foldSlope, -0.06f, 1f).normalized;
                     uvs[idxIn] = new Vector2(u, 1f - v);
 
                     var bw = new BoneWeight { boneIndex0 = b0, weight0 = w0, boneIndex1 = b1, weight1 = w1 };
@@ -1533,20 +1537,20 @@ namespace BladeRift.SF4
             Shader pbr = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
             var outerMat = new Material(pbr) { name = "SF4_XuXiao_PaladinCapeOuterMat" };
             outerMat.SetTexture("_BaseMap", capeTex);
-            outerMat.SetColor("_BaseColor", new Color(0.96f, 0.94f, 0.89f, 1f));
-            outerMat.SetFloat("_Metallic", 0.08f);
-            outerMat.SetFloat("_Roughness", 0.58f);
-            outerMat.SetColor("_RimColor", new Color(0.98f, 0.88f, 0.62f, 1f));
-            outerMat.SetFloat("_RimIntensity", 0.24f);
+            outerMat.SetColor("_BaseColor", new Color(0.90f, 0.87f, 0.81f, 1f));
+            outerMat.SetFloat("_Metallic", 0.06f);
+            outerMat.SetFloat("_Roughness", 0.74f);
+            outerMat.SetColor("_RimColor", new Color(0.96f, 0.84f, 0.56f, 1f));
+            outerMat.SetFloat("_RimIntensity", 0.14f);
             outerMat.SetFloat("_Cull", 0f);
             paladinCapeOwnedAssets.Add(outerMat);
 
             var innerMat = new Material(pbr) { name = "SF4_XuXiao_PaladinCapeInnerMat" };
-            innerMat.SetColor("_BaseColor", new Color(0.56f, 0.07f, 0.07f, 1f));
-            innerMat.SetFloat("_Metallic", 0.05f);
-            innerMat.SetFloat("_Roughness", 0.68f);
-            innerMat.SetColor("_RimColor", new Color(0.95f, 0.30f, 0.16f, 1f));
-            innerMat.SetFloat("_RimIntensity", 0.20f);
+            innerMat.SetColor("_BaseColor", new Color(0.50f, 0.06f, 0.06f, 1f));
+            innerMat.SetFloat("_Metallic", 0.04f);
+            innerMat.SetFloat("_Roughness", 0.76f);
+            innerMat.SetColor("_RimColor", new Color(0.92f, 0.28f, 0.14f, 1f));
+            innerMat.SetFloat("_RimIntensity", 0.15f);
             innerMat.SetFloat("_Cull", 0f);
             paladinCapeOwnedAssets.Add(innerMat);
 
@@ -1563,9 +1567,9 @@ namespace BladeRift.SF4
 
             // Two gleaming 24k gold shoulder clasp medallions anchoring the cape cleanly onto the white pauldrons
             var claspMat = new Material(pbr) { name = "SF4_XuXiao_PaladinCapeClaspMat" };
-            claspMat.SetColor("_BaseColor", new Color(0.92f, 0.74f, 0.30f, 1f));
-            claspMat.SetFloat("_Metallic", 0.90f);
-            claspMat.SetFloat("_Roughness", 0.22f);
+            claspMat.SetColor("_BaseColor", new Color(0.88f, 0.69f, 0.26f, 1f));
+            claspMat.SetFloat("_Metallic", 0.88f);
+            claspMat.SetFloat("_Roughness", 0.24f);
             paladinCapeOwnedAssets.Add(claspMat);
 
             for (int side = -1; side <= 1; side += 2)
@@ -1596,41 +1600,73 @@ namespace BladeRift.SF4
                 filterMode = FilterMode.Bilinear
             };
             Color[] cols = new Color[size * size];
-            Color ivory = new Color(0.95f, 0.93f, 0.88f, 1f);
-            Color ivoryFold = new Color(0.86f, 0.83f, 0.78f, 1f);
-            Color gold = new Color(0.88f, 0.69f, 0.25f, 1f);
-            Color crimsonTrim = new Color(0.62f, 0.09f, 0.09f, 1f);
+            Color ivory = new Color(0.90f, 0.87f, 0.81f, 1f);
+            Color ivoryShade = new Color(0.68f, 0.64f, 0.58f, 1f);
+            Color hemDust = new Color(0.58f, 0.54f, 0.49f, 1f);
+            Color burnishedGold = new Color(0.76f, 0.58f, 0.22f, 1f);
+            Color darkGoldEdge = new Color(0.42f, 0.30f, 0.10f, 1f);
+            Color crimsonTrim = new Color(0.52f, 0.07f, 0.07f, 1f);
 
             for (int y = 0; y < size; y++)
             {
                 float v = (y + 0.5f) / size; // 0 = bottom hem, 1 = shoulder collar
+                float bottomWeather = Mathf.Clamp01(1f - v * 3.8f); // Subtle battlefield weathering near lower hem
                 for (int x = 0; x < size; x++)
                 {
                     float u = (x + 0.5f) / size;
                     float edgeDist = Mathf.Min(u, 1f - u);
-                    float weave = 0.5f + 0.5f * Mathf.Sin(u * 90f) * Mathf.Cos(v * 90f);
-                    Color c = Color.Lerp(ivoryFold, ivory, 0.58f + 0.42f * weave);
 
-                    // Ornate 24k Gold brocade border along sides & royal hem + subtle crimson inner piping
-                    bool outerGoldBorder = edgeDist < 0.055f || v < 0.075f || v > 0.955f;
-                    bool innerCrimsonLine = (edgeDist >= 0.055f && edgeDist < 0.072f) || (v >= 0.075f && v < 0.095f);
-                    bool secondaryGoldFiligree = (v >= 0.115f && v < 0.132f && edgeDist > 0.072f);
+                    // Heavy woven linen + natural vertical 5-fold drapery shading so cape reads as sculpted cloth from every angle!
+                    float foldAO = 0.5f + 0.5f * Mathf.Sin(u * Mathf.PI * 5.0f);
+                    float fineWeave = 0.5f + 0.5f * Mathf.Sin(u * 130f) * Mathf.Cos(v * 130f);
+                    float clothShade = Mathf.Lerp(0.32f, 1.0f, foldAO * 0.72f + fineWeave * 0.28f);
+                    Color c = Color.Lerp(ivoryShade, ivory, clothShade);
+                    c = Color.Lerp(c, hemDust, bottomWeather * 0.38f);
 
-                    // Centered royal Legion Paladin cross emblem on upper back of cape
+                    // Refined antique burnished-gold border + royal crimson inner piping + dark-gold embroidery seam
+                    bool outerGoldBorder = edgeDist < 0.036f || v < 0.052f || v > 0.962f;
+                    bool goldSeam = (edgeDist >= 0.036f && edgeDist < 0.044f) || (v >= 0.052f && v < 0.062f);
+                    bool innerCrimsonLine = (edgeDist >= 0.044f && edgeDist < 0.062f) || (v >= 0.062f && v < 0.082f);
+                    bool lowerFiligree = (v >= 0.105f && v < 0.118f && edgeDist > 0.062f);
+                    float filigreeNotch = Mathf.Sin(u * Mathf.PI * 18f);
+
+                    // Subtle heraldic paladin diamond/flared crest (burnished antique gold with dark border & crimson core)
                     float du = Mathf.Abs(u - 0.5f);
                     float dv = v - 0.58f;
-                    bool emblemVert = du < 0.022f && dv > -0.18f && dv < 0.16f;
-                    bool emblemHorz = Mathf.Abs(dv - 0.03f) < 0.024f && du < 0.11f;
-                    bool emblemDiamond = (du * 1.4f + Mathf.Abs(dv - 0.03f)) < 0.065f;
+                    float flareV = 0.014f + 0.024f * Mathf.Pow(Mathf.Clamp01(Mathf.Abs(dv) / 0.17f), 2.2f);
+                    float flareH = 0.014f + 0.022f * Mathf.Pow(Mathf.Clamp01(du / 0.105f), 2.2f);
+                    bool crestVert = du < flareV && dv > -0.17f && dv < 0.15f;
+                    bool crestHorz = Mathf.Abs(dv - 0.02f) < flareH && du < 0.105f;
+                    bool crestOutline = (du < flareV + 0.008f && dv > -0.178f && dv < 0.158f)
+                        || (Mathf.Abs(dv - 0.02f) < flareH + 0.008f && du < 0.113f);
+                    bool crestCore = (du * 1.45f + Mathf.Abs(dv - 0.02f)) < 0.042f;
 
-                    if (outerGoldBorder || secondaryGoldFiligree || emblemVert || emblemHorz)
+                    float foldMul = 0.72f + 0.28f * foldAO;
+                    if (outerGoldBorder || (lowerFiligree && filigreeNotch > -0.25f))
                     {
-                        c = gold;
+                        c = burnishedGold * foldMul;
                     }
-                    else if (innerCrimsonLine || emblemDiamond)
+                    else if (goldSeam)
                     {
-                        c = crimsonTrim;
+                        c = darkGoldEdge * foldMul;
                     }
+                    else if (innerCrimsonLine)
+                    {
+                        c = crimsonTrim * foldMul;
+                    }
+                    else if (crestCore)
+                    {
+                        c = crimsonTrim * foldMul;
+                    }
+                    else if (crestVert || crestHorz)
+                    {
+                        c = burnishedGold * foldMul;
+                    }
+                    else if (crestOutline)
+                    {
+                        c = darkGoldEdge * foldMul;
+                    }
+                    c.a = 1f;
                     cols[y * size + x] = c;
                 }
             }

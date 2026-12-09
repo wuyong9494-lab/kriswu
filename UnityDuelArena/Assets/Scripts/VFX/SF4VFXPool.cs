@@ -422,17 +422,22 @@ namespace BladeRift.SF4
                 }
             }
 
-            Color coreGlow = Color.Lerp(new Color(2.8f, 1.95f, 1.05f, 1f), ClampHdrSaturation(hdrTint, 2.2f), 0.25f);
-            SpawnFlipbook(flashCorePool, burstPos, coreGlow, 0.14f, heavy ? 0.32f : 0.22f, 0.14f, Vector3.zero);
-            SpawnShockwaveDistortion(pos, hdrTint, maxScale: heavy ? 0.92f : 0.52f, duration: heavy ? 0.22f : 0.15f);
+            Color coreGlow = Color.Lerp(new Color(2.8f, 1.95f, 1.05f, 1f), ClampHdrSaturation(hdrTint, 2.0f), 0.22f);
+            SpawnFlipbook(flashCorePool, burstPos, coreGlow, 0.12f, heavy ? 0.28f : 0.18f, 0.13f, Vector3.zero);
+            if (heavy)
+            {
+                SpawnShockwaveDistortion(pos, Color.Lerp(hdrTint, Color.white, 0.35f), maxScale: 0.56f, duration: 0.16f);
+            }
         }
 
         /// <summary>Grounded impact dust ring & wispy debris cloud for knockdowns, slams & heavy landings!</summary>
         public void SpawnGroundImpactDust(Vector3 groundPos, Color accentTint, float scale = 1.25f)
         {
-            Vector3 p = new Vector3(groundPos.x, 0.06f, groundPos.z);
-            SpawnShockwaveDistortion(p, accentTint, maxScale: scale * 1.18f, duration: 0.28f);
-            SpawnShadowSmokePlume(p + Vector3.up * 0.18f, new Color(0.55f, 0.48f, 0.40f, 1f), smokeCount: 8, emberCount: 6, spreadRadius: 0.48f * scale);
+            _ = accentTint;
+            Vector3 p = new Vector3(groundPos.x, 0.05f, groundPos.z);
+            // Authentic dusty stone shock ripple (warm sandstone-ash, NEVER a glowing neon floor frisbee!)
+            SpawnShockwaveDistortion(p, new Color(0.82f, 0.74f, 0.62f, 0.72f), maxScale: scale * 0.80f, duration: 0.24f);
+            SpawnShadowSmokePlume(p + Vector3.up * 0.16f, new Color(0.62f, 0.54f, 0.44f, 1f), smokeCount: 12, emberCount: 6, spreadRadius: 0.52f * scale);
         }
 
         public void SpawnInkCloud(Vector3 pos, Color tint, float scale = 1.2f, float duration = 0.52f, Vector3 velocity = default)
@@ -539,8 +544,8 @@ namespace BladeRift.SF4
                 beam.go.SetActive(true);
                 beam.active = true;
             }
-            SpawnShockwaveDistortion(new Vector3(casterPos.x, 0.06f, casterPos.z), sig, maxScale: 1.75f, duration: 0.34f);
-            SpawnSparkImpact(casterPos + Vector3.up * 1.14f, sig, scale: 1.45f, duration: 0.38f, heavy: true);
+            SpawnShockwaveDistortion(new Vector3(casterPos.x, 0.06f, casterPos.z), sig, maxScale: 1.05f, duration: 0.28f);
+            SpawnSparkImpact(casterPos + Vector3.up * 1.14f, sig, scale: 1.35f, duration: 0.36f, heavy: true);
             SpawnShadowSmokePlume(casterPos + Vector3.up * 1.0f, sig, smokeCount: 10, emberCount: 14, spreadRadius: 0.72f);
             if (hero == HeroId.XuXiao || hero == HeroId.LiuQuanwei)
             {
@@ -573,7 +578,7 @@ namespace BladeRift.SF4
 
         public void SpawnStateRing(Vector3 pos, Color hdrColor, float startScale = 0.22f, float endScale = 1.10f, float duration = 0.26f)
         {
-            SpawnFlipbook(ringPool, pos + new Vector3(0f, 0f, -0.32f), ClampHdrSaturation(hdrColor, 2.40f), startScale, endScale, duration, Vector3.zero);
+            SpawnFlipbook(ringPool, pos + new Vector3(0f, 0f, -0.32f), ClampHdrSaturation(hdrColor, 1.95f), startScale, endScale * 0.84f, duration, Vector3.zero);
         }
 
         public void SpawnKickWindArc(Vector3 footPos, float facing, MoveId kickMove)
@@ -612,9 +617,9 @@ namespace BladeRift.SF4
         public void SpawnParryBurst(Vector3 contactPt)
         {
             Color parryCyan = new Color(0.45f, 1.85f, 2.40f, 1f);
-            SpawnStateRing(contactPt, parryCyan, 0.20f, 1.12f, 0.24f);
-            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(1.4f, 2.3f, 2.8f, 1f), 0.18f, 0.46f, 0.18f, Vector3.zero);
-            SpawnShockwaveDistortion(contactPt, parryCyan, maxScale: 1.02f, duration: 0.20f);
+            SpawnStateRing(contactPt, parryCyan, 0.18f, 0.96f, 0.22f);
+            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(1.4f, 2.3f, 2.8f, 1f), 0.16f, 0.42f, 0.16f, Vector3.zero);
+            SpawnShockwaveDistortion(contactPt, parryCyan, maxScale: 0.72f, duration: 0.18f);
             EmitDirectionalSparks(contactPt, Vector3.zero, radial: true, count: 24, minSpeed: 4.5f, maxSpeed: 10.0f,
                 colA: new Color(0.72f, 0.96f, 1.0f, 1f), colB: new Color(0.28f, 0.72f, 1.0f, 1f));
         }
@@ -622,9 +627,9 @@ namespace BladeRift.SF4
         public void SpawnGuardBreakShatter(Vector3 contactPt, float pushDir)
         {
             Color breakCrimson = new Color(2.45f, 0.22f, 0.10f, 1f);
-            SpawnStateRing(contactPt, breakCrimson, 0.22f, 1.24f, 0.28f);
-            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(2.8f, 0.48f, 0.16f, 1f), 0.20f, 0.48f, 0.20f, Vector3.zero);
-            SpawnShockwaveDistortion(contactPt, breakCrimson, maxScale: 1.15f, duration: 0.24f);
+            SpawnStateRing(contactPt, breakCrimson, 0.20f, 1.04f, 0.26f);
+            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(2.8f, 0.48f, 0.16f, 1f), 0.18f, 0.44f, 0.18f, Vector3.zero);
+            SpawnShockwaveDistortion(contactPt, breakCrimson, maxScale: 0.78f, duration: 0.20f);
             EmitDirectionalSparks(contactPt, new Vector3(pushDir, 0.25f, 0f), radial: false, count: 30, minSpeed: 4.8f, maxSpeed: 11.5f,
                 colA: new Color(1.0f, 0.56f, 0.18f, 1f), colB: new Color(1.0f, 0.14f, 0.04f, 1f));
         }
@@ -632,9 +637,9 @@ namespace BladeRift.SF4
         public void SpawnBladeClashExplosion(Vector3 clashPt)
         {
             Color clashGold = new Color(2.45f, 1.75f, 0.58f, 1f);
-            SpawnStateRing(clashPt, clashGold, 0.16f, 1.12f, 0.24f);
-            SpawnFlipbook(flashCorePool, clashPt + new Vector3(0f, 0f, -0.38f), new Color(2.8f, 2.25f, 1.25f, 1f), 0.20f, 0.52f, 0.18f, Vector3.zero);
-            SpawnShockwaveDistortion(clashPt, clashGold, maxScale: 1.12f, duration: 0.22f);
+            SpawnStateRing(clashPt, clashGold, 0.16f, 0.96f, 0.22f);
+            SpawnFlipbook(flashCorePool, clashPt + new Vector3(0f, 0f, -0.38f), new Color(2.8f, 2.25f, 1.25f, 1f), 0.18f, 0.46f, 0.16f, Vector3.zero);
+            SpawnShockwaveDistortion(clashPt, clashGold, maxScale: 0.76f, duration: 0.18f);
             EmitDirectionalSparks(clashPt, Vector3.up * 0.55f, radial: true, count: 32, minSpeed: 5.2f, maxSpeed: 12.2f,
                 colA: new Color(1.0f, 0.96f, 0.72f, 1f), colB: new Color(1.0f, 0.50f, 0.10f, 1f));
         }
