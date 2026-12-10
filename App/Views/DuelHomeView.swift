@@ -1,7 +1,4 @@
 import SwiftUI
-
-/// The landscape lobby keeps the stage continuous and the three local play
-/// actions outside every scroll view. Enlarged accessibility text uses the
 /// stacked, scrollable layout instead of clipping the side panels.
 struct DuelHomeView: View {
     @Environment(\.dismiss) private var dismiss
@@ -100,7 +97,10 @@ struct DuelHomeView: View {
             onCycleSquadReserve: { cycleSquadReserve(slot: $0) },
             onStart: { start($0) },
             onStartRiftTower: { startRiftTower() },
-            onOpenNetworkEntry: openNetworkEntry
+            onOpenNetworkEntry: openNetworkEntry,
+            onStartCouch2P: startCouchTwoPlayer,
+            onStartRemoteQuick: { startRemoteOnlineMatch(inviteFriend: false) },
+            onStartRemoteInvite: { startRemoteOnlineMatch(inviteFriend: true) }
         )
         .modifier(
             DuelLobbyPrewarmModifier(
@@ -255,6 +255,77 @@ struct DuelHomeView: View {
         releaseShowroomPreparation()
         match = selected
     }
+
+    private func startCouchTwoPlayer() {
+        let resolvedStage: DuelStageTheme = stageSelection.resolve()
+        let p0Talent = heroTalents[hero] ?? .standard
+        let p1Talent = heroTalents[selectedOpponent] ?? .standard
+        guard match == nil, !showingNetworkEntry,
+              let base = roster.setup(hero: hero, preferredOpponent: opponentHero,
+                                      difficulty: difficulty, mode: .versus,
+                                      matchFormat: .solo1v1,
+                                      talents: [p0Talent, p1Talent],
+                                      squadRosters: [[], []],
+                                      stageTheme: resolvedStage) else { return }
+        let setup = DuelSetup(
+            hero: base.hero,
+            difficulty: base.difficulty,
+            mode: .versus,
+            originalWeapons: false,
+            opponentHero: base.opponentHero,
+            matchFormat: .solo1v1,
+            talents: base.talents,
+            squadRosters: base.squadRosters,
+            stageTheme: base.stageTheme,
+            roundsToWin: base.roundsToWin,
+            p2ControlMode: 1,
+            localPlayerSeat: 0
+        )
+        let selected = SelectedMatch(setup: setup, index: verifiedIndex?.reservingShowroomModel(for: setup.hero))
+        releaseShowroomPreparation()
+        match = selected
+    }
+
+    private func startRemoteOnlineMatch(inviteFriend: Bool) {
+        let resolvedStage: DuelStageTheme = stageSelection.resolve()
+        let p0Talent = heroTalents[hero] ?? .standard
+        let p1Talent = heroTalents[selectedOpponent] ?? .standard
+        guard match == nil, !showingNetworkEntry,
+              let base = roster.setup(hero: hero, preferredOpponent: opponentHero,
+                                      difficulty: difficulty, mode: .versus,
+                                      matchFormat: .solo1v1,
+                                      talents: [p0Talent, p1Talent],
+                                      squadRosters: [[], []],
+                                      stageTheme: resolvedStage) else { return }
+        let isModern = DuelControlPreferences.shared.controlStyle == .modern
+        DuelRemoteOnlineService.shared.onRemoteMatchReady = { seat, remoteHeroRaw, _ in
+            let opp = DuelGame.Hero(rawValue: remoteHeroRaw) ?? base.opponentHero
+            let p1 = seat == 0 ? base.hero : opp
+            let p2 = seat == 0 ? opp : base.hero
+            let setup = DuelSetup(
+                hero: p1,
+                difficulty: base.difficulty,
+                mode: .versus,
+                originalWeapons: false,
+                opponentHero: p2,
+                matchFormat: .solo1v1,
+                talents: base.talents,
+                squadRosters: base.squadRosters,
+                stageTheme: base.stageTheme,
+                roundsToWin: base.roundsToWin,
+                p2ControlMode: 2,
+                localPlayerSeat: seat
+            )
+            let selected = SelectedMatch(setup: setup, index: verifiedIndex?.reservingShowroomModel(for: setup.hero))
+            releaseShowroomPreparation()
+            match = selected
+        }
+        if inviteFriend {
+            DuelRemoteOnlineService.shared.presentInviteMatchmaker(localHeroRaw: base.hero.rawValue, isModern: isModern)
+        } else {
+            DuelRemoteOnlineService.shared.startQuickMatch(localHeroRaw: base.hero.rawValue, isModern: isModern)
+        }
+    }
 }
 
 private enum DuelLobbyCopy {
@@ -327,6 +398,9 @@ private struct DuelLobbySurfaceHostView: View {
     let onStart: (DuelGame.Mode) -> Void
     let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
+    let onStartCouch2P: () -> Void
+    let onStartRemoteQuick: () -> Void
+    let onStartRemoteInvite: () -> Void
 
     var body: some View {
         DuelLobbyViewportView(
@@ -361,7 +435,10 @@ private struct DuelLobbySurfaceHostView: View {
             onCycleSquadReserve: onCycleSquadReserve,
             onStart: onStart,
             onStartRiftTower: onStartRiftTower,
-            onOpenNetworkEntry: onOpenNetworkEntry
+            onOpenNetworkEntry: onOpenNetworkEntry,
+            onStartCouch2P: onStartCouch2P,
+            onStartRemoteQuick: onStartRemoteQuick,
+            onStartRemoteInvite: onStartRemoteInvite
         )
         .coordinateSpace(name: "duel.lobby.layout")
         .sheet(isPresented: $showingHeroPreview) {
@@ -446,6 +523,9 @@ private struct DuelLobbyViewportView: View {
     let onStart: (DuelGame.Mode) -> Void
     let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
+    let onStartCouch2P: () -> Void
+    let onStartRemoteQuick: () -> Void
+    let onStartRemoteInvite: () -> Void
 
     var body: some View {
         GeometryReader { geometry in
@@ -515,7 +595,10 @@ private struct DuelLobbyViewportView: View {
                         onCycleSquadReserve: onCycleSquadReserve,
                         onStart: onStart,
                         onStartRiftTower: onStartRiftTower,
-                        onOpenNetworkEntry: onOpenNetworkEntry
+                        onOpenNetworkEntry: onOpenNetworkEntry,
+                        onStartCouch2P: onStartCouch2P,
+                        onStartRemoteQuick: onStartRemoteQuick,
+                        onStartRemoteInvite: onStartRemoteInvite
                     )
                 } else {
                     DuelLobbyStackedScrollView(
@@ -548,7 +631,10 @@ private struct DuelLobbyViewportView: View {
                         onCycleSquadReserve: onCycleSquadReserve,
                         onStart: onStart,
                         onStartRiftTower: onStartRiftTower,
-                        onOpenNetworkEntry: onOpenNetworkEntry
+                        onOpenNetworkEntry: onOpenNetworkEntry,
+                        onStartCouch2P: onStartCouch2P,
+                        onStartRemoteQuick: onStartRemoteQuick,
+                        onStartRemoteInvite: onStartRemoteInvite
                     )
                 }
             }
@@ -653,6 +739,9 @@ private struct DuelLobbyLandscapeView: View {
     let onStart: (DuelGame.Mode) -> Void
     let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
+    let onStartCouch2P: () -> Void
+    let onStartRemoteQuick: () -> Void
+    let onStartRemoteInvite: () -> Void
 
     var body: some View {
         let legacyWidth = min(198, max(154, width * 0.215))
@@ -731,7 +820,10 @@ private struct DuelLobbyLandscapeView: View {
                         bronze: bronze,
                         onCycleSquadReserve: onCycleSquadReserve,
                         onStartRiftTower: onStartRiftTower,
-                        onOpenNetworkEntry: onOpenNetworkEntry
+                        onOpenNetworkEntry: onOpenNetworkEntry,
+                        onStartCouch2P: onStartCouch2P,
+                        onStartRemoteQuick: onStartRemoteQuick,
+                        onStartRemoteInvite: onStartRemoteInvite
                     )
                 }
                 .scrollIndicators(.hidden)
@@ -879,6 +971,9 @@ private struct DuelLobbyActionsCardView: View {
     let onCycleSquadReserve: (Int) -> Void
     let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
+    let onStartCouch2P: () -> Void
+    let onStartRemoteQuick: () -> Void
+    let onStartRemoteInvite: () -> Void
     @State private var showingMatchConfigSheet = false
 
     var body: some View {
@@ -904,8 +999,18 @@ private struct DuelLobbyActionsCardView: View {
                 selectedOpponent: selectedOpponent,
                 usesOriginalWeapons: usesOriginalWeapons,
                 canStart: canStart,
-                onOpenNetworkEntry: onOpenNetworkEntry
+                onOpenNetworkEntry: onOpenNetworkEntry,
+                onStartCouch2P: onStartCouch2P,
+                onStartRemoteQuick: onStartRemoteQuick,
+                onStartRemoteInvite: onStartRemoteInvite
             )
+            if !usesOriginalWeapons {
+                DuelLobbySF6QuickModesBar(
+                    onStartCouch2P: onStartCouch2P,
+                    onStartRemoteQuick: onStartRemoteQuick,
+                    onStartRemoteInvite: onStartRemoteInvite
+                )
+            }
             if !usesOriginalWeapons {
                 let talentCount = DuelLobbyCopy.activeTalentCount(for: hero, in: heroTalents)
                 HStack(spacing: 6) {
@@ -1054,6 +1159,9 @@ private struct DuelLobbyStackedScrollView: View {
     let onStart: (DuelGame.Mode) -> Void
     let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
+    let onStartCouch2P: () -> Void
+    let onStartRemoteQuick: () -> Void
+    let onStartRemoteInvite: () -> Void
 
     var body: some View {
         ScrollView {
@@ -1107,7 +1215,10 @@ private struct DuelLobbyStackedScrollView: View {
                     onCycleSquadReserve: onCycleSquadReserve,
                     onStart: onStart,
                     onStartRiftTower: onStartRiftTower,
-                    onOpenNetworkEntry: onOpenNetworkEntry
+                    onOpenNetworkEntry: onOpenNetworkEntry,
+                    onStartCouch2P: onStartCouch2P,
+                    onStartRemoteQuick: onStartRemoteQuick,
+                    onStartRemoteInvite: onStartRemoteInvite
                 )
             }
             .padding(16)
@@ -1193,6 +1304,9 @@ private struct DuelLobbyStackedActionsView: View {
     let onStart: (DuelGame.Mode) -> Void
     let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
+    let onStartCouch2P: () -> Void
+    let onStartRemoteQuick: () -> Void
+    let onStartRemoteInvite: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1273,7 +1387,10 @@ private struct DuelLobbyStackedActionsView: View {
                 selectedOpponent: selectedOpponent,
                 usesOriginalWeapons: usesOriginalWeapons,
                 canStart: canStart,
-                onOpenNetworkEntry: onOpenNetworkEntry
+                onOpenNetworkEntry: onOpenNetworkEntry,
+                onStartCouch2P: onStartCouch2P,
+                onStartRemoteQuick: onStartRemoteQuick,
+                onStartRemoteInvite: onStartRemoteInvite
             )
             DuelLobbySkillHelpView(
                 hero: hero,
@@ -1889,6 +2006,9 @@ private struct DuelLobbyNetworkEntryButtonView: View {
     let usesOriginalWeapons: Bool
     let canStart: Bool
     let onOpenNetworkEntry: () -> Void
+    let onStartCouch2P: () -> Void
+    let onStartRemoteQuick: () -> Void
+    let onStartRemoteInvite: () -> Void
 
     var body: some View {
         let legacyGaleBlocked = usesOriginalWeapons && (hero == .gale || selectedOpponent == .gale)
@@ -2141,5 +2261,88 @@ struct DuelLobbyLayoutFrames: PreferenceKey {
     static func reduce(value: inout [DuelLobbyLayoutRegion: CGRect],
                        nextValue: () -> [DuelLobbyLayoutRegion: CGRect]) {
         value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct DuelLobbySF6QuickModesBar: View {
+    let onStartCouch2P: () -> Void
+    let onStartRemoteQuick: () -> Void
+    let onStartRemoteInvite: () -> Void
+
+    @ObservedObject private var controlPrefs = DuelControlPreferences.shared
+    @ObservedObject private var remoteService = DuelRemoteOnlineService.shared
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    controlPrefs.controlStyle = (controlPrefs.controlStyle == .modern) ? .classic : .modern
+                } label: {
+                    Text(controlPrefs.controlStyle == .modern ? "操控：现代模式(一键SP)" : "操控：经典模式(全指令)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(red: 0.83, green: 0.66, blue: 0.39).opacity(0.45), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onStartCouch2P) {
+                    Text("同屏双柄对战")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Color(red: 0.68, green: 0.30, blue: 0.16).opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                Button(action: onStartRemoteQuick) {
+                    Text("远程快速匹配")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Color(red: 0.16, green: 0.42, blue: 0.68).opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .disabled(remoteService.isSearching)
+
+                Button(action: onStartRemoteInvite) {
+                    Text("邀请远程好友")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Color(red: 0.24, green: 0.50, blue: 0.38).opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .disabled(remoteService.isSearching)
+            }
+
+            if remoteService.isSearching {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .scaleEffect(0.75)
+                    Text(remoteService.statusMessage.isEmpty ? "正在搜索对手..." : remoteService.statusMessage)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
+                        .lineLimit(1)
+                    Spacer()
+                    Button("取消") {
+                        remoteService.cancelMatchmaking()
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.45))
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
     }
 }
