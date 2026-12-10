@@ -1382,7 +1382,7 @@ private struct UnityMoveListQuickOverlay: View {
                         Spacer(minLength: 0)
                     }
                 }
-                Text("通用：双击方向冲刺 · 下+方向翻滚 · 临近按攻/防精准弹反 · 倒地按脚受身踢")
+                Text("核心竞技：迎击按【→前+防】固定识破反制(破技能/开必暴一闪，空拆露破绽) · 主动【←后/防】格挡(站防不挡下段) · 刃尖甜区增伤 · 抓挥空打差合确反")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white.opacity(0.65))
                     .padding(.top, 4)
@@ -1594,21 +1594,13 @@ struct DuelUnityHudOverlay: View {
                 Spacer()
             }
 
-            // Callout banner: full-width slanted katana-slash for major events, compact pill for tactical callouts
+            // Callout banner: keep active-play & intro banners in upper HUD sky lane so letters NEVER block fighters!
             if !snap.banner.isEmpty {
                 VStack {
-                    if isCinematicBanner(snap.banner) {
-                        Spacer()
-                        calloutBanner(snap.banner)
+                    calloutBanner(snap.banner)
                             .id(snap.banner)
+                            .padding(.top, isRoundEndFinisherBanner(snap.banner) ? 94 : 54)
                         Spacer()
-                        Spacer()
-                    } else {
-                        calloutBanner(snap.banner)
-                            .id(snap.banner)
-                            .padding(.top, 70)
-                        Spacer()
-                    }
                 }
                 .allowsHitTesting(false)
             }
@@ -2340,15 +2332,15 @@ struct DuelUnityHudOverlay: View {
                 .foregroundStyle(iconColor)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(tutorialBeat.title)
+                    Text(tutorialStageTitleText)
                         .font(.system(size: 11.5, weight: .heavy))
                         .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.50))
                     unityTutorialBadge
                 }
-                Text(tutorialBeat.instruction)
+                Text(tutorialStageInstructionText)
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.80)
             }
             Spacer(minLength: 4)
@@ -2441,6 +2433,32 @@ struct DuelUnityHudOverlay: View {
         )
     }
 
+    private var tutorialStageTitleText: String {
+        switch tutorialBeat {
+        case .threeHitPressure:
+            return "第一式 · 刃尖甜区控距与差合压制"
+        case .slowMoParry:
+            return "第二式 · 固定操作【→前 + 防】识破反制"
+        case .shadowAwakening:
+            return "第三式 · 暗影爆发破势终结"
+        case .completed:
+            return "教学通关 · 高阶竞技博弈就绪"
+        }
+    }
+
+    private var tutorialStageInstructionText: String {
+        switch tutorialBeat {
+        case .threeHitPressure:
+            return "控好武器刃尖甜区距离命中对手 3 次（松手不再全防重技，挥空会露确反破绽）"
+        case .slowMoParry:
+            return "看准敌方挥砍/技能起手瞬间，输入固定指令【→ 前推方向 + 防御键】触发迎刃识破，再接重击必暴一闪！"
+        case .shadowAwakening:
+            return "暗影能量已满！输入【方向 + 暗影键】释放破势暗影技能重创对手"
+        case .completed:
+            return "已掌握甜区差合与【→前 + 防】固定识破反制！可继续练招或返回大厅对战"
+        }
+    }
+
     private func evaluateTutorialProgress() {
         guard setup.mode == .tutorial, !tutorialSkipped, tutorialBeat != .completed else { return }
         switch tutorialBeat {
@@ -2453,8 +2471,7 @@ struct DuelUnityHudOverlay: View {
             }
         case .slowMoParry:
             let parried = snap.parryCount > tutorialStartParryCount
-            let blockedEnemyHit = snap.hitKind == 6 && snap.hitTarget == 0
-            if parried || blockedEnemyHit {
+            if parried {
                 tutorialBeat = .shadowAwakening
                 DuelHapticsEngine.shared.play(.shadowSurge, intensity: 0.85)
                 unity.sendPracticeOptions(dummyMode: .stand, fillShadow: true, autoShadow: true, comboTrialId: 0)
@@ -2496,17 +2513,23 @@ struct DuelUnityHudOverlay: View {
             || text.contains("无 伤 完 胜") || text.contains("绝 境 翻 盘")
     }
 
+    private func isRoundEndFinisherBanner(_ text: String) -> Bool {
+        text.contains("K.O") || text.contains("双杀") || text.contains("时间到")
+            || text.contains("无 伤 完 胜") || text.contains("绝 境 翻 盘")
+    }
+
     @ViewBuilder
     private func calloutBanner(_ text: String) -> some View {
         let accent = bannerAccentColor(for: text)
+        let roundEnd = isRoundEndFinisherBanner(text)
         if isCinematicBanner(text) {
             ZStack {
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.76), .black.opacity(0.84), .black.opacity(0.76), .clear],
+                    colors: [.clear, .black.opacity(roundEnd ? 0.68 : 0.28), .black.opacity(roundEnd ? 0.78 : 0.42), .black.opacity(roundEnd ? 0.68 : 0.28), .clear],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
-                .frame(height: 54)
+                .frame(height: roundEnd ? 48 : 32)
                 .overlay(alignment: .top) {
                     LinearGradient(
                         colors: [.clear, accent.opacity(0.90), .clear],
@@ -2525,7 +2548,7 @@ struct DuelUnityHudOverlay: View {
                 }
 
                 Text(text)
-                    .font(.system(size: text.count >= 8 ? 26 : 32, weight: .black, design: .rounded))
+                    .font(.system(size: roundEnd ? 30 : (text.count >= 8 ? 19 : 22), weight: .black, design: .rounded))
                     .italic()
                     .tracking(2.4)
                     .foregroundStyle(
@@ -2540,7 +2563,7 @@ struct DuelUnityHudOverlay: View {
                     .minimumScaleFactor(0.72)
                     .padding(.horizontal, 24)
             }
-            .rotationEffect(.degrees(-2.0))
+            .rotationEffect(.degrees(roundEnd ? -1.5 : 0.0))
             .allowsHitTesting(false)
         } else {
             Text(text)
