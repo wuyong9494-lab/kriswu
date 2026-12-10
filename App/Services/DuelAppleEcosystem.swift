@@ -393,3 +393,231 @@ extension DuelHighlightRecorder: RPPreviewViewControllerDelegate {
         }
     }
 }
+@MainActor
+final class DuelRemoteOnlineService: NSObject, ObservableObject {
+    static let shared = DuelRemoteOnlineService()
+
+    @Published private(set) var isSearching: Bool = false
+    @Published private(set) var isConnected: Bool = false
+    @Published private(set) var statusText: String = "全球/好友远程联机就绪"
+    @Published private(set) var localSeat: Int = 0
+    @Published private(set) var remotePlayerName: String = ""
+    @Published private(set) var remoteHeroRaw: String = ""
+    @Published private(set) var remoteIsModern: Bool = true
+    @Published private(set) var pingMs: Int = 24
+
+    var onRemoteMatchReady: ((Int, String, Bool) -> Void)?
+    var onRemoteInputWire: ((String) -> Void)?
+    var onRemoteSyncAnchor: ((String) -> Void)?
+    var onRemoteDisconnected: (() -> Void)?
+
+    private var activeMatch: GKMatch?
+    private var localHeroRaw: String = "ember"
+    private var localIsModern: Bool = true
+    private var handshakeCompleted: Bool = false
+    private var lastPingSentAt: TimeInterval = 0
+
+    func startQuickMatch(localHeroRaw: String, isModern: Bool) {
+        guard GKLocalPlayer.local.isAuthenticated else {
+            DuelGameCenterService.shared.configureSilently()
+            statusText = "请先在系统设置登录 Game Center 以开启远程联机"
+            return
+        }
+        disconnect()
+        self.localHeroRaw = localHeroRaw
+        self.localIsModern = isModern
+        self.isSearching = true
+        self.statusText = "正在通过 Game Center 搜索远程对手..."
+
+        let req = GKMatchRequest()
+        req.minPlayers = 2
+        req.maxPlayers = 2
+        GKMatchmaker.shared().findMatch(for: req) { [weak self] match, error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isSearching = false
+                if let error {
+                    self.statusText = "匹配中断：\(error.localizedDescription)"
+                    return
+                }
+                guard let match else {
+                    self.statusText = "未找到远程房间"
+                    return
+                }
+                self.bindMatch(match)
+            }
+        }
+    }
+
+    func presentInviteMatchmaker(localHeroRaw: String, isModern: Bool) {
+        guard GKLocalPlayer.local.isAuthenticated else {
+            DuelGameCenterService.shared.configureSilently()
+            statusText = "请先在系统设置登录 Game Center 以邀请远程好友"
+            return
+        }
+        disconnect()
+        self.localHeroRaw = localHeroRaw
+        self.localIsModern = isModern
+
+        let req = GKMatchRequest()
+        req.minPlayers = 2
+        req.maxPlayers = 2
+        #if canImport(UIKit)
+        guard let vc = GKMatchmakerViewController(matchRequest: req) else { return }
+        vc.matchmakerDelegate = self
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+           let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController ?? scene.windows.first?.rootViewController {
+            var top = root
+            while let presented = top.presentedViewController { top = presented }
+            statusText = "正在打开远程好友邀请面板..."
+            top.present(vc, animated: true)
+        }
+        #endif
+    }
+
+    private func bindMatch(_ match: GKMatch) {
+        activeMatch = match
+        match.delegate = self
+        handshakeCompleted = false
+        if match.expectedPlayerCount == 0, let peer = match.players.first {
+            finalizeConnection(with: peer)
+        } else {
+            statusText = "等待远程对手进入竞技场..."
+        }
+    }
+
+    private func finalizeConnection(with peer: GKPlayer) {
+        isConnected = true
+        remotePlayerName = peer.displayName
+        let myID = GKLocalPlayer.local.gamePlayerID
+        let peerID = peer.gamePlayerID
+        localSeat = (myID <= peerID) ? 0 : 1
+        statusText = "已连接 \(peer.displayName) · 正在同步英雄..."
+        sendReliablePacket("H|\(localHeroRaw)|\(localIsModern ? 1 : 0)")
+        sendPing()
+    }
+
+    func sendInputWire(_ wire: String) {
+        guard let match = activeMatch, isConnected else { return }
+        guard let data = "I|\(wire)".data(using: .utf8) else { return }
+        try? match.sendData(toAllPlayers: data, with: .unreliable)
+    }
+
+    func sendSyncAnchor(_ anchor: String) {
+        guard let match = activeMatch, isConnected, localSeat == 0 else { return }
+        guard let data = "S|\(anchor)".data(using: .utf8) else { return }
+        try? match.sendData(toAllPlayers: data, with: .unreliable)
+    }
+
+    func sendPing() {
+        guard let match = activeMatch, isConnected else { return }
+        lastPingSentAt = Date().timeIntervalSince1970
+        if let data = "P|\(lastPingSentAt)".data(using: .utf8) {
+            try? match.sendData(toAllPlayers: data, with: .unreliable)
+        }
+    }
+
+    private func sendReliablePacket(_ text: String) {
+        guard let match = activeMatch, let data = text.data(using: .utf8) else { return }
+        try? match.sendData(toAllPlayers: data, with: .reliable)
+    }
+
+    func disconnect() {
+        if isSearching {
+            GKMatchmaker.shared().cancel()
+        }
+        activeMatch?.disconnect()
+        activeMatch?.delegate = nil
+        activeMatch = nil
+        isSearching = false
+        isConnected = false
+        handshakeCompleted = false
+    }
+
+    private func handleIncomingPacket(_ text: String) {
+        if text.hasPrefix("I|") {
+            let wire = String(text.dropFirst(2))
+            onRemoteInputWire?(wire)
+        } else if text.hasPrefix("S|") {
+            let anchor = String(text.dropFirst(2))
+            onRemoteSyncAnchor?(anchor)
+        } else if text.hasPrefix("H|") {
+            let parts = text.split(separator: "|").map(String.init)
+            if parts.count >= 3 {
+                remoteHeroRaw = parts[1]
+                remoteIsModern = parts[2] == "1"
+                if !handshakeCompleted {
+                    handshakeCompleted = true
+                    sendReliablePacket("H|\(localHeroRaw)|\(localIsModern ? 1 : 0)")
+                    statusText = "远程对决开始 · 对手：\(remotePlayerName)"
+                    onRemoteMatchReady?(localSeat, remoteHeroRaw, remoteIsModern)
+                }
+            }
+        } else if text.hasPrefix("P|") {
+            let ts = String(text.dropFirst(2))
+            if let data = "Q|\(ts)".data(using: .utf8) {
+                try? activeMatch?.sendData(toAllPlayers: data, with: .unreliable)
+            }
+        } else if text.hasPrefix("Q|") {
+            if let sent = Double(text.dropFirst(2)) {
+                let rtt = max(6, Int((Date().timeIntervalSince1970 - sent) * 1000.0))
+                pingMs = min(999, rtt)
+            }
+        }
+    }
+}
+
+extension DuelRemoteOnlineService: GKMatchDelegate {
+    nonisolated func match(_ match: GKMatch, didReceive data: Data, fromRemotePlayer player: GKPlayer) {
+        guard let text = String(data: data, encoding: .utf8) else { return }
+        Task { @MainActor [weak self] in
+            self?.handleIncomingPacket(text)
+        }
+    }
+
+    nonisolated func match(_ match: GKMatch, player: GKPlayer, didChange state: GKPlayerConnectionState) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            switch state {
+            case .connected:
+                if match.expectedPlayerCount == 0 {
+                    self.finalizeConnection(with: player)
+                }
+            case .disconnected:
+                self.statusText = "远程对手已断开连接"
+                self.isConnected = false
+                self.onRemoteDisconnected?()
+            default:
+                break
+            }
+        }
+    }
+}
+
+#if canImport(UIKit)
+extension DuelRemoteOnlineService: GKMatchmakerViewControllerDelegate {
+    nonisolated func matchmakerViewControllerWasCancelled(_ viewController: GKMatchmakerViewController) {
+        Task { @MainActor [weak self] in
+            viewController.dismiss(animated: true)
+            self?.isSearching = false
+            self?.statusText = "已取消远程邀请"
+        }
+    }
+
+    nonisolated func matchmakerViewController(_ viewController: GKMatchmakerViewController, didFailWithError error: Error) {
+        Task { @MainActor [weak self] in
+            viewController.dismiss(animated: true)
+            self?.isSearching = false
+            self?.statusText = "远程联机失败：\(error.localizedDescription)"
+        }
+    }
+
+    nonisolated func matchmakerViewController(_ viewController: GKMatchmakerViewController, didFind match: GKMatch) {
+        Task { @MainActor [weak self] in
+            viewController.dismiss(animated: true)
+            self?.isSearching = false
+            self?.bindMatch(match)
+        }
+    }
+}
+#endif
