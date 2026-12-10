@@ -2,6 +2,6 @@
   "channel": "testflight-internal-and-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 16,
-  "note": "Ship verified Unity 2022.3 URP 14 + iOS Swift 6 flagship 1.2 (746) to Internal + External TestFlight (24/24 Unity 60Hz automated tests PASS, 14/14 fresh URP 14 screenshots visually audited, iOS ShiftReminder + BladeRift dual-target CI PASS): waits for Apple buildBetaDetail internalBuildState != PROCESSING before linking external betaGroup via official /v1/betaGroups/{id}/relationships/builds endpoint and avoids premature betaAppReviewSubmissions that caused 744/745 to flip INVALID."
+  "trigger_seq": 17,
+  "note": "Ship verified Plan C (ec7367a) Unity 2022.3 URP 14 + iOS Swift 6 flagship build to BOTH Internal (KrisWu) and External (克里斯关下门) TestFlight (35/35 Unity 60Hz automated tests PASS, 14/14 fresh URP 14 screenshots visually audited, iOS ShiftReminder + BladeRift dual-target CI 48449594238 PASS): waits for Apple buildBetaDetail internalBuildState & externalBuildState != PROCESSING + 20s stabilization, links external betaGroup via official /v1/betaGroups/{id}/relationships/builds with hard membership verification, conditionally submits betaAppReviewSubmissions if externalBuildState is READY_FOR_BETA_SUBMISSION, and verifies >=60s VALID + active/review external state."
 }
