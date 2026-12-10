@@ -2525,6 +2525,7 @@ namespace BladeRift.SF4.Editor
                 bool sawDizzy = false;
                 bool sawStark = false;
                 bool sawDutch = false;
+                bool sawShieldShards = false;
                 for (int t = 0; t < 35; t++)
                 {
                     var p1In = t == 10 ? new FighterInputState { weaponPressed = true } : default;
@@ -2532,12 +2533,29 @@ namespace BladeRift.SF4.Editor
                     if (h.P2.DizzyTicks >= 30) sawDizzy = true;
                     if (h.HitFeel.IsStarkFrameActive) sawStark = true;
                     if (Mathf.Abs(h.HitFeel.DutchRollDeg) >= 1.0f) sawDutch = true;
+                    if (h.Vfx.ActiveShieldShardCount >= 6) sawShieldShards = true;
                 }
-                if (!sawBlockSlide || !sawDizzy || !sawStark || !sawDutch)
+                bool sawAmbientGust = false;
+                bool gustDecayed = false;
+                var atmoGo = new GameObject("SF4_PlanCGustTestAtmo");
+                try
                 {
-                    errors.Add($"Test 28 BlockSlide/Dizzy/Stark/Dutch FAILED: slide={sawBlockSlide}, dizzy={sawDizzy}, stark={sawStark}, dutch={sawDutch}");
+                    var atmo = atmoGo.AddComponent<SF4StageAtmosphere>();
+                    atmo.ConfigureForStage(StageThemeId.Sanctuary);
+                    atmo.TriggerImpactLight(new Vector3(0.5f, 1.1f, 0f), new Color(3f, 0.6f, 0.2f, 1f), 9.5f, 0.22f);
+                    sawAmbientGust = atmo.AmbientGustStrength >= 0.50f;
+                    for (int g = 0; g < 30; g++) atmo.UpdateShadowLight(Vector3.zero, Color.white, 0f, 1f / 60f);
+                    gustDecayed = atmo.AmbientGustStrength <= 0.001f;
                 }
-                Debug.Log($"[SF4AutoTest] 28. BlockSlide, GuardBreak Dizzy, Stark Frame & Dutch Angle verified!");
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(atmoGo);
+                }
+                if (!sawBlockSlide || !sawDizzy || !sawStark || !sawDutch || !sawShieldShards || !sawAmbientGust || !gustDecayed)
+                {
+                    errors.Add($"Test 28 BlockSlide/Dizzy/Stark/Dutch/Shards/Gust FAILED: slide={sawBlockSlide}, dizzy={sawDizzy}, stark={sawStark}, dutch={sawDutch}, shards={sawShieldShards}, gust={sawAmbientGust}, gustDecayed={gustDecayed}");
+                }
+                Debug.Log($"[SF4AutoTest] 28. BlockSlide, GuardBreak Dizzy + 3D Shards, Stark Frame, Dutch Angle & Stage Ambient Gust verified!");
             }
 
             // 29. True High Ground Bounce (impactVy < -7.5 -> 4.45 m/s) + Airborne 受身 Tech Roll!
@@ -2909,7 +2927,7 @@ namespace BladeRift.SF4.Editor
             {
                 using (var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot, prewarmFrames: 0))
                 {
-                    // 35A. Rift Tower HP/Dmg BPS + P1 Talents (T0=Left +10% dmg, T1=Left +25% energy) + Rift bit2 chip immunity
+                    // 35A. Rift Tower HP/Dmg BPS + P1 Talents + Relics (steelBastion +450 HP & chip immunity, phoenixAsh lethal save) + carried HP
                     int p1Talents = 1 | (1 << 2);
                     var cfg = new MatchLaunchConfig
                     {
@@ -2919,16 +2937,21 @@ namespace BladeRift.SF4.Editor
                         aiDifficulty = 1,
                         p1TalentPacked = p1Talents,
                         riftFloor = 6,
-                        riftBoss = true,
+                        riftBoss = false,
                         enemyHealthBps = 15000,
                         enemyDamageBps = 13000,
-                        riftModifierMask = 4 // P1 block chip immunity
+                        riftModifierMask = 4, // P1 block chip immunity
+                        roundsToWin = 1,
+                        initialPlayerHealthRatioBps = 7500,
+                        playerRelicMask = (1 << 7) | (1 << 11) // steelBastion (+450 HP) + phoenixAsh (lethal save)
                     };
                     h.Engine.SetLaunchConfigForTest(cfg);
+                    int expectedP1Max = h.P1.BaseMaxHealth + 450;
+                    int expectedP1Start = Mathf.RoundToInt(expectedP1Max * 0.75f);
                     int expectedP2Max = Mathf.RoundToInt(h.P2.BaseMaxHealth * 1.5f);
-                    if (Mathf.Abs(h.P2.MaxHealth - expectedP2Max) > 2)
+                    if (Mathf.Abs(h.P1.MaxHealth - expectedP1Max) > 2 || Mathf.Abs(h.P1.Health - expectedP1Start) > 4 || Mathf.Abs(h.P2.MaxHealth - expectedP2Max) > 2)
                     {
-                        errors.Add($"Test 35A RiftHealthBps FAILED: got={h.P2.MaxHealth}, expected={expectedP2Max}");
+                        errors.Add($"Test 35A RiftScaling FAILED: p1Max={h.P1.MaxHealth}/{expectedP1Max}, p1Hp={h.P1.Health}/{expectedP1Start}, p2Max={h.P2.MaxHealth}/{expectedP2Max}");
                     }
                     // Verify chip immunity when P1 blocks P2 Heavy
                     h.PrepareCleanBout(1.30f);
@@ -2943,14 +2966,33 @@ namespace BladeRift.SF4.Editor
                     {
                         errors.Add($"Test 35A ChipImmunity FAILED: p1 took {p1HpBeforeBlock - h.P1.Health} chip dmg!");
                     }
+                    // Verify phoenixAsh saves P1 (SunDeng/WuYong without hero revive) from lethal hit
+                    h.PrepareCleanBout(1.25f);
+                    h.P1.HasUsedShogunRevive = true; // isolate phoenixAsh relic
+                    h.P1.Health = 30;
+                    h.P1.IsGuarding = false;
+                    h.P1.GuardLockoutTicks = 24;
+                    bool sawPhoenixSave = false;
+                    for (int t = 0; t < 35; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(default, t == 2 ? new FighterInputState { weaponPressed = true } : default);
+                        if (h.P1.Health > 30 && h.Engine.ActiveEventBanner.Contains("涅槃余烬")) sawPhoenixSave = true;
+                    }
+                    if (!sawPhoenixSave)
+                    {
+                        errors.Add($"Test 35A PhoenixAsh FAILED: hp={h.P1.Health}, banner={h.Engine.ActiveEventBanner}");
+                    }
 
-                    // 35B. Practice Dojo AutoGuard Dummy + Frame Advantage + Combo Trial step advance
+                    // 35B. Practice Dojo AutoGuard Dummy + Live ApplyPracticeOptions + Frame Advantage + Combo Trial step advance
                     cfg.practiceMode = true;
                     cfg.practiceDummyMode = 1; // autoGuard
                     cfg.showFrameAdvantage = true;
                     cfg.comboTrialId = 1;
                     h.Engine.SetLaunchConfigForTest(cfg);
                     var dummyInp = h.Engine.SampleAiInputForTest();
+                    h.P1.Energy = 0;
+                    h.Engine.ApplyPracticeOptions(dummyMode: 0, fillShadow: true, autoShadow: true, comboTrialId: 1);
+                    bool liveFillWorked = h.P1.Energy == 100 && !h.Engine.SampleAiInputForTest().guardHeld;
                     h.PrepareCleanBout(1.20f);
                     for (int t = 0; t < 35; t++)
                     {
@@ -2959,9 +3001,9 @@ namespace BladeRift.SF4.Editor
                     }
                     bool frameAdvRecorded = h.Engine.FrameAdvSeq > 0 && h.Engine.LastHudSnapshot.frameAdvSeq > 0;
                     bool trialAdvanced = h.Engine.ComboTrialStep >= 1;
-                    if (!dummyInp.guardHeld || !frameAdvRecorded || !trialAdvanced)
+                    if (!dummyInp.guardHeld || !liveFillWorked || !frameAdvRecorded || !trialAdvanced)
                     {
-                        errors.Add($"Test 35B Practice/FrameAdv/Trial FAILED: dummyGuard={dummyInp.guardHeld}, frameAdv={frameAdvRecorded}, trial={h.Engine.ComboTrialStep}");
+                        errors.Add($"Test 35B Practice/FrameAdv/Trial FAILED: dummyGuard={dummyInp.guardHeld}, liveFill={liveFillWorked}, frameAdv={frameAdvRecorded}, trial={h.Engine.ComboTrialStep}");
                     }
                 }
 

@@ -357,6 +357,44 @@ namespace BladeRift.SF4
             config = cfg;
             ApplyMatchConfigScaling();
         }
+        private bool practiceAutoShadow;
+        private bool phoenixAshUsedThisMatch;
+        private int vampiricGuardCdTicks;
+
+        private const int RelicThunderParry   = 1 << 0;
+        private const int RelicCrimsonEdge    = 1 << 1;
+        private const int RelicBloodMoon      = 1 << 2;
+        private const int RelicShadowSurge    = 1 << 3;
+        private const int RelicIronWill       = 1 << 4;
+        private const int RelicWindStep       = 1 << 5;
+        private const int RelicExecutionBlade = 1 << 6;
+        private const int RelicSteelBastion   = 1 << 7;
+        private const int RelicLightningCombo = 1 << 8;
+        private const int RelicVampiricGuard  = 1 << 9;
+        private const int RelicTitanImpact    = 1 << 10;
+        private const int RelicPhoenixAsh     = 1 << 11;
+
+        private bool HasPlayerRelic(int flag) => (config.playerRelicMask & flag) != 0;
+
+        public void ApplyPracticeOptions(int dummyMode, bool fillShadow, bool autoShadow, int comboTrialId)
+        {
+            if (!config.practiceMode) return;
+            config.practiceDummyMode = Mathf.Clamp(dummyMode, 0, 3);
+            practiceAutoShadow = autoShadow;
+            if (comboTrialId >= 0 && comboTrialId != config.comboTrialId)
+            {
+                config.comboTrialId = comboTrialId;
+                comboTrialStep = comboTrialId > 0 ? 0 : -1;
+            }
+            if (fillShadow && fighters != null && fighters.Length > 0 && fighters[0] != null)
+            {
+                fighters[0].Energy = 100;
+                fighters[0].RangedCooldownTicks = 0;
+                fighters[0].ShadowBurstUsed = false;
+            }
+            hudDirty = true;
+        }
+
         public FighterInputState SampleAiInputForTest() => EvaluateTacticalAIInput();
 
         private void ApplyMatchConfigScaling()
@@ -364,11 +402,18 @@ namespace BladeRift.SF4
             talents[0] = TalentModifiers.FromPacked(config.p1TalentPacked);
             talents[1] = TalentModifiers.FromPacked(config.p2TalentPacked);
             comboTrialStep = config.comboTrialId > 0 ? 0 : -1;
+            phoenixAshUsedThisMatch = false;
+            vampiricGuardCdTicks = 0;
             if (fighters == null || fighters.Length < 2) return;
             if (fighters[0] != null)
             {
-                int p1Max = Mathf.RoundToInt(fighters[0].BaseMaxHealth * talents[0].maxHpMult);
+                int p1Max = Mathf.RoundToInt(fighters[0].BaseMaxHealth * talents[0].maxHpMult)
+                    + (HasPlayerRelic(RelicSteelBastion) ? 450 : 0);
                 fighters[0].SetMaxHealthForMatch(p1Max);
+                if (config.riftFloor > 0 && config.EffectivePlayerStartHpBps < 10000)
+                {
+                    fighters[0].Health = Mathf.Max(1, Mathf.RoundToInt(p1Max * (config.EffectivePlayerStartHpBps / 10000f)));
+                }
             }
             if (fighters[1] != null)
             {
@@ -571,6 +616,7 @@ namespace BladeRift.SF4
                 SF4NativeBridge.Instance.OnPauseToggled += HandlePauseToggle;
                 SF4NativeBridge.Instance.OnPauseStateSet += SetPaused;
                 SF4NativeBridge.Instance.OnRematchRequested += HandleRematch;
+                SF4NativeBridge.Instance.OnPracticeOptionsUpdated += ApplyPracticeOptions;
                 bridgeSubscribed = true;
             }
         }
@@ -584,6 +630,7 @@ namespace BladeRift.SF4
                 SF4NativeBridge.Instance.OnPauseToggled -= HandlePauseToggle;
                 SF4NativeBridge.Instance.OnPauseStateSet -= SetPaused;
                 SF4NativeBridge.Instance.OnRematchRequested -= HandleRematch;
+                SF4NativeBridge.Instance.OnPracticeOptionsUpdated -= ApplyPracticeOptions;
                 bridgeSubscribed = false;
             }
         }
@@ -754,7 +801,9 @@ namespace BladeRift.SF4
             for (int i = 0; i < 2; i++)
             {
                 var f = fighters[i];
-                f.Health = f.MaxHealth;
+                f.Health = (i == 0 && roundNumber == 1 && config.riftFloor > 0 && config.EffectivePlayerStartHpBps < 10000)
+                    ? Mathf.Max(1, Mathf.RoundToInt(f.MaxHealth * (config.EffectivePlayerStartHpBps / 10000f)))
+                    : f.MaxHealth;
                 f.GuardMeter = 1000;
                 f.CurrentMove = MoveId.None;
                 f.MoveAge = 0;
@@ -1400,8 +1449,9 @@ namespace BladeRift.SF4
                 return;
             }
             simTickCount++;
+            if (vampiricGuardCdTicks > 0) vampiricGuardCdTicks--;
 
-            // Practice Dojo: infinite round clock + 3s idle health/guard reset for uninterrupted combo drilling
+            // Practice Dojo: infinite round clock + 3s idle health/guard reset (+ optional auto-shadow) for uninterrupted combo drilling
             if (config.practiceMode)
             {
                 if (fighters[0].StunTicks == 0 && fighters[1].StunTicks == 0
@@ -1409,6 +1459,11 @@ namespace BladeRift.SF4
                     && !AnyChoreographyActive)
                 {
                     practiceIdleHealTicks++;
+                    if (practiceAutoShadow && practiceIdleHealTicks >= 90 && fighters[0].Energy < 100)
+                    {
+                        fighters[0].Energy = 100;
+                        hudDirty = true;
+                    }
                     if (practiceIdleHealTicks >= 180)
                     {
                         for (int i = 0; i < 2; i++)
@@ -3127,7 +3182,8 @@ namespace BladeRift.SF4
                 f.ParryCooldownTicks = 18;
             }
             // Regenerate guard posture both when actively advancing (+4/tick) AND when standing neutral (+2/tick)!
-            if (!f.IsGuarding) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + 4);
+            int guardRegen = (idx == 0 && HasPlayerRelic(RelicIronWill) && f.Health * 100 < f.MaxHealth * 35) ? 8 : 4;
+            if (!f.IsGuarding) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + guardRegen);
             else if (!input.guardHeld && input.moveX == 0 && f.StunTicks == 0) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + 2);
 
             // Plan C P1: Liu Quanwei Beast Void Nova Exit from neutral (`Down + Guard + Shadow`, 35 energy!)
@@ -4139,7 +4195,12 @@ namespace BladeRift.SF4
             moveTriggeredPreSwingSfx[idx] = false;
             moveBlockedLast[idx] = false;
             evadeAwardedThisMove[idx] = false;
-            if (data.invulnEnd > 0) f.InvulnTicks = Mathf.Max(f.InvulnTicks, data.invulnEnd);
+            int invulnDur = data.invulnEnd;
+            if (idx == 0 && HasPlayerRelic(RelicWindStep) && (data.IsRoll || data.IsDash))
+            {
+                invulnDur += 4;
+            }
+            if (invulnDur > 0) f.InvulnTicks = Mathf.Max(f.InvulnTicks, invulnDur);
             f.ResetBladeSample();
             f.PlayMoveAnimation(move);
             bool breaksBlockNow = data.breaksBlock
@@ -4449,12 +4510,22 @@ namespace BladeRift.SF4
                 def.ParryWindowTicks = 0;
                 def.RiposteWindowTicks = 18;
                 def.GuardMeter = Mathf.Min(1000, def.GuardMeter + 240);
-                def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt(22 * talents[defIdx].energyGainMult));
+                float parryEnMult = talents[defIdx].energyGainMult * (defIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
+                def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt(22 * parryEnMult));
                 def.TriggerGuardImpactFlash();
                 def.SetImpactContact(contactPt, 0.55f);
                 atk.CurrentMove = MoveId.None;
-                atk.StunTicks = 30;
-                atk.StunInitialTicks = 30;
+                int parryStun = (defIdx == 0 && HasPlayerRelic(RelicThunderParry)) ? 40 : 30;
+                atk.StunTicks = parryStun;
+                atk.StunInitialTicks = parryStun;
+                if (defIdx == 0 && HasPlayerRelic(RelicThunderParry) && atk.Health > 0)
+                {
+                    int boltDmg = 220;
+                    atk.Health = Mathf.Max(0, atk.Health - boltDmg);
+                    RecordHitPopup(atkIdx, boltDmg, kind: 3, atk.transform.position + Vector3.up * 1.15f);
+                    vfxPool?.SpawnLightning(atk.transform.position + Vector3.up * 0.4f, new Color(0.70f, 2.25f, 3.25f, 1f), 2.8f, 0.30f);
+                    if (!deferKo) CheckDefeatOrRevive(defIdx, atkIdx, pan);
+                }
                 hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, 7) : 7;
                 if (defIdx == 0) parryCountP1++;
                 Color parryCyan = new Color(0.80f, 2.25f, 3.25f, 1f);
@@ -4466,7 +4537,7 @@ namespace BladeRift.SF4
                 SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.96f, pan);
                 SF4NativeBridge.Instance?.ScheduleSound("perfectParryRing", 0.72f, pan, 1.24f, 0.065f);
                 SF4NativeBridge.Instance?.EmitHaptic(3, 0.98f); // perfectParry!
-                ShowCallout("精准弹反！", 0.78f);
+                ShowCallout(defIdx == 0 && HasPlayerRelic(RelicThunderParry) ? "雷鸣弹反！" : "精准弹反！", 0.78f);
                 return false;
             }
 
@@ -4479,20 +4550,28 @@ namespace BladeRift.SF4
                 bool lowVsStanding = data.isLow && !def.IsCrouching && !atk.MoveStartedAirborne;
                 int baseDrain = (data.move == MoveId.Heavy || data.move == MoveId.Finisher) ? 420 : 140;
                 int rawDrain = lowBlockedByCrouch ? 0 : (lowVsStanding ? baseDrain * 2 : baseDrain);
-                int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult);
+                float crimsonEdgeMult = (atkIdx == 0 && HasPlayerRelic(RelicCrimsonEdge)) ? 1.50f : 1.0f;
+                int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult * crimsonEdgeMult);
                 def.GuardMeter = Mathf.Max(0, def.GuardMeter - drain);
                 def.TriggerGuardImpactFlash();
                 def.BlockSlideTicks = 12;
                 def.SetImpactContact(contactPt, 0.50f);
 
                 // Authentic SF4 Block Chip Damage (10% normal weapon / 22% shadow empowered / 0% crouch-low-block or Rift chip-immune, NEVER kills!)
-                bool chipImmune = defIdx == 0 && (config.riftModifierMask & 4) != 0;
+                bool chipImmune = defIdx == 0 && ((config.riftModifierMask & 4) != 0 || HasPlayerRelic(RelicSteelBastion) || HasPlayerRelic(RelicVampiricGuard));
                 int chipDmg = (lowBlockedByCrouch || data.IsKick || chipImmune)
                     ? 0
                     : Mathf.RoundToInt(data.damage * (atk.ShadowEmpowerTicks > 0 || data.isShadowSkill ? 0.22f : 0.10f));
                 if (chipDmg > 0 && def.Health > 1)
                 {
                     def.Health = Mathf.Max(1, def.Health - chipDmg);
+                }
+                if (defIdx == 0 && HasPlayerRelic(RelicVampiricGuard) && vampiricGuardCdTicks == 0 && def.GuardMeter > 0)
+                {
+                    vampiricGuardCdTicks = 12;
+                    def.Health = Mathf.Min(def.MaxHealth, def.Health + 45);
+                    def.Energy = Mathf.Min(100, def.Energy + 6);
+                    RecordHealPopup(0, 45);
                 }
 
                 // Corner pushback recoil onto attacker (full recoil on final hit; gentle on intermediate multi-hits!)
@@ -4558,8 +4637,12 @@ namespace BladeRift.SF4
                     frameAdvSeq++;
                     hudDirty = true;
                 }
-                float atkEnMultBlk = talents[atkIdx].energyGainMult * (atkIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f);
-                float defEnMultBlk = talents[defIdx].energyGainMult * (defIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f);
+                float atkEnMultBlk = talents[atkIdx].energyGainMult
+                    * (atkIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f)
+                    * (atkIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
+                float defEnMultBlk = talents[defIdx].energyGainMult
+                    * (defIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f)
+                    * (defIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
                 atk.Energy = Mathf.Min(100, atk.Energy + Mathf.RoundToInt(10 * atkEnMultBlk));
                 def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt(8 * defEnMultBlk));
                 return false;
@@ -4592,6 +4675,20 @@ namespace BladeRift.SF4
             if (hitZone == HitZone.High && !data.isPhase2Ultimate) mult *= 1.12f;
             if (armorAbsorbed) mult *= 0.45f;
             mult *= talents[atkIdx].damageMult;
+            if (atkIdx == 0 && config.playerRelicMask != 0)
+            {
+                if (HasPlayerRelic(RelicIronWill) && atk.Health * 100 < atk.MaxHealth * 35) mult *= 1.22f;
+                if (HasPlayerRelic(RelicExecutionBlade) && def.Health * 100 < def.MaxHealth * 25) mult *= 1.30f;
+                if (HasPlayerRelic(RelicLightningCombo) && comboCount[0] >= 2)
+                {
+                    mult *= 1.14f;
+                    vfxPool?.SpawnSparkImpact(contactPt, new Color(0.70f, 2.25f, 3.20f, 1f), 1.15f, 0.22f, heavy: false, new Vector3(atk.Facing, 0.2f, 0f));
+                }
+                if (HasPlayerRelic(RelicTitanImpact) && (data.move == MoveId.Heavy || data.move == MoveId.Finisher || atk.MoveChargeTicks > 0))
+                {
+                    mult *= 1.18f;
+                }
+            }
             if (atkIdx == 1) mult *= config.EffectiveEnemyDamageBps / 10000f;
             mult *= ComboScaleTable[Mathf.Clamp(comboCount[atkIdx], 0, ComboScaleTable.Length - 1)];
 
@@ -4802,9 +4899,20 @@ namespace BladeRift.SF4
                     RecordHealPopup(atkIdx, tHeal);
                 }
             }
+            if (atkIdx == 0 && HasPlayerRelic(RelicBloodMoon) && (counterHit || isCrit) && atk.Health > 0)
+            {
+                int bHeal = Mathf.Max(1, Mathf.RoundToInt(atk.MaxHealth * 0.08f));
+                atk.Health = Mathf.Min(atk.MaxHealth, atk.Health + bHeal);
+                RecordHealPopup(0, bHeal);
+                vfxPool?.SpawnLifestealMotes(contactPt, atk.transform.position + Vector3.up * 1.15f, new Color(2.6f, 0.35f, 0.45f, 1f));
+            }
 
-            float atkEnMult = talents[atkIdx].energyGainMult * (atkIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f);
-            float defEnMult = talents[defIdx].energyGainMult * (defIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f);
+            float atkEnMult = talents[atkIdx].energyGainMult
+                * (atkIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f)
+                * (atkIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
+            float defEnMult = talents[defIdx].energyGainMult
+                * (defIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f)
+                * (defIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
             int baseAtkGain = counterHit || isCrit ? 22 : (data.isShadowSkill ? 0 : 14);
             atk.Energy = Mathf.Min(100, atk.Energy + Mathf.RoundToInt(baseAtkGain * atkEnMult));
             def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt(12 * defEnMult));
@@ -5102,6 +5210,32 @@ namespace BladeRift.SF4
                 ShowCallout("幕府执念 · 绝境再起！", 1.20f);
                 return true;
             }
+
+            // Rift Tower Relic: 涅槃余烬 (Phoenix Ash — once per floor, save P1 from lethal blow at 1 HP + 25% heal + knockback!)
+            if (defIdx == 0 && HasPlayerRelic(RelicPhoenixAsh) && !phoenixAshUsedThisMatch)
+            {
+                ClearAllChoreographyStates();
+                hitStopTicks = 9;
+                comboCount[atkIdx] = 0;
+                comboDamage[atkIdx] = 0;
+                phoenixAshUsedThisMatch = true;
+                def.Health = Mathf.Max(1, Mathf.RoundToInt(def.MaxHealth * 0.25f));
+                ResetRevivedFighterState(def);
+                def.InvulnTicks = 36;
+                ApplyReviveShockwavePush(def, atk, 7.2f, 5.2f);
+                RecordHealPopup(0, def.Health);
+                Color phoenixCol = new Color(3.2f, 1.35f, 0.24f, 1f);
+                Vector3 revPt = def.transform.position + Vector3.up * 1.10f;
+                hitFeel?.TriggerStarkFrame(def.Facing, 0.11f);
+                hitFeel?.TriggerImpact(Vector2.up, true, true, edgeTint: phoenixCol);
+                stageAtmosphere?.TriggerImpactLight(revPt, phoenixCol, 10.5f, 0.30f);
+                vfxPool?.SpawnStateRing(revPt, phoenixCol, 0.25f, 2.65f, 0.38f);
+                vfxPool?.SpawnStoneDebris(def.transform.position + Vector3.up * 0.04f, 0f, 10, 1.0f);
+                SF4NativeBridge.Instance?.EmitSound("shadowActivate", 0.96f, pan);
+                SF4NativeBridge.Instance?.EmitHaptic(5, 1.0f);
+                ShowCallout("涅槃余烬！", 1.20f);
+                return true;
+            }
             return false;
         }
 
@@ -5156,6 +5290,14 @@ namespace BladeRift.SF4
             var def = fighters[defIdx];
             if (def.Health > 0 || koSequenceActive) return;
 
+            if (config.practiceMode)
+            {
+                def.Health = def.MaxHealth;
+                def.GuardMeter = 1000;
+                hudDirty = true;
+                return;
+            }
+
             if (TryConsumeRevive(atkIdx, defIdx, pan)) return;
 
             // SF4 Cinematic KO Slow-Motion Finisher (0.96s Round KO / 2.20s 2-Stage Match Victory Orbit!)
@@ -5163,7 +5305,8 @@ namespace BladeRift.SF4
             hitStopTicks = 0;
             hitStopAttackerIdx = -1;
             fixedAccum = 0f;
-            bool isMatchFinish = (wins[atkIdx] + 1) >= 2;
+            int targetWins = config.EffectiveRoundsToWin;
+            bool isMatchFinish = (wins[atkIdx] + 1) >= targetWins;
             float koDur = isMatchFinish ? 2.20f : 0.96f;
             koSequenceActive = true;
             koSequenceRemaining = koDur;
@@ -5303,10 +5446,12 @@ namespace BladeRift.SF4
         private void FinalizeKoOutcome()
         {
             if (!koSequenceActive) return;
+            int targetWins = config.EffectiveRoundsToWin;
             bool wasDoubleKo = koIsDoubleKo;
+            bool bothOnMatchPoint = wins[0] == targetWins - 1 && wins[1] == targetWins - 1;
             bool willEndMatch = wasDoubleKo
-                ? !(wins[0] == 1 && wins[1] == 1) && (wins[0] + 1 >= 2 || wins[1] + 1 >= 2)
-                : (wins[Mathf.Clamp(koWinnerIndex, 0, 1)] + 1 >= 2);
+                ? !bothOnMatchPoint && (wins[0] + 1 >= targetWins || wins[1] + 1 >= targetWins)
+                : (wins[Mathf.Clamp(koWinnerIndex, 0, 1)] + 1 >= targetWins);
             koSequenceActive = false;
             koSequenceRemaining = 0f;
             koIsDoubleKo = false;
@@ -5318,8 +5463,8 @@ namespace BladeRift.SF4
 
             if (wasDoubleKo)
             {
-                // Double KO / Draw: grant both a round unless both would reach 2 (in which case play Final Tiebreaker Round!)
-                if (wins[0] == 1 && wins[1] == 1)
+                // Double KO / Draw: grant both a round unless both would reach targetWins (in which case play Final Tiebreaker Round!)
+                if (bothOnMatchPoint)
                 {
                     roundNumber++;
                     roundGongPlayed = false;
@@ -5331,9 +5476,9 @@ namespace BladeRift.SF4
                 }
                 wins[0]++;
                 wins[1]++;
-                if (wins[0] >= 2 || wins[1] >= 2)
+                if (wins[0] >= targetWins || wins[1] >= targetWins)
                 {
-                    int w = wins[0] >= 2 ? 0 : 1;
+                    int w = wins[0] >= targetWins ? 0 : 1;
                     matchOver = true;
                     winnerIndex = w;
                     fighters[w].PlayVictoryAnimation();
@@ -5354,7 +5499,7 @@ namespace BladeRift.SF4
             int atkIdx = Mathf.Clamp(koWinnerIndex, 0, 1);
             var atk = fighters[atkIdx];
             wins[atkIdx]++;
-            if (wins[atkIdx] >= 2)
+            if (wins[atkIdx] >= targetWins)
             {
                 matchOver = true;
                 winnerIndex = atkIdx;

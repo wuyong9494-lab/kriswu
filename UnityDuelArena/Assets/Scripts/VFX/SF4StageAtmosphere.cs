@@ -25,6 +25,20 @@ namespace BladeRift.SF4
         private float impactLightPeakIntensity;
         private Vector3 impactLightPos;
         private Color impactLightColor = Color.white;
+        // Plan C P1: 0-GC stage ambient micro-interaction (heavy hits & ultimates perturb leaves/embers/snow/fireflies)
+        private float gustTimer;
+        private float gustDuration;
+        private float gustDirX = 1f;
+        private float gustStrength;
+        private float baseVelXMin = -0.28f;
+        private float baseVelXMax = 0.22f;
+        private float baseVelYMin = 0.06f;
+        private float baseVelYMax = 0.36f;
+        private float baseEmissionRate = 24f;
+        private bool gustDirty;
+        public float AmbientGustStrength => gustTimer > 0f && gustDuration > 0.001f
+            ? (gustTimer / gustDuration) * gustStrength
+            : 0f;
         private readonly List<Light> stageLocalLights = new();
         private readonly List<float> stageLightBaseIntensity = new();
         private readonly List<GameObject> volumetricObjects = new();
@@ -41,6 +55,8 @@ namespace BladeRift.SF4
             RebuildAmbientParticles(theme);
             EnsureShadowAccentLight();
             impactLightTimer = 0f;
+            gustTimer = 0f;
+            gustDirty = false;
             enabled = stageLocalLights.Count > 0;
         }
 
@@ -75,9 +91,18 @@ namespace BladeRift.SF4
         /// <summary>
         /// Fires a localized dynamic specular impact flash using the single URP Additional Point Light
         /// (0 extra lights / 0 extra draw calls!) so hits, parries, clashes & ultimates gleam across armor and stone!
+        /// Also perturbs stage ambient particles (maple motes / crimson embers / frost snow / fireflies) on heavy strikes.
         /// </summary>
         public void TriggerImpactLight(Vector3 worldPos, Color hdrColor, float intensity = 6.5f, float durationSec = 0.14f)
         {
+            if (intensity >= 5.0f && !prewarmShadowLightActive)
+            {
+                gustDuration = 0.34f;
+                gustTimer = gustDuration;
+                gustDirX = Mathf.Abs(worldPos.x) >= 0.05f ? Mathf.Sign(worldPos.x) : -gustDirX;
+                gustStrength = Mathf.Clamp01((intensity - 4.0f) / 6.0f);
+                ApplyAmbientGust(gustStrength);
+            }
             if (shadowAccentLight == null || prewarmShadowLightActive) return;
             impactLightPos = new Vector3(worldPos.x, Mathf.Max(0.45f, worldPos.y), -0.95f);
             float maxC = Mathf.Max(0.01f, Mathf.Max(hdrColor.r, Mathf.Max(hdrColor.g, hdrColor.b)));
@@ -92,12 +117,45 @@ namespace BladeRift.SF4
             impactLightTimer = impactLightDuration;
         }
 
+        private void ApplyAmbientGust(float strength01)
+        {
+            if (ambientParticles == null) return;
+            var vel = ambientParticles.velocityOverLifetime;
+            var em = ambientParticles.emission;
+            if (strength01 <= 0.001f)
+            {
+                vel.x = new ParticleSystem.MinMaxCurve(baseVelXMin, baseVelXMax);
+                vel.y = new ParticleSystem.MinMaxCurve(baseVelYMin, baseVelYMax);
+                em.rateOverTime = baseEmissionRate;
+                gustDirty = false;
+                return;
+            }
+            float lateral = gustDirX * (2.6f * strength01);
+            float lift = (cachedParticlesTheme == StageThemeId.CrimsonCliff ? 2.4f : 1.15f) * strength01;
+            vel.x = new ParticleSystem.MinMaxCurve(baseVelXMin + lateral * 0.55f, baseVelXMax + lateral);
+            vel.y = new ParticleSystem.MinMaxCurve(baseVelYMin + lift * 0.45f, baseVelYMax + lift);
+            em.rateOverTime = baseEmissionRate * (1f + 1.35f * strength01);
+            gustDirty = true;
+        }
+
         public void UpdateShadowLight(Vector3 focusPos, Color heroHdrColor, float shadowBlend, float dt = 1f / 60f)
         {
+            float clampedDt = Mathf.Clamp(dt, 0f, 0.05f);
+            if (gustTimer > 0f)
+            {
+                gustTimer = Mathf.Max(0f, gustTimer - clampedDt);
+                float u = gustDuration > 0.001f ? gustTimer / gustDuration : 0f;
+                ApplyAmbientGust(u * u * gustStrength);
+            }
+            else if (gustDirty)
+            {
+                ApplyAmbientGust(0f);
+            }
+
             if (shadowAccentLight == null || prewarmShadowLightActive) return;
             if (impactLightTimer > 0f)
             {
-                impactLightTimer = Mathf.Max(0f, impactLightTimer - Mathf.Clamp(dt, 0f, 0.05f));
+                impactLightTimer = Mathf.Max(0f, impactLightTimer - clampedDt);
                 float u = impactLightTimer / Mathf.Max(0.01f, impactLightDuration);
                 float env = u * u;
                 shadowAccentLight.transform.position = impactLightPos;
@@ -431,6 +489,7 @@ namespace BladeRift.SF4
                     vel.x = new ParticleSystem.MinMaxCurve(-0.24f, 0.24f);
                     vel.y = new ParticleSystem.MinMaxCurve(0.06f, 0.28f);
                     vel.z = new ParticleSystem.MinMaxCurve(-0.12f, 0.12f);
+                    baseVelXMin = -0.24f; baseVelXMax = 0.24f; baseVelYMin = 0.06f; baseVelYMax = 0.28f; baseEmissionRate = 22f;
                     break;
                 case StageThemeId.CrimsonCliff:
                     go.transform.position = new Vector3(0f, 0.55f, 1.4f);
@@ -443,6 +502,7 @@ namespace BladeRift.SF4
                     vel.x = new ParticleSystem.MinMaxCurve(-0.45f, 0.65f);
                     vel.y = new ParticleSystem.MinMaxCurve(0.70f, 1.55f);
                     vel.z = new ParticleSystem.MinMaxCurve(-0.15f, 0.15f);
+                    baseVelXMin = -0.45f; baseVelXMax = 0.65f; baseVelYMin = 0.70f; baseVelYMax = 1.55f; baseEmissionRate = 34f;
                     break;
                 case StageThemeId.FrostBridge:
                     go.transform.position = new Vector3(0f, 3.6f, 1.2f);
@@ -455,6 +515,7 @@ namespace BladeRift.SF4
                     vel.x = new ParticleSystem.MinMaxCurve(-0.95f, -0.35f);
                     vel.y = new ParticleSystem.MinMaxCurve(-1.20f, -0.55f);
                     vel.z = new ParticleSystem.MinMaxCurve(-0.15f, 0.15f);
+                    baseVelXMin = -0.95f; baseVelXMax = -0.35f; baseVelYMin = -1.20f; baseVelYMax = -0.55f; baseEmissionRate = 38f;
                     break;
                 default: // Sanctuary: sunlit golden dust motes + rising temple embers
                     main.startLifetime = new ParticleSystem.MinMaxCurve(3.6f, 6.2f);
@@ -466,6 +527,7 @@ namespace BladeRift.SF4
                     vel.x = new ParticleSystem.MinMaxCurve(-0.28f, 0.22f);
                     vel.y = new ParticleSystem.MinMaxCurve(0.06f, 0.36f);
                     vel.z = new ParticleSystem.MinMaxCurve(-0.10f, 0.10f);
+                    baseVelXMin = -0.28f; baseVelXMax = 0.22f; baseVelYMin = 0.06f; baseVelYMax = 0.36f; baseEmissionRate = 24f;
                     break;
             }
             if (particleMat != null && particleMat.HasProperty("_Tint"))

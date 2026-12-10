@@ -87,12 +87,11 @@ struct DuelSetup: Identifiable {
         return set
     }
 
-    /// True strictly for offline 1v1 Versus Shadow Arena matches when UnityFramework is bundled & enabled.
-    /// Multiplayer, Rift Tower, 3v3 Squad, Practice Lab, Tutorial Prologue, and Legacy Original Weapons
-    /// stay cleanly on the native engine.
+    /// True for offline 1v1 Versus, Rift Tower, and Practice Dojo when UnityFramework is bundled & enabled.
+    /// Multiplayer, 3v3 Squad, Tutorial Prologue, and Legacy Original Weapons stay cleanly on the native engine.
     @MainActor
     var supportsUnityArenaRenderer: Bool {
-        !originalWeapons && towerFloor == nil && mode == .versus && matchFormat == .solo1v1
+        !originalWeapons && (mode == .versus || mode == .practice) && matchFormat == .solo1v1
             && DuelUnityRuntime.shared.shouldUseUnityRenderer
     }
 }
@@ -2589,7 +2588,13 @@ private struct DuelMatchContent: View {
                 onPauseOverride: onNetworkReturnToLobby != nil ? { networkMenuOpen.toggle() } : nil
             )
             if useUnity {
-                DuelUnityHudOverlay(session: session, setup: session.setup, onExit: onExit)
+                DuelUnityHudOverlay(
+                    session: session,
+                    setup: session.setup,
+                    onExit: onExit,
+                    onTowerAdvance: onTowerAdvance,
+                    onTowerRestart: onTowerRestart
+                )
             } else {
                 DuelMatchHUDOverlay(
                     networkMenuOpen: $networkMenuOpen,

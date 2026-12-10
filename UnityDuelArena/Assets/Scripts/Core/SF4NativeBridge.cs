@@ -20,6 +20,16 @@ namespace BladeRift.SF4
         public event Action OnPauseToggled;
         public event Action<bool> OnPauseStateSet;
         public event Action OnRematchRequested;
+        public event Action<int, bool, bool, int> OnPracticeOptionsUpdated;
+
+        [Serializable]
+        private struct PracticeOptionsPacket
+        {
+            public int dummyMode;
+            public bool fillShadow;
+            public bool autoShadow;
+            public int comboTrialId;
+        }
 
         [Serializable]
         private struct InputPacket
@@ -326,6 +336,21 @@ namespace BladeRift.SF4
         }
 
         public void RequestRematch(string _) => OnRematchRequested?.Invoke();
+
+        /// <summary>Live Practice Dojo option updates (dummy mode, fill shadow, auto-shadow, combo trial) without reloading the arena.</summary>
+        public void SetPracticeOptionsJson(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return;
+            try
+            {
+                var p = JsonUtility.FromJson<PracticeOptionsPacket>(json);
+                OnPracticeOptionsUpdated?.Invoke(p.dummyMode, p.fillShadow, p.autoShadow, p.comboTrialId);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[SF4NativeBridge] Bad PracticeOptionsJson: {ex.Message}");
+            }
+        }
 
         public void HandleMemoryWarning(string _)
         {

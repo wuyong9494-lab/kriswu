@@ -92,9 +92,14 @@ namespace BladeRift.SF4
         public int practiceDummyMode;  // 0 = stand, 1 = autoGuard, 2 = counterAttack, 3 = antiAirJump (Swift DuelPracticeDummyMode)
         public bool showFrameAdvantage;
         public int comboTrialId;       // 0 = none
+        public int roundsToWin;        // 0 => 2 (Best of 3); Rift Tower non-boss floors pass 1
+        public int initialPlayerHealthRatioBps; // 0 => 10000 (100%); Rift Tower carries remaining HP ratio across floors
+        public int playerRelicMask;    // 12-bit mask matching DuelRiftRelic order (bit0=thunderParry .. bit11=phoenixAsh)
 
         public int EffectiveEnemyHealthBps => enemyHealthBps <= 0 ? 10000 : Mathf.Clamp(enemyHealthBps, 2000, 40000);
         public int EffectiveEnemyDamageBps => enemyDamageBps <= 0 ? 10000 : Mathf.Clamp(enemyDamageBps, 2000, 40000);
+        public int EffectiveRoundsToWin => roundsToWin <= 0 ? 2 : Mathf.Clamp(roundsToWin, 1, 3);
+        public int EffectivePlayerStartHpBps => initialPlayerHealthRatioBps <= 0 ? 10000 : Mathf.Clamp(initialPlayerHealthRatioBps, 1000, 10000);
 
         /// <summary>Decode a packed talent byte into its 3 tier branches (0 = none, 1 = left, 2 = right).</summary>
         public static int TalentBranch(int packed, int tier) => (packed >> (Mathf.Clamp(tier, 0, 2) * 2)) & 0x3;

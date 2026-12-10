@@ -26,6 +26,9 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
     let practiceDummyMode: Int
     let showFrameAdvantage: Bool
     let comboTrialId: Int
+    let roundsToWin: Int
+    let initialPlayerHealthRatioBps: Int
+    let playerRelicMask: Int
 
     init(
         setup: DuelSetup,
@@ -50,7 +53,10 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
         self.practiceMode = setup.mode == .practice
         self.practiceDummyMode = Int(practiceDummyMode.rawValue)
         self.showFrameAdvantage = showFrameAdvantage || setup.mode == .practice
-        self.comboTrialId = comboTrialId
+        self.comboTrialId = setup.mode == .practice ? max(1, comboTrialId) : comboTrialId
+        self.roundsToWin = setup.roundsToWin
+        self.initialPlayerHealthRatioBps = setup.initialPlayerHealthRatioBps
+        self.playerRelicMask = Self.computePlayerRelicMask(setup.playerRelics)
     }
 
     private static func computeRiftModifierMask(setup: DuelSetup) -> Int {
@@ -61,6 +67,27 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
         }
         if setup.playerRelics.contains(.steelBastion) || setup.playerRelics.contains(.vampiricGuard) {
             mask |= 4                            // bit2: player block chip immunity
+        }
+        return mask
+    }
+
+    private static func computePlayerRelicMask(_ relics: [DuelRiftRelic]) -> Int {
+        var mask = 0
+        for relic in relics {
+            switch relic {
+            case .thunderParry:   mask |= (1 << 0)
+            case .crimsonEdge:    mask |= (1 << 1)
+            case .bloodMoon:      mask |= (1 << 2)
+            case .shadowSurge:    mask |= (1 << 3)
+            case .ironWill:       mask |= (1 << 4)
+            case .windStep:       mask |= (1 << 5)
+            case .executionBlade: mask |= (1 << 6)
+            case .steelBastion:   mask |= (1 << 7)
+            case .lightningCombo: mask |= (1 << 8)
+            case .vampiricGuard:  mask |= (1 << 9)
+            case .titanImpact:    mask |= (1 << 10)
+            case .phoenixAsh:     mask |= (1 << 11)
+            }
         }
         return mask
     }
@@ -740,6 +767,30 @@ final class DuelUnityRuntime: ObservableObject {
         sendMessage(object: "SF4NativeBridge", method: "LaunchMatchJson", message: json)
     }
 
+    private struct PracticeOptionsPayload: Encodable, Sendable {
+        let dummyMode: Int
+        let fillShadow: Bool
+        let autoShadow: Bool
+        let comboTrialId: Int
+    }
+
+    func sendPracticeOptions(
+        dummyMode: DuelPracticeDummyMode,
+        fillShadow: Bool = false,
+        autoShadow: Bool = false,
+        comboTrialId: Int = 1
+    ) {
+        guard isArenaMounted else { return }
+        let payload = PracticeOptionsPayload(
+            dummyMode: Int(dummyMode.rawValue),
+            fillShadow: fillShadow,
+            autoShadow: autoShadow,
+            comboTrialId: comboTrialId
+        )
+        guard let json = encodeJSON(payload) else { return }
+        sendMessage(object: "SF4NativeBridge", method: "SetPracticeOptionsJson", message: json)
+    }
+
     func pushInput(_ input: DuelUnityInputPayload) {
         guard isArenaMounted, !isMatchPaused else { return }
         let wire = input.compactWireString
@@ -988,6 +1039,7 @@ struct DuelUnityArenaHostView: UIViewRepresentable {
 
     final class Coordinator {
         var mountEpoch: Int = 0
+        var launchedSetupId: UUID = UUID()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -996,6 +1048,7 @@ struct DuelUnityArenaHostView: UIViewRepresentable {
         let container = DuelUnityContainerView(frame: UIScreen.main.bounds)
         container.backgroundColor = .black
         container.isUserInteractionEnabled = false
+        context.coordinator.launchedSetupId = setup.id
         context.coordinator.mountEpoch = DuelUnityRuntime.shared.mountArena(
             into: container,
             setup: setup,
@@ -1007,6 +1060,14 @@ struct DuelUnityArenaHostView: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {
         for sub in uiView.subviews where sub.frame != uiView.bounds {
             sub.frame = uiView.bounds
+        }
+        if context.coordinator.launchedSetupId != setup.id {
+            context.coordinator.launchedSetupId = setup.id
+            let nextSetup = setup
+            let castMode = tvCast60Mode
+            Task { @MainActor in
+                DuelUnityRuntime.shared.launchMatch(setup: nextSetup, tvCast60Mode: castMode)
+            }
         }
     }
 
@@ -1330,9 +1391,12 @@ struct DuelUnityHudOverlay: View {
     let session: DuelSession
     let setup: DuelSetup
     let onExit: (() -> Void)?
+    var onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil
+    var onTowerRestart: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var unity = DuelUnityRuntime.shared
+    @ObservedObject private var towerStore = DuelRiftTowerStore.shared
     @StateObject private var gamepad = DuelGamepadMenuMonitor()
     @State private var p1DrainRatio: Double = 1.0
     @State private var p2DrainRatio: Double = 1.0
@@ -1355,6 +1419,9 @@ struct DuelUnityHudOverlay: View {
     @State private var popupGeneration: Int = 0
     @State private var showingSettingsSheet = false
     @State private var showingMoveList = false
+    @State private var practiceDummyMode: DuelPracticeDummyMode = .stand
+    @State private var practiceAutoShadow = false
+    @State private var showingPracticeDrawer = false
 
     private var snap: DuelUnityHudSnapshot {
         unity.latestHud ?? DuelUnityHudSnapshot(
@@ -1845,40 +1912,140 @@ struct DuelUnityHudOverlay: View {
     @ViewBuilder
     private var p1TacticalPillsRow: some View {
         let showFrameAdv = setup.mode == .practice && snap.frameAdvSeq > 0
-        if snap.p1IaidoPct > 0 || snap.p1PerchPct > 0 || snap.p1WakeupReady || snap.p1HeroStacks > 0 || showFrameAdv {
-            HStack(spacing: 6) {
-                if snap.p1IaidoPct > 0 {
-                    let tierLabel = snap.p1IaidoTier >= 3 ? "居合·极意" : (snap.p1IaidoTier == 2 ? "居合·二阶" : "居合蓄力")
-                    tacticalPill("\(tierLabel) \(snap.p1IaidoPct)%", color: Color(red: 1.0, green: 0.78, blue: 0.28))
-                }
-                if snap.p1PerchPct > 0 {
-                    tacticalPill("腾云攀棍 \(snap.p1PerchPct)%", color: Color(red: 1.0, green: 0.86, blue: 0.38))
-                }
-                if snap.p1HeroStacks > 0 {
-                    let stackText: String = {
-                        switch setup.hero {
-                        case .wuYong: return "鬼印 ×\(snap.p1HeroStacks)"
-                        case .gale: return "圣焰战意 ×\(snap.p1HeroStacks)"
-                        case .ember: return "猴影连击 \(snap.p1HeroStacks)/4"
-                        case .liu: return "噬魂 ×\(snap.p1HeroStacks)"
+        let hasTactical = snap.p1IaidoPct > 0 || snap.p1PerchPct > 0 || snap.p1WakeupReady
+            || snap.p1HeroStacks > 0 || showFrameAdv || setup.towerFloor != nil || setup.mode == .practice
+        if hasTactical {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    if let floor = setup.towerFloor {
+                        let relicSuffix = setup.playerRelics.isEmpty ? "" : " · 秘卷×\(setup.playerRelics.count)"
+                        tacticalPill("第\(floor.floor)重 · \(floor.title)\(relicSuffix)", color: Color(red: 0.98, green: 0.84, blue: 0.42))
+                    }
+                    if setup.mode == .practice {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showingPracticeDrawer.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: showingPracticeDrawer ? "chevron.up" : "slider.horizontal.3")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text("道场 · \(practiceDummyMode.title)")
+                                    .font(.system(size: 10, weight: .black, design: .rounded))
+                            }
+                            .foregroundStyle(Color(red: 0.96, green: 0.84, blue: 0.48))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.black.opacity(0.74), in: Capsule())
+                            .overlay(Capsule().stroke(Color(red: 0.96, green: 0.84, blue: 0.48).opacity(0.65), lineWidth: 0.9))
                         }
-                    }()
-                    tacticalPill(stackText, color: Color(red: 0.98, green: 0.62, blue: 0.32))
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("宗师道场设置，当前假人模式：\(practiceDummyMode.title)")
+                        .accessibilityIdentifier("duel.unity.practice.toggle")
+
+                        if snap.comboTrialStep >= 0 {
+                            let stepLabel = snap.comboTrialStep >= 3 ? "试炼达成 ✓" : "连招试炼 \(snap.comboTrialStep)/3"
+                            tacticalPill(stepLabel, color: snap.comboTrialStep >= 3 ? Color(red: 0.44, green: 0.96, blue: 0.62) : Color(red: 0.98, green: 0.84, blue: 0.42))
+                        }
+                    }
+                    if snap.p1IaidoPct > 0 {
+                        let tierLabel = snap.p1IaidoTier >= 3 ? "居合·极意" : (snap.p1IaidoTier == 2 ? "居合·二阶" : "居合蓄力")
+                        tacticalPill("\(tierLabel) \(snap.p1IaidoPct)%", color: Color(red: 1.0, green: 0.78, blue: 0.28))
+                    }
+                    if snap.p1PerchPct > 0 {
+                        tacticalPill("腾云攀棍 \(snap.p1PerchPct)%", color: Color(red: 1.0, green: 0.86, blue: 0.38))
+                    }
+                    if snap.p1HeroStacks > 0 {
+                        let stackText: String = {
+                            switch setup.hero {
+                            case .wuYong: return "鬼印 ×\(snap.p1HeroStacks)"
+                            case .gale: return "圣焰战意 ×\(snap.p1HeroStacks)"
+                            case .ember: return "猴影连击 \(snap.p1HeroStacks)/4"
+                            case .liu: return "噬魂 ×\(snap.p1HeroStacks)"
+                            }
+                        }()
+                        tacticalPill(stackText, color: Color(red: 0.98, green: 0.62, blue: 0.32))
+                    }
+                    if snap.p1WakeupReady {
+                        tacticalPill("受身反击就绪", color: Color(red: 0.44, green: 0.96, blue: 1.0))
+                    }
+                    if showFrameAdv {
+                        let advStr = snap.p1FrameAdv >= 0 ? "+\(snap.p1FrameAdv)F" : "\(snap.p1FrameAdv)F"
+                        let advCol = snap.p1FrameAdv >= 0
+                            ? Color(red: 0.42, green: 0.96, blue: 0.62)
+                            : Color(red: 1.0, green: 0.48, blue: 0.38)
+                        tacticalPill("帧数 \(advStr)", color: advCol)
+                    }
+                    Spacer()
                 }
-                if snap.p1WakeupReady {
-                    tacticalPill("受身反击就绪", color: Color(red: 0.44, green: 0.96, blue: 1.0))
+                if setup.mode == .practice && showingPracticeDrawer {
+                    HStack(spacing: 5) {
+                        ForEach(DuelPracticeDummyMode.allCases, id: \.self) { dummy in
+                            let active = practiceDummyMode == dummy
+                            Button {
+                                practiceDummyMode = dummy
+                                unity.sendPracticeOptions(
+                                    dummyMode: dummy,
+                                    fillShadow: false,
+                                    autoShadow: practiceAutoShadow
+                                )
+                            } label: {
+                                Text(dummy.title)
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.88))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(active ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color.black.opacity(0.68)))
+                                    .overlay(Capsule().stroke(Color.white.opacity(active ? 0 : 0.22), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("假人模式：\(dummy.title)")
+                            .accessibilityIdentifier("duel.unity.practice.dummy.\(dummy.rawValue)")
+                        }
+                        Button {
+                            unity.sendPracticeOptions(
+                                dummyMode: practiceDummyMode,
+                                fillShadow: true,
+                                autoShadow: practiceAutoShadow
+                            )
+                        } label: {
+                            Label("满暗影", systemImage: "bolt.fill")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color(red: 0.46, green: 0.92, blue: 1.0))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.black.opacity(0.68)))
+                                .overlay(Capsule().stroke(Color(red: 0.36, green: 0.84, blue: 1.0).opacity(0.45), lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("补满暗影能量并重置冷却")
+                        .accessibilityIdentifier("duel.unity.practice.fillShadow")
+
+                        Button {
+                            practiceAutoShadow.toggle()
+                            unity.sendPracticeOptions(
+                                dummyMode: practiceDummyMode,
+                                fillShadow: practiceAutoShadow,
+                                autoShadow: practiceAutoShadow
+                            )
+                        } label: {
+                            Label("自动回能", systemImage: practiceAutoShadow ? "infinity.circle.fill" : "infinity.circle")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(practiceAutoShadow ? Color.black : Color.white.opacity(0.88))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(practiceAutoShadow ? Color(red: 0.44, green: 0.90, blue: 1.0) : Color.black.opacity(0.68)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("切换自动补满暗影能量")
+                        .accessibilityIdentifier("duel.unity.practice.autoShadow")
+
+                        Spacer()
+                    }
                 }
-                if showFrameAdv {
-                    let advStr = snap.p1FrameAdv >= 0 ? "+\(snap.p1FrameAdv)F" : "\(snap.p1FrameAdv)F"
-                    let advCol = snap.p1FrameAdv >= 0
-                        ? Color(red: 0.42, green: 0.96, blue: 0.62)
-                        : Color(red: 1.0, green: 0.48, blue: 0.38)
-                    tacticalPill("帧数 \(advStr)", color: advCol)
-                }
-                Spacer()
             }
             .padding(.horizontal, 18)
-            .allowsHitTesting(false)
+            .allowsHitTesting(setup.mode == .practice)
         }
     }
 
@@ -2035,14 +2202,27 @@ struct DuelUnityHudOverlay: View {
     }
 
     private var overlayModalCard: some View {
-        VStack(spacing: 14) {
-            Text(isMatchOver ? (resolvedWinnerIndex == 0 ? "胜 利" : "战 败") : "对决已暂停")
-                .font(.system(size: 26, weight: .black))
-                .foregroundStyle(
-                    isMatchOver && resolvedWinnerIndex != 0
-                        ? Color(red: 0.96, green: 0.42, blue: 0.36)
-                        : Color(red: 0.96, green: 0.82, blue: 0.44)
-                )
+        let towerFloor = setup.towerFloor
+        let won = resolvedWinnerIndex == 0
+        let activeTowerRun = towerStore.activeRun
+        let draftRelics: [DuelRiftRelic] = (isMatchOver && towerFloor != nil && won)
+            ? (activeTowerRun?.pendingDraftChoices ?? [])
+            : []
+        let towerCleared = isMatchOver && towerFloor != nil && won && (activeTowerRun?.isCompleted == true)
+        return VStack(spacing: 14) {
+            if isMatchOver, let floor = towerFloor {
+                Text(towerCleared ? "九重天登顶 · 裂隙宗师" : (won ? "第\(floor.floor)重告捷 · \(floor.title)" : "止步第\(floor.floor)重"))
+                    .font(.system(size: 22, weight: .black))
+                    .foregroundStyle(won ? Color(red: 0.98, green: 0.86, blue: 0.48) : Color(red: 0.96, green: 0.42, blue: 0.36))
+            } else {
+                Text(isMatchOver ? (won ? "胜 利" : "战 败") : "对决已暂停")
+                    .font(.system(size: 26, weight: .black))
+                    .foregroundStyle(
+                        isMatchOver && !won
+                            ? Color(red: 0.96, green: 0.42, blue: 0.36)
+                            : Color(red: 0.96, green: 0.82, blue: 0.44)
+                    )
+            }
             Text("Unity URP 暗影引擎 · 局分 \(snap.p1Wins) : \(snap.p2Wins)")
                 .font(.caption.bold())
                 .foregroundStyle(.white.opacity(0.76))
@@ -2053,6 +2233,54 @@ struct DuelUnityHudOverlay: View {
                     telemetryPill(title: "破招", value: "\(snap.counterHits)")
                     telemetryPill(title: "精准弹反", value: "\(snap.parryCount)")
                 }
+                .padding(.vertical, 2)
+            }
+
+            if !draftRelics.isEmpty, let onTowerAdvance {
+                VStack(spacing: 8) {
+                    Text("择一裂隙秘卷 · 直赴第\((towerFloor?.floor ?? 1) + 1)重")
+                        .font(.subheadline.weight(.heavy))
+                        .foregroundStyle(Color(red: 0.98, green: 0.84, blue: 0.42))
+                    HStack(spacing: 8) {
+                        ForEach(draftRelics) { relic in
+                            Button {
+                                onTowerAdvance(relic)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: relic.sfSymbol)
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundStyle(Color(red: 0.98, green: 0.80, blue: 0.36))
+                                        Text(relic.title)
+                                            .font(.system(size: 12, weight: .heavy, design: .rounded))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                        Spacer(minLength: 0)
+                                        Text(relic.rarityTag)
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(Color.black)
+                                            .padding(.horizontal, 5).padding(.vertical, 1)
+                                            .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+                                    }
+                                    Text(relic.summary)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.84))
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.65), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("选择秘卷 \(relic.title)：\(relic.summary)")
+                            .accessibilityIdentifier("duel.unity.tower.relic.\(relic.rawValue)")
+                        }
+                    }
+                }
+                .frame(maxWidth: 520)
                 .padding(.vertical, 2)
             }
 
@@ -2068,12 +2296,25 @@ struct DuelUnityHudOverlay: View {
                     .accessibilityLabel("继续战斗")
                     .accessibilityIdentifier("duel.unity.resume")
                 }
-                Button(action: triggerRematch) {
-                    Text("再来一局").lineLimit(1).minimumScaleFactor(0.75)
+                if isMatchOver && towerFloor != nil {
+                    if draftRelics.isEmpty, let onTowerRestart {
+                        Button {
+                            onTowerRestart()
+                        } label: {
+                            Text(towerCleared ? "再登九重天" : "重登九重天").lineLimit(1).minimumScaleFactor(0.75)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityLabel(towerCleared ? "再登九重天" : "重登九重天")
+                        .accessibilityIdentifier("duel.unity.tower.restart")
+                    }
+                } else {
+                    Button(action: triggerRematch) {
+                        Text("再来一局").lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("再来一局")
+                    .accessibilityIdentifier("duel.unity.rematch")
                 }
-                .buttonStyle(.bordered)
-                .accessibilityLabel("再来一局")
-                .accessibilityIdentifier("duel.unity.rematch")
 
                 Button(action: triggerExit) {
                     Text("返回大厅").lineLimit(1).minimumScaleFactor(0.75)
@@ -2093,6 +2334,7 @@ struct DuelUnityHudOverlay: View {
                             .font(.caption.bold())
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityLabel("查看出招表")
                     Button {
                         showingSettingsSheet = true
                     } label: {
@@ -2100,6 +2342,7 @@ struct DuelUnityHudOverlay: View {
                             .font(.caption.bold())
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityLabel("操控与画质设置")
                 }
             }
         }

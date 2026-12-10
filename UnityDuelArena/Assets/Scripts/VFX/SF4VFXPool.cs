@@ -60,6 +60,7 @@ namespace BladeRift.SF4
         private Mesh quadMesh;
         private Mesh clawArcMesh;
         private Mesh debrisRockMesh;
+        private Mesh shieldShardMesh;
         private Mesh[] lightningBoltMeshes;
 
         private Material slashMat;
@@ -74,6 +75,7 @@ namespace BladeRift.SF4
         private Material fissureMat;
         private Material groundCraterMat;
         private Material debrisRockMat;
+        private Material shieldShardMat;
 
         private ParticleSystem gpuSparkSystem;
         private ParticleSystem gpuShadowSmokeSystem;
@@ -106,6 +108,7 @@ namespace BladeRift.SF4
         private readonly List<ActiveInstance> fissurePool = new();
         private readonly List<ActiveInstance> groundDecalPool = new();
         private readonly List<DebrisChip> debrisPool = new();
+        private readonly List<DebrisChip> shieldShardPool = new();
         private readonly List<GameObject> prewarmDummies = new();
         private readonly List<UnityEngine.Object> ownedProceduralFallbacks = new();
 
@@ -129,6 +132,7 @@ namespace BladeRift.SF4
         private readonly List<AfterimageSlot> afterimagePool = new();
         private Material afterimagePrewarmMat;
         public int ActiveAfterimageCount { get; private set; }
+        public int ActiveShieldShardCount { get; private set; }
 
         private static readonly int ProgressProp = Shader.PropertyToID("_Progress");
         private static readonly int CoreColorProp = Shader.PropertyToID("_CoreColor");
@@ -158,6 +162,7 @@ namespace BladeRift.SF4
             quadMesh = BuildFallbackQuad();
             clawArcMesh = BuildCurvedClawArcMesh();
             debrisRockMesh = BuildRockChipMesh();
+            shieldShardMesh = BuildShieldShardMesh();
             crescentMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_CrescentSlash3D") ?? quadMesh;
             wideArcMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_WideHorizontalArc3D") ?? crescentMesh;
             shockwaveRingMesh = Resources.Load<Mesh>("VFX/Meshes/M_VFX_ShockwaveDome3D") ?? quadMesh;
@@ -233,6 +238,16 @@ namespace BladeRift.SF4
             if (debrisRockMat.HasProperty("_Metallic")) debrisRockMat.SetFloat("_Metallic", 0.04f);
             if (debrisRockMat.HasProperty("_Roughness")) debrisRockMat.SetFloat("_Roughness", 0.86f);
 
+            Shader shardSh = Shader.Find("BladeRift/URP/SF4_ShadowMistDissolve") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            shieldShardMat = new Material(shardSh) { name = "SF4_ShieldShardMat" };
+            shieldShardMat.renderQueue = 3022;
+            if (shieldShardMat.HasProperty("_NoiseTex") && slashNoise != null) shieldShardMat.SetTexture("_NoiseTex", slashNoise);
+            if (shieldShardMat.HasProperty("_BaseColor")) shieldShardMat.SetColor(BaseColorProp, new Color(0.42f, 0.08f, 0.04f, 1f));
+            if (shieldShardMat.HasProperty("_RimColor")) shieldShardMat.SetVector(RimColorProp, new Vector4(3.2f, 0.96f, 0.28f, 1f));
+            if (shieldShardMat.HasProperty("_Dissolve")) shieldShardMat.SetFloat(DissolveProp, 0.05f);
+            if (shieldShardMat.HasProperty("_EdgeWidth")) shieldShardMat.SetFloat("_EdgeWidth", 0.16f);
+            if (shieldShardMat.HasProperty("_RimPower")) shieldShardMat.SetFloat("_RimPower", 1.55f);
+
             AllocatePool(slashPool, "Slash3D", crescentMesh, slashMat, 12, freezeOnHitStop: true, slowOnUltFreeze: true);
             AllocatePool(slashGashPool, "SlashGash", quadMesh, slashGashMat, 14, freezeOnHitStop: true, slowOnUltFreeze: false);
             AllocatePool(shockRingPool, "ShockwaveRing3D", shockwaveRingMesh, shockRingMat, 10, freezeOnHitStop: true, slowOnUltFreeze: true);
@@ -245,6 +260,7 @@ namespace BladeRift.SF4
             AllocatePool(fissurePool, "GroundFissure3D", fissureMesh, fissureMat, 6, freezeOnHitStop: false, slowOnUltFreeze: false);
             AllocatePool(groundDecalPool, "GroundCraterDecal", quadMesh, groundCraterMat, 8, freezeOnHitStop: false, slowOnUltFreeze: false);
             AllocateDebrisPool(24);
+            AllocateShieldShardPool(12);
             AllocateAfterimagePool(6, slashNoise);
 
             BuildGpuSparkShowerSystem();
@@ -311,14 +327,16 @@ namespace BladeRift.SF4
             {
                 slashMat, slashGashMat, shockRingMat, flashCoreMat, ringMat,
                 inkFlipbookMat, beamMat, fissureMat, groundCraterMat, debrisRockMat,
-                afterimagePrewarmMat, gpuSparkMat, gpuSmokeMat, gpuDustMat, gpuMotesMat
+                shieldShardMat, afterimagePrewarmMat, gpuSparkMat, gpuSmokeMat, gpuDustMat, gpuMotesMat
             };
             for (int i = 0; i < mats.Length; i++)
             {
                 if (mats[i] == null) continue;
                 var go = new GameObject($"SF4_VFX_Prewarm_{i}");
                 go.transform.SetParent(transform, false);
-                go.AddComponent<MeshFilter>().sharedMesh = mats[i] == debrisRockMat ? debrisRockMesh : quadMesh;
+                Mesh prewarmMesh = mats[i] == debrisRockMat ? debrisRockMesh
+                    : (mats[i] == shieldShardMat ? shieldShardMesh : quadMesh);
+                go.AddComponent<MeshFilter>().sharedMesh = prewarmMesh;
                 var mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = mats[i];
                 mr.shadowCastingMode = ShadowCastingMode.Off;
@@ -341,6 +359,22 @@ namespace BladeRift.SF4
                 mr.receiveShadows = true;
                 go.SetActive(false);
                 debrisPool.Add(new DebrisChip { go = go });
+            }
+        }
+
+        private void AllocateShieldShardPool(int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var go = new GameObject($"GuardBreakShard_{i}");
+                go.transform.SetParent(transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = shieldShardMesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = shieldShardMat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                go.SetActive(false);
+                shieldShardPool.Add(new DebrisChip { go = go });
             }
         }
 
@@ -1168,8 +1202,48 @@ namespace BladeRift.SF4
             SpawnSlashGash(contactPt, pushDir >= 0f ? -26f : 206f, breakCrimson, 1.55f, 0.22f, 0.25f);
             SpawnSlashGash(contactPt, pushDir >= 0f ? 28f : 152f, new Color(2.8f, 1.45f, 0.35f, 1f), 1.32f, 0.18f, 0.24f);
             SpawnShockwaveDistortion(contactPt, breakCrimson, maxScale: 1.15f, duration: 0.26f);
+            SpawnGuardBreakShards(contactPt, pushDir, count: 7);
             EmitDirectionalSparks(contactPt, new Vector3(pushDir, 0.25f, 0f), radial: false, count: 38, minSpeed: 5.2f, maxSpeed: 12.6f,
                 colA: new Color(1.0f, 0.64f, 0.20f, 1f), colB: new Color(1.0f, 0.16f, 0.05f, 1f));
+        }
+
+        /// <summary>Plan C P0: 6-8 tumbling 3D translucent crystal shield shards spraying along the Guard Break force vector (0 GC).</summary>
+        public void SpawnGuardBreakShards(Vector3 contactPt, float pushDir, int count = 7)
+        {
+            float dir = Mathf.Abs(pushDir) >= 0.01f ? Mathf.Sign(pushDir) : 1f;
+            int spawned = 0;
+            for (int i = 0; i < shieldShardPool.Count && spawned < count; i++)
+            {
+                var shard = shieldShardPool[i];
+                if (shard.active) continue;
+                float r1 = NextPseudoRandom01();
+                float r2 = NextPseudoRandom01();
+                float r3 = NextPseudoRandom01();
+                shard.active = true;
+                shard.age = 0f;
+                shard.duration = 0.44f + r1 * 0.26f;
+                shard.baseScale = 0.11f + r2 * 0.085f;
+                float vx = dir * (2.6f + r1 * 4.4f) + (r3 - 0.5f) * 1.4f;
+                float vy = 1.6f + r2 * 3.6f;
+                float vz = (r3 - 0.5f) * 1.8f;
+                shard.vel = new Vector3(vx, vy, vz);
+                shard.angVel = new Vector3((r1 - 0.5f) * 860f, (r2 - 0.5f) * 860f, (r3 - 0.5f) * 860f);
+                shard.go.transform.SetPositionAndRotation(
+                    contactPt + new Vector3((r1 - 0.5f) * 0.26f, (r2 - 0.5f) * 0.34f, -0.18f + (r3 - 0.5f) * 0.22f),
+                    Quaternion.Euler(r1 * 360f, r2 * 360f, r3 * 360f)
+                );
+                shard.go.transform.localScale = Vector3.one * shard.baseScale;
+                shard.go.SetActive(true);
+                spawned++;
+            }
+            RecountShieldShards();
+        }
+
+        private void RecountShieldShards()
+        {
+            int n = 0;
+            for (int i = 0; i < shieldShardPool.Count; i++) if (shieldShardPool[i].active) n++;
+            ActiveShieldShardCount = n;
         }
 
         public void SpawnBladeClashExplosion(Vector3 clashPt)
@@ -1318,6 +1392,7 @@ namespace BladeRift.SF4
             StepList(fissurePool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
             StepList(groundDecalPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
             StepDebris(hitStopFrozen ? 0f : (ultTimeFrozen ? unscaledDt * 0.25f : unscaledDt));
+            StepShieldShards(hitStopFrozen ? 0f : (ultTimeFrozen ? unscaledDt * 0.30f : unscaledDt));
             StepAfterimages(hitStopFrozen ? 0f : (ultTimeFrozen ? unscaledDt * 0.35f : unscaledDt));
 
             if (!Application.isPlaying)
@@ -1360,6 +1435,39 @@ namespace BladeRift.SF4
                 float shrink = t > 0.68f ? Mathf.Clamp01(1f - (t - 0.68f) / 0.32f) : 1f;
                 chip.go.transform.localScale = Vector3.one * (chip.baseScale * shrink);
             }
+        }
+
+        private void StepShieldShards(float dt)
+        {
+            if (dt <= 0f || ActiveShieldShardCount == 0) return;
+            int alive = 0;
+            for (int i = 0; i < shieldShardPool.Count; i++)
+            {
+                var shard = shieldShardPool[i];
+                if (!shard.active) continue;
+                shard.age += dt;
+                if (shard.age >= shard.duration)
+                {
+                    shard.active = false;
+                    shard.go.SetActive(false);
+                    continue;
+                }
+                shard.vel.y -= 14.5f * dt;
+                Vector3 pos = shard.go.transform.position + shard.vel * dt;
+                if (pos.y < 0.04f)
+                {
+                    pos.y = 0.04f;
+                    shard.vel.y = Mathf.Abs(shard.vel.y) * 0.25f;
+                    shard.vel.x *= 0.72f;
+                }
+                shard.go.transform.position = pos;
+                shard.go.transform.Rotate(shard.angVel * dt, Space.Self);
+                float t = shard.age / Mathf.Max(0.05f, shard.duration);
+                float shrink = t > 0.55f ? Mathf.Clamp01(1f - (t - 0.55f) / 0.45f) : 1f;
+                shard.go.transform.localScale = Vector3.one * (shard.baseScale * shrink);
+                alive++;
+            }
+            ActiveShieldShardCount = alive;
         }
 
         private void StepList(List<ActiveInstance> list, float dt, Camera cam, bool hitStopFrozen, bool ultTimeFrozen)
@@ -1763,6 +1871,38 @@ namespace BladeRift.SF4
             return m;
         }
 
+        private static Mesh BuildShieldShardMesh()
+        {
+            // Sharp elongated hexagonal crystal diamond shard (thin faceted glass-shield splinter)
+            var m = new Mesh { name = "SF4_GuardBreakShard" };
+            m.vertices = new[]
+            {
+                new Vector3( 0.00f,  0.95f,  0.00f),
+                new Vector3(-0.48f,  0.14f, -0.14f),
+                new Vector3( 0.52f,  0.08f, -0.12f),
+                new Vector3( 0.34f, -0.10f,  0.16f),
+                new Vector3(-0.38f, -0.14f,  0.15f),
+                new Vector3( 0.04f, -0.82f,  0.00f)
+            };
+            m.uv = new[]
+            {
+                new Vector2(0.5f, 1.0f),
+                new Vector2(0.0f, 0.55f),
+                new Vector2(1.0f, 0.55f),
+                new Vector2(0.85f, 0.45f),
+                new Vector2(0.15f, 0.45f),
+                new Vector2(0.5f, 0.0f)
+            };
+            m.triangles = new[]
+            {
+                0, 2, 1,  0, 3, 2,  0, 4, 3,  0, 1, 4,
+                5, 1, 2,  5, 2, 3,  5, 3, 4,  5, 4, 1
+            };
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
         /// <summary>
         /// 16-segment curved claw-slash crescent ribbon tapering smoothly to exact 0.00 needle points at BOTH ends.
         /// Clamps sin(t*PI) >= 0 so t=1 NEVER triggers Mathf.Pow(-8.7e-8, 0.72) -> NaN frustum-cull bounds!
@@ -1859,6 +1999,12 @@ namespace BladeRift.SF4
                 debrisPool[i].active = false;
                 if (debrisPool[i].go != null && debrisPool[i].go.activeSelf) debrisPool[i].go.SetActive(false);
             }
+            for (int i = 0; i < shieldShardPool.Count; i++)
+            {
+                shieldShardPool[i].active = false;
+                if (shieldShardPool[i].go != null && shieldShardPool[i].go.activeSelf) shieldShardPool[i].go.SetActive(false);
+            }
+            ActiveShieldShardCount = 0;
             for (int i = 0; i < afterimagePool.Count; i++)
             {
                 afterimagePool[i].active = false;
@@ -1916,6 +2062,7 @@ namespace BladeRift.SF4
             DestroySafe(fissureMat);
             DestroySafe(groundCraterMat);
             DestroySafe(debrisRockMat);
+            DestroySafe(shieldShardMat);
             DestroySafe(afterimagePrewarmMat);
             for (int i = 0; i < afterimagePool.Count; i++)
             {
@@ -1931,6 +2078,7 @@ namespace BladeRift.SF4
             DestroySafe(quadMesh);
             DestroySafe(clawArcMesh);
             DestroySafe(debrisRockMesh);
+            DestroySafe(shieldShardMesh);
             if (lightningBoltMeshes != null)
             {
                 for (int i = 0; i < lightningBoltMeshes.Length; i++) DestroySafe(lightningBoltMeshes[i]);
