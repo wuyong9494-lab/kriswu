@@ -4,6 +4,7 @@ import UIKit
 /// iOS performs pairing. No private Bluetooth protocol or speculative Hitbox
 /// compatibility: this accepts only the profiles GameController actually exposes.
 @MainActor
+final class DuelPeripheralInput { 
     struct ExtendedGamepadExtras: Equatable, Sendable {
         var seatIndex: Int = 0
         var isGamepadDevice: Bool = false
@@ -51,7 +52,6 @@ import UIKit
         }
         return 0
     }
-final class DuelPeripheralInput {
     typealias State = DuelPhysicalInput.State
     var onState: ((String, State, Bool) -> Void)?
     var onPausePressed: (() -> Void)?
