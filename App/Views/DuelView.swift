@@ -21,6 +21,8 @@ struct DuelSetup: Identifiable {
     let enemyDamageBps: Int
     let initialPlayerHealthRatioBps: Int
     let roundsToWin: Int
+    let p2ControlMode: Int
+    let localPlayerSeat: Int
     init(hero: DuelGame.Hero, difficulty: DuelGame.Difficulty, mode: DuelGame.Mode,
          originalWeapons: Bool = false, opponentHero: DuelGame.Hero? = nil,
          matchFormat: DuelMatchFormat = .solo1v1,
@@ -32,7 +34,7 @@ struct DuelSetup: Identifiable {
          enemyHealthBps: Int = 10000,
          enemyDamageBps: Int = 10000,
          initialPlayerHealthRatioBps: Int = 10000,
-         roundsToWin: Int = 2) {
+         roundsToWin: Int = 2, p2ControlMode: Int = 0, localPlayerSeat: Int = 0) {
         self.opponentHero = opponentHero ?? (hero == .liu ? .ember : .liu)
         self.hero = hero; self.difficulty = difficulty; self.mode = mode; self.originalWeapons = originalWeapons
         self.matchFormat = originalWeapons ? .solo1v1 : matchFormat
@@ -48,6 +50,8 @@ struct DuelSetup: Identifiable {
         self.enemyDamageBps = enemyDamageBps
         self.initialPlayerHealthRatioBps = initialPlayerHealthRatioBps
         self.roundsToWin = max(1, roundsToWin)
+        self.p2ControlMode = p2ControlMode
+        self.localPlayerSeat = localPlayerSeat
     }
 
     static func riftTower(run: DuelRiftRunState, talents: [DuelHeroTalentLoadout]) -> DuelSetup {
@@ -397,6 +401,8 @@ final class DuelSession: ObservableObject {
     private var practicedJump = false
     private var practicedSkills = Set<DuelGame.Move>()
     private let interruptions = DuelInterruptionObserver()
+    private var p2PhysicalInput = DuelPhysicalInput()
+    private var prevExtrasBySeat: [DuelPeripheralInput.ExtendedGamepadExtras] = [.init(), .init()]
 
     init(_ setup: DuelSetup, installedAssets: DuelWeaponAssets? = nil,
          verifiedIndex: DuelWeaponAssetIndex? = nil,
@@ -404,6 +410,19 @@ final class DuelSession: ObservableObject {
         self.setup = setup
         driver = .offline
         usesUnityRenderer = setup.supportsUnityArenaRenderer
+        if usesUnityRenderer {
+            DuelUnityRuntime.shared.pendingP2ControlMode = setup.p2ControlMode
+            DuelUnityRuntime.shared.pendingLocalSeat = setup.localPlayerSeat
+            if setup.p2ControlMode == 2 {
+                let remoteSeat = setup.localPlayerSeat == 0 ? 1 : 0
+                DuelRemoteOnlineService.shared.onRemoteInputWire = { wire in
+                    DuelUnityRuntime.shared.pushRawWire(wire, seat: remoteSeat)
+                }
+                DuelRemoteOnlineService.shared.onRemoteSyncAnchor = { anchor in
+                    DuelUnityRuntime.shared.pushRemoteSyncAnchor(anchor)
+                }
+            }
+        }
         localFighterIndex = 0; committedConfiguration = nil
         self.preparedLocalPalace = preparedLocalPalace
         var assets: DuelWeaponAssets?
@@ -778,8 +797,31 @@ final class DuelSession: ObservableObject {
         var state = physicalInput["touch"]; state.actions.remove(action)
         updatePhysicalInput(state, source: "touch", cancelled: true)
     }
-    func updatePhysicalInput(_ state: DuelPhysicalInput.State, source: String, cancelled: Bool = false) {
+    func updatePhysicalInput(_ state: DuelPhysicalInput.State, source: String, cancelled: Bool = false, extras: DuelPeripheralInput.ExtendedGamepadExtras = .init()) {
         guard acceptsPhysicalInput || cancelled else { return }
+        if usesUnityRenderer && setup.p2ControlMode == 1 && extras.seatIndex == 1 {
+            let prevP2 = p2PhysicalInput.combined
+            p2PhysicalInput.set(state, source: source)
+            let nextP2 = p2PhysicalInput.combined
+            let impactEdge = !prevExtrasBySeat[1].impactHeld && extras.impactHeld && !cancelled
+            let spEdge = !prevExtrasBySeat[1].modernSpecialHeld && extras.modernSpecialHeld && !cancelled
+            prevExtrasBySeat[1] = cancelled ? .init() : extras
+            DuelUnityRuntime.shared.pushP2Input(DuelUnityInputPayload(
+                moveX: nextP2.x,
+                vertical: nextP2.y,
+                weapon: !prevP2.actions.contains(.weapon) && nextP2.actions.contains(.weapon),
+                weaponHeld: nextP2.actions.contains(.weapon) && !cancelled,
+                heavy: false,
+                kick: !prevP2.actions.contains(.kick) && nextP2.actions.contains(.kick),
+                ranged: !prevP2.actions.contains(.ranged) && nextP2.actions.contains(.ranged),
+                shadow: !prevP2.actions.contains(.shadow) && nextP2.actions.contains(.shadow),
+                guardHeld: nextP2.guardHeld,
+                assistHeld: !cancelled && extras.assistHeld,
+                impact: impactEdge,
+                modernSpecial: spEdge
+            ))
+            return
+        }
         let previousSource = physicalInput[source]
         guard previousSource != state else { return }
         let previous = physicalInput.combined
@@ -809,7 +851,10 @@ final class DuelSession: ObservableObject {
                 unityWeaponHoldTask?.cancel()
                 unityWeaponHoldTask = nil
             }
-            DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
+            let impactEdge0 = !prevExtrasBySeat[0].impactHeld && extras.impactHeld && !cancelled
+            let spEdge0 = !prevExtrasBySeat[0].modernSpecialHeld && extras.modernSpecialHeld && !cancelled
+            prevExtrasBySeat[0] = cancelled ? .init() : extras
+            let payload = DuelUnityInputPayload(
                 moveX: next.x,
                 vertical: next.y,
                 weapon: weaponJustPressed,
@@ -818,8 +863,21 @@ final class DuelSession: ObservableObject {
                 kick: !previous.actions.contains(.kick) && next.actions.contains(.kick),
                 ranged: !previous.actions.contains(.ranged) && next.actions.contains(.ranged),
                 shadow: !previous.actions.contains(.shadow) && next.actions.contains(.shadow),
-                guardHeld: next.guardHeld
-            ))
+                guardHeld: next.guardHeld,
+                assistHeld: !cancelled && extras.assistHeld,
+                impact: impactEdge0,
+                modernSpecial: spEdge0
+            )
+            if setup.p2ControlMode == 2 {
+                DuelRemoteOnlineService.shared.sendInputWire(payload.compactWireString)
+                if setup.localPlayerSeat == 0 {
+                    DuelUnityRuntime.shared.pushInput(payload)
+                } else {
+                    DuelUnityRuntime.shared.pushP2Input(payload)
+                }
+            } else {
+                DuelUnityRuntime.shared.pushInput(payload)
+            }
             if weaponJustPressed && !cancelled && next.x == 0 && next.y == 0 {
                 unityWeaponHoldTask?.cancel()
                 unityWeaponHoldTask = Task { @MainActor [weak self] in
@@ -829,7 +887,7 @@ final class DuelSession: ObservableObject {
                     guard live.actions.contains(.weapon),
                           live.x == 0, live.y == 0,
                           self.usesUnityRenderer else { return }
-                    DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
+                    let heavyPayload = DuelUnityInputPayload(
                         moveX: 0,
                         vertical: 0,
                         weapon: false,
@@ -839,7 +897,17 @@ final class DuelSession: ObservableObject {
                         ranged: false,
                         shadow: false,
                         guardHeld: live.guardHeld
-                    ))
+                    )
+                    if self.setup.p2ControlMode == 2 {
+                        DuelRemoteOnlineService.shared.sendInputWire(heavyPayload.compactWireString)
+                        if self.setup.localPlayerSeat == 0 {
+                            DuelUnityRuntime.shared.pushInput(heavyPayload)
+                        } else {
+                            DuelUnityRuntime.shared.pushP2Input(heavyPayload)
+                        }
+                    } else {
+                        DuelUnityRuntime.shared.pushInput(heavyPayload)
+                    }
                 }
             }
         }
@@ -4586,6 +4654,7 @@ struct DuelWeaponControls: UIViewRepresentable {
         }
         guard session.acceptsWeaponControls(view) else { view.shutdown(); return false }
         session.bindArtworkControls(view)
+        view.peripheralInput.twoPlayerCouchMode = (session.setup.p2ControlMode == 1)
         view.peripheralInput.canAccept = { [weak session, weak view] in
             guard let session, let view else { return false }
             let unityPaused = session.usesUnityRenderer && DuelUnityRuntime.shared.isMatchPaused
@@ -4629,7 +4698,8 @@ struct DuelWeaponControls: UIViewRepresentable {
                 guard let action = DuelSourceControlsView.Action(rawValue: $0.rawValue) else { return false }
                 return view.state(for: action).enabled
             })
-            session.updatePhysicalInput(filtered, source: source, cancelled: cancelled)
+            let ext = view.peripheralInput.extras(for: source)
+            session.updatePhysicalInput(filtered, source: source, cancelled: cancelled, extras: ext)
         }
         view.onDirection = { [weak session, weak view] x, y in
             guard let session, let view, session.acceptsWeaponControls(view) else { return }
