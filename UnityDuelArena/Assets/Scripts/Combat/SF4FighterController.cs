@@ -60,6 +60,58 @@ namespace BladeRift.SF4
         public int ShadowEmpowerTicks { get; set; }
         public bool IsBeastForm { get; private set; }
 
+        // ── Plan C core-mindgame & hero-loop state (reset every round via ResetPlanCState) ──
+        public int RiposteWindowTicks { get; set; }      // post-perfect-parry 一闪反击 window
+        public bool RiposteArmed { get; set; }           // current move is a riposte -> forced crit + stark frame
+        public bool ShadowBurstUsed { get; set; }        // 影爆解围 once per round
+        public bool GuaranteedCritReady { get; set; }    // 极限闪避 reward: next final hit is a crit
+        public int BlockSlideTicks { get; set; }         // guard push-slide spark/dust window
+        public int DizzyTicks { get; set; }              // guard-break 气绝 head wobble
+        public int TechInputTicks { get; set; }          // 受身 input buffer while airborne in hitstun
+        public int IaidoTier { get; set; }               // Wu Yong 3-tier Iaido (0..3) captured at release
+        public bool IaidoPerfectRelease { get; set; }    // released inside the gold 5f window
+        public int OniMarkStacks { get; set; }           // Wu Yong 鬼印 stacks on the VICTIM (0..3)
+        public int WarSpiritStacks { get; set; }         // Xu Xiao 圣焰战意 (0..3)
+        public int ChainFollowupTicks { get; set; }      // Xu Xiao post-chain 3-way follow-up window
+        public int MonkeyComboHits { get; set; }         // Sun Deng consecutive hits for 猴影补刀
+        public int SoulRendStacks { get; set; }          // Liu 噬魂 stacks (0..3)
+        public int SwitchCancelCooldown { get; set; }    // Liu human->beast switch-cancel lockout
+        public int ClashMashCount { get; set; }          // 拼刀拉锯 presses during standoff
+        public int PerfectDodgeCooldown { get; set; }
+        public int RecoilZone => recoilZone;
+        public float StaffStretch { get => staffStretch; set => staffStretch = Mathf.Clamp(value, 1f, 2.4f); }
+        public float ImpactContactIntensity => impactContactW;
+        public Vector3 CurrentJitterOffset { get; private set; }
+        public Vector3 LookTarget { get; set; }
+        public bool HasLookTarget { get; set; }
+        public float BattleDamage01 => MaxHealth > 0 ? Mathf.Clamp01(1f - Health / (float)MaxHealth) : 0f;
+
+        public void ResetPlanCState()
+        {
+            RiposteWindowTicks = 0;
+            RiposteArmed = false;
+            ShadowBurstUsed = false;
+            GuaranteedCritReady = false;
+            BlockSlideTicks = 0;
+            DizzyTicks = 0;
+            TechInputTicks = 0;
+            IaidoTier = 0;
+            IaidoPerfectRelease = false;
+            OniMarkStacks = 0;
+            WarSpiritStacks = 0;
+            ChainFollowupTicks = 0;
+            MonkeyComboHits = 0;
+            SoulRendStacks = 0;
+            SwitchCancelCooldown = 0;
+            ClashMashCount = 0;
+            PerfectDodgeCooldown = 0;
+            hitJitterAmp = 0f;
+            hitJitterTime = 0f;
+            CurrentJitterOffset = Vector3.zero;
+            impactContactW = 0f;
+            staffStretch = 1f;
+        }
+
         // Human Liu Quanwei must awaken Shadow Beast before casting his Phase-2 Beast Ultimate!
         public bool IsPhase2UltimateReady => Energy >= 100 && (Hero != HeroId.LiuQuanwei || IsBeastForm);
         public bool IsHyperArmored
@@ -269,6 +321,24 @@ namespace BladeRift.SF4
         private float statePulseTime;
         private Vector3 headLocalUpAxis = Vector3.up;
         private bool hasHeadLocalUpAxis;
+
+        // Plan C visual state
+        private float hitJitterAmp;
+        private float hitJitterTime;
+        private float hitJitterDir = 1f;
+        private float recoilYawSign = 1f;
+        private Vector3 impactContactPos = new Vector3(0f, -100f, 0f);
+        private float impactContactW;
+        private Vector4 lastAppliedImpactContact = new Vector4(0f, -999f, 0f, -1f);
+        private float staffStretch = 1f;
+        private float staffStretchVisual = 1f;
+        private Vector3 weaponBaseRestScale = Vector3.one;
+        private bool weaponBaseRestScaleCaptured;
+        private float lookPitchSmoothed;
+        private float weaponLagVel;
+        private float battleDamageApplied = -1f;
+        private static readonly int ImpactLocalPosProp = Shader.PropertyToID("_ImpactLocalPos");
+        private static readonly int BattleDamageProp = Shader.PropertyToID("_BattleDamage");
 
         // Xu Xiao Royal White Paladin 5-Bone World-Space Gravity-Draped Flowing Cape
         private GameObject paladinCapeGo;
@@ -593,6 +663,16 @@ namespace BladeRift.SF4
             recoilVel = 0f;
             recoilZone = 1;
             impactFlashWeight = 0f;
+            hitJitterAmp = 0f;
+            hitJitterTime = 0f;
+            CurrentJitterOffset = Vector3.zero;
+            impactContactW = 0f;
+            lastAppliedImpactContact = new Vector4(0f, -999f, 0f, -1f);
+            battleDamageApplied = -1f;
+            lookPitchSmoothed = 0f;
+            weaponLagVel = 0f;
+            staffStretch = 1f;
+            staffStretchVisual = 1f;
             crouchBlend = 0f;
             desiredLocomotionClip = "";
             materialStateInitialized = false;
@@ -745,12 +825,24 @@ namespace BladeRift.SF4
 
         public void TriggerHitRecoil(float directionSign, bool heavy, bool highHit = false, bool lowHit = false, bool armorAbsorbed = false)
         {
-            _ = directionSign;
             impactFlashColor = armorAbsorbed
                 ? new Color(2.15f, 2.30f, 2.65f, 1f) // Crisp steel-white unbreakable armor flash!
                 : (heavy ? new Color(2.55f, 1.55f, 0.58f, 1f) : new Color(1.95f, 1.38f, 0.62f, 1f));
             impactFlashWeight = armorAbsorbed ? 0.85f : (heavy ? 1.00f : 0.74f);
-            if (armorAbsorbed) return;
+
+            // Plan C: hit-stop micro-jitter seeded ALONG the true hit direction (decaying envelope while frozen)
+            hitJitterDir = directionSign >= 0f ? 1f : -1f;
+            hitJitterAmp = armorAbsorbed ? 0.012f : (heavy ? 0.034f : 0.018f);
+            hitJitterTime = 0f;
+
+            if (armorAbsorbed)
+            {
+                // Zone 6 ARMOR BRACE: knees sink + small forward lean, attack keeps running (never a stagger clip!)
+                recoilZone = 6;
+                recoilPos = Mathf.Clamp(recoilPos + 0.35f, 0f, 0.8f);
+                recoilVel = 22f;
+                return;
+            }
 
             LastHitWasHigh = highHit;
             LastHitWasLow = lowHit;
@@ -764,7 +856,13 @@ namespace BladeRift.SF4
             }
 
             // Seed underdamped 2nd-order impulse spring (k=504, c=21.6 -> zeta=0.48, matches Pre-Unity anatomical punch!)
-            recoilZone = highHit ? 0 : (lowHit ? 2 : 1);
+            bool airborneNow = transform.position.y > 0.14f || Velocity.y > 1.5f;
+            if (highHit) recoilZone = 0;                 // HIGH: directional head snap + yaw
+            else if (lowHit) recoilZone = 2;             // LOW: sweep-trip, thigh kicked out
+            else if (airborneNow) recoilZone = 5;        // JUGGLE: airborne arch + limb flail
+            else if (heavy) recoilZone = 4;              // HEAVY MID: gut-crumple fold + knee buckle
+            else recoilZone = 1;                         // LIGHT MID: crisp torso flinch
+            recoilYawSign = -recoilYawSign;              // alternate hook side so combos read left/right/left
             float w = heavy ? 1.24f : 0.82f;
             recoilPos = Mathf.Clamp(recoilPos + 0.54f * w, 0f, 1.42f);
             recoilVel = 40.8f * w;
@@ -783,13 +881,23 @@ namespace BladeRift.SF4
             }
         }
 
+        /// <summary>Plan C localized contact burn: world-space strike point + intensity (written to `_ImpactLocalPos`).</summary>
+        public void SetImpactContact(Vector3 worldPt, float intensity)
+        {
+            if (float.IsNaN(worldPt.x) || float.IsNaN(worldPt.y) || float.IsNaN(worldPt.z)) return;
+            impactContactPos = worldPt;
+            impactContactW = Mathf.Clamp01(Mathf.Max(impactContactW, intensity));
+        }
+
         public void TriggerGuardImpactFlash()
         {
             impactFlashColor = new Color(0.82f, 1.85f, 2.65f, 1f);
             impactFlashWeight = Mathf.Max(impactFlashWeight, 0.62f);
-            recoilZone = 3; // Guard impact: forearm shock kick + crisp brace lean!
+            recoilZone = 3; // Guard impact: forearm shock kick + crisp brace lean + weapon dip!
             recoilPos = Mathf.Clamp(recoilPos + 0.44f, 0f, 1.05f);
             recoilVel = 28.5f;
+            hitJitterAmp = Mathf.Max(hitJitterAmp, 0.010f);
+            hitJitterTime = 0f;
         }
 
         public void PlayMoveAnimation(MoveId move)
@@ -1055,7 +1163,10 @@ namespace BladeRift.SF4
 
             if (elapsedSec <= targetApexSec)
             {
-                return Mathf.Clamp(leadInSec + elapsedSec * windupRate, 0f, naturalSec);
+                // Plan C 3-phase S-curve: 0.78x coiled anticipation -> ~2.35x whip-snap -> lands EXACTLY on the same apex sample
+                float u = Mathf.Clamp01(elapsedSec / Mathf.Max(1e-4f, targetApexSec));
+                float f = SCurveWindup(u);
+                return Mathf.Clamp(leadInSec + f * targetApexSec * windupRate, 0f, naturalSec);
             }
 
             float apexSample = Mathf.Min(naturalSec, leadInSec + targetApexSec * windupRate);
@@ -1064,6 +1175,122 @@ namespace BladeRift.SF4
             float maxTailRate = isBigSpecial ? 1.24f : (data.hitCount > 1 ? 1.16f : 1.10f);
             float tailRate = Mathf.Clamp(tailClipSec / tailSimSec, 0.86f, maxTailRate);
             return Mathf.Clamp(apexSample + (elapsedSec - targetApexSec) * tailRate, 0f, naturalSec);
+        }
+
+        /// <summary>
+        /// Plan C windup remap u∈[0,1] -> f∈[0,1]. Slope 0.78 through 72% (coiled anticipation), then a C1-continuous
+        /// quadratic whip that ends at slope ≈2.35 exactly on f(1)=1 (apex sample unchanged -> hitbox sync preserved).
+        /// </summary>
+        public static float SCurveWindup(float u)
+        {
+            u = Mathf.Clamp01(u);
+            if (u <= 0.72f) return 0.78f * u;
+            float v = (u - 0.72f) / 0.28f;
+            return 0.5616f + 0.4384f * (0.4982f * v + 0.5018f * v * v);
+        }
+
+        /// <summary>Plan C overshoot settle angle (deg) for N ticks after active onset: forward over-rotation that rings back (≈8 ticks).</summary>
+        public static float OvershootSettleDeg(float ticksSinceActive, float amp)
+        {
+            if (ticksSinceActive < 0f || ticksSinceActive >= 10f) return 0f;
+            return amp * Mathf.Exp(-ticksSinceActive / 3.2f) * Mathf.Sin(ticksSinceActive * 0.95f + 0.4f);
+        }
+
+        private void ApplyPlanCLivingLayer(bool isDownOrDefeated)
+        {
+            if (introPoseActive || IsGrappleVictim) return;
+            float dt = Mathf.Clamp(lastVisualDt, 0f, 0.05f);
+            Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
+            Vector3 rollAxis = new Vector3(Facing >= 0f ? 1f : -1f, 0f, 0f);
+
+            // (a) Strike overshoot settle: torso over-rotates past the apex then rings back (weight & follow-through)
+            if (!isDownOrDefeated && CurrentMove != MoveId.None && spineBone != null)
+            {
+                var od = SF4HeroCatalog.FrameData(Hero, CurrentMove, IsBeastForm, MoveChargeTicks);
+                if (!od.IsRoll && !od.IsDash && !od.IsThrow)
+                {
+                    float amp = (od.IsKick ? 3.5f : 5.0f) * ((od.isShadowSkill || od.isPhase2Ultimate) ? 1.2f : 1f);
+                    float ang = OvershootSettleDeg(MoveAge - od.startup, amp);
+                    if (Mathf.Abs(ang) > 0.05f)
+                    {
+                        ApplyWorldDeltaRotation(spineBone, ang, pitchAxis);
+                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, ang * 0.6f, pitchAxis);
+                    }
+                }
+            }
+
+            // (b) Guard-break 气绝 dizzy: circular head wobble + drunken spine sway
+            if (!isDownOrDefeated && DizzyTicks > 0 && StunTicks > 0 && headBone != null)
+            {
+                float t = statePulseTime * 5.6f;
+                ApplyWorldDeltaRotation(headBone, 7f * Mathf.Sin(t), pitchAxis);
+                ApplyWorldDeltaRotation(headBone, 10f * Mathf.Cos(t), rollAxis);
+                if (spineBone != null) ApplyWorldDeltaRotation(spineBone, 5f * Mathf.Sin(t * 0.5f), rollAxis);
+            }
+
+            // (c) Look-At IK: head/chest track the opponent's head height ±20° (jump-ins, perches, juggles)
+            bool canLook = HasLookTarget && !isDownOrDefeated && StunTicks == 0 && headBone != null;
+            float targetPitch = 0f;
+            if (canLook)
+            {
+                Vector3 hp = headBone.position;
+                float dx = Mathf.Max(0.45f, Mathf.Abs(LookTarget.x - hp.x));
+                targetPitch = Mathf.Clamp(Mathf.Atan2(LookTarget.y - hp.y, dx) * Mathf.Rad2Deg, -20f, 20f);
+                if (CurrentMove != MoveId.None) targetPitch *= 0.5f;
+            }
+            lookPitchSmoothed = Mathf.Lerp(lookPitchSmoothed, targetPitch, 1f - Mathf.Exp(-dt * 9f));
+            if (Mathf.Abs(lookPitchSmoothed) > 0.2f && !isDownOrDefeated)
+            {
+                if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -0.30f * lookPitchSmoothed, pitchAxis);
+                if (neckBone != null) ApplyWorldDeltaRotation(neckBone, -0.25f * lookPitchSmoothed, pitchAxis);
+                if (headBone != null) ApplyWorldDeltaRotation(headBone, -0.45f * lookPitchSmoothed, pitchAxis);
+            }
+
+            // (d) Low-HP (<35%) laboured breathing: hunched heave that deepens as health drains
+            float hpFrac = MaxHealth > 0 ? Health / (float)MaxHealth : 1f;
+            if (hpFrac < 0.35f && Health > 0 && !isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && spineBone != null)
+            {
+                float k = Mathf.Clamp01((0.35f - hpFrac) / 0.25f);
+                float breath = Mathf.Sin(statePulseTime * 2.6f);
+                ApplyWorldDeltaRotation(spineBone, (4f + 3f * k) * (0.6f + 0.4f * breath), pitchAxis);
+                if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -2.5f * k * breath, pitchAxis);
+                if (headBone != null) ApplyWorldDeltaRotation(headBone, -(3f + 2f * k) * (0.6f + 0.4f * breath), pitchAxis);
+            }
+
+            // (e) Weapon inertia: the weapon arm trails acceleration (locomotion only)
+            float vxLocal = Velocity.x * (Facing >= 0f ? 1f : -1f);
+            weaponLagVel = Mathf.Lerp(weaponLagVel, vxLocal, 1f - Mathf.Exp(-dt * 5f));
+            float lag = Mathf.Clamp((vxLocal - weaponLagVel) * 3.2f, -12f, 12f);
+            if (!isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && Mathf.Abs(lag) > 0.2f && forearmRightBone != null)
+            {
+                ApplyWorldDeltaRotation(forearmRightBone, -lag, pitchAxis);
+            }
+
+            // (f) Sun Deng 如意金箍棒 live stretch (bone scaled along its own staff axis; hitbox mirrors StaffStretch)
+            if (Hero == HeroId.SunDeng && weaponBaseBone != null && weaponTipMarker != null && !IsBeastForm)
+            {
+                string bn = weaponBaseBone.name;
+                bool isHandBone = bn.IndexOf("hand", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isHandBone)
+                {
+                    if (!weaponBaseRestScaleCaptured)
+                    {
+                        weaponBaseRestScale = weaponBaseBone.localScale;
+                        weaponBaseRestScaleCaptured = true;
+                    }
+                    staffStretchVisual = Mathf.MoveTowards(staffStretchVisual, staffStretch, dt * 10f);
+                    if (Mathf.Abs(staffStretchVisual - 1f) > 0.002f || weaponBaseBone.localScale != weaponBaseRestScale)
+                    {
+                        Vector3 axis = weaponTipMarker.localPosition;
+                        float ax = Mathf.Abs(axis.x), ay = Mathf.Abs(axis.y), az = Mathf.Abs(axis.z);
+                        Vector3 sc = weaponBaseRestScale;
+                        if (ax >= ay && ax >= az) sc.x *= staffStretchVisual;
+                        else if (ay >= az) sc.y *= staffStretchVisual;
+                        else sc.z *= staffStretchVisual;
+                        weaponBaseBone.localScale = sc;
+                    }
+                }
+            }
         }
 
         private void DriveClipNormalized(string primary, float normalized, string fallback)
@@ -1371,10 +1598,27 @@ namespace BladeRift.SF4
             if (hitStopFrozen)
             {
                 tremorPhase += dt * 168f;
+                // Plan C directional micro-jitter: biased ALONG the hit (body shoved & quivering), exp-decaying envelope
+                if (hitJitterAmp > 0.0005f)
+                {
+                    hitJitterTime += dt;
+                    float env = Mathf.Exp(-hitJitterTime * 6.5f);
+                    float jx = hitJitterDir * hitJitterAmp * env * (0.55f + 0.45f * Mathf.Sin(tremorPhase));
+                    float jy = hitJitterAmp * 0.32f * env * Mathf.Sin(tremorPhase * 1.73f + 0.6f);
+                    CurrentJitterOffset = new Vector3(jx, jy, 0f);
+                }
+                else
+                {
+                    CurrentJitterOffset = Vector3.zero;
+                }
             }
             else
             {
                 tremorPhase = 0f;
+                if (hitJitterAmp > 0f) hitJitterAmp = Mathf.MoveTowards(hitJitterAmp, 0f, dt * 0.6f);
+                CurrentJitterOffset = Vector3.zero;
+                // Contact burn fades fast once hitstop releases (~0.16s)
+                if (impactContactW > 0f) impactContactW = Mathf.MoveTowards(impactContactW, 0f, dt * 6.2f);
                 // Hold impact flash crisp across hitstop freeze frames; only decay once hitstop releases!
                 impactFlashWeight = Mathf.MoveTowards(impactFlashWeight, 0f, dt * 5.8f);
             }
@@ -1503,6 +1747,26 @@ namespace BladeRift.SF4
                     Material mat = activeBeastVeinMaterials[i];
                     if (mat == null) continue;
                     mat.SetFloat(VeinPulseProp, veinPulse);
+                }
+            }
+
+            // Plan C: localized strike-point burn + progressive battle-damage grime (dirty-checked, 0 GC)
+            Vector4 contactVec = impactContactW > 0.004f
+                ? new Vector4(impactContactPos.x, impactContactPos.y, impactContactPos.z, impactContactW)
+                : new Vector4(0f, -100f, 0f, 0f);
+            float dmg = IsDefeatedNow ? 1f : BattleDamage01;
+            bool contactDirty = (contactVec - lastAppliedImpactContact).sqrMagnitude > 1e-5f;
+            bool dmgDirty = Mathf.Abs(dmg - battleDamageApplied) > 0.02f;
+            if (contactDirty || dmgDirty)
+            {
+                lastAppliedImpactContact = contactVec;
+                if (dmgDirty) battleDamageApplied = dmg;
+                for (int i = 0; i < activeUniqueMaterials.Count; i++)
+                {
+                    Material mat = activeUniqueMaterials[i];
+                    if (mat == null) continue;
+                    if (contactDirty) mat.SetVector(ImpactLocalPosProp, contactVec);
+                    if (dmgDirty) mat.SetFloat(BattleDamageProp, battleDamageApplied);
                 }
             }
 
@@ -1707,7 +1971,9 @@ namespace BladeRift.SF4
                 if (headBone != null) ApplyWorldDeltaRotation(headBone, -20f * crouchBlend, pitchAxis);
             }
 
-            // 5. 3-Zone + Guard Anatomical Bone Hit Reaction (underdamped spring active EVEN during hit-stop!)
+            // 5. Plan C 7-Zone Layered Anatomical Hit Reaction (underdamped spring active EVEN during hit-stop!)
+            //    0=High directional snap, 1=Light mid flinch, 2=Sweep-trip, 3=Guard brace+weapon dip,
+            //    4=Gut-crumple, 5=Juggle snap (airborne arch + limb flail), 6=Armor brace (knees sink, attack continues)
             bool isDownOrDefeated = KnockdownTicks > 0 || IsDefeatedNow;
             float lowHipDipY = 0f;
             if (!isDownOrDefeated && !IsGrappleVictim && Mathf.Abs(recoilPos) > 0.004f)
@@ -1715,27 +1981,28 @@ namespace BladeRift.SF4
                 float r = Mathf.Clamp(recoilPos, -1.5f, 1.5f);
                 float yawSign = Facing >= 0f ? 1f : -1f;
                 Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
+                float wuHead = Hero == HeroId.WuYong ? 0.35f : 1f;
                 switch (recoilZone)
                 {
-                    case 0: // HIGH / HEADSHOT: dramatic head & neck snap-back + shoulder twist (heavier Kabuto inertia on Wu Yong!)
+                    case 0: // HIGH / HEADSHOT: head & neck snap-back + DIRECTIONAL ±28° yaw whip (heavier Kabuto inertia on Wu Yong!)
                     {
                         float headScale = Hero == HeroId.WuYong ? 0.36f : 1.0f;
                         if (spineBone != null)
                         {
                             ApplyWorldDeltaRotation(spineBone, -12f * r * (Hero == HeroId.WuYong ? 0.55f : 1f), pitchAxis);
-                            ApplyWorldDeltaRotation(spineBone, -8f * r * yawSign, Vector3.up);
+                            ApplyWorldDeltaRotation(spineBone, -8f * r * yawSign * recoilYawSign, Vector3.up);
                         }
                         if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -15f * r * (Hero == HeroId.WuYong ? 0.55f : 1f), pitchAxis);
                         if (neckBone != null) ApplyWorldDeltaRotation(neckBone, -16f * r * headScale, pitchAxis);
                         if (headBone != null)
                         {
                             ApplyWorldDeltaRotation(headBone, -22f * r * headScale, pitchAxis);
-                            ApplyWorldDeltaRotation(headBone, -12f * r * yawSign, Vector3.up);
+                            ApplyWorldDeltaRotation(headBone, -28f * r * recoilYawSign * (Hero == HeroId.WuYong ? 0.45f : 1f), Vector3.up);
                         }
                         break;
                     }
 
-                    case 2: // LOW / LEG SWEEP: visible hip buckle + forward lower-spine fold + chest counter-whip!
+                    case 2: // LOW / SWEEP-TRIP: hip buckle + lead thigh kicked out from under + chest counter-whip
                         lowHipDipY = Mathf.Clamp(r * 0.068f, 0f, 0.095f);
                         if (spineBone != null)
                         {
@@ -1743,16 +2010,60 @@ namespace BladeRift.SF4
                             ApplyWorldDeltaRotation(spineBone, -9f * r * yawSign, Vector3.up);
                         }
                         if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -11f * r, pitchAxis);
-                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -9f * r * (Hero == HeroId.WuYong ? 0.35f : 1f), pitchAxis);
+                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -9f * r * wuHead, pitchAxis);
+                        if (thighLeftBone != null) ApplyWorldDeltaRotation(thighLeftBone, -24f * r, pitchAxis);
+                        if (kneeLeftBone != null) ApplyWorldDeltaRotation(kneeLeftBone, 14f * r, pitchAxis);
+                        if (thighRightBone != null) ApplyWorldDeltaRotation(thighRightBone, 8f * r, pitchAxis);
                         break;
 
-                    case 3: // GUARD IMPACT: crisp brace lean + weapon-forearm shock kick!
+                    case 3: // GUARD IMPACT: crisp brace lean + weapon-forearm shock kick + 12° weapon dip under the blow!
                         if (spineBone != null) ApplyWorldDeltaRotation(spineBone, -10f * r, pitchAxis);
                         if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -8f * r, pitchAxis);
+                        if (upperArmRightBone != null) ApplyWorldDeltaRotation(upperArmRightBone, 12f * r, pitchAxis);
                         if (forearmRightBone != null) ApplyWorldDeltaRotation(forearmRightBone, -18f * r, pitchAxis);
+                        if (kneeLeftBone != null) ApplyWorldDeltaRotation(kneeLeftBone, 8f * r, pitchAxis);
+                        if (kneeRightBone != null) ApplyWorldDeltaRotation(kneeRightBone, 8f * r, pitchAxis);
                         break;
 
-                    default: // MID / TORSO CRUNCH: deep stomach fold + visceral torso yaw torque!
+                    case 4: // HEAVY MID / GUT-CRUMPLE: 34° fold around the blow + knees buckle + chin tucks
+                        lowHipDipY = Mathf.Clamp(r * 0.052f, 0f, 0.075f);
+                        if (spineBone != null)
+                        {
+                            ApplyWorldDeltaRotation(spineBone, 24f * r, pitchAxis);
+                            ApplyWorldDeltaRotation(spineBone, 10f * r * yawSign * recoilYawSign, Vector3.up);
+                        }
+                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, 10f * r, pitchAxis);
+                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -8f * r * wuHead, pitchAxis);
+                        if (thighLeftBone != null) ApplyWorldDeltaRotation(thighLeftBone, -10f * r, pitchAxis);
+                        if (kneeLeftBone != null) ApplyWorldDeltaRotation(kneeLeftBone, 22f * r, pitchAxis);
+                        if (thighRightBone != null) ApplyWorldDeltaRotation(thighRightBone, -10f * r, pitchAxis);
+                        if (kneeRightBone != null) ApplyWorldDeltaRotation(kneeRightBone, 22f * r, pitchAxis);
+                        if (upperArmRightBone != null) ApplyWorldDeltaRotation(upperArmRightBone, 14f * r, pitchAxis);
+                        break;
+
+                    case 5: // JUGGLE SNAP: airborne back-arch + limb flail (arms/legs whip out of phase)
+                    {
+                        float flail = Mathf.Sin(statePulseTime * 17f);
+                        if (spineBone != null) ApplyWorldDeltaRotation(spineBone, -20f * r * (Hero == HeroId.WuYong ? 0.6f : 1f), pitchAxis);
+                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -12f * r * (Hero == HeroId.WuYong ? 0.6f : 1f), pitchAxis);
+                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -10f * r * wuHead, pitchAxis);
+                        if (upperArmRightBone != null) ApplyWorldDeltaRotation(upperArmRightBone, -26f * r * flail, pitchAxis);
+                        if (thighLeftBone != null) ApplyWorldDeltaRotation(thighLeftBone, -18f * r * (0.6f + 0.4f * flail), pitchAxis);
+                        if (thighRightBone != null) ApplyWorldDeltaRotation(thighRightBone, 12f * r * (0.6f - 0.4f * flail), pitchAxis);
+                        if (kneeRightBone != null) ApplyWorldDeltaRotation(kneeRightBone, 18f * r, pitchAxis);
+                        break;
+                    }
+
+                    case 6: // ARMOR BRACE: absorb the blow — small forward lean into it + knee flex, NO stagger
+                        lowHipDipY = Mathf.Clamp(r * 0.04f, 0f, 0.035f);
+                        if (spineBone != null) ApplyWorldDeltaRotation(spineBone, 8f * r, pitchAxis);
+                        if (kneeLeftBone != null) ApplyWorldDeltaRotation(kneeLeftBone, 16f * r, pitchAxis);
+                        if (kneeRightBone != null) ApplyWorldDeltaRotation(kneeRightBone, 16f * r, pitchAxis);
+                        if (thighLeftBone != null) ApplyWorldDeltaRotation(thighLeftBone, -8f * r, pitchAxis);
+                        if (thighRightBone != null) ApplyWorldDeltaRotation(thighRightBone, -8f * r, pitchAxis);
+                        break;
+
+                    default: // 1 LIGHT MID / TORSO FLINCH: crisp stomach fold + torso yaw torque
                         if (spineBone != null)
                         {
                             ApplyWorldDeltaRotation(spineBone, 20f * r, pitchAxis);
@@ -1763,10 +2074,13 @@ namespace BladeRift.SF4
                             ApplyWorldDeltaRotation(chestBone, 15f * r, pitchAxis);
                             ApplyWorldDeltaRotation(chestBone, 9f * r * yawSign, Vector3.up);
                         }
-                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -11f * r * (Hero == HeroId.WuYong ? 0.35f : 1f), pitchAxis);
+                        if (headBone != null) ApplyWorldDeltaRotation(headBone, -11f * r * wuHead, pitchAxis);
                         break;
                 }
             }
+
+            // 5b. Plan C Living Layer: strike overshoot settle, 气绝 dizzy wobble, Look-At, low-HP breathing, weapon inertia, staff stretch
+            ApplyPlanCLivingLayer(isDownOrDefeated);
 
             // 5a. Attacker Additive Bone Choreography (Wu Yong Impale Hoist/Fling & Xu Xiao Chain Overhead Whip!)
             if (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim && attackerChoreoMode != 0)
@@ -1804,9 +2118,19 @@ namespace BladeRift.SF4
             // 6. Grapple/Impale Overhead Flip Orientation, Airborne Juggle Tumble & TRUE World-X Hit-Stop Tremor!
             // Fighter root is rotated +/-90 deg Y, so modelRoot local +Z aligns with World X (screen-plane left/right)!
             bool victimTremor = StunTicks > 0 || KnockdownTicks > 0 || IsDefeatedNow;
-            float tremorWorldX = hitStopFrozenNow ? Mathf.Sin(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
+            float tremorWorldX;
+            float jitterY = 0f;
+            if (hitStopFrozenNow && CurrentJitterOffset.sqrMagnitude > 1e-8f)
+            {
+                tremorWorldX = CurrentJitterOffset.x;
+                jitterY = CurrentJitterOffset.y;
+            }
+            else
+            {
+                tremorWorldX = hitStopFrozenNow ? Mathf.Sin(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
+            }
             float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
-            Vector3 mPos = new Vector3(0f, groundModelBaseY - lowHipDipY, tremorLocalZ);
+            Vector3 mPos = new Vector3(0f, groundModelBaseY - lowHipDipY + jitterY, tremorLocalZ);
             modelRoot.localPosition = mPos;
 
             if (IsGrappleVictim)

@@ -39,6 +39,12 @@ namespace BladeRift.SF4
         private float shakeAge;
         private Vector2 shakeDir = Vector2.right;
         private float rollKick;
+        // Plan C stark high-contrast freeze frame + Dutch-angle roll (guard break / parry / crit / riposte)
+        private float starkRemaining;
+        private float starkDuration = 0.11f;
+        private float dutchRoll;
+        public bool IsStarkFrameActive => starkRemaining > 0f;
+        public float DutchRollDeg => dutchRoll;
         private float fovPunch;
 
         // Zero-cost colored screen-edge flash + dramatic focus pull state
@@ -188,6 +194,8 @@ namespace BladeRift.SF4
             shakeAmp = 0f;
             shakeAge = 0f;
             rollKick = 0f;
+            starkRemaining = 0f;
+            dutchRoll = 0f;
             fovPunch = 0f;
             impactPulse = 0f;
             chromaPulse = 0f;
@@ -322,6 +330,18 @@ namespace BladeRift.SF4
                 }
                 slowMoRemaining = Mathf.Max(slowMoRemaining, slowDurationSec);
             }
+        }
+
+        /// <summary>
+        /// Plan C: 0.11s stark desaturated high-contrast freeze frame (saturation -72 / contrast +38) plus a
+        /// 3.5° Dutch-angle camera roll that decays over ~0.35s. Zero allocations (drives existing Volume overrides).
+        /// </summary>
+        public void TriggerStarkFrame(float dirSign, float durationSec = 0.11f)
+        {
+            starkDuration = Mathf.Clamp(durationSec, 0.06f, 0.22f);
+            starkRemaining = starkDuration;
+            dutchRoll = (dirSign >= 0f ? 1f : -1f) * 3.5f;
+            impactPulse = Mathf.Max(impactPulse, 0.55f);
         }
 
         public void TriggerKoFinish(int winnerIdx, int loserIdx, float durationSec = 0.95f, bool isMatchFinish = false)
@@ -558,6 +578,10 @@ namespace BladeRift.SF4
                 }
             }
             rollKick = Mathf.Lerp(rollKick, 0f, 1f - Mathf.Exp(-12f * juiceDt));
+            if (starkRemaining > 0f) starkRemaining = Mathf.Max(0f, starkRemaining - unscaledDt);
+            if (Mathf.Abs(dutchRoll) > 0.01f) dutchRoll = Mathf.Lerp(dutchRoll, 0f, 1f - Mathf.Exp(-8.5f * unscaledDt));
+            else dutchRoll = 0f;
+            float starkW = starkRemaining > 0f ? Mathf.Clamp01(starkRemaining / Mathf.Max(0.01f, starkDuration) * 1.6f) : 0f;
             fovPunch = Mathf.Lerp(fovPunch, 0f, 1f - Mathf.Exp(-9f * juiceDt));
 
             float koBoost = koCinematicActive ? 0.16f : 0f;
@@ -566,8 +590,8 @@ namespace BladeRift.SF4
             float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse);
             float nextVig = Mathf.Clamp(0.22f + shadowWorldBlend * 0.22f + impactPulse * 0.16f + edgeFlashWeight * 0.24f + koBoost + (introSlowMoRemaining > 0f ? 0.06f : 0f), 0.18f, 0.64f);
             Color nextVigCol = Color.Lerp(Color.black, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
-            float nextSat = Mathf.Lerp(7f, -36f, shadowWorldBlend) - (koCinematicActive ? 10f : 0f);
-            float nextCon = 13f + shadowWorldBlend * 14f + impactPulse * 10f + (koCinematicActive ? 8f : 0f);
+            float nextSat = Mathf.Lerp(Mathf.Lerp(7f, -36f, shadowWorldBlend) - (koCinematicActive ? 10f : 0f), -72f, starkW);
+            float nextCon = 13f + shadowWorldBlend * 14f + impactPulse * 10f + (koCinematicActive ? 8f : 0f) + starkW * 38f;
             float nextExp = 0.02f - shadowWorldBlend * 0.12f + impactPulse * 0.22f;
 
             if (bloom != null)
@@ -765,9 +789,10 @@ namespace BladeRift.SF4
 
             MainCamera.transform.position = camPos;
             MainCamera.transform.LookAt(lookAt, Vector3.up);
-            if (Mathf.Abs(rollKick) > 0.01f)
+            float totalRoll = rollKick + dutchRoll;
+            if (Mathf.Abs(totalRoll) > 0.01f)
             {
-                MainCamera.transform.Rotate(0f, 0f, rollKick, Space.Self);
+                MainCamera.transform.Rotate(0f, 0f, totalRoll, Space.Self);
             }
             MainCamera.fieldOfView = Mathf.Clamp(fov, 26f, 44f);
         }

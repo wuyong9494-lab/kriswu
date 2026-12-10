@@ -31,6 +31,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         [Header(Combat Dynamic Flash)]
         [HDR] _ImpactFlashColor ("Impact / Armor Flash", Color) = (1.35, 1.05, 0.55, 1)
         _ImpactFlash ("Impact Flash Weight", Range(0, 1)) = 0.0
+        _ImpactLocalPos ("Impact Contact World Pos (xyz) + Intensity (w)", Vector) = (0, -100, 0, 0)
+        _BattleDamage ("Progressive Battle Damage", Range(0, 1)) = 0.0
         _ShadowWorldBlend ("Shadow World Blend", Range(0, 1)) = 0.0
         _PaladinArmorMode ("XuXiao White Paladin Armor Mode (0=Off, 1=Plate, 2=Surcoat)", Float) = 0.0
         _PreserveOutwardNormal ("Skip VFACE Flip (Outward Normals)", Float) = 0.0
@@ -63,6 +65,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float4 _RimColor;
             float4 _ImpactFlashColor;
             float4 _WeaponGlowColor;
+            float4 _ImpactLocalPos;
             float  _BumpScale;
             float  _HasNormalMap;
             float  _Metallic;
@@ -83,6 +86,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _PreserveOutwardNormal;
             float  _WeaponGlow;
             float  _VeinPulse;
+            float  _BattleDamage;
         CBUFFER_END
         ENDHLSL
 
@@ -271,6 +275,13 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half edgeWear = curvature * max(metalMask, (_PaladinArmorMode > 0.5 && _PaladinArmorMode < 1.5) ? 0.35h : 0.0h) * (half)_EdgeWearStrength * ao;
                 half3 albedo = albedoTex.rgb * lerp(1.0h, 0.78h, wetPatch * 0.55h) + edgeWear * half3(0.14h, 0.16h, 0.19h);
 
+                // Plan C progressive battle damage: UV-locked soot scuffs on gear + faint bruise flush on skin (heroes only)
+                half dmgAmt = (half)saturate(_BattleDamage) * (1.0h - step(0.5h, (half)_IsStage));
+                float gn = sin(IN.uv.x * 41.3 + sin(IN.uv.y * 23.1) * 2.1) * sin(IN.uv.y * 37.7 + sin(IN.uv.x * 19.3) * 1.7);
+                half grime = (half)smoothstep(0.30, 0.92, gn * 0.5 + 0.5);
+                albedo *= 1.0h - dmgAmt * 0.30h * grime * (1.0h - isSkinMask * 0.55h);
+                albedo = lerp(albedo, albedo * half3(1.0h, 0.70h, 0.66h), dmgAmt * 0.28h * grime * isSkinMask);
+
                 // Dramatic SF4 Shadow-World plunge on stage geometry (arena sinks into deep indigo shadow while heroes blaze!)
                 half stageShadowDim = saturate((half)_SF4GlobalShadowWorld) * step(0.5h, (half)_IsStage);
                 albedo = lerp(albedo, albedo * half3(0.24h, 0.30h, 0.44h), stageShadowDim * 0.86h);
@@ -360,6 +371,13 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Crisp SF4 impact & guard flash across armor plates & weapon while keeping human faces legible
                 half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(3.2h, 3.2h, 3.2h));
                 lit.rgb += cappedFlashCol * (0.32h + 0.85h * fresnel) * ((half)_ImpactFlash * 0.88h * lerp(1.0h, 0.24h, isSkinMask));
+
+                // Plan C: localized contact burn at the exact strike point (0.45m radial falloff, decays with w)
+                float3 impDelta = IN.positionWS - _ImpactLocalPos.xyz;
+                half impFall = (half)saturate(1.0 - dot(impDelta, impDelta) * 4.938);
+                impFall *= impFall;
+                half impW = (half)saturate(_ImpactLocalPos.w);
+                lit.rgb += cappedFlashCol * impFall * impW * (0.85h + 0.95h * fresnel) * lerp(1.0h, 0.40h, isSkinMask);
 
                 // Dedicated weapon-only emissive glow (Iaido charge heat, parry silver glint, low-guard crimson pulse, Shadow blade blaze)
                 half weaponGlow = max(0.0h, (half)_WeaponGlow);

@@ -79,6 +79,25 @@ namespace BladeRift.SF4
         public int aiDifficulty; // 0 = learning, 1 = normal, 2 = master
         public bool tvCast60Mode;
         public string glbRootPath;
+
+        // ── Plan C P2: Talent / Rift Tower / Practice Dojo pass-through (JsonUtility zero-defaults = OFF / 100%) ──
+        public int p1TalentPacked;     // DuelHeroTalentLoadout.packedByte: tier1 | tier2<<2 | tier3<<4 (0=none,1=left,2=right)
+        public int p2TalentPacked;
+        public int riftFloor;          // 0 = not a Rift Tower run
+        public bool riftBoss;
+        public int enemyHealthBps;     // 0 => 10000 (100%)
+        public int enemyDamageBps;     // 0 => 10000 (100%)
+        public int riftModifierMask;   // bit0 = enemy hyper-armor heavies, bit1 = enemy +energy gain, bit2 = player chip immunity
+        public bool practiceMode;      // Practice Dojo active
+        public int practiceDummyMode;  // 0 = stand, 1 = autoGuard, 2 = counterAttack, 3 = antiAirJump (Swift DuelPracticeDummyMode)
+        public bool showFrameAdvantage;
+        public int comboTrialId;       // 0 = none
+
+        public int EffectiveEnemyHealthBps => enemyHealthBps <= 0 ? 10000 : Mathf.Clamp(enemyHealthBps, 2000, 40000);
+        public int EffectiveEnemyDamageBps => enemyDamageBps <= 0 ? 10000 : Mathf.Clamp(enemyDamageBps, 2000, 40000);
+
+        /// <summary>Decode a packed talent byte into its 3 tier branches (0 = none, 1 = left, 2 = right).</summary>
+        public static int TalentBranch(int packed, int tier) => (packed >> (Mathf.Clamp(tier, 0, 2) * 2)) & 0x3;
     }
 
     [Serializable]

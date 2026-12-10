@@ -271,6 +271,12 @@ namespace BladeRift.SF4
                     break;
             }
 
+            // Plan C: Sun Deng 如意金箍棒 live stretch -> hitbox reach tracks the visible staff extension 1:1 (beyond the hand grip)
+            if (atk.Hero == HeroId.SunDeng && atk.StaffStretch > 1.001f)
+            {
+                length += baseLen * (atk.StaffStretch - 1f) * 0.62f;
+            }
+
             float ang = Mathf.Lerp(startAng, endAng, u);
             Vector3 a = new Vector3(fx + dir * originFwd, fy + originY, 0f);
             Vector3 b = a + new Vector3(dir * Mathf.Cos(ang) * length, Mathf.Sin(ang) * length, 0f);

@@ -86,6 +86,91 @@ namespace BladeRift.SF4
             public int healAmt;
             public int healTarget;
             public int p1ThrowMode; // 0 = none, 1 = forward throw, 2 = back throw, 3 = throw tech
+            // Plan C additions (Swift decodes with decodeIfPresent -> fully backward compatible)
+            public int p1FrameAdv;    // last P1 on-hit/on-block frame advantage (+ = P1 recovers first)
+            public int frameAdvSeq;   // increments every time a new frame-advantage sample is recorded
+            public int p1HeroStacks;  // hero loop meter (Oni Mark / War Spirit / Monkey combo / Soul Rend)
+            public int p2HeroStacks;
+            public int p1IaidoTier;   // Wu Yong 3-tier Iaido charge stage (0..3)
+            public int comboTrialStep; // practice combo-trial progress (-1 = inactive)
+        }
+
+        // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──
+        private struct ScheduledFx
+        {
+            public bool active;
+            public bool isHaptic;
+            public string cue;
+            public float volume;
+            public float pan;
+            public float pitch;
+            public int hapticStyle;
+            public float fireAt;
+        }
+        private const int ScheduleCapacity = 24;
+        private readonly ScheduledFx[] scheduled = new ScheduledFx[ScheduleCapacity];
+        private int scheduleCursor;
+        private float scheduleClock;
+        public int PendingScheduledCount { get; private set; }
+        public int TotalScheduledFired { get; private set; }
+
+        /// <summary>Queue a cue to fire `delaySec` later on the unscaled clock (0ms transient -> 35ms thump -> 75ms tail).</summary>
+        public void ScheduleSound(string cueRaw, float volume, float pan, float pitchScale, float delaySec)
+        {
+            if (delaySec <= 0.0005f) { EmitSound(cueRaw, volume, pan, pitchScale); return; }
+            EnqueueScheduled(false, cueRaw, volume, pan, pitchScale, 0, delaySec);
+        }
+
+        public void ScheduleHaptic(int style, float intensity, float delaySec)
+        {
+            if (delaySec <= 0.0005f) { EmitHaptic(style, intensity); return; }
+            EnqueueScheduled(true, null, intensity, 0f, 1f, style, delaySec);
+        }
+
+        private void EnqueueScheduled(bool haptic, string cue, float vol, float pan, float pitch, int style, float delay)
+        {
+            // Overwrite the oldest slot when saturated (never allocates)
+            int slot = scheduleCursor;
+            for (int i = 0; i < ScheduleCapacity; i++)
+            {
+                int k = (scheduleCursor + i) % ScheduleCapacity;
+                if (!scheduled[k].active) { slot = k; break; }
+            }
+            if (!scheduled[slot].active) PendingScheduledCount++;
+            scheduled[slot] = new ScheduledFx
+            {
+                active = true, isHaptic = haptic, cue = cue, volume = vol, pan = pan, pitch = pitch,
+                hapticStyle = style, fireAt = scheduleClock + Mathf.Clamp(delay, 0f, 1.5f)
+            };
+            scheduleCursor = (slot + 1) % ScheduleCapacity;
+        }
+
+        /// <summary>Advance the scheduler clock (called from Update; tests may call directly).</summary>
+        public void TickScheduler(float unscaledDt)
+        {
+            scheduleClock += Mathf.Max(0f, unscaledDt);
+            if (PendingScheduledCount <= 0) return;
+            for (int i = 0; i < ScheduleCapacity; i++)
+            {
+                if (!scheduled[i].active || scheduled[i].fireAt > scheduleClock) continue;
+                scheduled[i].active = false;
+                PendingScheduledCount = Mathf.Max(0, PendingScheduledCount - 1);
+                TotalScheduledFired++;
+                if (scheduled[i].isHaptic) EmitHaptic(scheduled[i].hapticStyle, scheduled[i].volume);
+                else EmitSound(scheduled[i].cue, scheduled[i].volume, scheduled[i].pan, scheduled[i].pitch);
+                scheduled[i].cue = null;
+            }
+        }
+
+        public void ClearScheduled()
+        {
+            for (int i = 0; i < ScheduleCapacity; i++) { scheduled[i].active = false; scheduled[i].cue = null; }
+            PendingScheduledCount = 0;
+        }
+
+        private void Update()
+        {
+            TickScheduler(Time.unscaledDeltaTime);
         }
 
 #if UNITY_IOS && !UNITY_EDITOR
