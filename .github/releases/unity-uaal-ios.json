@@ -2,6 +2,6 @@
   "channel": "testflight-internal-and-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 18,
-  "note": "Build 1.2 (747): Fix Unity iOS startup crash (add BladeRift/URP/SF4_ShadowMistDissolve to RequiredShaders + build-time static shader coverage audit + safe fallbacks + Awake isolation), fix External TestFlight ITMS-91065 invalidation (embed Unity-iPhone.xcodeproj/UnityFramework directly as first-party Xcode subproject target with SKIP_INSTALL=YES, dSYM, strip, and NSMotionUsageDescription), and ship full Unity URP 14 Practice Dojo (auto-opened dummy controls, resetPositions, Liu beast toggle, 4-stage combo trial cycling, hit/damage telemetry) + Unity URP 14 3-beat Tutorial (操作教学)."
+  "trigger_seq": 19,
+  "note": "Build 1.2 (748): Rework Wu Yong 瞬狱杀 with readable iaido draw -> flash-step dash -> catch check -> 5 real alternating sword-swing cuts (jump/roll/jab-interrupt counterplay + punishable whiff), raise all heroes' base HP 1.5x (Xu 8700 / Wu 8100 / Sun 7700 / Liu 7500), add full ultimate counterplay (34-36f readable startup, 8f invuln, no armor, blockable & perfect-parryable for Xu/Sun/Liu, 0.65x meter pacing, AI reaction), and eliminate frame hitches (10Hz quantized HUD, 840p mobile renderScale, 3-iter bloom, BakeMesh limiter + no routine dash bake, full real-mesh + afterimage PSO prewarm, incremental GC, always-on zero-intensity accent light, SwiftUI blur/shadow & edge-strobe removal, deferred mid-match memory sweep)."
 }
