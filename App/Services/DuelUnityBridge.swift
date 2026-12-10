@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import GameController
 
 #if canImport(UnityFramework)
 import UnityFramework
@@ -30,13 +31,21 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
     let roundsToWin: Int
     let initialPlayerHealthRatioBps: Int
     let playerRelicMask: Int
-
+    var p1ModernControls: Bool = false
+var p2ModernControls: Bool = true
+var p2ControlMode: Int = 0
+var localPlayerSeat: Int = 0
+    
     init(
         setup: DuelSetup,
         tvCast60Mode: Bool,
         practiceDummyMode: DuelPracticeDummyMode = .stand,
         showFrameAdvantage: Bool = false,
-        comboTrialId: Int = 0
+        comboTrialId: Int = 0,
+        p1ModernControls: Bool = DuelControlPreferences.shared.controlStyle == .modern,
+        p2ModernControls: Bool = DuelControlPreferences.shared.p2ControlStyle == .modern,
+        p2ControlMode: Int = 0,
+        localPlayerSeat: Int = 0
     ) {
         self.playerHero = Self.unityHeroIndex(setup.hero)
         self.opponentHero = Self.unityHeroIndex(setup.opponentHero)
@@ -59,6 +68,10 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
         self.roundsToWin = setup.roundsToWin
         self.initialPlayerHealthRatioBps = setup.initialPlayerHealthRatioBps
         self.playerRelicMask = Self.computePlayerRelicMask(setup.playerRelics)
+        self.p1ModernControls = p1ModernControls
+        self.p2ModernControls = p2ModernControls
+        self.p2ControlMode = p2ControlMode
+        self.localPlayerSeat = localPlayerSeat
     }
 
     private static func computeRiftModifierMask(setup: DuelSetup) -> Int {
@@ -134,6 +147,9 @@ struct DuelUnityInputPayload: Encodable, Equatable, Sendable {
     let guardHeld: Bool
     let quickThrow: Bool
     let ultimate: Bool
+    var assistHeld: Bool = false
+    var impact: Bool = false
+    var modernSpecial: Bool = false
 
     init(
         moveX: Int,
@@ -146,7 +162,10 @@ struct DuelUnityInputPayload: Encodable, Equatable, Sendable {
         shadow: Bool,
         guardHeld: Bool,
         quickThrow: Bool = false,
-        ultimate: Bool = false
+        ultimate: Bool = false,
+        assistHeld: Bool = false,
+        impact: Bool = false,
+        modernSpecial: Bool = false
     ) {
         self.moveX = moveX
         self.vertical = vertical
@@ -159,10 +178,13 @@ struct DuelUnityInputPayload: Encodable, Equatable, Sendable {
         self.guardHeld = guardHeld
         self.quickThrow = quickThrow
         self.ultimate = ultimate
+        self.assistHeld = assistHeld
+        self.impact = impact
+        self.modernSpecial = modernSpecial
     }
 
     var hasOneShotButtons: Bool {
-        weapon || heavy || kick || ranged || shadow || quickThrow || ultimate
+        weapon || heavy || kick || ranged || shadow || quickThrow || ultimate || impact || modernSpecial
     }
 
     /// Zero-JSON compact wire format `"mX,v,bits"` decoded directly by `SF4NativeBridge.TryParseCompactInput`.
@@ -177,12 +199,16 @@ struct DuelUnityInputPayload: Encodable, Equatable, Sendable {
         if guardHeld { bits |= (1 << 6) }
         if quickThrow { bits |= (1 << 7) }
         if ultimate { bits |= (1 << 8) }
+        if assistHeld { bits |= (1 << 9) }
+        if impact { bits |= (1 << 10) }
+        if modernSpecial { bits |= (1 << 11) }
         return "\(moveX),\(vertical),\(bits)"
     }
 
     private enum CodingKeys: String, CodingKey {
         case moveX, vertical, weapon, weaponHeld, heavy, kick, ranged, shadow, quickThrow, ultimate
         case guardHeld = "guard"
+        case assistHeld, impact, modernSpecial
     }
 }
 
@@ -243,6 +269,15 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     let comboTrialStep: Int
     let p1TotalHits: Int
     let p1TotalDamage: Int
+    var p1Burnout: Bool = false
+    var p2Burnout: Bool = false
+    var p1VenomGreyHp: Int = 0
+    var p2VenomGreyHp: Int = 0
+    var p1Modern: Bool = false
+    var p2Modern: Bool = true
+    var p2ControlMode: Int = 0
+    var p1PosX: Float = 0
+    var p2PosX: Float = 0
 
     init(
         p1Hp: Int,
@@ -367,6 +402,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case healSeq, healAmt, healTarget, p1ThrowMode
         case p1FrameAdv, frameAdvSeq, p1HeroStacks, p2HeroStacks, p1IaidoTier, comboTrialStep
         case p1TotalHits, p1TotalDamage
+        case p1Burnout, p2Burnout, p1VenomGreyHp, p2VenomGreyHp, p1Modern, p2Modern, p2ControlMode, p1PosX, p2PosX
     }
 
     init(from decoder: Decoder) throws {
@@ -425,6 +461,15 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         comboTrialStep = try c.decodeIfPresent(Int.self, forKey: .comboTrialStep) ?? -1
         p1TotalHits = try c.decodeIfPresent(Int.self, forKey: .p1TotalHits) ?? 0
         p1TotalDamage = try c.decodeIfPresent(Int.self, forKey: .p1TotalDamage) ?? 0
+        p1Burnout = try c.decodeIfPresent(Bool.self, forKey: .p1Burnout) ?? false
+        p2Burnout = try c.decodeIfPresent(Bool.self, forKey: .p2Burnout) ?? false
+        p1VenomGreyHp = try c.decodeIfPresent(Int.self, forKey: .p1VenomGreyHp) ?? 0
+        p2VenomGreyHp = try c.decodeIfPresent(Int.self, forKey: .p2VenomGreyHp) ?? 0
+        p1Modern = try c.decodeIfPresent(Bool.self, forKey: .p1Modern) ?? false
+        p2Modern = try c.decodeIfPresent(Bool.self, forKey: .p2Modern) ?? true
+        p2ControlMode = try c.decodeIfPresent(Int.self, forKey: .p2ControlMode) ?? 0
+        p1PosX = try c.decodeIfPresent(Float.self, forKey: .p1PosX) ?? 0
+        p2PosX = try c.decodeIfPresent(Float.self, forKey: .p2PosX) ?? 0
     }
 }
 
@@ -730,7 +775,9 @@ final class DuelUnityRuntime: ObservableObject {
             tvCast60Mode: tvCast60Mode,
             practiceDummyMode: practiceDummyMode,
             showFrameAdvantage: showFrameAdvantage,
-            comboTrialId: comboTrialId
+            comboTrialId: comboTrialId,
+            p2ControlMode: pendingP2ControlMode,
+            localPlayerSeat: pendingLocalSeat
         )
         matchEpoch &+= 1
         let epoch = matchEpoch
@@ -815,6 +862,36 @@ final class DuelUnityRuntime: ObservableObject {
         if !input.hasOneShotButtons && wire == lastSentInputWire { return }
         lastSentInputWire = wire
         sendMessage(object: "SF4NativeBridge", method: "PushInputJson", message: wire)
+    }
+
+    private var lastSentP2InputWire: String = ""
+    var pendingP2ControlMode: Int = 0
+    var pendingLocalSeat: Int = 0
+    private var remoteSyncTickCounter: Int = 0
+
+    func pushP2Input(_ input: DuelUnityInputPayload) {
+        guard isArenaMounted, !isMatchPaused else { return }
+        let wire = input.compactWireString
+        if !input.hasOneShotButtons && wire == lastSentP2InputWire { return }
+        lastSentP2InputWire = wire
+        sendMessage(object: "SF4NativeBridge", method: "PushP2InputJson", message: wire)
+    }
+
+    func pushRawWire(_ wire: String, seat: Int) {
+        guard isArenaMounted, !isMatchPaused else { return }
+        sendMessage(object: "SF4NativeBridge", method: seat == 0 ? "PushInputJson" : "PushP2InputJson", message: wire)
+    }
+
+    func syncControlModeToUnity(p2Mode: Int? = nil) {
+        let p1Mod = DuelControlPreferences.shared.controlStyle == .modern ? 1 : 0
+        let p2Mod = DuelControlPreferences.shared.p2ControlStyle == .modern ? 1 : 0
+        let mode = p2Mode ?? pendingP2ControlMode
+        sendMessage(object: "SF4NativeBridge", method: "SetControlModeJson", message: "\(p1Mod),\(p2Mod),\(mode)")
+    }
+
+    func pushRemoteSyncAnchor(_ anchor: String) {
+        guard isArenaMounted else { return }
+        sendMessage(object: "SF4NativeBridge", method: "PushRemoteSyncAnchor", message: anchor)
     }
 
     func setMatchPaused(_ paused: Bool) {
@@ -939,6 +1016,14 @@ final class DuelUnityRuntime: ObservableObject {
         coldBootRetryTask = nil
         if latestHud != snapshot {
             latestHud = snapshot
+        }
+        if pendingP2ControlMode == 2 && pendingLocalSeat == 0 {
+            remoteSyncTickCounter += 1
+            if remoteSyncTickCounter >= 4 {
+                remoteSyncTickCounter = 0
+                let anchor = String(format: "%.3f,%d,%d,%d,%.3f,%d,%d,%d,%d,%d,%d", snapshot.p1PosX, snapshot.p1Hp, snapshot.p1Energy, snapshot.p1Guard, snapshot.p2PosX, snapshot.p2Hp, snapshot.p2Energy, snapshot.p2Guard, snapshot.p1Wins, snapshot.p2Wins, snapshot.roundNumber)
+                DuelRemoteOnlineService.shared.sendSyncAnchor(anchor)
+            }
         }
 
         let shadowActive = snapshot.p1ShadowActive || snapshot.p2ShadowActive
@@ -2036,6 +2121,92 @@ struct DuelUnityHudOverlay: View {
             }
             .padding(.horizontal, 18)
             .allowsHitTesting(isPractice || isTutorial)
+        }
+        controlModeAndStatusRow
+            .padding(.horizontal, 18)
+    }
+
+    @ViewBuilder
+    private var controlModeAndStatusRow: some View {
+        let isP1Modern = DuelControlPreferences.shared.controlStyle == .modern
+        let isP2Modern = DuelControlPreferences.shared.p2ControlStyle == .modern
+        HStack(spacing: 6) {
+            Button {
+                DuelControlPreferences.shared.controlStyle = isP1Modern ? .classic : .modern
+                unity.syncControlModeToUnity()
+            } label: {
+                tacticalPill(
+                    isP1Modern ? "现代模式·SP一键" : "经典模式·全指令",
+                    color: isP1Modern ? Color.cyan : Color.orange
+                )
+            }
+            .buttonStyle(.plain)
+
+            if snap.p2ControlMode == 1 {
+                tacticalPill("双人同屏", color: Color.purple)
+                Button {
+                    DuelControlPreferences.shared.p2ControlStyle = isP2Modern ? .classic : .modern
+                    unity.syncControlModeToUnity()
+                } label: {
+                    tacticalPill(
+                        isP2Modern ? "P2·现代" : "P2·经典",
+                        color: isP2Modern ? Color.mint : Color.yellow
+                    )
+                }
+                .buttonStyle(.plain)
+            } else if snap.p2ControlMode == 2 {
+                tacticalPill("远程联机", color: Color.green)
+            }
+
+            if snap.p1Burnout {
+                tacticalPill("气绝崩解", color: Color.red)
+            }
+
+            if snap.p1VenomGreyHp > 40 {
+                tacticalPill("蛇毒蚀血 -\(snap.p1VenomGreyHp)", color: Color(red: 0.72, green: 0.35, blue: 0.98))
+            }
+
+            if isP1Modern && GCController.controllers().isEmpty {
+                Button {
+                    unity.pushInput(
+                        DuelUnityInputPayload(
+                            moveX: 0,
+                            vertical: 0,
+                            weapon: false,
+                            heavy: false,
+                            kick: false,
+                            ranged: false,
+                            shadow: false,
+                            guardHeld: false,
+                            impact: true
+                        )
+                    )
+                } label: {
+                    tacticalPill("破势", color: Color(red: 0.98, green: 0.55, blue: 0.18))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    unity.pushInput(
+                        DuelUnityInputPayload(
+                            moveX: 0,
+                            vertical: 0,
+                            weapon: false,
+                            heavy: false,
+                            kick: false,
+                            ranged: false,
+                            shadow: false,
+                            guardHeld: false,
+                            modernSpecial: true
+                        )
+                    )
+                } label: {
+                    tacticalPill("SP必杀", color: Color(red: 0.25, green: 0.85, blue: 1.0))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer()
         }
     }
 
