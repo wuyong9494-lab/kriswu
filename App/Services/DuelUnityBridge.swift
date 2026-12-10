@@ -2159,14 +2159,7 @@ struct DuelUnityHudOverlay: View {
             tacticalPill("腾云攀棍 \(snap.p1PerchPct)%", color: Color(red: 1.0, green: 0.86, blue: 0.38))
         }
         if snap.p1HeroStacks > 0 {
-            let stackText: String
-            switch setup.hero {
-            case .wuYong: stackText = "鬼印 ×\(snap.p1HeroStacks)"
-            case .gale: stackText = "圣焰战意 ×\(snap.p1HeroStacks)"
-            case .ember: stackText = "猴影连击 \(snap.p1HeroStacks)/4"
-            case .liu: stackText = "噬魂 ×\(snap.p1HeroStacks)"
-            }
-            tacticalPill(stackText, color: Color(red: 0.98, green: 0.62, blue: 0.32))
+            tacticalPill(heroStackLabel, color: Color(red: 0.98, green: 0.62, blue: 0.32))
         }
         if snap.p1WakeupReady {
             tacticalPill("受身反击就绪", color: Color(red: 0.44, green: 0.96, blue: 1.0))
@@ -2177,6 +2170,15 @@ struct DuelUnityHudOverlay: View {
                 ? Color(red: 0.42, green: 0.96, blue: 0.62)
                 : Color(red: 1.0, green: 0.48, blue: 0.38)
             tacticalPill("帧数 \(advStr)", color: advCol)
+        }
+    }
+
+    private var heroStackLabel: String {
+        switch setup.hero {
+        case .wuYong: return "鬼印 ×\(snap.p1HeroStacks)"
+        case .gale: return "圣焰战意 ×\(snap.p1HeroStacks)"
+        case .ember: return "猴影连击 \(snap.p1HeroStacks)/4"
+        case .liu: return "噬魂 ×\(snap.p1HeroStacks)"
         }
     }
 
