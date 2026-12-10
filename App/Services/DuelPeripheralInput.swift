@@ -4,6 +4,53 @@ import UIKit
 /// iOS performs pairing. No private Bluetooth protocol or speculative Hitbox
 /// compatibility: this accepts only the profiles GameController actually exposes.
 @MainActor
+    struct ExtendedGamepadExtras: Equatable, Sendable {
+        var seatIndex: Int = 0
+        var isGamepadDevice: Bool = false
+        var assistHeld: Bool = false
+        var impactHeld: Bool = false
+        var modernSpecialHeld: Bool = false
+    }
+
+    private var extrasBySource: [String: ExtendedGamepadExtras] = [:]
+    private var orderedGamepadKeys: [String] = []
+    var twoPlayerCouchMode: Bool = false
+
+    func extras(for source: String) -> ExtendedGamepadExtras {
+        extrasBySource[source] ?? ExtendedGamepadExtras()
+    }
+
+    var connectedGamepadCount: Int {
+        GCController.controllers().filter { $0.extendedGamepad != nil }.count
+    }
+
+    func assignControllerPlayerIndices() {
+        let pads = GCController.controllers().filter { $0.extendedGamepad != nil }
+        var keys: [String] = []
+        for (idx, pad) in pads.enumerated() {
+            let k = id(pad)
+            keys.append(k)
+            if idx == 0 { pad.playerIndex = .index1 }
+            else if idx == 1 { pad.playerIndex = .index2 }
+            else if idx == 2 { pad.playerIndex = .index3 }
+            else { pad.playerIndex = .index4 }
+        }
+        orderedGamepadKeys = keys
+    }
+
+    func resolvedSeat(for source: String) -> Int {
+        guard twoPlayerCouchMode else { return 0 }
+        if source == "touch" || source == "keyboard" { return 0 }
+        let pads = orderedGamepadKeys
+        if pads.count >= 2 {
+            if let idx = pads.firstIndex(of: source) { return min(1, idx) }
+            return 0
+        } else if pads.count == 1 {
+            // 单台手机连接 1 个手柄开同屏双人时：触屏归 P1，手柄归 P2！连 2 个手柄时：手柄1 归 P1，手柄2 归 P2！
+            return pads.first == source ? 1 : 0
+        }
+        return 0
+    }
 final class DuelPeripheralInput {
     typealias State = DuelPhysicalInput.State
     var onState: ((String, State, Bool) -> Void)?
@@ -92,6 +139,7 @@ final class DuelPeripheralInput {
             blocked.insert("keyboard"); onState?("keyboard", .neutral, true)
         }
         refreshReadiness()
+        extrasBySource.removeAll()
     }
     private func release(_ device: GCDevice) {
         let key = ObjectIdentifier(device)
@@ -155,6 +203,7 @@ final class DuelPeripheralInput {
             next?.keyboardInput?.keyChangedHandler = { [weak self] _, _, _, _ in self?.sampleKeyboard() }
             sampleKeyboard()
         }
+        assignControllerPlayerIndices()
         onControllersChanged?(connectedControllerNames)
         refreshReadiness()
     }
@@ -191,8 +240,8 @@ final class DuelPeripheralInput {
         case .buttonB: return p.buttonB.isPressed
         case .leftShoulder: return p.leftShoulder.isPressed
         case .rightShoulder: return p.rightShoulder.isPressed
-        case .leftTrigger: return p.leftTrigger.isPressed
-        case .rightTrigger: return p.rightTrigger.isPressed
+        case .leftTrigger: return p.leftTrigger.value > 0.22
+        case .rightTrigger: return p.rightTrigger.value > 0.22
         }
     }
     private func sample(_ pad: GCController) {
@@ -201,15 +250,49 @@ final class DuelPeripheralInput {
         if let p = pad.extendedGamepad {
             handleMenuButton(pressed: p.buttonMenu.isPressed, key: key)
             let prefs = DuelControlPreferences.shared
-            let dx = DuelPhysicalInput.digitalAxis(p.dpad.xAxis.value)
-            let dy = DuelPhysicalInput.digitalAxis(p.dpad.yAxis.value)
+  let x: Int; let y: Int; if abs(p.dpad.xAxis.value) > 0.35 || abs(p.dpad.yAxis.value) > 0.35 {
+                  x = p.dpad.xAxis.value > 0.35 ? 1 : (p.dpad.xAxis.value < -0.35 ? -1 : 0)
+y = p.dpad.yAxis.value > 0.35 ? 1 : (p.dpad.yAxis.value < -0.35 ? -1 : 0)
+} else {
+let lx = Double(p.leftThumbstick.xAxis.value)
+let ly = Double(p.leftThumbstick.yAxis.value)
+let mag = hypot(lx, ly)
+if mag >= 0.26 {
+let nx = lx / mag
+let ny = ly / mag
+x = nx > 0.3827 ? 1 : (nx < -0.3827 ? -1 : 0)
+y = ny > 0.3827 ? 1 : (ny < -0.3827 ? -1 : 0)
+} else {
+x = 0
+y = 0
+}
+  }
+            let seat = resolvedSeat(for: key)
+            let style = seat == 0 ? prefs.controlStyle : prefs.p2ControlStyle
             var actions = Set<DuelWeaponInput.Action>()
-            if isPressed(prefs.gamepadWeaponButton, on: p) { actions.insert(.weapon) }
-            if isPressed(prefs.gamepadKickButton, on: p) { actions.insert(.kick) }
-            if isPressed(prefs.gamepadRangedButton, on: p) { actions.insert(.ranged) }
-            if isPressed(prefs.gamepadShadowButton, on: p) { actions.insert(.shadow) }
-            let guardPressed = isPressed(prefs.gamepadGuardButton, on: p) ||
-                (prefs.gamepadGuardButton == .leftShoulder && p.leftTrigger.isPressed)
+            let guardPressed: Bool
+            let assistHeld: Bool
+            let impactHeld: Bool
+            let modernSpecialHeld: Bool
+            if style == .modern {
+                assistHeld = p.leftTrigger.value > 0.22
+                impactHeld = p.leftShoulder.isPressed
+                modernSpecialHeld = p.rightShoulder.isPressed
+                guardPressed = p.rightTrigger.value > 0.22
+                if p.buttonY.isPressed || p.buttonB.isPressed { actions.insert(.weapon) }
+                if p.buttonX.isPressed { actions.insert(.kick) }
+                if p.buttonA.isPressed { actions.insert(.ranged) }
+            } else {
+                if isPressed(prefs.gamepadWeaponButton, on: p) { actions.insert(.weapon) }
+                if isPressed(prefs.gamepadKickButton, on: p) { actions.insert(.kick) }
+                if isPressed(prefs.gamepadRangedButton, on: p) { actions.insert(.ranged) }
+                if isPressed(prefs.gamepadShadowButton, on: p) { actions.insert(.shadow) }
+                guardPressed = isPressed(prefs.gamepadGuardButton, on: p) ||
+                    (prefs.gamepadGuardButton == .leftShoulder && p.leftTrigger.value > 0.22)
+                assistHeld = false
+                impactHeld = (p.leftTrigger.value > 0.22 && p.rightTrigger.value > 0.22)
+                modernSpecialHeld = false
+            }
             let throwPressed = isPressed(prefs.gamepadThrowButton, on: p)
             if throwPressed {
                 if running, active, canAccept?() == true, !blocked.contains(key), throwHeld.insert(key).inserted {
@@ -218,9 +301,8 @@ final class DuelPeripheralInput {
             } else {
                 throwHeld.remove(key)
             }
-            emit(State(x: dx == 0 ? DuelPhysicalInput.digitalAxis(p.leftThumbstick.xAxis.value) : dx,
-                       y: dy == 0 ? DuelPhysicalInput.digitalAxis(p.leftThumbstick.yAxis.value) : dy,
-                       actions: actions, guardHeld: guardPressed), key: key)
+      extrasBySource[key] = ExtendedGamepadExtras(seatIndex: seat, isGamepadDevice: true, assistHeld: assistHeld, impactHeld: impactHeld, modernSpecialHeld: modernSpecialHeld)
+            emit(State(x: x, y: y, actions: actions, guardHeld: guardPressed), key: key)
         } else if let m = pad.microGamepad {
             handleMenuButton(pressed: m.buttonMenu.isPressed, key: key)
             let dx = DuelPhysicalInput.digitalAxis(m.dpad.xAxis.value)
