@@ -1579,7 +1579,158 @@ namespace BladeRift.SF4
         }
 
         /// <summary>Returns the current world Y of the lowest physical boot sole marker (used by automated grounding verification).</summary>
-        public float GetLowestSoleWorldY()
+        private float walkSoleFloorL = 0.002f;
+    private float walkSoleFloorR = 0.002f;
+    private float legGroundIkBlend = 0f;
+    private bool walkSoleFloorPrimed = false;
+
+    private static void SymmetrizeSoleMarkers(Transform footL, Transform soleL, Transform footR, Transform soleR, Transform modelRoot)
+    {
+        if (footL == null || soleL == null || footR == null || soleR == null || modelRoot == null) return;
+        Vector3 fl = modelRoot.InverseTransformPoint(footL.position);
+        Vector3 sl = modelRoot.InverseTransformPoint(soleL.position);
+        Vector3 fr = modelRoot.InverseTransformPoint(footR.position);
+        Vector3 sr = modelRoot.InverseTransformPoint(soleR.position);
+        float dropL = Mathf.Max(0.025f, fl.y - sl.y);
+        float dropR = Mathf.Max(0.025f, fr.y - sr.y);
+        float sharedDrop = Mathf.Clamp(Mathf.Min(dropL, dropR), 0.03f, 0.125f);
+        soleL.localPosition = footL.InverseTransformPoint(modelRoot.TransformPoint(new Vector3(fl.x, fl.y - sharedDrop, fl.z)));
+        soleR.localPosition = footR.InverseTransformPoint(modelRoot.TransformPoint(new Vector3(fr.x, fr.y - sharedDrop, fr.z)));
+    }
+
+    private void ApplyBipedalFootGroundingIK(bool isDownOrDefeated)
+    {
+        if (thighLeftBone == null || kneeLeftBone == null || footLeftBone == null || soleLeftMarker == null ||
+            thighRightBone == null || kneeRightBone == null || footRightBone == null || soleRightMarker == null)
+        {
+            return;
+        }
+
+        float dt = Mathf.Clamp(lastVisualDt > 0f ? lastVisualDt : (1f / 60f), 0.001f, 0.05f);
+        bool groundedLocomotion = !introPoseActive && !isDownOrDefeated && !IsGrappleVictim && !IsMonkeyPerched
+            && CurrentMove == MoveId.None && StunTicks == 0 && KnockdownTicks == 0
+            && transform.position.y < 0.045f;
+
+        legGroundIkBlend = Mathf.MoveTowards(legGroundIkBlend, groundedLocomotion ? 1f : 0f, dt * (groundedLocomotion ? 9.5f : 14f));
+        if (legGroundIkBlend <= 0.002f)
+        {
+            walkSoleFloorPrimed = false;
+            return;
+        }
+
+        float soleLY = soleLeftMarker.position.y;
+        float soleRY = soleRightMarker.position.y;
+        bool isWalking = string.Equals(desiredLocomotionClip, "walk", StringComparison.Ordinal)
+            || string.Equals(desiredLocomotionClip, "backstep", StringComparison.Ordinal);
+
+        float desiredLY;
+        float desiredRY;
+        if (!isWalking)
+        {
+            walkSoleFloorPrimed = false;
+            desiredLY = 0.002f;
+            desiredRY = 0.002f;
+        }
+        else
+        {
+            if (!walkSoleFloorPrimed)
+            {
+                walkSoleFloorL = soleLY;
+                walkSoleFloorR = soleRY;
+                walkSoleFloorPrimed = true;
+            }
+            if (soleLY < walkSoleFloorL) walkSoleFloorL = soleLY;
+            else walkSoleFloorL = Mathf.MoveTowards(walkSoleFloorL, soleLY, dt * 0.085f);
+
+            if (soleRY < walkSoleFloorR) walkSoleFloorR = soleRY;
+            else walkSoleFloorR = Mathf.MoveTowards(walkSoleFloorR, soleRY, dt * 0.085f);
+
+            float liftL = Mathf.Clamp(soleLY - walkSoleFloorL, 0f, 0.054f);
+            float liftR = Mathf.Clamp(soleRY - walkSoleFloorR, 0f, 0.054f);
+            float stanceBias = Mathf.Min(liftL, liftR);
+            desiredLY = 0.002f + Mathf.Max(0f, liftL - stanceBias);
+            desiredRY = 0.002f + Mathf.Max(0f, liftR - stanceBias);
+        }
+
+        float ankleDropL = Mathf.Max(0.02f, footLeftBone.position.y - soleLeftMarker.position.y);
+        float ankleDropR = Mathf.Max(0.02f, footRightBone.position.y - soleRightMarker.position.y);
+        float maxReachL = (Vector3.Distance(thighLeftBone.position, kneeLeftBone.position)
+            + Vector3.Distance(kneeLeftBone.position, footLeftBone.position)) * 0.985f + ankleDropL;
+        float maxReachR = (Vector3.Distance(thighRightBone.position, kneeRightBone.position)
+            + Vector3.Distance(kneeRightBone.position, footRightBone.position)) * 0.985f + ankleDropR;
+
+        float deficitL = (thighLeftBone.position.y - desiredLY) - maxReachL;
+        float deficitR = (thighRightBone.position.y - desiredRY) - maxReachR;
+        float rootSink = Mathf.Clamp(Mathf.Max(0f, Mathf.Max(deficitL, deficitR)), 0f, 0.25f) * legGroundIkBlend;
+        if (rootSink > 0.001f)
+        {
+            Vector3 mp = modelRoot.localPosition;
+            mp.y -= rootSink;
+            modelRoot.localPosition = mp;
+        }
+
+        Vector3 forwardHint = new Vector3(Facing >= 0f ? 1f : -1f, 0f, 0f);
+        SolveTwoBoneVerticalLegIK(thighLeftBone, kneeLeftBone, footLeftBone, soleLeftMarker, desiredLY, legGroundIkBlend, forwardHint);
+        SolveTwoBoneVerticalLegIK(thighRightBone, kneeRightBone, footRightBone, soleRightMarker, desiredRY, legGroundIkBlend, forwardHint);
+    }
+
+    private static void SolveTwoBoneVerticalLegIK(
+        Transform thigh, Transform knee, Transform foot, Transform sole,
+        float targetSoleY, float weight, Vector3 forwardKneeFallback)
+    {
+        Vector3 hipPos = thigh.position;
+        Vector3 kneePos = knee.position;
+        Vector3 anklePos = foot.position;
+        float deltaY = (targetSoleY - sole.position.y) * weight;
+        if (Mathf.Abs(deltaY) < 0.0015f) return;
+
+        float lenUpper = Vector3.Distance(hipPos, kneePos);
+        float lenLower = Vector3.Distance(kneePos, anklePos);
+        if (lenUpper < 0.05f || lenLower < 0.05f) return;
+
+        Quaternion savedFootRot = foot.rotation;
+        Vector3 curChain = anklePos - hipPos;
+        float curDist = curChain.magnitude;
+        if (curDist < 0.05f) return;
+
+        Vector3 targetAnkle = anklePos + new Vector3(0f, deltaY, 0f);
+        Vector3 tgtChain = targetAnkle - hipPos;
+        float minReach = Mathf.Abs(lenUpper - lenLower) + 0.025f;
+        float maxReach = (lenUpper + lenLower) * 0.994f;
+        float tgtDist = Mathf.Clamp(tgtChain.magnitude, minReach, maxReach);
+        Vector3 curDir = curChain / curDist;
+        Vector3 tgtDir = tgtChain.sqrMagnitude > 1e-6f ? tgtChain.normalized : curDir;
+
+        Vector3 curBend = kneePos - (hipPos + curDir * Vector3.Dot(kneePos - hipPos, curDir));
+        if (curBend.sqrMagnitude < 1e-5f || Vector3.Dot(curBend, forwardKneeFallback) < -0.15f)
+        {
+            curBend = Vector3.ProjectOnPlane(forwardKneeFallback, curDir);
+        }
+        Quaternion chainSwing = Quaternion.FromToRotation(curDir, tgtDir);
+        Vector3 bendNormal = Vector3.ProjectOnPlane(chainSwing * curBend, tgtDir);
+        if (bendNormal.sqrMagnitude < 1e-5f) bendNormal = Vector3.ProjectOnPlane(forwardKneeFallback, tgtDir);
+        bendNormal.Normalize();
+
+        float cosA = Mathf.Clamp((lenUpper * lenUpper + tgtDist * tgtDist - lenLower * lenLower) / (2f * lenUpper * tgtDist), -0.999f, 0.999f);
+        float sinA = Mathf.Sqrt(Mathf.Max(0f, 1f - cosA * cosA));
+        Vector3 solvedKnee = hipPos + tgtDir * (cosA * lenUpper) + bendNormal * (sinA * lenUpper);
+        Vector3 solvedAnkle = hipPos + tgtDir * tgtDist;
+
+        Vector3 oldUpper = (kneePos - hipPos).normalized;
+        Vector3 newUpper = (solvedKnee - hipPos).normalized;
+        thigh.rotation = Quaternion.FromToRotation(oldUpper, newUpper) * thigh.rotation;
+
+        Vector3 updatedKnee = knee.position;
+        Vector3 oldLower = (foot.position - updatedKnee).normalized;
+        Vector3 newLower = (solvedAnkle - updatedKnee).normalized;
+        if (oldLower.sqrMagnitude > 0.5f && newLower.sqrMagnitude > 0.5f)
+        {
+            knee.rotation = Quaternion.FromToRotation(oldLower, newLower) * knee.rotation;
+        }
+        foot.rotation = Quaternion.Slerp(foot.rotation, savedFootRot, 0.88f);
+    }
+
+    public float GetLowestSoleWorldY()
         {
             float low = float.MaxValue;
             if (soleLeftMarker != null) low = Mathf.Min(low, soleLeftMarker.position.y);
@@ -2336,6 +2487,9 @@ namespace BladeRift.SF4
                 }
             }
 
+        // 6a-2. Bipedal Two-Bone Leg Grounding IK: fixes Sun Deng single-foot floating walk & asymmetric hip-tilt!
+        ApplyBipedalFootGroundingIK(isDownOrDefeated);
+
             // 6b. Post-pose combat 3D Weapon Blade Ribbon Trail (exact world-space blade tip after ground-clamp & recoil!)
             if (pendingCombatTrailStep && bladeTrail != null && !(introPoseActive && introTrailEnabled))
             {
@@ -2989,6 +3143,7 @@ namespace BladeRift.SF4
 
             cache.soleLeftMarker = EnsureSoleMarker(cache.footLeftBone, root, "SF4_Sole_L");
             cache.soleRightMarker = EnsureSoleMarker(cache.footRightBone, root, "SF4_Sole_R");
+            SymmetrizeSoleMarkers(cache.footLeftBone, cache.soleLeftMarker, cache.footRightBone, cache.soleRightMarker, root);
 
             pelvisRestLocalPos = cache.pelvisRestLocalPos;
             scapularLeftRestPos = cache.scapularLeftRestPos;
