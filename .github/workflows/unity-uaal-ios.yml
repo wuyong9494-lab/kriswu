@@ -118,6 +118,36 @@ jobs:
                   print("preReleaseVersions:", json.dumps([x.get("attributes") for x in prv.get("data", [])], ensure_ascii=False))
               except Exception as e:
                   print("preReleaseVersions err:", e)
+              try:
+                  uploads = asc("GET", f"/v1/apps/{app_id}/buildUploads?limit=10&sort=-uploadedDate")
+                  print("buildUploads:", json.dumps(uploads.get("data", []), ensure_ascii=False))
+              except urllib.error.HTTPError as e:
+                  print("buildUploads err:", e.code, e.read().decode("utf-8", "replace")[:400])
+              except Exception as e:
+                  print("buildUploads err:", e)
+              try:
+                  # Also try direct /v1/buildUploads/{build_id} for the top 4 builds
+                  for b in recent[:4]:
+                      bid = b["id"]
+                      ver = b["attributes"].get("version")
+                      try:
+                          bu = asc("GET", f"/v1/buildUploads/{bid}")
+                          print(f"buildUpload[{ver}]:", json.dumps(bu.get("data", {}), ensure_ascii=False))
+                      except urllib.error.HTTPError as e:
+                          print(f"buildUpload[{ver}] err:", e.code, e.read().decode("utf-8", "replace")[:300])
+              except Exception as e:
+                  print("buildUpload direct err:", e)
+              try:
+                  for b in recent[:3]:
+                      ver = b["attributes"].get("version")
+                      print(f"fullBuild[{ver}]:", json.dumps(b.get("attributes", {}), ensure_ascii=False))
+              except Exception as e:
+                  print("fullBuild err:", e)
+              try:
+                  bal = asc("GET", f"/v1/apps/{app_id}/betaAppLocalizations?limit=10")
+                  print("betaAppLocalizations:", json.dumps([x.get("attributes") for x in bal.get("data", [])], ensure_ascii=False))
+              except Exception as e:
+                  print("betaAppLocalizations err:", e)
               raise SystemExit(0)
 
           build = None
