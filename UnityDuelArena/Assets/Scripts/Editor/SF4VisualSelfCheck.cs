@@ -2563,6 +2563,7 @@ namespace BladeRift.SF4.Editor
                 // 29B. Airborne 受身 Tech Roll converts juggle landing into invulnerable Roll instead of Knockdown
                 h.PrepareCleanBout(1.80f);
                 h.P2.SnapSimPosition(new Vector3(0.90f, 0.45f, 0f));
+                h.P2.IsGuarding = false;
                 h.P2.StunTicks = 30;
                 h.P2.StunInitialTicks = 30;
                 h.P2.Velocity = new Vector3(0.5f, -5.0f, 0f);
@@ -2648,19 +2649,21 @@ namespace BladeRift.SF4.Editor
                 }
                 // 31B. Shadow Burst out of hitstun (once per round)
                 h.PrepareCleanBout(1.20f, p1Energy: 0, p2Energy: 70);
+                h.P2.IsGuarding = false;
                 h.P2.StunTicks = 28;
                 h.P2.StunInitialTicks = 28;
                 h.Engine.StepDeterministicFixedTick(default, new FighterInputState { guardHeld = true, shadowPressed = true });
                 bool burstWorked = h.P2.ShadowBurstUsed && h.P2.StunTicks == 0 && h.P2.InvulnTicks >= 8 && h.P2.Energy <= 15;
                 // Second burst in same round must be rejected
                 h.P2.Energy = 80;
+                h.P2.IsGuarding = false;
                 h.P2.StunTicks = 20;
                 h.P2.StunInitialTicks = 20;
                 h.Engine.StepDeterministicFixedTick(default, new FighterInputState { guardHeld = true, shadowPressed = true });
                 bool secondBlocked = h.P2.StunTicks > 0 && h.P2.Energy == 80;
                 if (!burstWorked || !secondBlocked)
                 {
-                    errors.Add($"Test 31B ShadowBurst FAILED: burst={burstWorked}, secondBlocked={secondBlocked}");
+                    errors.Add($"Test 31B ShadowBurst FAILED: burst={burstWorked} (used={h.P2.ShadowBurstUsed}, stun={h.P2.StunTicks}, invuln={h.P2.InvulnTicks}, en={h.P2.Energy}), secondBlocked={secondBlocked}");
                 }
                 // 31C. Perfect Dodge grants GuaranteedCritReady + bullet-time dilation
                 h.PrepareCleanBout(1.30f);
@@ -2883,6 +2886,7 @@ namespace BladeRift.SF4.Editor
                     // Beast Void Nova Exit (Down + Guard + Shadow)
                     h.PrepareCleanBout(1.40f, p1Energy: 50, p1Beast: true);
                     int p2HpBeforeNova = h.P2.Health;
+                    h.P2.IsGuarding = false;
                     h.P2.GuardLockoutTicks = 4;
                     h.Engine.StepDeterministicFixedTick(new FighterInputState { vertical = -1, guardHeld = true, shadowPressed = true }, default);
                     bool novaWorked = !h.P1.IsBeastForm && h.P2.Health < p2HpBeforeNova && h.Engine.ActiveEventBanner.Contains("虚空新星");
@@ -2895,7 +2899,7 @@ namespace BladeRift.SF4.Editor
 
                     if (!switchOk || !sawSoulRend || !novaWorked || activeAfterSpawn < 1 || activeAfterDecay != 0)
                     {
-                        errors.Add($"Test 34B/C Liu/Afterimage FAILED: switch={switchOk}, soulRend={sawSoulRend}, nova={novaWorked}, ghostSpawn={activeAfterSpawn}, ghostDecay={activeAfterDecay}");
+                        errors.Add($"Test 34B/C Liu/Afterimage FAILED: switch={switchOk}, soulRend={sawSoulRend}, nova={novaWorked} (beast={h.P1.IsBeastForm}, hpLoss={p2HpBeforeNova - h.P2.Health}, banner={h.Engine.ActiveEventBanner}), ghostSpawn={activeAfterSpawn}, ghostDecay={activeAfterDecay}");
                     }
                 }
                 Debug.Log($"[SF4AutoTest] 34. Sun Deng, Liu Quanwei loops & 0-GC Spectral Afterimage pool verified!");

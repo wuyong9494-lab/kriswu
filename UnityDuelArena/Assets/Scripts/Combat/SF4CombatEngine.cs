@@ -2316,7 +2316,7 @@ namespace BladeRift.SF4
                 }
 
                 // Plan C: 受身 (Tech Roll input buffer while airborne in hitstun!)
-                if (!f.IsGuarding && f.transform.position.y > 0.08f
+                if (!f.IsGuarding && f.transform.position.y > 0.001f
                     && ((input.vertical < 0 && input.moveX != 0) || freshGuardEdge))
                 {
                     f.TechInputTicks = 6;
@@ -2856,7 +2856,18 @@ namespace BladeRift.SF4
                 int novaDmg = Mathf.RoundToInt(220 * talents[idx].damageMult);
                 if (opp.IsGuarding)
                 {
+                    int defenderIdx = 1 - idx;
+                    bool chipImmune = defenderIdx == 0 && (config.riftModifierMask & 4) != 0;
+                    int chipDmg = chipImmune ? 0 : Mathf.Max(1, Mathf.RoundToInt(novaDmg * 0.18f));
+                    if (chipDmg > 0 && opp.Health > 1)
+                    {
+                        opp.Health = Mathf.Max(1, opp.Health - chipDmg);
+                        RecordHitPopup(defenderIdx, chipDmg, kind: 1, opp.transform.position + Vector3.up * 1.1f);
+                    }
                     opp.GuardMeter = Mathf.Max(0, opp.GuardMeter - 220);
+                    opp.TriggerGuardImpactFlash();
+                    opp.BlockSlideTicks = 12;
+                    opp.SetImpactContact(opp.transform.position + Vector3.up * 1.1f, 0.50f);
                     opp.Velocity = new Vector3(dir * 5.2f, 0f, 0f);
                     opp.StunTicks = Mathf.Max(opp.StunTicks, 14);
                     opp.StunInitialTicks = Mathf.Max(opp.StunInitialTicks, 14);
@@ -3335,7 +3346,7 @@ namespace BladeRift.SF4
         {
             if (f.IsGrappleVictim) return;
 
-            bool wasAirborne = f.transform.position.y > 0.08f;
+            bool wasAirborne = f.transform.position.y > 0.001f;
             Vector3 p = f.transform.position + f.Velocity * FixedDt;
             Vector3 v = f.Velocity;
 
