@@ -30,6 +30,7 @@ namespace BladeRift.SF4
             public int vertical;
             public bool guardHeld;
             public bool weaponHeld;
+public bool assistHeld;
             public int weaponTTL, weaponX, weaponV;
             public int heavyTTL, heavyX, heavyV;
             public int kickTTL, kickX, kickV;
@@ -37,12 +38,14 @@ namespace BladeRift.SF4
             public int shadowTTL, shadowX, shadowV;
             public int quickThrowTTL, quickThrowX, quickThrowV;
             public int ultimateTTL;
+public int impactTTL; public int modernSpTTL, modernSpX, modernSpV;
             public int dashTTL, dashDir;
 
             public void ClearOneShots()
             {
                 weaponTTL = heavyTTL = kickTTL = rangedTTL = shadowTTL = quickThrowTTL = ultimateTTL = dashTTL = 0;
                 dashDir = 0;
+impactTTL = modernSpTTL = 0;
             }
 
             public void ClearAll()
@@ -51,6 +54,7 @@ namespace BladeRift.SF4
                 vertical = 0;
                 guardHeld = false;
                 weaponHeld = false;
+assistHeld = false;
                 ClearOneShots();
             }
 
@@ -59,6 +63,7 @@ namespace BladeRift.SF4
                 moveX = inp.moveX;
                 vertical = inp.vertical;
                 guardHeld = inp.guardHeld;
+assistHeld = inp.assistHeld;
                 weaponHeld = inp.weaponHeld;
                 if (inp.weaponPressed) { weaponTTL = ttl; weaponX = inp.moveX; weaponV = inp.vertical; }
                 if (inp.weaponHeldHeavy) { heavyTTL = ttl; heavyX = inp.moveX; heavyV = inp.vertical; }
@@ -67,6 +72,8 @@ namespace BladeRift.SF4
                 if (inp.shadowPressed) { shadowTTL = ttl; shadowX = inp.moveX; shadowV = inp.vertical; }
                 if (inp.quickThrowPressed) { quickThrowTTL = Mathf.Min(ttl, 6); quickThrowX = inp.moveX; quickThrowV = inp.vertical; }
                 if (inp.ultimatePressed) { ultimateTTL = ttl; }
+if (inp.impactPressed) { impactTTL = ttl; }
+if (inp.modernSpecialPressed) { modernSpTTL = ttl; modernSpX = inp.moveX; modernSpV = inp.vertical; }
             }
 
             public void TickDecay()
@@ -77,6 +84,8 @@ namespace BladeRift.SF4
                 if (rangedTTL > 0) rangedTTL--;
                 if (shadowTTL > 0) shadowTTL--;
                 if (quickThrowTTL > 0) quickThrowTTL--;
+if (impactTTL > 0) impactTTL--;
+if (modernSpTTL > 0) modernSpTTL--;
                 if (ultimateTTL > 0) ultimateTTL--;
                 if (dashTTL > 0)
                 {
@@ -99,7 +108,7 @@ namespace BladeRift.SF4
                     rangedPressed = rangedTTL > 0,
                     shadowPressed = shadowTTL > 0,
                     quickThrowPressed = quickThrowTTL > 0,
-                    ultimatePressed = ultimateTTL > 0
+                    ultimatePressed = ultimateTTL > 0, assistHeld = assistHeld, impactPressed = impactTTL > 0, modernSpecialPressed = modernSpTTL > 0
                 };
             }
         }
@@ -680,6 +689,9 @@ namespace BladeRift.SF4
             if (!bridgeSubscribed && SF4NativeBridge.Instance != null)
             {
                 SF4NativeBridge.Instance.OnHostInputUpdated += HandleHostInput;
+SF4NativeBridge.Instance.OnGuestInputUpdated += HandleGuestInput;
+SF4NativeBridge.Instance.OnControlModeChanged += HandleControlModeChanged;
+SF4NativeBridge.Instance.OnAuthoritativeSyncAnchor += HandleAuthoritativeSyncAnchor;
                 SF4NativeBridge.Instance.OnPauseToggled += HandlePauseToggle;
                 SF4NativeBridge.Instance.OnPauseStateSet += SetPaused;
                 SF4NativeBridge.Instance.OnRematchRequested += HandleRematch;
@@ -694,6 +706,9 @@ namespace BladeRift.SF4
             if (bridgeSubscribed && SF4NativeBridge.Instance != null)
             {
                 SF4NativeBridge.Instance.OnHostInputUpdated -= HandleHostInput;
+SF4NativeBridge.Instance.OnGuestInputUpdated -= HandleGuestInput;
+SF4NativeBridge.Instance.OnControlModeChanged -= HandleControlModeChanged;
+SF4NativeBridge.Instance.OnAuthoritativeSyncAnchor -= HandleAuthoritativeSyncAnchor;
                 SF4NativeBridge.Instance.OnPauseToggled -= HandlePauseToggle;
                 SF4NativeBridge.Instance.OnPauseStateSet -= SetPaused;
                 SF4NativeBridge.Instance.OnRematchRequested -= HandleRematch;
@@ -739,6 +754,59 @@ namespace BladeRift.SF4
             }
             actionBuffers[0].PushInput(inp, ActionBufferWindowTicks);
         }
+
+private void HandleGuestInput(FighterInputState inp)
+{
+bool ignoreOneShots = prewarmFramesRemaining > 0
+|| (hitFeel != null && hitFeel.IsIntroActive && hitFeel.IntroElapsed < 0.35f);
+if (ignoreOneShots)
+{
+actionBuffers[1].moveX = inp.moveX;
+actionBuffers[1].vertical = inp.vertical;
+actionBuffers[1].guardHeld = inp.guardHeld;
+actionBuffers[1].weaponHeld = inp.weaponHeld;
+actionBuffers[1].assistHeld = inp.assistHeld;
+actionBuffers[1].ClearOneShots();
+return;
+}
+actionBuffers[1].PushInput(inp, ActionBufferWindowTicks);
+}
+
+private void HandleControlModeChanged(string payload)
+{
+string[] parts = payload.Split(',');
+if (parts.Length >= 1) config.p1ModernControls = parts[0].Trim() == "1";
+if (parts.Length >= 2) config.p2ModernControls = parts[1].Trim() == "1";
+if (parts.Length >= 3 && int.TryParse(parts[2].Trim(), out int mode)) config.p2ControlMode = Mathf.Clamp(mode, 0, 2);
+hudDirty = true;
+}
+
+private void HandleAuthoritativeSyncAnchor(string payload)
+{
+if (config.p2ControlMode != 2 || config.localPlayerSeat != 1 || fighters[0] == null || fighters[1] == null) return;
+string[] p = payload.Split(',');
+if (p.Length < 11) return;
+var inv = System.Globalization.CultureInfo.InvariantCulture;
+if (float.TryParse(p[0], System.Globalization.NumberStyles.Float, inv, out float x0))
+{
+Vector3 pos0 = fighters[0].transform.position;
+if (Mathf.Abs(pos0.x - x0) > 0.14f) { pos0.x = Mathf.Lerp(pos0.x, x0, 0.5f); fighters[0].transform.position = pos0; }
+}
+if (int.TryParse(p[1], out int hp0) && hp0 > 0) fighters[0].Health = Mathf.Clamp(hp0, 0, fighters[0].MaxHealth);
+if (int.TryParse(p[2], out int en0)) fighters[0].Energy = Mathf.Clamp(en0, 0, 100);
+if (int.TryParse(p[3], out int gd0)) fighters[0].GuardMeter = Mathf.Clamp(gd0, 0, 1000);
+if (float.TryParse(p[4], System.Globalization.NumberStyles.Float, inv, out float x1))
+{
+Vector3 pos1 = fighters[1].transform.position;
+if (Mathf.Abs(pos1.x - x1) > 0.14f) { pos1.x = Mathf.Lerp(pos1.x, x1, 0.5f); fighters[1].transform.position = pos1; }
+}
+if (int.TryParse(p[5], out int hp1) && hp1 > 0) fighters[1].Health = Mathf.Clamp(hp1, 0, fighters[1].MaxHealth);
+if (int.TryParse(p[6], out int en1)) fighters[1].Energy = Mathf.Clamp(en1, 0, 100);
+if (int.TryParse(p[7], out int gd1)) fighters[1].GuardMeter = Mathf.Clamp(gd1, 0, 1000);
+hudDirty = true;
+}
+
+private bool IsModernControls(int idx) => idx == 0 ? config.p1ModernControls : config.p2ModernControls;
 
         private void HandlePauseToggle() => SetPaused(!paused);
 
@@ -869,6 +937,11 @@ namespace BladeRift.SF4
             clashStandoffTicks = 0;
             practiceReversalArmed = false;
             practiceIdleHealTicks = 0;
+burnoutTicks[0] = burnoutTicks[1] = 0;
+venomGreyHp[0] = venomGreyHp[1] = 0;
+wuTianluMarks[0] = wuTianluMarks[1] = 0;
+riftImpactArmed[0] = riftImpactArmed[1] = false;
+modernMoveScale[0] = modernMoveScale[1] = 1f;
             fixedAccum = 0f;
             roundTimerTicks = RoundTimerMaxTicks;
             lastPlayerMove = MoveId.None;
@@ -1294,13 +1367,16 @@ namespace BladeRift.SF4
                     if (hitStopTicks > 0)
                     {
                         tickCount++;
-                        StepHitStopTick(actionBuffers[0].BuildEffectiveInput(), default);
+StepHitStopTick(actionBuffers[0].BuildEffectiveInput(), config.p2ControlMode > 0 ? actionBuffers[1].BuildEffectiveInput() : default);
                         steps++;
                         continue;
                     }
                     FighterInputState p1In = actionBuffers[0].BuildEffectiveInput();
-                    FighterInputState p2In = EvaluateTacticalAIInput();
-                    actionBuffers[1].PushInput(p2In, 2);
+if (config.p2ControlMode == 0)
+{
+FighterInputState aiIn = EvaluateTacticalAIInput();
+actionBuffers[1].PushInput(aiIn, 2);
+}
                     StepSimulation60HzInternal(p1In, actionBuffers[1].BuildEffectiveInput());
                     actionBuffers[0].TickDecay();
                     actionBuffers[1].TickDecay();
@@ -1487,7 +1563,16 @@ namespace BladeRift.SF4
                 p1IaidoTier = p1.Hero == HeroId.WuYong ? p1.IaidoTier : 0,
                 comboTrialStep = comboTrialStep,
                 p1TotalHits = totalHitsP1,
-                p1TotalDamage = totalDamageP1
+                p1TotalDamage = totalDamageP1,
+                p1Burnout = burnoutTicks[0] > 0,
+p2Burnout = burnoutTicks[1] > 0,
+            p1VenomGreyHp = venomGreyHp[0],
+            p2VenomGreyHp = venomGreyHp[1],
+            p1Modern = IsModernControls(0),
+            p2Modern = IsModernControls(1),
+            p2ControlMode = config.p2ControlMode,
+            p1PosX = p1 != null ? p1.transform.position.x : 0f,
+            p2PosX = p2 != null ? p2.transform.position.x : 0f
             };
 
             // Delta-filter idle snapshots so static frames don't spam JSON -> SwiftUI body recomputes!
@@ -2942,7 +3027,52 @@ namespace BladeRift.SF4
                 SpawnMoveOnsetVFXAndSound(idx, f, opp, pan);
             }
 
-            // Smoothly chain into next 3-hit combo step (+2t hit-confirm link guarantees true Jab -> Cross -> Finisher combo!)
+      
+// Wu Yong Just-Frame Spear Sheathe
+if (f.Hero == HeroId.WuYong && !data.isShadowSkill && !data.isPhase2Ultimate
+&& f.MoveAge >= data.startup + data.active && f.MoveAge <= data.startup + data.active + 5
+&& !wuJustFrameConsumed[idx] && input.guardHeld && prevJustFrameGuard[idx] == 0)
+{
+wuJustFrameConsumed[idx] = true;
+wuTianluMarks[idx] = Mathf.Min(3, wuTianluMarks[idx] + 1);
+f.MoveAge = Mathf.Min(data.TotalDuration, f.MoveAge + 4);
+vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 1.0f, new Color(0.65f, 2.1f, 3.2f, 1f), 0.18f, 1.15f, 0.22f);
+SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.78f, pan, 1.32f);
+ShowCallout($"天律目押 {wuTianluMarks[idx]}/3！", 0.58f);
+}
+prevJustFrameGuard[idx] = input.guardHeld ? 1 : 0;
+
+// Rift Rush Cancel
+bool wantsRushCancel = (actionBuffers[idx].dashTTL > 0 && actionBuffers[idx].dashDir == (int)f.Facing)
+|| (IsModernControls(idx) && input.assistHeld && input.moveX == (int)f.Facing && input.kickPressed);
+if (wantsRushCancel && f.MoveConnected && !data.isShadowSkill && !data.isPhase2Ultimate && !data.IsRoll && !data.IsDash
+&& f.MoveAge >= data.startup + 1 && burnoutTicks[idx] == 0 && f.GuardMeter >= 300)
+{
+actionBuffers[idx].dashTTL = 0;
+f.GuardMeter = Mathf.Max(0, f.GuardMeter - 300);
+if (f.GuardMeter == 0) TriggerBurnoutState(idx, f);
+riftImpactArmed[idx] = false;
+StartMove(idx, f, MoveId.DashForward);
+vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 0.85f, new Color(0.35f, 2.0f, 2.8f, 1f), 0.22f, 1.4f, 0.24f);
+ShowCallout("裂隙突进！", 0.58f);
+EmitHudSnapshot(true);
+return;
+}
+
+// SF6 Modern Controls Auto Hit-Confirm Assist Combo
+if (IsModernControls(idx) && input.assistHeld && f.MoveConnected && !moveBlockedLast[idx])
+{
+if ((f.CurrentMove == MoveId.Jab || f.CurrentMove == MoveId.Cross) && input.weaponPressed)
+{
+f.QueuedNextCombo = true;
+}
+else if (f.CurrentMove == MoveId.Finisher && f.MoveAge >= data.startup + data.active && f.Energy >= ShadowArtCost && CanCastShadowOrUltimate(f))
+{
+modernMoveScale[idx] = 0.85f;
+DispatchShadowButton(idx, f, opp, input);
+return;
+}
+}      // Smoothly chain into next 3-hit combo step (+2t hit-confirm link guarantees true Jab -> Cross -> Finisher combo!)
             int comboChainTick = f.MoveConnected ? (data.startup + data.active + 2) : (data.startup + data.active + 10);
             if (f.QueuedNextCombo && f.MoveAge >= comboChainTick)
             {
@@ -2963,6 +3093,9 @@ namespace BladeRift.SF4
                 whiffRecoveryTicks[idx] = Mathf.Max(whiffRecoveryTicks[idx], lockout);
                 }
                 f.CurrentMove = MoveId.None;
+riftImpactArmed[idx] = false;
+wuJustFrameConsumed[idx] = false;
+modernMoveScale[idx] = 1f;
                 f.MoveAge = 0;
                 f.MoveChargeTicks = 0;
                 f.MoveConnected = false;
@@ -3348,8 +3481,32 @@ namespace BladeRift.SF4
         bool passiveNeutralGuard = !activeManualGuard && input.moveX == 0 && f.GuardMeter >= 380;
         passiveGuardOnly[idx] = passiveNeutralGuard;
         f.IsGuarding = f.GuardLockoutTicks == 0 && (activeManualGuard || passiveNeutralGuard);
-
-        bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0) && freshGuardEdge;
+if (burnoutTicks[idx] > 0)
+{
+burnoutTicks[idx]--;
+if (burnoutTicks[idx] == 0)
+{
+f.GuardMeter = Mathf.Max(f.GuardMeter, 650);
+ShowCallout("架势恢复！", 0.55f);
+}
+}
+if (venomGreyHp[idx] > 0 && f.Health > 1 && !IsTrainingSandbox)
+{
+int drain = Mathf.Min(2, Mathf.Min(venomGreyHp[idx], f.Health - 1));
+venomGreyHp[idx] -= drain;
+f.Health -= drain;
+}
+if (f.Hero == HeroId.XuXiao && pushingForward && dist < 2.65f && f.WarSpiritStacks < 3)
+{
+xuAdvanceTicks[idx]++;
+if (xuAdvanceTicks[idx] >= 75)
+{
+xuAdvanceTicks[idx] = 0;
+f.WarSpiritStacks = Mathf.Min(3, f.WarSpiritStacks + 1);
+if (f.WarSpiritStacks == 3) ShowCallout("霸王战意满层！", 0.65f);
+}
+}
+bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0) && freshGuardEdge && burnoutTicks[idx] == 0;
         if (f.GuardLockoutTicks == 0 && fixedForwardParryCmd && f.ParryCooldownTicks == 0)
         {
             f.IsGuarding = true;
@@ -3373,6 +3530,45 @@ namespace BladeRift.SF4
                 TriggerLiuVoidNovaExit(idx, f, opp, pan);
                 return;
             }
+// Priority 0a: Rift Impact
+bool wantsRiftImpact = input.impactPressed || (input.guardHeld && input.weaponHeldHeavy);
+if (wantsRiftImpact && burnoutTicks[idx] == 0 && f.GuardMeter >= 250)
+{
+actionBuffers[idx].impactTTL = 0;
+actionBuffers[idx].heavyTTL = 0;
+f.GuardMeter = Mathf.Max(0, f.GuardMeter - 250);
+if (f.GuardMeter == 0) TriggerBurnoutState(idx, f);
+riftImpactArmed[idx] = true;
+riftArmorCharges[idx] = 1;
+modernMoveScale[idx] = 1f;
+StartMove(idx, f, MoveId.Heavy);
+vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 0.95f, new Color(2.6f, 1.35f, 0.30f, 1f), 0.25f, 1.45f, 0.28f);
+ShowCallout("破势刚体！", 0.62f);
+EmitHudSnapshot(true);
+return;
+}
+
+// Priority 0b: SF6 Modern 1-Button SP Special
+if (IsModernControls(idx) && input.modernSpecialPressed)
+{
+var spIn = input;
+if (actionBuffers[idx].modernSpTTL > 0) { spIn.moveX = actionBuffers[idx].modernSpX; spIn.vertical = actionBuffers[idx].modernSpV; }
+actionBuffers[idx].modernSpTTL = 0;
+modernMoveScale[idx] = 0.85f;
+if (CanCastShadowOrUltimate(f))
+{
+DispatchShadowButton(idx, f, opp, spIn);
+return;
+}
+if (spIn.moveX == -(int)f.Facing && CanCastRanged(idx, f))
+{
+TriggerRangedSkill(idx, f, opp);
+return;
+}
+MoveId spMartial = spIn.vertical > 0 ? MoveId.WeaponUp : (spIn.vertical < 0 ? MoveId.WeaponDown : MoveId.WeaponForward);
+StartMove(idx, f, spMartial);
+return;
+}
 
             // Priority 1: Shadow / Directional Shadow Arts / Phase-2 Ultimate!
             if ((input.shadowPressed || input.ultimatePressed) && CanCastShadowOrUltimate(f))
@@ -4755,7 +4951,19 @@ namespace BladeRift.SF4
                 && (isSkillOrHeavyStrike || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isLow || atk.MoveStartedAirborne);
             bool lowBeatsStandingGuard = data.isLow && !def.IsCrouching && !atk.MoveStartedAirborne;
             bool airOverheadBeatsCrouch = atk.MoveStartedAirborne && def.IsCrouching && !data.isLow;
-
+if (riftImpactArmed[defIdx] && def.CurrentMove == MoveId.Heavy && riftArmorCharges[defIdx] > 0
+&& !breaksBlockNow && !data.isPhase2Ultimate && !data.IsThrow)
+{
+riftArmorCharges[defIdx] = 0;
+int absorbDmg = Mathf.Max(15, data.damage * 35 / 100);
+def.Health = Mathf.Max(1, def.Health - absorbDmg);
+def.TriggerGuardImpactFlash();
+ShowCallout("刚体硬抗！", 0.55f);
+EmitHudSnapshot(true);
+return false;
+}
+bool cornerWallSplat = riftImpactArmed[atkIdx] && Mathf.Abs(def.transform.position.x) >= ArenaHalfWidth - 0.92f;
+if (cornerWallSplat) breaksBlockNow = true;
             // Standard Block / Chip Damage / Guard Break check!
             if (!breaksBlockNow && def.IsGuarding && !passiveBroken && !lowBeatsStandingGuard && !airOverheadBeatsCrouch)
             {
@@ -4780,8 +4988,10 @@ namespace BladeRift.SF4
                     : Mathf.RoundToInt(data.damage * (atk.ShadowEmpowerTicks > 0 || data.isShadowSkill ? 0.22f : 0.10f));
                 if (chipDmg > 0 && def.Health > 1)
                 {
+
                     def.Health = Mathf.Max(1, def.Health - chipDmg);
                 }
+                    if (burnoutTicks[defIdx] > 0 && def.Health > 1) { def.Health = Mathf.Max(1, def.Health - 25); }
                 if (defIdx == 0 && HasPlayerRelic(RelicVampiricGuard) && vampiricGuardCdTicks == 0 && def.GuardMeter > 0)
                 {
                     vampiricGuardCdTicks = 12;
@@ -4815,6 +5025,7 @@ namespace BladeRift.SF4
                     }
                     def.IsGuarding = false;
                     def.StunTicks = 48;
+TriggerBurnoutState(defIdx, def);
                     def.StunInitialTicks = 48;
                     def.DizzyTicks = 48;
                     def.GuardMeter = 420;
@@ -4891,7 +5102,7 @@ namespace BladeRift.SF4
             bool longWeaponHero = atk.Hero == HeroId.SunDeng || atk.Hero == HeroId.WuYong || atk.Hero == HeroId.XuXiao;
             float sweetMin = longWeaponHero ? 1.24f : 0.90f;
             float sweetMax = longWeaponHero ? 2.12f : 1.54f;
-            bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.move != MoveId.KickUp && data.move != MoveId.KickLow;
+bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.move != MoveId.KickUp && data.move != MoveId.KickDown && data.move != MoveId.Kick && data.move != MoveId.KickBack;
             bool sweetspotHit = isWeaponStrike && !data.isPhase2Ultimate && spacingX >= sweetMin && spacingX <= sweetMax;
             bool crampedHiltGraze = isWeaponStrike && longWeaponHero && !data.isPhase2Ultimate && !data.isShadowSkill && spacingX < 0.68f;
 
@@ -4900,6 +5111,31 @@ namespace BladeRift.SF4
                 : Mathf.Max(0.64f, 1.0f - 0.11f * (comboProrationHits[defIdx] - 3));
 
             float mult = proration * (sweetspotHit ? 1.14f : (crampedHiltGraze ? 0.86f : 1.0f));
+mult *= modernMoveScale[atkIdx] > 0.01f ? modernMoveScale[atkIdx] : 1f;
+if (atk.Hero == HeroId.WuYong && wuTianluMarks[atkIdx] >= 3 && (heavy || data.isShadowSkill))
+{
+wuTianluMarks[atkIdx] = 0;
+mult *= 1.26f;
+vfxPool?.SpawnLightning(def.transform.position + Vector3.up * 0.4f, new Color(0.65f, 2.2f, 3.3f, 1f), 2.6f, 0.28f);
+ShowCallout("天律三印雷罚！", 0.78f);
+}
+if (def.Hero == HeroId.SunDeng && def.IsMonkeyPerched && (heavy || riftImpactArmed[atkIdx] || data.move == MoveId.KickDown))
+{
+def.IsMonkeyPerched = false;
+def.MonkeyPerchTicks = 0;
+ShowCallout("断棍跌落！", 0.82f);
+}
+if (!armorAbsorbed && venomGreyHp[atkIdx] > 0)
+{
+int cured = Mathf.Max(35, venomGreyHp[atkIdx] * 65 / 100);
+venomGreyHp[atkIdx] = 0;
+atk.Health = Mathf.Min(atk.MaxHealth, atk.Health + cured);
+ShowCallout("进攻驱毒回血！", 0.65f);
+}
+if (!armorAbsorbed && atk.Hero == HeroId.LiuQuanwei && !data.isPhase2Ultimate)
+{
+venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * mult), 0, Mathf.Max(0, def.Health - 1));
+}
             if (sweetspotHit && !deferKo) hitStopTicks = Mathf.Max(hitStopTicks, data.hitStop + 2);
             if (whiffPunishHit) ShowCallout("差合确反！", 0.72f);
             else if (sweetspotHit && (heavy || counterHit)) ShowCallout("刃尖重创！", 0.62f);
@@ -5076,7 +5312,9 @@ namespace BladeRift.SF4
                 {
                     def.StunTicks = data.stunTicks + ((counterHit || isCrit) ? 12 : 0) + (counterHit ? 6 : 0);
                     def.StunInitialTicks = def.StunTicks;
+                        if (cornerWallSplat) { def.StunTicks = Mathf.Max(def.StunTicks, burnoutTicks[defIdx] > 0 ? 48 : 38); def.StunInitialTicks = Mathf.Max(def.StunInitialTicks, def.StunTicks); ShowCallout("震墙崩防！", 0.85f); }
                 }
+                    hudDirty = true;
 
                 // Explosive SF4 knockback velocity paired with linear 72 m/s^2 Coulomb friction (crisp snap -> sharp boot plant!)
                 float kbScalar = isFinalHitOfMove
@@ -5860,6 +6098,23 @@ namespace BladeRift.SF4
     private readonly int[] whiffRecoveryTicks = new int[2];
     private readonly int[] comboProrationHits = new int[2];
     private int tutorialSkillToggle = 0;
+    private readonly int[] burnoutTicks = new int[2];
+    private readonly int[] venomGreyHp = new int[2];
+    private readonly int[] wuTianluMarks = new int[2];
+    private readonly bool[] wuJustFrameConsumed = new bool[2];
+    private readonly int[] prevJustFrameGuard = new int[2];
+    private readonly int[] xuAdvanceTicks = new int[2];
+    private readonly bool[] riftImpactArmed = new bool[2];
+    private readonly int[] riftArmorCharges = new int[2];
+    private readonly float[] modernMoveScale = new float[] { 1f, 1f };
+
+    private void TriggerBurnoutState(int idx, SF4FighterController f)
+    {
+        if (burnoutTicks[idx] > 0) return;
+        burnoutTicks[idx] = 360;
+        ShowCallout("架势崩解 · 气绝！", 0.88f);
+        EmitHudSnapshot(true);
+    }
 
     private FighterInputState EvaluatePracticeDummyInput(SF4FighterController ai, SF4FighterController p1, float dist, int toward)
     {
