@@ -17,6 +17,9 @@ namespace BladeRift.SF4
         public event Action<MatchLaunchConfig> OnLaunchRequested;
         public event Action OnUnloadRequested;
         public event Action<FighterInputState> OnHostInputUpdated;
+        public event Action<FighterInputState> OnGuestInputUpdated;
+        public event Action<string> OnControlModeChanged;
+        public event Action<string> OnAuthoritativeSyncAnchor;
         public event Action OnPauseToggled;
         public event Action<bool> OnPauseStateSet;
         public event Action OnRematchRequested;
@@ -47,6 +50,9 @@ namespace BladeRift.SF4
             public bool guard;
             public bool quickThrow;
             public bool ultimate;
+            public bool assist;
+            public bool impact;
+            public bool modernSpecial;
         }
 
         [Serializable]
@@ -107,6 +113,15 @@ namespace BladeRift.SF4
             public int comboTrialStep; // practice combo-trial progress (-1 = inactive, 0..3)
             public int p1TotalHits;    // cumulative landed hits by P1 (Practice Dojo & Tutorial HUD)
             public int p1TotalDamage;  // cumulative damage dealt by P1 (Practice Dojo & Tutorial HUD)
+            public bool p1Burnout;
+            public bool p2Burnout;
+            public int p1VenomGreyHp;
+            public int p2VenomGreyHp;
+            public bool p1Modern;
+            public bool p2Modern;
+            public int p2ControlMode;
+            public float p1PosX;
+            public float p2PosX;
         }
 
         // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──
@@ -267,13 +282,58 @@ namespace BladeRift.SF4
                     shadowPressed = p.shadow,
                     guardHeld = p.guard,
                     quickThrowPressed = p.quickThrow,
-                    ultimatePressed = p.ultimate
+                    ultimatePressed = p.ultimate,
+                    assistHeld = p.assist,
+                    impactPressed = p.impact,
+                    modernSpecialPressed = p.modernSpecial
                 });
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[SF4NativeBridge] Bad input packet: {ex.Message}");
             }
+        }
+
+        public void PushP2InputJson(string payload)
+        {
+            if (string.IsNullOrEmpty(payload)) return;
+            if (payload[0] != '{' && TryParseCompactInput(payload, out FighterInputState compactState))
+            {
+                OnGuestInputUpdated?.Invoke(compactState);
+                return;
+            }
+            try
+            {
+                var p = JsonUtility.FromJson<InputPacket>(payload);
+                OnGuestInputUpdated?.Invoke(new FighterInputState
+                {
+                    moveX = Mathf.Clamp(p.moveX, -1, 1),
+                    vertical = Mathf.Clamp(p.vertical, -1, 1),
+                    weaponPressed = p.weapon,
+                    weaponHeld = p.weaponHeld,
+                    weaponHeldHeavy = p.heavy,
+                    kickPressed = p.kick,
+                    rangedPressed = p.ranged,
+                    shadowPressed = p.shadow,
+                    guardHeld = p.guard,
+                    quickThrowPressed = p.quickThrow,
+                    ultimatePressed = p.ultimate,
+                    assistHeld = p.assist,
+                    impactPressed = p.impact,
+                    modernSpecialPressed = p.modernSpecial
+                });
+            }
+            catch (Exception) { }
+        }
+
+        public void SetControlModeJson(string payload)
+        {
+            if (!string.IsNullOrEmpty(payload)) OnControlModeChanged?.Invoke(payload);
+        }
+
+        public void PushRemoteSyncAnchor(string payload)
+        {
+            if (!string.IsNullOrEmpty(payload)) OnAuthoritativeSyncAnchor?.Invoke(payload);
         }
 
         private static bool TryParseCompactInput(string s, out FighterInputState state)
@@ -301,7 +361,10 @@ namespace BladeRift.SF4
                 shadowPressed = (bits & (1 << 5)) != 0,
                 guardHeld = (bits & (1 << 6)) != 0,
                 quickThrowPressed = (bits & (1 << 7)) != 0,
-                ultimatePressed = (bits & (1 << 8)) != 0
+                ultimatePressed = (bits & (1 << 8)) != 0,
+                assistHeld = (bits & (1 << 9)) != 0,
+                impactPressed = (bits & (1 << 10)) != 0,
+                modernSpecialPressed = (bits & (1 << 11)) != 0
             };
             return true;
         }
