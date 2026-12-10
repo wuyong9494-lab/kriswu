@@ -2327,7 +2327,7 @@ private struct DuelLobbySF6QuickModesBar: View {
                 HStack(spacing: 8) {
                     ProgressView()
                         .scaleEffect(0.75)
-                    Text(remoteService.statusMessage.isEmpty ? "正在搜索对手..." : remoteService.statusMessage)
+                    Text(remoteService.statusText.isEmpty ? "正在搜索对手..." : remoteService.statusText)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
                         .lineLimit(1)
