@@ -96,7 +96,11 @@ namespace BladeRift.SF4
         public int roundsToWin;        // 0 => 2 (Best of 3); Rift Tower non-boss floors pass 1
         public int initialPlayerHealthRatioBps; // 0 => 10000 (100%); Rift Tower carries remaining HP ratio across floors
         public int playerRelicMask;    // 12-bit mask matching DuelRiftRelic order (bit0=thunderParry .. bit11=phoenixAsh)
-
+        public bool p1ModernControls;
+        public bool p2ModernControls;
+        public int p2ControlMode; // 0 = Tactical AI, 1 = Local 2P Couch Gamepad, 2 = Remote Online PvP
+        public int localPlayerSeat; // 0 = Local P1, 1 = Local P2 (Remote Guest)
+        
         public int EffectiveEnemyHealthBps => enemyHealthBps <= 0 ? 10000 : Mathf.Clamp(enemyHealthBps, 2000, 40000);
         public int EffectiveEnemyDamageBps => enemyDamageBps <= 0 ? 10000 : Mathf.Clamp(enemyDamageBps, 2000, 40000);
         public int EffectiveRoundsToWin => roundsToWin <= 0 ? 2 : Mathf.Clamp(roundsToWin, 1, 3);
@@ -154,6 +158,9 @@ namespace BladeRift.SF4
         public bool guardHeld;
         public bool quickThrowPressed;
         public bool ultimatePressed; // dedicated Phase-2 Ultimate trigger (avoids hijacking Up/Jump!)
+        public bool assistHeld;
+        public bool impactPressed;
+        public bool modernSpecialPressed;
     }
 
     /// <summary>Shared timing for the counterplay-first Wu Yong 瞬狱杀 (frame data, engine choreography and animation stay in sync).</summary>
