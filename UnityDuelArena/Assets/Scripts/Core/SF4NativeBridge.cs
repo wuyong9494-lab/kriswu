@@ -20,7 +20,7 @@ namespace BladeRift.SF4
         public event Action OnPauseToggled;
         public event Action<bool> OnPauseStateSet;
         public event Action OnRematchRequested;
-        public event Action<int, bool, bool, int> OnPracticeOptionsUpdated;
+        public event Action<int, bool, bool, int, bool, bool> OnPracticeOptionsUpdated;
 
         [Serializable]
         private struct PracticeOptionsPacket
@@ -29,6 +29,8 @@ namespace BladeRift.SF4
             public bool fillShadow;
             public bool autoShadow;
             public int comboTrialId;
+            public bool resetPositions;
+            public bool toggleBeastForm;
         }
 
         [Serializable]
@@ -102,7 +104,9 @@ namespace BladeRift.SF4
             public int p1HeroStacks;  // hero loop meter (Oni Mark / War Spirit / Monkey combo / Soul Rend)
             public int p2HeroStacks;
             public int p1IaidoTier;   // Wu Yong 3-tier Iaido charge stage (0..3)
-            public int comboTrialStep; // practice combo-trial progress (-1 = inactive)
+            public int comboTrialStep; // practice combo-trial progress (-1 = inactive, 0..3)
+            public int p1TotalHits;    // cumulative landed hits by P1 (Practice Dojo & Tutorial HUD)
+            public int p1TotalDamage;  // cumulative damage dealt by P1 (Practice Dojo & Tutorial HUD)
         }
 
         // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──
@@ -344,7 +348,7 @@ namespace BladeRift.SF4
             try
             {
                 var p = JsonUtility.FromJson<PracticeOptionsPacket>(json);
-                OnPracticeOptionsUpdated?.Invoke(p.dummyMode, p.fillShadow, p.autoShadow, p.comboTrialId);
+                OnPracticeOptionsUpdated?.Invoke(p.dummyMode, p.fillShadow, p.autoShadow, p.comboTrialId, p.resetPositions, p.toggleBeastForm);
             }
             catch (Exception ex)
             {

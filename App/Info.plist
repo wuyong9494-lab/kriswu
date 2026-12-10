@@ -108,6 +108,8 @@
 	<string>把「工作留痕」里的录音转成文字，默认只在手机上识别。</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>打开「工作留痕」前验证是你本人。</string>
+	<key>NSMotionUsageDescription</key>
+	<string>用于 3D 格斗引擎响应设备方向与运动传感器状态。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>和身边的同事面对面玩小游戏：通过 Wi-Fi、蓝牙找到对方的手机，连成一个房间。</string>
 	<key>NSBonjourServices</key>

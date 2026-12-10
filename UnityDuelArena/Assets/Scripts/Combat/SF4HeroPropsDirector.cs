@@ -1256,7 +1256,10 @@ namespace BladeRift.SF4
 
             // 4. Alpha-Blended Dark Abyssal Shadow-Smoke Ribbon + Fine Additive Molten Forge-Ember Streak!
             rig.soulArcTex = BuildChainSoulArcTexture(64);
-            Shader vfxSh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            Shader vfxSh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX")
+                ?? Shader.Find("BladeRift/URP/SF4_Unlit")
+                ?? Shader.Find("BladeRift/URP/SF4_HeroPBR")
+                ?? Shader.Find("Universal Render Pipeline/Unlit");
 
             rig.shadowWispMat = new Material(vfxSh) { name = "SF4_ChainShadowSmokeMat" };
             rig.shadowWispMat.renderQueue = 3005;
@@ -1606,7 +1609,10 @@ namespace BladeRift.SF4
             wakeGo.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
             wakeGo.transform.localScale = new Vector3(0.76f, 0.22f, 1f);
             var wmr = wakeGo.GetComponent<MeshRenderer>();
-            Shader vfxSh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            Shader vfxSh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX")
+                ?? Shader.Find("BladeRift/URP/SF4_Unlit")
+                ?? Shader.Find("BladeRift/URP/SF4_HeroPBR")
+                ?? Shader.Find("Universal Render Pipeline/Unlit");
             if (wmr != null && vfxSh != null)
             {
                 var wakeMat = new Material(vfxSh) { name = "SF4_ShadowDartWakeMat" };

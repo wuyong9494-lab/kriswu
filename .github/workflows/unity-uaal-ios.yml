@@ -188,10 +188,10 @@ jobs:
                   print(f"usesNonExemptEncryption patch note: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:300]}")
 
           notes = (
-              f"裂隙武录（Unity 2022.3 URP 14 · 方案 C 旗舰跃升版）& 值班助手 TestFlight 1.2 ({target_build})：\n"
-              "• 打击感与受击肉感全面进化：实装三段 S 型挥砍变速曲线、攻守差 2 帧非对称顿帧、顿帧高频肌肉震颤、6 类分层解剖受击、格挡滑步火花、破防 3D 半透明护盾晶体碎片与气绝硬直、真实高弹地（Ground Bounce）+ 落地受身翻滚、局部命中点灼亮、破防/弹反高反差定格与微倾镜头，以及 4×3 武器材质命中矩阵与三段错峰音画/Taptic 震动。\n"
-              "• 高阶博弈与四英雄专属闭环：新增精准弹反「一闪反击」、影爆取消/影爆解围、极限闪避子弹时间、拼刀 0.35s 连点拉锯与 0-GC 残影分身；吴庸三阶居合+影武者绕背鬼印、徐骁圣焰战意+铁链三向 OTG 派生+战马冲锋、孙登金箍棒 2.4x 实时伸缩+攀棍下劈/筋斗云+4 连猴影、刘权位人兽切形连段+噬魂夺魄+虚空新星，叠加 Look-At 视线追踪、残血喘息、战损与场景氛围冲击扰动。\n"
-              "• 天赋/裂隙九重天/宗师道场全链路打通 Unity URP 14：双端天赋、12 枚裂隙秘卷、回合/继承血量、道场实时假人切换/满暗影/实时帧数优势与连招试炼全部原生生效；35 项 60Hz 自动化测试与 14 张实景截图全部通过。"
+              f"裂隙武录（Unity 2022.3 URP 14 · 方案 C 完整可用版）& 值班助手 TestFlight 1.2 ({target_build})：\n"
+              "• 彻底修复进场卡在「正在准备战场」与外部 TestFlight 失效问题：补齐 Always Included Shader（BladeRift/URP/SF4_ShadowMistDissolve）与全链路着色器防空兜底；改为 Xcode 子工程直编签名 UnityFramework 并补齐 CoreMotion 权限说明，内外测同步稳定可用。\n"
+              "• 全新 Unity URP 14 练习场（打桩道场）与操作教学：练习场默认展开完整打桩控制条（站立/自动格挡/防反反击/防空跳、满暗影、自动回能、重置站位、刘权位一键化兽、出招表、四阶英雄连招试炼与下一试切换、实时帧数优势及累计命中/伤害）；「操作教学」全面接入 Unity URP 14 三段式引导（三连压制→防反教学→暗影觉醒）。\n"
+              "• 完整保留方案 C 旗舰打击感与四英雄高阶博弈：非对称顿帧、6 类分层受击、破防 3D 护盾碎晶、真实弹地受身、精准弹反一闪、影爆解围、拼刀拉锯、0-GC 残影分身，以及天赋/秘卷/裂隙九重天全链路同步。"
           )
           locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
           zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)
@@ -434,7 +434,7 @@ jobs:
           retention-days: 3
 
   compile-xcframework-and-deliver:
-    name: 编译 UnityFramework.xcframework 并合入 ShiftReminder
+    name: 子工程直编 UnityFramework 并合入 ShiftReminder 上传内外测
     needs: export-unity-ios-project
     runs-on: macos-15
     timeout-minutes: 85
@@ -462,56 +462,85 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
-      - name: Build UnityFramework for iOS ARM64 & wrap as XCFramework
+      - name: Patch Unity-iPhone.xcodeproj for first-party subproject archiving (zero unsigned XCFramework)
         run: |
           set -euo pipefail
-          find build/unity-ios -type f \( -name '*.sh' -o -name 'MapFileParser*' \) -exec chmod +x {} + || true
-          xcodebuild build \
-            -project build/unity-ios/Unity-iPhone.xcodeproj \
-            -target UnityFramework \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            SYMROOT="$PWD/build/ufw-out" \
-            DEFINES_MODULE=YES \
-            PRODUCT_BUNDLE_IDENTIFIER=com.unity3d.framework \
-            SKIP_INSTALL=NO \
-            BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" 2>&1 | tee ufw_build.log | tail -n 120
+          find build/unity-ios -type f \( -name '*.sh' -o -name 'MapFileParser*' -o -name 'il2cpp' -o -name 'bee_backend' \) -exec chmod +x {} + || true
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
 
-          FW_PATH="$PWD/build/ufw-out/Release-iphoneos/UnityFramework.framework"
-          test -d "$FW_PATH"
-          if [ ! -d "$FW_PATH/Data" ] && [ -d "build/unity-ios/Data" ]; then
-            echo "Copying Unity Data/ bundle into UnityFramework.framework/Data ..."
-            cp -R build/unity-ios/Data "$FW_PATH/Data"
-          fi
-          ls -la "$FW_PATH"
+          pbx_path = Path("build/unity-ios/Unity-iPhone.xcodeproj/project.pbxproj")
+          text = pbx_path.read_text(encoding="utf-8")
+          team_id = os.environ.get("APPLE_TEAM_ID", "").strip()
 
-          mkdir -p Vendor
-          rm -rf Vendor/UnityFramework.xcframework
-          DSYM_PATH="$PWD/build/ufw-out/Release-iphoneos/UnityFramework.framework.dSYM"
-          if [ -d "$DSYM_PATH" ]; then
-            echo "Including UnityFramework.framework.dSYM for TestFlight crash symbolication"
-            xcodebuild -create-xcframework \
-              -framework "$FW_PATH" \
-              -debug-symbols "$DSYM_PATH" \
-              -output Vendor/UnityFramework.xcframework
-          else
-            echo "::warning::UnityFramework.framework.dSYM not found at $DSYM_PATH; creating XCFramework without dSYM"
-            xcodebuild -create-xcframework \
-              -framework "$FW_PATH" \
-              -output Vendor/UnityFramework.xcframework
-          fi
-          du -sh Vendor/UnityFramework.xcframework
+          def find_config_ids(target_comment: str):
+              m = re.search(rf"([A-F0-9]{{24}}) /\* Build configuration list for {re.escape(target_comment)} \*/ = \{{(.*?)\}};", text, re.S)
+              if not m:
+                  return []
+              return re.findall(r"([A-F0-9]{24}) /\* [^*]+ \*/,", m.group(2))
 
-      - name: Upload UnityFramework.xcframework artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: UnityFramework-xcframework
-          path: Vendor/UnityFramework.xcframework
-          retention-days: 7
+          def set_settings_in_config(src: str, cfg_id: str, updates: dict[str, str]) -> str:
+              pat = re.compile(rf"({cfg_id} /\* [^*]+ \*/ = \{{\s*isa = XCBuildConfiguration;\s*buildSettings = \{{)(.*?)(\n\t\t\t\}};)", re.S)
+              m = pat.search(src)
+              if not m:
+                  return src
+              body = m.group(2)
+              for key, val in updates.items():
+                  kpat = re.compile(rf'(\n\t\t\t\t(?:"?{re.escape(key)}"?)\s*=\s*).*?;')
+                  formatted_key = f'"{key}"' if any(c in key for c in '[]-* ') else key
+                  formatted_val = f'"{val}"' if (val == "" or any(c in val for c in ' -/+$()')) else val
+                  if kpat.search(body):
+                      body = kpat.sub(rf'\g<1>{formatted_val};', body, count=1)
+                  else:
+                      body += f"\n\t\t\t\t{formatted_key} = {formatted_val};"
+              return src[:m.start()] + m.group(1) + body + m.group(3) + src[m.end():]
+
+          ufw_updates = {
+              "DEFINES_MODULE": "YES",
+              "PRODUCT_BUNDLE_IDENTIFIER": "com.unity3d.framework",
+              "ENABLE_BITCODE": "NO",
+              "BUILD_LIBRARY_FOR_DISTRIBUTION": "NO",
+              "SKIP_INSTALL": "YES",
+              "IPHONEOS_DEPLOYMENT_TARGET": "16.2",
+              "CODE_SIGN_STYLE": "Automatic",
+              "CODE_SIGN_IDENTITY": "Apple Development",
+              "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
+              "DEPLOYMENT_POSTPROCESSING": "YES",
+              "STRIP_INSTALLED_PRODUCT": "YES",
+              "COPY_PHASE_STRIP": "YES",
+              "STRIP_STYLE": "non-global",
+              "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+          }
+          if team_id:
+              ufw_updates["DEVELOPMENT_TEAM"] = team_id
+
+          for cid in find_config_ids('PBXNativeTarget "UnityFramework"'):
+              text = set_settings_in_config(text, cid, ufw_updates)
+
+          for cid in find_config_ids('PBXNativeTarget "GameAssembly"'):
+              text = set_settings_in_config(text, cid, {
+                  "SKIP_INSTALL": "YES",
+                  "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+              })
+
+          proj_updates = {
+              "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+              "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "Apple Development",
+          }
+          if team_id:
+              proj_updates["DEVELOPMENT_TEAM"] = team_id
+          for cid in find_config_ids('PBXProject "Unity-iPhone"'):
+              text = set_settings_in_config(text, cid, proj_updates)
+
+          if "Data in Resources" not in text:
+              raise SystemExit("::error::UnityFramework Resources build phase missing Data folder!")
+          if "PrivacyInfo.xcprivacy in Resources" not in text:
+              raise SystemExit("::error::UnityFramework Resources build phase missing PrivacyInfo.xcprivacy!")
+
+          pbx_path.write_text(text, encoding="utf-8")
+          print("Patched Unity-iPhone.xcodeproj cleanly for first-party subproject archiving (SKIP_INSTALL=YES, dSYM ON, strip ON).")
+          PY
 
       - name: Inject private 4-hero 3D pack into ShiftReminder bundle
         env:
@@ -534,18 +563,29 @@ jobs:
           test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
           test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
 
-      - name: Wire UnityFramework.xcframework into project.yml and generate Xcode project
+      - name: Wire Unity-iPhone.xcodeproj subproject (UnityFramework target) into project.yml and generate Xcode project
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           p = Path("project.yml")
           text = p.read_text(encoding="utf-8")
+          if "projectReferences:" not in text:
+              anchor = "\ntargets:\n"
+              if anchor not in text:
+                  raise SystemExit("Could not locate top-level targets: block in project.yml")
+              proj_ref = (
+                  "\nprojectReferences:\n"
+                  "  UnityProject:\n"
+                  "    path: build/unity-ios/Unity-iPhone.xcodeproj\n"
+                  "\ntargets:\n"
+              )
+              text = text.replace(anchor, proj_ref, 1)
           needle = "      - target: TenderShareExtension\n        embed: true"
           replacement = (
               "      - target: TenderShareExtension\n"
               "        embed: true\n"
-              "      - framework: Vendor/UnityFramework.xcframework\n"
+              "      - target: UnityProject/UnityFramework\n"
               "        embed: true\n"
               "        codeSign: true"
           )
@@ -569,7 +609,7 @@ jobs:
           grep -q 'BEGIN PRIVATE KEY' "$KEY"
           echo "ASC_KEY_PATH=$KEY" >> "$GITHUB_ENV"
           python3 -m pip install --quiet --user --break-system-packages 'PyJWT[crypto]' || python3 -m pip install --quiet --user 'PyJWT[crypto]'
-          python3 .github/scripts/asc_dev_certs.py cleanup || echo "::warning::Pre-archive dev cert cleanup failed"
+          ASC_KEY_PATH="$KEY" python3 .github/scripts/asc_dev_certs.py cleanup || echo "::warning::Pre-archive dev cert cleanup failed"
           NEXT_BUILD=$(ASC_KEY_PATH="$KEY" python3 - <<'PY'
           import json, os, time, urllib.request, jwt
           key_id = os.environ["ASC_KEY_ID"]
@@ -617,26 +657,43 @@ jobs:
             CODE_SIGN_STYLE=Automatic \
             DEFAULT_SITE_URL="$SITE_URL" \
             MARKETING_VERSION="1.2" \
-            CURRENT_PROJECT_VERSION="$TARGET_BUILD" 2>&1 | tee archive.log | tail -n 120
+            CURRENT_PROJECT_VERSION="$TARGET_BUILD" 2>&1 | tee archive.log | tail -n 140
 
           python3 - <<'PY'
           import os, plistlib
-          path = "build/ShiftReminder-Unity.xcarchive/Products/Applications/ShiftReminder.app/Info.plist"
-          with open(path, "rb") as f:
-              actual = plistlib.load(f).get("WuMindGatewayURL")
+          archive_plist = "build/ShiftReminder-Unity.xcarchive/Info.plist"
+          with open(archive_plist, "rb") as f:
+              arc = plistlib.load(f)
+          if "ApplicationProperties" not in arc:
+              raise SystemExit(f"::error::Archive is a Generic Xcode Archive (missing ApplicationProperties)! Check SKIP_INSTALL on subprojects. Keys={list(arc.keys())}")
+          app_plist = "build/ShiftReminder-Unity.xcarchive/Products/Applications/ShiftReminder.app/Info.plist"
+          with open(app_plist, "rb") as f:
+              info = plistlib.load(f)
+          actual = info.get("WuMindGatewayURL")
           expected = os.environ["WUMIND_PRODUCTION_GATEWAY_URL"].strip()
           if actual != expected:
               raise SystemExit(f"::error::Signed Unity app WuMindGatewayURL mismatch: actual={actual!r}, expected={expected!r}")
-          print(f"Verified Unity app WuMindGatewayURL: {actual}")
+          if not info.get("NSMotionUsageDescription"):
+              raise SystemExit("::error::Signed Unity app missing NSMotionUsageDescription (required for CoreMotion weak-link)!")
+          print(f"Verified iOS App Archive, WuMindGatewayURL={actual}, and NSMotionUsageDescription present.")
           PY
 
           APP_BUNDLE="build/ShiftReminder-Unity.xcarchive/Products/Applications/ShiftReminder.app"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+          otool -L "$APP_BUNDLE/ShiftReminder" | grep -q '@rpath/UnityFramework.framework/UnityFramework' || { echo "::error::ShiftReminder binary did NOT link UnityFramework!"; exit 1; }
           test -d "$APP_BUNDLE/Frameworks/UnityFramework.framework/Data" || { echo "::error::UnityFramework.framework/Data missing from archive!"; exit 1; }
+          test -s "$APP_BUNDLE/Frameworks/UnityFramework.framework/PrivacyInfo.xcprivacy" || { echo "::error::UnityFramework PrivacyInfo.xcprivacy missing!"; exit 1; }
+          test -d "build/ShiftReminder-Unity.xcarchive/dSYMs/UnityFramework.framework.dSYM" || { echo "::error::UnityFramework.framework.dSYM missing from xcarchive!"; exit 1; }
+          # Hard runtime crash-prevention check: verify SF4_ShadowMistDissolve shader is compiled in globalgamemanagers.assets!
+          grep -a -q "SF4_ShadowMistDissolve" "$APP_BUNDLE/Frameworks/UnityFramework.framework/Data/globalgamemanagers.assets" || {
+            echo "::error::BladeRift/URP/SF4_ShadowMistDissolve missing from compiled Unity Data/globalgamemanagers.assets! Refusing to upload crashy build!"
+            exit 1
+          }
           for glb in DuelChar_liuQuanwei_beast.glb DuelProp_MonkeyPillar.glb DuelProp_LegionChain.glb; do
             find "$APP_BUNDLE" -name "$glb" -size +1k | grep -q . || { echo "::error::Required private asset $glb missing from signed archive!"; exit 1; }
           done
-          echo "Verified deep codesign, UnityFramework Data/, and private 4-hero GLB assets inside archive."
+          ls -lh "$APP_BUNDLE/Frameworks/UnityFramework.framework/UnityFramework"
+          echo "Verified deep codesign, first-party UnityFramework linkage + dSYM + PrivacyInfo + compiled SF4_ShadowMistDissolve shader + private 4-hero GLBs."
 
           cat > ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -737,10 +794,10 @@ jobs:
                   print(f"usesNonExemptEncryption patch note: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:300]}")
 
           notes = (
-              f"裂隙武录（Unity 2022.3 URP 14 · 方案 C 旗舰跃升版）& 值班助手 TestFlight 1.2 ({target_build})：\n"
-              "• 打击感与受击肉感全面进化：实装三段 S 型挥砍变速曲线、攻守差 2 帧非对称顿帧、顿帧高频肌肉震颤、6 类分层解剖受击、格挡滑步火花、破防 3D 半透明护盾晶体碎片与气绝硬直、真实高弹地（Ground Bounce）+ 落地受身翻滚、局部命中点灼亮、破防/弹反高反差定格与微倾镜头，以及 4×3 武器材质命中矩阵与三段错峰音画/Taptic 震动。\n"
-              "• 高阶博弈与四英雄专属闭环：新增精准弹反「一闪反击」、影爆取消/影爆解围、极限闪避子弹时间、拼刀 0.35s 连点拉锯与 0-GC 残影分身；吴庸三阶居合+影武者绕背鬼印、徐骁圣焰战意+铁链三向 OTG 派生+战马冲锋、孙登金箍棒 2.4x 实时伸缩+攀棍下劈/筋斗云+4 连猴影、刘权位人兽切形连段+噬魂夺魄+虚空新星，叠加 Look-At 视线追踪、残血喘息、战损与场景氛围冲击扰动。\n"
-              "• 天赋/裂隙九重天/宗师道场全链路打通 Unity URP 14：双端天赋、12 枚裂隙秘卷、回合/继承血量、道场实时假人切换/满暗影/实时帧数优势与连招试炼全部原生生效；35 项 60Hz 自动化测试与 14 张实景截图全部通过。"
+              f"裂隙武录（Unity 2022.3 URP 14 · 方案 C 完整可用版）& 值班助手 TestFlight 1.2 ({target_build})：\n"
+              "• 彻底修复进场卡在「正在准备战场」与外部 TestFlight 失效问题：补齐 Always Included Shader（BladeRift/URP/SF4_ShadowMistDissolve）与全链路着色器防空兜底；改为 Xcode 子工程直编签名 UnityFramework 并补齐 CoreMotion 权限说明，内外测同步稳定可用。\n"
+              "• 全新 Unity URP 14 练习场（打桩道场）与操作教学：练习场默认展开完整打桩控制条（站立/自动格挡/防反反击/防空跳、满暗影、自动回能、重置站位、刘权位一键化兽、出招表、四阶英雄连招试炼与下一试切换、实时帧数优势及累计命中/伤害）；「操作教学」全面接入 Unity URP 14 三段式引导（三连压制→防反教学→暗影觉醒）。\n"
+              "• 完整保留方案 C 旗舰打击感与四英雄高阶博弈：非对称顿帧、6 类分层受击、破防 3D 护盾碎晶、真实弹地受身、精准弹反一闪、影爆解围、拼刀拉锯、0-GC 残影分身，以及天赋/秘卷/裂隙九重天全链路同步。"
           )
           locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
           zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)

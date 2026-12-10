@@ -1130,7 +1130,10 @@ namespace BladeRift.SF4
             var em = ps.emission;
             em.rateOverTime = 4f;
             var psr = go.GetComponent<ParticleSystemRenderer>();
-            Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX")
+                ?? Shader.Find("BladeRift/URP/SF4_Unlit")
+                ?? Shader.Find("BladeRift/URP/SF4_HeroPBR")
+                ?? Shader.Find("Universal Render Pipeline/Unlit");
             var mat = new Material(sh) { name = "SF4_RetainerInkSmokeMat" };
             mat.renderQueue = 3005;
             Texture2D wispy = Resources.Load<Texture2D>("VFX/Textures/T_VFX_WispySmoke");

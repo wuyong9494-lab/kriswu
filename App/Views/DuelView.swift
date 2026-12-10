@@ -87,11 +87,11 @@ struct DuelSetup: Identifiable {
         return set
     }
 
-    /// True for offline 1v1 Versus, Rift Tower, and Practice Dojo when UnityFramework is bundled & enabled.
-    /// Multiplayer, 3v3 Squad, Tutorial Prologue, and Legacy Original Weapons stay cleanly on the native engine.
+    /// True for offline 1v1 Versus, Rift Tower, Practice Dojo, and Tutorial when UnityFramework is bundled & enabled.
+    /// Multiplayer, 3v3 Squad, and Legacy Original Weapons stay cleanly on the native engine.
     @MainActor
     var supportsUnityArenaRenderer: Bool {
-        !originalWeapons && (mode == .versus || mode == .practice) && matchFormat == .solo1v1
+        !originalWeapons && (mode == .versus || mode == .practice || mode == .tutorial) && matchFormat == .solo1v1
             && DuelUnityRuntime.shared.shouldUseUnityRenderer
     }
 }

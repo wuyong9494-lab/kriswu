@@ -2983,7 +2983,11 @@ namespace BladeRift.SF4.Editor
                         errors.Add($"Test 35A PhoenixAsh FAILED: hp={h.P1.Health}, banner={h.Engine.ActiveEventBanner}");
                     }
 
-                    // 35B. Practice Dojo AutoGuard Dummy + Live ApplyPracticeOptions + Frame Advantage + Combo Trial step advance
+                    // 35B. Practice Dojo AutoGuard Dummy + Live ApplyPracticeOptions (fill/reset) + Frame Advantage + Combo Trial + Tutorial + SF4_ShadowMistDissolve
+                    if (Shader.Find("BladeRift/URP/SF4_ShadowMistDissolve") == null)
+                    {
+                        errors.Add("Test 35B FAILED: BladeRift/URP/SF4_ShadowMistDissolve shader not found!");
+                    }
                     cfg.practiceMode = true;
                     cfg.practiceDummyMode = 1; // autoGuard
                     cfg.showFrameAdvantage = true;
@@ -3000,10 +3004,28 @@ namespace BladeRift.SF4.Editor
                         h.Engine.StepDeterministicFixedTick(t == 0 ? new FighterInputState { weaponPressed = true } : default, default);
                     }
                     bool frameAdvRecorded = h.Engine.FrameAdvSeq > 0 && h.Engine.LastHudSnapshot.frameAdvSeq > 0;
+                    bool totalHitsRecorded = h.Engine.LastHudSnapshot.p1TotalHits >= 1 && h.Engine.LastHudSnapshot.p1TotalDamage > 0;
                     bool trialAdvanced = h.Engine.ComboTrialStep >= 1;
-                    if (!dummyInp.guardHeld || !liveFillWorked || !frameAdvRecorded || !trialAdvanced)
+                    h.P1.SnapSimPosition(new Vector3(-3.2f, 0f, 0f));
+                    h.P2.Health = 1000;
+                    h.Engine.ApplyPracticeOptions(dummyMode: 0, fillShadow: false, autoShadow: false, comboTrialId: 1, resetPositions: true);
+                    bool resetWorked = Mathf.Abs(h.P1.transform.position.x - (-1.55f)) < 0.05f
+                        && Mathf.Abs(h.P2.transform.position.x - 1.55f) < 0.05f
+                        && h.P2.Health == h.P2.MaxHealth;
+                    cfg.practiceMode = false;
+                    cfg.tutorialMode = true;
+                    cfg.practiceDummyMode = 2;
+                    h.Engine.SetLaunchConfigForTest(cfg);
+                    bool tutorialSwingSeen = false;
+                    for (int t = 0; t < 110; t++)
                     {
-                        errors.Add($"Test 35B Practice/FrameAdv/Trial FAILED: dummyGuard={dummyInp.guardHeld}, liveFill={liveFillWorked}, frameAdv={frameAdvRecorded}, trial={h.Engine.ComboTrialStep}");
+                        var tutInp = h.Engine.SampleAiInputForTest();
+                        if (tutInp.weaponPressed) { tutorialSwingSeen = true; break; }
+                        h.Engine.StepDeterministicFixedTick(default, tutInp);
+                    }
+                    if (!dummyInp.guardHeld || !liveFillWorked || !frameAdvRecorded || !totalHitsRecorded || !trialAdvanced || !resetWorked || !tutorialSwingSeen)
+                    {
+                        errors.Add($"Test 35B Practice/Tutorial FAILED: dummyGuard={dummyInp.guardHeld}, liveFill={liveFillWorked}, frameAdv={frameAdvRecorded}, totalHits={totalHitsRecorded}, trial={h.Engine.ComboTrialStep}, reset={resetWorked}, tutSwing={tutorialSwingSeen}");
                     }
                 }
 

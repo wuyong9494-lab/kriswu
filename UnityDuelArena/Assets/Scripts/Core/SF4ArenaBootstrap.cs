@@ -185,7 +185,14 @@ namespace BladeRift.SF4
             var vfxGo = new GameObject("SF4_VFXPool");
             vfxGo.transform.SetParent(transform, false);
             vfxPool = vfxGo.AddComponent<SF4VFXPool>();
-            vfxPool.Initialize();
+            try
+            {
+                vfxPool.Initialize();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SF4ArenaBootstrap] SF4VFXPool.Initialize failed (continuing match launch safely): {ex}");
+            }
 
             var atmoGo = new GameObject("SF4_StageAtmosphere");
             atmoGo.transform.SetParent(transform, false);

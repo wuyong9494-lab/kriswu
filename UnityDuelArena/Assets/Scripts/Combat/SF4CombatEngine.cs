@@ -358,8 +358,14 @@ namespace BladeRift.SF4
             ApplyMatchConfigScaling();
         }
         private bool practiceAutoShadow;
+        private int totalHitsP1;
+        private int totalDamageP1;
+        private int comboTrialShadowBurstDmg;
+        private int tutorialSwingCooldownTicks;
         private bool phoenixAshUsedThisMatch;
         private int vampiricGuardCdTicks;
+
+        private bool IsTrainingSandbox => config.practiceMode || config.tutorialMode;
 
         private const int RelicThunderParry   = 1 << 0;
         private const int RelicCrimsonEdge    = 1 << 1;
@@ -376,15 +382,33 @@ namespace BladeRift.SF4
 
         private bool HasPlayerRelic(int flag) => (config.playerRelicMask & flag) != 0;
 
-        public void ApplyPracticeOptions(int dummyMode, bool fillShadow, bool autoShadow, int comboTrialId)
+        public void ApplyPracticeOptions(
+            int dummyMode,
+            bool fillShadow,
+            bool autoShadow,
+            int comboTrialId,
+            bool resetPositions = false,
+            bool toggleBeastForm = false)
         {
-            if (!config.practiceMode) return;
+            if (!IsTrainingSandbox) return;
             config.practiceDummyMode = Mathf.Clamp(dummyMode, 0, 3);
             practiceAutoShadow = autoShadow;
             if (comboTrialId >= 0 && comboTrialId != config.comboTrialId)
             {
                 config.comboTrialId = comboTrialId;
                 comboTrialStep = comboTrialId > 0 ? 0 : -1;
+                comboTrialShadowBurstDmg = 0;
+            }
+            if (resetPositions && fighters != null && fighters.Length >= 2 && fighters[0] != null && fighters[1] != null)
+            {
+                ResetRoundPositions(resetForms: false);
+                comboCount[0] = 0; comboCount[1] = 0;
+                comboDamage[0] = 0; comboDamage[1] = 0;
+                totalHitsP1 = 0;
+                totalDamageP1 = 0;
+                comboTrialShadowBurstDmg = 0;
+                if (config.comboTrialId > 0 && comboTrialStep < 3) comboTrialStep = 0;
+                ShowCallout("已重置站位", 0.75f);
             }
             if (fillShadow && fighters != null && fighters.Length > 0 && fighters[0] != null)
             {
@@ -392,7 +416,32 @@ namespace BladeRift.SF4
                 fighters[0].RangedCooldownTicks = 0;
                 fighters[0].ShadowBurstUsed = false;
             }
+            if (toggleBeastForm && fighters != null && fighters.Length > 0 && fighters[0] != null
+                && fighters[0].Hero == HeroId.LiuQuanwei)
+            {
+                var p1 = fighters[0];
+                if (p1.IsBeastForm)
+                {
+                    p1.ResetToBaseForm();
+                    ShowCallout("切回人形态", 0.75f);
+                }
+                else
+                {
+                    p1.Energy = 100;
+                    p1.TransformToBeastForm();
+                    Color beastHdr = SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei) * 1.6f;
+                    vfxPool?.SpawnShadowSmokePlume(p1.transform.position + Vector3.up * 1.10f, beastHdr, smokeCount: 8, emberCount: 12);
+                    vfxPool?.SpawnStateRing(p1.transform.position + Vector3.up * 1.05f, beastHdr, 0.35f, 2.2f, 0.32f);
+                    SF4NativeBridge.Instance?.EmitSound("emperorTransform", 0.92f, -0.15f);
+                    ShowCallout("暗影兽形态！", 0.85f);
+                }
+            }
             hudDirty = true;
+        }
+
+        private void ApplyPracticeOptionsFromBridge(int dummyMode, bool fillShadow, bool autoShadow, int comboTrialId, bool resetPositions, bool toggleBeastForm)
+        {
+            ApplyPracticeOptions(dummyMode, fillShadow, autoShadow, comboTrialId, resetPositions, toggleBeastForm);
         }
 
         public FighterInputState SampleAiInputForTest() => EvaluateTacticalAIInput();
@@ -529,6 +578,10 @@ namespace BladeRift.SF4
             maxComboP1 = 0;
             counterHitsP1 = 0;
             parryCountP1 = 0;
+            totalHitsP1 = 0;
+            totalDamageP1 = 0;
+            comboTrialShadowBurstDmg = 0;
+            tutorialSwingCooldownTicks = 55;
             roundNumber = 1;
             roundTimerTicks = RoundTimerMaxTicks;
             lastPlayerMove = MoveId.None;
@@ -598,7 +651,15 @@ namespace BladeRift.SF4
             ApplyMatchConfigScaling();
             ResetRoundPositions(resetForms: true);
             propsDirector?.ResetIntroSequence(fighters);
-            hitFeel.StartRoundIntro(1);
+            if (IsTrainingSandbox)
+            {
+                propsDirector?.EndIntroAndCleanup(fighters);
+                hitFeel.SkipIntro();
+            }
+            else
+            {
+                hitFeel.StartRoundIntro(1);
+            }
             // Position prewarm targets AFTER StartRoundIntro so they sit directly in front of the live Frame-0 camera!
             if (prewarmFramesRemaining > 0)
             {
@@ -616,7 +677,7 @@ namespace BladeRift.SF4
                 SF4NativeBridge.Instance.OnPauseToggled += HandlePauseToggle;
                 SF4NativeBridge.Instance.OnPauseStateSet += SetPaused;
                 SF4NativeBridge.Instance.OnRematchRequested += HandleRematch;
-                SF4NativeBridge.Instance.OnPracticeOptionsUpdated += ApplyPracticeOptions;
+                SF4NativeBridge.Instance.OnPracticeOptionsUpdated += ApplyPracticeOptionsFromBridge;
                 bridgeSubscribed = true;
             }
         }
@@ -630,7 +691,7 @@ namespace BladeRift.SF4
                 SF4NativeBridge.Instance.OnPauseToggled -= HandlePauseToggle;
                 SF4NativeBridge.Instance.OnPauseStateSet -= SetPaused;
                 SF4NativeBridge.Instance.OnRematchRequested -= HandleRematch;
-                SF4NativeBridge.Instance.OnPracticeOptionsUpdated -= ApplyPracticeOptions;
+                SF4NativeBridge.Instance.OnPracticeOptionsUpdated -= ApplyPracticeOptionsFromBridge;
                 bridgeSubscribed = false;
             }
         }
@@ -718,6 +779,10 @@ namespace BladeRift.SF4
             maxComboP1 = 0;
             counterHitsP1 = 0;
             parryCountP1 = 0;
+            totalHitsP1 = 0;
+            totalDamageP1 = 0;
+            comboTrialShadowBurstDmg = 0;
+            tutorialSwingCooldownTicks = 55;
             roundNumber = 1;
             roundTimerTicks = RoundTimerMaxTicks;
             lastPlayerMove = MoveId.None;
@@ -774,7 +839,15 @@ namespace BladeRift.SF4
             ApplyMatchConfigScaling();
             ResetRoundPositions(resetForms: true);
             propsDirector?.ResetIntroSequence(fighters);
-            hitFeel.StartRoundIntro(1);
+            if (IsTrainingSandbox)
+            {
+                propsDirector?.EndIntroAndCleanup(fighters);
+                hitFeel.SkipIntro();
+            }
+            else
+            {
+                hitFeel.StartRoundIntro(1);
+            }
         }
 
         private void ResetRoundPositions(bool resetForms)
@@ -1400,7 +1473,9 @@ namespace BladeRift.SF4
                 p1HeroStacks = HeroStackMeter(p1, p2),
                 p2HeroStacks = HeroStackMeter(p2, p1),
                 p1IaidoTier = p1.Hero == HeroId.WuYong ? p1.IaidoTier : 0,
-                comboTrialStep = comboTrialStep
+                comboTrialStep = comboTrialStep,
+                p1TotalHits = totalHitsP1,
+                p1TotalDamage = totalDamageP1
             };
 
             // Delta-filter idle snapshots so static frames don't spam JSON -> SwiftUI body recomputes!
@@ -1437,6 +1512,7 @@ namespace BladeRift.SF4
                 && a.p1FrameAdv == b.p1FrameAdv && a.frameAdvSeq == b.frameAdvSeq
                 && a.p1HeroStacks == b.p1HeroStacks && a.p2HeroStacks == b.p2HeroStacks
                 && a.p1IaidoTier == b.p1IaidoTier && a.comboTrialStep == b.comboTrialStep
+                && a.p1TotalHits == b.p1TotalHits && a.p1TotalDamage == b.p1TotalDamage
                 && string.Equals(a.banner, b.banner, StringComparison.Ordinal);
         }
 
@@ -1451,8 +1527,8 @@ namespace BladeRift.SF4
             simTickCount++;
             if (vampiricGuardCdTicks > 0) vampiricGuardCdTicks--;
 
-            // Practice Dojo: infinite round clock + 3s idle health/guard reset (+ optional auto-shadow) for uninterrupted combo drilling
-            if (config.practiceMode)
+            // Practice Dojo & Tutorial: infinite round clock + 3s idle health/guard reset (+ optional auto-shadow)
+            if (IsTrainingSandbox)
             {
                 if (fighters[0].StunTicks == 0 && fighters[1].StunTicks == 0
                     && fighters[0].KnockdownTicks == 0 && fighters[1].KnockdownTicks == 0
@@ -1473,7 +1549,7 @@ namespace BladeRift.SF4
                             if (fighters[i].GuardMeter < 1000)
                                 fighters[i].GuardMeter = Mathf.Min(1000, fighters[i].GuardMeter + 40);
                         }
-                        if (config.comboTrialId > 0 && comboCount[0] == 0 && comboTrialStep < 3) comboTrialStep = 0;
+                        if (config.comboTrialId == 1 && comboCount[0] == 0 && comboTrialStep < 3) comboTrialStep = 0;
                     }
                 }
                 else
@@ -4527,7 +4603,16 @@ namespace BladeRift.SF4
                     if (!deferKo) CheckDefeatOrRevive(defIdx, atkIdx, pan);
                 }
                 hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, 7) : 7;
-                if (defIdx == 0) parryCountP1++;
+                if (defIdx == 0)
+                {
+                    parryCountP1++;
+                    if (config.comboTrialId == 2 && comboTrialStep < 3)
+                    {
+                        comboTrialStep = 3;
+                        hudDirty = true;
+                        ShowCallout("试炼达成！", 1.15f);
+                    }
+                }
                 Color parryCyan = new Color(0.80f, 2.25f, 3.25f, 1f);
                 hitFeel?.TriggerStarkFrame(-atk.Facing, 0.11f);
                 hitFeel?.TriggerImpact(new Vector2(-atk.Facing, 0.2f), true, true, isBlock: true, edgeTint: parryCyan);
@@ -4592,6 +4677,11 @@ namespace BladeRift.SF4
 
                 if (def.GuardMeter == 0)
                 {
+                    if (atkIdx == 0 && config.comboTrialId == 3 && comboTrialStep < 3)
+                    {
+                        comboTrialStep = 3;
+                        hudDirty = true;
+                    }
                     def.IsGuarding = false;
                     def.StunTicks = 48;
                     def.StunInitialTicks = 48;
@@ -4865,12 +4955,30 @@ namespace BladeRift.SF4
                     int defRec = causesKnockdown ? def.KnockdownTicks : def.StunTicks;
                     lastP1FrameAdv = Mathf.Clamp(defRec - atkRem, -40, 60);
                     frameAdvSeq++;
+                    totalHitsP1++;
+                    totalDamageP1 += finalDmg;
                     hudDirty = true;
-                    if (config.comboTrialId > 0)
+                    if (config.comboTrialId > 0 && comboTrialStep < 3)
                     {
-                        if (comboTrialStep == 0 && (data.move == MoveId.Jab || data.move == MoveId.Cross)) comboTrialStep = 1;
-                        else if (comboTrialStep == 1 && (data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.move == MoveId.WeaponForward || data.move == MoveId.WeaponUp || data.IsKick)) comboTrialStep = 2;
-                        else if (comboTrialStep == 2 && (data.isShadowSkill || data.isPhase2Ultimate)) { comboTrialStep = 3; ShowCallout("连招试炼达成！", 1.15f); }
+                        int projectedCombo = comboCount[0] + 1;
+                        if (config.comboTrialId == 1)
+                        {
+                            int nextStep = Mathf.Clamp(projectedCombo, 0, 3);
+                            if (nextStep > comboTrialStep) comboTrialStep = nextStep;
+                            if (comboTrialStep >= 3) ShowCallout("试炼达成！", 1.15f);
+                        }
+                        else if (config.comboTrialId == 3 && (isCrit || data.breaksBlock || breaksBlockNow))
+                        {
+                            comboTrialStep = 3;
+                            ShowCallout("试炼达成！", 1.15f);
+                        }
+                        else if (config.comboTrialId == 4 && (data.isShadowSkill || data.isPhase2Ultimate || atk.IsBeastForm || atk.ShadowEmpowerTicks > 0))
+                        {
+                            comboTrialShadowBurstDmg += finalDmg;
+                            int nextStep = comboTrialShadowBurstDmg >= 1000 ? 3 : (comboTrialShadowBurstDmg >= 500 ? 2 : 1);
+                            if (nextStep > comboTrialStep) comboTrialStep = nextStep;
+                            if (comboTrialStep >= 3) ShowCallout("试炼达成！", 1.15f);
+                        }
                     }
                 }
             }
@@ -5290,7 +5398,7 @@ namespace BladeRift.SF4
             var def = fighters[defIdx];
             if (def.Health > 0 || koSequenceActive) return;
 
-            if (config.practiceMode)
+            if (IsTrainingSandbox)
             {
                 def.Health = def.MaxHealth;
                 def.GuardMeter = 1000;
@@ -5591,12 +5699,36 @@ namespace BladeRift.SF4
             fighters[1].transform.position = p1;
         }
 
-        /// <summary>Plan C P2 Practice Dojo dummy: 0 = stand, 1 = auto-guard (high/low), 2 = guard + reversal, 3 = anti-air.</summary>
+        /// <summary>Plan C P2 Practice Dojo & Tutorial dummy: 0 = stand, 1 = auto-guard (high/low), 2 = guard + reversal (or telegraphed tutorial swing), 3 = anti-air.</summary>
         private FighterInputState EvaluatePracticeDummyInput(SF4FighterController ai, SF4FighterController p1, float dist, int toward)
         {
             var inp = new FighterInputState();
             int mode = Mathf.Clamp(config.practiceDummyMode, 0, 3);
             if (mode == 0) return inp;
+
+            // Interactive Tutorial Beat 2: gently approach and throw telegraphed slashes every ~1.4s for easy block/parry practice!
+            if (config.tutorialMode && mode == 2)
+            {
+                if (ai.StunTicks == 0 && ai.KnockdownTicks == 0 && ai.CurrentMove == MoveId.None)
+                {
+                    if (dist > 1.72f)
+                    {
+                        inp.moveX = toward;
+                        return inp;
+                    }
+                    if (tutorialSwingCooldownTicks > 0)
+                    {
+                        tutorialSwingCooldownTicks--;
+                    }
+                    else
+                    {
+                        tutorialSwingCooldownTicks = 85;
+                        inp.weaponPressed = true;
+                        return inp;
+                    }
+                }
+                return inp;
+            }
 
             bool p1Low = false;
             if (p1.CurrentMove != MoveId.None)
@@ -5639,8 +5771,8 @@ namespace BladeRift.SF4
             float dist = Mathf.Abs(dx);
             int toward = dx >= 0 ? 1 : -1;
 
-            // Plan C P2: Practice Dojo dummy fully replaces the tactical AI (stand / auto-guard / reversal / anti-air)
-            if (config.practiceMode)
+            // Plan C P2: Practice Dojo & Tutorial dummy replaces tactical AI
+            if (IsTrainingSandbox)
             {
                 return EvaluatePracticeDummyInput(ai, p1, dist, toward);
             }

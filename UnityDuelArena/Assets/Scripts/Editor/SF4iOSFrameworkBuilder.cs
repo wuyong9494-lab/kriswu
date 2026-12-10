@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using GLTFast;
@@ -26,9 +27,9 @@ namespace BladeRift.SF4.Editor
     ///    (via ResourceReloader.ReloadAllNullIn) and UniversalRenderPipelineAsset (HDR ON, 2x MSAA,
     ///    _CameraOpaqueTexture ON for shockwave refraction distortion, _CameraDepthTexture ON for soft slashes).
     /// 2. Assigns the URP asset across GraphicsSettings AND every QualitySettings level so iOS never falls back.
-    /// 3. Registers all 7 custom `BladeRift/URP/SF4_*` HLSL shaders in `Always Included Shaders` with zero-error gate.
+    /// 3. Registers all 10 custom `BladeRift/URP/SF4_*` HLSL shaders in `Always Included Shaders` with zero-error gate.
     /// 4. Runs mandatory preflight GLB texture/material self-test inside Unity batchmode before exporting Xcode.
-    /// 5. Exports an iOS ARM64 Metal Xcode project configured for `UnityFramework.xcframework` UAAL embedding
+    /// 5. Exports an iOS ARM64 Metal Xcode project configured for direct subproject `UnityFramework` embedding
     ///    with AutoRotation (all 4 orientations allowed) so host portrait<->landscape transitions NEVER crash.
     /// </summary>
     public static class SF4iOSFrameworkBuilder
@@ -46,7 +47,8 @@ namespace BladeRift.SF4.Editor
             "BladeRift/URP/SF4_FlipbookVFX",
             "BladeRift/URP/SF4_VolumetricBeam",
             "BladeRift/URP/SF4_GroundFissure",
-            "BladeRift/URP/SF4_SkyBeam"
+            "BladeRift/URP/SF4_SkyBeam",
+            "BladeRift/URP/SF4_ShadowMistDissolve"
         };
 
         [MenuItem("BladeRift SF4/1. Setup URP Pipeline & Main Scene")]
@@ -506,6 +508,8 @@ namespace BladeRift.SF4.Editor
 
         private static void RegisterAlwaysIncludedShaders()
         {
+            VerifyAllProjectShadersRegistered();
+
             var graphicsSettingsObj = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset").FirstOrDefault();
             if (graphicsSettingsObj == null) return;
 
@@ -575,7 +579,58 @@ namespace BladeRift.SF4.Editor
 
             serialized.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(graphicsSettingsObj);
-            Debug.Log($"[SF4iOSFrameworkBuilder] Verified all BladeRift/URP/SF4_* shaders (zero HLSL errors; added {addedCount} to AlwaysIncludedShaders, total={prop.arraySize}, FOG_EXP2 locked).");
+            Debug.Log($"[SF4iOSFrameworkBuilder] Verified all {RequiredShaders.Length} BladeRift/URP/SF4_* shaders (zero HLSL errors; added {addedCount} to AlwaysIncludedShaders, total={prop.arraySize}, FOG_EXP2 locked).");
+        }
+
+        /// <summary>
+        /// Build-time static gate: ensures EVERY custom shader in Assets/Shaders and EVERY runtime `BladeRift/URP/SF4_*`
+        /// string referenced in Assets/Scripts (excluding Editor/) is listed in `RequiredShaders` so iOS Release builds
+        /// can NEVER strip a runtime shader and crash with `ArgumentNullException` in `new Material(null)`.
+        /// </summary>
+        private static void VerifyAllProjectShadersRegistered()
+        {
+            var requiredSet = new HashSet<string>(RequiredShaders, StringComparer.Ordinal);
+            var missing = new HashSet<string>(StringComparer.Ordinal);
+            var shaderRx = new Regex(@"BladeRift/URP/SF4_[A-Za-z0-9_]+", RegexOptions.Compiled);
+
+            string shadersDir = Path.GetFullPath("Assets/Shaders");
+            if (Directory.Exists(shadersDir))
+            {
+                foreach (string file in Directory.GetFiles(shadersDir, "*.shader", SearchOption.AllDirectories))
+                {
+                    string text = File.ReadAllText(file);
+                    Match m = shaderRx.Match(text);
+                    if (m.Success && !requiredSet.Contains(m.Value))
+                    {
+                        missing.Add($"{m.Value} (defined in {Path.GetFileName(file)})");
+                    }
+                }
+            }
+
+            string scriptsDir = Path.GetFullPath("Assets/Scripts");
+            if (Directory.Exists(scriptsDir))
+            {
+                foreach (string file in Directory.GetFiles(scriptsDir, "*.cs", SearchOption.AllDirectories))
+                {
+                    if (file.IndexOf($"{Path.DirectorySeparatorChar}Editor{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        continue;
+                    }
+                    string text = File.ReadAllText(file);
+                    foreach (Match m in shaderRx.Matches(text))
+                    {
+                        if (!requiredSet.Contains(m.Value))
+                        {
+                            missing.Add($"{m.Value} (referenced in {Path.GetFileName(file)})");
+                        }
+                    }
+                }
+            }
+
+            if (missing.Count > 0)
+            {
+                throw new Exception($"[SF4iOSFrameworkBuilder] Unregistered custom shaders would be stripped on iOS Release! Add them to RequiredShaders: {string.Join(", ", missing)}");
+            }
         }
 
         private static void PatchXcodeProjectForUAAL(string outputDir)
@@ -593,9 +648,11 @@ namespace BladeRift.SF4.Editor
 
             string unityFrameworkGuid = pbx.GetUnityFrameworkTargetGuid();
             string mainTargetGuid = pbx.GetUnityMainTargetGuid();
+            string projectGuid = pbx.ProjectGuid();
+            string gameAssemblyGuid = pbx.TargetGuidByName("GameAssembly");
 
-            // Crucial UAAL fix: attach Unity's Data folder to UnityFramework so ShiftReminder can load
-            // the Unity runtime solely by embedding UnityFramework.xcframework!
+            // Crucial UAAL fix: attach Unity's Data folder to UnityFramework so ShiftReminder embeds everything
+            // cleanly via direct Xcode subproject target dependency (first-party source build, zero unsigned XCFramework!).
             string dataFileGuid = pbx.FindFileGuidByProjectPath("Data");
             if (!string.IsNullOrEmpty(dataFileGuid))
             {
@@ -603,16 +660,31 @@ namespace BladeRift.SF4.Editor
                 pbx.AddFileToBuild(unityFrameworkGuid, dataFileGuid);
             }
 
-            // Guarantee Swift `import UnityFramework`, stable bundle ID, and XCFramework distribution
+            // Guarantee Swift `import UnityFramework`, valid iOS App Archive (SKIP_INSTALL=YES),
+            // native dSYM generation, symbol stripping, and Xcode 26 script compatibility!
             pbx.SetBuildProperty(unityFrameworkGuid, "DEFINES_MODULE", "YES");
             pbx.SetBuildProperty(unityFrameworkGuid, "PRODUCT_BUNDLE_IDENTIFIER", "com.unity3d.framework");
             pbx.SetBuildProperty(unityFrameworkGuid, "ENABLE_BITCODE", "NO");
-            pbx.SetBuildProperty(unityFrameworkGuid, "BUILD_LIBRARY_FOR_DISTRIBUTION", "YES");
-            pbx.SetBuildProperty(unityFrameworkGuid, "SKIP_INSTALL", "NO");
+            pbx.SetBuildProperty(unityFrameworkGuid, "BUILD_LIBRARY_FOR_DISTRIBUTION", "NO");
+            pbx.SetBuildProperty(unityFrameworkGuid, "SKIP_INSTALL", "YES");
             pbx.SetBuildProperty(unityFrameworkGuid, "IPHONEOS_DEPLOYMENT_TARGET", "16.2");
+            pbx.SetBuildProperty(unityFrameworkGuid, "CODE_SIGN_STYLE", "Automatic");
+            pbx.SetBuildProperty(unityFrameworkGuid, "CODE_SIGN_IDENTITY", "Apple Development");
+            pbx.SetBuildProperty(unityFrameworkGuid, "DEBUG_INFORMATION_FORMAT", "dwarf-with-dsym");
+            pbx.SetBuildProperty(unityFrameworkGuid, "DEPLOYMENT_POSTPROCESSING", "YES");
+            pbx.SetBuildProperty(unityFrameworkGuid, "STRIP_INSTALLED_PRODUCT", "YES");
+            pbx.SetBuildProperty(unityFrameworkGuid, "COPY_PHASE_STRIP", "YES");
+            pbx.SetBuildProperty(unityFrameworkGuid, "STRIP_STYLE", "non-global");
+            pbx.SetBuildProperty(unityFrameworkGuid, "ENABLE_USER_SCRIPT_SANDBOXING", "NO");
+            pbx.SetBuildProperty(projectGuid, "ENABLE_USER_SCRIPT_SANDBOXING", "NO");
+            if (!string.IsNullOrEmpty(gameAssemblyGuid))
+            {
+                pbx.SetBuildProperty(gameAssemblyGuid, "ENABLE_USER_SCRIPT_SANDBOXING", "NO");
+                pbx.SetBuildProperty(gameAssemblyGuid, "SKIP_INSTALL", "YES");
+            }
 
             pbx.WriteToFile(pbxPath);
-            Debug.Log("[SF4iOSFrameworkBuilder] Patched Unity-iPhone.xcodeproj for UnityFramework.xcframework UAAL packaging.");
+            Debug.Log("[SF4iOSFrameworkBuilder] Patched Unity-iPhone.xcodeproj for first-party subproject UnityFramework embedding (SKIP_INSTALL=YES, dSYM ON, strip ON).");
 #endif
         }
 

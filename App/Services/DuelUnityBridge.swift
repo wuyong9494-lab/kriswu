@@ -23,6 +23,7 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
     let enemyDamageBps: Int
     let riftModifierMask: Int
     let practiceMode: Bool
+    let tutorialMode: Bool
     let practiceDummyMode: Int
     let showFrameAdvantage: Bool
     let comboTrialId: Int
@@ -51,9 +52,10 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
         self.enemyDamageBps = setup.enemyDamageBps
         self.riftModifierMask = Self.computeRiftModifierMask(setup: setup)
         self.practiceMode = setup.mode == .practice
+        self.tutorialMode = setup.mode == .tutorial
         self.practiceDummyMode = Int(practiceDummyMode.rawValue)
         self.showFrameAdvantage = showFrameAdvantage || setup.mode == .practice
-        self.comboTrialId = setup.mode == .practice ? max(1, comboTrialId) : comboTrialId
+        self.comboTrialId = setup.mode == .practice ? max(1, comboTrialId) : 0
         self.roundsToWin = setup.roundsToWin
         self.initialPlayerHealthRatioBps = setup.initialPlayerHealthRatioBps
         self.playerRelicMask = Self.computePlayerRelicMask(setup.playerRelics)
@@ -239,6 +241,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     let p2HeroStacks: Int
     let p1IaidoTier: Int
     let comboTrialStep: Int
+    let p1TotalHits: Int
+    let p1TotalDamage: Int
 
     init(
         p1Hp: Int,
@@ -292,7 +296,9 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         p1HeroStacks: Int = 0,
         p2HeroStacks: Int = 0,
         p1IaidoTier: Int = 0,
-        comboTrialStep: Int = -1
+        comboTrialStep: Int = -1,
+        p1TotalHits: Int = 0,
+        p1TotalDamage: Int = 0
     ) {
         self.p1Hp = p1Hp
         self.p1MaxHp = p1MaxHp
@@ -346,6 +352,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         self.p2HeroStacks = p2HeroStacks
         self.p1IaidoTier = p1IaidoTier
         self.comboTrialStep = comboTrialStep
+        self.p1TotalHits = p1TotalHits
+        self.p1TotalDamage = p1TotalDamage
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -358,6 +366,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case hitSeq, hitDmg, hitTarget, hitKind, hitScreenX, hitScreenY
         case healSeq, healAmt, healTarget, p1ThrowMode
         case p1FrameAdv, frameAdvSeq, p1HeroStacks, p2HeroStacks, p1IaidoTier, comboTrialStep
+        case p1TotalHits, p1TotalDamage
     }
 
     init(from decoder: Decoder) throws {
@@ -414,6 +423,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         p2HeroStacks = try c.decodeIfPresent(Int.self, forKey: .p2HeroStacks) ?? 0
         p1IaidoTier = try c.decodeIfPresent(Int.self, forKey: .p1IaidoTier) ?? 0
         comboTrialStep = try c.decodeIfPresent(Int.self, forKey: .comboTrialStep) ?? -1
+        p1TotalHits = try c.decodeIfPresent(Int.self, forKey: .p1TotalHits) ?? 0
+        p1TotalDamage = try c.decodeIfPresent(Int.self, forKey: .p1TotalDamage) ?? 0
     }
 }
 
@@ -772,20 +783,26 @@ final class DuelUnityRuntime: ObservableObject {
         let fillShadow: Bool
         let autoShadow: Bool
         let comboTrialId: Int
+        let resetPositions: Bool
+        let toggleBeastForm: Bool
     }
 
     func sendPracticeOptions(
         dummyMode: DuelPracticeDummyMode,
         fillShadow: Bool = false,
         autoShadow: Bool = false,
-        comboTrialId: Int = 1
+        comboTrialId: Int = 1,
+        resetPositions: Bool = false,
+        toggleBeastForm: Bool = false
     ) {
         guard isArenaMounted else { return }
         let payload = PracticeOptionsPayload(
             dummyMode: Int(dummyMode.rawValue),
             fillShadow: fillShadow,
             autoShadow: autoShadow,
-            comboTrialId: comboTrialId
+            comboTrialId: comboTrialId,
+            resetPositions: resetPositions,
+            toggleBeastForm: toggleBeastForm
         )
         guard let json = encodeJSON(payload) else { return }
         sendMessage(object: "SF4NativeBridge", method: "SetPracticeOptionsJson", message: json)
@@ -1421,7 +1438,37 @@ struct DuelUnityHudOverlay: View {
     @State private var showingMoveList = false
     @State private var practiceDummyMode: DuelPracticeDummyMode = .stand
     @State private var practiceAutoShadow = false
-    @State private var showingPracticeDrawer = false
+    @State private var showingPracticeDrawer: Bool
+    @State private var practiceTrialIndex: Int = 0
+    @State private var tutorialBeat: DuelPrologueState.Beat = .threeHitPressure
+    @State private var tutorialSkipped = false
+    @State private var tutorialStartParryCount: Int = 0
+    @State private var tutorialRewarded = false
+    @State private var loadingTimedOut = false
+
+    init(
+        session: DuelSession,
+        setup: DuelSetup,
+        onExit: (() -> Void)?,
+        onTowerAdvance: ((DuelRiftRelic) -> Void)? = nil,
+        onTowerRestart: (() -> Void)? = nil
+    ) {
+        self.session = session
+        self.setup = setup
+        self.onExit = onExit
+        self.onTowerAdvance = onTowerAdvance
+        self.onTowerRestart = onTowerRestart
+        _showingPracticeDrawer = State(initialValue: setup.mode == .practice)
+    }
+
+    private var heroComboTrials: [DuelComboTrial] {
+        DuelComboTrial.trials(for: setup.hero)
+    }
+
+    private var activePracticeTrial: DuelComboTrial? {
+        guard setup.mode == .practice, !heroComboTrials.isEmpty else { return nil }
+        return heroComboTrials[practiceTrialIndex % heroComboTrials.count]
+    }
 
     private var snap: DuelUnityHudSnapshot {
         unity.latestHud ?? DuelUnityHudSnapshot(
@@ -1534,15 +1581,30 @@ struct DuelUnityHudOverlay: View {
                         ProgressView()
                             .tint(Color(red: 0.96, green: 0.84, blue: 0.48))
                             .scaleEffect(1.15)
-                        Text("正在准备战场…")
+                        Text(loadingTimedOut ? "战场载入耗时较长，可稍候或返回重试" : "正在准备战场…")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white.opacity(0.88))
+                        if loadingTimedOut {
+                            Button("返回大厅") {
+                                triggerExit()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(red: 0.88, green: 0.68, blue: 0.30))
+                            .padding(.top, 4)
+                        }
                     }
                     .padding(.horizontal, 22)
                     .padding(.vertical, 16)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .allowsHitTesting(false)
+                .allowsHitTesting(loadingTimedOut)
+                .task(id: unity.latestHud == nil) {
+                    loadingTimedOut = false
+                    try? await Task.sleep(nanoseconds: 10_000_000_000)
+                    if !Task.isCancelled && unity.latestHud == nil {
+                        loadingTimedOut = true
+                    }
+                }
             }
 
             if isPauseModalVisible || isMatchOver {
@@ -1587,6 +1649,18 @@ struct DuelUnityHudOverlay: View {
             gamepad.stop()
             session.shutdown()
         }
+        .onChange(of: snap.p1TotalHits) { _ in
+            evaluateTutorialProgress()
+        }
+        .onChange(of: snap.parryCount) { _ in
+            evaluateTutorialProgress()
+        }
+        .onChange(of: snap.p1ShadowActive) { _ in
+            evaluateTutorialProgress()
+        }
+        .onChange(of: snap.p1BeastForm) { _ in
+            evaluateTutorialProgress()
+        }
         .onChange(of: snap.hitSeq) { newSeq in
             if newSeq < lastSeenHitSeq {
                 lastSeenHitSeq = newSeq
@@ -1614,6 +1688,7 @@ struct DuelUnityHudOverlay: View {
                 normY: min(0.76, max(0.20, snap.hitScreenY + jitterY))
             )
             triggerImpactEdgeFlash(kind: snap.hitKind, damage: snap.hitDmg)
+            evaluateTutorialProgress()
         }
         .onChange(of: snap.banner) { newBanner in
             guard !newBanner.isEmpty else { return }
@@ -1819,6 +1894,9 @@ struct DuelUnityHudOverlay: View {
         popupGeneration &+= 1
         lastSeenHitSeq = 0
         lastSeenHealSeq = 0
+        tutorialBeat = .threeHitPressure
+        tutorialSkipped = false
+        tutorialStartParryCount = 0
         damagePopups.removeAll()
         session.resume()
         unity.requestRematch()
@@ -1911,17 +1989,38 @@ struct DuelUnityHudOverlay: View {
 
     @ViewBuilder
     private var p1TacticalPillsRow: some View {
-        let showFrameAdv = setup.mode == .practice && snap.frameAdvSeq > 0
+        let isPractice = setup.mode == .practice
+        let isTutorial = setup.mode == .tutorial
+        let showFrameAdv = isPractice && snap.frameAdvSeq > 0
         let hasTactical = snap.p1IaidoPct > 0 || snap.p1PerchPct > 0 || snap.p1WakeupReady
-            || snap.p1HeroStacks > 0 || showFrameAdv || setup.towerFloor != nil || setup.mode == .practice
+            || snap.p1HeroStacks > 0 || showFrameAdv || setup.towerFloor != nil || isPractice || isTutorial
         if hasTactical {
             VStack(alignment: .leading, spacing: 5) {
+                if isTutorial && !tutorialSkipped {
+                    unityTutorialBanner
+                }
+
                 HStack(spacing: 6) {
                     if let floor = setup.towerFloor {
                         let relicSuffix = setup.playerRelics.isEmpty ? "" : " · 秘卷×\(setup.playerRelics.count)"
                         tacticalPill("第\(floor.floor)重 · \(floor.title)\(relicSuffix)", color: Color(red: 0.98, green: 0.84, blue: 0.42))
                     }
-                    if setup.mode == .practice {
+                    if isPractice {
+                        Button {
+                            showingMoveList = true
+                        } label: {
+                            Label("出招表", systemImage: "list.bullet.rectangle")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color(red: 0.98, green: 0.88, blue: 0.62))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(.black.opacity(0.76), in: Capsule())
+                                .overlay(Capsule().stroke(Color(red: 0.88, green: 0.72, blue: 0.40).opacity(0.62), lineWidth: 0.9))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("查看出招表")
+                        .accessibilityIdentifier("duel.unity.practice.moveList")
+
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) {
                                 showingPracticeDrawer.toggle()
@@ -1930,23 +2029,57 @@ struct DuelUnityHudOverlay: View {
                             HStack(spacing: 4) {
                                 Image(systemName: showingPracticeDrawer ? "chevron.up" : "slider.horizontal.3")
                                     .font(.system(size: 9, weight: .bold))
-                                Text("道场 · \(practiceDummyMode.title)")
+                                Text(showingPracticeDrawer ? "收起道场" : "道场 · \(practiceDummyMode.title)")
                                     .font(.system(size: 10, weight: .black, design: .rounded))
                             }
-                            .foregroundStyle(Color(red: 0.96, green: 0.84, blue: 0.48))
+                            .foregroundStyle(showingPracticeDrawer ? Color.black : Color(red: 0.96, green: 0.84, blue: 0.48))
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.black.opacity(0.74), in: Capsule())
+                            .padding(.vertical, 3.5)
+                            .background(showingPracticeDrawer ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color.black.opacity(0.74), in: Capsule())
                             .overlay(Capsule().stroke(Color(red: 0.96, green: 0.84, blue: 0.48).opacity(0.65), lineWidth: 0.9))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("宗师道场设置，当前假人模式：\(practiceDummyMode.title)")
                         .accessibilityIdentifier("duel.unity.practice.toggle")
 
-                        if snap.comboTrialStep >= 0 {
-                            let stepLabel = snap.comboTrialStep >= 3 ? "试炼达成 ✓" : "连招试炼 \(snap.comboTrialStep)/3"
-                            tacticalPill(stepLabel, color: snap.comboTrialStep >= 3 ? Color(red: 0.44, green: 0.96, blue: 0.62) : Color(red: 0.98, green: 0.84, blue: 0.42))
+                        if let trial = activePracticeTrial {
+                            let completed = snap.comboTrialStep >= 3
+                            let progressLabel: String = {
+                                if completed { return "试炼达成 ✓" }
+                                if trial.stageIndex == 1 { return "\(max(0, snap.comboTrialStep))/3" }
+                                if trial.stageIndex == 4 && snap.comboTrialStep > 0 { return "爆发 \(snap.comboTrialStep)/3" }
+                                return trial.inputHint
+                            }()
+                            Button {
+                                advancePracticeTrial()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: completed ? "checkmark.seal.fill" : "scroll.fill")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(completed ? Color(red: 0.46, green: 0.96, blue: 0.64) : Color(red: 0.98, green: 0.84, blue: 0.42))
+                                    Text("\(trial.title) · \(progressLabel)")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text("下一试")
+                                        .font(.system(size: 9, weight: .heavy))
+                                        .foregroundStyle(Color.black)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.black.opacity(0.76), in: Capsule())
+                                .overlay(Capsule().stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.56), lineWidth: 0.9))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("宗师道场：\(trial.title)，\(trial.instruction)")
+                            .accessibilityIdentifier("duel.unity.practice.comboTrial")
                         }
+                    }
+                    if isPractice || isTutorial {
+                        tacticalPill("命中 \(snap.p1TotalHits) · 伤害 \(snap.p1TotalDamage)", color: Color.white.opacity(0.86))
                     }
                     if snap.p1IaidoPct > 0 {
                         let tierLabel = snap.p1IaidoTier >= 3 ? "居合·极意" : (snap.p1IaidoTier == 2 ? "居合·二阶" : "居合蓄力")
@@ -1978,74 +2111,261 @@ struct DuelUnityHudOverlay: View {
                     }
                     Spacer()
                 }
-                if setup.mode == .practice && showingPracticeDrawer {
-                    HStack(spacing: 5) {
-                        ForEach(DuelPracticeDummyMode.allCases, id: \.self) { dummy in
-                            let active = practiceDummyMode == dummy
+                if isPractice && showingPracticeDrawer {
+                    let currentTrialId = activePracticeTrial?.stageIndex ?? 1
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            Text("打桩假人")
+                                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                .foregroundStyle(Color(red: 0.92, green: 0.80, blue: 0.54))
+                            ForEach(DuelPracticeDummyMode.allCases, id: \.self) { dummy in
+                                let active = practiceDummyMode == dummy
+                                Button {
+                                    practiceDummyMode = dummy
+                                    DuelHapticsEngine.shared.play(.uiTick)
+                                    unity.sendPracticeOptions(
+                                        dummyMode: dummy,
+                                        fillShadow: false,
+                                        autoShadow: practiceAutoShadow,
+                                        comboTrialId: currentTrialId
+                                    )
+                                } label: {
+                                    Text(dummy.title)
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.88))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(active ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color.black.opacity(0.72)))
+                                        .overlay(Capsule().stroke(Color.white.opacity(active ? 0 : 0.22), lineWidth: 0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("假人模式：\(dummy.title)")
+                                .accessibilityIdentifier("duel.unity.practice.dummy.\(dummy.rawValue)")
+                            }
+
                             Button {
-                                practiceDummyMode = dummy
+                                DuelHapticsEngine.shared.play(.uiTick)
                                 unity.sendPracticeOptions(
-                                    dummyMode: dummy,
-                                    fillShadow: false,
-                                    autoShadow: practiceAutoShadow
+                                    dummyMode: practiceDummyMode,
+                                    fillShadow: true,
+                                    autoShadow: practiceAutoShadow,
+                                    comboTrialId: currentTrialId
                                 )
                             } label: {
-                                Text(dummy.title)
+                                Label("满暗影", systemImage: "bolt.fill")
                                     .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.88))
-                                    .padding(.horizontal, 7)
+                                    .foregroundStyle(Color(red: 0.46, green: 0.92, blue: 1.0))
+                                    .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(Capsule().fill(active ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color.black.opacity(0.68)))
-                                    .overlay(Capsule().stroke(Color.white.opacity(active ? 0 : 0.22), lineWidth: 0.8))
+                                    .background(Capsule().fill(Color.black.opacity(0.72)))
+                                    .overlay(Capsule().stroke(Color(red: 0.36, green: 0.84, blue: 1.0).opacity(0.45), lineWidth: 0.8))
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("假人模式：\(dummy.title)")
-                            .accessibilityIdentifier("duel.unity.practice.dummy.\(dummy.rawValue)")
-                        }
-                        Button {
-                            unity.sendPracticeOptions(
-                                dummyMode: practiceDummyMode,
-                                fillShadow: true,
-                                autoShadow: practiceAutoShadow
-                            )
-                        } label: {
-                            Label("满暗影", systemImage: "bolt.fill")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundStyle(Color(red: 0.46, green: 0.92, blue: 1.0))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(Color.black.opacity(0.68)))
-                                .overlay(Capsule().stroke(Color(red: 0.36, green: 0.84, blue: 1.0).opacity(0.45), lineWidth: 0.8))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("补满暗影能量并重置冷却")
-                        .accessibilityIdentifier("duel.unity.practice.fillShadow")
+                            .accessibilityLabel("补满暗影能量并重置冷却")
+                            .accessibilityIdentifier("duel.unity.practice.fillShadow")
 
-                        Button {
-                            practiceAutoShadow.toggle()
-                            unity.sendPracticeOptions(
-                                dummyMode: practiceDummyMode,
-                                fillShadow: practiceAutoShadow,
-                                autoShadow: practiceAutoShadow
-                            )
-                        } label: {
-                            Label("自动回能", systemImage: practiceAutoShadow ? "infinity.circle.fill" : "infinity.circle")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundStyle(practiceAutoShadow ? Color.black : Color.white.opacity(0.88))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(practiceAutoShadow ? Color(red: 0.44, green: 0.90, blue: 1.0) : Color.black.opacity(0.68)))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("切换自动补满暗影能量")
-                        .accessibilityIdentifier("duel.unity.practice.autoShadow")
+                            Button {
+                                practiceAutoShadow.toggle()
+                                DuelHapticsEngine.shared.play(.uiTick)
+                                unity.sendPracticeOptions(
+                                    dummyMode: practiceDummyMode,
+                                    fillShadow: practiceAutoShadow,
+                                    autoShadow: practiceAutoShadow,
+                                    comboTrialId: currentTrialId
+                                )
+                            } label: {
+                                Label("自动回能", systemImage: practiceAutoShadow ? "infinity.circle.fill" : "infinity.circle")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundStyle(practiceAutoShadow ? Color.black : Color.white.opacity(0.88))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(practiceAutoShadow ? Color(red: 0.44, green: 0.90, blue: 1.0) : Color.black.opacity(0.72)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("切换自动补满暗影能量")
+                            .accessibilityIdentifier("duel.unity.practice.autoShadow")
 
-                        Spacer()
+                            Button {
+                                DuelHapticsEngine.shared.play(.uiTick)
+                                unity.sendPracticeOptions(
+                                    dummyMode: practiceDummyMode,
+                                    fillShadow: false,
+                                    autoShadow: practiceAutoShadow,
+                                    comboTrialId: currentTrialId,
+                                    resetPositions: true
+                                )
+                            } label: {
+                                Label("重置站位", systemImage: "arrow.counterclockwise")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundStyle(Color(red: 0.98, green: 0.88, blue: 0.62))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(Color.black.opacity(0.72)))
+                                    .overlay(Capsule().stroke(Color(red: 0.88, green: 0.72, blue: 0.40).opacity(0.45), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("重置双方站位与生命")
+                            .accessibilityIdentifier("duel.unity.practice.resetPos")
+
+                            if setup.hero == .liu {
+                                Button {
+                                    DuelHapticsEngine.shared.play(.shadowSurge, intensity: 0.9)
+                                    unity.sendPracticeOptions(
+                                        dummyMode: practiceDummyMode,
+                                        fillShadow: true,
+                                        autoShadow: practiceAutoShadow,
+                                        comboTrialId: currentTrialId,
+                                        toggleBeastForm: true
+                                    )
+                                } label: {
+                                    Label(snap.p1BeastForm ? "切回人形态" : "一键化兽", systemImage: "pawprint.fill")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(Color(red: 0.86, green: 0.64, blue: 1.0))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(Color.black.opacity(0.72)))
+                                        .overlay(Capsule().stroke(Color(red: 0.72, green: 0.42, blue: 1.0).opacity(0.55), lineWidth: 0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("一键切换暗影兽形态")
+                                .accessibilityIdentifier("duel.unity.practice.beastForm")
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(red: 0.06, green: 0.07, blue: 0.10, opacity: 0.82)))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color(red: 0.86, green: 0.72, blue: 0.42).opacity(0.42), lineWidth: 0.9))
                     }
                 }
             }
             .padding(.horizontal, 18)
-            .allowsHitTesting(setup.mode == .practice)
+            .allowsHitTesting(isPractice || isTutorial)
+        }
+    }
+
+    private var unityTutorialBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: tutorialBeat == .slowMoParry ? "shield.lefthalf.filled" : (tutorialBeat == .completed ? "checkmark.seal.fill" : "sparkles"))
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(tutorialBeat == .slowMoParry
+                                 ? Color(red: 0.42, green: 0.88, blue: 1.0)
+                                 : (tutorialBeat == .completed ? Color(red: 0.46, green: 0.96, blue: 0.64) : Color(red: 0.96, green: 0.82, blue: 0.42)))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(tutorialBeat.title)
+                        .font(.system(size: 11.5, weight: .heavy))
+                        .foregroundStyle(Color(red: 0.98, green: 0.86, blue: 0.50))
+                    if tutorialBeat == .threeHitPressure {
+                        Text("\(min(3, snap.p1TotalHits))/3")
+                            .font(.system(size: 10.5, weight: .heavy, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white)
+                    } else if tutorialBeat == .slowMoParry {
+                        Text("防反教学")
+                            .font(.system(size: 9.5, weight: .black))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color(red: 0.45, green: 0.92, blue: 1.0), in: Capsule())
+                    } else if tutorialBeat == .shadowAwakening {
+                        Text("满暗影")
+                            .font(.system(size: 9.5, weight: .black))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color(red: 0.45, green: 0.92, blue: 1.0), in: Capsule())
+                    }
+                }
+                Text(tutorialBeat.instruction)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.80)
+            }
+            Spacer(minLength: 4)
+            Button("出招表") {
+                showingMoveList = true
+            }
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(Color(red: 0.98, green: 0.88, blue: 0.62))
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color.white.opacity(0.12), in: Capsule())
+            .buttonStyle(.plain)
+
+            if tutorialBeat != .completed {
+                Button("跳过教学") {
+                    tutorialSkipped = true
+                    unity.sendPracticeOptions(dummyMode: .stand, fillShadow: true, autoShadow: true, comboTrialId: 0)
+                }
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Color.white.opacity(0.14), in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel("跳过操作教学")
+                .accessibilityIdentifier("duel.unity.tutorial.skip")
+            } else {
+                Button("返回大厅") {
+                    triggerExit()
+                }
+                .font(.system(size: 10, weight: .heavy))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel("完成教学并返回大厅")
+                .accessibilityIdentifier("duel.unity.tutorial.finish")
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.black.opacity(0.76), in: Capsule())
+        .overlay(Capsule().stroke(Color(red: 0.86, green: 0.68, blue: 0.36).opacity(0.60), lineWidth: 1))
+        .accessibilityIdentifier("duel.unity.tutorial.banner")
+    }
+
+    private func advancePracticeTrial() {
+        guard !heroComboTrials.isEmpty else { return }
+        practiceTrialIndex = (practiceTrialIndex + 1) % heroComboTrials.count
+        let next = heroComboTrials[practiceTrialIndex]
+        practiceDummyMode = next.dummyMode
+        DuelHapticsEngine.shared.play(.uiTick)
+        unity.sendPracticeOptions(
+            dummyMode: next.dummyMode,
+            fillShadow: next.stageIndex == 4,
+            autoShadow: practiceAutoShadow,
+            comboTrialId: next.stageIndex
+        )
+    }
+
+    private func evaluateTutorialProgress() {
+        guard setup.mode == .tutorial, !tutorialSkipped, tutorialBeat != .completed else { return }
+        switch tutorialBeat {
+        case .threeHitPressure:
+            if snap.p1TotalHits >= 3 {
+                tutorialBeat = .slowMoParry
+                tutorialStartParryCount = snap.parryCount
+                DuelHapticsEngine.shared.play(.uiTick)
+                unity.sendPracticeOptions(dummyMode: .counterAttack, fillShadow: false, autoShadow: false, comboTrialId: 0)
+            }
+        case .slowMoParry:
+            let parried = snap.parryCount > tutorialStartParryCount
+            let blockedEnemyHit = snap.hitKind == 6 && snap.hitTarget == 0
+            if parried || blockedEnemyHit {
+                tutorialBeat = .shadowAwakening
+                DuelHapticsEngine.shared.play(.shadowSurge, intensity: 0.85)
+                unity.sendPracticeOptions(dummyMode: .stand, fillShadow: true, autoShadow: true, comboTrialId: 0)
+            }
+        case .shadowAwakening:
+            let castShadow = snap.p1ShadowActive || snap.p1BeastForm || (snap.hitKind == 3 && snap.hitTarget == 1)
+            if castShadow {
+                tutorialBeat = .completed
+                DuelHapticsEngine.shared.play(.shadowSurge, intensity: 1.0)
+                unity.sendPracticeOptions(dummyMode: .stand, fillShadow: false, autoShadow: true, comboTrialId: 0)
+                if !tutorialRewarded {
+                    tutorialRewarded = true
+                    DuelRiftTowerStore.shared.recordStandardMatch(hero: setup.hero, won: true, parries: 1)
+                    DuelGameCenterService.shared.unlockAchievement(.dojoTrialClear)
+                }
+            }
+        case .completed:
+            break
         }
     }
 

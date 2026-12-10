@@ -89,9 +89,10 @@ namespace BladeRift.SF4
         public int enemyDamageBps;     // 0 => 10000 (100%)
         public int riftModifierMask;   // bit0 = enemy hyper-armor heavies, bit1 = enemy +energy gain, bit2 = player chip immunity
         public bool practiceMode;      // Practice Dojo active
+        public bool tutorialMode;      // Interactive Unity Tutorial Prologue active (操作教学)
         public int practiceDummyMode;  // 0 = stand, 1 = autoGuard, 2 = counterAttack, 3 = antiAirJump (Swift DuelPracticeDummyMode)
         public bool showFrameAdvantage;
-        public int comboTrialId;       // 0 = none
+        public int comboTrialId;       // 0 = none (1..4 = Hero Combo Trials)
         public int roundsToWin;        // 0 => 2 (Best of 3); Rift Tower non-boss floors pass 1
         public int initialPlayerHealthRatioBps; // 0 => 10000 (100%); Rift Tower carries remaining HP ratio across floors
         public int playerRelicMask;    // 12-bit mask matching DuelRiftRelic order (bit0=thunderParry .. bit11=phoenixAsh)

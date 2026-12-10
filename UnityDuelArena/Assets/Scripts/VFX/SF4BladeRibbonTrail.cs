@@ -84,7 +84,10 @@ namespace BladeRift.SF4
             meshRenderer.receiveShadows = false;
 
             var slashNoise = Resources.Load<Texture2D>("VFX/Textures/T_VFX_SlashNoiseFlow");
-            Shader sh = Shader.Find("BladeRift/URP/SF4_BladeSlash3D") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            Shader sh = Shader.Find("BladeRift/URP/SF4_BladeSlash3D")
+                ?? Shader.Find("BladeRift/URP/SF4_Unlit")
+                ?? Shader.Find("BladeRift/URP/SF4_HeroPBR")
+                ?? Shader.Find("Universal Render Pipeline/Unlit");
             material = new Material(sh) { name = $"{name}_Mat" };
             material.renderQueue = 3012; // Strictly above dark smoke (3005) and fissures (3008), below bright sparks (3025)
             if (slashNoise != null && material.HasProperty("_NoiseTex")) material.SetTexture("_NoiseTex", slashNoise);

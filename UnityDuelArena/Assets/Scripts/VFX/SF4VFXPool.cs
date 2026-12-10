@@ -231,14 +231,14 @@ namespace BladeRift.SF4
             groundCraterMat = MakeSingleFrameParticleMat(groundCraterTex, additive: false);
             groundCraterMat.renderQueue = 3003;
 
-            Shader rockSh = Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit");
+            Shader rockSh = FindShaderSafe("BladeRift/URP/SF4_HeroPBR", preferLit: true);
             debrisRockMat = new Material(rockSh) { name = "SF4_StoneDebrisMat" };
             debrisRockMat.enableInstancing = true;
             if (debrisRockMat.HasProperty("_BaseColor")) debrisRockMat.SetColor("_BaseColor", new Color(0.36f, 0.33f, 0.29f, 1f));
             if (debrisRockMat.HasProperty("_Metallic")) debrisRockMat.SetFloat("_Metallic", 0.04f);
             if (debrisRockMat.HasProperty("_Roughness")) debrisRockMat.SetFloat("_Roughness", 0.86f);
 
-            Shader shardSh = Shader.Find("BladeRift/URP/SF4_ShadowMistDissolve") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            Shader shardSh = FindShaderSafe("BladeRift/URP/SF4_ShadowMistDissolve");
             shieldShardMat = new Material(shardSh) { name = "SF4_ShieldShardMat" };
             shieldShardMat.renderQueue = 3022;
             if (shieldShardMat.HasProperty("_NoiseTex") && slashNoise != null) shieldShardMat.SetTexture("_NoiseTex", slashNoise);
@@ -380,7 +380,7 @@ namespace BladeRift.SF4
 
         private void AllocateAfterimagePool(int count, Texture2D noiseTex)
         {
-            Shader sh = Shader.Find("BladeRift/URP/SF4_ShadowMistDissolve") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            Shader sh = FindShaderSafe("BladeRift/URP/SF4_ShadowMistDissolve");
             afterimagePrewarmMat = new Material(sh) { name = "SF4_AfterimagePrewarm" };
             if (afterimagePrewarmMat.HasProperty("_NoiseTex") && noiseTex != null) afterimagePrewarmMat.SetTexture("_NoiseTex", noiseTex);
             if (afterimagePrewarmMat.HasProperty("_BaseColor")) afterimagePrewarmMat.SetColor(BaseColorProp, new Color(0.06f, 0.08f, 0.14f, 1f));
@@ -1567,9 +1567,25 @@ namespace BladeRift.SF4
             return oldest;
         }
 
+        private static Shader FindShaderSafe(string primary, bool preferLit = false)
+        {
+            Shader sh = Shader.Find(primary);
+            if (sh != null) return sh;
+            if (preferLit)
+            {
+                return Shader.Find("BladeRift/URP/SF4_HeroPBR")
+                    ?? Shader.Find("BladeRift/URP/SF4_Unlit")
+                    ?? Shader.Find("Universal Render Pipeline/Lit")
+                    ?? Shader.Find("Universal Render Pipeline/Unlit");
+            }
+            return Shader.Find("BladeRift/URP/SF4_Unlit")
+                ?? Shader.Find("BladeRift/URP/SF4_HeroPBR")
+                ?? Shader.Find("Universal Render Pipeline/Unlit");
+        }
+
         private static Material MakeMaterial(string shaderName, string texProp, Texture2D tex)
         {
-            var shader = Shader.Find(shaderName) ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var shader = FindShaderSafe(shaderName);
             var mat = new Material(shader);
             if (tex != null && mat.HasProperty(texProp)) mat.SetTexture(texProp, tex);
             return mat;
@@ -1577,26 +1593,26 @@ namespace BladeRift.SF4
 
         private static Material MakeFlipbookMaterial(Texture2D atlas, bool additive)
         {
-            var shader = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var shader = FindShaderSafe("BladeRift/URP/SF4_FlipbookVFX");
             var mat = new Material(shader);
-            if (atlas != null) mat.SetTexture("_MainTex", atlas);
-            mat.SetVector("_Grid", new Vector4(8f, 8f, 0f, 0f));
-            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            mat.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
+            if (atlas != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", atlas);
+            if (mat.HasProperty("_Grid")) mat.SetVector("_Grid", new Vector4(8f, 8f, 0f, 0f));
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
             return mat;
         }
 
         private static Material MakeSingleFrameParticleMat(Texture2D tex, bool additive)
         {
-            var shader = Shader.Find("BladeRift/URP/SF4_FlipbookVFX") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var shader = FindShaderSafe("BladeRift/URP/SF4_FlipbookVFX");
             var mat = new Material(shader);
-            if (tex != null) mat.SetTexture("_MainTex", tex);
-            mat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
-            mat.SetFloat("_Progress", 0f);
-            mat.SetColor("_Tint", Color.white);
-            mat.SetFloat("_SoftFade", 0.14f);
-            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            mat.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
+            if (tex != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+            if (mat.HasProperty("_Grid")) mat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
+            if (mat.HasProperty("_Progress")) mat.SetFloat("_Progress", 0f);
+            if (mat.HasProperty("_Tint")) mat.SetColor("_Tint", Color.white);
+            if (mat.HasProperty("_SoftFade")) mat.SetFloat("_SoftFade", 0.14f);
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
             return mat;
         }
 
