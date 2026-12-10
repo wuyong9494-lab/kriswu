@@ -12,14 +12,14 @@ final class DuelControlPreferences: ObservableObject {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .modern: return "灵动模式"
-            case .classic: return "宗师手操"
+            case .modern: return "现代模式"
+            case .classic: return "经典模式"
             }
         }
         var subtitle: String {
             switch self {
-            case .modern: return "悬浮自适应摇杆 + 弹反/连招视觉提示"
-            case .classic: return "纯正八向精确搓招，无辅助提示"
+            case .modern: return "现代模式 · 一键必杀/智能辅助连段"
+            case .classic: return "经典模式 · 全指令搓招/100%满额伤害"
             }
         }
     }
@@ -111,6 +111,7 @@ final class DuelControlPreferences: ObservableObject {
     @Published var controlStyle: ControlStyle {
         didSet { persist() }
     }
+    @Published var p2ControlStyle: ControlStyle { didSet { persist() } }
     @Published var buttonScale: Double {
         didSet { persist() }
     }
@@ -170,6 +171,8 @@ final class DuelControlPreferences: ObservableObject {
         let hasFloating = defaults.object(forKey: Keys.floatingJoystick) != nil
         self.floatingJoystick = hasFloating ? defaults.bool(forKey: Keys.floatingJoystick) : true
         self.controlStyle = ControlStyle(rawValue: defaults.string(forKey: Keys.controlStyle) ?? "") ?? .modern
+        let p2Raw = defaults.string(forKey: "com.kriswu.bladerift.pref.p2ControlStyle") ?? ControlStyle.modern.rawValue
+        self.p2ControlStyle = ControlStyle(rawValue: p2Raw) ?? .modern
         let savedScale = defaults.double(forKey: Keys.buttonScale)
         self.buttonScale = savedScale > 0.1 ? min(1.25, max(0.85, savedScale)) : 1.0
         let savedOpacity = defaults.double(forKey: Keys.hudOpacity)
@@ -223,6 +226,7 @@ final class DuelControlPreferences: ObservableObject {
         suppressPersist = true
         floatingJoystick = true
         controlStyle = .modern
+        p2ControlStyle = .modern
         buttonScale = 1.0
         hudOpacity = 1.0
         hapticsEnabled = true
@@ -243,10 +247,20 @@ final class DuelControlPreferences: ObservableObject {
         DuelAdaptiveBGM.shared.refreshMuteState()
     }
 
+    func toggleControlStyle(forSeat seat: Int = 0) {
+        if seat == 0 {
+            controlStyle = (controlStyle == .modern ? .classic : .modern)
+        } else {
+            p2ControlStyle = (p2ControlStyle == .modern ? .classic : .modern)
+        }
+        persist()
+    }
+
     private func persist() {
         guard !suppressPersist else { return }
         defaults.set(floatingJoystick, forKey: Keys.floatingJoystick)
         defaults.set(controlStyle.rawValue, forKey: Keys.controlStyle)
+        defaults.set(p2ControlStyle.rawValue, forKey: "com.kriswu.bladerift.pref.p2ControlStyle")
         defaults.set(buttonScale, forKey: Keys.buttonScale)
         defaults.set(hudOpacity, forKey: Keys.hudOpacity)
         defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled)
