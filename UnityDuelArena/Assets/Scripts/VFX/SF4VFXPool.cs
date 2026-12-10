@@ -323,22 +323,31 @@ namespace BladeRift.SF4
 
         private void BuildPsoPrewarmDummies()
         {
-            Material[] mats =
+            // Pair each material with the REAL mesh it is drawn with in combat (Metal PSOs bake the vertex descriptor),
+            // plus the lightning / cloud materials that were previously missing from the prewarm set.
+            var pairs = new List<(Material mat, Mesh mesh)>
             {
-                slashMat, slashGashMat, shockRingMat, flashCoreMat, ringMat,
-                inkFlipbookMat, beamMat, fissureMat, groundCraterMat, debrisRockMat,
-                shieldShardMat, afterimagePrewarmMat, gpuSparkMat, gpuSmokeMat, gpuDustMat, gpuMotesMat
+                (slashMat, crescentMesh), (slashMat, wideArcMesh), (slashGashMat, quadMesh), (slashGashMat, clawArcMesh),
+                (shockRingMat, shockwaveRingMesh), (flashCoreMat, quadMesh), (ringMat, quadMesh),
+                (inkFlipbookMat, quadMesh), (beamMat, skyBeamMesh), (fissureMat, fissureMesh), (groundCraterMat, quadMesh),
+                (debrisRockMat, debrisRockMesh), (shieldShardMat, shieldShardMesh), (afterimagePrewarmMat, quadMesh),
+                (gpuSparkMat, quadMesh), (gpuSmokeMat, quadMesh), (gpuDustMat, quadMesh), (gpuMotesMat, quadMesh),
+                (cloudFlipbookMat, quadMesh)
             };
-            for (int i = 0; i < mats.Length; i++)
+            if (lightningBoltMeshes != null && lightningBoltMeshes.Length > 0 && lightningBoltMeshes[0] != null)
             {
-                if (mats[i] == null) continue;
+                pairs.Add((lightningBoltMat, lightningBoltMeshes[0]));
+            }
+            for (int i = 0; i < pairs.Count; i++)
+            {
+                Material mat = pairs[i].mat;
+                Mesh mesh = pairs[i].mesh;
+                if (mat == null) continue;
                 var go = new GameObject($"SF4_VFX_Prewarm_{i}");
                 go.transform.SetParent(transform, false);
-                Mesh prewarmMesh = mats[i] == debrisRockMat ? debrisRockMesh
-                    : (mats[i] == shieldShardMat ? shieldShardMesh : quadMesh);
-                go.AddComponent<MeshFilter>().sharedMesh = prewarmMesh;
+                go.AddComponent<MeshFilter>().sharedMesh = mesh != null ? mesh : quadMesh;
                 var mr = go.AddComponent<MeshRenderer>();
-                mr.sharedMaterial = mats[i];
+                mr.sharedMaterial = mat;
                 mr.shadowCastingMode = ShadowCastingMode.Off;
                 mr.receiveShadows = false;
                 go.SetActive(false);
@@ -411,6 +420,47 @@ namespace BladeRift.SF4
             }
         }
 
+        private int lastAfterimageBakeFrame = -1;
+
+        /// <summary>
+        /// Prewarm: bakes each fighter's skinned mesh into every afterimage slot (allocates vertex/index buffers once)
+        /// and shows one tiny slot in front of the camera so Metal builds the baked-layout PSO before Round-1 Frame 0.
+        /// </summary>
+        public void SetPrewarmAfterimages(bool active, SkinnedMeshRenderer a, SkinnedMeshRenderer b, Camera cam)
+        {
+            if (afterimagePool.Count == 0) return;
+            if (active)
+            {
+                Vector3 anchor = cam != null
+                    ? cam.transform.position + cam.transform.forward * 3.6f
+                    : new Vector3(0f, 1.15f, -1.5f);
+                for (int i = 0; i < afterimagePool.Count; i++)
+                {
+                    var slot = afterimagePool[i];
+                    if (slot.active) continue;
+                    SkinnedMeshRenderer src = i % 2 == 0 ? a : b;
+                    if (src == null) src = a != null ? a : b;
+                    if (src == null) return;
+                    src.BakeMesh(slot.mesh, true);
+                    slot.mesh.RecalculateBounds();
+                    if (i == 0)
+                    {
+                        slot.go.transform.position = anchor + new Vector3(0f, -0.08f, 0f);
+                        slot.go.transform.localScale = Vector3.one * 0.01f;
+                        slot.go.SetActive(true);
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < afterimagePool.Count; i++)
+                {
+                    var slot = afterimagePool[i];
+                    if (!slot.active && slot.go != null) slot.go.SetActive(false);
+                }
+            }
+        }
+
         /// <summary>
         /// Plan C 0-GC Spectral Afterimage: bakes the fighter's primary SkinnedMeshRenderer into a preallocated Mesh slot
         /// using `SF4_ShadowMistDissolve` (obsidian core + HDR rim burn-away from dissolve 0.18 -> 1.0).
@@ -418,6 +468,8 @@ namespace BladeRift.SF4
         public void SpawnAfterimage(SkinnedMeshRenderer smr, Color rimHdr, float duration = 0.24f)
         {
             if (smr == null || afterimagePool.Count == 0) return;
+            // Hitch guard: BakeMesh is synchronous CPU skinning of the full hero mesh — never more than one per frame.
+            if (Application.isPlaying && lastAfterimageBakeFrame == Time.frameCount) return;
             AfterimageSlot slot = null;
             for (int i = 0; i < afterimagePool.Count; i++)
             {
@@ -425,6 +477,7 @@ namespace BladeRift.SF4
                 if (slot == null || afterimagePool[i].age > slot.age) slot = afterimagePool[i];
             }
             if (slot == null) return;
+            lastAfterimageBakeFrame = Time.frameCount;
             smr.BakeMesh(slot.mesh, true);
             slot.mesh.RecalculateBounds();
             slot.go.transform.position = smr.transform.position;

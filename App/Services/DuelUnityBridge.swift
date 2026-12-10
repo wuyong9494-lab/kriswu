@@ -1140,7 +1140,6 @@ private struct UnityFloatingDamageView: View {
             .italic()
             .foregroundStyle(color)
             .shadow(color: .black.opacity(0.95), radius: 2.5, x: 0, y: 2)
-            .shadow(color: color.opacity(isImpactAccent ? 0.75 : 0.45), radius: isImpactAccent ? 11 : 6, x: 0, y: 0)
             .scaleEffect(popped ? 1.0 : (isImpactAccent ? 1.62 : 1.38))
             .offset(y: faded ? -54 : (popped ? -15 : 0))
             .opacity(faded ? 0 : 1)
@@ -1228,7 +1227,7 @@ private struct UnityFighterGaugeView: View, Equatable {
                     lineWidth: hpCritical ? 1.5 : 1.0
                 )
             )
-            .shadow(color: hpCritical ? Color(red: 1.0, green: 0.18, blue: 0.16).opacity(0.55) : .clear, radius: 6, x: 0, y: 0)
+            .shadow(color: hpCritical ? Color(red: 1.0, green: 0.18, blue: 0.16).opacity(0.55) : .clear, radius: hpCritical ? 6 : 0, x: 0, y: 0)
             .frame(height: 12.5)
 
             // Guard Integrity Meter (silver-gold -> warning crimson when near Guard Break)
@@ -1270,7 +1269,7 @@ private struct UnityFighterGaugeView: View, Equatable {
                     lineWidth: (ultReady || shadowActive) ? 1.1 : 0.7
                 )
             )
-            .shadow(color: (ultReady || shadowActive) ? Color(red: 0.34, green: 0.90, blue: 1.0).opacity(0.45) : .clear, radius: 5, x: 0, y: 0)
+            .shadow(color: (ultReady || shadowActive) ? Color(red: 0.34, green: 0.90, blue: 1.0).opacity(0.45) : .clear, radius: (ultReady || shadowActive) ? 5 : 0, x: 0, y: 0)
             .frame(height: 6.5)
         }
         .allowsHitTesting(false)
@@ -1865,24 +1864,17 @@ struct DuelUnityHudOverlay: View {
     }
 
     private func triggerEdgeFlash(color: Color, peak: Double, duration: Double) {
-        edgeFlashToken &+= 1
-        let token = edgeFlashToken
-        edgeFlashColor = color
-        edgeFlashOpacity = peak
-        withAnimation(.easeOut(duration: duration)) {
-            edgeFlashOpacity = 0.0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.04) {
-            guard edgeFlashToken == token else { return }
-            edgeFlashOpacity = 0.0
-        }
+        // Disabled for performance: Unity's SF4HitFeelDirector already renders the edge/vignette flash in-engine.
+        // A SwiftUI full-screen animated RadialGradient over the Metal view costs a composite pass + main-thread
+        // animation commits on every heavy hit (UAAL shares the main thread with Unity).
+        _ = (color, peak, duration)
     }
 
     private func appendPopup(id: Int, text: String, kind: Int, normX: Double, normY: Double) {
         let item = UnityFloatingDamageItem(id: id, text: text, kind: kind, normX: normX, normY: normY)
         damagePopups.append(item)
-        if damagePopups.count > 12 {
-            damagePopups.removeFirst(damagePopups.count - 12)
+        if damagePopups.count > 6 {
+            damagePopups.removeFirst(damagePopups.count - 6)
         }
         let gen = popupGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.78) {

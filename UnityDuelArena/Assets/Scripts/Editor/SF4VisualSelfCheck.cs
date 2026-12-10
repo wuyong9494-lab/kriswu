@@ -1406,6 +1406,54 @@ namespace BladeRift.SF4.Editor
                 Debug.Log($"[SF4AutoTest] 4. Phase2Ultimate multi-range (0.90/1.35/2.20m) verified for {hero}");
             }
 
+            // 4b. 瞬狱杀 counterplay: out-of-range whiff, jump escape, close-range catch lands all 5 sword beats
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot))
+            {
+                // (i) Too far: dash ends short of the catch range -> zero damage
+                h.PrepareCleanBout(3.90f, p1Energy: 100);
+                int hpFar = h.P2.Health;
+                bool lockedFar = false;
+                for (int t = 0; t < 120; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                    lockedFar |= h.P1.ShunGokuLocked;
+                }
+                if (lockedFar || h.P2.Health != hpFar)
+                    errors.Add($"ShunGoku-Whiff FAILED @3.90m: locked={lockedFar}, dmg={hpFar - h.P2.Health} (expected whiff, 0 dmg)!");
+
+                // (ii) Defender jumps during the flash-step dash -> catch fails, zero ult damage
+                h.PrepareCleanBout(1.40f, p1Energy: 100);
+                int hpJump = h.P2.Health;
+                bool lockedJump = false;
+                for (int t = 0; t < 120; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default;
+                    int age = h.P1.CurrentMove == MoveId.Phase2Ultimate ? h.P1.MoveAge : -1;
+                    var p2In = (age >= 20 && age <= 23) ? new FighterInputState { vertical = 1 } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    lockedJump |= h.P1.ShunGokuLocked;
+                }
+                if (lockedJump || h.P2.Health != hpJump)
+                    errors.Add($"ShunGoku-JumpEscape FAILED: locked={lockedJump}, dmg={hpJump - h.P2.Health} (expected jump to dodge the catch)!");
+
+                // (iii) Close range, defender idle -> catch + exactly 5 hits
+                h.PrepareCleanBout(1.20f, p1Energy: 100);
+                int hpClose = h.P2.Health;
+                int prev = hpClose, hits = 0;
+                bool lockedClose = false;
+                for (int t = 0; t < 140; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                    lockedClose |= h.P1.ShunGokuLocked;
+                    if (h.P2.Health < prev) { hits++; prev = h.P2.Health; }
+                }
+                if (!lockedClose || hits != UltimateCatalog.WuYongSlashCount)
+                    errors.Add($"ShunGoku-Catch FAILED @1.20m: locked={lockedClose}, hits={hits}, dmg={hpClose - h.P2.Health} (expected {UltimateCatalog.WuYongSlashCount} hits)!");
+                Debug.Log($"[SF4AutoTest] 4b. ShunGoku counterplay verified: whiff/jump-escape/catch hits={hits}");
+            }
+
             // -----------------------------------------------------------------
             // 5. Stage-1 Shadow Arts (`一段大招`) After WeaponDown Cancel + Despotism Pull + SunDeng Back-Ascension
             // -----------------------------------------------------------------

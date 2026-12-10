@@ -20,7 +20,7 @@ namespace BladeRift.SF4
         public HeroId Hero { get; private set; }
         public int SideIndex { get; private set; }
         public int Health { get; set; } = 5400;
-        public int BaseMaxHealth { get; private set; } = 5400;
+        public int BaseMaxHealth { get; private set; } = 8100;
         public int MaxHealth { get; private set; } = 5400;
         public void SetMaxHealthForMatch(int maxHp)
         {
@@ -36,6 +36,8 @@ namespace BladeRift.SF4
         public int MoveAge { get; set; }
         public int MoveHitsLanded { get; set; }
         public bool MoveConnected { get; set; }
+        /// <summary>True once Wu Yong's 瞬狱杀 dash has caught the opponent (drives the per-beat slash swings).</summary>
+        public bool ShunGokuLocked { get; set; }
         public int MoveChargeTicks { get; set; }
         public int StunTicks { get; set; }
         public int StunInitialTicks { get; set; }
@@ -384,12 +386,13 @@ namespace BladeRift.SF4
             Hero = hero;
             SideIndex = sideIndex;
             savedRigMeta = rigMeta;
+            // 1.5x HP pool: longer, more tactical rounds (no more 3-combo deaths) while ultimates stay ~17-20% of a bar.
             BaseMaxHealth = hero switch
             {
-                HeroId.XuXiao => 5800,
-                HeroId.WuYong => 5400,
-                HeroId.SunDeng => 5100,
-                _ => 5000
+                HeroId.XuXiao => 8700,
+                HeroId.WuYong => 8100,
+                HeroId.SunDeng => 7700,
+                _ => 7500
             };
             MaxHealth = BaseMaxHealth;
             Health = MaxHealth;
@@ -1076,6 +1079,11 @@ namespace BladeRift.SF4
         public void DriveActiveMoveClip(float subframeTicks)
         {
             if (legacyAnim == null) return;
+            if (Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate)
+            {
+                DriveShunGokuSatsuClip(Mathf.Max(0f, MoveAge + subframeTicks));
+                return;
+            }
             ResolveMoveClipNames(CurrentMove, out string primary, out string fallback);
             string resolved = ResolveClipName(primary, fallback);
             if (string.IsNullOrEmpty(resolved)) return;
@@ -1300,6 +1308,48 @@ namespace BladeRift.SF4
                     }
                 }
             }
+        }
+
+        // 瞬狱杀 per-beat sword swings: rising cut -> uppercut -> cross cut -> back cut -> finishing iaido
+        private static readonly string[] ShunGokuBeatClips = { "light1", "weapon_up", "light2", "weapon_back", "finisher" };
+        private static readonly string[] ShunGokuBeatFallbacks = { "light2", "light1", "light1", "light2", "heavy" };
+
+        private void DriveShunGokuSatsuClip(float t)
+        {
+            const float dashStart = UltimateCatalog.WuYongDashStartTick;
+            const float catchTick = UltimateCatalog.WuYongCatchTick;
+            const float spacing = UltimateCatalog.WuYongSlashSpacing;
+            const int count = UltimateCatalog.WuYongSlashCount;
+
+            if (t < dashStart)
+            {
+                // Readable iaido draw stance (the defender's reaction cue)
+                float u = Mathf.Clamp01(t / dashStart);
+                DriveClipNormalized("heavy_charge", 0.10f + 0.82f * u * (2f - u), "heavy");
+                return;
+            }
+            if (t < catchTick)
+            {
+                float u = Mathf.Clamp01((t - dashStart) / (catchTick - dashStart));
+                DriveClipNormalized("dash_forward", 0.05f + 0.65f * u, "heavy_charge");
+                return;
+            }
+            if (!ShunGokuLocked)
+            {
+                // Whiff: full iaido cuts empty air, then an overextended (punishable) follow-through
+                float u = Mathf.Clamp01((t - catchTick) / 46f);
+                DriveClipNormalized("heavy", 0.30f + 0.68f * u, "finisher");
+                return;
+            }
+
+            // Each beat window starts 2 ticks before its hit so the blade apex lands exactly on the scripted slash
+            float rel = t - catchTick;
+            int beat = Mathf.Clamp(Mathf.FloorToInt(rel / spacing), 0, count - 1);
+            float local = beat < count - 1
+                ? Mathf.Clamp01((rel - beat * spacing) / spacing)
+                : Mathf.Clamp01((rel - beat * spacing) / 22f);
+            float eased = 1f - (1f - local) * (1f - local);
+            DriveClipNormalized(ShunGokuBeatClips[beat], 0.22f + 0.56f * eased, ShunGokuBeatFallbacks[beat]);
         }
 
         private void DriveClipNormalized(string primary, float normalized, string fallback)

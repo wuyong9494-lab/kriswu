@@ -75,8 +75,10 @@ namespace BladeRift.SF4
             }
             else
             {
+                // Keep the light ENABLED at intensity 0: toggling it flips URP between the 0 / 1 additional-light paths
+                // (different PSO + per-draw state) on every hit, which showed up as hit-frame hitches.
                 shadowAccentLight.intensity = 0f;
-                shadowAccentLight.enabled = false;
+                shadowAccentLight.enabled = true;
             }
         }
 
@@ -162,7 +164,7 @@ namespace BladeRift.SF4
                 shadowAccentLight.range = 6.2f;
                 shadowAccentLight.color = impactLightColor;
                 shadowAccentLight.intensity = impactLightPeakIntensity * env;
-                shadowAccentLight.enabled = shadowAccentLight.intensity > 0.08f;
+                if (!shadowAccentLight.enabled) shadowAccentLight.enabled = true;
                 return;
             }
             shadowAccentLight.transform.position = new Vector3(focusPos.x, 2.0f, -1.5f);
@@ -171,7 +173,8 @@ namespace BladeRift.SF4
             float maxC = Mathf.Max(0.01f, Mathf.Max(norm.r, Mathf.Max(norm.g, norm.b)));
             shadowAccentLight.color = new Color(norm.r / maxC, norm.g / maxC, norm.b / maxC, 1f);
             shadowAccentLight.intensity = shadowBlend * 8.2f;
-            shadowAccentLight.enabled = shadowBlend > 0.02f;
+            if (shadowBlend <= 0.02f) shadowAccentLight.intensity = 0f;
+            if (!shadowAccentLight.enabled) shadowAccentLight.enabled = true;
         }
 
         public void SetParticlesPaused(bool paused)

@@ -181,6 +181,8 @@ namespace BladeRift.SF4.Editor
             PlayerSettings.SetGraphicsAPIs(BuildTarget.iOS, new[] { GraphicsDeviceType.Metal });
             PlayerSettings.iOS.targetOSVersionString = "16.2";
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
+            // Incremental GC: time-slices collections instead of 5-15ms stop-the-world pauses mid-combat.
+            PlayerSettings.gcIncremental = true;
 
             // CRITICAL UAAL FIX: ShiftReminder is a Portrait+Landscape host app. Unity's internal hidden UIWindow
             // MUST allow ALL 4 orientations so exiting a landscape duel back to portrait NEVER throws

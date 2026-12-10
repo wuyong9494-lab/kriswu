@@ -156,6 +156,17 @@ namespace BladeRift.SF4
         public bool ultimatePressed; // dedicated Phase-2 Ultimate trigger (avoids hijacking Up/Jump!)
     }
 
+    /// <summary>Shared timing for the counterplay-first Wu Yong 瞬狱杀 (frame data, engine choreography and animation stay in sync).</summary>
+    public static class UltimateCatalog
+    {
+        public const int WuYongDashStartTick = 16;   // iaido draw stance 0..15 (readable telegraph)
+        public const int WuYongCatchTick = 34;       // flash-step dash ends -> catch check (jump / roll / interrupt to escape)
+        public const int WuYongFirstSlashTick = 36;  // first scripted slash
+        public const int WuYongSlashSpacing = 6;     // one slash every 6 ticks
+        public const int WuYongSlashCount = 5;       // 4 flash-step cuts + 1 finishing iaido
+        public const float WuYongCatchRange = 1.45f;
+    }
+
     public static class SF4HeroCatalog
     {
         public static string GlbFileName(HeroId hero) => hero switch
@@ -637,15 +648,31 @@ namespace BladeRift.SF4
                 }
                 case MoveId.Phase2Ultimate:
                 {
-                    int hits = hero == HeroId.WuYong ? 5 : (hero == HeroId.LiuQuanwei ? 4 : 3);
-                    int perHitDmg = hero == HeroId.WuYong ? 235 : (hero == HeroId.LiuQuanwei ? 290 : 375);
+                    // Counterplay-first ultimates: only the 8f super-flash is invulnerable and there is NO hyper-armor, so the
+                    // defender can react during the readable startup (interrupt with a fast strike, jump, roll / back-dash, block or parry).
+                    if (hero == HeroId.WuYong)
+                    {
+                        // 奥义 · 瞬狱杀: 0..15 iaido draw stance -> 16..34 flash-step dash -> tick 34 catch check (unblockable, but
+                        // jumpable / rollable / interruptible) -> 5 scripted slashes every 6t from tick 36. Whiff = 36t punishable recovery.
+                        return new MoveFrameData
+                        {
+                            move = move, startup = UltimateCatalog.WuYongFirstSlashTick, active = UltimateCatalog.WuYongSlashSpacing * UltimateCatalog.WuYongSlashCount, recovery = 36,
+                            damage = 300, hitStop = 7, stunTicks = 50, blockStunTicks = 0, hitCount = UltimateCatalog.WuYongSlashCount,
+                            knockback = 2.35f, armorStart = -1, armorEnd = -1, invulnEnd = 8,
+                            lungeSpeed = 6.60f, lungeStartTick = 16, lungeEndTick = UltimateCatalog.WuYongCatchTick,
+                            knocksDown = true, breaksBlock = true, isPhase2Ultimate = true, isShadowSkill = true, hitsDowned = false
+                        };
+                    }
+                    int hits = hero == HeroId.LiuQuanwei ? 4 : 3;
+                    int perHitDmg = hero == HeroId.LiuQuanwei ? 370 : 480;
                     return new MoveFrameData
                     {
-                        move = move, startup = 26, active = 30, recovery = 32,
-                        damage = perHitDmg, hitStop = 11, stunTicks = 50, blockStunTicks = 0, hitCount = hits,
-                        knockback = 2.35f, armorStart = 0, armorEnd = 52, invulnEnd = 34,
-                        lungeSpeed = 4.90f, lungeStartTick = 6, lungeEndTick = 42,
-                        knocksDown = true, breaksBlock = true, isPhase2Ultimate = true, isShadowSkill = true, hitsDowned = true
+                        move = move, startup = 34, active = 30, recovery = 34,
+                        damage = perHitDmg, hitStop = 11, stunTicks = 50, blockStunTicks = 24, hitCount = hits,
+                        knockback = 2.35f, armorStart = -1, armorEnd = -1, invulnEnd = 8,
+                        lungeSpeed = 4.90f, lungeStartTick = 14, lungeEndTick = 42,
+                        // Blockable (heavy chip + guard drain) and perfect-parryable -> no more "press first and win" ultimates!
+                        knocksDown = true, breaksBlock = false, isPhase2Ultimate = true, isShadowSkill = true, hitsDowned = true
                     };
                 }
                 default:
