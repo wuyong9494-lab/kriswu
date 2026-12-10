@@ -2951,12 +2951,16 @@ namespace BladeRift.SF4
                 return;
             }
 
-            // End of move
+            // End of move: authentic weapon recovery inertia & competitive whiff-punish window!
             if (f.MoveAge >= data.TotalDuration)
             {
                 if (!f.MoveConnected && !data.IsRoll && !data.IsDash)
                 {
-                    f.GuardLockoutTicks = (f.CurrentMove == MoveId.Heavy || f.CurrentMove == MoveId.Finisher) ? 14 : 8;
+                    bool bigCommitment = f.CurrentMove == MoveId.Heavy || f.CurrentMove == MoveId.Finisher
+                    || data.isShadowSkill || data.isPhase2Ultimate;
+                int lockout = bigCommitment ? 20 : 11;
+                f.GuardLockoutTicks = Mathf.Max(f.GuardLockoutTicks, lockout);
+                whiffRecoveryTicks[idx] = Mathf.Max(whiffRecoveryTicks[idx], lockout);
                 }
                 f.CurrentMove = MoveId.None;
                 f.MoveAge = 0;
@@ -3325,14 +3329,36 @@ namespace BladeRift.SF4
                 return;
             }
 
-            // Auto-Block + Fresh-Edge 8-Tick Perfect Parry (gated cleanly on GuardLockoutTicks == 0!)
-            bool canGuard = f.GuardLockoutTicks == 0 && (input.guardHeld || input.moveX == 0 || holdingBack);
-            f.IsGuarding = canGuard;
-            if (f.GuardLockoutTicks == 0 && (freshGuardEdge || freshBackEdge) && f.ParryCooldownTicks == 0)
-            {
-                f.ParryWindowTicks = 8 + talents[idx].extraParryTicks;
-                f.ParryCooldownTicks = 18;
-            }
+                // Competitive Active Guard + Fixed Skill-Counter Command (`→ Forward + Guard` = 迎刃识破!)
+        if (whiffRecoveryTicks[idx] > 0) whiffRecoveryTicks[idx]--;
+        if (f.StunTicks == 0 && f.KnockdownTicks == 0) comboProrationHits[idx] = 0;
+
+        bool pushingForward = input.moveX != 0 && input.moveX == (int)f.Facing;
+        if (pushingForward) forwardCounterChordTicks[idx] = 6;
+        else if (forwardCounterChordTicks[idx] > 0) forwardCounterChordTicks[idx]--;
+
+        if (fixedCounterArmed[idx] && f.ParryWindowTicks == 0)
+        {
+            fixedCounterArmed[idx] = false;
+            f.GuardLockoutTicks = Mathf.Max(f.GuardLockoutTicks, 10);
+            whiffRecoveryTicks[idx] = Mathf.Max(whiffRecoveryTicks[idx], 10);
+        }
+
+        bool activeManualGuard = input.guardHeld || holdingBack;
+        bool passiveNeutralGuard = !activeManualGuard && input.moveX == 0 && f.GuardMeter >= 380;
+        passiveGuardOnly[idx] = passiveNeutralGuard;
+        f.IsGuarding = f.GuardLockoutTicks == 0 && (activeManualGuard || passiveNeutralGuard);
+
+        bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0) && freshGuardEdge;
+        if (f.GuardLockoutTicks == 0 && fixedForwardParryCmd && f.ParryCooldownTicks == 0)
+        {
+            f.IsGuarding = true;
+            passiveGuardOnly[idx] = false;
+            fixedCounterArmed[idx] = true;
+            f.ParryWindowTicks = 7 + talents[idx].extraParryTicks;
+            f.ParryCooldownTicks = 30;
+            vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.03f, 0f), (int)f.Facing, 0.72f);
+        }
             // Regenerate guard posture both when actively advancing (+4/tick) AND when standing neutral (+2/tick)!
             int guardRegen = (idx == 0 && HasPlayerRelic(RelicIronWill) && f.Health * 100 < f.MaxHealth * 35) ? 8 : 4;
             if (!f.IsGuarding) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + guardRegen);
@@ -4671,19 +4697,24 @@ namespace BladeRift.SF4
                 return false;
             }
 
-            // Perfect Parry check! (Plan C: arms 18-tick 一闪反击 Riposte window + Stark high-contrast frame + staggered harmonic ring!)
-            if (!breaksBlockNow && def.IsGuarding && def.ParryWindowTicks > 0)
+                    // Fixed Directional Skill-Counter & Perfect Parry (`→ + Guard` 迎刃识破)!
+            bool isSkillOrHeavyStrike = data.isShadowSkill || data.isPhase2Ultimate || heavy;
+            if ((!breaksBlockNow || (fixedCounterArmed[defIdx] && data.isShadowSkill && !data.IsThrow))
+                && def.IsGuarding && def.ParryWindowTicks > 0 && fixedCounterArmed[defIdx])
             {
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
+                fixedCounterArmed[defIdx] = false;
                 def.ParryWindowTicks = 0;
-                def.RiposteWindowTicks = 18;
-                def.GuardMeter = Mathf.Min(1000, def.GuardMeter + 240);
+                def.ParryCooldownTicks = 12;
+                def.RiposteWindowTicks = isSkillOrHeavyStrike ? 22 : 18;
+                def.GuardMeter = Mathf.Min(1000, def.GuardMeter + (isSkillOrHeavyStrike ? 320 : 240));
                 float parryEnMult = talents[defIdx].energyGainMult * (defIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
-                def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt(22 * parryEnMult));
+                def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt((isSkillOrHeavyStrike ? 30 : 22) * parryEnMult));
                 def.TriggerGuardImpactFlash();
-                def.SetImpactContact(contactPt, 0.55f);
+                def.SetImpactContact(contactPt, 0.62f);
                 atk.CurrentMove = MoveId.None;
-                int parryStun = (defIdx == 0 && HasPlayerRelic(RelicThunderParry)) ? 40 : 30;
+                int baseParryStun = isSkillOrHeavyStrike ? 36 : 30;
+                int parryStun = (defIdx == 0 && HasPlayerRelic(RelicThunderParry)) ? baseParryStun + 8 : baseParryStun;
                 atk.StunTicks = parryStun;
                 atk.StunInitialTicks = parryStun;
                 if (defIdx == 0 && HasPlayerRelic(RelicThunderParry) && atk.Health > 0)
@@ -4694,7 +4725,8 @@ namespace BladeRift.SF4
                     vfxPool?.SpawnLightning(atk.transform.position + Vector3.up * 0.4f, new Color(0.70f, 2.25f, 3.25f, 1f), 2.8f, 0.30f);
                     if (!deferKo) CheckDefeatOrRevive(defIdx, atkIdx, pan);
                 }
-                hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, 7) : 7;
+                int stopFrames = isSkillOrHeavyStrike ? 9 : 7;
+                hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, stopFrames) : stopFrames;
                 if (defIdx == 0)
                 {
                     parryCountP1++;
@@ -4705,27 +4737,34 @@ namespace BladeRift.SF4
                         ShowCallout("试炼达成！", 1.15f);
                     }
                 }
-                Color parryCyan = new Color(0.80f, 2.25f, 3.25f, 1f);
-                hitFeel?.TriggerStarkFrame(-atk.Facing, 0.11f);
-                hitFeel?.TriggerImpact(new Vector2(-atk.Facing, 0.2f), true, true, isBlock: true, edgeTint: parryCyan);
-                hitFeel?.TriggerDramaticFocus(contactPt, 0.34f, 0.32f, 1.5f, 0.15f, 0.44f, parryCyan, 0.78f);
-                stageAtmosphere?.TriggerImpactLight(contactPt, parryCyan, 9.0f, 0.18f);
+                        Color parryTint = isSkillOrHeavyStrike ? new Color(1.00f, 0.84f, 0.28f, 1f) : new Color(0.80f, 2.25f, 3.25f, 1f);
+                hitFeel?.TriggerStarkFrame(-atk.Facing, isSkillOrHeavyStrike ? 0.13f : 0.11f);
+                hitFeel?.TriggerImpact(new Vector2(-atk.Facing, 0.22f), true, true, isBlock: true, edgeTint: parryTint);
+                hitFeel?.TriggerDramaticFocus(contactPt, 0.36f, 0.34f, 1.55f, 0.16f, 0.42f, parryTint, 0.82f);
+                stageAtmosphere?.TriggerImpactLight(contactPt, parryTint, 10.5f, 0.20f);
                 vfxPool?.SpawnParryBurst(contactPt);
-                SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.96f, pan);
-                SF4NativeBridge.Instance?.ScheduleSound("perfectParryRing", 0.72f, pan, 1.24f, 0.065f);
-                SF4NativeBridge.Instance?.EmitHaptic(3, 0.98f); // perfectParry!
-                ShowCallout(defIdx == 0 && HasPlayerRelic(RelicThunderParry) ? "雷鸣弹反！" : "精准弹反！", 0.78f);
+                SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.98f, pan);
+                SF4NativeBridge.Instance?.ScheduleSound("perfectParryRing", 0.76f, pan, 1.24f, 0.065f);
+                SF4NativeBridge.Instance?.EmitHaptic(3, 1.0f);
+                string counterLabel = isSkillOrHeavyStrike ? "识破反制！" : "精准识破！";
+                ShowCallout(defIdx == 0 && HasPlayerRelic(RelicThunderParry) ? "雷鸣识破！" : counterLabel, 0.85f);
                 return false;
             }
 
+            bool passiveBroken = passiveGuardOnly[defIdx]
+                && (isSkillOrHeavyStrike || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isLow || atk.MoveStartedAirborne);
+            bool lowBeatsStandingGuard = data.isLow && !def.IsCrouching && !atk.MoveStartedAirborne;
+            bool airOverheadBeatsCrouch = atk.MoveStartedAirborne && def.IsCrouching && !data.isLow;
+
             // Standard Block / Chip Damage / Guard Break check!
-            if (!breaksBlockNow && def.IsGuarding)
+            if (!breaksBlockNow && def.IsGuarding && !passiveBroken && !lowBeatsStandingGuard && !airOverheadBeatsCrouch)
             {
                 moveBlockedLast[atkIdx] = true;
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
                 bool lowBlockedByCrouch = data.isLow && def.IsCrouching && !atk.MoveStartedAirborne;
-                bool lowVsStanding = data.isLow && !def.IsCrouching && !atk.MoveStartedAirborne;
-                int baseDrain = (data.move == MoveId.Heavy || data.move == MoveId.Finisher) ? 420 : (data.isPhase2Ultimate ? 190 : 140);
+                bool lowVsStanding = false;
+                int baseDrain = (data.move == MoveId.Heavy || data.move == MoveId.Finisher) ? 420
+                    : (data.isPhase2Ultimate ? 360 : (data.isShadowSkill ? 320 : 145));
                 int rawDrain = lowBlockedByCrouch ? 0 : (lowVsStanding ? baseDrain * 2 : baseDrain);
                 float crimsonEdgeMult = (atkIdx == 0 && HasPlayerRelic(RelicCrimsonEdge)) ? 1.50f : 1.0f;
                 int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult * crimsonEdgeMult);
@@ -4836,8 +4875,10 @@ namespace BladeRift.SF4
                 && (def.CurrentMove == MoveId.Heavy || def.CurrentMove == MoveId.Finisher);
             bool armorAbsorbed = (def.IsHyperArmored || enemyRiftArmor) && !breaksBlockNow && !data.isPhase2Ultimate && !data.IsThrow;
 
-            // Clean Hit / Counter-Hit / Hero Critical Hit / Forced Crit (Riposte / Perfect Dodge / Iaido Perfect Release)!
-            bool counterHit = !armorAbsorbed && defWasCounterVulnerable;
+        // Clean Hit / Whiff-Punish / Tip Sweetspot / Progressive Combo Proration!
+            bool whiffPunishHit = !armorAbsorbed && whiffRecoveryTicks[defIdx] > 0;
+            if (whiffPunishHit) whiffRecoveryTicks[defIdx] = 0;
+            bool counterHit = !armorAbsorbed && (defWasCounterVulnerable || whiffPunishHit);
             bool forcedCrit = !armorAbsorbed && !data.isPhase2Ultimate && !data.IsThrow && isFinalHitOfMove
                 && (atk.RiposteArmed || atk.GuaranteedCritReady || atk.IaidoPerfectRelease);
             int critChance = (atk.Hero == HeroId.WuYong ? 7 : (atk.Hero == HeroId.SunDeng ? 6 : 5)) + talents[atkIdx].bonusCritPct;
@@ -4846,7 +4887,22 @@ namespace BladeRift.SF4
             if (forcedCrit && atk.GuaranteedCritReady) atk.GuaranteedCritReady = false;
             if (warSpiritBreak) atk.WarSpiritStacks = 0;
 
-            float mult = 1.0f;
+            float spacingX = Mathf.Abs(atk.transform.position.x - def.transform.position.x);
+            bool longWeaponHero = atk.Hero == HeroId.SunDeng || atk.Hero == HeroId.WuYong || atk.Hero == HeroId.XuXiao;
+            float sweetMin = longWeaponHero ? 1.24f : 0.90f;
+            float sweetMax = longWeaponHero ? 2.12f : 1.54f;
+            bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.move != MoveId.KickUp && data.move != MoveId.KickLow;
+            bool sweetspotHit = isWeaponStrike && !data.isPhase2Ultimate && spacingX >= sweetMin && spacingX <= sweetMax;
+            bool crampedHiltGraze = isWeaponStrike && longWeaponHero && !data.isPhase2Ultimate && !data.isShadowSkill && spacingX < 0.68f;
+
+            if (!armorAbsorbed) comboProrationHits[defIdx]++;
+            float proration = comboProrationHits[defIdx] <= 3 ? 1.0f
+                : Mathf.Max(0.64f, 1.0f - 0.11f * (comboProrationHits[defIdx] - 3));
+
+            float mult = proration * (sweetspotHit ? 1.14f : (crampedHiltGraze ? 0.86f : 1.0f));
+            if (sweetspotHit && !deferKo) hitStopTicks = Mathf.Max(hitStopTicks, data.hitStop + 2);
+            if (whiffPunishHit) ShowCallout("差合确反！", 0.72f);
+            else if (sweetspotHit && (heavy || counterHit)) ShowCallout("刃尖重创！", 0.62f);
             if (atk.IsBeastForm) mult *= 1.12f;
             if (atk.MonkeyAuraTicks > 0 || atk.ShadowEmpowerTicks > 0) mult *= 1.12f;
             if (def.IsBeastForm) mult *= 1.08f;
@@ -5018,7 +5074,7 @@ namespace BladeRift.SF4
                 }
                 else
                 {
-                    def.StunTicks = data.stunTicks + ((counterHit || isCrit) ? 12 : 0);
+                    def.StunTicks = data.stunTicks + ((counterHit || isCrit) ? 12 : 0) + (counterHit ? 6 : 0);
                     def.StunInitialTicks = def.StunTicks;
                 }
 
@@ -5798,35 +5854,51 @@ namespace BladeRift.SF4
         }
 
         /// <summary>Plan C P2 Practice Dojo & Tutorial dummy: 0 = stand, 1 = auto-guard (high/low), 2 = guard + reversal (or telegraphed tutorial swing), 3 = anti-air.</summary>
-        private FighterInputState EvaluatePracticeDummyInput(SF4FighterController ai, SF4FighterController p1, float dist, int toward)
-        {
-            var inp = new FighterInputState();
-            int mode = Mathf.Clamp(config.practiceDummyMode, 0, 3);
-            if (mode == 0) return inp;
+         private readonly bool[] fixedCounterArmed = new bool[2];
+    private readonly bool[] passiveGuardOnly = new bool[2];
+    private readonly int[] forwardCounterChordTicks = new int[2];
+    private readonly int[] whiffRecoveryTicks = new int[2];
+    private readonly int[] comboProrationHits = new int[2];
+    private int tutorialSkillToggle = 0;
 
-            // Interactive Tutorial Beat 2: gently approach and throw telegraphed slashes every ~1.4s for easy block/parry practice!
-            if (config.tutorialMode && mode == 2)
+    private FighterInputState EvaluatePracticeDummyInput(SF4FighterController ai, SF4FighterController p1, float dist, int toward)
+    {
+        var inp = new FighterInputState();
+        int mode = Mathf.Clamp(config.practiceDummyMode, 0, 3);
+        if (mode == 0) return inp;
+
+        // Interactive Tutorial Beat 2: alternate telegraphed slashes & shadow skills so player practices `→ + Guard` fixed skill counter!
+        if (config.tutorialMode && mode == 2)
+        {
+            if (ai.StunTicks == 0 && ai.KnockdownTicks == 0 && ai.CurrentMove == MoveId.None)
             {
-                if (ai.StunTicks == 0 && ai.KnockdownTicks == 0 && ai.CurrentMove == MoveId.None)
+                if (dist > 1.68f)
                 {
-                    if (dist > 1.72f)
+                    inp.moveX = toward;
+                    return inp;
+                }
+                if (tutorialSwingCooldownTicks > 0)
+                {
+                    tutorialSwingCooldownTicks--;
+                }
+                else
+                {
+                    tutorialSwingCooldownTicks = 92;
+                    tutorialSkillToggle++;
+                    if (tutorialSkillToggle % 2 == 0)
                     {
-                        inp.moveX = toward;
-                        return inp;
-                    }
-                    if (tutorialSwingCooldownTicks > 0)
-                    {
-                        tutorialSwingCooldownTicks--;
+                        ai.Energy = 100;
+                        inp.shadowPressed = true;
                     }
                     else
                     {
-                        tutorialSwingCooldownTicks = 85;
                         inp.weaponPressed = true;
-                        return inp;
                     }
+                    return inp;
                 }
-                return inp;
             }
+            return inp;
+        }
 
             bool p1Low = false;
             if (p1.CurrentMove != MoveId.None)
