@@ -3055,7 +3055,7 @@ riftImpactArmed[idx] = false;
 StartMove(idx, f, MoveId.DashForward);
 vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 0.85f, new Color(0.35f, 2.0f, 2.8f, 1f), 0.22f, 1.4f, 0.24f);
 ShowCallout("裂隙突进！", 0.58f);
-EmitHudSnapshot(true);
+hudDirty = true;
 return;
 }
 
@@ -3544,7 +3544,7 @@ modernMoveScale[idx] = 1f;
 StartMove(idx, f, MoveId.Heavy);
 vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 0.95f, new Color(2.6f, 1.35f, 0.30f, 1f), 0.25f, 1.45f, 0.28f);
 ShowCallout("破势刚体！", 0.62f);
-EmitHudSnapshot(true);
+hudDirty = true;
 return;
 }
 
@@ -4959,7 +4959,7 @@ int absorbDmg = Mathf.Max(15, data.damage * 35 / 100);
 def.Health = Mathf.Max(1, def.Health - absorbDmg);
 def.TriggerGuardImpactFlash();
 ShowCallout("刚体硬抗！", 0.55f);
-EmitHudSnapshot(true);
+hudDirty = true;
 return false;
 }
 bool cornerWallSplat = riftImpactArmed[atkIdx] && Mathf.Abs(def.transform.position.x) >= ArenaHalfWidth - 0.92f;
@@ -6113,7 +6113,7 @@ venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * m
         if (burnoutTicks[idx] > 0) return;
         burnoutTicks[idx] = 360;
         ShowCallout("架势崩解 · 气绝！", 0.88f);
-        EmitHudSnapshot(true);
+        hudDirty = true;
     }
 
     private FighterInputState EvaluatePracticeDummyInput(SF4FighterController ai, SF4FighterController p1, float dist, int toward)
