@@ -42,8 +42,8 @@ var localPlayerSeat: Int = 0
         practiceDummyMode: DuelPracticeDummyMode = .stand,
         showFrameAdvantage: Bool = false,
         comboTrialId: Int = 0,
-        p1ModernControls: Bool = DuelControlPreferences.shared.controlStyle == .modern,
-        p2ModernControls: Bool = DuelControlPreferences.shared.p2ControlStyle == .modern,
+        p1ModernControls: Bool = false,
+        p2ModernControls: Bool = true,
         p2ControlMode: Int = 0,
         localPlayerSeat: Int = 0
     ) {
@@ -776,6 +776,8 @@ final class DuelUnityRuntime: ObservableObject {
             practiceDummyMode: practiceDummyMode,
             showFrameAdvantage: showFrameAdvantage,
             comboTrialId: comboTrialId,
+            p1ModernControls: DuelControlPreferences.shared.controlStyle == .modern,
+            p2ModernControls: DuelControlPreferences.shared.p2ControlStyle == .modern,
             p2ControlMode: pendingP2ControlMode,
             localPlayerSeat: pendingLocalSeat
         )
