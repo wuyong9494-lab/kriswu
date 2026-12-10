@@ -1197,82 +1197,78 @@ private struct UnityFighterGaugeView: View, Equatable {
                 }
             }
 
-            // SF4 Health Bar + Delayed Gold Drain + White Impact Hit-Flash (GPU scaleEffect — 0 GeometryReaders!)
-            ZStack {
-                Capsule().fill(.black.opacity(0.72))
-                Capsule()
-                    .fill(Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.92))
-                    .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
-                Capsule()
-                    .fill(LinearGradient(
-                        colors: hpCritical
-                            ? [Color(red: 0.98, green: 0.14, blue: 0.16), Color(red: 1.0, green: 0.44, blue: 0.16)]
-                            : [Color(red: 0.86, green: 0.20, blue: 0.20), Color(red: 0.98, green: 0.64, blue: 0.22)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ))
-                    .scaleEffect(x: max(0.0001, hpRatio), y: 1, anchor: anchor)
-                if hitFlash > 0.01 {
-                    Capsule()
-                        .fill(Color.white.opacity(hitFlash * 0.78))
-                        .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
-                }
-            }
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(
-                    hpCritical
-                        ? Color(red: 1.0, green: 0.28, blue: 0.22).opacity(0.92)
-                        : (hitFlash > 0.1 ? Color.white.opacity(0.85) : Color.white.opacity(0.32)),
-                    lineWidth: hpCritical ? 1.5 : 1.0
-                )
-            )
-            .shadow(color: hpCritical ? Color(red: 1.0, green: 0.18, blue: 0.16).opacity(0.55) : .clear, radius: hpCritical ? 6 : 0, x: 0, y: 0)
-            .frame(height: 12.5)
-
-            // Guard Integrity Meter (silver-gold -> warning crimson when near Guard Break)
-            ZStack {
-                Capsule().fill(.black.opacity(0.52))
-                Capsule()
-                    .fill(guardDanger ? Color(red: 1.0, green: 0.26, blue: 0.22) : Color(red: 0.88, green: 0.84, blue: 0.72))
-                    .scaleEffect(x: max(0.0001, guardRatio), y: 1, anchor: anchor)
-            }
-            .clipShape(Capsule())
-            .frame(height: 3.5)
-
-            // Shadow Energy Bar (blue -> bright cyan at 50% unlock -> blazing ice-white at 100% Ultimate)
-            ZStack {
-                Capsule().fill(.black.opacity(0.60))
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: (ultReady || shadowActive)
-                                ? [Color(red: 0.24, green: 0.90, blue: 1.0), Color(red: 0.94, green: 0.99, blue: 1.0)]
-                                : (shadowSkillReady
-                                    ? [Color(red: 0.22, green: 0.68, blue: 1.0), Color(red: 0.44, green: 0.94, blue: 1.0)]
-                                    : [Color(red: 0.16, green: 0.48, blue: 0.90), Color(red: 0.30, green: 0.76, blue: 0.98)]),
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .scaleEffect(x: max(0.0001, energyRatio), y: 1, anchor: anchor)
-                Rectangle()
-                    .fill(Color.white.opacity(shadowSkillReady ? 0.68 : 0.34))
-                    .frame(width: 1.2)
-            }
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(
-                    (ultReady || shadowActive)
-                        ? Color(red: 0.48, green: 0.96, blue: 1.0).opacity(0.92)
-                        : (shadowSkillReady ? Color(red: 0.36, green: 0.86, blue: 1.0).opacity(0.52) : .clear),
-                    lineWidth: (ultReady || shadowActive) ? 1.1 : 0.7
-                )
-            )
-            .shadow(color: (ultReady || shadowActive) ? Color(red: 0.34, green: 0.90, blue: 1.0).opacity(0.45) : .clear, radius: (ultReady || shadowActive) ? 5 : 0, x: 0, y: 0)
-            .frame(height: 6.5)
+            hpBarView(anchor: anchor, hpCritical: hpCritical)
+            guardBarView(anchor: anchor, guardRatio: guardRatio, guardDanger: guardDanger)
+            energyBarView(anchor: anchor, energyRatio: energyRatio, shadowSkillReady: shadowSkillReady)
         }
         .allowsHitTesting(false)
+    }
+
+    private func hpBarView(anchor: UnitPoint, hpCritical: Bool) -> some View {
+        let fillColors: [Color] = hpCritical
+            ? [Color(red: 0.98, green: 0.14, blue: 0.16), Color(red: 1.0, green: 0.44, blue: 0.16)]
+            : [Color(red: 0.86, green: 0.20, blue: 0.20), Color(red: 0.98, green: 0.64, blue: 0.22)]
+        let borderColor: Color = hpCritical
+            ? Color(red: 1.0, green: 0.28, blue: 0.22).opacity(0.95)
+            : (hitFlash > 0.1 ? Color.white.opacity(0.85) : Color.white.opacity(0.32))
+        let borderWidth: CGFloat = hpCritical ? 1.6 : 1.0
+        return ZStack {
+            Capsule().fill(Color.black.opacity(0.72))
+            Capsule()
+                .fill(Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.92))
+                .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
+            Capsule()
+                .fill(LinearGradient(colors: fillColors, startPoint: .leading, endPoint: .trailing))
+                .scaleEffect(x: max(0.0001, hpRatio), y: 1, anchor: anchor)
+            if hitFlash > 0.01 {
+                Capsule()
+                    .fill(Color.white.opacity(hitFlash * 0.78))
+                    .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
+            }
+        }
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(borderColor, lineWidth: borderWidth))
+        .frame(height: 12.5)
+    }
+
+    private func guardBarView(anchor: UnitPoint, guardRatio: Double, guardDanger: Bool) -> some View {
+        let fillColor: Color = guardDanger
+            ? Color(red: 1.0, green: 0.26, blue: 0.22)
+            : Color(red: 0.88, green: 0.84, blue: 0.72)
+        return ZStack {
+            Capsule().fill(Color.black.opacity(0.52))
+            Capsule()
+                .fill(fillColor)
+                .scaleEffect(x: max(0.0001, guardRatio), y: 1, anchor: anchor)
+        }
+        .clipShape(Capsule())
+        .frame(height: 3.5)
+    }
+
+    private func energyBarView(anchor: UnitPoint, energyRatio: Double, shadowSkillReady: Bool) -> some View {
+        let glowing = ultReady || shadowActive
+        let fillColors: [Color] = glowing
+            ? [Color(red: 0.24, green: 0.90, blue: 1.0), Color(red: 0.94, green: 0.99, blue: 1.0)]
+            : (shadowSkillReady
+                ? [Color(red: 0.22, green: 0.68, blue: 1.0), Color(red: 0.44, green: 0.94, blue: 1.0)]
+                : [Color(red: 0.16, green: 0.48, blue: 0.90), Color(red: 0.30, green: 0.76, blue: 0.98)])
+        let borderColor: Color = glowing
+            ? Color(red: 0.48, green: 0.96, blue: 1.0).opacity(0.95)
+            : (shadowSkillReady ? Color(red: 0.36, green: 0.86, blue: 1.0).opacity(0.52) : Color.clear)
+        let borderWidth: CGFloat = glowing ? 1.25 : 0.7
+        let dividerOpacity: Double = shadowSkillReady ? 0.68 : 0.34
+        return ZStack {
+            Capsule().fill(Color.black.opacity(0.60))
+            Capsule()
+                .fill(LinearGradient(colors: fillColors, startPoint: .leading, endPoint: .trailing))
+                .scaleEffect(x: max(0.0001, energyRatio), y: 1, anchor: anchor)
+            Rectangle()
+                .fill(Color.white.opacity(dividerOpacity))
+                .frame(width: 1.2)
+        }
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(borderColor, lineWidth: borderWidth))
+        .frame(height: 6.5)
     }
 
     private var reviveSigil: some View {

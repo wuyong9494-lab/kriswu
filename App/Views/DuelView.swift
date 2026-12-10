@@ -5212,9 +5212,10 @@ struct DuelWeaponControls: UIViewRepresentable {
         }
         mix(energy)
         mix(ultReady ? 1 : 0)
+        let quantTenths: Int = rangedCdTenths >= 10 ? ((rangedCdTenths + 9) / 10) * 10 : rangedCdTenths
         mix(rangedCdPct / 10) // Quantize cooldown ring smoothly (~10 steps)
         mix(rangedCdPct == 0 ? 1 : 0)
-        mix(rangedCdTenths >= 10 ? ((rangedCdTenths + 9) / 10) * 10 : rangedCdTenths)
+        mix(quantTenths)
         mix(shadowActive ? 1 : 0)
         mix(beastForm ? 1 : 0)
         mix(iaidoPct / 5)
