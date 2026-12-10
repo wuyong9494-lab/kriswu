@@ -136,7 +136,7 @@ namespace BladeRift.SF4
             bloom.intensity.Override(0.54f);
             bloom.scatter.Override(0.64f);
             bloom.highQualityFiltering.Override(false);
-            bloom.maxIterations.Override(4);
+            bloom.maxIterations.Override(3);
 
             chroma = profile.Add<ChromaticAberration>(true);
             chroma.intensity.Override(0f);
@@ -413,14 +413,14 @@ namespace BladeRift.SF4
 
         public void TriggerPhase2Ultimate(int casterIndex, float facing, HeroId hero)
         {
-            ultimateFreezeRemaining = 0.42f;
+            ultimateFreezeRemaining = 0.32f;
             ultimateOrbitActive = true;
             ultimateOrbitElapsed = 0f;
-            ultimateOrbitDuration = 1.68f;
+            ultimateOrbitDuration = 1.48f;
             ultimateCasterIdx = casterIndex;
             ultimateDir = facing >= 0 ? 1f : -1f;
-            slowMoScale = 0.22f;
-            slowMoRemaining = 0.96f;
+            slowMoScale = 0.35f;
+            slowMoRemaining = 0.65f;
             impactPulse = 1.0f;
             chromaPulse = 0.88f;
             fovPunch = 3.8f;

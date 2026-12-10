@@ -19,9 +19,9 @@ namespace BladeRift.SF4
     {
         public HeroId Hero { get; private set; }
         public int SideIndex { get; private set; }
-        public int Health { get; set; } = 5400;
+        public int Health { get; set; } = 8100;
         public int BaseMaxHealth { get; private set; } = 8100;
-        public int MaxHealth { get; private set; } = 5400;
+        public int MaxHealth { get; private set; } = 8100;
         public void SetMaxHealthForMatch(int maxHp)
         {
             MaxHealth = Mathf.Clamp(maxHp, 1000, 40000);
@@ -32,7 +32,16 @@ namespace BladeRift.SF4
         public float Facing { get; set; } = 1f;
         public Vector3 Velocity { get; set; }
 
-        public MoveId CurrentMove { get; set; } = MoveId.None;
+        private MoveId currentMove = MoveId.None;
+        public MoveId CurrentMove
+        {
+            get => currentMove;
+            set
+            {
+                currentMove = value;
+                if (value != MoveId.Phase2Ultimate) ShunGokuLocked = false;
+            }
+        }
         public int MoveAge { get; set; }
         public int MoveHitsLanded { get; set; }
         public bool MoveConnected { get; set; }

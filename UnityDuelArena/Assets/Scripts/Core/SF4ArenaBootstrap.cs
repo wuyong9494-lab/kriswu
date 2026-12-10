@@ -60,12 +60,12 @@ namespace BladeRift.SF4
         private static void UpdateRenderScaleForScreen(bool tvCast60Mode)
         {
 #if !UNITY_EDITOR && UNITY_IOS
-            // Crisp ~1008p render target on 3x Retina Pro iPhones (sharp armor silhouettes & thin sparks at locked 60fps!)
+            // Balanced ~840p HDR render target on 3x Retina iPhones (~31% less fillrate & thermal load vs 1008p -> locked 60fps during heavy VFX!)
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
             {
                 int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
-                float targetH = tvCast60Mode ? 1040f : 1008f;
-                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.72f, 1.00f);
+                float targetH = tvCast60Mode ? 960f : 840f;
+                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.65f, 1.00f);
             }
 #else
             _ = tvCast60Mode;
@@ -128,6 +128,7 @@ namespace BladeRift.SF4
             propsDirector?.ClearProps();
             if (stageContainer != null) { stageContainer.SetActive(false); Destroy(stageContainer); stageContainer = null; }
             if (fighterContainer != null) { fighterContainer.SetActive(false); Destroy(fighterContainer); fighterContainer = null; }
+            if (SF4NativeBridge.Instance != null) SF4NativeBridge.Instance.IsMatchActive = false;
             DisposeActiveGltfs();
             Resources.UnloadUnusedAssets();
         }
@@ -257,7 +258,8 @@ namespace BladeRift.SF4
                     return;
                 }
 
-                combatEngine.BeginMatch(cfg, p1, p2, hitFeel, vfxPool, stageAtmosphere, propsDirector, prewarmFrames: 3);
+                if (SF4NativeBridge.Instance != null) SF4NativeBridge.Instance.IsMatchActive = true;
+                combatEngine.BeginMatch(cfg, p1, p2, hitFeel, vfxPool, stageAtmosphere, propsDirector, prewarmFrames: 5);
             }
             catch (Exception ex)
             {

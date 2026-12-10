@@ -1416,7 +1416,9 @@ namespace BladeRift.SF4
                 ? propsDirector.GetCompanion(0).MaxCooldownTicks
                 : (p1.Hero == HeroId.LiuQuanwei && p1.IsBeastForm ? 95 : RangedCooldownMax);
             int rangedCdPct = Mathf.Clamp(Mathf.RoundToInt(rangedCdTicks * 100f / Mathf.Max(1, rangedCdMax)), 0, 100);
-            int rangedCdSecTenths = Mathf.Clamp(Mathf.CeilToInt(rangedCdTicks / 6f), 0, 99);
+            int rangedCdSecTenths = rangedCdTicks >= 60
+                ? Mathf.Clamp(Mathf.CeilToInt(rangedCdTicks / 60f) * 10, 10, 99)
+                : Mathf.Clamp(Mathf.CeilToInt(rangedCdTicks / 12f) * 2, 0, 10);
 
             int p1IaidoPct = p1.Hero == HeroId.WuYong && p1.IaidoChargeTicks > 0
                 ? Mathf.Clamp(Mathf.RoundToInt(p1.IaidoChargeTicks * 100f / 30f), 0, 100)
@@ -1504,7 +1506,7 @@ namespace BladeRift.SF4
             return a.p1Hp == b.p1Hp && a.p2Hp == b.p2Hp
                 && a.p1Energy == b.p1Energy && a.p2Energy == b.p2Energy
                 && a.p1Guard / 25 == b.p1Guard / 25 && a.p2Guard / 25 == b.p2Guard / 25
-                && a.p1RangedCd / 4 == b.p1RangedCd / 4 && a.p1RangedCdSecTenths == b.p1RangedCdSecTenths
+                && a.p1RangedCd / 10 == b.p1RangedCd / 10 && a.p1RangedCdSecTenths == b.p1RangedCdSecTenths
                 && a.p1UltReady == b.p1UltReady && a.p2UltReady == b.p2UltReady
                 && a.p1ShadowActive == b.p1ShadowActive && a.p2ShadowActive == b.p2ShadowActive
                 && a.p1BeastForm == b.p1BeastForm && a.p2BeastForm == b.p2BeastForm
@@ -2546,11 +2548,8 @@ namespace BladeRift.SF4
                 Vector3 chestPt = f.ChestTransform != null ? f.ChestTransform.position : (f.transform.position + Vector3.up * 1.12f);
                 vfxPool?.SpawnHyperArmorPulse(chestPt);
             }
-            // Plan C: Spectral afterimage burst on high-speed Dash / Roll evasion (0-GC BakeMesh slot!)
-            if ((data.IsDash || data.IsRoll) && f.MoveAge == 3)
-            {
-                vfxPool?.SpawnAfterimage(f.PrimaryBodySkinnedMesh, SF4HeroCatalog.SignatureHdrColor(f.Hero) * 1.25f, 0.22f);
-            }
+            // Routine dashes/rolls skip synchronous BakeMesh afterimage to eliminate per-dash CPU skinning spikes
+            // (afterimages stay reserved for ultimates, perfect evade, riposte, tech roll & switch cancels).
             // Plan C P1: Sun Deng 如意金箍棒 live dynamic extension (bone + hitbox capsule scale smoothly across active frames!)
             if (f.Hero == HeroId.SunDeng)
             {
@@ -4726,7 +4725,7 @@ namespace BladeRift.SF4
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
                 bool lowBlockedByCrouch = data.isLow && def.IsCrouching && !atk.MoveStartedAirborne;
                 bool lowVsStanding = data.isLow && !def.IsCrouching && !atk.MoveStartedAirborne;
-                int baseDrain = (data.move == MoveId.Heavy || data.move == MoveId.Finisher) ? 420 : 140;
+                int baseDrain = (data.move == MoveId.Heavy || data.move == MoveId.Finisher) ? 420 : (data.isPhase2Ultimate ? 190 : 140);
                 int rawDrain = lowBlockedByCrouch ? 0 : (lowVsStanding ? baseDrain * 2 : baseDrain);
                 float crimsonEdgeMult = (atkIdx == 0 && HasPlayerRelic(RelicCrimsonEdge)) ? 1.50f : 1.0f;
                 int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult * crimsonEdgeMult);
@@ -4826,7 +4825,8 @@ namespace BladeRift.SF4
                 float defEnMultBlk = talents[defIdx].energyGainMult
                     * (defIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f)
                     * (defIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
-                atk.Energy = Mathf.Min(100, atk.Energy + Mathf.RoundToInt(10 * atkEnMultBlk * EnergyGainScale));
+                int atkBlkBase = (data.isShadowSkill || data.isPhase2Ultimate) ? 0 : 10;
+                atk.Energy = Mathf.Min(100, atk.Energy + Mathf.RoundToInt(atkBlkBase * atkEnMultBlk * EnergyGainScale));
                 def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt(8 * defEnMultBlk * EnergyGainScale));
                 return false;
             }
@@ -4968,6 +4968,10 @@ namespace BladeRift.SF4
             }
             else
             {
+                if (def.Hero == HeroId.XuXiao && def.CurrentMove != MoveId.None)
+                {
+                    propsDirector?.CancelChain(defIdx);
+                }
                 def.CurrentMove = MoveId.None;
                 def.QueuedNextCombo = false;
                 def.IsGuarding = false;

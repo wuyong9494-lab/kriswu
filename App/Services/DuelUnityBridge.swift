@@ -1022,10 +1022,10 @@ final class DuelUnityRuntime: ObservableObject {
             DuelRiftTowerStore.shared.recordFloorOutcome(
                 won: won,
                 remainingHealth: hud?.p1Hp ?? 0,
-                maxHealth: max(1, hud?.p1MaxHp ?? 5400),
+                maxHealth: max(1, hud?.p1MaxHp ?? 8100),
                 parries: parries,
                 guardBreaks: 0,
-                damage: max(0, (hud?.p2MaxHp ?? 5400) - (hud?.p2Hp ?? 0))
+                damage: max(0, (hud?.p2MaxHp ?? 8100) - (hud?.p2Hp ?? 0))
             )
         } else {
             DuelRiftTowerStore.shared.recordStandardMatch(hero: setup.hero, won: won, parries: parries)
@@ -1471,8 +1471,8 @@ struct DuelUnityHudOverlay: View {
 
     private var snap: DuelUnityHudSnapshot {
         unity.latestHud ?? DuelUnityHudSnapshot(
-            p1Hp: 5400, p1MaxHp: 5400, p1Energy: 0, p1Guard: 1000, p1UltReady: false,
-            p2Hp: 5400, p2MaxHp: 5400, p2Energy: 0, p2Guard: 1000,
+            p1Hp: 8100, p1MaxHp: 8100, p1Energy: 0, p1Guard: 1000, p1UltReady: false,
+            p2Hp: 8100, p2MaxHp: 8100, p2Energy: 0, p2Guard: 1000,
             p1Wins: 0, p2Wins: 0, roundNumber: 1, roundTimeSeconds: 99,
             comboHits: 0, banner: "", matchOver: false, winnerIndex: -1
         )
@@ -1681,7 +1681,8 @@ struct DuelUnityHudOverlay: View {
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.92), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
         }
         .allowsHitTesting(loadingTimedOut)
         .task(id: unity.latestHud == nil) {
@@ -2538,8 +2539,7 @@ struct DuelUnityHudOverlay: View {
                             endPoint: .bottom
                         )
                     )
-                    .shadow(color: .black.opacity(0.95), radius: 4, x: 0, y: 2.5)
-                    .shadow(color: accent.opacity(0.72), radius: 14, x: 0, y: 0)
+                    .shadow(color: .black.opacity(0.95), radius: 3, x: 0, y: 2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
                     .padding(.horizontal, 24)
@@ -2554,9 +2554,8 @@ struct DuelUnityHudOverlay: View {
                 .foregroundStyle(accent)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 6)
-                .background(.black.opacity(0.78), in: Capsule())
-                .overlay(Capsule().stroke(accent.opacity(0.80), lineWidth: 1.25))
-                .shadow(color: accent.opacity(0.50), radius: 10, x: 0, y: 0)
+                .background(.black.opacity(0.82), in: Capsule())
+                .overlay(Capsule().stroke(accent.opacity(0.85), lineWidth: 1.25))
                 .allowsHitTesting(false)
         }
     }
@@ -2624,9 +2623,8 @@ struct DuelUnityHudOverlay: View {
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 6)
-        .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(stroke, lineWidth: 1.15))
-        .shadow(color: tier.1.opacity(0.32), radius: 8, x: 0, y: 0)
         .scaleEffect(popScale)
         .allowsHitTesting(false)
     }

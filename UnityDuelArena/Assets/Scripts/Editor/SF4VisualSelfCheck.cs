@@ -1385,6 +1385,7 @@ namespace BladeRift.SF4.Editor
             foreach (var (hero, beast) in ultCases)
             {
                 using var h = new TestHarness(hero, HeroId.SunDeng, assetRoot);
+                bool unblockableUlt = hero == HeroId.WuYong;
                 foreach (float sep in new[] { 0.90f, 1.35f, 2.20f })
                 {
                     h.PrepareCleanBout(sep, p1Energy: 100, p1Beast: beast);
@@ -1395,6 +1396,12 @@ namespace BladeRift.SF4.Editor
                     for (int t = 0; t < 165; t++)
                     {
                         var p1In = t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default;
+                        // Blockable ultimates (XuXiao/SunDeng/LiuQuanwei) are tested against an unblocking defender here;
+                        // guarding / parrying counterplay is explicitly verified in Test 4c below.
+                        if (!unblockableUlt && t <= 72)
+                        {
+                            h.P2.GuardLockoutTicks = Mathf.Max(h.P2.GuardLockoutTicks, 2);
+                        }
                         h.Engine.StepDeterministicFixedTick(p1In, default);
                         if (h.P2.Health < prevHp) { hitCount++; prevHp = h.P2.Health; }
                         if (h.P2.KnockdownTicks > 0 || h.P2.Health <= 0) sawKd = true;
@@ -1404,6 +1411,64 @@ namespace BladeRift.SF4.Editor
                         errors.Add($"Phase2Ultimate({hero} @ {sep:F2}m) FAILED: dmg={dmg}, hits={hitCount}, kd={sawKd} (expected dmg>0, hits>=2, kd=true)!");
                 }
                 Debug.Log($"[SF4AutoTest] 4. Phase2Ultimate multi-range (0.90/1.35/2.20m) verified for {hero}");
+            }
+
+            // 4c. Ultimate counterplay: blockable ultimates (XuXiao/SunDeng/Liu) chip-only on guard, parryable on fresh guard, and interruptible during startup
+            foreach (var (hero, beast) in new[] { (HeroId.XuXiao, false), (HeroId.SunDeng, false), (HeroId.LiuQuanwei, true) })
+            {
+                using var h = new TestHarness(hero, HeroId.WuYong, assetRoot);
+                // (i) Guarding defender blocks the ultimate: takes reduced chip (<500) and NO knockdown
+                h.PrepareCleanBout(1.35f, p1Energy: 100, p1Beast: beast);
+                int hpBlk = h.P2.Health;
+                bool kdBlk = false;
+                for (int t = 0; t < 130; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default;
+                    var p2In = new FighterInputState { guardHeld = true };
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (h.P2.KnockdownTicks > 0) kdBlk = true;
+                }
+                int blkDmg = hpBlk - h.P2.Health;
+                if (blkDmg <= 0 || blkDmg >= 500 || kdBlk)
+                    errors.Add($"UltBlockCounterplay({hero}) FAILED: blkDmg={blkDmg}, kd={kdBlk} (expected 0<blkDmg<500 chip, kd=False)!");
+            }
+            // (ii) Fresh-edge guard at active onset parries XuXiao ultimate (0 dmg, attacker stunned)
+            using (var h = new TestHarness(HeroId.XuXiao, HeroId.WuYong, assetRoot))
+            {
+                h.PrepareCleanBout(1.20f, p1Energy: 100);
+                int hpParry = h.P2.Health;
+                bool sawParryStun = false;
+                for (int t = 0; t < 80; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default;
+                    int age = h.P1.CurrentMove == MoveId.Phase2Ultimate ? h.P1.MoveAge : -1;
+                    // Neutral auto-guard blocks tick 18 chain without starting ParryCooldown; drop guard at 22..31, fresh-press guard at 32 for 8f parry covering tick 34!
+                    FighterInputState p2In = age >= 32
+                        ? new FighterInputState { guardHeld = true }
+                        : (age >= 22 ? new FighterInputState { moveX = -1 } : default);
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (t > 20 && h.P1.StunTicks >= 20 && h.P1.CurrentMove == MoveId.None) sawParryStun = true;
+                }
+                if (!sawParryStun || h.P2.Health != hpParry)
+                    errors.Add($"UltParryCounterplay(XuXiao) FAILED: sawParryStun={sawParryStun}, dmg={hpParry - h.P2.Health} (expected parry stun & 0 dmg)!");
+            }
+            // (iii) Fast jab after 8f invuln interrupts WuYong ultimate cleanly during draw/dash startup
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot))
+            {
+                h.PrepareCleanBout(1.10f, p1Energy: 100);
+                int hpInt = h.P2.Health;
+                bool interrupted = false;
+                for (int t = 0; t < 70; t++)
+                {
+                    var p1In = t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default;
+                    int age = h.P1.CurrentMove == MoveId.Phase2Ultimate ? h.P1.MoveAge : -1;
+                    var p2In = age == 8 ? new FighterInputState { weaponPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                    if (t > 12 && h.P1.CurrentMove == MoveId.None && h.P1.StunTicks > 0 && !h.P1.ShunGokuLocked) interrupted = true;
+                }
+                if (!interrupted || h.P2.Health != hpInt)
+                    errors.Add($"UltInterruptCounterplay(WuYong) FAILED: interrupted={interrupted}, p2Dmg={hpInt - h.P2.Health} (expected clean interrupt & 0 p2 dmg)!");
+                Debug.Log("[SF4AutoTest] 4c. Ultimate counterplay (guard chip / perfect parry / startup jab interrupt) verified!");
             }
 
             // 4b. 瞬狱杀 counterplay: out-of-range whiff, jump escape, close-range catch lands all 5 sword beats

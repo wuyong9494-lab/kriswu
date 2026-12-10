@@ -1160,9 +1160,9 @@ namespace BladeRift.SF4
             }
             SpawnShockwaveDistortion(new Vector3(casterPos.x, 0.06f, casterPos.z), sig, maxScale: 1.55f, duration: 0.46f);
             SpawnGroundCraterDecal(new Vector3(casterPos.x, 0.02f, casterPos.z), 1.95f, 6.0f);
-            SpawnStoneDebris(new Vector3(casterPos.x, 0.05f, casterPos.z), 0f, 10, 1.1f);
+            SpawnStoneDebris(new Vector3(casterPos.x, 0.05f, casterPos.z), 0f, 6, 1.1f);
             SpawnSparkImpact(casterPos + Vector3.up * 1.14f, sig, scale: 1.25f, duration: 0.42f, heavy: true);
-            SpawnShadowSmokePlume(casterPos + Vector3.up * 1.0f, sig, smokeCount: 10, emberCount: 16, spreadRadius: 0.78f);
+            SpawnShadowSmokePlume(casterPos + Vector3.up * 1.0f, sig, smokeCount: 6, emberCount: 10, spreadRadius: 0.78f);
             if (hero == HeroId.XuXiao || hero == HeroId.LiuQuanwei)
             {
                 SpawnLightning(casterPos + Vector3.up * 1.38f, sig, heightScale: 2.65f, duration: 0.48f);

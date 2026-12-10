@@ -356,9 +356,25 @@ namespace BladeRift.SF4
             }
         }
 
+        public bool IsMatchActive { get; set; }
+        private bool pendingMemorySweep;
+
         public void HandleMemoryWarning(string _)
         {
-            // Async asset sweep without synchronous stop-the-world GC.Collect() mid-combat!
+            // Never trigger Resources.UnloadUnusedAssets() mid-combat (10-50ms main-thread hitch on iOS).
+            if (IsMatchActive)
+            {
+                pendingMemorySweep = true;
+                return;
+            }
+            pendingMemorySweep = false;
+            Resources.UnloadUnusedAssets();
+        }
+
+        public void FlushDeferredMemorySweep()
+        {
+            if (!pendingMemorySweep) return;
+            pendingMemorySweep = false;
             Resources.UnloadUnusedAssets();
         }
 

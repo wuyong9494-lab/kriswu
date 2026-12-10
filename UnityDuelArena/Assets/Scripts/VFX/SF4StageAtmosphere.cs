@@ -239,7 +239,7 @@ namespace BladeRift.SF4
             shadowAccentLight.range = 10f;
             shadowAccentLight.intensity = 0f;
             shadowAccentLight.shadows = LightShadows.None;
-            shadowAccentLight.enabled = false;
+            shadowAccentLight.enabled = true;
         }
 
         private void RebuildStageLocalLights(StageThemeId theme)
