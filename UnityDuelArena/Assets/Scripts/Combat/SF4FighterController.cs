@@ -20,7 +20,13 @@ namespace BladeRift.SF4
         public HeroId Hero { get; private set; }
         public int SideIndex { get; private set; }
         public int Health { get; set; } = 5400;
+        public int BaseMaxHealth { get; private set; } = 5400;
         public int MaxHealth { get; private set; } = 5400;
+        public void SetMaxHealthForMatch(int maxHp)
+        {
+            MaxHealth = Mathf.Clamp(maxHp, 1000, 40000);
+            Health = MaxHealth;
+        }
         public int GuardMeter { get; set; } = 1000;
         public int Energy { get; set; } = 0;
         public float Facing { get; set; } = 1f;
@@ -162,6 +168,7 @@ namespace BladeRift.SF4
             public readonly List<Material> uniqueMaterials = new();
             public readonly List<Material> weaponMaterials = new();
             public readonly List<Material> beastVeinMaterials = new();
+            public SkinnedMeshRenderer primarySkinnedMesh;
             public List<SF4SpringBone.ClothJoint> springJoints;
             public Transform pelvisBone;
             public Vector3 pelvisRestLocalPos;
@@ -361,6 +368,7 @@ namespace BladeRift.SF4
         public Transform ChestTransform => chestBone != null ? chestBone : spineBone;
         public Transform PelvisTransform => pelvisBone;
         public Transform HeadTransform => headBone;
+        public SkinnedMeshRenderer PrimaryBodySkinnedMesh { get; private set; }
         public GameObject PaladinCapeObject => paladinCapeGo;
         public float BaseGroundModelY => groundModelBaseY;
         public SF4BladeRibbonTrail ActiveBladeTrail => bladeTrail;
@@ -376,13 +384,14 @@ namespace BladeRift.SF4
             Hero = hero;
             SideIndex = sideIndex;
             savedRigMeta = rigMeta;
-            MaxHealth = hero switch
+            BaseMaxHealth = hero switch
             {
                 HeroId.XuXiao => 5800,
                 HeroId.WuYong => 5400,
                 HeroId.SunDeng => 5100,
                 _ => 5000
             };
+            MaxHealth = BaseMaxHealth;
             Health = MaxHealth;
             Facing = sideIndex == 0 ? 1f : -1f;
             facingYawOffsetDeg = rigMeta != null ? rigMeta.facingYawOffsetDeg : 0f;
@@ -2783,6 +2792,7 @@ namespace BladeRift.SF4
             var seenMats = new HashSet<Material>();
             var seenWeaponMats = new HashSet<Material>();
             var seenVeinMats = new HashSet<Material>();
+            int bestSmrVerts = -1;
             foreach (Renderer r in activeGo.GetComponentsInChildren<Renderer>(true))
             {
                 cache.renderers.Add(r);
@@ -2791,6 +2801,20 @@ namespace BladeRift.SF4
                     smr.updateWhenOffscreen = false;
                     // Generous 3.8x3.6x3.8m local bounds prevent culling during leaps, perch, knockdowns, or Beast claw lunges!
                     smr.localBounds = new Bounds(new Vector3(0f, 1.1f, 0f), new Vector3(3.8f, 3.6f, 3.8f));
+                    string smrLower = smr.name.ToLowerInvariant();
+                    if (!smrLower.Contains("cape") && !smrLower.Contains("head") && smr.sharedMesh != null)
+                    {
+                        int vc = smr.sharedMesh.vertexCount;
+                        if (vc > bestSmrVerts)
+                        {
+                            bestSmrVerts = vc;
+                            cache.primarySkinnedMesh = smr;
+                        }
+                    }
+                    else if (cache.primarySkinnedMesh == null && !smrLower.Contains("cape"))
+                    {
+                        cache.primarySkinnedMesh = smr;
+                    }
                 }
                 // Disable shadow casting on double-sided portrait head/neck meshes so Sun Deng & other heroes NEVER self-shadow dark blotches!
                 string rn = r.name.ToLowerInvariant();
@@ -2853,6 +2877,7 @@ namespace BladeRift.SF4
             activeWeaponMaterials.AddRange(cache.weaponMaterials);
             activeBeastVeinMaterials.Clear();
             activeBeastVeinMaterials.AddRange(cache.beastVeinMaterials);
+            PrimaryBodySkinnedMesh = cache.primarySkinnedMesh;
             materialStateInitialized = false;
             lastAppliedWeaponGlow = -1f;
             lastAppliedVeinPulse = -1f;

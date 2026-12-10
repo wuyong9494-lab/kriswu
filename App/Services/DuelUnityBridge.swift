@@ -14,14 +14,55 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
     let aiDifficulty: Int
     let tvCast60Mode: Bool
     let glbRootPath: String
+    // Plan C P2 pass-through fields (1:1 with Unity `MatchLaunchConfig`)
+    let p1TalentPacked: Int
+    let p2TalentPacked: Int
+    let riftFloor: Int
+    let riftBoss: Bool
+    let enemyHealthBps: Int
+    let enemyDamageBps: Int
+    let riftModifierMask: Int
+    let practiceMode: Bool
+    let practiceDummyMode: Int
+    let showFrameAdvantage: Bool
+    let comboTrialId: Int
 
-    init(setup: DuelSetup, tvCast60Mode: Bool) {
+    init(
+        setup: DuelSetup,
+        tvCast60Mode: Bool,
+        practiceDummyMode: DuelPracticeDummyMode = .stand,
+        showFrameAdvantage: Bool = false,
+        comboTrialId: Int = 0
+    ) {
         self.playerHero = Self.unityHeroIndex(setup.hero)
         self.opponentHero = Self.unityHeroIndex(setup.opponentHero)
         self.stageTheme = Self.unityStageIndex(setup.stageTheme)
         self.aiDifficulty = Self.unityDifficultyIndex(setup.difficulty)
         self.tvCast60Mode = tvCast60Mode
         self.glbRootPath = Bundle.main.resourceURL?.path ?? ""
+        self.p1TalentPacked = Int(setup.talents.indices.contains(0) ? setup.talents[0].packedByte : 0)
+        self.p2TalentPacked = Int(setup.talents.indices.contains(1) ? setup.talents[1].packedByte : 0)
+        self.riftFloor = setup.towerFloor?.floor ?? 0
+        self.riftBoss = setup.towerFloor?.isBoss ?? false
+        self.enemyHealthBps = setup.enemyHealthBps
+        self.enemyDamageBps = setup.enemyDamageBps
+        self.riftModifierMask = Self.computeRiftModifierMask(setup: setup)
+        self.practiceMode = setup.mode == .practice
+        self.practiceDummyMode = Int(practiceDummyMode.rawValue)
+        self.showFrameAdvantage = showFrameAdvantage || setup.mode == .practice
+        self.comboTrialId = comboTrialId
+    }
+
+    private static func computeRiftModifierMask(setup: DuelSetup) -> Int {
+        var mask = 0
+        if let floor = setup.towerFloor {
+            if floor.isBoss { mask |= 1 }        // bit0: enemy heavy/finisher hyper-armor
+            if floor.floor >= 6 { mask |= 2 }    // bit1: enemy +35% shadow energy gain
+        }
+        if setup.playerRelics.contains(.steelBastion) || setup.playerRelics.contains(.vampiricGuard) {
+            mask |= 4                            // bit2: player block chip immunity
+        }
+        return mask
     }
 
     private static func unityHeroIndex(_ hero: DuelGame.Hero) -> Int {
@@ -164,6 +205,13 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     let healAmt: Int
     let healTarget: Int
     let p1ThrowMode: Int
+    // Plan C HUD telemetry (backward-compatible decodeIfPresent defaults)
+    let p1FrameAdv: Int
+    let frameAdvSeq: Int
+    let p1HeroStacks: Int
+    let p2HeroStacks: Int
+    let p1IaidoTier: Int
+    let comboTrialStep: Int
 
     init(
         p1Hp: Int,
@@ -211,7 +259,13 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         healSeq: Int = 0,
         healAmt: Int = 0,
         healTarget: Int = 0,
-        p1ThrowMode: Int = 0
+        p1ThrowMode: Int = 0,
+        p1FrameAdv: Int = 0,
+        frameAdvSeq: Int = 0,
+        p1HeroStacks: Int = 0,
+        p2HeroStacks: Int = 0,
+        p1IaidoTier: Int = 0,
+        comboTrialStep: Int = -1
     ) {
         self.p1Hp = p1Hp
         self.p1MaxHp = p1MaxHp
@@ -259,6 +313,12 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         self.healAmt = healAmt
         self.healTarget = healTarget
         self.p1ThrowMode = p1ThrowMode
+        self.p1FrameAdv = p1FrameAdv
+        self.frameAdvSeq = frameAdvSeq
+        self.p1HeroStacks = p1HeroStacks
+        self.p2HeroStacks = p2HeroStacks
+        self.p1IaidoTier = p1IaidoTier
+        self.comboTrialStep = comboTrialStep
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -270,6 +330,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case banner, matchOver, winnerIndex
         case hitSeq, hitDmg, hitTarget, hitKind, hitScreenX, hitScreenY
         case healSeq, healAmt, healTarget, p1ThrowMode
+        case p1FrameAdv, frameAdvSeq, p1HeroStacks, p2HeroStacks, p1IaidoTier, comboTrialStep
     }
 
     init(from decoder: Decoder) throws {
@@ -320,6 +381,12 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         healAmt = try c.decodeIfPresent(Int.self, forKey: .healAmt) ?? 0
         healTarget = try c.decodeIfPresent(Int.self, forKey: .healTarget) ?? 0
         p1ThrowMode = try c.decodeIfPresent(Int.self, forKey: .p1ThrowMode) ?? 0
+        p1FrameAdv = try c.decodeIfPresent(Int.self, forKey: .p1FrameAdv) ?? 0
+        frameAdvSeq = try c.decodeIfPresent(Int.self, forKey: .frameAdvSeq) ?? 0
+        p1HeroStacks = try c.decodeIfPresent(Int.self, forKey: .p1HeroStacks) ?? 0
+        p2HeroStacks = try c.decodeIfPresent(Int.self, forKey: .p2HeroStacks) ?? 0
+        p1IaidoTier = try c.decodeIfPresent(Int.self, forKey: .p1IaidoTier) ?? 0
+        comboTrialStep = try c.decodeIfPresent(Int.self, forKey: .comboTrialStep) ?? -1
     }
 }
 
@@ -613,8 +680,20 @@ final class DuelUnityRuntime: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = isArenaMounted && !isMatchPaused && !over
     }
 
-    func launchMatch(setup: DuelSetup, tvCast60Mode: Bool) {
-        let payload = DuelUnityLaunchPayload(setup: setup, tvCast60Mode: tvCast60Mode)
+    func launchMatch(
+        setup: DuelSetup,
+        tvCast60Mode: Bool,
+        practiceDummyMode: DuelPracticeDummyMode = .stand,
+        showFrameAdvantage: Bool = false,
+        comboTrialId: Int = 0
+    ) {
+        let payload = DuelUnityLaunchPayload(
+            setup: setup,
+            tvCast60Mode: tvCast60Mode,
+            practiceDummyMode: practiceDummyMode,
+            showFrameAdvantage: showFrameAdvantage,
+            comboTrialId: comboTrialId
+        )
         matchEpoch &+= 1
         let epoch = matchEpoch
         recordedOutcomeEpoch = -1
@@ -1765,16 +1844,36 @@ struct DuelUnityHudOverlay: View {
 
     @ViewBuilder
     private var p1TacticalPillsRow: some View {
-        if snap.p1IaidoPct > 0 || snap.p1PerchPct > 0 || snap.p1WakeupReady {
+        let showFrameAdv = setup.mode == .practice && snap.frameAdvSeq > 0
+        if snap.p1IaidoPct > 0 || snap.p1PerchPct > 0 || snap.p1WakeupReady || snap.p1HeroStacks > 0 || showFrameAdv {
             HStack(spacing: 6) {
                 if snap.p1IaidoPct > 0 {
-                    tacticalPill("居合蓄力 \(snap.p1IaidoPct)%", color: Color(red: 1.0, green: 0.78, blue: 0.28))
+                    let tierLabel = snap.p1IaidoTier >= 3 ? "居合·极意" : (snap.p1IaidoTier == 2 ? "居合·二阶" : "居合蓄力")
+                    tacticalPill("\(tierLabel) \(snap.p1IaidoPct)%", color: Color(red: 1.0, green: 0.78, blue: 0.28))
                 }
                 if snap.p1PerchPct > 0 {
                     tacticalPill("腾云攀棍 \(snap.p1PerchPct)%", color: Color(red: 1.0, green: 0.86, blue: 0.38))
                 }
+                if snap.p1HeroStacks > 0 {
+                    let stackText: String = {
+                        switch setup.hero {
+                        case .wuYong: return "鬼印 ×\(snap.p1HeroStacks)"
+                        case .gale: return "圣焰战意 ×\(snap.p1HeroStacks)"
+                        case .ember: return "猴影连击 \(snap.p1HeroStacks)/4"
+                        case .liu: return "噬魂 ×\(snap.p1HeroStacks)"
+                        }
+                    }()
+                    tacticalPill(stackText, color: Color(red: 0.98, green: 0.62, blue: 0.32))
+                }
                 if snap.p1WakeupReady {
                     tacticalPill("受身反击就绪", color: Color(red: 0.44, green: 0.96, blue: 1.0))
+                }
+                if showFrameAdv {
+                    let advStr = snap.p1FrameAdv >= 0 ? "+\(snap.p1FrameAdv)F" : "\(snap.p1FrameAdv)F"
+                    let advCol = snap.p1FrameAdv >= 0
+                        ? Color(red: 0.42, green: 0.96, blue: 0.62)
+                        : Color(red: 1.0, green: 0.48, blue: 0.38)
+                    tacticalPill("帧数 \(advStr)", color: advCol)
                 }
                 Spacer()
             }
@@ -1799,6 +1898,8 @@ struct DuelUnityHudOverlay: View {
             || text.contains("K.O") || text.contains("击 倒") || text.contains("双杀")
             || text.contains("破 防") || text.contains("精准弹反") || text.contains("时间到")
             || text.contains("暗影化身") || text.contains("暗影兽")
+            || text.contains("一闪反击") || text.contains("影爆解围") || text.contains("拼 刀 胜")
+            || text.contains("无 伤 完 胜") || text.contains("绝 境 翻 盘")
     }
 
     @ViewBuilder

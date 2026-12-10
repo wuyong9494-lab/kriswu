@@ -114,10 +114,29 @@ namespace BladeRift.SF4
         private float hitStopBloomTimer;
         private bool sparksPausedForHitStop;
 
+        private sealed class AfterimageSlot
+        {
+            public GameObject go;
+            public MeshFilter filter;
+            public MeshRenderer renderer;
+            public Mesh mesh;
+            public Material mat;
+            public bool active;
+            public float age;
+            public float duration;
+        }
+
+        private readonly List<AfterimageSlot> afterimagePool = new();
+        private Material afterimagePrewarmMat;
+        public int ActiveAfterimageCount { get; private set; }
+
         private static readonly int ProgressProp = Shader.PropertyToID("_Progress");
         private static readonly int CoreColorProp = Shader.PropertyToID("_CoreColor");
         private static readonly int EdgeColorProp = Shader.PropertyToID("_EdgeColor");
         private static readonly int TintProp = Shader.PropertyToID("_Tint");
+        private static readonly int DissolveProp = Shader.PropertyToID("_Dissolve");
+        private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
+        private static readonly int BaseColorProp = Shader.PropertyToID("_BaseColor");
         private static readonly int RingTintProp = Shader.PropertyToID("_RingTint");
 
         public Texture2D SharedWispySmokeTexture => wispySmokeTex;
@@ -226,6 +245,7 @@ namespace BladeRift.SF4
             AllocatePool(fissurePool, "GroundFissure3D", fissureMesh, fissureMat, 6, freezeOnHitStop: false, slowOnUltFreeze: false);
             AllocatePool(groundDecalPool, "GroundCraterDecal", quadMesh, groundCraterMat, 8, freezeOnHitStop: false, slowOnUltFreeze: false);
             AllocateDebrisPool(24);
+            AllocateAfterimagePool(6, slashNoise);
 
             BuildGpuSparkShowerSystem();
             BuildGpuShadowAuraSystems();
@@ -291,7 +311,7 @@ namespace BladeRift.SF4
             {
                 slashMat, slashGashMat, shockRingMat, flashCoreMat, ringMat,
                 inkFlipbookMat, beamMat, fissureMat, groundCraterMat, debrisRockMat,
-                gpuSparkMat, gpuSmokeMat, gpuDustMat, gpuMotesMat
+                afterimagePrewarmMat, gpuSparkMat, gpuSmokeMat, gpuDustMat, gpuMotesMat
             };
             for (int i = 0; i < mats.Length; i++)
             {
@@ -322,6 +342,90 @@ namespace BladeRift.SF4
                 go.SetActive(false);
                 debrisPool.Add(new DebrisChip { go = go });
             }
+        }
+
+        private void AllocateAfterimagePool(int count, Texture2D noiseTex)
+        {
+            Shader sh = Shader.Find("BladeRift/URP/SF4_ShadowMistDissolve") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            afterimagePrewarmMat = new Material(sh) { name = "SF4_AfterimagePrewarm" };
+            if (afterimagePrewarmMat.HasProperty("_NoiseTex") && noiseTex != null) afterimagePrewarmMat.SetTexture("_NoiseTex", noiseTex);
+            if (afterimagePrewarmMat.HasProperty("_BaseColor")) afterimagePrewarmMat.SetColor(BaseColorProp, new Color(0.06f, 0.08f, 0.14f, 1f));
+            if (afterimagePrewarmMat.HasProperty("_RimColor")) afterimagePrewarmMat.SetVector(RimColorProp, new Vector4(0.45f, 1.95f, 2.85f, 1f));
+            if (afterimagePrewarmMat.HasProperty("_Dissolve")) afterimagePrewarmMat.SetFloat(DissolveProp, 0.35f);
+            if (afterimagePrewarmMat.HasProperty("_EdgeWidth")) afterimagePrewarmMat.SetFloat("_EdgeWidth", 0.14f);
+            if (afterimagePrewarmMat.HasProperty("_RimPower")) afterimagePrewarmMat.SetFloat("_RimPower", 2.1f);
+
+            for (int i = 0; i < count; i++)
+            {
+                var go = new GameObject($"SF4_Afterimage_{i}");
+                go.transform.SetParent(transform, false);
+                var mesh = new Mesh { name = $"SF4_AfterimageMesh_{i}" };
+                mesh.MarkDynamic();
+                var mf = go.AddComponent<MeshFilter>();
+                mf.sharedMesh = mesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                var mat = new Material(afterimagePrewarmMat) { name = $"SF4_AfterimageMat_{i}" };
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                go.SetActive(false);
+                afterimagePool.Add(new AfterimageSlot
+                {
+                    go = go, filter = mf, renderer = mr, mesh = mesh, mat = mat,
+                    active = false, age = 0f, duration = 0.24f
+                });
+            }
+        }
+
+        /// <summary>
+        /// Plan C 0-GC Spectral Afterimage: bakes the fighter's primary SkinnedMeshRenderer into a preallocated Mesh slot
+        /// using `SF4_ShadowMistDissolve` (obsidian core + HDR rim burn-away from dissolve 0.18 -> 1.0).
+        /// </summary>
+        public void SpawnAfterimage(SkinnedMeshRenderer smr, Color rimHdr, float duration = 0.24f)
+        {
+            if (smr == null || afterimagePool.Count == 0) return;
+            AfterimageSlot slot = null;
+            for (int i = 0; i < afterimagePool.Count; i++)
+            {
+                if (!afterimagePool[i].active) { slot = afterimagePool[i]; break; }
+                if (slot == null || afterimagePool[i].age > slot.age) slot = afterimagePool[i];
+            }
+            if (slot == null) return;
+            smr.BakeMesh(slot.mesh, true);
+            slot.mesh.RecalculateBounds();
+            slot.go.transform.position = smr.transform.position;
+            slot.go.transform.rotation = smr.transform.rotation;
+            slot.go.transform.localScale = Vector3.one;
+            if (slot.mat.HasProperty(RimColorProp)) slot.mat.SetVector(RimColorProp, ToLinearHdrVec(rimHdr));
+            if (slot.mat.HasProperty(DissolveProp)) slot.mat.SetFloat(DissolveProp, 0.18f);
+            slot.age = 0f;
+            slot.duration = Mathf.Clamp(duration, 0.08f, 0.65f);
+            if (!slot.active) ActiveAfterimageCount++;
+            slot.active = true;
+            slot.go.SetActive(true);
+        }
+
+        private void StepAfterimages(float dt)
+        {
+            if (dt <= 0f || ActiveAfterimageCount <= 0) return;
+            int alive = 0;
+            for (int i = 0; i < afterimagePool.Count; i++)
+            {
+                var slot = afterimagePool[i];
+                if (!slot.active) continue;
+                slot.age += dt;
+                if (slot.age >= slot.duration)
+                {
+                    slot.active = false;
+                    slot.go.SetActive(false);
+                    continue;
+                }
+                alive++;
+                float t = Mathf.Clamp01(slot.age / slot.duration);
+                float dissolve = Mathf.Lerp(0.18f, 1.02f, t * t);
+                if (slot.mat.HasProperty(DissolveProp)) slot.mat.SetFloat(DissolveProp, dissolve);
+            }
+            ActiveAfterimageCount = alive;
         }
 
         private void BuildGpuSparkShowerSystem()
@@ -1214,6 +1318,7 @@ namespace BladeRift.SF4
             StepList(fissurePool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
             StepList(groundDecalPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
             StepDebris(hitStopFrozen ? 0f : (ultTimeFrozen ? unscaledDt * 0.25f : unscaledDt));
+            StepAfterimages(hitStopFrozen ? 0f : (ultTimeFrozen ? unscaledDt * 0.35f : unscaledDt));
 
             if (!Application.isPlaying)
             {
@@ -1754,6 +1859,13 @@ namespace BladeRift.SF4
                 debrisPool[i].active = false;
                 if (debrisPool[i].go != null && debrisPool[i].go.activeSelf) debrisPool[i].go.SetActive(false);
             }
+            for (int i = 0; i < afterimagePool.Count; i++)
+            {
+                afterimagePool[i].active = false;
+                afterimagePool[i].age = 0f;
+                if (afterimagePool[i].go != null && afterimagePool[i].go.activeSelf) afterimagePool[i].go.SetActive(false);
+            }
+            ActiveAfterimageCount = 0;
             if (gpuSparkSystem != null) gpuSparkSystem.Clear(true);
             if (gpuShadowSmokeSystem != null) gpuShadowSmokeSystem.Clear(true);
             if (gpuShadowEmberSystem != null) gpuShadowEmberSystem.Clear(true);
@@ -1804,6 +1916,13 @@ namespace BladeRift.SF4
             DestroySafe(fissureMat);
             DestroySafe(groundCraterMat);
             DestroySafe(debrisRockMat);
+            DestroySafe(afterimagePrewarmMat);
+            for (int i = 0; i < afterimagePool.Count; i++)
+            {
+                DestroySafe(afterimagePool[i].mesh);
+                DestroySafe(afterimagePool[i].mat);
+            }
+            afterimagePool.Clear();
             DestroySafe(gpuSparkMat);
             DestroySafe(gpuSmokeMat);
             DestroySafe(gpuWispMat);

@@ -371,7 +371,7 @@ namespace BladeRift.SF4
             }
         }
 
-        public bool TriggerRaid(SF4FighterController owner, SF4FighterController target, SF4VFXPool vfx, bool bypassCooldown = false)
+        public bool TriggerRaid(SF4FighterController owner, SF4FighterController target, SF4VFXPool vfx, bool bypassCooldown = false, bool crossUp = false)
         {
             if ((!bypassCooldown && !IsRaidReady) || owner == null || target == null) return false;
             Phase = CompanionPhase.Windup;
@@ -379,8 +379,25 @@ namespace BladeRift.SF4
             strikeHitApplied = false;
             if (!bypassCooldown) cooldownTicks = MaxCooldownTicks;
             autoAmbushTicks = AutoAmbushCadenceTicks;
-            Facing = target.transform.position.x >= WorldX ? 1f : -1f;
-            vfx?.SpawnInkCloud(Root.transform.position + Vector3.up * 1.0f, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.90f, 1.45f, 0.45f);
+            if (crossUp)
+            {
+                // 影武者主动夹击: shadow-step cleanly BEHIND the opponent to set up a true left/right sandwich!
+                vfx?.SpawnInkCloud(Root.transform.position + Vector3.up * 1.0f, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.90f, 1.35f, 0.42f);
+                float behindX = Mathf.Clamp(target.transform.position.x + owner.Facing * 1.12f, -4.15f, 4.15f);
+                WorldX = behindX;
+                smoothedX = behindX;
+                currentZ = 0.08f;
+                simPos = new Vector3(behindX, 0f, currentZ);
+                prevSimPos = simPos;
+                Root.transform.position = simPos;
+                Facing = -owner.Facing;
+                Root.transform.rotation = Quaternion.Euler(0f, Facing >= 0f ? 90f : -90f, 0f);
+            }
+            else
+            {
+                Facing = target.transform.position.x >= WorldX ? 1f : -1f;
+            }
+            vfx?.SpawnInkCloud(Root.transform.position + Vector3.up * 1.0f, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 0.95f, 1.45f, 0.45f);
             return true;
         }
 

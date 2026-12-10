@@ -87,6 +87,12 @@ namespace BladeRift.SF4
         private readonly float[] pillarDuration = new float[2];
         private readonly float[] pillarAnchorX = new float[2];
 
+        private readonly float[] warhorseChargeTimer = new float[2];
+        private readonly float[] warhorseChargeDuration = new float[2];
+        private readonly float[] warhorseChargeX = new float[2];
+        private readonly float[] warhorseChargeDir = new float[2];
+        private readonly bool[] warhorseChargeImpactFired = new bool[2];
+
         private readonly bool[] introAudioFired = new bool[2];
         private readonly bool[] introBurstFired = new bool[2];
         private readonly bool[] introSlowMoFired = new bool[2];
@@ -109,6 +115,7 @@ namespace BladeRift.SF4
         public SF4LegionWarhorse GetWarhorse(int side) => (side >= 0 && side < 2) ? warhorses[side] : null;
         public GameObject GetMonkeyPillar(int side) => (side >= 0 && side < 2) ? pillars[side] : null;
         public ProceduralChainRig GetChain(int side) => (side >= 0 && side < 2) ? chains[side] : null;
+        public bool IsWarhorseChargeActive(int side) => side >= 0 && side < 2 && warhorseChargeTimer[side] > 0f;
 
         public async Task PreloadForFightersAsync(SF4FighterController p1, SF4FighterController p2, string assetRoot, Func<bool> isCancelled = null)
         {
@@ -294,6 +301,8 @@ namespace BladeRift.SF4
             for (int i = 0; i < 2; i++)
             {
                 warhorses[i]?.Hide();
+                warhorseChargeTimer[i] = 0f;
+                warhorseChargeImpactFired[i] = false;
                 chainTimer[i] = 0f;
                 chainSnagged[i] = false;
                 if (chains[i]?.root != null) chains[i].root.SetActive(false);
@@ -698,10 +707,30 @@ namespace BladeRift.SF4
 
         // MARK: - Live Combat Props (Retainer Raid, 26-Link Bezier Chain, Monkey Pillar, Liu Shadow Dart)
 
-        public bool TriggerWuYongRetainerRaid(int idx, SF4FighterController owner, SF4FighterController opp, SF4VFXPool vfx, bool bypassCooldown = false)
+        public bool TriggerWuYongRetainerRaid(int idx, SF4FighterController owner, SF4FighterController opp, SF4VFXPool vfx, bool bypassCooldown = false, bool crossUp = false)
         {
             if (companions[idx] == null) return false;
-            return companions[idx].TriggerRaid(owner, opp, vfx, bypassCooldown);
+            return companions[idx].TriggerRaid(owner, opp, vfx, bypassCooldown, crossUp);
+        }
+
+        /// <summary>Plan C P1: Summons Xu Xiao's preloaded spectral destrier for a 0.65s battlefield stampede charge.</summary>
+        public bool TriggerXuXiaoWarhorseCharge(int idx, SF4FighterController caster, SF4VFXPool vfx)
+        {
+            if (idx < 0 || idx >= 2 || caster == null) return false;
+            float dir = caster.Facing >= 0f ? 1f : -1f;
+            warhorseChargeDir[idx] = dir;
+            warhorseChargeX[idx] = Mathf.Clamp(caster.transform.position.x - dir * 2.25f, -4.65f, 4.65f);
+            warhorseChargeDuration[idx] = 0.66f;
+            warhorseChargeTimer[idx] = 0.66f;
+            warhorseChargeImpactFired[idx] = false;
+            if (warhorses[idx] != null)
+            {
+                warhorses[idx].PoseGallop(warhorseChargeX[idx], dir, 0f, dissolve: 0.35f);
+            }
+            Color emberGold = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
+            vfx?.SpawnShadowSmokePlume(new Vector3(warhorseChargeX[idx], 0.55f, 0.2f), emberGold, smokeCount: 8, emberCount: 12, spreadRadius: 0.45f);
+            SF4NativeBridge.Instance?.EmitSound("warhorseGallop", 0.90f, Mathf.Clamp(caster.transform.position.x / 4f, -0.7f, 0.7f));
+            return true;
         }
 
         public void TriggerXuXiaoChain(int idx, SF4FighterController caster, SF4FighterController target, bool snagged)
@@ -920,6 +949,39 @@ namespace BladeRift.SF4
                     {
                         d.active = false;
                         d.go.SetActive(false);
+                    }
+                }
+
+                // 5. Xu Xiao Plan C Spectral Warhorse Battlefield Charge (preloaded destrier gallops through with hoof embers!)
+                if (warhorseChargeTimer[i] > 0f)
+                {
+                    warhorseChargeTimer[i] -= dt;
+                    float dur = Mathf.Max(0.1f, warhorseChargeDuration[i]);
+                    float u = 1f - Mathf.Clamp01(warhorseChargeTimer[i] / dur);
+                    warhorseChargeX[i] += warhorseChargeDir[i] * 9.8f * dt;
+                    float dissolve = u < 0.16f
+                        ? Mathf.Lerp(0.65f, 0.08f, u / 0.16f)
+                        : (u > 0.72f ? Mathf.Lerp(0.08f, 1.0f, (u - 0.72f) / 0.28f) : 0.08f);
+                    if (warhorses[i] != null)
+                    {
+                        warhorses[i].PoseGallop(warhorseChargeX[i], warhorseChargeDir[i], u * 1.45f, dissolve);
+                    }
+                    if (vfx != null && (chainWaveFrame % 3 == 0))
+                    {
+                        vfx.SpawnFootworkDust(new Vector3(warhorseChargeX[i], 0.03f, 0.22f), -warhorseChargeDir[i], 0.92f);
+                    }
+                    if (!suppressPropHits && !warhorseChargeImpactFired[i] && opp != null
+                        && Mathf.Abs(opp.transform.position.x - warhorseChargeX[i]) < 0.95f)
+                    {
+                        warhorseChargeImpactFired[i] = true;
+                        Color ember = SF4HeroCatalog.SignatureHdrColor(HeroId.XuXiao);
+                        vfx?.SpawnGroundImpactDust(new Vector3(warhorseChargeX[i], 0.05f, 0f), ember, 1.35f, spawnCrater: false);
+                        vfx?.SpawnStoneDebris(new Vector3(warhorseChargeX[i], 0.05f, 0f), warhorseChargeDir[i], 6, 0.80f);
+                    }
+                    if (warhorseChargeTimer[i] <= 0f)
+                    {
+                        warhorseChargeTimer[i] = 0f;
+                        warhorses[i]?.Hide();
                     }
                 }
             }
