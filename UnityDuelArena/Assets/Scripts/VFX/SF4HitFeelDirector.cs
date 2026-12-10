@@ -461,12 +461,21 @@ namespace BladeRift.SF4
 
                     introElapsed += unscaledDt * IntroTimeScale;
 
+                    float titleEndTime = introRoundNumber == 1 ? 0.95f : 0.48f;
                     float gongTime = introRoundNumber == 1 ? Round1GongTime : 0.62f;
-                    if (introElapsed >= gongTime && introElapsed < activeIntroDuration)
+                    if (introElapsed < titleEndTime)
                     {
-                        ActiveBanner = "交锋！";
+                        ActiveBanner = $"第 {introRoundNumber} 回合";
                     }
-                    else if (introElapsed >= activeIntroDuration)
+                    else if (introElapsed < gongTime)
+                    {
+                        ActiveBanner = "";
+                    }
+                    else if (introElapsed < activeIntroDuration)
+                    {
+                        ActiveBanner = "交 锋！";
+                    }
+                    else
                     {
                         introActive = false;
                         introSlowMoRemaining = 0f;
