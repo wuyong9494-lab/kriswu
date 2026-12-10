@@ -1444,8 +1444,8 @@ namespace BladeRift.SF4.Editor
                     int age = h.P1.CurrentMove == MoveId.Phase2Ultimate ? h.P1.MoveAge : -1;
                     // Neutral auto-guard blocks tick 18 chain without starting ParryCooldown; drop guard at 22..31, fresh-press guard at 32 for 8f parry covering tick 34!
                     FighterInputState p2In = age >= 32
-                        ? new FighterInputState { guardHeld = true }
-                        : (age >= 22 ? new FighterInputState { moveX = -1 } : default);
+                        ? new FighterInputState { moveX = -1, guardHeld = true }
+                        : (age >= 22 ? new FighterInputState { moveX = -1 } : new FighterInputState { moveX = 1 });
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
                     if (t > 20 && h.P1.StunTicks >= 20 && h.P1.CurrentMove == MoveId.None) sawParryStun = true;
                 }
@@ -2731,7 +2731,7 @@ namespace BladeRift.SF4.Editor
                     FighterInputState p2In = default;
                     if (!sawRiposteWindow)
                     {
-                        p2In = t >= 8 ? new FighterInputState { guardHeld = true } : new FighterInputState { moveX = -1 };
+                        p2In = t >= 8 ? new FighterInputState { moveX = -1, guardHeld = true } : new FighterInputState { moveX = -1 };
                     }
                     else if (!firedRiposte && h.Engine.HitStopTicks == 0)
                     {
