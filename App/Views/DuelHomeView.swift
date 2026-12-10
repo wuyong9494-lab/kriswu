@@ -2333,7 +2333,7 @@ private struct DuelLobbySF6QuickModesBar: View {
                         .lineLimit(1)
                     Spacer()
                     Button("取消") {
-                        remoteService.cancelMatchmaking()
+                        remoteService.disconnect()
                     }
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.45))
