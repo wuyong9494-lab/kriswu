@@ -1066,6 +1066,12 @@ final class DuelUnityRuntime: ObservableObject {
         default: pattern = .heavyImpact
         }
         DuelHapticsEngine.shared.play(pattern, intensity: intensity)
+        DuelBladeHapticsEngine.shared.playForUnityStyle(style: style, intensity: intensity)
+        if style == 3 {
+            DuelFeaturedCoordinator.shared.reportAchievement(.firstFixedParry)
+        } else if style == 4 {
+            DuelFeaturedCoordinator.shared.reportAchievement(.wallSplatFinisher)
+        }
     }
 
     fileprivate func handleSoundEvent(cueRaw: String, volume: Float, pan: Float, pitchScale: Float = 1.0) {
