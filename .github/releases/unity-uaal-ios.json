@@ -2,6 +2,6 @@
   "channel": "testflight-internal-and-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 21,
- "note": "Build 1.2 (750) [BladeRift 2.0 Next-Gen]: Add sub-frame capsule-sweep weapon clash & 14f Clash Bind 3-way RPS + procedural Hit-Pose torso IK + 2-stage armor battle-wear, 8-warrior dual-stance 28-matchup matrix (MoYuan/PeiLie/ShenQingni/XiaoDuanhun) with +3f Stance Morph Cancel, 165ms adaptive GGPO rollback + compact match recorder with live 10s Replay Takeover, on-device 30-bit Neural Ghost Soul clone AI, 3-act dynamic weather evolution + 3D HRTF spatial blind-parry audio, and 2.0 Martial Hub (Weekend 8-Player Cup, Rift Chronicles, Fair Master Blade Forge, ReplayKit highlight reel)."
+  "trigger_seq": 22,
+ "note": "BladeRift 2.0 Master Edition: 2P Split-Screen & Dual-Gamepad Character Select Arena, 8-Warrior Live Dual-Stance Modifiers & Spine Hit-Pose IK, 14f Clash Bind & SSS Martial Style Seal, Rift Rank LP + Daily Bounties + Master Blade Forge"
 }
