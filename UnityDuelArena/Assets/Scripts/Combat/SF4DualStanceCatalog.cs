@@ -26,6 +26,7 @@ namespace BladeRift.SF4
         public bool hasHeavyGuardPoint;
         public bool hasPuppetCrossfireZone;
         public bool hasAirUmbrellaFloat;
+      public bool hasAirUmbrellaGlide;
         public bool hasHookReturnPull;
     }
 
@@ -39,7 +40,9 @@ namespace BladeRift.SF4
         private readonly int[] morphCooldownTicks = new int[2];
         private readonly float[] puppetAnchorX = new float[2];
         private readonly bool[] puppetDeployed = new bool[2];
-
+public bool HasPuppetAnchor(int idx) => puppetDeployed[Mathf.Clamp(idx, 0, 1)];
+        public float GetPuppetAnchorX(int idx) => puppetAnchorX[Mathf.Clamp(idx, 0, 1)];
+        
         public void ConfigureFighter(int idx, HeroId baseHero, int variantCode)
         {
             int i = Mathf.Clamp(idx, 0, 1);
@@ -141,6 +144,7 @@ namespace BladeRift.SF4
                 case Warrior20Archetype.ShenQingni_Umbrella:
                     m.stanceNameZh = s == 0 ? "沈青霓·张伞御风" : "沈青霓·合伞刺剑";
                     m.hasAirUmbrellaFloat = (s == 0);
+                    m.hasAirUmbrellaGlide = (s == 0);
                     m.moveSpeedMult = s == 0 ? 1.05f : 1.14f;
                     m.damageMult = s == 0 ? 0.97f : 1.11f;
                     break;
