@@ -133,7 +133,8 @@ jobs:
                 -quit
             ' || {
               echo "::error::Unity visual self-check failed — tailing log:"
-              tail -n 160 build/sf4-screenshots/unity_visual_check.log || true
+                   grep -n -E "Exception|FAILED|SF4VisualSelfCheck|SF4AutoTest|error CS" -B 2 -A 35 build/sf4-screenshots/unity_visual_check.log | tail -n 160 || true
+                   tail -n 160 build/sf4-screenshots/unity_visual_check.log || true
               exit 1
             }
 
