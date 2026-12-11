@@ -1609,7 +1609,7 @@ namespace BladeRift.SF4
         float dt = Mathf.Clamp(lastVisualDt > 0f ? lastVisualDt : (1f / 60f), 0.001f, 0.05f);
         bool groundedLocomotion = !introPoseActive && !isDownOrDefeated && !IsGrappleVictim && !IsMonkeyPerched
             && CurrentMove == MoveId.None && StunTicks == 0 && KnockdownTicks == 0
-            && transform.position.y < 0.045f;
+            && transform.position.y < 0.045f && !IsCrouching && crouchBlend < 0.05f;
 
         legGroundIkBlend = Mathf.MoveTowards(legGroundIkBlend, groundedLocomotion ? 1f : 0f, dt * (groundedLocomotion ? 9.5f : 14f));
         if (legGroundIkBlend <= 0.002f)
