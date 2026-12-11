@@ -2299,6 +2299,8 @@ private struct DuelLobbySF6QuickModesBar: View {
                 .buttonStyle(.plain)
             }
 
+            Duel20LobbyQuickEntryRow(onStart20Bout: {})
+
             HStack(spacing: 8) {
                 Button(action: onStartRemoteQuick) {
                     Text("远程快速匹配")
