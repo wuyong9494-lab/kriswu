@@ -68,5 +68,7 @@ namespace BladeRift.SF4
             snap = default;
             return false;
         }
+
+        public static int RecommendDelayFramesForRttMs(int rttMs, int jitterMs) { if (rttMs <= 48 && jitterMs <= 12) return 0; if (rttMs <= 95) return 1; if (rttMs <= 140) return 2; return 3; }
     }
 }
