@@ -3483,6 +3483,7 @@ modernMoveScale[idx] = 1f;
         bool passiveNeutralGuard = !activeManualGuard && input.moveX == 0 && f.GuardMeter >= 380;
         passiveGuardOnly[idx] = passiveNeutralGuard;
         f.IsGuarding = f.GuardLockoutTicks == 0 && (activeManualGuard || passiveNeutralGuard);
+if (f.GuardMeter >= 1000 && burnoutTicks[idx] > 0) burnoutTicks[idx] = 0;
 if (burnoutTicks[idx] > 0)
 {
 burnoutTicks[idx]--;
