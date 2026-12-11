@@ -45,7 +45,9 @@ namespace BladeRift.SF4
         public Vector3 BindMidpoint => bindMidpoint;
         public bool IsArmorBattleWorn(int idx) => armorBattleWorn[Mathf.Clamp(idx, 0, 1)];
         public Vector3 GetTorsoHitImpulseEuler(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)];
-
+        public int ClashRemainingTicks => activeBindTicks;
+        public float GetTorsoPitchDeg(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)].x;
+        public float GetTorsoYawTwistDeg(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)].y;
         public void ResetForRound()
         {
             hasPrevSegments = false;
