@@ -4535,6 +4535,10 @@ private struct DuelMatchHUDOverlay: View {
                     palette: DuelFeaturedCoordinator.shared.colorblindPalette
                 )
             }
+            Duel20InMatchActionPills(
+                onTriggerTakeover10s: { DuelUnityRuntime.shared.sendNextGen20Command("TAKEOVER_10S") },
+                onTriggerStanceMorph: { DuelUnityRuntime.shared.sendNextGen20Command("STANCE_MORPH_P1") }
+            )
         }
     }
     private func moveListTagBadge(_ tag: String) -> some View {
