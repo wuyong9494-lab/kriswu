@@ -29,6 +29,43 @@ namespace BladeRift.SF4
         private readonly SF4NeuralGhostAI neuralGhost20 = new SF4NeuralGhostAI();
         private readonly SF4DynamicStageDirector dynamicWeather20 = new SF4DynamicStageDirector();
         private bool stances20Initialized;
+                private readonly int[] stylePoints20 = new int[2];
+             private readonly MoveId[] lastStyledMove20 = new MoveId[2];
+        private readonly int[] repeatMoveCount20 = new int[2];
+        private int styleIdleDecayTicks20;
+
+        public static int ComputeStyleGrade20(int pts)
+        {
+            if (pts >= 1150) return 5;
+            if (pts >= 780) return 4;
+            if (pts >= 480) return 3;
+            if (pts >= 240) return 2;
+            if (pts >= 90) return 1;
+            return 0;
+        }
+
+        private void AddMartialStyle20(int idx, MoveId move, int basePts, bool forceUnique = false)
+        {
+            if (idx < 0 || idx > 1) return;
+            int prevG = ComputeStyleGrade20(stylePoints20[idx]);
+            float mult = 1f;
+            if (!forceUnique && move != MoveId.None)
+            {
+                if (move == lastStyledMove20[idx])
+                {
+                    repeatMoveCount20[idx]++;
+                    mult = repeatMoveCount20[idx] == 1 ? 0.65f : 0.25f;
+                }
+                else
+                {
+                    lastStyledMove20[idx] = move;
+                    repeatMoveCount20[idx] = 0;
+                }
+            }
+            stylePoints20[idx] = Mathf.Clamp(stylePoints20[idx] + Mathf.RoundToInt(basePts * mult), 0, 2500);
+            styleIdleDecayTicks20 = 0;
+            if (ComputeStyleGrade20(stylePoints20[idx]) != prevG) hudDirty = true;
+        }
         
         private struct FighterActionBuffer
         {
@@ -1622,7 +1659,7 @@ p2Burnout = burnoutTicks[1] > 0,
             p2Modern = IsModernControls(1),
             p2ControlMode = config.p2ControlMode,
             p1PosX = p1 != null ? p1.transform.position.x : 0f,
-            p2PosX = p2 != null ? p2.transform.position.x : 0f
+            p2PosX = p2 != null ? p2.transform.position.x : 0f, clashBindTicks = bladeClash20.ClashRemainingTicks, p1StyleGrade = ComputeStyleGrade20(stylePoints20[0]), p1StylePoints = stylePoints20[0], p1GhostPacked = neuralGhost20.ExportLearnedHumanProfile().Pack30Bit()
             };
 
             // Delta-filter idle snapshots so static frames don't spam JSON -> SwiftUI body recomputes!
@@ -1696,7 +1733,27 @@ p2Burnout = burnoutTicks[1] > 0,
                 {
                     ShowCallout(bi == 0 ? "护甲战损·背水一战！" : "敌甲崩裂！", 0.75f);
                 }
+                fighters[bi].SetHitPoseImpulse20(bladeClash20.GetTorsoPitchDeg(bi), bladeClash20.GetTorsoYawTwistDeg(bi));
+                if (dualStance20.HasPuppetAnchor(bi) && simTickCount % 20 == 0)
+                    vfxPool?.SpawnStateRing(new Vector3(dualStance20.GetPuppetAnchorX(bi), 0.05f, 0f), new Color(0.35f, 2.1f, 2.8f, 1f), 0.24f, 0.95f, 0.30f);
+                var m20 = dualStance20.GetCurrentModifiers(bi, fighters[bi].Health, fighters[bi].MaxHealth);
+                FighterInputState curIn20 = bi == 0 ? p1Input : p2Input;
+                if (m20.hasAirUmbrellaGlide && fighters[bi].transform.position.y > 0.24f && fighters[bi].Velocity.y < -0.45f && curIn20.vertical > 0)
+                    fighters[bi].Velocity = new Vector3(fighters[bi].Velocity.x, Mathf.Max(fighters[bi].Velocity.y, -1.85f), 0f);
+                if (curIn20.vertical < 0 && curIn20.assistHeld && curIn20.kickPressed)
+                {
+                    int gm20 = fighters[bi].GuardMeter;
+                    if (dualStance20.TryTriggerStanceMorph(bi, ref gm20, fighters[bi].transform.position.x, (int)fighters[bi].Facing, out string smMsg))
+                    {
+                        fighters[bi].GuardMeter = gm20;
+                        if (fighters[bi].CurrentMove != MoveId.None && fighters[bi].MoveConnected) fighters[bi].CurrentMove = MoveId.None;
+                        AddMartialStyle20(bi, MoveId.None, 210, true);
+                        ShowCallout(smMsg, 0.85f);
+                        hudDirty = true;
+                    }
+                }
             }
+            styleIdleDecayTicks20++; if (styleIdleDecayTicks20 > 210 && simTickCount % 15 == 0 && stylePoints20[0] > 0) { stylePoints20[0] = Mathf.Max(0, stylePoints20[0] - 12); hudDirty = true; }
             if (replayTakeover20.IsTakeoverActive)
             {
                 p2Input = replayTakeover20.StepTakeoverOpponentInput();
@@ -1731,6 +1788,7 @@ p2Burnout = burnoutTicks[1] > 0,
                         fighters[loseIdx].StunTicks = cRes.bonusStunTicks;
                         fighters[loseIdx].StunInitialTicks = cRes.bonusStunTicks;
                         SF4NativeBridge.Instance?.EmitHaptic(3, 1.0f);
+                        AddMartialStyle20(cRes.winnerIdx, MoveId.None, 280, true); hudDirty = true;
                     }
                     else
                     {
@@ -1887,6 +1945,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.96f, 0f, 1.18f);
                     SF4NativeBridge.Instance?.EmitHaptic(3, 0.95f);
                     ShowCallout("刀剑相格·锷迫合三择！", 0.85f);
+                    hitFeel?.TriggerDramaticFocus(clashPt20, 0.35f, 0.30f, 1.48f, 0.14f, 0.36f, new Color(1.0f, 0.80f, 0.28f, 1f), 0.84f); hudDirty = true;
                     fighters[0].CommitSimPosition();
                     fighters[1].CommitSimPosition();
                     return;
@@ -5031,6 +5090,25 @@ return;
                 || (atk.Hero == HeroId.XuXiao && atk.ShadowEmpowerTicks > 0 && data.move == MoveId.Heavy)
                 || warSpiritBreak;
             float pan = Mathf.Clamp(contactPt.x / 4.0f, -0.7f, 0.7f);
+            var atkMods20 = dualStance20.GetCurrentModifiers(atkIdx, atk.Health, atk.MaxHealth);
+            var defMods20 = dualStance20.GetCurrentModifiers(defIdx, def.Health, def.MaxHealth);
+            if (defMods20.hasHeavyGuardPoint && def.CurrentMove == MoveId.Heavy && def.MoveAge <= 14 && !data.isPhase2Ultimate && !probe.isThrow)
+            {
+                def.GuardMeter = Mathf.Min(1000, def.GuardMeter + 180);
+                def.TriggerGuardImpactFlash();
+                vfxPool?.SpawnParryBurst(contactPt);
+                SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.90f, pan);
+                AddMartialStyle20(defIdx, MoveId.Heavy, 220, true);
+                ShowCallout("玄铁盾当身！", 0.75f);
+                hudDirty = true;
+                return false;
+            }
+            if (atkMods20.hasHookReturnPull && Mathf.Abs(def.transform.position.x - atk.transform.position.x) > 1.05f)
+            {
+                float pDir = Mathf.Sign(atk.transform.position.x - def.transform.position.x);
+                def.transform.position += new Vector3(pDir * 0.34f, 0f, 0f);
+                ShowCallout("双钩锁拽！", 0.60f);
+            }
 
             // Wu Yong ShogunDespotism frontal damage absorption (ticks 0..24: absorbs incoming frontal strikes into Shadow Energy!)
             if (def.Hero == HeroId.WuYong && def.CurrentMove == MoveId.ShogunDespotism && def.MoveAge <= 24
@@ -5078,6 +5156,7 @@ return;
                 }
                 int stopFrames = isSkillOrHeavyStrike ? 9 : 7;
                 hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, stopFrames) : stopFrames;
+                AddMartialStyle20(defIdx, MoveId.None, 260, true);
                 if (defIdx == 0)
                 {
                     parryCountP1++;
@@ -5131,6 +5210,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 int rawDrain = lowBlockedByCrouch ? 0 : (lowVsStanding ? baseDrain * 2 : baseDrain);
                 float crimsonEdgeMult = (atkIdx == 0 && HasPlayerRelic(RelicCrimsonEdge)) ? 1.50f : 1.0f;
                 int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult * crimsonEdgeMult);
+                if (atkMods20.postureShredMult > 1.01f) drain = Mathf.RoundToInt(drain * atkMods20.postureShredMult);
                 def.GuardMeter = Mathf.Max(0, def.GuardMeter - drain);
                 def.TriggerGuardImpactFlash();
                 def.BlockSlideTicks = 12;
@@ -5234,6 +5314,14 @@ TriggerBurnoutState(defIdx, def);
                 atk.Energy = Mathf.Min(100, atk.Energy + Mathf.RoundToInt(atkBlkBase * atkEnMultBlk * EnergyGainScale));
                 def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt(8 * defEnMultBlk * EnergyGainScale));
                 return false;
+            }
+            bladeClash20.TriggerHitPoseImpulse(defIdx, (int)atk.Facing, hitZone == HitZone.High, hitZone == HitZone.Low, heavy);
+            AddMartialStyle20(atkIdx, data.move, defWasCounterVulnerable ? 165 : (heavy ? 120 : 65));
+            if (dualStance20.CheckPuppetPincerBonus(atkIdx, def.transform.position.x) && def.Health > 1)
+            {
+                int pincerBonus = Mathf.Max(18, Mathf.RoundToInt(data.damage * 0.18f));
+                def.Health = Mathf.Max(1, def.Health - pincerBonus);
+                ShowCallout("傀儡双身夹击！", 0.75f);
             }
 
             // Hyper-Armor absorption (takes 45% dmg, ZERO stun / move interrupt, steel-white flash! Rift bit0 grants enemy Heavy/Finisher armor!)
