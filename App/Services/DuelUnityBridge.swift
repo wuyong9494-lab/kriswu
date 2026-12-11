@@ -293,7 +293,10 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     var p2ControlMode: Int = 0
     var p1PosX: Float = 0
     var p2PosX: Float = 0
-
+    var clashBindTicks: Int = 0
+    var p1StyleGrade: Int = 0
+    var p1StylePoints: Int = 0
+    var p1GhostPacked: Int = 0
     init(
         p1Hp: Int,
         p1MaxHp: Int,
@@ -418,6 +421,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case p1FrameAdv, frameAdvSeq, p1HeroStacks, p2HeroStacks, p1IaidoTier, comboTrialStep
         case p1TotalHits, p1TotalDamage
         case p1Burnout, p2Burnout, p1VenomGreyHp, p2VenomGreyHp, p1Modern, p2Modern, p2ControlMode, p1PosX, p2PosX
+        case clashBindTicks, p1StyleGrade, p1StylePoints, p1GhostPacked
     }
 
     init(from decoder: Decoder) throws {
@@ -485,6 +489,10 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         p2ControlMode = try c.decodeIfPresent(Int.self, forKey: .p2ControlMode) ?? 0
         p1PosX = try c.decodeIfPresent(Float.self, forKey: .p1PosX) ?? 0
         p2PosX = try c.decodeIfPresent(Float.self, forKey: .p2PosX) ?? 0
+        clashBindTicks = try c.decodeIfPresent(Int.self, forKey: .clashBindTicks) ?? 0
+        p1StyleGrade = try c.decodeIfPresent(Int.self, forKey: .p1StyleGrade) ?? 0
+        p1StylePoints = try c.decodeIfPresent(Int.self, forKey: .p1StylePoints) ?? 0
+        p1GhostPacked = try c.decodeIfPresent(Int.self, forKey: .p1GhostPacked) ?? 0
     }
 }
 
@@ -1065,7 +1073,11 @@ final class DuelUnityRuntime: ObservableObject {
         if snapshot.matchOver {
             updateIdleTimer()
             recordMatchOutcomeIfNeeded(winnerIndex: snapshot.winnerIndex)
-            DuelEsportsEcosystemStore.shared.handleMatchCompleted(playerWon: snapshot.winnerIndex == 0)
+            DuelEsportsEcosystemStore.shared.handleMatchCompleted(playerWon: snapshot.winnerIndex == 0,
+                    peakStyleGrade: max(2, snapshot.p1StyleGrade),
+                    parryCount: snapshot.parryCount,
+                    learnedGhostCode: snapshot.p1GhostPacked
+                                                                 )
         }
         onHudSnapshotUpdated?(snapshot)
     }
@@ -2189,7 +2201,8 @@ struct DuelUnityHudOverlay: View {
             } else if snap.p2ControlMode == 2 {
                 tacticalPill("远程联机", color: Color.green)
             }
-
+                DuelLiveClashBindPromptBanner(remainingTicks: snap.clashBindTicks)
+            DuelLiveMartialStyleSealOverlay(styleGrade: snap.p1StyleGrade, stylePoints: snap.p1StylePoints)
             if snap.p1Burnout {
                 tacticalPill("气绝崩解", color: Color.red)
             }
