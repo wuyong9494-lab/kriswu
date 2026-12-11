@@ -23,7 +23,13 @@ namespace BladeRift.SF4
         private SF4StageAtmosphere stageAtmosphere;
         private SF4HeroPropsDirector propsDirector;
         private MatchLaunchConfig config;
-
+        private readonly SF4BladeClashDirector bladeClash20 = new SF4BladeClashDirector();
+        private readonly SF4DualStanceDirector dualStance20 = new SF4DualStanceDirector();
+        private readonly SF4ReplayTakeoverRecorder replayTakeover20 = new SF4ReplayTakeoverRecorder();
+        private readonly SF4NeuralGhostAI neuralGhost20 = new SF4NeuralGhostAI();
+        private readonly SF4DynamicStageDirector dynamicWeather20 = new SF4DynamicStageDirector();
+        private bool stances20Initialized;
+        
         private struct FighterActionBuffer
         {
             public int moveX;
@@ -774,7 +780,51 @@ actionBuffers[1].PushInput(inp, ActionBufferWindowTicks);
 
 private void HandleControlModeChanged(string payload)
 {
-string[] parts = payload.Split(',');
+            if (payload == "TAKEOVER_10S")
+            {
+                if (fighters != null && replayTakeover20.TryBegin10sTakeover(120, out var snap))
+                {
+                    fighters[0].transform.position = new Vector3(snap.p1.posX, snap.p1.posY, 0f);
+                    fighters[1].transform.position = new Vector3(snap.p2.posX, snap.p2.posY, 0f);
+                    fighters[0].Health = Mathf.Clamp(snap.p1.hp, 1, fighters[0].MaxHealth);
+                    fighters[1].Health = Mathf.Clamp(snap.p2.hp, 1, fighters[1].MaxHealth);
+                    fighters[0].GuardMeter = Mathf.Clamp(snap.p1.posture, 0, 1000);
+                    fighters[1].GuardMeter = Mathf.Clamp(snap.p2.posture, 0, 1000);
+                    fighters[0].StunTicks = 0;
+                    fighters[0].KnockdownTicks = 0;
+                    fighters[0].CurrentMove = MoveId.None;
+                    ShowCallout("接管战局 · 10秒复盘！", 1.10f);
+                    SF4NativeBridge.Instance?.EmitHaptic(5, 0.95f);
+                    hudDirty = true;
+                }
+                return;
+            }
+            if (payload == "STANCE_MORPH_P1")
+            {
+                if (fighters != null)
+                {
+                    int gm = fighters[0].GuardMeter;
+                    if (dualStance20.TryTriggerStanceMorph(0, ref gm, fighters[0].transform.position.x, (int)fighters[0].Facing, out string morphMsg))
+                    {
+                        fighters[0].GuardMeter = gm;
+                        ShowCallout(morphMsg, 0.85f);
+                        SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.75f, 0f, 1.28f);
+                        hudDirty = true;
+                    }
+                }
+                return;
+            }
+            if (payload != null && payload.StartsWith("GHOST:"))
+            {
+                if (int.TryParse(payload.Substring(6).Trim(), out int gCode))
+                {
+                    config.ghostAiEnabled = true;
+                    config.ghostProfilePacked = gCode;
+                    neuralGhost20.LoadGhostCode(gCode);
+                }
+                return;
+            }
+            string[] parts = payload.Split(',');
 if (parts.Length >= 1) config.p1ModernControls = parts[0].Trim() == "1";
 if (parts.Length >= 2) config.p2ModernControls = parts[1].Trim() == "1";
 if (parts.Length >= 3 && int.TryParse(parts[2].Trim(), out int mode)) config.p2ControlMode = Mathf.Clamp(mode, 0, 2);
@@ -1622,6 +1672,76 @@ p2Burnout = burnoutTicks[1] > 0,
                 return;
             }
             simTickCount++;
+            if (!stances20Initialized)
+            {
+                stances20Initialized = true;
+                dualStance20.ConfigureFighter(0, fighters[0].Hero, config.p1Variant20);
+                dualStance20.ConfigureFighter(1, fighters[1].Hero, config.p2Variant20);
+                if (config.ghostProfilePacked > 0) neuralGhost20.LoadGhostCode(config.ghostProfilePacked);
+            }
+            dualStance20.StepTick(0);
+            dualStance20.StepTick(1);
+            float minHpRatio = Mathf.Min(
+                (float)fighters[0].Health / Mathf.Max(1, fighters[0].MaxHealth),
+                (float)fighters[1].Health / Mathf.Max(1, fighters[1].MaxHealth));
+            dynamicWeather20.EvaluateAct(RoundNumber, config.EffectiveRoundsToWin, roundWins[0], roundWins[1], minHpRatio);
+            if (dynamicWeather20.StepWeatherTick(FixedDt))
+            {
+                stageAtmosphere?.TriggerImpactLight(Vector3.up * 2.4f, dynamicWeather20.AmbientSkyTint * 1.6f, 6.0f, 0.22f);
+            }
+            for (int bi = 0; bi < 2; bi++)
+            {
+                if (bladeClash20.StepTorsoImpulseAndBattleWear(bi, fighters[bi].Health, fighters[bi].MaxHealth, FixedDt))
+                {
+                    ShowCallout(bi == 0 ? "护甲战损·背水一战！" : "敌甲崩裂！", 0.75f);
+                }
+            }
+            if (replayTakeover20.IsTakeoverActive)
+            {
+                p2Input = replayTakeover20.StepTakeoverOpponentInput();
+            }
+            else
+            {
+                var snap20 = new SF4RollbackWorldSnap
+                {
+                    frame = simTickCount,
+                    hitStopTicks = hitStopTicks,
+                    p1 = new SF4RollbackFighterSnap { posX = fighters[0].transform.position.x, posY = fighters[0].transform.position.y, hp = fighters[0].Health, posture = fighters[0].GuardMeter },
+                    p2 = new SF4RollbackFighterSnap { posX = fighters[1].transform.position.x, posY = fighters[1].transform.position.y, hp = fighters[1].Health, posture = fighters[1].GuardMeter }
+                };
+                replayTakeover20.RecordTick(in p1Input, in p2Input, in snap20, false);
+            }
+            neuralGhost20.ObserveHumanTick(
+                in p1Input,
+                (int)fighters[0].Facing,
+                Mathf.Abs(fighters[1].transform.position.x - fighters[0].transform.position.x),
+                fighters[1].CurrentMove != MoveId.None,
+                Mathf.Abs(fighters[1].transform.position.x) >= ArenaHalfWidth - 0.95f);
+
+            if (config.enable20ClashBind && bladeClash20.IsClashBindActive)
+            {
+                var cRes = bladeClash20.StepClashBind(in p1Input, in p2Input, fighters[0].GuardMeter, fighters[1].GuardMeter);
+                if (cRes.resolved)
+                {
+                    if (cRes.winnerIdx >= 0)
+                    {
+                        int loseIdx = 1 - cRes.winnerIdx;
+                        fighters[cRes.winnerIdx].GuardMeter = Mathf.Max(0, fighters[cRes.winnerIdx].GuardMeter - cRes.postureCostWinner);
+                        fighters[loseIdx].StunTicks = cRes.bonusStunTicks;
+                        fighters[loseIdx].StunInitialTicks = cRes.bonusStunTicks;
+                        SF4NativeBridge.Instance?.EmitHaptic(3, 1.0f);
+                    }
+                    else
+                    {
+                        fighters[0].Velocity = new Vector3(-(int)fighters[0].Facing * 2.8f, 0f, 0f);
+                        fighters[1].Velocity = new Vector3(-(int)fighters[1].Facing * 2.8f, 0f, 0f);
+                    }
+                    if (!string.IsNullOrEmpty(cRes.calloutZh)) ShowCallout(cRes.calloutZh, 0.85f);
+                }
+                fighters[0].CommitSimPosition();
+                fighters[1].CommitSimPosition();
+                return;
+            }
             if (vampiricGuardCdTicks > 0) vampiricGuardCdTicks--;
 
             // Practice Dojo & Tutorial: infinite round clock + 3s idle health/guard reset (+ optional auto-shadow)
@@ -1740,7 +1860,38 @@ p2Burnout = burnoutTicks[1] > 0,
                     }
                 }
             }
-
+            if (config.enable20ClashBind)
+            {
+                bool w0 = fighters[0].CurrentMove != MoveId.None && fighters[0].CurrentMove != MoveId.Phase2Ultimate;
+                bool w1 = fighters[1].CurrentMove != MoveId.None && fighters[1].CurrentMove != MoveId.Phase2Ultimate;
+                if (w0)
+                {
+                    var d0 = SF4HeroCatalog.FrameData(fighters[0].Hero, fighters[0].CurrentMove, fighters[0].IsBeastForm, fighters[0].MoveChargeTicks);
+                    w0 = !d0.IsKick && !d0.IsThrow && fighters[0].MoveAge >= d0.startup && fighters[0].MoveAge < d0.startup + d0.active;
+                }
+                if (w1)
+                {
+                    var d1 = SF4HeroCatalog.FrameData(fighters[1].Hero, fighters[1].CurrentMove, fighters[1].IsBeastForm, fighters[1].MoveChargeTicks);
+                    w1 = !d1.IsKick && !d1.IsThrow && fighters[1].MoveAge >= d1.startup && fighters[1].MoveAge < d1.startup + d1.active;
+                }
+                if (bladeClash20.TryDetectWeaponClash(
+                    fighters[0].transform.position, (int)fighters[0].Facing, w0,
+                    fighters[1].transform.position, (int)fighters[1].Facing, w1,
+                    out Vector3 clashPt20))
+                {
+                    fighters[0].CurrentMove = MoveId.None;
+                    fighters[1].CurrentMove = MoveId.None;
+                    hitStopTicks = 5;
+                    vfxPool?.SpawnParryBurst(clashPt20);
+                    SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.96f, 0f, 1.18f);
+                    SF4NativeBridge.Instance?.EmitHaptic(3, 0.95f);
+                    ShowCallout("刀剑相格·锷迫合三择！", 0.85f);
+                    fighters[0].CommitSimPosition();
+                    fighters[1].CommitSimPosition();
+                    return;
+                }
+            }
+            
             // Check simultaneous Blade Clash (拼刀) & Throw Tech (拆投) before symmetric strike resolution
             if (!TryResolveBladeClash())
             {
@@ -6204,7 +6355,13 @@ venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * m
             {
                 return EvaluatePracticeDummyInput(ai, p1, dist, toward);
             }
-
+            if (config.ghostAiEnabled)
+            {
+                bool p1Startup = p1.CurrentMove != MoveId.None && p1.MoveAge < 16;
+                bool p1Corner = Mathf.Abs(p1.transform.position.x) >= ArenaHalfWidth - 0.95f;
+                return neuralGhost20.EvaluateGhostInput((int)ai.Facing, dist, p1Startup, p1Corner, ai.Energy);
+            }
+            
             // Plan C: 拼刀拉锯 standoff mash cadence scales with difficulty (easy 9t / normal 7t / master 5t per press)
             if (clashStandoffTicks > 0)
             {
