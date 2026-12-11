@@ -20,6 +20,7 @@ struct DuelHomeView: View {
         var id: UUID { setup.id }
     }
     @State private var match: SelectedMatch?
+    @State private var activeVersusSelectEntry: DuelVersusLobbyEntryKind? = nil
     @State private var showingNetworkEntry = false
     @State private var showingHeroPreview = false
     @State private var showroomRegion: CGRect?
@@ -140,6 +141,22 @@ struct DuelHomeView: View {
                 onTowerRestart: { restartRiftTower() }
             )
         )
+        .fullScreenCover(item: $activeVersusSelectEntry) { entry in
+            DuelVersusCharacterSelectView(
+                entryKind: entry,
+                initialP1Hero: hero,
+                initialP2Hero: opponentHero,
+                initialStage: stageSelection.resolve(),
+                onCancel: { activeVersusSelectEntry = nil },
+                onConfirmCouchMatch: { sel in
+                    activeVersusSelectEntry = nil
+                    launchConfirmedCouchTwoPlayer(sel)
+                },
+                onStartRemoteSearch: { sel, invite in
+                    beginConfiguredRemoteSearch(sel, inviteFriend: invite)
+                }
+            )
+                                                         }
     }
 
     private func handleLobbyGamepad(_ action: DuelGamepadMenuAction) {
@@ -257,27 +274,33 @@ struct DuelHomeView: View {
     }
 
     private func startCouchTwoPlayer() {
-        let resolvedStage: DuelStageTheme = stageSelection.resolve()
-        let p0Talent = heroTalents[hero] ?? .standard
-        let p1Talent = heroTalents[selectedOpponent] ?? .standard
-        guard match == nil, !showingNetworkEntry,
-              let base = roster.setup(hero: hero, preferredOpponent: opponentHero,
+        guard match == nil, !showingNetworkEntry else { return }
+        activeVersusSelectEntry = .couchTwoPlayer
+    }
+
+    private func launchConfirmedCouchTwoPlayer(_ sel: DuelVersusLaunchSelection) {
+        hero = sel.p1Hero
+        opponentHero = sel.p2Hero
+        let p0Talent = heroTalents[sel.p1Hero] ?? .standard
+        let p1Talent = heroTalents[sel.p2Hero] ?? .standard
+        guard match == nil,
+              let base = roster.setup(hero: sel.p1Hero, preferredOpponent: sel.p2Hero,
                                       difficulty: difficulty, mode: .versus,
                                       matchFormat: .solo1v1,
                                       talents: [p0Talent, p1Talent],
                                       squadRosters: [[], []],
-                                      stageTheme: resolvedStage) else { return }
+                                      stageTheme: sel.stageTheme) else { return }
         let setup = DuelSetup(
-            hero: base.hero,
+            hero: sel.p1Hero,
             difficulty: base.difficulty,
             mode: .versus,
             originalWeapons: false,
-            opponentHero: base.opponentHero,
+            opponentHero: sel.p2Hero,
             matchFormat: .solo1v1,
             talents: base.talents,
             squadRosters: base.squadRosters,
-            stageTheme: base.stageTheme,
-            roundsToWin: base.roundsToWin,
+            stageTheme: sel.stageTheme,
+            roundsToWin: sel.roundsToWin,
             p2ControlMode: 1,
             localPlayerSeat: 0
         )
@@ -287,21 +310,26 @@ struct DuelHomeView: View {
     }
 
     private func startRemoteOnlineMatch(inviteFriend: Bool) {
-        let resolvedStage: DuelStageTheme = stageSelection.resolve()
-        let p0Talent = heroTalents[hero] ?? .standard
-        let p1Talent = heroTalents[selectedOpponent] ?? .standard
-        guard match == nil, !showingNetworkEntry,
-              let base = roster.setup(hero: hero, preferredOpponent: opponentHero,
+        guard match == nil, !showingNetworkEntry else { return }
+        activeVersusSelectEntry = inviteFriend ? .remoteFriendInvite : .remoteQuickMatch
+    }
+
+    private func beginConfiguredRemoteSearch(_ sel: DuelVersusLaunchSelection, inviteFriend: Bool) {
+        hero = sel.p1Hero
+        let p0Talent = heroTalents[sel.p1Hero] ?? .standard
+        let p1Talent = heroTalents[sel.p2Hero] ?? .standard
+        guard let base = roster.setup(hero: sel.p1Hero, preferredOpponent: sel.p2Hero,
                                       difficulty: difficulty, mode: .versus,
                                       matchFormat: .solo1v1,
                                       talents: [p0Talent, p1Talent],
                                       squadRosters: [[], []],
-                                      stageTheme: resolvedStage) else { return }
+                                      stageTheme: sel.stageTheme) else { return }
         let isModern = DuelControlPreferences.shared.controlStyle == .modern
         DuelRemoteOnlineService.shared.onRemoteMatchReady = { seat, remoteHeroRaw, _ in
-            let opp = DuelGame.Hero(rawValue: remoteHeroRaw) ?? base.opponentHero
-            let p1 = seat == 0 ? base.hero : opp
-            let p2 = seat == 0 ? opp : base.hero
+            let opp = DuelGame.Hero(rawValue: remoteHeroRaw) ?? sel.p2Hero
+            let p1 = seat == 0 ? sel.p1Hero : opp
+            let p2 = seat == 0 ? opp : sel.p1Hero
+            activeVersusSelectEntry = nil
             let setup = DuelSetup(
                 hero: p1,
                 difficulty: base.difficulty,
@@ -311,8 +339,8 @@ struct DuelHomeView: View {
                 matchFormat: .solo1v1,
                 talents: base.talents,
                 squadRosters: base.squadRosters,
-                stageTheme: base.stageTheme,
-                roundsToWin: base.roundsToWin,
+                stageTheme: sel.stageTheme,
+                roundsToWin: sel.roundsToWin,
                 p2ControlMode: 2,
                 localPlayerSeat: seat
             )
@@ -321,12 +349,11 @@ struct DuelHomeView: View {
             match = selected
         }
         if inviteFriend {
-            DuelRemoteOnlineService.shared.presentInviteMatchmaker(localHeroRaw: base.hero.rawValue, isModern: isModern)
+            DuelRemoteOnlineService.shared.presentInviteMatchmaker(localHeroRaw: sel.p1Hero.rawValue, isModern: isModern)
         } else {
-            DuelRemoteOnlineService.shared.startQuickMatch(localHeroRaw: base.hero.rawValue, isModern: isModern)
+            DuelRemoteOnlineService.shared.startQuickMatch(localHeroRaw: sel.p1Hero.rawValue, isModern: isModern)
         }
     }
-}
 
 private enum DuelLobbyCopy {
     static func detail(
