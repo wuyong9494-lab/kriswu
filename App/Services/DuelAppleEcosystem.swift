@@ -496,7 +496,7 @@ final class DuelRemoteOnlineService: NSObject, ObservableObject {
         let peerID = peerPlayerID
         localSeat = (myID <= peerID) ? 0 : 1
         statusText = "已连接 \(peerDisplayName) · 正在同步英雄..."
-        sendReliablePacket("H|\(localHeroRaw)|\(localIsModern ? 1 : 0)")
+        sendReliablePacket("H|\(localHeroRaw)|\(localIsModern ? 1 : 0)|\(DuelEsportsEcosystemStore.shared.selectedP1WarriorId)")
         sendPing()
     }
 
@@ -549,9 +549,10 @@ final class DuelRemoteOnlineService: NSObject, ObservableObject {
             if parts.count >= 3 {
                 remoteHeroRaw = parts[1]
                 remoteIsModern = parts[2] == "1"
+                if parts.count >= 4, let rw = Int(parts[3]) { DuelEsportsEcosystemStore.shared.applyP2Warrior(DuelEsportsEcosystemStore.warriorOption(forId: rw)) }
                 if !handshakeCompleted {
                     handshakeCompleted = true
-                    sendReliablePacket("H|\(localHeroRaw)|\(localIsModern ? 1 : 0)")
+                    sendReliablePacket("H|\(localHeroRaw)|\(localIsModern ? 1 : 0)|\(DuelEsportsEcosystemStore.shared.selectedP1WarriorId)")
                     statusText = "远程对决开始 · 对手：\(remotePlayerName)"
                     onRemoteMatchReady?(localSeat, remoteHeroRaw, remoteIsModern)
                 }
