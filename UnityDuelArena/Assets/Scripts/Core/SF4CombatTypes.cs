@@ -100,7 +100,11 @@ namespace BladeRift.SF4
         public bool p2ModernControls;
         public int p2ControlMode; // 0 = Tactical AI, 1 = Local 2P Couch Gamepad, 2 = Remote Online PvP
         public int localPlayerSeat; // 0 = Local P1, 1 = Local P2 (Remote Guest)
-        
+              public int p1Variant20;         // 0=Core A, 1=Core B, 2=2.0 Challenger A, 3=2.0 Challenger B
+              public int p2Variant20;
+        public bool ghostAiEnabled;     // Enable 30-bit cloned player Ghost Soul AI for P2
+              public int ghostProfilePacked;  // 30-bit packed GhostSoulProfile
+        public bool enable20ClashBind;  // Enable 2.0 Sub-Frame Capsule-Sweep 14f Clash Bind RPS  
         public int EffectiveEnemyHealthBps => enemyHealthBps <= 0 ? 10000 : Mathf.Clamp(enemyHealthBps, 2000, 40000);
         public int EffectiveEnemyDamageBps => enemyDamageBps <= 0 ? 10000 : Mathf.Clamp(enemyDamageBps, 2000, 40000);
         public int EffectiveRoundsToWin => roundsToWin <= 0 ? 2 : Mathf.Clamp(roundsToWin, 1, 3);
