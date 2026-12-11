@@ -122,6 +122,10 @@ namespace BladeRift.SF4
             public int p2ControlMode;
             public float p1PosX;
             public float p2PosX;
+        public int clashBindTicks;
+        public int p1StyleGrade;
+        public int p1StylePoints;
+        public int p1GhostPacked;
         }
 
         // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──
