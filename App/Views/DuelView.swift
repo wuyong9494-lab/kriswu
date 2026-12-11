@@ -4517,7 +4517,8 @@ private struct DuelMatchHUDOverlay: View {
         } else {
             sarText = ""
         }
-        return Text("连段 \(session.matchStats.lastComboDamage)\(sarText) · \(advText)")
+        return VStack(alignment: .trailing, spacing: 4) {
+            Text("连段 \(session.matchStats.lastComboDamage)\(sarText) · \(advText)")
             .font(.system(size: 11, weight: .heavy, design: .rounded).monospacedDigit())
             .foregroundStyle(advColor)
             .padding(.horizontal, 8)
@@ -4525,6 +4526,16 @@ private struct DuelMatchHUDOverlay: View {
             .background(Capsule().fill(Color.black.opacity(0.58)))
             .overlay(Capsule().stroke(advColor.opacity(0.32), lineWidth: 0.8))
             .accessibilityIdentifier("duel.practice.frameData")
+            if let prof = session.lastMoveFrameProfile {
+                DuelFrameMeterOverlay.fromMoveProfile(
+                    startup: prof.startup,
+                    active: prof.active,
+                    recovery: prof.recovery,
+                    advantage: adv ?? 0,
+                    palette: DuelFeaturedCoordinator.shared.colorblindPalette
+                )
+            }
+        }
     }
     private func moveListTagBadge(_ tag: String) -> some View {
         let color: Color
