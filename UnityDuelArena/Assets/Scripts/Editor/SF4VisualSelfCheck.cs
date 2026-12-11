@@ -613,6 +613,27 @@ namespace BladeRift.SF4.Editor
 
                 Debug.Log("[SF4AutoTest] 32. BladeRift 2.0 Five-Pillar Next-Gen Systems verified!");
             }
+
+            // 33. Live Martial Style Grade anti-spam curve & MoYuan Puppet Pincer verification
+            {
+                if (SF4CombatEngine.ComputeStyleGrade20(0) != 0
+                    || SF4CombatEngine.ComputeStyleGrade20(260) != 2
+                    || SF4CombatEngine.ComputeStyleGrade20(820) != 4
+                    || SF4CombatEngine.ComputeStyleGrade20(1200) != 5)
+                {
+                    errors.Add("Test 33A MartialStyleGrade thresholds FAILED!");
+                }
+                var moDir = new SF4DualStanceDirector();
+                moDir.ConfigureFighter(0, HeroId.WuYong, 2);
+                int moPost = 500;
+                bool planted = moDir.TryTriggerStanceMorph(0, ref moPost, -1.2f, 1, out _);
+                bool pincer = moDir.CheckPuppetPincerBonus(0, -0.4f);
+                if (!planted || !moDir.HasPuppetAnchor(0) || !pincer)
+                {
+                    errors.Add($"Test 33B MoYuanPuppetPincer FAILED: planted={planted}, pincer={pincer}");
+                }
+                Debug.Log("[SF4AutoTest] 33. Martial Style SSS Grade & MoYuan 3D Puppet Pincer verified!");
+            }
             
             if (errors.Count > 0)
             {
