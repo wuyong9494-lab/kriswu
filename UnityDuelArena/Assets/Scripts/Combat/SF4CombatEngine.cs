@@ -3515,7 +3515,7 @@ bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0
             f.IsGuarding = true;
             passiveGuardOnly[idx] = false;
             fixedCounterArmed[idx] = true;
-            f.ParryWindowTicks = 7 + talents[idx].extraParryTicks;
+            f.ParryWindowTicks = 10 + talents[idx].extraParryTicks;
             f.ParryCooldownTicks = 30;
             vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.03f, 0f), (int)f.Facing, 0.72f);
         }
