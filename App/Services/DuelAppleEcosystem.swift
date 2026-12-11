@@ -393,6 +393,7 @@ extension DuelHighlightRecorder: RPPreviewViewControllerDelegate {
         }
     }
 }
+private struct DuelUncheckedSendableBox<T>: @unchecked Sendable { let value: T }
 @MainActor
 final class DuelRemoteOnlineService: NSObject, ObservableObject {
     static let shared = DuelRemoteOnlineService()
@@ -433,18 +434,20 @@ final class DuelRemoteOnlineService: NSObject, ObservableObject {
         req.minPlayers = 2
         req.maxPlayers = 2
         GKMatchmaker.shared().findMatch(for: req) { [weak self] match, error in
-            Task { @MainActor [weak self] in
+            let matchBox = match.map { DuelUncheckedSendableBox(value: $0) }
+            let errText = error?.localizedDescription
+                                                   Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isSearching = false
-                if let error {
-                    self.statusText = "匹配中断：\(error.localizedDescription)"
+                if let errText {
+                    self.statusText = "匹配中断：\(errText)"
                     return
                 }
-                guard let match else {
+                guard let matchBox else {
                     self.statusText = "未找到远程房间"
                     return
                 }
-                self.bindMatch(match)
+                self.bindMatch(matchBox.value)
             }
         }
     }
@@ -480,17 +483,17 @@ final class DuelRemoteOnlineService: NSObject, ObservableObject {
         match.delegate = self
         handshakeCompleted = false
         if match.expectedPlayerCount == 0, let peer = match.players.first {
-            finalizeConnection(with: peer)
+            finalizeConnection(peerDisplayName: peer.displayName, peerPlayerID: peer.gamePlayerID)
         } else {
             statusText = "等待远程对手进入竞技场..."
         }
     }
 
-    private func finalizeConnection(with peer: GKPlayer) {
+    private func finalizeConnection(peerDisplayName: String, peerPlayerID: String) {
         isConnected = true
-        remotePlayerName = peer.displayName
+        remotePlayerName = peerDisplayName
         let myID = GKLocalPlayer.local.gamePlayerID
-        let peerID = peer.gamePlayerID
+        let peerID = peerPlayerID
         localSeat = (myID <= peerID) ? 0 : 1
         statusText = "已连接 \(peer.displayName) · 正在同步英雄..."
         sendReliablePacket("H|\(localHeroRaw)|\(localIsModern ? 1 : 0)")
@@ -576,12 +579,15 @@ extension DuelRemoteOnlineService: GKMatchDelegate {
     }
 
     nonisolated func match(_ match: GKMatch, player: GKPlayer, didChange state: GKPlayerConnectionState) {
+        let expectedCount = match.expectedPlayerCount
+        let peerName = player.displayName
+        let peerID = player.gamePlayerID
         Task { @MainActor [weak self] in
             guard let self else { return }
             switch state {
             case .connected:
-                if match.expectedPlayerCount == 0 {
-                    self.finalizeConnection(with: player)
+                if expectedCount == 0 {
+                    self.finalizeConnection(peerDisplayName: peerName, peerPlayerID: peerID)
                 }
             case .disconnected:
                 self.statusText = "远程对手已断开连接"
@@ -613,10 +619,11 @@ extension DuelRemoteOnlineService: GKMatchmakerViewControllerDelegate {
     }
 
     nonisolated func matchmakerViewController(_ viewController: GKMatchmakerViewController, didFind match: GKMatch) {
+        let matchBox = DuelUncheckedSendableBox(value: match)
         Task { @MainActor [weak self] in
             viewController.dismiss(animated: true)
             self?.isSearching = false
-            self?.bindMatch(match)
+            self?.bindMatch(matchBox.value)
         }
     }
 }
