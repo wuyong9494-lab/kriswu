@@ -1684,7 +1684,8 @@ p2Burnout = burnoutTicks[1] > 0,
             float minHpRatio = Mathf.Min(
                 (float)fighters[0].Health / Mathf.Max(1, fighters[0].MaxHealth),
                 (float)fighters[1].Health / Mathf.Max(1, fighters[1].MaxHealth));
-            dynamicWeather20.EvaluateAct(RoundNumber, config.EffectiveRoundsToWin, roundWins[0], roundWins[1], minHpRatio);
+            int mpWins = RoundNumber >= config.EffectiveRoundsToWin * 2 - 1 ? config.EffectiveRoundsToWin - 1 : 0;
+            dynamicWeather20.EvaluateAct(RoundNumber, config.EffectiveRoundsToWin, mpWins, mpWins, minHpRatio);
             if (dynamicWeather20.StepWeatherTick(FixedDt))
             {
                 stageAtmosphere?.TriggerImpactLight(Vector3.up * 2.4f, dynamicWeather20.AmbientSkyTint * 1.6f, 6.0f, 0.22f);
