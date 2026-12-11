@@ -617,18 +617,16 @@ final class DuelUnityRuntime: ObservableObject {
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if let unityWindow = self.unityWindowRef {
-                        unityWindow.isHidden = true
-                        unityWindow.isUserInteractionEnabled = false
-                        unityWindow.windowLevel = .normal - 1
-                    }
-                    if !self.isArenaMounted {
-                        self.pauseUnity(true)
-                    }
+        ) { _ in
+            Task { @MainActor in
+                let runtime = DuelUnityRuntime.shared
+                if let unityWindow = runtime.unityWindowRef {
+                    unityWindow.isHidden = true
+                    unityWindow.isUserInteractionEnabled = false
+                    unityWindow.windowLevel = .normal - 1
+                }
+                if !runtime.isArenaMounted {
+                    runtime.pauseUnity(true)
                 }
             }
         })
