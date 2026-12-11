@@ -2123,6 +2123,15 @@ namespace BladeRift.SF4
         /// world-space torso recoil, anatomical hitstun chin-up clamp, smooth grounded prone knockdown,
         /// grapple aerial spin, post-pose combat blade ribbon trail, AND Xu Xiao's 5-bone flowing Royal White Paladin Cape!
         /// </summary>
+        private float hitPosePitch20Deg;
+        private float hitPoseYaw20Deg;
+
+        public void SetHitPoseImpulse20(float pitchDeg, float yawDeg)
+        {
+            hitPosePitch20Deg = pitchDeg;
+            hitPoseYaw20Deg = yawDeg;
+        }
+
         public void ApplyPostAnimationPoseImmediate()
         {
             if (modelRoot == null || !modelRoot.gameObject.activeInHierarchy) return;
@@ -2188,6 +2197,21 @@ namespace BladeRift.SF4
                 if (spineBone != null) ApplyWorldDeltaRotation(spineBone, 24f * crouchBlend, pitchAxis);
                 if (chestBone != null) ApplyWorldDeltaRotation(chestBone, 12f * crouchBlend, pitchAxis);
                 if (headBone != null) ApplyWorldDeltaRotation(headBone, -20f * crouchBlend, pitchAxis);
+            }
+
+            if ((Mathf.Abs(hitPosePitch20Deg) > 0.05f || Mathf.Abs(hitPoseYaw20Deg) > 0.05f) && KnockdownTicks == 0 && !IsDefeatedNow && !IsGrappleVictim)
+            {
+                Vector3 pAxis20 = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
+                if (spineBone != null)
+                {
+                    ApplyWorldDeltaRotation(spineBone, hitPosePitch20Deg * 0.45f, pAxis20);
+                    ApplyWorldDeltaRotation(spineBone, hitPoseYaw20Deg * 0.40f, Vector3.up);
+                }
+                if (chestBone != null)
+                {
+                    ApplyWorldDeltaRotation(chestBone, hitPosePitch20Deg * 0.65f, pAxis20);
+                    ApplyWorldDeltaRotation(chestBone, hitPoseYaw20Deg * 0.60f, Vector3.up);
+                }
             }
 
             // 5. Plan C 7-Zone Layered Anatomical Hit Reaction (underdamped spring active EVEN during hit-stop!)
