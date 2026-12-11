@@ -66,6 +66,6 @@ private struct DuelFrameMeterRibbonRow: View {
     }
 }
 #endif
-    let palette: DuelColorblindPalette
+
 
 
