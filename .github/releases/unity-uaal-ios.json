@@ -2,6 +2,6 @@
   "channel": "testflight-internal-and-external",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.2",
-  "trigger_seq": 20,
-  "note": "Build 1.2 (749): Fix Sun Deng bipedal foot-grounding IK & crouch guard, clear intro spotlight banner obstruction, upgrade competitive combat (10f fixed forward+guard counter-parry, blade-tip 1.14x sweetspot, whiff-punish +6f, two-way Rift Posture Rush Cancel / Rift Impact Wall Splat / Burnout, 4-hero asymmetric mastery), add SF6 Modern/Classic controls, 1-phone 2P couch gamepad PvP, Game Center 60Hz remote online PvP + 8-frame rollback ring buffer, Practice Dojo 40-cell real-time Frame Meter, 12-stage Master Trial Dojo, 5-tier CoreHaptics blade material envelopes, 120Hz ProMotion interpolation, Rift Tower relics, and colorblind accessibility palettes."
+  "trigger_seq": 21,
+ "note": "Build 1.2 (750) [BladeRift 2.0 Next-Gen]: Add sub-frame capsule-sweep weapon clash & 14f Clash Bind 3-way RPS + procedural Hit-Pose torso IK + 2-stage armor battle-wear, 8-warrior dual-stance 28-matchup matrix (MoYuan/PeiLie/ShenQingni/XiaoDuanhun) with +3f Stance Morph Cancel, 165ms adaptive GGPO rollback + compact match recorder with live 10s Replay Takeover, on-device 30-bit Neural Ghost Soul clone AI, 3-act dynamic weather evolution + 3D HRTF spatial blind-parry audio, and 2.0 Martial Hub (Weekend 8-Player Cup, Rift Chronicles, Fair Master Blade Forge, ReplayKit highlight reel)."
 }
