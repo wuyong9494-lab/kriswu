@@ -35,6 +35,11 @@ struct DuelUnityLaunchPayload: Encodable, Sendable {
 var p2ModernControls: Bool = true
 var p2ControlMode: Int = 0
 var localPlayerSeat: Int = 0
+    var p1Variant20: Int = 0
+    var p2Variant20: Int = 0
+    var ghostAiEnabled: Bool = false
+    var ghostProfilePacked: Int = 0
+    var enable20ClashBind: Bool = true
     
     init(
         setup: DuelSetup,
@@ -45,7 +50,12 @@ var localPlayerSeat: Int = 0
         p1ModernControls: Bool = false,
         p2ModernControls: Bool = true,
         p2ControlMode: Int = 0,
-        localPlayerSeat: Int = 0
+        localPlayerSeat: Int = 0,
+        p1Variant20: Int = 0,
+        p2Variant20: Int = 0,
+        ghostAiEnabled: Bool = false,
+        ghostProfilePacked: Int = 0,
+        enable20ClashBind: Bool = true
     ) {
         self.playerHero = Self.unityHeroIndex(setup.hero)
         self.opponentHero = Self.unityHeroIndex(setup.opponentHero)
@@ -72,6 +82,11 @@ var localPlayerSeat: Int = 0
         self.p2ModernControls = p2ModernControls
         self.p2ControlMode = p2ControlMode
         self.localPlayerSeat = localPlayerSeat
+        self.p1Variant20 = p1Variant20
+self.p2Variant20 = p2Variant20
+self.ghostAiEnabled = ghostAiEnabled
+self.ghostProfilePacked = ghostProfilePacked
+self.enable20ClashBind = enable20ClashBind
     }
 
     private static func computeRiftModifierMask(setup: DuelSetup) -> Int {
@@ -777,7 +792,12 @@ final class DuelUnityRuntime: ObservableObject {
             p1ModernControls: DuelControlPreferences.shared.controlStyle == .modern,
             p2ModernControls: DuelControlPreferences.shared.p2ControlStyle == .modern,
             p2ControlMode: pendingP2ControlMode,
-            localPlayerSeat: pendingLocalSeat
+            localPlayerSeat: pendingLocalSeat,
+            p1Variant20: DuelEsportsEcosystemStore.shared.selectedP1VariantCode,
+            p2Variant20: DuelEsportsEcosystemStore.shared.selectedP2VariantCode,
+            ghostAiEnabled: DuelEsportsEcosystemStore.shared.ghostChallengeEnabled,
+            ghostProfilePacked: DuelEsportsEcosystemStore.shared.playerGhostPackedCode,
+            enable20ClashBind: true
         )
         matchEpoch &+= 1
         let epoch = matchEpoch
@@ -887,6 +907,10 @@ final class DuelUnityRuntime: ObservableObject {
         let p2Mod = DuelControlPreferences.shared.p2ControlStyle == .modern ? 1 : 0
         let mode = p2Mode ?? pendingP2ControlMode
         sendMessage(object: "SF4NativeBridge", method: "SetControlModeJson", message: "\(p1Mod),\(p2Mod),\(mode)")
+    }
+
+    func sendNextGen20Command(_ cmd: String) {
+        sendMessage(object: "SF4NativeBridge", method: "SetControlModeJson", message: cmd)
     }
 
     func pushRemoteSyncAnchor(_ anchor: String) {
@@ -1041,6 +1065,7 @@ final class DuelUnityRuntime: ObservableObject {
         if snapshot.matchOver {
             updateIdleTimer()
             recordMatchOutcomeIfNeeded(winnerIndex: snapshot.winnerIndex)
+            DuelEsportsEcosystemStore.shared.handleMatchCompleted(playerWon: snapshot.winnerIndex == 0)
         }
         onHudSnapshotUpdated?(snapshot)
     }
@@ -1076,6 +1101,7 @@ final class DuelUnityRuntime: ObservableObject {
         guard isArenaMounted else { return }
         guard let cue = DuelOriginalAudioPCM.Cue(rawValue: cueRaw) else { return }
         DuelOriginalSound.shared.play(cue, volume: volume, pan: pan, pitchScale: pitchScale)
+        DuelSpatialAudioEngine.shared.playSpatialCue(kind: cueRaw, pan: pan, volume: volume)
         switch cue {
         case .koFinishBoom:
             DuelAdaptiveBGM.shared.triggerDucking(duration: 1.45)
