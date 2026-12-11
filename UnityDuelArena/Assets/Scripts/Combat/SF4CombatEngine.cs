@@ -4974,7 +4974,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 bool lowBlockedByCrouch = data.isLow && def.IsCrouching && !atk.MoveStartedAirborne;
                 bool lowVsStanding = false;
                 int baseDrain = (data.move == MoveId.Heavy || data.move == MoveId.Finisher) ? 420
-                    : (data.isPhase2Ultimate ? 360 : (data.isShadowSkill ? 320 : 145));
+                    : (data.isPhase2Ultimate ? Mathf.Max(150, 680 / Mathf.Max(1, probe.allowedHits)) : (data.isShadowSkill ? 320 : 145));
                 int rawDrain = lowBlockedByCrouch ? 0 : (lowVsStanding ? baseDrain * 2 : baseDrain);
                 float crimsonEdgeMult = (atkIdx == 0 && HasPlayerRelic(RelicCrimsonEdge)) ? 1.50f : 1.0f;
                 int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult * crimsonEdgeMult);
