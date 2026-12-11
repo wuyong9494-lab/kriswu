@@ -1025,7 +1025,7 @@ namespace BladeRift.SF4.Editor
                 for (int t = 0; t < 35; t++)
                 {
                     var p1In = t == 0 ? new FighterInputState { weaponPressed = true } : default;
-                    var p2In = t >= 7 ? new FighterInputState { guardHeld = true } : new FighterInputState { moveX = -1 };
+                    var p2In = t >= 7 ? new FighterInputState { moveX = -1, guardHeld = true } : new FighterInputState { moveX = -1 };
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
                     if (h.P1.StunTicks >= 20) sawParryStun = true;
                 }
