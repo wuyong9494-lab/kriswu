@@ -572,7 +572,48 @@ namespace BladeRift.SF4.Editor
 
             // 8. Plan C Comprehensive Upgrade Verification Suite (Tests 26–35: P0 Hit/Hurt/Core + P1 Hero Loops/Living + P2 Talents/Rift/Practice)!
             TestPlanCUpgrades(assetRoot, errors);
+            // 32. BladeRift 2.0 Five-Pillar Next-Gen Verification (Sub-Frame Clash RPS, 8-Warrior Dual-Stance, 10s Replay Takeover, Ghost AI, 3-Act Weather)
+            {
+                var clashDir = new SF4BladeClashDirector();
+                bool clashed = clashDir.TryDetectWeaponClash(new Vector3(-0.9f, 0f, 0f), 1, true, new Vector3(0.9f, 0f, 0f), -1, true, out _);
+                var rps = clashDir.StepClashBind(
+                    new FighterInputState { weaponHeldHeavy = true },
+                    new FighterInputState { moveX = -1, guardHeld = true },
+                    500, 500);
+                if (!clashed || !rps.resolved || rps.winnerIdx != 0)
+                    errors.Add($"Test 32A SubFrameClashRPS FAILED: clashed={clashed}, resolved={rps.resolved}, winner={rps.winnerIdx}");
 
+                var stanceDir = new SF4DualStanceDirector();
+                stanceDir.ConfigureFighter(0, HeroId.XuXiao, 2); // PeiLie IronShield
+                int post = 600;
+                bool morphed = stanceDir.TryTriggerStanceMorph(0, ref post, 0f, 1, out _);
+                var mods = stanceDir.GetCurrentModifiers(0, 3000, 8700);
+                if (!morphed || post != 400 || mods.archetype != Warrior20Archetype.PeiLie_IronShield || mods.postureShredMult < 1.30f)
+                    errors.Add($"Test 32B DualStance20 FAILED: morphed={morphed}, post={post}, shred={mods.postureShredMult}");
+
+                var rec = new SF4ReplayTakeoverRecorder();
+                for (int f = 0; f < 90; f++)
+                {
+                    var s = new SF4RollbackWorldSnap { frame = f, p1 = new SF4RollbackFighterSnap { hp = 8000 - f * 10, posture = 900 } };
+                    rec.RecordTick(default, new FighterInputState { weaponPressed = (f % 10 == 0) }, in s, false);
+                }
+                if (!rec.TryBegin10sTakeover(60, out var rewound) || !rec.IsTakeoverActive || rewound.p1.hp <= 7200)
+                    errors.Add("Test 32C ReplayTakeover10s FAILED!");
+
+                var ghost = new SF4NeuralGhostAI();
+                var prof = new GhostSoulProfile { closeRangeRatio = 0.8f, forwardParryRate = 0.9f, aggressionRate = 0.7f, lowMixupRatio = 0.4f, cornerImpactRate = 0.6f };
+                ghost.LoadGhostCode(prof.Pack30Bit());
+                if (Mathf.Abs(ghost.ActiveGhost.forwardParryRate - 0.9f) > 0.05f)
+                    errors.Add("Test 32D GhostSoul30Bit FAILED!");
+
+                var weather = new SF4DynamicStageDirector();
+                var act3 = weather.EvaluateAct(3, 2, 1, 1, 0.20f);
+                if (act3 != ArenaWeatherAct.Act3_CrimsonRiftFracture)
+                    errors.Add("Test 32E DynamicWeatherAct3 FAILED!");
+
+                Debug.Log("[SF4AutoTest] 32. BladeRift 2.0 Five-Pillar Next-Gen Systems verified!");
+            }
+            
             if (errors.Count > 0)
             {
                 string summary = $"[SF4AutoTest] FAILED with {errors.Count} gameplay/grounding/intro defects:\n - " + string.Join("\n - ", errors);
