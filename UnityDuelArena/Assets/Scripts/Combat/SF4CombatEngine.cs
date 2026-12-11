@@ -2251,7 +2251,9 @@ p2Burnout = burnoutTicks[1] > 0,
         private void StepFighter(int idx, FighterInputState input)
         {
             var f = fighters[idx];
-            var opp = fighters[1 - idx];
+                if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.KnockdownTicks > 0) { fixedCounterArmed[idx] = false; }
+                if (f.CurrentMove == MoveId.None || f.StunTicks > 0 || f.KnockdownTicks > 0) { modernMoveScale[idx] = 1f; riftImpactArmed[idx] = false; riftArmorCharges[idx] = 0; wuJustFrameConsumed[idx] = false; }
+                var opp = fighters[1 - idx];
             float pan = Mathf.Clamp(f.transform.position.x / 4.0f, -0.7f, 0.7f);
 
             if (f.ParryWindowTicks > 0) f.ParryWindowTicks--;
@@ -4908,7 +4910,7 @@ return;
                 def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt((isSkillOrHeavyStrike ? 30 : 22) * parryEnMult));
                 def.TriggerGuardImpactFlash();
                 def.SetImpactContact(contactPt, 0.62f);
-                atk.CurrentMove = MoveId.None;
+                atk.CurrentMove = MoveId.None; riftImpactArmed[atkIdx] = false; riftArmorCharges[atkIdx] = 0; modernMoveScale[atkIdx] = 1f;
                 int baseParryStun = isSkillOrHeavyStrike ? 36 : 30;
                 int parryStun = (defIdx == 0 && HasPlayerRelic(RelicThunderParry)) ? baseParryStun + 8 : baseParryStun;
                 atk.StunTicks = parryStun;
