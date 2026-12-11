@@ -354,6 +354,7 @@ struct DuelHomeView: View {
             DuelRemoteOnlineService.shared.startQuickMatch(localHeroRaw: sel.p1Hero.rawValue, isModern: isModern)
         }
     }
+}
 
 private enum DuelLobbyCopy {
     static func detail(
@@ -2375,3 +2376,4 @@ private struct DuelLobbySF6QuickModesBar: View {
         }
     }
 }
+DuelLobbyCopy
