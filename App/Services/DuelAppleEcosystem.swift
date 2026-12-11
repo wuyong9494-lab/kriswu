@@ -495,7 +495,7 @@ final class DuelRemoteOnlineService: NSObject, ObservableObject {
         let myID = GKLocalPlayer.local.gamePlayerID
         let peerID = peerPlayerID
         localSeat = (myID <= peerID) ? 0 : 1
-        statusText = "已连接 \(peer.displayName) · 正在同步英雄..."
+        statusText = "已连接 \(peerDisplayName) · 正在同步英雄..."
         sendReliablePacket("H|\(localHeroRaw)|\(localIsModern ? 1 : 0)")
         sendPing()
     }
