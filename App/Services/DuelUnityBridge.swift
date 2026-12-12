@@ -297,6 +297,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     var p1StyleGrade: Int = 0
     var p1StylePoints: Int = 0
     var p1GhostPacked: Int = 0
+    var p1WarriorOptId: Int = 0
+    var p2WarriorOptId: Int = 0
     init(
         p1Hp: Int,
         p1MaxHp: Int,
@@ -421,7 +423,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case p1FrameAdv, frameAdvSeq, p1HeroStacks, p2HeroStacks, p1IaidoTier, comboTrialStep
         case p1TotalHits, p1TotalDamage
         case p1Burnout, p2Burnout, p1VenomGreyHp, p2VenomGreyHp, p1Modern, p2Modern, p2ControlMode, p1PosX, p2PosX
-        case clashBindTicks, p1StyleGrade, p1StylePoints, p1GhostPacked
+        case clashBindTicks, p1StyleGrade, p1StylePoints, p1GhostPacked, p1WarriorOptId, p2WarriorOptId
     }
 
     init(from decoder: Decoder) throws {
@@ -493,6 +495,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         p1StyleGrade = try c.decodeIfPresent(Int.self, forKey: .p1StyleGrade) ?? 0
         p1StylePoints = try c.decodeIfPresent(Int.self, forKey: .p1StylePoints) ?? 0
         p1GhostPacked = try c.decodeIfPresent(Int.self, forKey: .p1GhostPacked) ?? 0
+        p1WarriorOptId = try c.decodeIfPresent(Int.self, forKey: .p1WarriorOptId) ?? 0
+        p2WarriorOptId = try c.decodeIfPresent(Int.self, forKey: .p2WarriorOptId) ?? 0
     }
 }
 
@@ -2203,6 +2207,30 @@ struct DuelUnityHudOverlay: View {
             }
                 DuelLiveClashBindPromptBanner(remainingTicks: snap.clashBindTicks)
             DuelLiveMartialStyleSealOverlay(styleGrade: snap.p1StyleGrade, stylePoints: snap.p1StylePoints)
+            DuelLiveTouchStanceAnd2PPalette(
+                p1OptionId: snap.p1WarriorOptId,
+                p2OptionId: snap.p2WarriorOptId,
+                p2ControlMode: snap.p2ControlMode,
+                p1GuardMeter: snap.p1Guard,
+                onStanceMorphP1: { unity.sendNextGen20Command("STANCE_MORPH_P1") },
+                onStanceMorphP2: { unity.sendNextGen20Command("STANCE_MORPH_P2") },
+                onTakeover10s: { unity.sendNextGen20Command("TAKEOVER_10S") },
+                onSendP2Action: { mx, wp, hv, gd, sp in
+                    unity.pushP2Input(
+                        DuelUnityInputPayload(
+                            moveX: mx,
+                            vertical: 0,
+                            weapon: wp,
+                            heavy: hv,
+                            kick: false,
+                            ranged: false,
+                            shadow: false,
+                            guardHeld: gd,
+                            modernSpecial: sp
+                        )
+                    )
+                }
+            )
             if snap.p1Burnout {
                 tacticalPill("气绝崩解", color: Color.red)
             }
