@@ -141,6 +141,15 @@ struct DuelHomeView: View {
                 onTowerRestart: { restartRiftTower() }
             )
         )
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("br20.syncLobbyHero"))) { note in
+            if let h = note.object as? DuelGame.Hero {
+                hero = h
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("br20.openSolo8Warriors"))) { _ in
+            guard match == nil, !showingNetworkEntry else { return }
+            activeVersusSelectEntry = .soloEightWarriors
+        }
         .fullScreenCover(item: $activeVersusSelectEntry) { entry in
             DuelVersusCharacterSelectView(
                 entryKind: entry,
@@ -148,15 +157,19 @@ struct DuelHomeView: View {
                 initialP2Hero: opponentHero,
                 initialStage: stageSelection.resolve(),
                 onCancel: { activeVersusSelectEntry = nil },
-                onConfirmCouchMatch: { sel in
+                onConfirmMatch: { sel in
                     activeVersusSelectEntry = nil
                     launchConfirmedCouchTwoPlayer(sel)
                 },
                 onStartRemoteSearch: { sel, invite in
                     beginConfiguredRemoteSearch(sel, inviteFriend: invite)
+                },
+                onOpenClassicRoom: {
+                    activeVersusSelectEntry = nil
+                    openNetworkEntry()
                 }
             )
-                                                         }
+        }
     }
 
     private func handleLobbyGamepad(_ action: DuelGamepadMenuAction) {
@@ -301,7 +314,7 @@ struct DuelHomeView: View {
             squadRosters: base.squadRosters,
             stageTheme: sel.stageTheme,
             roundsToWin: sel.roundsToWin,
-            p2ControlMode: 1,
+            p2ControlMode: sel.isSoloVsAI ? 0 : 1,
             localPlayerSeat: 0
         )
         let selected = SelectedMatch(setup: setup, index: verifiedIndex?.reservingShowroomModel(for: setup.hero))
@@ -2302,56 +2315,20 @@ private struct DuelLobbySF6QuickModesBar: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    controlPrefs.controlStyle = (controlPrefs.controlStyle == .modern) ? .classic : .modern
-                } label: {
-                    Text(controlPrefs.controlStyle == .modern ? "操控：现代模式(一键SP)" : "操控：经典模式(全指令)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(red: 0.83, green: 0.66, blue: 0.39).opacity(0.45), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-
-                Button(action: onStartCouch2P) {
-                    Text("同屏双柄对战")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(Color(red: 0.68, green: 0.30, blue: 0.16).opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-            }
-
-            Duel20LobbyQuickEntryRow(onStart20Bout: {})
-
-            HStack(spacing: 8) {
-                Button(action: onStartRemoteQuick) {
-                    Text("远程快速匹配")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(Color(red: 0.16, green: 0.42, blue: 0.68).opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .disabled(remoteService.isSearching)
-
-                Button(action: onStartRemoteInvite) {
-                    Text("邀请远程好友")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(Color(red: 0.24, green: 0.50, blue: 0.38).opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .disabled(remoteService.isSearching)
-            }
+            Duel20LobbyMasterConsoleBar(
+                onSyncLobbyHero: { h in
+                    NotificationCenter.default.post(name: Notification.Name("br20.syncLobbyHero"), object: h)
+                },
+                onStart20Bout: {
+                    NotificationCenter.default.post(name: Notification.Name("br20.openSolo8Warriors"), object: nil)
+                },
+                onStartCouch2P: onStartCouch2P,
+                onStartSolo8Warriors: {
+                    NotificationCenter.default.post(name: Notification.Name("br20.openSolo8Warriors"), object: nil)
+                },
+                onStartRemoteQuick: onStartRemoteQuick,
+                onStartRemoteInvite: onStartRemoteInvite
+            )
 
             if remoteService.isSearching {
                 HStack(spacing: 8) {
