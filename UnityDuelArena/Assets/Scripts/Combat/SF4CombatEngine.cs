@@ -25,6 +25,7 @@ namespace BladeRift.SF4
         private MatchLaunchConfig config;
         private readonly SF4BladeClashDirector bladeClash20 = new SF4BladeClashDirector();
         private readonly SF4DualStanceDirector dualStance20 = new SF4DualStanceDirector();
+        private readonly SF4DualStanceVisualRig20[] visualRigs20 = new SF4DualStanceVisualRig20[] { new SF4DualStanceVisualRig20(0), new SF4DualStanceVisualRig20(1) };
         private readonly SF4ReplayTakeoverRecorder replayTakeover20 = new SF4ReplayTakeoverRecorder();
         private readonly SF4NeuralGhostAI neuralGhost20 = new SF4NeuralGhostAI();
         private readonly SF4DynamicStageDirector dynamicWeather20 = new SF4DynamicStageDirector();
@@ -410,7 +411,7 @@ if (modernSpTTL > 0) modernSpTTL--;
         public void SetAiDifficultyForTest(int difficulty) => config.aiDifficulty = Mathf.Clamp(difficulty, 0, 2);
         public void SetLaunchConfigForTest(MatchLaunchConfig cfg)
         {
-            config = cfg;
+            
             ApplyMatchConfigScaling();
         }
         private bool practiceAutoShadow;
@@ -621,6 +622,7 @@ if (modernSpTTL > 0) modernSpTTL--;
             cachedShadowDartHitCb ??= HandleShadowDartHit;
 
             config = cfg;
+            stances20Initialized = false; visualRigs20[0].Dispose(); visualRigs20[1].Dispose();
             fighters = new[] { p1, p2 };
             hitFeel = director;
             vfxPool = pool;
@@ -746,6 +748,7 @@ SF4NativeBridge.Instance.OnAuthoritativeSyncAnchor += HandleAuthoritativeSyncAnc
         private void OnDestroy()
         {
             IsGloballyPaused = false;
+            visualRigs20[0].Dispose(); visualRigs20[1].Dispose();
             if (bridgeSubscribed && SF4NativeBridge.Instance != null)
             {
                 SF4NativeBridge.Instance.OnHostInputUpdated -= HandleHostInput;
@@ -844,6 +847,8 @@ private void HandleControlModeChanged(string payload)
                     if (dualStance20.TryTriggerStanceMorph(0, ref gm, fighters[0].transform.position.x, (int)fighters[0].Facing, out string morphMsg))
                     {
                         fighters[0].GuardMeter = gm;
+                        if (fighters[0].CurrentMove != MoveId.None && fighters[0].MoveConnected) fighters[0].CurrentMove = MoveId.None;
+                        AddMartialStyle20(0, MoveId.None, 210, true);
                         ShowCallout(morphMsg, 0.85f);
                         SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.75f, 0f, 1.28f);
                         hudDirty = true;
@@ -851,6 +856,7 @@ private void HandleControlModeChanged(string payload)
                 }
                 return;
             }
+            if (payload == "STANCE_MORPH_P2") { if (fighters != null && fighters.Length > 1) { int gm = fighters[1].GuardMeter; if (dualStance20.TryTriggerStanceMorph(1, ref gm, fighters[1].transform.position.x, (int)fighters[1].Facing, out string morphMsg)) { fighters[1].GuardMeter = gm; if (fighters[1].CurrentMove != MoveId.None && fighters[1].MoveConnected) fighters[1].CurrentMove = MoveId.None; AddMartialStyle20(1, MoveId.None, 210, true); ShowCallout(morphMsg, 0.85f); SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.75f, 0f, 1.28f); hudDirty = true; } } return; }
             if (payload != null && payload.StartsWith("GHOST:"))
             {
                 if (int.TryParse(payload.Substring(6).Trim(), out int gCode))
@@ -1659,7 +1665,7 @@ p2Burnout = burnoutTicks[1] > 0,
             p2Modern = IsModernControls(1),
             p2ControlMode = config.p2ControlMode,
             p1PosX = p1 != null ? p1.transform.position.x : 0f,
-            p2PosX = p2 != null ? p2.transform.position.x : 0f, clashBindTicks = bladeClash20.ClashRemainingTicks, p1StyleGrade = ComputeStyleGrade20(stylePoints20[0]), p1StylePoints = stylePoints20[0], p1GhostPacked = neuralGhost20.ExportLearnedHumanProfile().Pack30Bit()
+            p2PosX = p2 != null ? p2.transform.position.x : 0f, clashBindTicks = bladeClash20.ClashRemainingTicks, p1StyleGrade = ComputeStyleGrade20(stylePoints20[0]), p1StylePoints = stylePoints20[0], p1GhostPacked = neuralGhost20.ExportLearnedHumanProfile().Pack30Bit(), p1WarriorOptId = dualStance20.GetActiveOptionId(0, p1.Hero), p2WarriorOptId = dualStance20.GetActiveOptionId(1, p2.Hero)
             };
 
             // Delta-filter idle snapshots so static frames don't spam JSON -> SwiftUI body recomputes!
@@ -1751,7 +1757,9 @@ p2Burnout = burnoutTicks[1] > 0,
                         ShowCallout(smMsg, 0.85f);
                         hudDirty = true;
                     }
+                    
                 }
+                visualRigs20[bi].UpdateTick(fighters[bi], dualStance20.GetArchetype(bi), dualStance20.GetActiveStance(bi), m20.hasHeavyGuardPoint && fighters[bi].CurrentMove != MoveId.None, dualStance20.HasPuppetAnchor(bi), dualStance20.GetPuppetAnchorX(bi), fighters[1 - bi].transform.position.x, fighters[bi].transform.position.y > 0.16f);
             }
             styleIdleDecayTicks20++; if (styleIdleDecayTicks20 > 210 && simTickCount % 15 == 0 && stylePoints20[0] > 0) { stylePoints20[0] = Mathf.Max(0, stylePoints20[0] - 12); hudDirty = true; }
             if (replayTakeover20.IsTakeoverActive)
