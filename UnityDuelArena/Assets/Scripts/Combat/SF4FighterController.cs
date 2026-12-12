@@ -376,6 +376,7 @@ namespace BladeRift.SF4
         private static readonly int VeinPulseProp = Shader.PropertyToID("_VeinPulse");
 
         public Transform LeftHandTransform => handLeftBone != null ? handLeftBone : spineBone;
+public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone : (forearmRightBone != null ? forearmRightBone : ChestTransform);
         public Transform ChestTransform => chestBone != null ? chestBone : spineBone;
         public Transform PelvisTransform => pelvisBone;
         public Transform HeadTransform => headBone;
