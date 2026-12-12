@@ -24,7 +24,13 @@ namespace BladeRift.SF4
         public bool IsStagePuppetVisible => stagePuppetRoot != null && stagePuppetRoot.activeSelf;
 
         public SF4DualStanceVisualRig20(int sideIdx) { sideIndex = Mathf.Clamp(sideIdx, 0, 1); }
-
+        private static void SafeDestroy(Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Object.Destroy(obj);
+            else Object.DestroyImmediate(obj);
+        }
+        
         public void EnsureBuilt(SF4FighterController fighter)
         {
             if (fighter == null || rootAnchor != null) return;
@@ -207,9 +213,9 @@ namespace BladeRift.SF4
 
         public void Dispose()
         {
-            if (stagePuppetRoot != null) { Object.Destroy(stagePuppetRoot); stagePuppetRoot = null; }
-            if (rootAnchor != null) { Object.Destroy(rootAnchor); rootAnchor = null; }
-            for (int i = 0; i < ownedMaterials.Count; i++) if (ownedMaterials[i] != null) Object.Destroy(ownedMaterials[i]);
+            if (stagePuppetRoot != null) { SafeDestroy(stagePuppetRoot); stagePuppetRoot = null; }
+            if (rootAnchor != null) { SafeDestroy(rootAnchor); rootAnchor = null; }
+            for (int i = 0; i < ownedMaterials.Count; i++) if (ownedMaterials[i] != null) SafeDestroy(ownedMaterials[i]);
             ownedMaterials.Clear();
             lastArchetype = (Warrior20Archetype)255; lastStance = -1;
         }
@@ -222,7 +228,7 @@ namespace BladeRift.SF4
         private static GameObject CreatePart(string n, PrimitiveType pt, Transform p, Vector3 pos, Vector3 rot, Vector3 sc, Material m)
         {
             GameObject g = GameObject.CreatePrimitive(pt); g.name = n;
-            Collider c = g.GetComponent<Collider>(); if (c != null) Object.Destroy(c);
+            Collider c = g.GetComponent<Collider>(); if (c != null) SafeDestroy(c);
             if (p != null) g.transform.SetParent(p, false);
             g.transform.localPosition = pos; g.transform.localRotation = Quaternion.Euler(rot); g.transform.localScale = sc;
             Renderer r = g.GetComponent<Renderer>(); if (r != null && m != null) r.sharedMaterial = m;
