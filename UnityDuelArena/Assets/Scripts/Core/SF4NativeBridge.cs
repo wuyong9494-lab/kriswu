@@ -126,6 +126,8 @@ namespace BladeRift.SF4
         public int p1StyleGrade;
         public int p1StylePoints;
         public int p1GhostPacked;
+        public int p1WarriorOptId;
+        public int p2WarriorOptId;
         }
 
         // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──
