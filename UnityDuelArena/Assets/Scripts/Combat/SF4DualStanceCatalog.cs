@@ -42,6 +42,15 @@ namespace BladeRift.SF4
         private readonly bool[] puppetDeployed = new bool[2];
 public bool HasPuppetAnchor(int idx) => puppetDeployed[Mathf.Clamp(idx, 0, 1)];
         public float GetPuppetAnchorX(int idx) => puppetAnchorX[Mathf.Clamp(idx, 0, 1)];
+public Warrior20Archetype GetArchetype(int idx) => archetypes[Mathf.Clamp(idx, 0, 1)];
+public int GetActiveStance(int idx) => stanceIdx[Mathf.Clamp(idx, 0, 1)];
+public int GetActiveOptionId(int idx, HeroId baseHero)
+{
+    int i = Mathf.Clamp(idx, 0, 1);
+    int slot = Mathf.Clamp((int)baseHero, 0, 3);
+    int chall = (int)archetypes[i] >= 4 ? 2 : 0;
+    return slot * 4 + chall + (stanceIdx[i] & 1);
+}
         
         public void ConfigureFighter(int idx, HeroId baseHero, int variantCode)
         {
