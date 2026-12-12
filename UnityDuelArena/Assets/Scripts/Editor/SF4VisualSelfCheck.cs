@@ -634,6 +634,7 @@ namespace BladeRift.SF4.Editor
                 }
                 Debug.Log("[SF4AutoTest] 33. Martial Style SSS Grade & MoYuan 3D Puppet Pincer verified!");
             }
+            /* 34. 2.0 warrior option id mapping & stance morph */ { var dir34 = new SF4DualStanceDirector(); dir34.ConfigureFighter(0, HeroId.XuXiao, 2); dir34.ConfigureFighter(1, HeroId.WuYong, 3); int opt0Before = dir34.GetActiveOptionId(0, HeroId.XuXiao); int gm34 = 500; bool morphed34 = dir34.TryTriggerStanceMorph(0, ref gm34, 0f, 1, out _); int opt0After = dir34.GetActiveOptionId(0, HeroId.XuXiao); int opt1 = dir34.GetActiveOptionId(1, HeroId.WuYong); if (opt0Before != 6 || !morphed34 || opt0After != 7 || opt1 != 3) { errors.Add($"Test 34 WarriorOptionId FAILED: before={opt0Before}, morphed={morphed34}, after={opt0After}, opt1={opt1}"); } Debug.Log("[SF4AutoTest] 34. 2.0 Warrior Option ID mapping & stance morph verified!"); }
             
             if (errors.Count > 0)
             {
