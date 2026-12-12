@@ -109,8 +109,8 @@ struct DuelLiveMartialStyleSealOverlay: View {
             .padding(.vertical, 4)
             .background(Color(red: 0.05, green: 0.06, blue: 0.09).opacity(0.82), in: RoundedRectangle(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(sealColor.opacity(0.50), lineWidth: 0.9))
-        }
-    }
+            }
+        } else if stylePoints > 0 { Text("刀势蓄锐 \(stylePoints) pt").font(.system(size: 10, weight: .heavy, design: .serif)).foregroundStyle(sealColor).padding(.horizontal, 8).padding(.vertical, 3.5).background(Color.black.opacity(0.72), in: Capsule()) }
 }
 
 struct DuelLiveClashBindPromptBanner: View {
@@ -507,7 +507,8 @@ private struct Duel20CupAndChroniclesSection: View {
                     Spacer()
                     Button(cleared ? "重温" : "讨伐") {
                         store.activeChronicleNodeId = node.id
-                        store.selectedP2VariantCode = node.bossVariantCode
+                        let bossOptId = max(0, min(15, node.bossHeroSlot * 4 + node.bossVariantCode))
+                        store.applyP2Warrior(DuelEsportsEcosystemStore.warriorOption(forId: bossOptId))
                         onLaunch()
                     }
                     .font(.system(size: 12, weight: .heavy, design: .serif))
