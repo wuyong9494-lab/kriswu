@@ -297,6 +297,7 @@ def remaster_bamboo_shrine() -> None:
 
     new_pos = []
     new_norm = []
+    new_tan = []
     new_uv = []
     new_idx = []
     rng = np.random.default_rng(75401)
@@ -333,8 +334,12 @@ def remaster_bamboo_shrine() -> None:
                     p = origin + fwd * (u * length) + right * (v * width) - np.array([0.0, droop * (u * u), 0.0], dtype=np.float32)
                     n = up + np.array([0.0, 0.35, 0.0], dtype=np.float32)
                     n /= max(1e-6, float(np.linalg.norm(n)))
+                    t = -fwd - n * float(np.dot(-fwd, n))
+                    tl = float(np.linalg.norm(t))
+                    t = t / tl if tl > 1e-6 else np.array([1.0, 0.0, 0.0], dtype=np.float32)
                     new_pos.append(p)
                     new_norm.append(n)
+                    new_tan.append([float(t[0]), float(t[1]), float(t[2]), 1.0])
                     # Stem is at right side of generated image (u=0 -> uv.x=1.0, tip u=1 -> uv.x=0.0)
                     new_uv.append([1.0 - u, 0.0 if vi == 0 else 1.0])
             for seg in range(2):
@@ -346,13 +351,17 @@ def remaster_bamboo_shrine() -> None:
 
     pos_arr = np.asarray(new_pos, dtype=np.float32)
     norm_arr = np.asarray(new_norm, dtype=np.float32)
+    tan_arr = np.asarray(new_tan, dtype=np.float32)
     uv_arr = np.asarray(new_uv, dtype=np.float32)
     idx_arr = np.asarray(new_idx, dtype=np.uint32)
 
     pr = foliage_mesh["primitives"][0]
-    pr["attributes"]["POSITION"] = append_accessor(gltf, bin_buf, pos_arr, 5126, "VEC3", target=34962, calc_minmax=True)
-    pr["attributes"]["NORMAL"] = append_accessor(gltf, bin_buf, norm_arr, 5126, "VEC3", target=34962)
-    pr["attributes"]["TEXCOORD_0"] = append_accessor(gltf, bin_buf, uv_arr, 5126, "VEC2", target=34962)
+    pr["attributes"] = {
+        "POSITION": append_accessor(gltf, bin_buf, pos_arr, 5126, "VEC3", target=34962, calc_minmax=True),
+        "NORMAL": append_accessor(gltf, bin_buf, norm_arr, 5126, "VEC3", target=34962),
+        "TANGENT": append_accessor(gltf, bin_buf, tan_arr, 5126, "VEC4", target=34962),
+        "TEXCOORD_0": append_accessor(gltf, bin_buf, uv_arr, 5126, "VEC2", target=34962),
+    }
     pr["indices"] = append_accessor(gltf, bin_buf, idx_arr, 5125, "SCALAR", target=34963)
 
     gltf, bin_buf = pack_clean_glb(gltf, bin_buf)
@@ -396,6 +405,7 @@ def remaster_crimson_cliff() -> None:
 
     new_pos = []
     new_norm = []
+    new_tan = []
     new_uv = []
     new_idx = []
     nx, ny = 7, 15
@@ -434,8 +444,12 @@ def remaster_crimson_cliff() -> None:
                 n = n / nl if nl > 1e-6 else np.array([0.0, 0.0, 1.0], dtype=np.float32)
                 if n[2] < 0:
                     n = -n
+                t = dx - n * float(np.dot(dx, n))
+                tl = float(np.linalg.norm(t))
+                t = t / tl if tl > 1e-6 else np.array([1.0, 0.0, 0.0], dtype=np.float32)
                 new_pos.append(p)
                 new_norm.append(n)
+                new_tan.append([float(t[0]), float(t[1]), float(t[2]), 1.0])
                 new_uv.append([u, v])
 
         for iy in range(ny - 1):
@@ -448,13 +462,17 @@ def remaster_crimson_cliff() -> None:
 
     pos_arr = np.asarray(new_pos, dtype=np.float32)
     norm_arr = np.asarray(new_norm, dtype=np.float32)
+    tan_arr = np.asarray(new_tan, dtype=np.float32)
     uv_arr = np.asarray(new_uv, dtype=np.float32)
     idx_arr = np.asarray(new_idx, dtype=np.uint32)
 
     pr = bmesh["primitives"][0]
-    pr["attributes"]["POSITION"] = append_accessor(gltf, bin_buf, pos_arr, 5126, "VEC3", target=34962, calc_minmax=True)
-    pr["attributes"]["NORMAL"] = append_accessor(gltf, bin_buf, norm_arr, 5126, "VEC3", target=34962)
-    pr["attributes"]["TEXCOORD_0"] = append_accessor(gltf, bin_buf, uv_arr, 5126, "VEC2", target=34962)
+    pr["attributes"] = {
+        "POSITION": append_accessor(gltf, bin_buf, pos_arr, 5126, "VEC3", target=34962, calc_minmax=True),
+        "NORMAL": append_accessor(gltf, bin_buf, norm_arr, 5126, "VEC3", target=34962),
+        "TANGENT": append_accessor(gltf, bin_buf, tan_arr, 5126, "VEC4", target=34962),
+        "TEXCOORD_0": append_accessor(gltf, bin_buf, uv_arr, 5126, "VEC2", target=34962),
+    }
     pr["indices"] = append_accessor(gltf, bin_buf, idx_arr, 5125, "SCALAR", target=34963)
 
     gltf, bin_buf = pack_clean_glb(gltf, bin_buf)
