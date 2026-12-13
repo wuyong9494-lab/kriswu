@@ -411,7 +411,7 @@ if (modernSpTTL > 0) modernSpTTL--;
         public void SetAiDifficultyForTest(int difficulty) => config.aiDifficulty = Mathf.Clamp(difficulty, 0, 2);
         public void SetLaunchConfigForTest(MatchLaunchConfig cfg)
         {
-            
+            config = cfg;
             ApplyMatchConfigScaling();
         }
         private bool practiceAutoShadow;
