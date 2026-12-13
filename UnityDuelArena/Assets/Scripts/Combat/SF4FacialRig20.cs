@@ -138,18 +138,19 @@ namespace BladeRift.SF4
                         }
                     }
                 }
-
-                float targetAnger = (isAttacking || isGuarding) && !isHurtOrDown && !isDefeated ? (isHeavyOrUltimate ? 1.0f : 0.62f) : 0.18f;
-                float targetPain = (isHurtOrDown && !isDefeated) ? 1.0f : 0f;
-                float targetRoar = (isHeavyOrUltimate && !isHurtOrDown && !isDefeated) ? 1.0f : 0f;
-                float targetSmirk = (isVictory && !isDefeated) ? 1.0f : 0f;
-
-                float k = 1f - Mathf.Exp(-safeDt * 14f);
-                angerSmoothed = Mathf.Lerp(angerSmoothed, targetAnger, k);
-                painSmoothed = Mathf.Lerp(painSmoothed, targetPain, k);
-                roarSmoothed = Mathf.Lerp(roarSmoothed, targetRoar, k);
-                smirkSmoothed = Mathf.Lerp(smirkSmoothed, targetSmirk, k);
             }
+
+            float targetAnger = (isAttacking || isGuarding) && !isHurtOrDown && !isDefeated ? (isHeavyOrUltimate ? 1.0f : 0.62f) : 0.18f;
+            float targetPain = (isHurtOrDown && !isDefeated) ? 1.0f : 0f;
+            float targetRoar = (isHeavyOrUltimate && !isHurtOrDown && !isDefeated) ? 1.0f : 0f;
+            float targetSmirk = (isVictory && !isDefeated) ? 1.0f : 0f;
+
+            float exprDt = hitStopFrozen ? (safeDt * 0.55f) : safeDt;
+            float k = 1f - Mathf.Exp(-exprDt * 14f);
+            angerSmoothed = Mathf.Lerp(angerSmoothed, targetAnger, k);
+            painSmoothed = Mathf.Lerp(painSmoothed, targetPain, k);
+            roarSmoothed = Mathf.Lerp(roarSmoothed, targetRoar, k);
+            smirkSmoothed = Mathf.Lerp(smirkSmoothed, targetSmirk, k);
 
             // World-space pitchAxis: +deg rotates front of face (+Facing) downward (-Y) identically for L & mirrored R joints!
             Vector3 pitchAxis = new Vector3(0f, 0f, facing >= 0f ? -1f : 1f);

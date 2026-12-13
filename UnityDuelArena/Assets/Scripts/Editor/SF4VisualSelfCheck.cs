@@ -786,24 +786,31 @@ namespace BladeRift.SF4.Editor
 
             // 38. Layer-B 3A Animation & Facial Rig Gate:
             //     Verifies remastered GLBs have live knee flexion on walk & kick across ALL 4 heroes (fixes paralyzed SunDeng/Liu/XuXiao legs!),
-            //     seamless loop closure on walk, and live SF4FacialRig20 blink + battle roar on SunDeng & LiuQuanwei!
+            //     seamless loop closure on walk (<= 2 deg seam), and live SF4FacialRig20 blink + battle roar on SunDeng & LiuQuanwei!
             {
                 foreach (HeroId hero in new[] { HeroId.WuYong, HeroId.XuXiao, HeroId.SunDeng, HeroId.LiuQuanwei })
                 {
                     using var h = new TestHarness(hero, HeroId.WuYong, assetRoot, prewarmFrames: 0);
                     h.PrepareCleanBout(3.20f);
-                    // Sample walk knee motion over 30 ticks
-                    Quaternion kneeR0 = h.P1.KneeRightTransform != null ? h.P1.KneeRightTransform.localRotation : Quaternion.identity;
+                    // Sample walk clip across u=0..1 deterministically (checks BOTH full right-knee flexion AND cyclic seam <= 2.0 deg!)
+                    Quaternion walkKneeStart = Quaternion.identity;
+                    Quaternion walkKneeEnd = Quaternion.identity;
                     float maxWalkKneeDelta = 0f;
-                    for (int t = 0; t < 36; t++)
+                    const int walkSamples = 20;
+                    for (int s = 0; s <= walkSamples; s++)
                     {
-                        h.Engine.StepDeterministicFixedTick(new FighterInputState { moveX = 1 }, default);
+                        float u = s / (float)walkSamples;
+                        h.P1.SampleClipNormalizedForTest("walk", u);
                         if (h.P1.KneeRightTransform != null)
                         {
-                            if (t == 2) kneeR0 = h.P1.KneeRightTransform.localRotation;
-                            else if (t > 2) maxWalkKneeDelta = Mathf.Max(maxWalkKneeDelta, Quaternion.Angle(kneeR0, h.P1.KneeRightTransform.localRotation));
+                            Quaternion qr = h.P1.KneeRightTransform.localRotation;
+                            if (s == 0) walkKneeStart = qr;
+                            else maxWalkKneeDelta = Mathf.Max(maxWalkKneeDelta, Quaternion.Angle(walkKneeStart, qr));
+                            if (s == walkSamples) walkKneeEnd = qr;
                         }
                     }
+                    float walkLoopSeam = Quaternion.Angle(walkKneeStart, walkKneeEnd);
+
                     // Sample kick knee flexion over 28 ticks
                     h.PrepareCleanBout(1.60f);
                     Quaternion kickKnee0 = h.P1.KneeLeftTransform != null ? h.P1.KneeLeftTransform.localRotation : Quaternion.identity;
@@ -817,9 +824,9 @@ namespace BladeRift.SF4.Editor
                             else maxKickKneeDelta = Mathf.Max(maxKickKneeDelta, Quaternion.Angle(kickKnee0, h.P1.KneeLeftTransform.localRotation));
                         }
                     }
-                    if (maxWalkKneeDelta < 6.0f || maxKickKneeDelta < 12.0f)
+                    if (maxWalkKneeDelta < 12.0f || walkLoopSeam > 2.0f || maxKickKneeDelta < 12.0f)
                     {
-                        errors.Add($"Test 38A 3A-LegAnimation FAILED for {hero}: walkKneeR={maxWalkKneeDelta:F1}deg (>=6), kickKneeL={maxKickKneeDelta:F1}deg (>=12)!");
+                        errors.Add($"Test 38A 3A-LegAnimation FAILED for {hero}: walkKneeR={maxWalkKneeDelta:F1}deg (>=12), walkSeam={walkLoopSeam:F2}deg (<=2), kickKneeL={maxKickKneeDelta:F1}deg (>=12)!");
                     }
                     if (hero == HeroId.SunDeng || hero == HeroId.LiuQuanwei)
                     {
@@ -837,7 +844,7 @@ namespace BladeRift.SF4.Editor
                         }
                     }
                 }
-                Debug.Log("[SF4AutoTest] 38. Layer-B 3A GLB Full-Leg Walk/Kick Remaster & Live Facial Rig (SunDeng/LiuQuanwei) verified!");
+                Debug.Log("[SF4AutoTest] 38. Layer-B 3A GLB Full-Leg Walk/Kick Remaster, Seamless Loop Closure & Live Facial Rig verified!");
             }
 
             if (errors.Count > 0)

@@ -1592,6 +1592,24 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             legacyAnim.Sample();
         }
 
+        /// <summary>Deterministic clip sampler for automated 3A locomotion knee-flexion & cyclic loop-seam verification.</summary>
+        public bool SampleClipNormalizedForTest(string clipKey, float normalized)
+        {
+            if (legacyAnim == null) return false;
+            string resolved = ResolveClipName(clipKey, null);
+            if (string.IsNullOrEmpty(resolved)) return false;
+            AnimationState st = legacyAnim[resolved];
+            if (st == null || st.clip == null) return false;
+            ClearPoseInertialization(clearRenderedFlag: false);
+            st.wrapMode = WrapMode.ClampForever;
+            st.speed = 0f;
+            st.time = Mathf.Clamp01(normalized) * Mathf.Max(0.05f, st.clip.length);
+            legacyAnim.Play(resolved, PlayMode.StopAll);
+            activeClipName = resolved;
+            legacyAnim.Sample();
+            return true;
+        }
+
         private void ResolveMoveClipNames(MoveId move, out string primary, out string fallback)
         {
             primary = move switch
