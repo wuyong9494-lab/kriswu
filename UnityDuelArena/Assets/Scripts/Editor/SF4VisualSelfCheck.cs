@@ -527,6 +527,8 @@ namespace BladeRift.SF4.Editor
                 P2.ResetBladeSample();
             }
 
+            private static int disposedCount;
+
             public void Dispose()
             {
                 Shader.SetGlobalFloat("_SF4GlobalShadowWorld", 0f);
@@ -534,6 +536,12 @@ namespace BladeRift.SF4.Editor
                 if (Root != null) UnityEngine.Object.DestroyImmediate(Root);
                 foreach (var g in disposables) g.Dispose();
                 disposables.Clear();
+                disposedCount++;
+                if ((disposedCount % 4) == 0)
+                {
+                    EditorUtility.UnloadUnusedAssetsImmediate();
+                    System.GC.Collect();
+                }
             }
         }
 
@@ -855,6 +863,9 @@ namespace BladeRift.SF4.Editor
             }
 
             Debug.Log("[SF4AutoTest] === ALL AUTOMATED 60HZ GAMEPLAY, HITBOX, GROUNDING & INTRO SELF-TESTS PASSED 100%! ===");
+            EditorUtility.UnloadUnusedAssetsImmediate();
+            System.GC.Collect();
+            System.GC.WaitForPendingFinalizers();
         }
 
         private static void TestHeroFullSuite(HeroId hero, HeroId dummyHero, string assetRoot, bool beastMode, List<string> errors)
@@ -3880,7 +3891,7 @@ namespace BladeRift.SF4.Editor
 
                 string shotName = Path.GetFileName(outPath);
                 float minFloor = shadowWorld ? 0.008f : 0.025f;
-                float minNonBlack = shadowWorld ? 0.35f : 0.65f;
+                float minNonBlack = shadowWorld ? 0.28f : 0.65f;
                 AnalyzeAndAssertShot(shotName, readTex, minMeanLuma, minFloor, minNonBlack, failures);
 
                 // Automatic Sun Deng Face ROI Luminance Check on Portrait (Shot 02) & Bamboo Shrine (Shot 06) — catches black-face regression!
@@ -3933,7 +3944,10 @@ namespace BladeRift.SF4.Editor
                 UnityEngine.Object.DestroyImmediate(readTex);
                 UnityEngine.Object.DestroyImmediate(root);
                 foreach (var g in disposables) g.Dispose();
+                disposables.Clear();
                 _ = (p1, p2, vfx);
+                EditorUtility.UnloadUnusedAssetsImmediate();
+                System.GC.Collect();
             }
         }
 

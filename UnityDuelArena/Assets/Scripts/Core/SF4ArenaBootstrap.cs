@@ -320,20 +320,20 @@ namespace BladeRift.SF4
                     RenderSettings.fogDensity = 0.018f;
                     break;
                 case StageThemeId.CrimsonCliff:
-                    // Low blazing vermilion sunset raking horizontally across basalt spires & billowing tattered banners!
+                    // Low blazing vermilion sunset with golden-amber key & cool twilight-violet shadow fill so ivory/gold/skin pop!
                     if (sun != null)
                     {
                         sun.transform.rotation = Quaternion.Euler(30f, 78f, 0f);
-                        sun.color = new Color(1.00f, 0.64f, 0.34f);
-                        sun.intensity = 2.80f;
-                        sun.shadowStrength = 0.95f;
+                        sun.color = new Color(1.00f, 0.75f, 0.48f);
+                        sun.intensity = 2.75f;
+                        sun.shadowStrength = 0.94f;
                     }
-                    RenderSettings.ambientSkyColor = new Color(0.24f, 0.14f, 0.18f);
-                    RenderSettings.ambientEquatorColor = new Color(0.19f, 0.10f, 0.10f);
-                    RenderSettings.ambientGroundColor = new Color(0.09f, 0.05f, 0.04f);
-                    if (cam != null) cam.backgroundColor = new Color(0.10f, 0.03f, 0.03f, 1f);
-                    RenderSettings.fogColor = new Color(0.28f, 0.10f, 0.07f, 1f);
-                    RenderSettings.fogDensity = 0.016f;
+                    RenderSettings.ambientSkyColor = new Color(0.24f, 0.20f, 0.30f);
+                    RenderSettings.ambientEquatorColor = new Color(0.22f, 0.14f, 0.15f);
+                    RenderSettings.ambientGroundColor = new Color(0.09f, 0.06f, 0.06f);
+                    if (cam != null) cam.backgroundColor = new Color(0.10f, 0.03f, 0.04f, 1f);
+                    RenderSettings.fogColor = new Color(0.26f, 0.11f, 0.09f, 1f);
+                    RenderSettings.fogDensity = 0.013f;
                     break;
                 case StageThemeId.FrostBridge:
                     // Crisp glacial twilight raking across frosted cedar timber planks & swirling alpine snow!

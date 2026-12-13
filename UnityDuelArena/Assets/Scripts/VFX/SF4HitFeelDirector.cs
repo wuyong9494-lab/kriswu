@@ -190,11 +190,11 @@ namespace BladeRift.SF4
                     liftGammaGain.gain.Override(new Vector4(0.96f, 1.01f, 1.05f, 0.01f));
                     break;
                 case StageThemeId.CrimsonCliff:
-                    splitToning.shadows.Override(new Color(0.36f, 0.24f, 0.34f, 1f));
-                    splitToning.highlights.Override(new Color(0.88f, 0.54f, 0.32f, 1f));
-                    splitToning.balance.Override(8f);
-                    liftGammaGain.lift.Override(new Vector4(1.00f, 0.96f, 0.98f, -0.03f));
-                    liftGammaGain.gain.Override(new Vector4(1.08f, 0.98f, 0.90f, 0.03f));
+                    splitToning.shadows.Override(new Color(0.30f, 0.28f, 0.42f, 1f));
+                    splitToning.highlights.Override(new Color(0.90f, 0.64f, 0.38f, 1f));
+                    splitToning.balance.Override(2f);
+                    liftGammaGain.lift.Override(new Vector4(0.98f, 0.98f, 1.02f, -0.02f));
+                    liftGammaGain.gain.Override(new Vector4(1.05f, 1.00f, 0.94f, 0.02f));
                     break;
                 case StageThemeId.FrostBridge:
                     splitToning.shadows.Override(new Color(0.28f, 0.40f, 0.58f, 1f));
