@@ -1678,38 +1678,45 @@ private struct DuelLobbyHeroMedallionButton: View {
     private let cinnabar = Color(red: 0.72, green: 0.16, blue: 0.14)
 
     var body: some View {
-        Button(action: onSelect) {
+        let sealFg: Color = selected ? Color(red: 0.99, green: 0.95, blue: 0.86) : bronze.opacity(0.92)
+        let sealBg: Color = selected ? cinnabar.opacity(0.94) : Color(red: 0.06, green: 0.06, blue: 0.07).opacity(0.74)
+        let sealStroke: Color = selected ? bronze : bronze.opacity(0.32)
+        let sealLineWidth: CGFloat = selected ? 1.4 : 0.8
+        let sealShadow: Color = selected ? cinnabar.opacity(0.55) : .clear
+        let nameWeight: Font.Weight = selected ? .black : .bold
+        let nameFg: Color = selected ? Color(red: 0.98, green: 0.92, blue: 0.76) : .white.opacity(0.78)
+        let cardBg: Color = selected ? Color.black.opacity(0.46) : Color.black.opacity(0.20)
+        let cardStroke: Color = selected ? bronze.opacity(0.68) : Color.white.opacity(0.10)
+        let cardLineWidth: CGFloat = selected ? 1.0 : 0.6
+        let a11yValue: String = !available ? "人物准备中" : (selected ? "已选择" : "未选择")
+        let a11yTraits: AccessibilityTraits = (selected && available) ? .isSelected : []
+
+        return Button(action: onSelect) {
             VStack(spacing: 3) {
                 Text(hankoChar)
                     .font(.system(size: 16, weight: .black, design: .serif))
-                    .foregroundStyle(selected ? Color(red: 0.99, green: 0.95, blue: 0.86) : bronze.opacity(0.92))
+                    .foregroundStyle(sealFg)
                     .frame(width: 34, height: 34)
-                    .background(
-                        selected ? cinnabar.opacity(0.94) : Color(red: 0.06, green: 0.06, blue: 0.07).opacity(0.74),
-                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    )
+                    .background(sealBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(selected ? bronze : bronze.opacity(0.32), lineWidth: selected ? 1.4 : 0.8)
+                            .stroke(sealStroke, lineWidth: sealLineWidth)
                     )
-                    .shadow(color: selected ? cinnabar.opacity(0.55) : .clear, radius: 5)
+                    .shadow(color: sealShadow, radius: 5)
 
                 Text(choice.name)
-                    .font(.system(size: 10.5, weight: selected ? .black : .bold, design: .serif))
-                    .foregroundStyle(selected ? Color(red: 0.98, green: 0.92, blue: 0.76) : .white.opacity(0.78))
+                    .font(.system(size: 10.5, weight: nameWeight, design: .serif))
+                    .foregroundStyle(nameFg)
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             }
             .frame(maxWidth: .infinity, minHeight: 50)
             .padding(.vertical, 3)
             .padding(.horizontal, 4)
-            .background(
-                selected ? Color.black.opacity(0.46) : Color.black.opacity(0.20),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(selected ? bronze.opacity(0.68) : Color.white.opacity(0.10), lineWidth: selected ? 1.0 : 0.6)
+                    .stroke(cardStroke, lineWidth: cardLineWidth)
             )
             .contentShape(Rectangle())
         }
@@ -1717,8 +1724,8 @@ private struct DuelLobbyHeroMedallionButton: View {
         .disabled(!available)
         .opacity(available ? 1 : 0.50)
         .accessibilityLabel("\(choice.name)，\(choice.style)")
-        .accessibilityValue(!available ? "人物准备中" : selected ? "已选择" : "未选择")
-        .accessibilityAddTraits(selected && available ? .isSelected : [])
+        .accessibilityValue(a11yValue)
+        .accessibilityAddTraits(a11yTraits)
         .accessibilityIdentifier("duel.hero.\(choice.rawValue)")
     }
 }

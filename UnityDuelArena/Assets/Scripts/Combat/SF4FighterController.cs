@@ -4062,7 +4062,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 if (clipChanged || forceRestart)
                 {
-                    CapturePoseInertialization(Mathf.Max(fade, 0.125f));
+                    CapturePoseInertialization(loop ? Mathf.Max(fade, 0.125f) : fade);
                 }
                 legacyAnim.Play(resolved, PlayMode.StopAll);
             }
