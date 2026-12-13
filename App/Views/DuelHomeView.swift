@@ -568,6 +568,23 @@ private struct DuelLobbyViewportView: View {
     let onStartRemoteQuick: () -> Void
     let onStartRemoteInvite: () -> Void
 
+    private var lobbyEdgeScrim: LinearGradient {
+        let leftAlpha: Double = usesOriginalWeapons ? 0.58 : 0.30
+        let rightAlpha: Double = usesOriginalWeapons ? 0.58 : 0.34
+        let leftClear: CGFloat = usesOriginalWeapons ? 0.32 : 0.15
+        let rightClear: CGFloat = usesOriginalWeapons ? 0.64 : 0.82
+        return LinearGradient(
+            stops: [
+                .init(color: Color.black.opacity(leftAlpha), location: 0),
+                .init(color: Color.clear, location: leftClear),
+                .init(color: Color.clear, location: rightClear),
+                .init(color: Color.black.opacity(rightAlpha), location: 1)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
     var body: some View {
         GeometryReader { geometry in
             // An iPad split or Stage Manager window can be wider than tall while
@@ -602,11 +619,7 @@ private struct DuelLobbyViewportView: View {
                     .background(DuelLobbyFrameReader(region: .stage))
                     .ignoresSafeArea()
                     // Ultra-subtle outer edge scrims: 82%+ of the sunlit 3D Ghost of Tsushima courtyard & warrior stay completely open!
-                    LinearGradient(stops: [.init(color: .black.opacity(usesOriginalWeapons ? 0.58 : 0.30), location: 0),
-                                           .init(color: .clear, location: usesOriginalWeapons ? 0.32 : 0.15),
-                                           .init(color: .clear, location: usesOriginalWeapons ? 0.64 : 0.82),
-                                           .init(color: .black.opacity(usesOriginalWeapons ? 0.58 : 0.34), location: 1)],
-                                   startPoint: .leading, endPoint: .trailing)
+                    lobbyEdgeScrim
                         .ignoresSafeArea().allowsHitTesting(false)
                     DuelLobbyLandscapeView(
                         width: geometry.size.width,
@@ -1862,24 +1875,33 @@ private struct DuelLobbyDifficultyPickerView: View {
             DuelLobbySectionTitleView(title: "剑道难度", bronze: bronze)
             HStack(spacing: 4) {
                 ForEach(options, id: \.0) { level, title in
-                    let active = difficulty == level
-                    Button {
-                        DuelHapticsEngine.shared.play(.uiTick)
-                        difficulty = level
-                    } label: {
-                        Text(title)
-                            .font(.system(size: 10.5, weight: active ? .black : .semibold, design: .serif))
-                            .foregroundStyle(active ? .black : .white.opacity(0.82))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(active ? bronze : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(active ? bronze : bronze.opacity(0.24), lineWidth: 0.75))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? .isSelected : [])
+                    difficultyChip(level: level, title: title)
                 }
             }
         }
+    }
+
+    private func difficultyChip(level: DuelGame.Difficulty, title: String) -> some View {
+        let active: Bool = difficulty == level
+        let weight: Font.Weight = active ? .black : .semibold
+        let fg: Color = active ? .black : Color.white.opacity(0.82)
+        let bg: Color = active ? bronze : Color.black.opacity(0.45)
+        let border: Color = active ? bronze : bronze.opacity(0.24)
+        let traits: AccessibilityTraits = active ? .isSelected : []
+        return Button {
+            DuelHapticsEngine.shared.play(.uiTick)
+            difficulty = level
+        } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: weight, design: .serif))
+                .foregroundStyle(fg)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .background(bg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(border, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(traits)
     }
 }
 
@@ -1901,47 +1923,58 @@ private struct DuelLobbyMatchFormatPickerView: View {
             if matchFormat == .squad3v3 {
                 HStack(spacing: 4) {
                     ForEach(Array(activeSquad.enumerated()), id: \.offset) { idx, member in
-                        Button {
-                            guard idx > 0 else { return }
-                            onCycleSquadReserve(idx)
-                        } label: {
-                            Text("\(idx + 1).\(member.name)")
-                                .font(.system(size: 10, weight: .bold, design: .serif))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 4.5)
-                                .background(idx == 0 ? bronze.opacity(0.32) : Color.white.opacity(0.08),
-                                            in: RoundedRectangle(cornerRadius: 4))
-                                .overlay(RoundedRectangle(cornerRadius: 4)
-                                    .stroke(idx == 0 ? bronze : Color.white.opacity(0.20), lineWidth: 0.8))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(idx == 0)
-                        .accessibilityLabel(idx == 0 ? "首发武者 \(member.name)" : "点击切换第 \(idx + 1) 位接力武者：\(member.name)")
-                        .accessibilityIdentifier("duel.lobby.squad.\(idx)")
+                        squadMemberChip(idx: idx, member: member)
                     }
                 }
             }
         }
     }
 
+    private func squadMemberChip(idx: Int, member: DuelGame.Hero) -> some View {
+        let isLead: Bool = idx == 0
+        let bg: Color = isLead ? bronze.opacity(0.32) : Color.white.opacity(0.08)
+        let border: Color = isLead ? bronze : Color.white.opacity(0.20)
+        let a11yText: String = isLead ? "首发武者 \(member.name)" : "点击切换第 \(idx + 1) 位接力武者：\(member.name)"
+        return Button {
+            guard idx > 0 else { return }
+            onCycleSquadReserve(idx)
+        } label: {
+            Text("\(idx + 1).\(member.name)")
+                .font(.system(size: 10, weight: .bold, design: .serif))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4.5)
+                .background(bg, in: RoundedRectangle(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+        .disabled(isLead)
+        .accessibilityLabel(a11yText)
+        .accessibilityIdentifier("duel.lobby.squad.\(idx)")
+    }
+
     private func formatTab(_ title: String, target: DuelMatchFormat) -> some View {
-        let active = matchFormat == target
+        let active: Bool = matchFormat == target
+        let weight: Font.Weight = active ? .black : .semibold
+        let fg: Color = active ? .black : Color.white.opacity(0.84)
+        let bg: Color = active ? bronze : Color.black.opacity(0.45)
+        let border: Color = active ? bronze : bronze.opacity(0.28)
+        let traits: AccessibilityTraits = active ? .isSelected : []
         return Button {
             DuelHapticsEngine.shared.play(.uiTick)
             matchFormat = target
         } label: {
             Text(title)
-                .font(.system(size: 11, weight: active ? .black : .semibold, design: .serif))
-                .foregroundStyle(active ? .black : .white.opacity(0.84))
+                .font(.system(size: 11, weight: weight, design: .serif))
+                .foregroundStyle(fg)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                .background(active ? bronze : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(active ? bronze : bronze.opacity(0.28), lineWidth: 0.8))
+                .background(bg, in: RoundedRectangle(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 0.8))
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityAddTraits(traits)
     }
 }
 
@@ -1959,30 +1992,39 @@ private struct DuelLobbyOpponentPickerView: View {
                 DuelLobbySectionTitleView(title: "宿敌对手", bronze: bronze)
                 HStack(spacing: 4) {
                     ForEach(opponents, id: \.self) { opp in
-                        let active = selectedOpponent == opp
-                        Button {
-                            DuelHapticsEngine.shared.play(.uiTick)
-                            opponentHero = opp
-                        } label: {
-                            Text(opp.name)
-                                .font(.system(size: 10, weight: active ? .black : .semibold, design: .serif))
-                                .foregroundStyle(active ? .black : .white.opacity(0.84))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.72)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
-                                .padding(.horizontal, 2)
-                                .background(active ? bronze : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(active ? bronze : bronze.opacity(0.24), lineWidth: 0.75))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(active ? .isSelected : [])
+                        opponentChip(opp)
                     }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("duel.opponent")
             }
         }
+    }
+
+    private func opponentChip(_ opp: DuelGame.Hero) -> some View {
+        let active: Bool = selectedOpponent == opp
+        let weight: Font.Weight = active ? .black : .semibold
+        let fg: Color = active ? .black : Color.white.opacity(0.84)
+        let bg: Color = active ? bronze : Color.black.opacity(0.45)
+        let border: Color = active ? bronze : bronze.opacity(0.24)
+        let traits: AccessibilityTraits = active ? .isSelected : []
+        return Button {
+            DuelHapticsEngine.shared.play(.uiTick)
+            opponentHero = opp
+        } label: {
+            Text(opp.name)
+                .font(.system(size: 10, weight: weight, design: .serif))
+                .foregroundStyle(fg)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .padding(.horizontal, 2)
+                .background(bg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(border, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(traits)
     }
 }
 

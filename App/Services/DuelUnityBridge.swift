@@ -1461,9 +1461,12 @@ private struct UnityFighterGaugeView: View, Equatable {
 
     private func hpBarView(anchor: UnitPoint, hpCritical: Bool) -> some View {
         let shape = TsushimaBladeBarShape(trailing: trailing)
+        let startPt: UnitPoint = trailing ? .trailing : .leading
+        let endPt: UnitPoint = trailing ? .leading : .trailing
         let fillColors: [Color] = hpCritical
             ? [Color(red: 0.96, green: 0.14, blue: 0.12), Color(red: 1.0, green: 0.42, blue: 0.16)]
             : [Color(red: 0.68, green: 0.12, blue: 0.12), Color(red: 0.88, green: 0.26, blue: 0.18)]
+        let fillGradient = LinearGradient(colors: fillColors, startPoint: startPt, endPoint: endPt)
         let borderColor: Color = hpCritical
             ? Color(red: 1.0, green: 0.34, blue: 0.24).opacity(0.95)
             : (hitFlash > 0.1 ? Color.white.opacity(0.90) : brushedGold.opacity(0.68))
@@ -1474,7 +1477,7 @@ private struct UnityFighterGaugeView: View, Equatable {
                 .fill(Color(red: 0.96, green: 0.80, blue: 0.36).opacity(0.92))
                 .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
             Rectangle()
-                .fill(LinearGradient(colors: fillColors, startPoint: trailing ? .trailing : .leading, endPoint: trailing ? .leading : .trailing))
+                .fill(fillGradient)
                 .scaleEffect(x: max(0.0001, hpRatio), y: 1, anchor: anchor)
             if hitFlash > 0.01 {
                 Rectangle()
@@ -1493,6 +1496,9 @@ private struct UnityFighterGaugeView: View, Equatable {
         let fillColor: Color = guardDanger
             ? Color(red: 1.0, green: 0.28, blue: 0.18)
             : Color(red: 0.88, green: 0.82, blue: 0.66)
+        let strokeColor: Color = guardDanger
+            ? Color(red: 1.0, green: 0.36, blue: 0.22).opacity(0.85)
+            : brushedGold.opacity(0.32)
         return ZStack {
             shape.fill(Color.black.opacity(0.62))
             Rectangle()
@@ -1500,18 +1506,21 @@ private struct UnityFighterGaugeView: View, Equatable {
                 .scaleEffect(x: max(0.0001, guardRatio), y: 1, anchor: anchor)
         }
         .clipShape(shape)
-        .overlay(shape.stroke(guardDanger ? Color(red: 1.0, green: 0.36, blue: 0.22).opacity(0.85) : brushedGold.opacity(0.32), lineWidth: 0.65))
+        .overlay(shape.stroke(strokeColor, lineWidth: 0.65))
         .frame(height: 4.0)
     }
 
     private func energyBarView(anchor: UnitPoint, energyRatio: Double, shadowSkillReady: Bool) -> some View {
         let shape = TsushimaBladeBarShape(trailing: trailing)
+        let startPt: UnitPoint = trailing ? .trailing : .leading
+        let endPt: UnitPoint = trailing ? .leading : .trailing
         let glowing = ultReady || shadowActive
         let fillColors: [Color] = glowing
             ? [Color(red: 0.98, green: 0.84, blue: 0.38), Color(red: 1.0, green: 0.97, blue: 0.82)]
             : (shadowSkillReady
                 ? [Color(red: 0.22, green: 0.64, blue: 0.88), Color(red: 0.60, green: 0.92, blue: 0.98)]
                 : [Color(red: 0.14, green: 0.36, blue: 0.58), Color(red: 0.28, green: 0.62, blue: 0.82)])
+        let fillGradient = LinearGradient(colors: fillColors, startPoint: startPt, endPoint: endPt)
         let borderColor: Color = glowing
             ? brushedGold.opacity(0.96)
             : (shadowSkillReady ? Color(red: 0.44, green: 0.84, blue: 0.96).opacity(0.55) : Color.white.opacity(0.14))
@@ -1520,7 +1529,7 @@ private struct UnityFighterGaugeView: View, Equatable {
         return ZStack {
             shape.fill(Color.black.opacity(0.68))
             Rectangle()
-                .fill(LinearGradient(colors: fillColors, startPoint: trailing ? .trailing : .leading, endPoint: trailing ? .leading : .trailing))
+                .fill(fillGradient)
                 .scaleEffect(x: max(0.0001, energyRatio), y: 1, anchor: anchor)
             Rectangle()
                 .fill(Color.white.opacity(dividerOpacity))
@@ -3059,49 +3068,40 @@ struct DuelUnityHudOverlay: View {
 
     @ViewBuilder
     private func calloutBanner(_ text: String) -> some View {
-        let accent = bannerAccentColor(for: text)
-        let roundEnd = isRoundEndFinisherBanner(text)
+        let accent: Color = bannerAccentColor(for: text)
+        let roundEnd: Bool = isRoundEndFinisherBanner(text)
+        let textGradient = LinearGradient(
+            colors: [Color(red: 0.99, green: 0.97, blue: 0.92), accent],
+            startPoint: .top,
+            endPoint: .bottom
+        )
         if isCinematicBanner(text) {
+            let inkBase = Color(red: 0.03, green: 0.03, blue: 0.04)
+            let edgeAlpha: Double = roundEnd ? 0.72 : 0.34
+            let midAlpha: Double = roundEnd ? 0.82 : 0.48
+            let washGradient = LinearGradient(
+                colors: [.clear, inkBase.opacity(edgeAlpha), inkBase.opacity(midAlpha), inkBase.opacity(edgeAlpha), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            let hairlineGradient = LinearGradient(
+                colors: [.clear, accent.opacity(0.82), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            let barHeight: CGFloat = roundEnd ? 52 : 34
+            let fontSize: CGFloat = roundEnd ? 32 : (text.count >= 8 ? 20 : 24)
+            let letterTracking: CGFloat = roundEnd ? 5.0 : 3.2
             ZStack {
-                LinearGradient(
-                    colors: [
-                        .clear,
-                        Color(red: 0.03, green: 0.03, blue: 0.04).opacity(roundEnd ? 0.72 : 0.34),
-                        Color(red: 0.03, green: 0.03, blue: 0.04).opacity(roundEnd ? 0.82 : 0.48),
-                        Color(red: 0.03, green: 0.03, blue: 0.04).opacity(roundEnd ? 0.72 : 0.34),
-                        .clear
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(height: roundEnd ? 52 : 34)
-                .overlay(alignment: .top) {
-                    LinearGradient(
-                        colors: [.clear, accent.opacity(0.82), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 1.0)
-                }
-                .overlay(alignment: .bottom) {
-                    LinearGradient(
-                        colors: [.clear, accent.opacity(0.82), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 1.0)
-                }
+                washGradient
+                    .frame(height: barHeight)
+                    .overlay(alignment: .top) { hairlineGradient.frame(height: 1.0) }
+                    .overlay(alignment: .bottom) { hairlineGradient.frame(height: 1.0) }
 
                 Text(text)
-                    .font(.system(size: roundEnd ? 32 : (text.count >= 8 ? 20 : 24), weight: .black, design: .serif))
-                    .tracking(roundEnd ? 5.0 : 3.2)
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [Color(red: 0.99, green: 0.97, blue: 0.92), accent],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                    .font(.system(size: fontSize, weight: .black, design: .serif))
+                    .tracking(letterTracking)
+                    .foregroundStyle(textGradient)
                     .shadow(color: .black.opacity(0.95), radius: 5, x: 0, y: 2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
@@ -3112,13 +3112,7 @@ struct DuelUnityHudOverlay: View {
             Text(text)
                 .font(.system(size: 18, weight: .black, design: .serif))
                 .tracking(2.2)
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [Color(red: 0.99, green: 0.97, blue: 0.90), accent],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+                .foregroundStyle(textGradient)
                 .shadow(color: .black.opacity(0.95), radius: 4, x: 0, y: 1.5)
                 .shadow(color: accent.opacity(0.42), radius: 8, x: 0, y: 0)
                 .padding(.horizontal, 10)
