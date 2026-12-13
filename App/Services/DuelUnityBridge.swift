@@ -3124,19 +3124,8 @@ struct DuelUnityHudOverlay: View {
             : []
         let towerCleared = isMatchOver && towerFloor != nil && won && (activeTowerRun?.isCompleted == true)
         return VStack(spacing: 14) {
-            if isMatchOver, let floor = towerFloor {
-                Text(towerCleared ? "九重天登顶 · 裂隙宗师" : (won ? "第\(floor.floor)重告捷 · \(floor.title)" : "止步第\(floor.floor)重"))
-                    .font(.system(size: 22, weight: .black))
-                    .foregroundStyle(won ? Color(red: 0.98, green: 0.86, blue: 0.48) : Color(red: 0.96, green: 0.42, blue: 0.36))
-            } else {
-                Text(isMatchOver ? (won ? "胜 利" : "战 败") : "对决已暂停")
-                    .font(.system(size: 26, weight: .black))
-                    .foregroundStyle(
-                        isMatchOver && !won
-                            ? Color(red: 0.96, green: 0.42, blue: 0.36)
-                            : Color(red: 0.96, green: 0.82, blue: 0.44)
-                    )
-            }
+            overlayModalTitle(won: won, towerFloor: towerFloor, towerCleared: towerCleared)
+
             Text("Unity URP 暗影引擎 · 局分 \(snap.p1Wins) : \(snap.p2Wins)")
                 .font(.caption.bold())
                 .foregroundStyle(.white.opacity(0.76))
@@ -3146,107 +3135,18 @@ struct DuelUnityHudOverlay: View {
             }
 
             if !draftRelics.isEmpty, let onTowerAdvance {
-                VStack(spacing: 8) {
-                    Text("择一裂隙秘卷 · 直赴第\((towerFloor?.floor ?? 1) + 1)重")
-                        .font(.subheadline.weight(.heavy))
-                        .foregroundStyle(Color(red: 0.98, green: 0.84, blue: 0.42))
-                    HStack(spacing: 8) {
-                        ForEach(draftRelics) { relic in
-                            Button {
-                                onTowerAdvance(relic)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: relic.sfSymbol)
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundStyle(Color(red: 0.98, green: 0.80, blue: 0.36))
-                                        Text(relic.title)
-                                            .font(.system(size: 12, weight: .heavy, design: .rounded))
-                                            .foregroundStyle(.white)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.8)
-                                        Spacer(minLength: 0)
-                                        Text(relic.rarityTag)
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(Color.black)
-                                            .padding(.horizontal, 5).padding(.vertical, 1)
-                                            .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
-                                    }
-                                    Text(relic.summary)
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.84))
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
-                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.65), lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("选择秘卷 \(relic.title)：\(relic.summary)")
-                            .accessibilityIdentifier("duel.unity.tower.relic.\(relic.rawValue)")
-                        }
-                    }
-                }
-                .frame(maxWidth: 520)
-                .padding(.vertical, 2)
+                towerRelicDraftSection(
+                    nextFloor: (towerFloor?.floor ?? 1) + 1,
+                    relics: draftRelics,
+                    onAdvance: onTowerAdvance
+                )
             }
 
-            HStack(spacing: 10) {
-                if !isMatchOver {
-                    Button {
-                        session.resume()
-                        unity.setMatchPaused(false)
-                    } label: {
-                        Text("继续战斗").lineLimit(1).minimumScaleFactor(0.75)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityLabel("继续战斗")
-                    .accessibilityIdentifier("duel.unity.resume")
-                }
-                if isMatchOver && towerFloor != nil {
-                    if draftRelics.isEmpty, let onTowerRestart {
-                        Button {
-                            onTowerRestart()
-                        } label: {
-                            Text(towerCleared ? "再登九重天" : "重登九重天").lineLimit(1).minimumScaleFactor(0.75)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityLabel(towerCleared ? "再登九重天" : "重登九重天")
-                        .accessibilityIdentifier("duel.unity.tower.restart")
-                    }
-                } else {
-                    if isMatchOver && setup.mode == .local {
-                        Button {
-                            session.resume()
-                            unity.setMatchPaused(false)
-                            unity.sendNextGen20Command("TAKEOVER_10S")
-                        } label: {
-                            Label("回到10秒前重打", systemImage: "gobackward.10")
-                                .lineLimit(1).minimumScaleFactor(0.75)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color(red: 0.16, green: 0.56, blue: 0.72))
-                        .accessibilityLabel("回到10秒前重打")
-                        .accessibilityIdentifier("duel.unity.takeover10s")
-                    }
-                    Button(action: triggerRematch) {
-                        Text("再来一局").lineLimit(1).minimumScaleFactor(0.75)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel("再来一局")
-                    .accessibilityIdentifier("duel.unity.rematch")
-                }
-
-                Button(action: triggerExit) {
-                    Text("返回大厅").lineLimit(1).minimumScaleFactor(0.75)
-                }
-                .buttonStyle(.bordered)
-                .tint(.red)
-                .accessibilityLabel("返回大厅")
-                .accessibilityIdentifier("duel.unity.exit")
-            }
+            modalPrimaryButtonsRow(
+                towerFloor: towerFloor,
+                towerCleared: towerCleared,
+                hasDraftRelics: !draftRelics.isEmpty
+            )
 
             if !isMatchOver {
                 pauseUtilityRow
@@ -3258,6 +3158,153 @@ struct DuelUnityHudOverlay: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.55), lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private func overlayModalTitle(won: Bool, towerFloor: DuelRiftFloor?, towerCleared: Bool) -> some View {
+        if isMatchOver, let floor = towerFloor {
+            let titleText: String = towerCleared
+                ? "九重天登顶 · 裂隙宗师"
+                : (won ? "第\(floor.floor)重告捷 · \(floor.title)" : "止步第\(floor.floor)重")
+            let titleColor = won
+                ? Color(red: 0.98, green: 0.86, blue: 0.48)
+                : Color(red: 0.96, green: 0.42, blue: 0.36)
+            Text(titleText)
+                .font(.system(size: 22, weight: .black))
+                .foregroundStyle(titleColor)
+        } else {
+            let titleText: String = isMatchOver ? (won ? "胜 利" : "战 败") : "对决已暂停"
+            let titleColor = (isMatchOver && !won)
+                ? Color(red: 0.96, green: 0.42, blue: 0.36)
+                : Color(red: 0.96, green: 0.82, blue: 0.44)
+            Text(titleText)
+                .font(.system(size: 26, weight: .black))
+                .foregroundStyle(titleColor)
+        }
+    }
+
+    private func towerRelicDraftSection(
+        nextFloor: Int,
+        relics: [DuelRiftRelic],
+        onAdvance: @escaping (DuelRiftRelic) -> Void
+    ) -> some View {
+        VStack(spacing: 8) {
+            Text("择一裂隙秘卷 · 直赴第\(nextFloor)重")
+                .font(.subheadline.weight(.heavy))
+                .foregroundStyle(Color(red: 0.98, green: 0.84, blue: 0.42))
+            HStack(spacing: 8) {
+                ForEach(relics) { relic in
+                    towerRelicCard(relic: relic) {
+                        onAdvance(relic)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 520)
+        .padding(.vertical, 2)
+    }
+
+    private func towerRelicCard(relic: DuelRiftRelic, action: @escaping () -> Void) -> some View {
+        let goldAccent = Color(red: 0.98, green: 0.80, blue: 0.36)
+        let badgeGold = Color(red: 0.96, green: 0.82, blue: 0.44)
+        let borderGold = Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.65)
+        return Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Image(systemName: relic.sfSymbol)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(goldAccent)
+                    Text(relic.title)
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    Text(relic.rarityTag)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(badgeGold, in: Capsule())
+                }
+                Text(relic.summary)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.84))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderGold, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("选择秘卷 \(relic.title)：\(relic.summary)")
+        .accessibilityIdentifier("duel.unity.tower.relic.\(relic.rawValue)")
+    }
+
+    private func modalPrimaryButtonsRow(
+        towerFloor: DuelRiftFloor?,
+        towerCleared: Bool,
+        hasDraftRelics: Bool
+    ) -> some View {
+        let towerButtonLabel = towerCleared ? "再登九重天" : "重登九重天"
+        return HStack(spacing: 10) {
+            if !isMatchOver {
+                Button {
+                    session.resume()
+                    unity.setMatchPaused(false)
+                } label: {
+                    Text("继续战斗").lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityLabel("继续战斗")
+                .accessibilityIdentifier("duel.unity.resume")
+            }
+
+            if isMatchOver && towerFloor != nil {
+                if !hasDraftRelics, let onTowerRestart {
+                    Button {
+                        onTowerRestart()
+                    } label: {
+                        Text(towerButtonLabel).lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel(towerButtonLabel)
+                    .accessibilityIdentifier("duel.unity.tower.restart")
+                }
+            } else {
+                if isMatchOver && setup.mode == .local {
+                    Button {
+                        session.resume()
+                        unity.setMatchPaused(false)
+                        unity.sendNextGen20Command("TAKEOVER_10S")
+                    } label: {
+                        Label("回到10秒前重打", systemImage: "gobackward.10")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(red: 0.16, green: 0.56, blue: 0.72))
+                    .accessibilityLabel("回到10秒前重打")
+                    .accessibilityIdentifier("duel.unity.takeover10s")
+                }
+                Button(action: triggerRematch) {
+                    Text("再来一局").lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("再来一局")
+                .accessibilityIdentifier("duel.unity.rematch")
+            }
+
+            Button(action: triggerExit) {
+                Text("返回大厅").lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .accessibilityLabel("返回大厅")
+            .accessibilityIdentifier("duel.unity.exit")
+        }
     }
 
     private var matchOverSixAxisGrid: some View {

@@ -30,6 +30,19 @@ namespace BladeRift.SF4
         /// <summary>Driven by SF4FighterController (0 during hitstop/time-freeze, 0.22..1.0 during slow-mo/combat).</summary>
         public float ExternalTimeScale { get; set; } = 1f;
 
+        public static bool IsClothJointName(string lowerName)
+        {
+            if (string.IsNullOrEmpty(lowerName)) return false;
+            if (lowerName.Contains("detail")) return false;
+            return lowerName.Contains("cape") || lowerName.Contains("cloak") || lowerName.Contains("coat")
+                || lowerName.Contains("tie") || lowerName.Contains("belt") || lowerName.Contains("rope")
+                || lowerName.Contains("ribbon") || lowerName.Contains("hair")
+                || lowerName.Contains("skirt") || lowerName.Contains("tassel") || lowerName.Contains("sash")
+                || lowerName.Contains("cloth") || lowerName.Contains("scarf") || lowerName.Contains("tail")
+                || lowerName.Contains("ponytail") || lowerName.Contains("plume") || lowerName.Contains("flap")
+                || lowerName.Contains("drape") || lowerName.Contains("strap");
+        }
+
         public static List<ClothJoint> BuildJointList(Transform modelRoot)
         {
             var list = new List<ClothJoint>();
@@ -39,10 +52,7 @@ namespace BladeRift.SF4
             foreach (Transform t in modelRoot.GetComponentsInChildren<Transform>(true))
             {
                 string n = t.name.ToLowerInvariant();
-                bool isCloth = n.Contains("cape") || n.Contains("cloak") || n.Contains("coat")
-                    || n.Contains("tie") || n.Contains("belt") || n.Contains("rope")
-                    || n.Contains("ribbon") || n.Contains("hair");
-                if (!isCloth) continue;
+                if (!IsClothJointName(n)) continue;
                 if (n.Contains("mesh") || n.Contains("collider") || n.Contains("zero_joint")) continue;
 
                 float strength = n.Contains("tip") || n.Contains("3") || n.Contains("4") || n.Contains("5")

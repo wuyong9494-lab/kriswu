@@ -127,6 +127,11 @@ namespace BladeRift.SF4
             CurrentJitterOffset = Vector3.zero;
             impactContactW = 0f;
             staffStretch = 1f;
+            smoothedLocalVelX = 0f;
+            bodyLeanDeg = 0f;
+            weaponSettleAngle = 0f;
+            weaponSettleVel = 0f;
+            lastWeaponImpulseMoveAge = -1;
         }
 
         // Human Liu Quanwei must awaken Shadow Beast before casting his Phase-2 Beast Ultimate!
@@ -181,6 +186,8 @@ namespace BladeRift.SF4
             public readonly List<Material> beastVeinMaterials = new();
             public SkinnedMeshRenderer primarySkinnedMesh;
             public List<SF4SpringBone.ClothJoint> springJoints;
+            public Transform[] poseBlendBones;
+            public Quaternion[] poseSnapRots;
             public Transform pelvisBone;
             public Vector3 pelvisRestLocalPos;
             public Transform scapularLeftBone;
@@ -357,6 +364,23 @@ namespace BladeRift.SF4
         private float battleDamageApplied = -1f;
         private static readonly int ImpactLocalPosProp = Shader.PropertyToID("_ImpactLocalPos");
         private static readonly int BattleDamageProp = Shader.PropertyToID("_BattleDamage");
+
+        // Layer-A Anti-Stiffness: 0-GC Skeletal Pose Inertialization + Kinetic Weight Lean & Weapon Settle Spring
+        private Transform[] poseBlendBones;
+        private Quaternion[] poseSnapRots;
+        private bool poseBlendActive;
+        private float poseBlendElapsed;
+        private float poseBlendDuration = 0.06f;
+        private bool hasRenderedAnyPose;
+        private bool lastClipWasDriven;
+        private float smoothedLocalVelX;
+        private float bodyLeanDeg;
+        private float weaponSettleAngle;
+        private float weaponSettleVel;
+        private int lastWeaponImpulseMoveAge = -1;
+
+        public bool IsPoseInertializing => poseBlendActive;
+        public int PoseBlendBoneCount => poseBlendBones != null ? poseBlendBones.Length : 0;
 
         // Xu Xiao Royal White Paladin 5-Bone World-Space Gravity-Draped Flowing Cape
         private GameObject paladinCapeGo;
@@ -593,6 +617,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             clipTiming = beastClipTiming;
             activeClipName = "";
             desiredLocomotionClip = "";
+            ClearPoseInertialization(clearRenderedFlag: true);
             // 0-GC swap using pre-cached Beast rig sockets, unique materials & SpringBone joints!
             if (beastRigCache != null)
             {
@@ -622,6 +647,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             clipTiming = baseClipTiming;
             activeClipName = "";
             desiredLocomotionClip = "";
+            ClearPoseInertialization(clearRenderedFlag: true);
             if (baseRigCache != null)
             {
                 ApplyFormRigCache(baseRigCache);
@@ -640,6 +666,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             hasSimPos = true;
             renderInterpolatedThisFrame = false;
             paladinCapeHasPrevPos = false;
+            ClearPoseInertialization(clearRenderedFlag: false);
             springBone?.ResetState();
         }
 
@@ -693,6 +720,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             battleDamageApplied = -1f;
             lookPitchSmoothed = 0f;
             weaponLagVel = 0f;
+            smoothedLocalVelX = 0f;
+            bodyLeanDeg = 0f;
+            weaponSettleAngle = 0f;
+            weaponSettleVel = 0f;
+            lastWeaponImpulseMoveAge = -1;
             staffStretch = 1f;
             staffStretchVisual = 1f;
             crouchBlend = 0f;
@@ -704,6 +736,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             attackerChoreoMode = 0;
             attackerChoreoProgress = 0f;
             paladinCapeHasPrevPos = false;
+            ClearPoseInertialization(clearRenderedFlag: true);
             if (telegraphGlintGo != null) telegraphGlintGo.SetActive(false);
             springBone?.ResetState();
             ClearGrappleVictimPose();
@@ -766,6 +799,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             prevSimPos = worldPos;
             hasSimPos = true;
             renderInterpolatedThisFrame = false;
+            ClearPoseInertialization(clearRenderedFlag: false);
         }
 
         public void ClearGrappleVictimPose()
@@ -801,6 +835,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float opacity = 1f)
         {
             introPoseActive = true;
+            ClearPoseInertialization(clearRenderedFlag: false);
             introRiderWeight = Mathf.Clamp01(riderWeight);
             introArmRaiseDeg = armRaiseDeg;
             introTorsoLeanDeg = torsoLeanDeg;
@@ -1141,12 +1176,27 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             st.speed = 0f;
             st.time = Mathf.Clamp(targetSec, 0f, naturalSec * 0.995f);
 
-            if (!string.Equals(activeClipName, resolved, StringComparison.Ordinal) || !legacyAnim.isPlaying)
+            bool clipChanged = !string.Equals(activeClipName, resolved, StringComparison.Ordinal);
+            if (clipChanged || !legacyAnim.isPlaying)
             {
+                if (clipChanged)
+                {
+                    CapturePoseInertialization(0.055f);
+                }
                 legacyAnim.Play(resolved, PlayMode.StopAll);
                 activeClipName = resolved;
             }
+            lastClipWasDriven = true;
             legacyAnim.Sample();
+        }
+
+        private float ComputeEffectiveWorldVelX()
+        {
+            if (Mathf.Abs(Velocity.x) > 0.05f) return Velocity.x;
+            if (!hasSimPos) return 0f;
+            float dx = simPos.x - prevSimPos.x;
+            if (Mathf.Abs(dx) > 0.45f) return 0f;
+            return Mathf.Clamp(dx * 60f, -12f, 12f);
         }
 
         private float ComputeSyncedAttackSeconds(string clipName, float naturalSec, float elapsedTicks, MoveFrameData data)
@@ -1227,15 +1277,49 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         {
             if (introPoseActive || IsGrappleVictim) return;
             float dt = Mathf.Clamp(lastVisualDt, 0f, 0.05f);
+            float yawSign = Facing >= 0f ? 1f : -1f;
             Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
             Vector3 rollAxis = new Vector3(Facing >= 0f ? 1f : -1f, 0f, 0f);
 
-            // (a) Strike overshoot settle: torso over-rotates past the apex then rings back (weight & follow-through)
+            // (a) Layer-A 3-Phase Martial-Arts Kinetic Chain: Startup Coil -> Active Snap & Overshoot -> Weapon Settle Spring
+            bool applyWeaponSettleNow = false;
             if (!isDownOrDefeated && CurrentMove != MoveId.None && spineBone != null)
             {
                 var od = SF4HeroCatalog.FrameData(Hero, CurrentMove, IsBeastForm, MoveChargeTicks);
                 if (!od.IsRoll && !od.IsDash && !od.IsThrow)
                 {
+                    bool isHeavyStrike = od.isShadowSkill || od.isPhase2Ultimate || CurrentMove == MoveId.Heavy || CurrentMove == MoveId.Finisher;
+                    float chainScale = isHeavyStrike ? 1.22f : (od.IsKick ? 0.78f : 0.92f);
+
+                    if (MoveAge < od.startup)
+                    {
+                        float u = Mathf.Clamp01(MoveAge / Mathf.Max(1f, (float)od.startup));
+                        float coil = Mathf.Sin(u * Mathf.PI * 0.85f);
+                        float coilYaw = -7.5f * coil * chainScale * yawSign;
+                        ApplyWorldDeltaRotation(spineBone, coilYaw * 0.45f, Vector3.up);
+                        if (chestBone != null)
+                        {
+                            ApplyWorldDeltaRotation(chestBone, coilYaw * 0.55f, Vector3.up);
+                            ApplyWorldDeltaRotation(chestBone, -2.4f * coil * chainScale, pitchAxis);
+                        }
+                    }
+                    else if (MoveAge < od.startup + od.active)
+                    {
+                        float a = Mathf.Clamp01((MoveAge - od.startup) / Mathf.Max(1f, (float)od.active));
+                        float snapYaw = 10.5f * (1f - a * 0.45f) * chainScale * yawSign;
+                        ApplyWorldDeltaRotation(spineBone, snapYaw * 0.45f, Vector3.up);
+                        if (chestBone != null) ApplyWorldDeltaRotation(chestBone, snapYaw * 0.55f, Vector3.up);
+                        if (!od.IsKick && MoveAge == od.startup && lastWeaponImpulseMoveAge != MoveAge)
+                        {
+                            lastWeaponImpulseMoveAge = MoveAge;
+                            weaponSettleVel = Mathf.Clamp(weaponSettleVel + (isHeavyStrike ? 165f : 110f), -320f, 320f);
+                        }
+                    }
+                    else
+                    {
+                        applyWeaponSettleNow = !od.IsKick;
+                    }
+
                     float amp = (od.IsKick ? 3.5f : 5.0f) * ((od.isShadowSkill || od.isPhase2Ultimate) ? 1.2f : 1f);
                     float ang = OvershootSettleDeg(MoveAge - od.startup, amp);
                     if (Mathf.Abs(ang) > 0.05f)
@@ -1244,6 +1328,28 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                         if (chestBone != null) ApplyWorldDeltaRotation(chestBone, ang * 0.6f, pitchAxis);
                     }
                 }
+            }
+            else
+            {
+                lastWeaponImpulseMoveAge = -1;
+                applyWeaponSettleNow = !isDownOrDefeated && StunTicks == 0;
+            }
+
+            // Step 2nd-order damped forearm/weapon follow-through spring (freezes cleanly on hitstop!)
+            if (!hitStopFrozenNow && (Mathf.Abs(weaponSettleAngle) > 0.02f || Mathf.Abs(weaponSettleVel) > 0.05f))
+            {
+                float wForce = -weaponSettleAngle * 195f - weaponSettleVel * 14.5f;
+                weaponSettleVel = Mathf.Clamp(weaponSettleVel + wForce * dt, -420f, 420f);
+                weaponSettleAngle = Mathf.Clamp(weaponSettleAngle + weaponSettleVel * dt, -14f, 14f);
+                if (Mathf.Abs(weaponSettleAngle) < 0.03f && Mathf.Abs(weaponSettleVel) < 0.2f)
+                {
+                    weaponSettleAngle = 0f;
+                    weaponSettleVel = 0f;
+                }
+            }
+            if (applyWeaponSettleNow && forearmRightBone != null && Mathf.Abs(weaponSettleAngle) > 0.05f)
+            {
+                ApplyWorldDeltaRotation(forearmRightBone, weaponSettleAngle, pitchAxis);
             }
 
             // (b) Guard-break 气绝 dizzy: circular head wobble + drunken spine sway
@@ -1273,19 +1379,75 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (headBone != null) ApplyWorldDeltaRotation(headBone, -0.45f * lookPitchSmoothed, pitchAxis);
             }
 
-            // (d) Low-HP (<35%) laboured breathing: hunched heave that deepens as health drains
+            // (d) All-HP Living Breathing & Hero Poise Sway (smoothly deepens into laboured breathing below 35% HP!)
             float hpFrac = MaxHealth > 0 ? Health / (float)MaxHealth : 1f;
-            if (hpFrac < 0.35f && Health > 0 && !isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && spineBone != null)
+            if (Health > 0 && !isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && spineBone != null)
             {
-                float k = Mathf.Clamp01((0.35f - hpFrac) / 0.25f);
-                float breath = Mathf.Sin(statePulseTime * 2.6f);
-                ApplyWorldDeltaRotation(spineBone, (4f + 3f * k) * (0.6f + 0.4f * breath), pitchAxis);
-                if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -2.5f * k * breath, pitchAxis);
-                if (headBone != null) ApplyWorldDeltaRotation(headBone, -(3f + 2f * k) * (0.6f + 0.4f * breath), pitchAxis);
+                float lowHpK = hpFrac < 0.35f ? Mathf.Clamp01((0.35f - hpFrac) / 0.25f) : 0f;
+                float baseFreq = Hero switch
+                {
+                    HeroId.XuXiao => 1.72f,
+                    HeroId.SunDeng => 2.75f,
+                    HeroId.LiuQuanwei => 2.35f,
+                    _ => 2.05f
+                };
+                float baseAmp = Hero switch
+                {
+                    HeroId.XuXiao => 1.90f,
+                    HeroId.SunDeng => 2.10f,
+                    HeroId.LiuQuanwei => 2.00f,
+                    _ => 1.65f
+                };
+                float breathFreq = Mathf.Lerp(baseFreq, 2.65f, lowHpK);
+                float breath = Mathf.Sin(statePulseTime * breathFreq);
+                float poiseWave = Mathf.Sin(statePulseTime * (baseFreq * 0.52f) + SideIndex * 1.3f);
+
+                float spineBreath = baseAmp * (0.35f + 0.65f * breath) + lowHpK * (4.0f + 3.0f * lowHpK) * (0.6f + 0.4f * breath);
+                float chestCounter = -baseAmp * 0.55f * breath - 2.5f * lowHpK * breath;
+                float headCounter = -baseAmp * 0.48f * (0.35f + 0.65f * breath) - lowHpK * (3.0f + 2.0f * lowHpK) * (0.6f + 0.4f * breath);
+
+                ApplyWorldDeltaRotation(spineBone, spineBreath, pitchAxis);
+                if (chestBone != null) ApplyWorldDeltaRotation(chestBone, chestCounter, pitchAxis);
+                if (headBone != null) ApplyWorldDeltaRotation(headBone, headCounter, pitchAxis);
+
+                // Hero-differentiated subtle poise rhythm (keeps idle alive without ever hurting hitboxes or grounding)
+                if (Hero == HeroId.SunDeng)
+                {
+                    ApplyWorldDeltaRotation(spineBone, 1.85f * poiseWave, rollAxis);
+                }
+                else if (Hero == HeroId.LiuQuanwei)
+                {
+                    if (chestBone != null) ApplyWorldDeltaRotation(chestBone, 1.75f * poiseWave * yawSign, Vector3.up);
+                }
+                else if (Hero == HeroId.WuYong && chestBone != null)
+                {
+                    ApplyWorldDeltaRotation(chestBone, 1.10f * poiseWave * yawSign, Vector3.up);
+                }
             }
 
-            // (e) Weapon inertia: the weapon arm trails acceleration (locomotion only)
-            float vxLocal = Velocity.x * (Facing >= 0f ? 1f : -1f);
+            // (e) Real Acceleration Weight Lean, Decel Knee Cushion & Weapon Arm Inertia (tracks real ground footwork!)
+            float vxLocal = ComputeEffectiveWorldVelX() * yawSign;
+            smoothedLocalVelX = Mathf.Lerp(smoothedLocalVelX, vxLocal, 1f - Mathf.Exp(-dt * 9.5f));
+            float accelLocal = vxLocal - smoothedLocalVelX;
+            bool groundedNeutral = !isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0
+                && KnockdownTicks == 0 && transform.position.y < 0.08f && !IsCrouching;
+            float targetLean = groundedNeutral
+                ? Mathf.Clamp(vxLocal * 1.45f + accelLocal * 2.15f, -7.2f, 8.8f)
+                : 0f;
+            bodyLeanDeg = Mathf.Lerp(bodyLeanDeg, targetLean, 1f - Mathf.Exp(-dt * 12f));
+            if (groundedNeutral && Mathf.Abs(bodyLeanDeg) > 0.15f && spineBone != null)
+            {
+                ApplyWorldDeltaRotation(spineBone, bodyLeanDeg * 0.65f, pitchAxis);
+                if (chestBone != null) ApplyWorldDeltaRotation(chestBone, bodyLeanDeg * 0.35f, pitchAxis);
+                if (headBone != null) ApplyWorldDeltaRotation(headBone, -bodyLeanDeg * 0.45f, pitchAxis);
+            }
+            if (groundedNeutral && Mathf.Abs(vxLocal) < 0.25f && Mathf.Abs(smoothedLocalVelX) > 0.55f)
+            {
+                float decelFlex = Mathf.Clamp(Mathf.Abs(smoothedLocalVelX) * 2.1f, 0f, 6.5f);
+                if (kneeLeftBone != null) ApplyWorldDeltaRotation(kneeLeftBone, decelFlex, pitchAxis);
+                if (kneeRightBone != null) ApplyWorldDeltaRotation(kneeRightBone, decelFlex, pitchAxis);
+            }
+
             weaponLagVel = Mathf.Lerp(weaponLagVel, vxLocal, 1f - Mathf.Exp(-dt * 5f));
             float lag = Mathf.Clamp((vxLocal - weaponLagVel) * 3.2f, -12f, 12f);
             if (!isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && Mathf.Abs(lag) > 0.2f && forearmRightBone != null)
@@ -1373,11 +1535,26 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             st.wrapMode = WrapMode.ClampForever;
             st.speed = 0f;
             st.time = Mathf.Clamp01(normalized) * Mathf.Max(0.05f, st.clip.length);
-            if (!string.Equals(activeClipName, resolved, StringComparison.Ordinal) || !legacyAnim.isPlaying)
+            bool clipChanged = !string.Equals(activeClipName, resolved, StringComparison.Ordinal);
+            if (clipChanged || !legacyAnim.isPlaying)
             {
+                if (clipChanged)
+                {
+                    bool skipInstantProneSnap = string.Equals(primary, "knockdown", StringComparison.OrdinalIgnoreCase) && normalized > 0.50f;
+                    if (skipInstantProneSnap)
+                    {
+                        ClearPoseInertialization(clearRenderedFlag: false);
+                    }
+                    else
+                    {
+                        float blendDur = string.Equals(primary, "guard", StringComparison.OrdinalIgnoreCase) ? 0.050f : 0.068f;
+                        CapturePoseInertialization(blendDur);
+                    }
+                }
                 legacyAnim.Play(resolved, PlayMode.StopAll);
                 activeClipName = resolved;
             }
+            lastClipWasDriven = true;
             legacyAnim.Sample();
         }
 
@@ -1798,7 +1975,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 || StunTicks > 0
                 || transform.position.y > 0.08f;
 
-            currentAnimSpeed = (hitStopFrozen || drivenExplicitly) ? 0f : clampedScale;
+            float strideScale = 1f;
+            if (!hitStopFrozen && !drivenExplicitly
+                && (string.Equals(desiredLocomotionClip, "walk", StringComparison.Ordinal)
+                    || string.Equals(desiredLocomotionClip, "backstep", StringComparison.Ordinal)))
+            {
+                float refWalk = Mathf.Max(1.8f, SF4HeroCatalog.WalkSpeed(Hero, IsBeastForm));
+                float actualSpeed = Mathf.Abs(ComputeEffectiveWorldVelX());
+                strideScale = actualSpeed > 0.15f ? Mathf.Clamp(actualSpeed / refWalk, 0.72f, 1.38f) : 0.85f;
+            }
+            currentAnimSpeed = (hitStopFrozen || drivenExplicitly) ? 0f : (clampedScale * strideScale);
             if (legacyAnim != null && !string.IsNullOrEmpty(activeClipName))
             {
                 AnimationState st = legacyAnim[activeClipName];
@@ -2200,9 +2386,81 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             hitPoseYaw20Deg = yawDeg;
         }
 
+        private void ClearPoseInertialization(bool clearRenderedFlag)
+        {
+            poseBlendActive = false;
+            poseBlendElapsed = 0f;
+            if (clearRenderedFlag)
+            {
+                hasRenderedAnyPose = false;
+                lastClipWasDriven = false;
+            }
+        }
+
+        private void CapturePoseInertialization(float durationSec)
+        {
+            if (!hasRenderedAnyPose || introPoseActive || IsDefeatedNow || IsGrappleVictim) return;
+            if (poseBlendBones == null || poseSnapRots == null || poseBlendBones.Length == 0) return;
+            int n = Mathf.Min(poseBlendBones.Length, poseSnapRots.Length);
+            for (int i = 0; i < n; i++)
+            {
+                Transform b = poseBlendBones[i];
+                if (b == null) continue;
+                Quaternion r = b.localRotation;
+                float sq = r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w;
+                poseSnapRots[i] = sq > 0.25f ? r : Quaternion.identity;
+            }
+            poseBlendElapsed = 0f;
+            poseBlendDuration = Mathf.Clamp(durationSec, 0.035f, 0.14f);
+            poseBlendActive = true;
+        }
+
+        private void ApplyPoseInertialization()
+        {
+            if (!poseBlendActive) return;
+            if (introPoseActive || IsDefeatedNow || IsGrappleVictim || poseBlendBones == null || poseSnapRots == null)
+            {
+                poseBlendActive = false;
+                return;
+            }
+
+            if (!hitStopFrozenNow)
+            {
+                float stepDt = Mathf.Clamp(lastVisualDt > 0.0001f ? lastVisualDt : (1f / 60f), 0.002f, 0.035f);
+                poseBlendElapsed += stepDt;
+            }
+
+            float u = poseBlendDuration > 0.001f ? (poseBlendElapsed / poseBlendDuration) : 1f;
+            if (u >= 1f)
+            {
+                poseBlendActive = false;
+                return;
+            }
+
+            // Cubic Ease-Out residual weight: frame-1 responsiveness (~66% into target on 60Hz tick 0) with zero 1-frame snap!
+            float rem = 1f - Mathf.Clamp01(u);
+            float snapWeight = rem * rem * rem;
+            if (snapWeight <= 0.002f)
+            {
+                poseBlendActive = false;
+                return;
+            }
+
+            int n = Mathf.Min(poseBlendBones.Length, poseSnapRots.Length);
+            for (int i = 0; i < n; i++)
+            {
+                Transform b = poseBlendBones[i];
+                if (b == null) continue;
+                b.localRotation = Quaternion.Slerp(b.localRotation, poseSnapRots[i], snapWeight);
+            }
+        }
+
         public void ApplyPostAnimationPoseImmediate()
         {
             if (modelRoot == null || !modelRoot.gameObject.activeInHierarchy) return;
+
+            // 0. Layer-A 0-GC Skeletal Pose Inertialization (runs BEFORE clamps/recoil/living-layer/grounding-IK so feet stay 100% grounded!)
+            ApplyPoseInertialization();
 
             // 1. Sanitize corrupted scapular offsets & Xu Xiao neutral biceps twist
             if (scapularLeftBone != null && Vector3.Distance(scapularLeftBone.localPosition, scapularLeftRestPos) > 0.12f)
@@ -2604,6 +2862,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             // 7. Animate Xu Xiao's 5-bone flowing Royal White Paladin Cape!
             UpdatePaladinCapePhysics();
+            hasRenderedAnyPose = true;
         }
 
         /// <summary>
@@ -3168,7 +3427,61 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 }
             }
             BindSkeletonSockets(activeGo.transform, savedRigMeta, cache, isBeast);
+            BuildPoseBlendBoneCache(activeGo.transform, cache);
             return cache;
+        }
+
+        private static void BuildPoseBlendBoneCache(Transform modelRoot, FormRigCache cache)
+        {
+            var uniqueBones = new HashSet<Transform>();
+            var orderedBones = new List<Transform>(64);
+
+            static void TryAddBone(Transform t, Transform rootTf, HashSet<Transform> seen, List<Transform> list)
+            {
+                if (t == null || t == rootTf) return;
+                string bn = t.name;
+                if (bn.StartsWith("SF4_", StringComparison.Ordinal)) return;
+                string lower = bn.ToLowerInvariant();
+                if (SF4SpringBone.IsClothJointName(lower)) return;
+                if (lower.Contains("collider") || lower.Contains("camera") || lower.Contains("light")) return;
+                if (seen.Add(t)) list.Add(t);
+            }
+
+            for (int i = 0; i < cache.renderers.Count; i++)
+            {
+                if (cache.renderers[i] is SkinnedMeshRenderer smr && smr.bones != null)
+                {
+                    var bones = smr.bones;
+                    for (int b = 0; b < bones.Length; b++)
+                    {
+                        TryAddBone(bones[b], modelRoot, uniqueBones, orderedBones);
+                    }
+                }
+            }
+
+            TryAddBone(cache.pelvisBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.spineBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.chestBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.neckBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.headBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.upperArmRightBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.forearmRightBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.handLeftBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.weaponBaseBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.leftWeaponBaseBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.thighLeftBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.kneeLeftBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.footLeftBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.thighRightBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.kneeRightBone, modelRoot, uniqueBones, orderedBones);
+            TryAddBone(cache.footRightBone, modelRoot, uniqueBones, orderedBones);
+
+            cache.poseBlendBones = orderedBones.ToArray();
+            cache.poseSnapRots = new Quaternion[cache.poseBlendBones.Length];
+            for (int i = 0; i < cache.poseSnapRots.Length; i++)
+            {
+                cache.poseSnapRots[i] = Quaternion.identity;
+            }
         }
 
         private void ApplyFormRigCache(FormRigCache cache)
@@ -3186,6 +3499,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             materialStateInitialized = false;
             lastAppliedWeaponGlow = -1f;
             lastAppliedVeinPulse = -1f;
+
+            poseBlendBones = cache.poseBlendBones;
+            poseSnapRots = cache.poseSnapRots;
+            ClearPoseInertialization(clearRenderedFlag: false);
 
             pelvisBone = cache.pelvisBone;
             pelvisRestLocalPos = cache.pelvisRestLocalPos;
@@ -3527,15 +3844,28 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (forceRestart) st.time = 0f;
             }
 
-            if (forceRestart || fade <= 0.001f || !legacyAnim.isPlaying)
+            bool clipChanged = !string.Equals(activeClipName, resolved, StringComparison.Ordinal);
+            if (fade <= 0.001f)
             {
+                ClearPoseInertialization(clearRenderedFlag: false);
                 legacyAnim.Play(resolved, PlayMode.StopAll);
             }
-            else if (!string.Equals(activeClipName, resolved, StringComparison.Ordinal))
+            else if (forceRestart || !loop || lastClipWasDriven || !legacyAnim.isPlaying)
             {
+                if (clipChanged || forceRestart)
+                {
+                    CapturePoseInertialization(fade);
+                }
+                legacyAnim.Play(resolved, PlayMode.StopAll);
+            }
+            else if (clipChanged)
+            {
+                // Smooth native CrossFade for looping locomotion transitions (idle <-> walk <-> backstep)
+                ClearPoseInertialization(clearRenderedFlag: false);
                 legacyAnim.CrossFade(resolved, fade, PlayMode.StopAll);
             }
             activeClipName = resolved;
+            lastClipWasDriven = !loop;
         }
 
         private void BindSkeletonSockets(Transform root, HeroRigMetadata rigMeta, FormRigCache cache, bool isBeast)

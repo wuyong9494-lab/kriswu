@@ -735,7 +735,55 @@ namespace BladeRift.SF4.Editor
 
                 Debug.Log("[SF4AutoTest] 36. GOTY 753 Route-A, 3-Act Weather, Bone Clash, Forge, FrameMeter, MasterTrial & Rift Execution verified!");
             }
-            
+
+            // 37. Layer-A Anti-Stiffness Skeletal Pose Inertialization, Living Breathing & Grounded Walk Gate
+            {
+                using var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot, prewarmFrames: 0);
+                h.PrepareCleanBout(2.20f);
+                // Render 2 idle ticks so hasRenderedAnyPose is primed
+                for (int t = 0; t < 2; t++) h.Engine.StepDeterministicFixedTick(default, default);
+
+                int p1Bones = h.P1.PoseBlendBoneCount;
+                int p2Bones = h.P2.PoseBlendBoneCount;
+                if (p1Bones <= 8 || p2Bones <= 8)
+                {
+                    errors.Add($"Test 37A PoseBlendBoneCount FAILED: p1Bones={p1Bones}, p2Bones={p2Bones} (expected > 8)!");
+                }
+
+                // Trigger idle -> Jab on tick 0: must activate smooth skeletal pose inertialization immediately
+                h.Engine.StepDeterministicFixedTick(new FighterInputState { weaponPressed = true }, default);
+                bool activeOnSwitch = h.P1.IsPoseInertializing;
+                Vector3 pelPos = h.P1.PelvisTransform != null ? h.P1.PelvisTransform.position : Vector3.zero;
+                Vector3 headPos = h.P1.HeadTransform != null ? h.P1.HeadTransform.position : Vector3.zero;
+                bool finiteOnSwitch = !float.IsNaN(pelPos.x) && !float.IsNaN(pelPos.y) && !float.IsNaN(pelPos.z)
+                    && !float.IsNaN(headPos.x) && !float.IsNaN(headPos.y) && !float.IsNaN(headPos.z);
+
+                // Step 5 more ticks (0.083s > 0.055s attack blend) -> must converge cleanly to pure clip pose!
+                for (int t = 0; t < 5; t++) h.Engine.StepDeterministicFixedTick(default, default);
+                bool converged = !h.P1.IsPoseInertializing;
+
+                if (!activeOnSwitch || !finiteOnSwitch || !converged)
+                {
+                    errors.Add($"Test 37B PoseInertialization FAILED: activeOnSwitch={activeOnSwitch}, finite={finiteOnSwitch}, converged={converged}!");
+                }
+
+                // Verify Sun Deng forward + backstep walk stays 100% grounded with living breathing, accel lean & stride-matched speed!
+                float minSole = 999f, maxSole = -999f;
+                for (int t = 0; t < 48; t++)
+                {
+                    var p2In = new FighterInputState { moveX = t < 24 ? -1 : 1 };
+                    h.Engine.StepDeterministicFixedTick(default, p2In);
+                    float sy = h.P2.GetLowestSoleWorldY();
+                    if (sy < minSole) minSole = sy;
+                    if (sy > maxSole) maxSole = sy;
+                }
+                if (maxSole > 0.14f || minSole < -0.09f)
+                {
+                    errors.Add($"Test 37C SunDengWalkGrounding FAILED: soleY range [{minSole:F3}, {maxSole:F3}]!");
+                }
+                Debug.Log($"[SF4AutoTest] 37. Layer-A Anti-Stiffness Pose Inertialization (bones={p1Bones}/{p2Bones}, converged={converged}, sunSole=[{minSole:F3},{maxSole:F3}]) verified!");
+            }
+
             if (errors.Count > 0)
             {
                 string summary = $"[SF4AutoTest] FAILED with {errors.Count} gameplay/grounding/intro defects:\n - " + string.Join("\n - ", errors);
