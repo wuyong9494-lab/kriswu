@@ -635,6 +635,106 @@ namespace BladeRift.SF4.Editor
                 Debug.Log("[SF4AutoTest] 33. Martial Style SSS Grade & MoYuan 3D Puppet Pincer verified!");
             }
             /* 34. 2.0 warrior option id mapping & stance morph */ { var dir34 = new SF4DualStanceDirector(); dir34.ConfigureFighter(0, HeroId.XuXiao, 2); dir34.ConfigureFighter(1, HeroId.WuYong, 3); int opt0Before = dir34.GetActiveOptionId(0, HeroId.XuXiao); int gm34 = 500; bool morphed34 = dir34.TryTriggerStanceMorph(0, ref gm34, 0f, 1, out _); int opt0After = dir34.GetActiveOptionId(0, HeroId.XuXiao); int opt1 = dir34.GetActiveOptionId(1, HeroId.WuYong); if (opt0Before != 6 || !morphed34 || opt0After != 7 || opt1 != 3) { errors.Add($"Test 34 WarriorOptionId FAILED: before={opt0Before}, morphed={morphed34}, after={opt0After}, opt1={opt1}"); } Debug.Log("[SF4AutoTest] 34. 2.0 Warrior Option ID mapping & stance morph verified!"); }
+
+            // 35. All-4-Hero Bipedal Walk & Backstep Foot Grounding Regression Gate (locks out SunDeng single-foot floating!)
+            {
+                foreach (HeroId hero in new[] { HeroId.SunDeng, HeroId.WuYong, HeroId.XuXiao, HeroId.LiuQuanwei })
+                {
+                    using var h = new TestHarness(hero, HeroId.WuYong, assetRoot, prewarmFrames: 0);
+                    h.PrepareCleanBout(3.20f);
+                    float maxWalkSoleY = -999f;
+                    float minWalkSoleY = 999f;
+                    for (int t = 0; t < 48; t++)
+                    {
+                        var inp = new FighterInputState { moveX = t < 24 ? 1 : -1 };
+                        h.Engine.StepDeterministicFixedTick(inp, default);
+                        float soleY = h.P1.GetLowestSoleWorldY();
+                        if (soleY > maxWalkSoleY) maxWalkSoleY = soleY;
+                        if (soleY < minWalkSoleY) minWalkSoleY = soleY;
+                    }
+                    if (maxWalkSoleY > 0.14f || minWalkSoleY < -0.09f)
+                    {
+                        errors.Add($"Test 35 BipedalWalkGrounding FAILED for {hero}: soleY range [{minWalkSoleY:F3}, {maxWalkSoleY:F3}] (expected [-0.09, 0.14])!");
+                    }
+                }
+                Debug.Log("[SF4AutoTest] 35. All-4-Hero Bipedal Walk & Backstep Foot Grounding verified!");
+            }
+
+            // 36. GOTY 753 Qualitative Leap Verification: Route-A Zero-Primitive Rig, 3-Act Weather & Rain,
+            //     Live Bone-Segment Clash, Forge Loadout, 40-Cell Frame Meter, 12-Stage Master Trial, Rift Execution!
+            {
+                using var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot, prewarmFrames: 0);
+                var atmo = new GameObject("SF4_TestAtmosphere").AddComponent<SF4StageAtmosphere>();
+                atmo.transform.SetParent(h.Root.transform, false);
+                atmo.ConfigureForStage(StageThemeId.Sanctuary);
+
+                // 36A. Route-A Zero-Primitive Dual-Stance Rig
+                var rig0 = h.Engine.GetVisualRig20(0);
+                if (rig0 == null || rig0.PrimitivePartCount != 0)
+                    errors.Add($"Test 36A Route-A Zero-Primitive FAILED: PrimitivePartCount={rig0?.PrimitivePartCount}");
+
+                // 36B. 3-Act Weather Shader Globals + GPU Rain Activation
+                atmo.ApplyDynamicWeather(ArenaWeatherAct.Act2_MonsoonThunderRain, 0.74f, new Color(0.36f, 0.58f, 0.88f, 1f), 0.5f, 0f);
+                if (atmo.AppliedWetFloor < 0.65f || !atmo.IsRainActive || Shader.GetGlobalFloat("_SF4GlobalWetFloor") < 0.65f)
+                    errors.Add($"Test 36B Act2Weather FAILED: wet={atmo.AppliedWetFloor:F2}, rain={atmo.IsRainActive}, global={Shader.GetGlobalFloat("_SF4GlobalWetFloor"):F2}");
+                atmo.ResetWeatherGlobals();
+                if (Shader.GetGlobalFloat("_SF4GlobalWetFloor") > 0.01f)
+                    errors.Add("Test 36B WeatherReset FAILED: _SF4GlobalWetFloor not cleared to 0!");
+
+                // 36C. Real Weapon-Bone Segment Sampling + Clash Overload
+                h.PrepareCleanBout(1.35f);
+                h.P1.SampleLiveBladeSegment(out Vector3 b0, out Vector3 t0);
+                h.P2.SampleLiveBladeSegment(out Vector3 b1, out Vector3 t1);
+                if (Vector3.Distance(b0, t0) < 0.25f || Vector3.Distance(b1, t1) < 0.25f)
+                    errors.Add($"Test 36C LiveBladeSegment FAILED: len0={Vector3.Distance(b0, t0):F2}, len1={Vector3.Distance(b1, t1):F2}");
+                var clashDir = new SF4BladeClashDirector();
+                Vector3 sharedMid = new Vector3(0f, 1.1f, 0f);
+                bool boneClash = clashDir.TryDetectWeaponClashSegments(
+                    sharedMid - Vector3.right * 0.4f, sharedMid + Vector3.right * 0.2f, true,
+                    sharedMid + Vector3.right * 0.4f, sharedMid - Vector3.right * 0.2f, true,
+                    out _);
+                if (!boneClash || !clashDir.IsClashBindActive)
+                    errors.Add("Test 36C BoneClashSegments FAILED!");
+
+                // 36D. Forge Loadout (Steel + Trail) applies cleanly without error
+                h.P1.SetForgeLoadout(2, 1);
+
+                // 36E. Live 40-Cell Frame Meter + 12-Stage Master Trial Dojo
+                h.Engine.BeginMatch(new MatchLaunchConfig
+                {
+                    playerHero = HeroId.WuYong,
+                    opponentHero = HeroId.XuXiao,
+                    stageTheme = StageThemeId.Sanctuary,
+                    practiceMode = true,
+                    masterTrialStage = 2,
+                    forgeSteelIdx = 1,
+                    forgeTrailIdx = 2,
+                    proMotion120 = true
+                }, h.P1, h.P2, h.HitFeel, h.Vfx, atmo, h.Props, prewarmFrames: 0);
+                h.PrepareCleanBout(1.50f);
+                for (int t = 0; t < 26; t++)
+                {
+                    h.Engine.StepDeterministicFixedTick(t == 0 ? new FighterInputState { weaponPressed = true } : default, default);
+                }
+                string ribbon = h.Engine.FrameMeter20.ExportCells(forP1: true);
+                if (!h.Engine.FrameMeter20.Enabled || ribbon.Length != SF4FrameMeter.WindowLength || !ribbon.Contains("1"))
+                    errors.Add($"Test 36E FrameMeter FAILED: enabled={h.Engine.FrameMeter20.Enabled}, ribbon='{ribbon}'");
+                if (!h.Engine.MasterTrialDojo20.IsActive || h.Engine.MasterTrialDojo20.ActiveStageNumber != 2)
+                    errors.Add($"Test 36E MasterTrialDojo FAILED: active={h.Engine.MasterTrialDojo20.IsActive}, stage={h.Engine.MasterTrialDojo20.ActiveStageNumber}");
+
+                // 36F. Posture-Break Rift Execution Trigger
+                h.PrepareCleanBout(1.42f);
+                h.P2.DizzyTicks = 40;
+                int beforeExec = h.Engine.RiftExecutionsP1;
+                for (int t = 0; t < 38; t++)
+                {
+                    h.Engine.StepDeterministicFixedTick(t == 0 ? new FighterInputState { weaponHeldHeavy = true } : default, default);
+                }
+                if (h.Engine.RiftExecutionsP1 <= beforeExec || h.HitFeel.RiftExecutionCount <= 0)
+                    errors.Add($"Test 36F RiftExecution FAILED: engineExec={h.Engine.RiftExecutionsP1}, hitFeelExec={h.HitFeel.RiftExecutionCount}");
+
+                Debug.Log("[SF4AutoTest] 36. GOTY 753 Route-A, 3-Act Weather, Bone Clash, Forge, FrameMeter, MasterTrial & Rift Execution verified!");
+            }
             
             if (errors.Count > 0)
             {

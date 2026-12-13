@@ -94,7 +94,14 @@ namespace BladeRift.SF4
             Vector3 curTip0 = p1Pos + new Vector3(p1Facing * 1.18f, 1.16f, 0f);
             Vector3 curBase1 = p2Pos + new Vector3(p2Facing * 0.28f, 1.05f, 0f);
             Vector3 curTip1 = p2Pos + new Vector3(p2Facing * 1.18f, 1.16f, 0f);
+            return TryDetectWeaponClashSegments(curBase0, curTip0, p1InActiveWeaponArc, curBase1, curTip1, p2InActiveWeaponArc, out clashPoint);
+        }
 
+        public bool TryDetectWeaponClashSegments(
+            Vector3 curBase0, Vector3 curTip0, bool p1InActiveWeaponArc,
+            Vector3 curBase1, Vector3 curTip1, bool p2InActiveWeaponArc,
+            out Vector3 clashPoint)
+        {
             if (!hasPrevSegments)
             {
                 prevBase0 = curBase0; prevTip0 = curTip0;
@@ -112,7 +119,7 @@ namespace BladeRift.SF4
                     prevBase0, prevTip0, curBase0, curTip0,
                     prevBase1, prevTip1, curBase1, curTip1,
                     out Vector3 mid);
-                if (dist <= 0.34f)
+                if (dist <= 0.36f)
                 {
                     activeBindTicks = ClashBindDurationTicks;
                     cooldownTicks = ClashCooldownTicksMax;

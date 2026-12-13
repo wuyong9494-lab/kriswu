@@ -53,10 +53,32 @@ namespace BladeRift.SF4
 
         public bool IsActive => activeIndex >= 0 && activeIndex < Stages.Length;
         public int ActiveProgress => progress;
+        public int ActiveStageNumber => IsActive ? Stages[activeIndex].stageIndex : 0;
+        public int ActiveTargetCount => IsActive ? Stages[activeIndex].requiredCount : 0;
+        public MasterTrialStage ActiveStage => IsActive ? Stages[activeIndex] : default;
+
+        public int ClearedBitmask
+        {
+            get
+            {
+                int mask = 0;
+                for (int i = 0; i < cleared.Length; i++)
+                {
+                    if (cleared[i]) mask |= (1 << i);
+                }
+                return mask;
+            }
+        }
 
         public void StartStage(int stageNumber)
         {
             activeIndex = Mathf.Clamp(stageNumber - 1, 0, Stages.Length - 1);
+            progress = 0;
+        }
+
+        public void StopTrial()
+        {
+            activeIndex = -1;
             progress = 0;
         }
 

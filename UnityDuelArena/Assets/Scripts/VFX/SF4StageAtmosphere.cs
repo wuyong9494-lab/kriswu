@@ -14,10 +14,24 @@ namespace BladeRift.SF4
     /// </summary>
     public sealed class SF4StageAtmosphere : MonoBehaviour
     {
+        private static readonly int GlobalWetFloorProp = Shader.PropertyToID("_SF4GlobalWetFloor");
+        private static readonly int GlobalWeatherTintProp = Shader.PropertyToID("_SF4GlobalWeatherTint");
+
         private Cubemap activeCubemap;
         private StageThemeId? cachedCubemapTheme;
         private StageThemeId? cachedParticlesTheme;
         private ParticleSystem ambientParticles;
+        private ParticleSystem weatherRainParticles;
+        private Material weatherRainMat;
+        private ArenaWeatherAct appliedWeatherAct = ArenaWeatherAct.Act1_TwilightMist;
+        private float appliedWetFloor;
+        private float lastShaderWetFloor = -1f;
+        private Vector4 lastShaderWeatherTint = new Vector4(-1f, -1f, -1f, -1f);
+        private Color baseFogColor = new Color(0.24f, 0.19f, 0.15f, 1f);
+        private float baseFogDensity = 0.008f;
+        public ArenaWeatherAct AppliedWeatherAct => appliedWeatherAct;
+        public float AppliedWetFloor => appliedWetFloor;
+        public bool IsRainActive => weatherRainParticles != null && weatherRainParticles.emission.rateOverTime.constant > 1f;
         private Light shadowAccentLight;
         private bool prewarmShadowLightActive;
         private float impactLightTimer;
@@ -49,15 +63,106 @@ namespace BladeRift.SF4
 
         public void ConfigureForStage(StageThemeId theme)
         {
+            baseFogColor = RenderSettings.fogColor;
+            baseFogDensity = RenderSettings.fogDensity;
             BuildAndBindReflectionCubemap(theme);
             RebuildStageLocalLights(theme);
             RebuildVolumetricGodRaysAndMist(theme);
             RebuildAmbientParticles(theme);
+            EnsureWeatherRainParticles();
+            ResetWeatherGlobals();
             EnsureShadowAccentLight();
             impactLightTimer = 0f;
             gustTimer = 0f;
             gustDirty = false;
             enabled = stageLocalLights.Count > 0;
+        }
+
+        public void ResetWeatherGlobals()
+        {
+            appliedWeatherAct = ArenaWeatherAct.Act1_TwilightMist;
+            appliedWetFloor = 0f;
+            lastShaderWetFloor = 0f;
+            lastShaderWeatherTint = Vector4.zero;
+            Shader.SetGlobalFloat(GlobalWetFloorProp, 0f);
+            Shader.SetGlobalVector(GlobalWeatherTintProp, Vector4.zero);
+            if (weatherRainParticles != null)
+            {
+                var em = weatherRainParticles.emission;
+                em.rateOverTime = 0f;
+                weatherRainParticles.Clear(true);
+            }
+        }
+
+        public void ApplyDynamicWeather(ArenaWeatherAct act, float wetFloorSpecular, Color skyTint, float thunderFlash, float dt)
+        {
+            appliedWeatherAct = act;
+            float targetWet = act == ArenaWeatherAct.Act1_TwilightMist ? 0f : Mathf.Clamp01(wetFloorSpecular);
+            float rate = dt > 0f ? (1f - Mathf.Exp(-3.5f * Mathf.Clamp(dt, 0.001f, 0.1f))) : 1f;
+            appliedWetFloor = Mathf.Lerp(appliedWetFloor, targetWet, rate);
+            if (Mathf.Abs(appliedWetFloor - targetWet) < 0.005f) appliedWetFloor = targetWet;
+
+            float tintAlpha = act == ArenaWeatherAct.Act3_CrimsonRiftFracture ? 0.62f
+                : (act == ArenaWeatherAct.Act2_MonsoonThunderRain ? 0.42f : 0f);
+            Vector4 shaderTint = new Vector4(skyTint.r, skyTint.g, skyTint.b, tintAlpha);
+
+            if (Mathf.Abs(appliedWetFloor - lastShaderWetFloor) > 0.004f)
+            {
+                lastShaderWetFloor = appliedWetFloor;
+                Shader.SetGlobalFloat(GlobalWetFloorProp, appliedWetFloor);
+            }
+            if ((shaderTint - lastShaderWeatherTint).sqrMagnitude > 0.0002f)
+            {
+                lastShaderWeatherTint = shaderTint;
+                Shader.SetGlobalVector(GlobalWeatherTintProp, shaderTint);
+            }
+
+            // Atmospheric fog mood shift across Acts 1 -> 2 -> 3
+            Color targetFog = baseFogColor;
+            float targetDensity = baseFogDensity;
+            if (act == ArenaWeatherAct.Act2_MonsoonThunderRain)
+            {
+                targetFog = Color.Lerp(baseFogColor, new Color(0.11f, 0.18f, 0.28f, 1f), 0.52f);
+                targetDensity = baseFogDensity * 1.32f;
+            }
+            else if (act == ArenaWeatherAct.Act3_CrimsonRiftFracture)
+            {
+                targetFog = Color.Lerp(baseFogColor, new Color(0.30f, 0.09f, 0.11f, 1f), 0.58f);
+                targetDensity = baseFogDensity * 1.45f;
+            }
+            if (thunderFlash > 0.02f)
+            {
+                targetFog = Color.Lerp(targetFog, new Color(0.75f, 0.85f, 1.0f, 1f), Mathf.Clamp01(thunderFlash * 0.42f));
+            }
+            RenderSettings.fogColor = Color.Lerp(RenderSettings.fogColor, targetFog, rate);
+            RenderSettings.fogDensity = Mathf.Lerp(RenderSettings.fogDensity, targetDensity, rate);
+
+            if (weatherRainParticles != null)
+            {
+                var em = weatherRainParticles.emission;
+                var main = weatherRainParticles.main;
+                var vel = weatherRainParticles.velocityOverLifetime;
+                if (act == ArenaWeatherAct.Act1_TwilightMist)
+                {
+                    if (em.rateOverTime.constant > 0.1f) em.rateOverTime = 0f;
+                }
+                else if (act == ArenaWeatherAct.Act2_MonsoonThunderRain)
+                {
+                    if (!weatherRainParticles.isPlaying) weatherRainParticles.Play(true);
+                    em.rateOverTime = 115f;
+                    main.startColor = new Color(0.74f, 0.86f, 1.0f, 0.46f);
+                    vel.x = new ParticleSystem.MinMaxCurve(-4.2f, -3.0f);
+                    vel.y = new ParticleSystem.MinMaxCurve(-15.5f, -12.5f);
+                }
+                else
+                {
+                    if (!weatherRainParticles.isPlaying) weatherRainParticles.Play(true);
+                    em.rateOverTime = 85f;
+                    main.startColor = new Color(1.0f, 0.34f, 0.26f, 0.54f);
+                    vel.x = new ParticleSystem.MinMaxCurve(-2.8f, -1.6f);
+                    vel.y = new ParticleSystem.MinMaxCurve(-11.8f, -8.8f);
+                }
+            }
         }
 
         public void SetPrewarmShadowLight(bool active)
@@ -179,9 +284,76 @@ namespace BladeRift.SF4
 
         public void SetParticlesPaused(bool paused)
         {
-            if (ambientParticles == null) return;
-            if (paused) ambientParticles.Pause(true);
-            else ambientParticles.Play(true);
+            if (ambientParticles != null)
+            {
+                if (paused) ambientParticles.Pause(true);
+                else ambientParticles.Play(true);
+            }
+            if (weatherRainParticles != null)
+            {
+                if (paused) weatherRainParticles.Pause(true);
+                else if (appliedWeatherAct != ArenaWeatherAct.Act1_TwilightMist) weatherRainParticles.Play(true);
+            }
+        }
+
+        private void EnsureWeatherRainParticles()
+        {
+            if (weatherRainParticles != null) return;
+            if (softDotTex == null) softDotTex = BuildSoftRadialDotTexture(64);
+            if (weatherRainMat == null)
+            {
+                Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX")
+                    ?? Shader.Find("BladeRift/URP/SF4_Unlit");
+                if (sh != null)
+                {
+                    weatherRainMat = new Material(sh) { name = "SF4_WeatherRainParticleMat" };
+                    if (weatherRainMat.HasProperty("_MainTex")) weatherRainMat.SetTexture("_MainTex", softDotTex);
+                    if (weatherRainMat.HasProperty("_BaseMap")) weatherRainMat.SetTexture("_BaseMap", softDotTex);
+                    if (weatherRainMat.HasProperty("_Grid")) weatherRainMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
+                    if (weatherRainMat.HasProperty("_Progress")) weatherRainMat.SetFloat("_Progress", 0f);
+                    if (weatherRainMat.HasProperty("_Tint")) weatherRainMat.SetVector("_Tint", new Vector4(1.55f, 1.72f, 2.05f, 0.85f));
+                    if (weatherRainMat.HasProperty("_SoftFade")) weatherRainMat.SetFloat("_SoftFade", 0.12f);
+                    if (weatherRainMat.HasProperty("_SrcBlend")) weatherRainMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                    if (weatherRainMat.HasProperty("_DstBlend")) weatherRainMat.SetFloat("_DstBlend", (float)BlendMode.One);
+                }
+            }
+            if (weatherRainMat == null) return;
+
+            var go = new GameObject("SF4_WeatherMonsoonRain");
+            go.transform.SetParent(transform, false);
+            go.transform.position = new Vector3(0f, 6.2f, 0.8f);
+
+            weatherRainParticles = go.AddComponent<ParticleSystem>();
+            var main = weatherRainParticles.main;
+            main.loop = true;
+            main.prewarm = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 160;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.72f);
+            main.startSpeed = 0f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.022f, 0.036f);
+            main.startColor = new Color(0.74f, 0.86f, 1.0f, 0.46f);
+
+            var emission = weatherRainParticles.emission;
+            emission.rateOverTime = 0f;
+
+            var shape = weatherRainParticles.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(13.5f, 0.6f, 4.4f);
+
+            var vel = weatherRainParticles.velocityOverLifetime;
+            vel.enabled = true;
+            vel.x = new ParticleSystem.MinMaxCurve(-4.2f, -3.0f);
+            vel.y = new ParticleSystem.MinMaxCurve(-15.5f, -12.5f);
+            vel.z = new ParticleSystem.MinMaxCurve(-0.2f, 0.2f);
+
+            var psr = go.GetComponent<ParticleSystemRenderer>();
+            psr.renderMode = ParticleSystemRenderMode.Stretch;
+            psr.lengthScale = 6.2f;
+            psr.velocityScale = 0.028f;
+            psr.sharedMaterial = weatherRainMat;
+            psr.shadowCastingMode = ShadowCastingMode.Off;
+            psr.receiveShadows = false;
         }
 
         private void Update()
@@ -207,6 +379,7 @@ namespace BladeRift.SF4
 
         private void OnDestroy()
         {
+            ResetWeatherGlobals();
             ClearStageExtras();
             if (RenderSettings.customReflectionTexture == activeCubemap)
             {
@@ -214,6 +387,7 @@ namespace BladeRift.SF4
             }
             SafeDestroy(activeCubemap);
             SafeDestroy(particleMat);
+            SafeDestroy(weatherRainMat);
             SafeDestroy(softDotTex);
             SafeDestroy(unitQuadMesh);
         }

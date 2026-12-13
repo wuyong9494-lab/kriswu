@@ -138,6 +138,8 @@ final class DuelHapticsEngine {
         case shadowSurge
         case groundBounce
         case koFinishSlam
+        case riftExecution
+        case tipSweetspot
     }
 
     static let shared = DuelHapticsEngine()
@@ -186,9 +188,9 @@ final class DuelHapticsEngine {
 
     private static func priority(for pattern: Pattern) -> Int {
         switch pattern {
-        case .koFinishSlam: return 5
+        case .koFinishSlam, .riftExecution: return 5
         case .perfectParry, .guardBreakShatter: return 4
-        case .critClashDoublePulse, .shadowSurge: return 3
+        case .critClashDoublePulse, .shadowSurge, .tipSweetspot: return 3
         case .heavyImpact, .perfectEvade, .chargeLock: return 2
         case .blockParry, .enemyBlocked, .groundBounce: return 1
         case .lightTap, .uiTick: return 0
@@ -572,6 +574,56 @@ final class DuelHapticsEngine {
                     relativeTime: 0
                 )
             ]
+        case .riftExecution:
+            // GOTY 753 Posture-Break Rift Execution: razor slash transient -> 52ms breath -> seismic shockwave
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.98),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.40),
+                    ],
+                    relativeTime: 0.052
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.76)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.24),
+                    ],
+                    relativeTime: 0.060,
+                    duration: 0.22
+                ),
+            ]
+        case .tipSweetspot:
+            // Razor blade-tip sweetspot: crisp crystalline edge ping + harmonic ring tail
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.96)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.96),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.42)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.86),
+                    ],
+                    relativeTime: 0.012,
+                    duration: 0.085
+                ),
+            ]
         }
         do {
             let hapticPattern = try CHHapticPattern(events: events, parameterCurves: parameterCurves)
@@ -615,6 +667,11 @@ final class DuelHapticsEngine {
         case .koFinishSlam:
             fallbackHeavy.impactOccurred(intensity: 1.0 * s)
             fallbackNotify.notificationOccurred(.error)
+        case .riftExecution:
+            fallbackRigid.impactOccurred(intensity: 1.0 * s)
+            fallbackHeavy.impactOccurred(intensity: 1.0 * s)
+        case .tipSweetspot:
+            fallbackRigid.impactOccurred(intensity: 0.92 * s)
         }
     }
 }

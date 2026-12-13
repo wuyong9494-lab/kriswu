@@ -39,12 +39,14 @@ namespace BladeRift.SF4
         private float shakeAge;
         private Vector2 shakeDir = Vector2.right;
         private float rollKick;
-        // Plan C stark high-contrast freeze frame + Dutch-angle roll (guard break / parry / crit / riposte)
+        // Plan C stark high-contrast freeze frame + Dutch-angle roll (guard break / parry / crit / riposte / execution)
         private float starkRemaining;
         private float starkDuration = 0.11f;
         private float dutchRoll;
+        private float heartbeatClock;
         public bool IsStarkFrameActive => starkRemaining > 0f;
         public float DutchRollDeg => dutchRoll;
+        public int RiftExecutionCount { get; private set; }
         private float fovPunch;
 
         // Zero-cost colored screen-edge flash + dramatic focus pull state
@@ -344,6 +346,31 @@ namespace BladeRift.SF4
             impactPulse = Mathf.Max(impactPulse, 0.55f);
         }
 
+        /// <summary>
+        /// GOTY 753 Posture-Break / Riposte Rift Execution ("裂隙一闪 · 破绽处决"):
+        /// 140ms Stark Ink-Wash freeze frame + 5.2° Dutch angle + 0.56m push-in + crimson edge flare + 0.26x slow-mo burst.
+        /// </summary>
+        public void TriggerRiftExecution(Vector3 focusPt, float dirSign)
+        {
+            RiftExecutionCount++;
+            starkDuration = 0.14f;
+            starkRemaining = 0.14f;
+            dutchRoll = (dirSign >= 0f ? 1f : -1f) * 5.2f;
+            shakeDir = new Vector2(dirSign >= 0f ? 1f : -1f, 0.25f).normalized;
+            shakeAmp = 0.24f;
+            shakeAge = 0f;
+            fovPunch = Mathf.Max(fovPunch, 3.6f);
+            TriggerDramaticFocus(
+                focusPt,
+                zoomDurationSec: 0.48f,
+                pullMeters: 0.56f,
+                fovExtraDeg: 3.1f,
+                slowDurationSec: 0.24f,
+                targetSlowScale: 0.26f,
+                edgeTint: new Color(1.0f, 0.24f, 0.18f, 1f),
+                flashStrength: 0.94f);
+        }
+
         public void TriggerKoFinish(int winnerIdx, int loserIdx, float durationSec = 0.95f, bool isMatchFinish = false)
         {
             koCinematicActive = true;
@@ -354,19 +381,25 @@ namespace BladeRift.SF4
             koWinnerIdx = winnerIdx;
             koLoserIdx = loserIdx;
             ultimateOrbitActive = false;
-            ultimateFreezeRemaining = Mathf.Max(ultimateFreezeRemaining, 0.12f);
-            slowMoScale = 0.22f;
-            slowMoRemaining = Mathf.Max(slowMoRemaining, 0.80f);
+            ultimateFreezeRemaining = Mathf.Max(ultimateFreezeRemaining, isMatchFinish ? 0.15f : 0.12f);
+            slowMoScale = isMatchFinish ? 0.20f : 0.22f;
+            slowMoRemaining = Mathf.Max(slowMoRemaining, isMatchFinish ? 0.92f : 0.80f);
             shakeDir = new Vector2(winnerIdx == 0 ? 1f : -1f, 0.35f).normalized;
-            shakeAmp = 0.255f;
+            shakeAmp = isMatchFinish ? 0.285f : 0.255f;
             shakeAge = 0f;
-            rollKick = (winnerIdx == 0 ? 1f : -1f) * 3.4f;
-            fovPunch = 4.2f;
+            rollKick = (winnerIdx == 0 ? 1f : -1f) * (isMatchFinish ? 4.4f : 3.4f);
+            if (isMatchFinish)
+            {
+                starkDuration = 0.14f;
+                starkRemaining = 0.14f;
+                dutchRoll = (winnerIdx == 0 ? 1f : -1f) * 4.5f;
+            }
+            fovPunch = isMatchFinish ? 4.6f : 4.2f;
             impactPulse = 1.0f;
-            chromaPulse = 0.88f;
-            edgeFlashColor = new Color(1.0f, 0.26f, 0.14f, 1f);
-            edgeFlashWeight = 0.92f;
-            ActiveBanner = "一 击 决 胜！";
+            chromaPulse = 0.90f;
+            edgeFlashColor = new Color(1.0f, 0.24f, 0.14f, 1f);
+            edgeFlashWeight = 0.94f;
+            ActiveBanner = isMatchFinish ? "绝 杀 决 胜！" : "一 击 决 胜！";
         }
 
         public void ClearKoFinish(bool smoothExit = false)
@@ -437,7 +470,8 @@ namespace BladeRift.SF4
             Vector3 p2Pos, float p2Facing, HeroId p2Hero,
             bool shadowWorldActive,
             bool holdIntroForPrewarm = false,
-            bool hitStopActive = false)
+            bool hitStopActive = false,
+            float lowHpHeartbeatWeight = 0f)
         {
             // 1. Update Round Intro timeline with dramatic Entrance Slow-Mo!
             if (introActive)
@@ -594,11 +628,21 @@ namespace BladeRift.SF4
             fovPunch = Mathf.Lerp(fovPunch, 0f, 1f - Mathf.Exp(-9f * juiceDt));
 
             float koBoost = koCinematicActive ? 0.16f : 0f;
+            float hbPulse = 0f;
+            if (lowHpHeartbeatWeight > 0.01f && !introActive && !koCinematicActive)
+            {
+                heartbeatClock += unscaledDt * 1.35f;
+                float frac = heartbeatClock - Mathf.Floor(heartbeatClock);
+                float lub = Mathf.Exp(-Mathf.Pow((frac - 0.14f) / 0.055f, 2f));
+                float dub = 0.72f * Mathf.Exp(-Mathf.Pow((frac - 0.30f) / 0.065f, 2f));
+                hbPulse = Mathf.Clamp01(lub + dub) * Mathf.Clamp01(lowHpHeartbeatWeight);
+            }
             float nextBloomI = 0.54f + impactPulse * 0.72f + shadowWorldBlend * 0.42f + koBoost * 1.1f;
             float nextBloomT = Mathf.Lerp(1.02f, 0.78f, Mathf.Max(impactPulse, shadowWorldBlend * 0.65f));
             float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse);
-            float nextVig = Mathf.Clamp(0.22f + shadowWorldBlend * 0.22f + impactPulse * 0.16f + edgeFlashWeight * 0.24f + koBoost + (introSlowMoRemaining > 0f ? 0.06f : 0f), 0.18f, 0.64f);
-            Color nextVigCol = Color.Lerp(Color.black, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
+            float nextVig = Mathf.Clamp(0.22f + shadowWorldBlend * 0.22f + impactPulse * 0.16f + edgeFlashWeight * 0.24f + koBoost + hbPulse * 0.065f + (introSlowMoRemaining > 0f ? 0.06f : 0f), 0.18f, 0.66f);
+            Color baseVigCol = hbPulse > 0.02f ? Color.Lerp(Color.black, new Color(0.68f, 0.06f, 0.08f, 1f), hbPulse * 0.58f) : Color.black;
+            Color nextVigCol = Color.Lerp(baseVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
             float nextSat = Mathf.Lerp(Mathf.Lerp(7f, -36f, shadowWorldBlend) - (koCinematicActive ? 10f : 0f), -72f, starkW);
             float nextCon = 13f + shadowWorldBlend * 14f + impactPulse * 10f + (koCinematicActive ? 8f : 0f) + starkW * 38f;
             float nextExp = 0.02f - shadowWorldBlend * 0.12f + impactPulse * 0.22f;

@@ -39,12 +39,14 @@ namespace BladeRift.SF4
         private bool isLoadingMatch;
         private int loadGeneration;
         private MatchLaunchConfig? queuedLaunchConfig;
+        private int thermalTargetFpsCap = 120;
+        private bool currentMatchAllowsProMotion120 = true;
 
         private bool IsLoadStale(int gen) => this == null || gen != loadGeneration;
 
         private void Awake()
         {
-            Application.targetFrameRate = 60;
+            ApplyTargetFrameRate(allowProMotion120: true);
             QualitySettings.vSyncCount = 0;
 
             UpdateRenderScaleForScreen(tvCast60Mode: false);
@@ -55,12 +57,27 @@ namespace BladeRift.SF4
 
             SF4NativeBridge.Instance.OnLaunchRequested += HandleLaunchRequested;
             SF4NativeBridge.Instance.OnUnloadRequested += HandleUnloadRequested;
+            SF4NativeBridge.Instance.OnThermalTargetFpsChanged += HandleThermalTargetFpsChanged;
+        }
+
+        private void ApplyTargetFrameRate(bool allowProMotion120)
+        {
+            currentMatchAllowsProMotion120 = allowProMotion120;
+            bool supportsHighRefresh = Screen.currentResolution.refreshRateRatio.value >= 90.0;
+            int target = (allowProMotion120 && supportsHighRefresh && thermalTargetFpsCap >= 120) ? 120 : 60;
+            Application.targetFrameRate = target;
+        }
+
+        private void HandleThermalTargetFpsChanged(int capFps)
+        {
+            thermalTargetFpsCap = capFps >= 90 ? 120 : 60;
+            ApplyTargetFrameRate(currentMatchAllowsProMotion120);
         }
 
         private static void UpdateRenderScaleForScreen(bool tvCast60Mode)
         {
 #if !UNITY_EDITOR && UNITY_IOS
-            // Balanced ~840p HDR render target on 3x Retina iPhones (~31% less fillrate & thermal load vs 1008p -> locked 60fps during heavy VFX!)
+            // Balanced ~840p HDR render target on 3x Retina iPhones (~31% less fillrate & thermal load vs 1008p -> locked 60/120fps during heavy VFX!)
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
             {
                 int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
@@ -99,7 +116,9 @@ namespace BladeRift.SF4
             {
                 SF4NativeBridge.Instance.OnLaunchRequested -= HandleLaunchRequested;
                 SF4NativeBridge.Instance.OnUnloadRequested -= HandleUnloadRequested;
+                SF4NativeBridge.Instance.OnThermalTargetFpsChanged -= HandleThermalTargetFpsChanged;
             }
+            stageAtmosphere?.ResetWeatherGlobals();
             DisposeActiveGltfs();
         }
 
@@ -125,6 +144,7 @@ namespace BladeRift.SF4
             combatEngine?.ResetBeforeReload();
             vfxPool?.ClearAll();
             hitFeel?.ResetAllTransientState();
+            stageAtmosphere?.ResetWeatherGlobals();
             propsDirector?.ClearProps();
             if (stageContainer != null) { stageContainer.SetActive(false); Destroy(stageContainer); stageContainer = null; }
             if (fighterContainer != null) { fighterContainer.SetActive(false); Destroy(fighterContainer); fighterContainer = null; }
@@ -223,7 +243,7 @@ namespace BladeRift.SF4
             int gen = ++loadGeneration;
             try
             {
-                Application.targetFrameRate = 60;
+                ApplyTargetFrameRate(allowProMotion120: !cfg.tvCast60Mode && (cfg.proMotion120 || !Application.isEditor));
                 UpdateRenderScaleForScreen(cfg.tvCast60Mode);
                 // Halt CombatEngine & clear transient state BEFORE destroying active fighters to prevent MissingReferenceException!
                 combatEngine?.ResetBeforeReload();

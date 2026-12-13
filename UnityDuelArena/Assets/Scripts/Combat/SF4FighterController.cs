@@ -1768,13 +1768,21 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float baseYaw = Facing >= 0f ? 90f : -90f;
             transform.rotation = Quaternion.Euler(0f, baseYaw + facingYawOffsetDeg + (IsGrappleVictim ? grappleYawOffset : 0f), 0f);
 
-            // Grounded contact shadow disc lifted safely above courtyard floor Y = 0.018 to prevent far-distance Z-fighting
+            // Grounded contact shadow disc anchored directly to live boot midpoint (prevents "pasted" float during wide lunges!)
             if (contactShadowDisc != null && contactShadowDisc.gameObject.activeSelf)
             {
                 float alt = Mathf.Max(0f, transform.position.y);
-                contactShadowDisc.position = new Vector3(transform.position.x, 0.018f, transform.position.z);
-                float sc = Mathf.Lerp(1.34f, 0.72f, Mathf.Clamp01(alt / 2.6f));
-                contactShadowDisc.localScale = new Vector3(sc, sc, 1f);
+                float footCenterX = transform.position.x;
+                float footSpread = 0.55f;
+                if (soleLeftMarker != null && soleRightMarker != null && alt < 0.35f)
+                {
+                    footCenterX = (soleLeftMarker.position.x + soleRightMarker.position.x) * 0.5f;
+                    footSpread = Mathf.Abs(soleLeftMarker.position.x - soleRightMarker.position.x);
+                }
+                contactShadowDisc.position = new Vector3(footCenterX, 0.018f, transform.position.z);
+                float baseSc = Mathf.Lerp(1.36f, 0.68f, Mathf.Clamp01(alt / 2.6f));
+                float widthSc = baseSc * Mathf.Clamp(0.88f + footSpread * 0.48f, 0.92f, 1.48f);
+                contactShadowDisc.localScale = new Vector3(widthSc, baseSc * 0.86f, 1f);
             }
 
             // Only advance Unity's automatic Animation playback for looping locomotion clips (idle/walk/backstep/victory).
@@ -1858,8 +1866,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             float effectiveFlash = impactFlashWeight;
             Color effectiveFlashCol = impactFlashColor;
-            Color rim = SF4HeroCatalog.SignatureHdrColor(Hero);
-            float rimIntensity = 0.22f;
+            Color rim = hasDualStanceAura ? dualStanceAuraColor : SF4HeroCatalog.SignatureHdrColor(Hero);
+            float rimIntensity = hasDualStanceAura && dualStanceIsB ? 0.40f : 0.22f;
 
             if (hyperArmorNow)
             {
@@ -1882,9 +1890,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             float effectiveShadow = Mathf.Max(shadowWorldBlend, IsBeastForm ? 0.44f : (ShadowEmpowerTicks > 0 || MonkeyAuraTicks > 0 ? 0.28f : 0f));
 
-            // Dedicated weapon-only HDR edge glow (Iaido gold charge, Parry cold steel, low Guard stress, Shadow blaze)
-            float weaponGlow = 0.08f;
-            Color weaponGlowCol = SF4HeroCatalog.SignatureHdrColor(Hero);
+            // Dedicated weapon-only HDR edge glow (Iaido gold charge, Parry cold steel, Forge steel sheen, Dual-Stance, Shadow blaze)
+            float weaponGlow = forgeSteelIndex > 0 ? 0.26f : (hasDualStanceAura && dualStanceIsB ? 0.24f : 0.08f);
+            Color weaponGlowCol = forgeSteelIndex > 0
+                ? ResolveForgeSteelHdrColor(forgeSteelIndex)
+                : (hasDualStanceAura ? dualStanceAuraColor : SF4HeroCatalog.SignatureHdrColor(Hero));
             if (Hero == HeroId.WuYong && IaidoChargeTicks > 0)
             {
                 float chargeFrac = Mathf.Clamp01(IaidoChargeTicks / 30f);
@@ -1904,7 +1914,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             else if (shadowEmpowerNow)
             {
                 weaponGlow = 1.15f + 0.22f * pulse;
-                weaponGlowCol = SF4HeroCatalog.SignatureHdrColor(Hero) * 1.45f;
+                weaponGlowCol = (hasDualStanceAura ? dualStanceAuraColor : SF4HeroCatalog.SignatureHdrColor(Hero)) * 1.35f;
             }
             else if (GuardMeter < 280 && !IsDefeatedNow)
             {
@@ -2046,22 +2056,29 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 {
                     if (curData.isShadowSkill || curData.isPhase2Ultimate || ShadowEmpowerTicks > 0 || IsBeastForm)
                     {
-                        pendingCombatTrailColor = SF4HeroCatalog.SignatureHdrColor(Hero) * 1.95f;
-                        pendingCombatTrailCore = null;
+                        pendingCombatTrailColor = (forgeTrailIndex > 0
+                            ? ResolveForgeTrailHdrColor(forgeTrailIndex)
+                            : (hasDualStanceAura ? dualStanceAuraColor : SF4HeroCatalog.SignatureHdrColor(Hero))) * 1.75f;
+                        pendingCombatTrailCore = ResolveForgeTrailCoreColor(forgeTrailIndex);
                         pendingCombatTrailLife = 0.26f;
                     }
                     else if (curData.breaksBlock || CurrentMove == MoveId.Heavy || CurrentMove == MoveId.Finisher || MoveChargeTicks >= 18)
                     {
-                        pendingCombatTrailColor = new Color(3.45f, 0.56f, 0.14f, 1f);
-                        pendingCombatTrailCore = new Color(2.55f, 1.95f, 1.15f, 1f);
+                        pendingCombatTrailColor = forgeTrailIndex > 0
+                            ? ResolveForgeTrailHdrColor(forgeTrailIndex) * 1.55f
+                            : new Color(3.45f, 0.56f, 0.14f, 1f);
+                        pendingCombatTrailCore = ResolveForgeTrailCoreColor(forgeTrailIndex) ?? new Color(2.55f, 1.95f, 1.15f, 1f);
                         pendingCombatTrailLife = 0.24f;
                     }
                     else
                     {
-                        // Authentic SF4 forged-steel silver arc with subtle hero tint (ZERO plastic cyan/neon tape on light normals!)
-                        pendingCombatTrailColor = Color.Lerp(new Color(0.92f, 0.96f, 1.08f, 1f), SF4HeroCatalog.SignatureHdrColor(Hero), 0.25f);
-                        pendingCombatTrailCore = new Color(1.75f, 1.80f, 1.88f, 1f);
-                        pendingCombatTrailLife = 0.16f;
+                        // Authentic SF4 forged-steel silver arc tinted by equipped Forge trail (or hero signature)
+                        Color accent = forgeTrailIndex > 0
+                            ? ResolveForgeTrailHdrColor(forgeTrailIndex)
+                            : (hasDualStanceAura ? dualStanceAuraColor : SF4HeroCatalog.SignatureHdrColor(Hero));
+                        pendingCombatTrailColor = Color.Lerp(new Color(0.92f, 0.96f, 1.08f, 1f), accent, forgeTrailIndex > 0 ? 0.58f : 0.25f);
+                        pendingCombatTrailCore = ResolveForgeTrailCoreColor(forgeTrailIndex) ?? new Color(1.75f, 1.80f, 1.88f, 1f);
+                        pendingCombatTrailLife = 0.17f;
                     }
                 }
                 pendingCombatTrailStep = true;
@@ -2074,6 +2091,56 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 pendingCombatTrailStep = false;
             }
         }
+
+        private bool hasDualStanceAura;
+        private bool dualStanceIsB;
+        private Color dualStanceAuraColor = Color.white;
+        private int forgeSteelIndex;
+        private int forgeTrailIndex;
+        public int ActiveForgeSteelIndex => forgeSteelIndex;
+        public int ActiveForgeTrailIndex => forgeTrailIndex;
+
+        public void SetDualStanceAura(Color stanceHdr, bool isStanceB)
+        {
+            hasDualStanceAura = true;
+            dualStanceIsB = isStanceB;
+            dualStanceAuraColor = stanceHdr;
+            materialStateInitialized = false;
+        }
+
+        public void SetForgeLoadout(int steelIdx, int trailIdx)
+        {
+            forgeSteelIndex = Mathf.Clamp(steelIdx, 0, 3);
+            forgeTrailIndex = Mathf.Clamp(trailIdx, 0, 3);
+            materialStateInitialized = false;
+        }
+
+        private static Color ResolveForgeSteelHdrColor(int idx) => idx switch
+        {
+            1 => new Color(2.45f, 0.68f, 0.28f, 1f), // 赤霄陨铁纹
+            2 => new Color(0.55f, 1.85f, 2.75f, 1f), // 墨玉雷鸣钢
+            3 => new Color(2.55f, 2.25f, 1.35f, 1f), // 白金龙鳞锻
+            _ => new Color(1.35f, 1.55f, 1.85f, 1f)  // 寒铁流云钢
+        };
+
+        private static Color ResolveForgeTrailHdrColor(int idx) => idx switch
+        {
+            1 => new Color(0.45f, 1.95f, 3.10f, 1f), // 苍雷电弧刀光
+            2 => new Color(3.25f, 0.72f, 0.20f, 1f), // 赤焰流火刀光
+            3 => new Color(1.45f, 2.25f, 2.95f, 1f), // 霜月寒芒刀光
+            _ => new Color(0.75f, 0.92f, 1.15f, 1f)  // 水墨残影刀光
+        };
+
+        private static Color? ResolveForgeTrailCoreColor(int idx) => idx switch
+        {
+            1 => new Color(1.85f, 2.55f, 3.20f, 1f),
+            2 => new Color(3.10f, 2.15f, 1.05f, 1f),
+            3 => new Color(2.40f, 2.65f, 2.95f, 1f),
+            _ => null
+        };
+
+        /// <summary>Public live world-space weapon segment (base -> tip) for true weapon-bone clash detection.</summary>
+        public void SampleLiveBladeSegment(out Vector3 curBase, out Vector3 curTip) => SampleLiveBladeTip(out curBase, out curTip);
 
         private void SampleLiveBladeTip(out Vector3 curBase, out Vector3 curTip)
         {

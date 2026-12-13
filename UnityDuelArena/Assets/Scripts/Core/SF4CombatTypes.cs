@@ -104,7 +104,13 @@ namespace BladeRift.SF4
               public int p2Variant20;
         public bool ghostAiEnabled;     // Enable 30-bit cloned player Ghost Soul AI for P2
               public int ghostProfilePacked;  // 30-bit packed GhostSoulProfile
-        public bool enable20ClashBind;  // Enable 2.0 Sub-Frame Capsule-Sweep 14f Clash Bind RPS  
+        public bool enable20ClashBind;  // Enable 2.0 Sub-Frame Capsule-Sweep 14f Clash Bind RPS
+        // GOTY 753 additions (JsonUtility zero-defaults -> 100% backward compatible)
+        public int forgeSteelIdx;       // 0=百炼乌钢, 1=青霜寒铁, 2=赤霄陨铁, 3=玄金古铜
+        public int forgeTrailIdx;       // 0=水墨残影, 1=苍雷电弧, 2=赤焰流火, 3=霜月寒芒
+        public int forgeChimeIdx;       // 0=古琴泛音, 1=龙泉剑鸣, 2=玄铁洪钟
+        public int masterTrialStage;    // 0 = off, 1..12 = SF4MasterTrialDojo stage
+        public bool proMotion120;       // true = unlock 120Hz ProMotion on >=90Hz screens
         public int EffectiveEnemyHealthBps => enemyHealthBps <= 0 ? 10000 : Mathf.Clamp(enemyHealthBps, 2000, 40000);
         public int EffectiveEnemyDamageBps => enemyDamageBps <= 0 ? 10000 : Mathf.Clamp(enemyDamageBps, 2000, 40000);
         public int EffectiveRoundsToWin => roundsToWin <= 0 ? 2 : Mathf.Clamp(roundsToWin, 1, 3);

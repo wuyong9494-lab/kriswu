@@ -160,32 +160,30 @@ namespace BladeRift.SF4
 
             if (isSkin)
             {
-                // Keep all 4 human portraits warm, bright & satin-natural on real iPhone Metal (both P1 & P2 facing!)
+                // Keep all 4 human portraits warm, sculpted & naturally matched with exposed arms (zero flat-peach overexposure!)
                 metallic = Mathf.Min(metallic, 0.02f);
-                roughness = Mathf.Clamp(roughness, 0.64f, 0.76f);
+                roughness = Mathf.Clamp(roughness, 0.62f, 0.74f);
                 bool isDarkHeadFactor = lower.StartsWith("material.") && baseColor.r < 0.96f;
                 bool isSunDengNeck = lower.Contains("sundeng_neck");
                 bool isLiuHead = lower.StartsWith("material.") && !isDarkHeadFactor;
                 if (isDarkHeadFactor)
                 {
-                    // SunDeng_CleanHead's baked albedo is 2.1x-3.0x darker in linear space + 0.85 factor ->
-                    // lift cleanly to ~2.0x linear balanced warm skin tone matching WuYong's portrait luminance!
-                    baseColor = new Color(1.36f, 1.38f, 1.34f, baseColor.a);
+                    baseColor = new Color(1.18f, 1.14f, 1.08f, baseColor.a);
                 }
                 else if (isSunDengNeck)
                 {
-                    baseColor = new Color(1.34f, 1.34f, 1.30f, baseColor.a);
+                    baseColor = new Color(1.16f, 1.12f, 1.06f, baseColor.a);
                 }
                 else if (isLiuHead)
                 {
-                    baseColor = new Color(1.08f, 1.04f, 1.00f, baseColor.a);
+                    baseColor = new Color(1.02f, 0.98f, 0.94f, baseColor.a);
                 }
                 else
                 {
                     baseColor = new Color(
-                        Mathf.Min(1.06f, baseColor.r * 1.02f),
-                        baseColor.g * 0.99f,
-                        baseColor.b * 0.96f,
+                        Mathf.Min(1.00f, baseColor.r * 0.97f),
+                        baseColor.g * 0.94f,
+                        baseColor.b * 0.90f,
                         baseColor.a
                     );
                 }
@@ -280,10 +278,10 @@ namespace BladeRift.SF4
             // Sculptural SF4 hero enhancements (subtle in normal combat; crisp rim surges during Shadow World)
             if (isHero)
             {
-                mat.SetFloat(SkinWrapId, isSkin ? 0.38f : 0.0f);
-                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : (isMonkeyPillar ? 0.30f : 0.24f));
-                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.28f);
-                mat.SetFloat(RimIntensityId, isSkin ? 0.02f : (isBeast ? 0.18f : 0.14f));
+                mat.SetFloat(SkinWrapId, isSkin ? 0.34f : 0.0f);
+                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : (isMonkeyPillar ? 0.34f : 0.32f));
+                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.40f);
+                mat.SetFloat(RimIntensityId, isSkin ? 0.02f : (isBeast ? 0.22f : 0.16f));
             }
             else
             {

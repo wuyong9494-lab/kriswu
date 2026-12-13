@@ -56,6 +56,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         TEXTURE2D(_EmissionMap);      SAMPLER(sampler_EmissionMap);
 
         float _SF4GlobalShadowWorld;
+        float _SF4GlobalWetFloor;
+        float4 _SF4GlobalWeatherTint;
 
         // Shared byte-identical float32 UnityPerMaterial CBUFFER across all passes for 100% URP 14 SRP Batcher compatibility
         CBUFFER_START(UnityPerMaterial)
@@ -227,12 +229,18 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half useNormal = ((_HasNormalMap > 0.5) && (hasVertexTan || hasCotan) && (dot(mappedN, geoN) > 0.05h)) ? 1.0h : 0.0h;
                 half3 N = (half3)SafeNormalize(lerp(geoN, mappedN, useNormal));
 
-                // Stage floor wet/worn stone specular glaze (SF4-signature grazing reflections across courtyard flagstones!)
-                half floorMask = saturate((half)_FloorSheen * smoothstep(0.72h, 0.96h, geoN.y));
+                // Stage floor wet/worn stone specular glaze (dynamically intensified during Act 2 Monsoon Rain & Act 3 Rift!)
+                half liveWet = saturate((half)_SF4GlobalWetFloor) * step(0.5h, (half)_IsStage);
+                half effSheen = max((half)_FloorSheen, liveWet);
+                half floorMask = saturate(effSheen * smoothstep(0.72h, 0.96h, geoN.y));
                 float puddleWave = sin(IN.positionWS.x * 0.72 + IN.positionWS.z * 0.58) * cos(IN.positionWS.x * 0.41 - IN.positionWS.z * 0.89);
                 float puddleDetail = sin(IN.positionWS.x * 2.15 - IN.positionWS.z * 1.75) * 0.5 + 0.5;
-                half wetPatch = smoothstep(-0.15h, 0.65h, (half)(puddleWave * 0.65 + puddleDetail * 0.35)) * floorMask;
-                roughness = lerp(roughness, min(roughness, 0.24h), wetPatch * 0.82h);
+                half wetPatch = smoothstep(-0.22h, 0.58h, (half)(puddleWave * 0.65 + puddleDetail * 0.35 + liveWet * 0.32h)) * floorMask;
+                // Subtle animated raindrop micro-ripples on rain-slicked flagstones
+                float rDist = length(frac(IN.positionWS.xz * 1.35) - 0.5);
+                half rainRipple = (half)(sin(rDist * 26.0 - _Time.y * 11.0) * exp(-rDist * 6.0)) * liveWet * wetPatch;
+                N = (half3)SafeNormalize(N + half3(rainRipple * 0.08h, 0.0h, rainRipple * 0.08h));
+                roughness = lerp(roughness, min(roughness, lerp(0.24h, 0.11h, liveWet)), wetPatch * lerp(0.82h, 0.96h, liveWet));
 
                 // Royal White-Ivory Porcelain Enamel & 24k Gold Paladin Armor for Xu Xiao (physically calibrated for linear HDR ACES!)
                 if (_PaladinArmorMode > 0.5)
@@ -338,39 +346,42 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 portraitDir = (half3)SafeNormalize((float3)V * 0.82 + float3(0.0, 0.34, 0.0));
                 half portraitNdl = saturate((dot(N, portraitDir) + 0.42h) / 1.42h);
                 half shadowDeficit = saturate(1.0h - max(0.0h, ndl));
-                half3 portraitBounceCol = lerp(half3(1.00h, 0.91h, 0.82h), half3(0.62h, 0.80h, 1.00h), saturate((half)_SF4GlobalShadowWorld) * 0.60h);
-                half portraitStrength = isSkinMask * portraitNdl * (0.28h + 0.78h * shadowDeficit) * lerp(1.0h, 0.72h, saturate((half)_SF4GlobalShadowWorld));
+                half3 portraitBounceCol = lerp(half3(0.98h, 0.86h, 0.76h), half3(0.62h, 0.80h, 1.00h), saturate((half)_SF4GlobalShadowWorld) * 0.60h);
+                half portraitStrength = isSkinMask * portraitNdl * (0.11h + 0.36h * shadowDeficit) * lerp(1.0h, 0.68h, saturate((half)_SF4GlobalShadowWorld));
                 lit.rgb += albedo * portraitBounceCol * portraitStrength * ao;
 
-                // Soft highlight roll-off on human skin so bright key lights NEVER clip P1's forehead/cheek into cartoon orange!
+                // Soft highlight roll-off on human skin so bright key lights NEVER clip forehead/cheek into flat pastel peach!
                 half skinLuma = dot(lit.rgb, half3(0.2126h, 0.7152h, 0.0722h));
-                half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.68h) * 0.60h);
+                half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.54h) * 0.78h);
                 lit.rgb *= lerp(1.0h, skinRoll, isSkinMask);
 
                 // Forged steel anisotropic catchlight band across armor & weapons (works on cotangent warhorse barding too!)
                 half3 H = (half3)SafeNormalize((half3)mainLight.direction + V);
                 half anisoBase = max(1e-4h, saturate(1.0h - abs(dot(safeT, H))));
                 half aniso = pow(anisoBase, 14.0h) * max(0.0h, ndl) * ((hasVertexTan || hasCotan) ? 1.0h : 0.0h);
-                lit.rgb += (half3)mainLight.color * aniso * metalMask * (half)_AnisoHighlight * ao * 0.48h;
+                lit.rgb += (half3)mainLight.color * aniso * metalMask * (half)_AnisoHighlight * ao * 0.54h;
 
-                // Grazing Fresnel sky/sun reflection glaze on damp/worn stone flagstones
+                // Grazing Fresnel sky/sun reflection glaze on damp/rain-slicked stone flagstones (+ Act 3 Crimson Rift tint)
                 half fresnelBase = max(1e-4h, 1.0h - saturate(dot(N, V)));
-                half floorGlaze = pow(fresnelBase, 4.2h) * wetPatch * 0.72h;
-                lit.rgb += lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.45h) * floorGlaze * 0.40h;
+                half floorGlaze = pow(fresnelBase, lerp(4.2h, 2.8h, liveWet)) * wetPatch * lerp(0.72h, 1.38h, liveWet);
+                half3 weatherSkyRefl = lerp(lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.45h), (half3)_SF4GlobalWeatherTint.rgb, saturate((half)_SF4GlobalWeatherTint.w));
+                lit.rgb += weatherSkyRefl * floorGlaze * lerp(0.40h, 0.78h, liveWet);
 
                 // Controlled silhouette rim in normal combat; electric blazing edge during Shadow World (preserves HDR saturation!)
                 half rimPow = max(1.2h, (half)_RimPower);
                 half fresnel = pow(fresnelBase, rimPow);
-                half skinRimCap = lerp(1.0h, 0.18h, isSkinMask);
+                half skinRimCap = lerp(1.0h, 0.16h, isSkinMask);
                 half3 cappedRimCol = min((half3)_RimColor.rgb, half3(3.2h, 3.2h, 3.2h));
                 // Preserve true hue saturation without crushing HDR rim color via SafeNormalize
                 lit.rgb += cappedRimCol * fresnel * ((half)_RimIntensity * (0.42h + 0.58h * metalMask) * skinRimCap);
                 half shadowSkinCap = lerp(1.0h, 0.42h, isSkinMask);
                 lit.rgb += cappedRimCol * pow(fresnelBase, rimPow + 0.45h) * ((half)_ShadowWorldBlend * 1.55h * shadowSkinCap);
 
-                // Crisp SF4 impact & guard flash across armor plates & weapon while keeping human faces legible
-                half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(3.2h, 3.2h, 3.2h));
-                lit.rgb += cappedFlashCol * (0.32h + 0.85h * fresnel) * ((half)_ImpactFlash * 0.88h * lerp(1.0h, 0.24h, isSkinMask));
+                // Sculpted Fresnel Rim-Only impact & guard flash: preserves armor plate grooves & Xu Xiao white-gold filigree (zero chalky plaster blowout!)
+                half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(2.1h, 2.1h, 2.1h));
+                half paladinFlashCap = (_PaladinArmorMode > 0.5) ? 0.42h : 0.82h;
+                half flashRim = pow(fresnelBase, 2.1h);
+                lit.rgb += cappedFlashCol * (0.05h + 0.78h * flashRim) * ((half)_ImpactFlash * paladinFlashCap * lerp(1.0h, 0.20h, isSkinMask));
 
                 // Plan C: localized contact burn at the exact strike point (0.45m radial falloff, decays with w)
                 float3 impDelta = IN.positionWS - _ImpactLocalPos.xyz;

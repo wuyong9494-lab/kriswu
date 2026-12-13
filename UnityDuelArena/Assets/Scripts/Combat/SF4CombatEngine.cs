@@ -29,11 +29,26 @@ namespace BladeRift.SF4
         private readonly SF4ReplayTakeoverRecorder replayTakeover20 = new SF4ReplayTakeoverRecorder();
         private readonly SF4NeuralGhostAI neuralGhost20 = new SF4NeuralGhostAI();
         private readonly SF4DynamicStageDirector dynamicWeather20 = new SF4DynamicStageDirector();
+        private readonly SF4FrameMeter frameMeter20 = new SF4FrameMeter();
+        private readonly SF4MasterTrialDojo masterTrialDojo20 = new SF4MasterTrialDojo();
+        private readonly SF4RenderInterpolator[] renderInterps = new SF4RenderInterpolator[2];
         private bool stances20Initialized;
-                private readonly int[] stylePoints20 = new int[2];
-             private readonly MoveId[] lastStyledMove20 = new MoveId[2];
+        private int riftExecutionsP1;
+        private int whiffPunishesP1;
+        private int sweetspotHitsP1;
+        private int tutorialPrologueBeat;
+        private readonly int[] stylePoints20 = new int[2];
+        private readonly MoveId[] lastStyledMove20 = new MoveId[2];
         private readonly int[] repeatMoveCount20 = new int[2];
         private int styleIdleDecayTicks20;
+
+        public SF4FrameMeter FrameMeter20 => frameMeter20;
+        public SF4MasterTrialDojo MasterTrialDojo20 => masterTrialDojo20;
+        public SF4DynamicStageDirector DynamicWeather20 => dynamicWeather20;
+        public SF4DualStanceVisualRig20 GetVisualRig20(int idx) => visualRigs20[Mathf.Clamp(idx, 0, 1)];
+        public int RiftExecutionsP1 => riftExecutionsP1;
+        public int WhiffPunishesP1 => whiffPunishesP1;
+        public int SweetspotHitsP1 => sweetspotHitsP1;
 
         public static int ComputeStyleGrade20(int pts)
         {
@@ -639,6 +654,10 @@ if (modernSpTTL > 0) modernSpTTL--;
             parryCountP1 = 0;
             totalHitsP1 = 0;
             totalDamageP1 = 0;
+            riftExecutionsP1 = 0;
+            whiffPunishesP1 = 0;
+            sweetspotHitsP1 = 0;
+            tutorialPrologueBeat = 0;
             comboTrialShadowBurstDmg = 0;
             tutorialSwingCooldownTicks = 55;
             roundNumber = 1;
@@ -708,7 +727,29 @@ if (modernSpTTL > 0) modernSpTTL--;
             postPrewarmSafeFrames = 3;
 
             ApplyMatchConfigScaling();
+            p1?.SetForgeLoadout(cfg.forgeSteelIdx, cfg.forgeTrailIdx);
+            frameMeter20.Enabled = IsTrainingSandbox;
+            frameMeter20.Reset();
+            if (cfg.masterTrialStage >= 1 && cfg.masterTrialStage <= SF4MasterTrialDojo.Stages.Length)
+            {
+                masterTrialDojo20.StartStage(cfg.masterTrialStage);
+                ConfigureDummyForMasterTrial(cfg.masterTrialStage);
+            }
+            else
+            {
+                masterTrialDojo20.StopTrial();
+            }
             ResetRoundPositions(resetForms: true);
+            for (int i = 0; i < 2; i++)
+            {
+                if (fighters[i] != null)
+                {
+                    var ri = fighters[i].GetComponent<SF4RenderInterpolator>();
+                    if (ri == null) ri = fighters[i].gameObject.AddComponent<SF4RenderInterpolator>();
+                    ri.PushSimulationSample(fighters[i].transform.position, 0f, snapImmediate: true);
+                    renderInterps[i] = ri;
+                }
+            }
             propsDirector?.ResetIntroSequence(fighters);
             if (IsTrainingSandbox)
             {
@@ -824,8 +865,13 @@ private void HandleControlModeChanged(string payload)
             {
                 if (fighters != null && replayTakeover20.TryBegin10sTakeover(120, out var snap))
                 {
-                    fighters[0].transform.position = new Vector3(snap.p1.posX, snap.p1.posY, 0f);
-                    fighters[1].transform.position = new Vector3(snap.p2.posX, snap.p2.posY, 0f);
+                    matchOver = false;
+                    koSequenceActive = false;
+                    koSequenceRemaining = 0f;
+                    winnerIndex = -1;
+                    hitFeel?.ClearKoFinish(smoothExit: false);
+                    fighters[0].SnapSimPosition(new Vector3(snap.p1.posX, snap.p1.posY, 0f));
+                    fighters[1].SnapSimPosition(new Vector3(snap.p2.posX, snap.p2.posY, 0f));
                     fighters[0].Health = Mathf.Clamp(snap.p1.hp, 1, fighters[0].MaxHealth);
                     fighters[1].Health = Mathf.Clamp(snap.p2.hp, 1, fighters[1].MaxHealth);
                     fighters[0].GuardMeter = Mathf.Clamp(snap.p1.posture, 0, 1000);
@@ -833,6 +879,10 @@ private void HandleControlModeChanged(string payload)
                     fighters[0].StunTicks = 0;
                     fighters[0].KnockdownTicks = 0;
                     fighters[0].CurrentMove = MoveId.None;
+                    fighters[1].StunTicks = 0;
+                    fighters[1].KnockdownTicks = 0;
+                    fighters[1].CurrentMove = MoveId.None;
+                    SetPaused(false);
                     ShowCallout("接管战局 · 10秒复盘！", 1.10f);
                     SF4NativeBridge.Instance?.EmitHaptic(5, 0.95f);
                     hudDirty = true;
@@ -857,6 +907,66 @@ private void HandleControlModeChanged(string payload)
                 return;
             }
             if (payload == "STANCE_MORPH_P2") { if (fighters != null && fighters.Length > 1) { int gm = fighters[1].GuardMeter; if (dualStance20.TryTriggerStanceMorph(1, ref gm, fighters[1].transform.position.x, (int)fighters[1].Facing, out string morphMsg)) { fighters[1].GuardMeter = gm; if (fighters[1].CurrentMove != MoveId.None && fighters[1].MoveConnected) fighters[1].CurrentMove = MoveId.None; AddMartialStyle20(1, MoveId.None, 210, true); ShowCallout(morphMsg, 0.85f); SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.75f, 0f, 1.28f); hudDirty = true; } } return; }
+            if (payload != null && payload.StartsWith("TRIAL_STAGE:"))
+            {
+                if (int.TryParse(payload.Substring(12).Trim(), out int stageNum))
+                {
+                    config.masterTrialStage = Mathf.Clamp(stageNum, 0, SF4MasterTrialDojo.Stages.Length);
+                    if (config.masterTrialStage > 0)
+                    {
+                        masterTrialDojo20.StartStage(config.masterTrialStage);
+                        ConfigureDummyForMasterTrial(config.masterTrialStage);
+                        ResetRoundPositions(resetForms: false);
+                        ShowCallout(masterTrialDojo20.ActiveStage.titleZh, 1.15f);
+                    }
+                    else
+                    {
+                        masterTrialDojo20.StopTrial();
+                    }
+                    hudDirty = true;
+                }
+                return;
+            }
+            if (payload != null && payload.StartsWith("FORGE:"))
+            {
+                string[] fp = payload.Substring(6).Split(',');
+                if (fp.Length >= 2 && int.TryParse(fp[0].Trim(), out int stIdx) && int.TryParse(fp[1].Trim(), out int trIdx))
+                {
+                    config.forgeSteelIdx = Mathf.Clamp(stIdx, 0, 3);
+                    config.forgeTrailIdx = Mathf.Clamp(trIdx, 0, 3);
+                    if (fighters != null && fighters.Length > 0)
+                        fighters[0]?.SetForgeLoadout(config.forgeSteelIdx, config.forgeTrailIdx);
+                }
+                return;
+            }
+            if (payload != null && payload.StartsWith("TUTORIAL_BEAT:"))
+            {
+                if (int.TryParse(payload.Substring(14).Trim(), out int beat))
+                {
+                    tutorialPrologueBeat = Mathf.Clamp(beat, 0, 3);
+                    if (tutorialPrologueBeat == 1)
+                    {
+                        config.practiceDummyMode = 2;
+                        tutorialSwingCooldownTicks = 24;
+                    }
+                    else if (tutorialPrologueBeat == 2 && fighters != null && fighters.Length > 1)
+                    {
+                        config.practiceDummyMode = 1;
+                        fighters[1].GuardMeter = 120;
+                    }
+                    else if (tutorialPrologueBeat == 3 && fighters != null && fighters.Length > 0)
+                    {
+                        config.practiceDummyMode = 0;
+                        fighters[0].Energy = 100;
+                    }
+                    else
+                    {
+                        config.practiceDummyMode = 0;
+                    }
+                    hudDirty = true;
+                }
+                return;
+            }
             if (payload != null && payload.StartsWith("GHOST:"))
             {
                 if (int.TryParse(payload.Substring(6).Trim(), out int gCode))
@@ -873,6 +983,50 @@ if (parts.Length >= 2) config.p2ModernControls = parts[1].Trim() == "1";
 if (parts.Length >= 3 && int.TryParse(parts[2].Trim(), out int mode)) config.p2ControlMode = Mathf.Clamp(mode, 0, 2);
 hudDirty = true;
 }
+
+        private void ConfigureDummyForMasterTrial(int stageNum)
+        {
+            switch (stageNum)
+            {
+                case 1:
+                case 11:
+                    config.practiceDummyMode = 2; // Telegraphed strikes for Parry / Burnout Parry
+                    tutorialSwingCooldownTicks = 32;
+                    break;
+                case 5:
+                case 10:
+                    config.practiceDummyMode = 1; // Auto-guard for Wall-Splat / War Spirit Break
+                    break;
+                default:
+                    config.practiceDummyMode = 0;
+                    break;
+            }
+            if (fighters != null && fighters.Length >= 2)
+            {
+                fighters[0].Health = fighters[0].MaxHealth;
+                fighters[1].Health = fighters[1].MaxHealth;
+                fighters[0].GuardMeter = stageNum == 11 ? 0 : 1000;
+                fighters[1].GuardMeter = 1000;
+                if (stageNum == 11) TriggerBurnoutState(0, fighters[0]);
+                if (stageNum == 8) venomGreyHp[0] = 280;
+                if (stageNum == 10) fighters[0].WarSpiritStacks = 3;
+                if (stageNum == 9) wuTianluMarks[0] = 2;
+            }
+        }
+
+        private void ReportMasterTrialEvent(MasterTrialEventType evt)
+        {
+            if (!masterTrialDojo20.IsActive) return;
+            bool clearedNow = masterTrialDojo20.ReportEvent(evt);
+            hudDirty = true;
+            if (clearedNow)
+            {
+                var st = masterTrialDojo20.ActiveStage;
+                SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 1.0f, 0f, 1.18f);
+                SF4NativeBridge.Instance?.EmitHaptic(3, 1.0f);
+                ShowCallout($"试炼通关 · {st.titleZh}！", 1.35f);
+            }
+        }
 
 private void HandleAuthoritativeSyncAnchor(string payload)
 {
@@ -1316,13 +1470,17 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
             bool shadowWorld = SF4HeroCatalog.IsShadowMove(fighters[0].CurrentMove) || SF4HeroCatalog.IsShadowMove(fighters[1].CurrentMove);
 
             bool wasIntro = hitFeel.IsIntroActive;
+            float lowHpWeight = (!IsTrainingSandbox && !koSequenceActive && !matchOver && fighters[0].Health > 0 && fighters[0].Health * 4 <= fighters[0].MaxHealth)
+                ? Mathf.Clamp01(1f - (float)fighters[0].Health / Mathf.Max(1f, fighters[0].MaxHealth * 0.25f))
+                : 0f;
             hitFeel.Step(
                 unscaledDt,
                 fighters[0].transform.position, fighters[0].Facing, fighters[0].Hero,
                 fighters[1].transform.position, fighters[1].Facing, fighters[1].Hero,
                 shadowWorld,
                 holdIntroForPrewarm: holdingForPrewarm,
-                hitStopActive: hitStopTicks > 0);
+                hitStopActive: hitStopTicks > 0,
+                lowHpHeartbeatWeight: lowHpWeight);
 
             // Keep prewarm targets anchored strictly in front of the updated camera during prewarm frames!
             if (holdingForPrewarm)
@@ -1376,6 +1534,8 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 propsDirector?.EndIntroAndCleanup(fighters);
                 fighters[0].SnapSimPosition(new Vector3(-1.55f, 0f, 0f));
                 fighters[1].SnapSimPosition(new Vector3(1.55f, 0f, 0f));
+                renderInterps[0]?.PushSimulationSample(fighters[0].transform.position, 0f, snapImmediate: true);
+                renderInterps[1]?.PushSimulationSample(fighters[1].transform.position, 0f, snapImmediate: true);
                 actionBuffers[0].ClearOneShots();
                 hudDirty = true;
             }
@@ -1664,8 +1824,25 @@ p2Burnout = burnoutTicks[1] > 0,
             p1Modern = IsModernControls(0),
             p2Modern = IsModernControls(1),
             p2ControlMode = config.p2ControlMode,
-            p1PosX = p1 != null ? p1.transform.position.x : 0f,
-            p2PosX = p2 != null ? p2.transform.position.x : 0f, clashBindTicks = bladeClash20.ClashRemainingTicks, p1StyleGrade = ComputeStyleGrade20(stylePoints20[0]), p1StylePoints = stylePoints20[0], p1GhostPacked = neuralGhost20.ExportLearnedHumanProfile().Pack30Bit(), p1WarriorOptId = dualStance20.GetActiveOptionId(0, p1.Hero), p2WarriorOptId = dualStance20.GetActiveOptionId(1, p2.Hero)
+                p1PosX = p1 != null ? p1.transform.position.x : 0f,
+                p2PosX = p2 != null ? p2.transform.position.x : 0f,
+                clashBindTicks = bladeClash20.ClashRemainingTicks,
+                p1StyleGrade = ComputeStyleGrade20(stylePoints20[0]),
+                p1StylePoints = stylePoints20[0],
+                p1GhostPacked = neuralGhost20.ExportLearnedHumanProfile().Pack30Bit(),
+                p1WarriorOptId = dualStance20.GetActiveOptionId(0, p1.Hero),
+                p2WarriorOptId = dualStance20.GetActiveOptionId(1, p2.Hero),
+                p1FrameRibbon = frameMeter20.Enabled ? frameMeter20.ExportCells(forP1: true) : "",
+                p2FrameRibbon = frameMeter20.Enabled ? frameMeter20.ExportCells(forP1: false) : "",
+                masterTrialStage = masterTrialDojo20.ActiveStageNumber,
+                masterTrialProgress = masterTrialDojo20.ActiveProgress,
+                masterTrialTarget = masterTrialDojo20.ActiveTargetCount,
+                masterTrialClearedMask = masterTrialDojo20.ClearedBitmask,
+                weatherAct = (int)dynamicWeather20.CurrentAct,
+                riftExecutions = riftExecutionsP1,
+                whiffPunishes = whiffPunishesP1,
+                sweetspotHits = sweetspotHitsP1,
+                tutorialBeat = tutorialPrologueBeat
             };
 
             // Delta-filter idle snapshots so static frames don't spam JSON -> SwiftUI body recomputes!
@@ -1703,6 +1880,12 @@ p2Burnout = burnoutTicks[1] > 0,
                 && a.p1HeroStacks == b.p1HeroStacks && a.p2HeroStacks == b.p2HeroStacks
                 && a.p1IaidoTier == b.p1IaidoTier && a.comboTrialStep == b.comboTrialStep
                 && a.p1TotalHits == b.p1TotalHits && a.p1TotalDamage == b.p1TotalDamage
+                && a.clashBindTicks == b.clashBindTicks && a.p1StyleGrade == b.p1StyleGrade
+                && a.masterTrialStage == b.masterTrialStage && a.masterTrialProgress == b.masterTrialProgress
+                && a.weatherAct == b.weatherAct && a.riftExecutions == b.riftExecutions
+                && a.tutorialBeat == b.tutorialBeat
+                && string.Equals(a.p1FrameRibbon, b.p1FrameRibbon, StringComparison.Ordinal)
+                && string.Equals(a.p2FrameRibbon, b.p2FrameRibbon, StringComparison.Ordinal)
                 && string.Equals(a.banner, b.banner, StringComparison.Ordinal);
         }
 
@@ -1727,12 +1910,20 @@ p2Burnout = burnoutTicks[1] > 0,
             float minHpRatio = Mathf.Min(
                 (float)fighters[0].Health / Mathf.Max(1, fighters[0].MaxHealth),
                 (float)fighters[1].Health / Mathf.Max(1, fighters[1].MaxHealth));
-            int mpWins = RoundNumber >= config.EffectiveRoundsToWin * 2 - 1 ? config.EffectiveRoundsToWin - 1 : 0;
-            dynamicWeather20.EvaluateAct(RoundNumber, config.EffectiveRoundsToWin, mpWins, mpWins, minHpRatio);
+            ArenaWeatherAct prevAct = dynamicWeather20.CurrentAct;
+            dynamicWeather20.EvaluateAct(RoundNumber, config.EffectiveRoundsToWin, wins[0], wins[1], minHpRatio);
+            if (dynamicWeather20.CurrentAct != prevAct) hudDirty = true;
             if (dynamicWeather20.StepWeatherTick(FixedDt))
             {
-                stageAtmosphere?.TriggerImpactLight(Vector3.up * 2.4f, dynamicWeather20.AmbientSkyTint * 1.6f, 6.0f, 0.22f);
+                stageAtmosphere?.TriggerImpactLight(Vector3.up * 2.4f, dynamicWeather20.AmbientSkyTint * 1.6f, 6.2f, 0.24f);
+                SF4NativeBridge.Instance?.EmitSound("koFinishBoom", 0.34f, 0f, 0.72f);
             }
+            stageAtmosphere?.ApplyDynamicWeather(
+                dynamicWeather20.CurrentAct,
+                dynamicWeather20.WetFloorSpecular,
+                dynamicWeather20.AmbientSkyTint,
+                dynamicWeather20.ThunderFlashIntensity,
+                FixedDt);
             for (int bi = 0; bi < 2; bi++)
             {
                 if (bladeClash20.StepTorsoImpulseAndBattleWear(bi, fighters[bi].Health, fighters[bi].MaxHealth, FixedDt))
@@ -1759,7 +1950,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     }
                     
                 }
-                visualRigs20[bi].UpdateTick(fighters[bi], dualStance20.GetArchetype(bi), dualStance20.GetActiveStance(bi), m20.hasHeavyGuardPoint && fighters[bi].CurrentMove != MoveId.None, dualStance20.HasPuppetAnchor(bi), dualStance20.GetPuppetAnchorX(bi), fighters[1 - bi].transform.position.x, fighters[bi].transform.position.y > 0.16f);
+                visualRigs20[bi].UpdateTick(fighters[bi], dualStance20.GetArchetype(bi), dualStance20.GetActiveStance(bi), m20.hasHeavyGuardPoint && fighters[bi].CurrentMove != MoveId.None, dualStance20.HasPuppetAnchor(bi), dualStance20.GetPuppetAnchorX(bi), fighters[1 - bi].transform.position.x, fighters[bi].transform.position.y > 0.16f, vfxPool);
             }
             styleIdleDecayTicks20++; if (styleIdleDecayTicks20 > 210 && simTickCount % 15 == 0 && stylePoints20[0] > 0) { stylePoints20[0] = Mathf.Max(0, stylePoints20[0] - 12); hudDirty = true; }
             if (replayTakeover20.IsTakeoverActive)
@@ -1786,6 +1977,10 @@ p2Burnout = burnoutTicks[1] > 0,
 
             if (config.enable20ClashBind && bladeClash20.IsClashBindActive)
             {
+                if (simTickCount % 3 == 0)
+                {
+                    vfxPool?.SpawnSparkImpact(bladeClash20.BindMidpoint, new Color(3.2f, 2.2f, 0.85f, 1f), 0.95f, 0.16f, heavy: false);
+                }
                 var cRes = bladeClash20.StepClashBind(in p1Input, in p2Input, fighters[0].GuardMeter, fighters[1].GuardMeter);
                 if (cRes.resolved)
                 {
@@ -1941,9 +2136,11 @@ p2Burnout = burnoutTicks[1] > 0,
                     var d1 = SF4HeroCatalog.FrameData(fighters[1].Hero, fighters[1].CurrentMove, fighters[1].IsBeastForm, fighters[1].MoveChargeTicks);
                     w1 = !d1.IsKick && !d1.IsThrow && fighters[1].MoveAge >= d1.startup && fighters[1].MoveAge < d1.startup + d1.active;
                 }
-                if (bladeClash20.TryDetectWeaponClash(
-                    fighters[0].transform.position, (int)fighters[0].Facing, w0,
-                    fighters[1].transform.position, (int)fighters[1].Facing, w1,
+                fighters[0].SampleLiveBladeSegment(out Vector3 bladeBase0, out Vector3 bladeTip0);
+                fighters[1].SampleLiveBladeSegment(out Vector3 bladeBase1, out Vector3 bladeTip1);
+                if (bladeClash20.TryDetectWeaponClashSegments(
+                    bladeBase0, bladeTip0, w0,
+                    bladeBase1, bladeTip1, w1,
                     out Vector3 clashPt20))
                 {
                     fighters[0].CurrentMove = MoveId.None;
@@ -1951,7 +2148,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     hitStopTicks = 5;
                     vfxPool?.SpawnParryBurst(clashPt20);
                     SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.96f, 0f, 1.18f);
-                    SF4NativeBridge.Instance?.EmitHaptic(3, 0.95f);
+                    SF4NativeBridge.Instance?.EmitHaptic(11, 0.95f);
                     ShowCallout("刀剑相格·锷迫合三择！", 0.85f);
                     hitFeel?.TriggerDramaticFocus(clashPt20, 0.35f, 0.30f, 1.48f, 0.14f, 0.36f, new Color(1.0f, 0.80f, 0.28f, 1f), 0.84f); hudDirty = true;
                     fighters[0].CommitSimPosition();
@@ -1966,8 +2163,47 @@ p2Burnout = burnoutTicks[1] > 0,
                 ResolveStrikesSymmetric();
             }
 
+            if (frameMeter20.Enabled)
+            {
+                RecordFrameMeterTick();
+            }
+
             fighters[0].CommitSimPosition();
             fighters[1].CommitSimPosition();
+        }
+
+        private void RecordFrameMeterTick()
+        {
+            FrameCellKind k0 = ClassifyFrameCell(0, out int b0);
+            FrameCellKind k1 = ClassifyFrameCell(1, out int b1);
+            frameMeter20.RecordTick(k0, k1, b0, b1);
+        }
+
+        private FrameCellKind ClassifyFrameCell(int idx, out int busyTicks)
+        {
+            var f = fighters[idx];
+            busyTicks = 0;
+            if (f == null) return FrameCellKind.Idle;
+            if (f.IsGuarding && f.ParryWindowTicks > 0 && fixedCounterArmed[idx])
+            {
+                busyTicks = f.ParryWindowTicks;
+                return FrameCellKind.ParryWindow;
+            }
+            if (f.StunTicks > 0 || f.KnockdownTicks > 0)
+            {
+                busyTicks = Mathf.Max(f.StunTicks, f.KnockdownTicks);
+                return FrameCellKind.HitOrBlockStun;
+            }
+            if (f.CurrentMove != MoveId.None)
+            {
+                var d = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
+                busyTicks = Mathf.Max(0, d.TotalDuration - f.MoveAge);
+                if (riftImpactArmed[idx] || f.IsHyperArmored) return FrameCellKind.ArmorOrImpact;
+                if (f.MoveAge < d.startup) return FrameCellKind.Startup;
+                if (f.MoveAge < d.startup + d.active) return FrameCellKind.Active;
+                return FrameCellKind.Recovery;
+            }
+            return FrameCellKind.Idle;
         }
 
         /// <summary>Plan C 0.35s Blade Clash Standoff (拼刀拉锯): both sides mash weapon/kick to overpower the opponent.</summary>
@@ -3276,6 +3512,7 @@ riftImpactArmed[idx] = false;
 StartMove(idx, f, MoveId.DashForward);
 vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 0.85f, new Color(0.35f, 2.0f, 2.8f, 1f), 0.22f, 1.4f, 0.24f);
 ShowCallout("裂隙突进！", 0.58f);
+if (idx == 0) ReportMasterTrialEvent(MasterTrialEventType.RiftRushCancelLink);
 hudDirty = true;
 return;
 }
@@ -5168,6 +5405,8 @@ return;
                 if (defIdx == 0)
                 {
                     parryCountP1++;
+                    ReportMasterTrialEvent(MasterTrialEventType.FixedParrySuccess);
+                    if (burnoutTicks[0] > 0) ReportMasterTrialEvent(MasterTrialEventType.BurnoutSurvivalBlock);
                     if (config.comboTrialId == 2 && comboTrialStep < 3)
                     {
                         comboTrialStep = 3;
@@ -5362,34 +5601,79 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 : Mathf.Max(0.64f, 1.0f - 0.11f * (comboProrationHits[defIdx] - 3));
 
             float mult = proration * (sweetspotHit ? 1.14f : (crampedHiltGraze ? 0.86f : 1.0f));
-mult *= modernMoveScale[atkIdx] > 0.01f ? modernMoveScale[atkIdx] : 1f;
-if (atk.Hero == HeroId.WuYong && wuTianluMarks[atkIdx] >= 3 && (heavy || data.isShadowSkill))
-{
-wuTianluMarks[atkIdx] = 0;
-mult *= 1.26f;
-vfxPool?.SpawnLightning(def.transform.position + Vector3.up * 0.4f, new Color(0.65f, 2.2f, 3.3f, 1f), 2.6f, 0.28f);
-ShowCallout("天律三印雷罚！", 0.78f);
-}
-if (def.Hero == HeroId.SunDeng && def.IsMonkeyPerched && (heavy || riftImpactArmed[atkIdx] || data.move == MoveId.KickDown))
-{
-def.IsMonkeyPerched = false;
-def.MonkeyPerchTicks = 0;
-ShowCallout("断棍跌落！", 0.82f);
-}
-if (!armorAbsorbed && venomGreyHp[atkIdx] > 0)
-{
-int cured = Mathf.Max(35, venomGreyHp[atkIdx] * 65 / 100);
-venomGreyHp[atkIdx] = 0;
-atk.Health = Mathf.Min(atk.MaxHealth, atk.Health + cured);
-ShowCallout("进攻驱毒回血！", 0.65f);
-}
-if (!armorAbsorbed && atk.Hero == HeroId.LiuQuanwei && !data.isPhase2Ultimate)
-{
-venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * mult), 0, Mathf.Max(0, def.Health - 1));
-}
+            mult *= modernMoveScale[atkIdx] > 0.01f ? modernMoveScale[atkIdx] : 1f;
+            if (atk.Hero == HeroId.WuYong && wuTianluMarks[atkIdx] >= 3 && (heavy || data.isShadowSkill))
+            {
+                wuTianluMarks[atkIdx] = 0;
+                mult *= 1.26f;
+                vfxPool?.SpawnLightning(def.transform.position + Vector3.up * 0.4f, new Color(0.65f, 2.2f, 3.3f, 1f), 2.6f, 0.28f);
+                ShowCallout("天律三印雷罚！", 0.78f);
+                if (atkIdx == 0) ReportMasterTrialEvent(MasterTrialEventType.WuYongThreeMarkThunder);
+            }
+            if (def.Hero == HeroId.SunDeng && def.IsMonkeyPerched && (heavy || riftImpactArmed[atkIdx] || data.move == MoveId.KickDown))
+            {
+                def.IsMonkeyPerched = false;
+                def.MonkeyPerchTicks = 0;
+                ShowCallout("断棍跌落！", 0.82f);
+                if (atkIdx == 0) ReportMasterTrialEvent(MasterTrialEventType.SunDengPerchShatter);
+            }
+            if (!armorAbsorbed && venomGreyHp[atkIdx] > 0)
+            {
+                int cured = Mathf.Max(35, venomGreyHp[atkIdx] * 65 / 100);
+                venomGreyHp[atkIdx] = 0;
+                atk.Health = Mathf.Min(atk.MaxHealth, atk.Health + cured);
+                ShowCallout("进攻驱毒回血！", 0.65f);
+                if (atkIdx == 0) ReportMasterTrialEvent(MasterTrialEventType.LiuVenomAggressiveCure);
+            }
+            if (!armorAbsorbed && atk.Hero == HeroId.LiuQuanwei && !data.isPhase2Ultimate)
+            {
+                venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * mult), 0, Mathf.Max(0, def.Health - 1));
+            }
+            // GOTY 753 Posture-Break / Riposte Rift Execution ("裂隙一闪 · 破绽处决")
+            bool triggerRiftExecution = !armorAbsorbed && !data.IsThrow && !data.isPhase2Ultimate
+                && (def.DizzyTicks > 0 || atk.RiposteArmed)
+                && (heavy || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isShadowSkill);
+            if (triggerRiftExecution)
+            {
+                def.DizzyTicks = 0;
+                mult *= 1.18f;
+                hitFeel?.TriggerRiftExecution(contactPt, atk.Facing);
+                vfxPool?.SpawnParryBurst(contactPt);
+                vfxPool?.SpawnStateRing(contactPt, new Color(3.4f, 0.42f, 0.24f, 1f), 0.20f, 2.20f, 0.34f);
+                stageAtmosphere?.TriggerImpactLight(contactPt, new Color(3.2f, 0.45f, 0.25f, 1f), 11.0f, 0.26f);
+                SF4NativeBridge.Instance?.EmitSound("riftExecution", 1.0f, pan, 1.0f);
+                SF4NativeBridge.Instance?.EmitHaptic(12, 1.0f);
+                AddMartialStyle20(atkIdx, data.move, 320, true);
+                ShowCallout("裂隙一闪 · 破绽处决！", 1.05f);
+                if (atkIdx == 0)
+                {
+                    riftExecutionsP1++;
+                    hudDirty = true;
+                }
+            }
             if (sweetspotHit && !deferKo) hitStopTicks = Mathf.Max(hitStopTicks, data.hitStop + 2);
-            if (whiffPunishHit) ShowCallout("差合确反！", 0.72f);
-            else if (sweetspotHit && (heavy || counterHit)) ShowCallout("刃尖重创！", 0.62f);
+            if (atkIdx == 0 && !armorAbsorbed)
+            {
+                if (whiffPunishHit)
+                {
+                    whiffPunishesP1++;
+                    ReportMasterTrialEvent(MasterTrialEventType.WhiffPunishCounter);
+                }
+                if (sweetspotHit)
+                {
+                    sweetspotHitsP1++;
+                    SF4NativeBridge.Instance?.EmitHaptic(13, 0.85f);
+                    ReportMasterTrialEvent(MasterTrialEventType.BladeTipSweetspotHit);
+                }
+                if (cornerWallSplat) ReportMasterTrialEvent(MasterTrialEventType.RiftImpactWallSplat);
+                if (IsModernControls(0) && riftImpactArmed[0]) ReportMasterTrialEvent(MasterTrialEventType.ModernAssistToImpact);
+                if (warSpiritBreak) ReportMasterTrialEvent(MasterTrialEventType.XuXiaoFullWarSpiritBreak);
+            }
+            if (!triggerRiftExecution)
+            {
+                if (whiffPunishHit) ShowCallout("差合确反！", 0.72f);
+                else if (sweetspotHit && (heavy || counterHit)) ShowCallout("刃尖重创！", 0.62f);
+            }
             if (atk.IsBeastForm) mult *= 1.12f;
             if (atk.MonkeyAuraTicks > 0 || atk.ShadowEmpowerTicks > 0) mult *= 1.12f;
             if (def.IsBeastForm) mult *= 1.08f;
@@ -5675,6 +5959,7 @@ venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * m
                 {
                     if (comboCount[0] > maxComboP1) maxComboP1 = comboCount[0];
                     if (counterHit) counterHitsP1++;
+                    if (comboCount[0] == 3) ReportMasterTrialEvent(MasterTrialEventType.ThreeHitMasterCombo);
                 }
 
                 Color heroSig = SF4HeroCatalog.SignatureHdrColor(atk.Hero);
@@ -6371,6 +6656,46 @@ venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * m
     {
         var inp = new FighterInputState();
         int mode = Mathf.Clamp(config.practiceDummyMode, 0, 3);
+
+        if (masterTrialDojo20.IsActive)
+        {
+            int st = masterTrialDojo20.ActiveStageNumber;
+            if (st == 1 || st == 11)
+            {
+                if (st == 11 && burnoutTicks[0] == 0) TriggerBurnoutState(0, p1);
+                if (ai.StunTicks == 0 && ai.KnockdownTicks == 0 && ai.CurrentMove == MoveId.None)
+                {
+                    if (dist > 1.72f) { inp.moveX = toward; return inp; }
+                    if (tutorialSwingCooldownTicks > 0) tutorialSwingCooldownTicks--;
+                    else { tutorialSwingCooldownTicks = 78; inp.weaponPressed = true; return inp; }
+                }
+                return inp;
+            }
+            if (st == 3)
+            {
+                // Whiff-Punish trial: dummy periodically swings Heavy from slightly outside range
+                if (ai.StunTicks == 0 && ai.KnockdownTicks == 0 && ai.CurrentMove == MoveId.None)
+                {
+                    if (tutorialSwingCooldownTicks > 0) tutorialSwingCooldownTicks--;
+                    else { tutorialSwingCooldownTicks = 88; inp.weaponHeldHeavy = true; return inp; }
+                }
+                return inp;
+            }
+            if (st == 7 && ai.Hero == HeroId.SunDeng && !ai.IsMonkeyPerched)
+            {
+                if (ai.StunTicks == 0 && ai.KnockdownTicks == 0 && ai.CurrentMove == MoveId.None)
+                {
+                    if (tutorialSwingCooldownTicks > 0) tutorialSwingCooldownTicks--;
+                    else { tutorialSwingCooldownTicks = 64; inp.rangedPressed = true; return inp; }
+                }
+                return inp;
+            }
+            if (st == 8 && venomGreyHp[0] <= 0 && p1.Health > 200)
+            {
+                venomGreyHp[0] = 240;
+            }
+        }
+
         if (mode == 0) return inp;
 
         // Interactive Tutorial Beat 2: alternate telegraphed slashes & shadow skills so player practices `→ + Guard` fixed skill counter!

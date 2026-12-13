@@ -24,6 +24,7 @@ namespace BladeRift.SF4
         public event Action<bool> OnPauseStateSet;
         public event Action OnRematchRequested;
         public event Action<int, bool, bool, int, bool, bool> OnPracticeOptionsUpdated;
+        public event Action<int> OnThermalTargetFpsChanged;
 
         [Serializable]
         private struct PracticeOptionsPacket
@@ -122,12 +123,24 @@ namespace BladeRift.SF4
             public int p2ControlMode;
             public float p1PosX;
             public float p2PosX;
-        public int clashBindTicks;
-        public int p1StyleGrade;
-        public int p1StylePoints;
-        public int p1GhostPacked;
-        public int p1WarriorOptId;
-        public int p2WarriorOptId;
+            public int clashBindTicks;
+            public int p1StyleGrade;
+            public int p1StylePoints;
+            public int p1GhostPacked;
+            public int p1WarriorOptId;
+            public int p2WarriorOptId;
+            // GOTY 753 additions (Swift uses decodeIfPresent -> 100% backward compatible)
+            public string p1FrameRibbon;       // 40-char FrameCellKind ribbon (Practice/Dojo only)
+            public string p2FrameRibbon;
+            public int masterTrialStage;       // 0 = off, 1..12
+            public int masterTrialProgress;
+            public int masterTrialTarget;
+            public int masterTrialClearedMask; // 12-bit cleared bitmask
+            public int weatherAct;             // 1=TwilightMist, 2=MonsoonRain, 3=CrimsonRift
+            public int riftExecutions;
+            public int whiffPunishes;
+            public int sweetspotHits;
+            public int tutorialBeat;           // 0..3 for 4-beat interactive bamboo-rain prologue
         }
 
         // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──
@@ -427,6 +440,14 @@ namespace BladeRift.SF4
 
         public bool IsMatchActive { get; set; }
         private bool pendingMemorySweep;
+
+        public void SetThermalTargetFps(string fpsStr)
+        {
+            if (int.TryParse(fpsStr, out int fps))
+            {
+                OnThermalTargetFpsChanged?.Invoke(fps >= 90 ? 120 : 60);
+            }
+        }
 
         public void HandleMemoryWarning(string _)
         {
