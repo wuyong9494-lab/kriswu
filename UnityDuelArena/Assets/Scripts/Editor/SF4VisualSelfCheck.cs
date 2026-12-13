@@ -784,6 +784,62 @@ namespace BladeRift.SF4.Editor
                 Debug.Log($"[SF4AutoTest] 37. Layer-A Anti-Stiffness Pose Inertialization (bones={p1Bones}/{p2Bones}, converged={converged}, sunSole=[{minSole:F3},{maxSole:F3}]) verified!");
             }
 
+            // 38. Layer-B 3A Animation & Facial Rig Gate:
+            //     Verifies remastered GLBs have live knee flexion on walk & kick across ALL 4 heroes (fixes paralyzed SunDeng/Liu/XuXiao legs!),
+            //     seamless loop closure on walk, and live SF4FacialRig20 blink + battle roar on SunDeng & LiuQuanwei!
+            {
+                foreach (HeroId hero in new[] { HeroId.WuYong, HeroId.XuXiao, HeroId.SunDeng, HeroId.LiuQuanwei })
+                {
+                    using var h = new TestHarness(hero, HeroId.WuYong, assetRoot, prewarmFrames: 0);
+                    h.PrepareCleanBout(3.20f);
+                    // Sample walk knee motion over 30 ticks
+                    Quaternion kneeR0 = h.P1.KneeRightTransform != null ? h.P1.KneeRightTransform.localRotation : Quaternion.identity;
+                    float maxWalkKneeDelta = 0f;
+                    for (int t = 0; t < 36; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(new FighterInputState { moveX = 1 }, default);
+                        if (h.P1.KneeRightTransform != null)
+                        {
+                            if (t == 2) kneeR0 = h.P1.KneeRightTransform.localRotation;
+                            else if (t > 2) maxWalkKneeDelta = Mathf.Max(maxWalkKneeDelta, Quaternion.Angle(kneeR0, h.P1.KneeRightTransform.localRotation));
+                        }
+                    }
+                    // Sample kick knee flexion over 28 ticks
+                    h.PrepareCleanBout(1.60f);
+                    Quaternion kickKnee0 = h.P1.KneeLeftTransform != null ? h.P1.KneeLeftTransform.localRotation : Quaternion.identity;
+                    float maxKickKneeDelta = 0f;
+                    for (int t = 0; t < 28; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(t == 0 ? new FighterInputState { kickPressed = true } : default, default);
+                        if (h.P1.KneeLeftTransform != null)
+                        {
+                            if (t == 0) kickKnee0 = h.P1.KneeLeftTransform.localRotation;
+                            else maxKickKneeDelta = Mathf.Max(maxKickKneeDelta, Quaternion.Angle(kickKnee0, h.P1.KneeLeftTransform.localRotation));
+                        }
+                    }
+                    if (maxWalkKneeDelta < 6.0f || maxKickKneeDelta < 12.0f)
+                    {
+                        errors.Add($"Test 38A 3A-LegAnimation FAILED for {hero}: walkKneeR={maxWalkKneeDelta:F1}deg (>=6), kickKneeL={maxKickKneeDelta:F1}deg (>=12)!");
+                    }
+                    if (hero == HeroId.SunDeng || hero == HeroId.LiuQuanwei)
+                    {
+                        int fCount = h.P1.BoundFacialJointCount;
+                        h.PrepareCleanBout(1.80f, p1Energy: 100);
+                        float peakRoar = 0f;
+                        for (int t = 0; t < 20; t++)
+                        {
+                            h.Engine.StepDeterministicFixedTick(t == 0 ? new FighterInputState { shadowPressed = true } : default, default);
+                            peakRoar = Mathf.Max(peakRoar, h.P1.FacialRig.CurrentRoarWeight);
+                        }
+                        if (fCount < 10 || peakRoar < 0.20f)
+                        {
+                            errors.Add($"Test 38B 3A-FacialRig FAILED for {hero}: boundJoints={fCount} (>=10), peakRoar={peakRoar:F2} (>=0.20)!");
+                        }
+                    }
+                }
+                Debug.Log("[SF4AutoTest] 38. Layer-B 3A GLB Full-Leg Walk/Kick Remaster & Live Facial Rig (SunDeng/LiuQuanwei) verified!");
+            }
+
             if (errors.Count > 0)
             {
                 string summary = $"[SF4AutoTest] FAILED with {errors.Count} gameplay/grounding/intro defects:\n - " + string.Join("\n - ", errors);

@@ -3274,7 +3274,7 @@ struct DuelUnityHudOverlay: View {
                     .accessibilityIdentifier("duel.unity.tower.restart")
                 }
             } else {
-                if isMatchOver && setup.mode == .local {
+                if isMatchOver && setup.mode == .versus {
                     Button {
                         session.resume()
                         unity.setMatchPaused(false)
