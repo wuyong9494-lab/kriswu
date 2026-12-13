@@ -176,24 +176,24 @@ namespace BladeRift.SF4
             mainCamera.nearClipPlane = 0.12f;
             mainCamera.farClipPlane = 180f;
 
-            // Single shadow-casting KeySunLight; Fill + Back-Rim are folded analytically into SF4_HeroPBR.shader (0 extra URP lights!)
+            // Ghost of Tsushima Raking 3/4 Key Sun casting dramatic long diagonal shadows across courtyard flagstones!
             var sunGo = new GameObject("SF4_KeySunLight");
             sunGo.transform.SetParent(transform, false);
-            sunGo.transform.rotation = Quaternion.Euler(30f, -26f, 0f);
+            sunGo.transform.rotation = Quaternion.Euler(36f, 72f, 0f);
             keySunLight = sunGo.AddComponent<Light>();
             keySunLight.type = LightType.Directional;
-            keySunLight.color = new Color(1.00f, 0.90f, 0.72f);
-            keySunLight.intensity = 2.35f;
+            keySunLight.color = new Color(1.00f, 0.84f, 0.56f);
+            keySunLight.intensity = 2.65f;
             keySunLight.shadows = LightShadows.Soft;
-            keySunLight.shadowStrength = 0.92f;
+            keySunLight.shadowStrength = 0.94f;
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.28f, 0.30f, 0.34f);
-            RenderSettings.ambientEquatorColor = new Color(0.20f, 0.18f, 0.17f);
-            RenderSettings.ambientGroundColor = new Color(0.11f, 0.10f, 0.09f);
+            RenderSettings.ambientSkyColor = new Color(0.18f, 0.23f, 0.34f);
+            RenderSettings.ambientEquatorColor = new Color(0.15f, 0.14f, 0.16f);
+            RenderSettings.ambientGroundColor = new Color(0.07f, 0.06f, 0.06f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogDensity = 0.008f;
+            RenderSettings.fogDensity = 0.015f;
         }
 
         private void SetupSubsystems()
@@ -250,8 +250,10 @@ namespace BladeRift.SF4
                 vfxPool?.ClearAll();
                 hitFeel?.ResetAllTransientState();
 
+                string assetRoot = ResolveAssetRoot(cfg.glbRootPath);
                 ApplyStageLightingPreset(cfg.stageTheme);
-                stageAtmosphere.ConfigureForStage(cfg.stageTheme);
+                hitFeel?.ApplyStageColorGrading(cfg.stageTheme);
+                stageAtmosphere.ConfigureForStage(cfg.stageTheme, assetRoot);
 
                 propsDirector.ClearProps();
                 // Hide containers BEFORE destroying & disposing GLBs so deferred Destroy never renders freed textures for 1 frame!
@@ -262,7 +264,6 @@ namespace BladeRift.SF4
                 stageContainer = new GameObject("SF4_StageRoot");
                 fighterContainer = new GameObject("SF4_FightersRoot");
 
-                string assetRoot = ResolveAssetRoot(cfg.glbRootPath);
                 await LoadStageAsync(cfg.stageTheme, assetRoot, stageContainer.transform, gen);
                 if (IsLoadStale(gen) || fighterContainer == null) return;
 
@@ -297,49 +298,84 @@ namespace BladeRift.SF4
             }
         }
 
-        private void ApplyStageLightingPreset(StageThemeId theme)
+        public static void ApplyTsushimaStageLighting(StageThemeId theme, Light sun, Camera cam)
         {
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    keySunLight.color = new Color(0.84f, 0.93f, 1.00f);
-                    keySunLight.intensity = 2.20f;
-                    RenderSettings.ambientSkyColor = new Color(0.20f, 0.32f, 0.42f);
-                    RenderSettings.ambientEquatorColor = new Color(0.14f, 0.22f, 0.26f);
-                    RenderSettings.ambientGroundColor = new Color(0.08f, 0.11f, 0.12f);
-                    mainCamera.backgroundColor = new Color(0.04f, 0.08f, 0.12f, 1f);
-                    RenderSettings.fogColor = new Color(0.09f, 0.18f, 0.24f, 1f);
+                    // Moonlit Ghost of Tsushima night: raking silvery-blue moonlight from upper-right vs warm stone lanterns!
+                    if (sun != null)
+                    {
+                        sun.transform.rotation = Quaternion.Euler(38f, -74f, 0f);
+                        sun.color = new Color(0.76f, 0.90f, 1.00f);
+                        sun.intensity = 2.45f;
+                        sun.shadowStrength = 0.92f;
+                    }
+                    RenderSettings.ambientSkyColor = new Color(0.11f, 0.22f, 0.34f);
+                    RenderSettings.ambientEquatorColor = new Color(0.08f, 0.15f, 0.20f);
+                    RenderSettings.ambientGroundColor = new Color(0.04f, 0.07f, 0.09f);
+                    if (cam != null) cam.backgroundColor = new Color(0.03f, 0.06f, 0.10f, 1f);
+                    RenderSettings.fogColor = new Color(0.07f, 0.15f, 0.22f, 1f);
+                    RenderSettings.fogDensity = 0.018f;
                     break;
                 case StageThemeId.CrimsonCliff:
-                    keySunLight.color = new Color(1.00f, 0.76f, 0.52f);
-                    keySunLight.intensity = 2.40f;
-                    RenderSettings.ambientSkyColor = new Color(0.34f, 0.22f, 0.18f);
-                    RenderSettings.ambientEquatorColor = new Color(0.24f, 0.15f, 0.12f);
-                    RenderSettings.ambientGroundColor = new Color(0.13f, 0.08f, 0.06f);
-                    mainCamera.backgroundColor = new Color(0.12f, 0.04f, 0.03f, 1f);
-                    RenderSettings.fogColor = new Color(0.28f, 0.11f, 0.07f, 1f);
+                    // Low blazing vermilion sunset raking horizontally across basalt spires & billowing tattered banners!
+                    if (sun != null)
+                    {
+                        sun.transform.rotation = Quaternion.Euler(30f, 78f, 0f);
+                        sun.color = new Color(1.00f, 0.64f, 0.34f);
+                        sun.intensity = 2.80f;
+                        sun.shadowStrength = 0.95f;
+                    }
+                    RenderSettings.ambientSkyColor = new Color(0.24f, 0.14f, 0.18f);
+                    RenderSettings.ambientEquatorColor = new Color(0.19f, 0.10f, 0.10f);
+                    RenderSettings.ambientGroundColor = new Color(0.09f, 0.05f, 0.04f);
+                    if (cam != null) cam.backgroundColor = new Color(0.10f, 0.03f, 0.03f, 1f);
+                    RenderSettings.fogColor = new Color(0.28f, 0.10f, 0.07f, 1f);
+                    RenderSettings.fogDensity = 0.016f;
                     break;
                 case StageThemeId.FrostBridge:
-                    keySunLight.color = new Color(0.86f, 0.94f, 1.00f);
-                    keySunLight.intensity = 2.10f;
-                    RenderSettings.ambientSkyColor = new Color(0.20f, 0.30f, 0.44f);
-                    RenderSettings.ambientEquatorColor = new Color(0.15f, 0.22f, 0.32f);
-                    RenderSettings.ambientGroundColor = new Color(0.09f, 0.13f, 0.19f);
-                    mainCamera.backgroundColor = new Color(0.06f, 0.10f, 0.16f, 1f);
-                    RenderSettings.fogColor = new Color(0.15f, 0.24f, 0.35f, 1f);
+                    // Crisp glacial twilight raking across frosted cedar timber planks & swirling alpine snow!
+                    if (sun != null)
+                    {
+                        sun.transform.rotation = Quaternion.Euler(40f, -68f, 0f);
+                        sun.color = new Color(0.94f, 0.94f, 1.00f);
+                        sun.intensity = 2.40f;
+                        sun.shadowStrength = 0.92f;
+                    }
+                    RenderSettings.ambientSkyColor = new Color(0.14f, 0.24f, 0.38f);
+                    RenderSettings.ambientEquatorColor = new Color(0.10f, 0.17f, 0.26f);
+                    RenderSettings.ambientGroundColor = new Color(0.06f, 0.09f, 0.14f);
+                    if (cam != null) cam.backgroundColor = new Color(0.05f, 0.09f, 0.15f, 1f);
+                    RenderSettings.fogColor = new Color(0.15f, 0.23f, 0.34f, 1f);
+                    RenderSettings.fogDensity = 0.017f;
                     break;
-                default: // Sanctuary golden-hour raking sun
-                    keySunLight.color = new Color(1.00f, 0.90f, 0.72f);
-                    keySunLight.intensity = 2.35f;
-                    RenderSettings.ambientSkyColor = new Color(0.29f, 0.29f, 0.33f);
-                    RenderSettings.ambientEquatorColor = new Color(0.21f, 0.18f, 0.16f);
-                    RenderSettings.ambientGroundColor = new Color(0.11f, 0.10f, 0.09f);
-                    mainCamera.backgroundColor = new Color(0.08f, 0.07f, 0.07f, 1f);
-                    RenderSettings.fogColor = new Color(0.24f, 0.19f, 0.15f, 1f);
+                default: // Sanctuary: Iconic Ghost of Tsushima golden-hour autumn maple sanctuary!
+                    if (sun != null)
+                    {
+                        sun.transform.rotation = Quaternion.Euler(36f, 72f, 0f);
+                        sun.color = new Color(1.00f, 0.84f, 0.56f);
+                        sun.intensity = 2.65f;
+                        sun.shadowStrength = 0.94f;
+                    }
+                    RenderSettings.ambientSkyColor = new Color(0.18f, 0.23f, 0.34f);
+                    RenderSettings.ambientEquatorColor = new Color(0.15f, 0.14f, 0.16f);
+                    RenderSettings.ambientGroundColor = new Color(0.07f, 0.06f, 0.06f);
+                    if (cam != null) cam.backgroundColor = new Color(0.07f, 0.06f, 0.06f, 1f);
+                    RenderSettings.fogColor = new Color(0.26f, 0.19f, 0.14f, 1f);
+                    RenderSettings.fogDensity = 0.015f;
                     break;
             }
-            hitFeel?.SetKeySunLight(keySunLight, keySunLight.intensity);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
             DynamicGI.UpdateEnvironment();
+        }
+
+        private void ApplyStageLightingPreset(StageThemeId theme)
+        {
+            ApplyTsushimaStageLighting(theme, keySunLight, mainCamera);
+            hitFeel?.SetKeySunLight(keySunLight, keySunLight.intensity);
         }
 
         private static string ResolveAssetRoot(string hostGlbRoot)
@@ -408,8 +444,11 @@ namespace BladeRift.SF4
                     foreach (Renderer r in parent.GetComponentsInChildren<Renderer>(true))
                     {
                         string rn = r.name.ToLowerInvariant();
-                        // Only fighters cast realtime shadows onto the arena floor (cuts ShadowCaster draw calls by >75%!)
-                        r.shadowCastingMode = ShadowCastingMode.Off;
+                        bool isUnlitOrGround = rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember")
+                            || rn.Contains("lantern") || rn.Contains("floor") || rn.Contains("flagstone")
+                            || rn.Contains("terrain") || rn.Contains("midground") || rn.Contains("snow");
+                        // Cast real dappled Tsushima architectural shadows from arches, maple canopies, torii, bamboo, banners & pylons!
+                        r.shadowCastingMode = isUnlitOrGround ? ShadowCastingMode.Off : ShadowCastingMode.On;
                         if (rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern"))
                         {
                             r.receiveShadows = false;

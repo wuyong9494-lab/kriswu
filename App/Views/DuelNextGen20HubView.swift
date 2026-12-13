@@ -115,24 +115,65 @@ struct DuelLiveMartialStyleSealOverlay: View {
 
 struct DuelLiveClashBindPromptBanner: View {
     let remainingTicks: Int
+    var onHeavy: (() -> Void)? = nil
+    var onDeflect: (() -> Void)? = nil
+    var onKick: (() -> Void)? = nil
 
     private let gold = Color(red: 0.95, green: 0.80, blue: 0.42)
+    private let cinnabar = Color(red: 0.72, green: 0.16, blue: 0.14)
 
     var body: some View {
         if remainingTicks > 0 {
-            VStack(spacing: 3) {
-                Text("刀剑相格 · 锷迫合三择 (\(remainingTicks)F)")
-                    .font(.system(size: 13, weight: .black, design: .serif))
-                    .foregroundStyle(gold)
-                Text("【重击】压刃强斩   ▸   【←+防】卸力侧闪   ▸   【脚/投】柄击破防")
-                    .font(.system(size: 10.5, weight: .heavy))
-                    .foregroundStyle(.white)
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    Rectangle().fill(gold.opacity(0.65)).frame(width: 24, height: 1)
+                    Text("刀 剑 相 格 · 锷 迫 合")
+                        .font(.system(size: 14, weight: .black, design: .serif))
+                        .tracking(2.5)
+                        .foregroundStyle(gold)
+                    Text("\(remainingTicks)F")
+                        .font(.system(size: 11, weight: .black, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Rectangle().fill(gold.opacity(0.65)).frame(width: 24, height: 1)
+                }
+                HStack(spacing: 10) {
+                    clashOptionButton(title: "重斩压刃", subtitle: "克侧闪", accent: cinnabar, action: onHeavy)
+                    clashOptionButton(title: "卸力侧闪", subtitle: "克破防", accent: Color(red: 0.16, green: 0.46, blue: 0.62), action: onDeflect)
+                    clashOptionButton(title: "柄击破防", subtitle: "克压刃", accent: Color(red: 0.56, green: 0.40, blue: 0.12), action: onKick)
+                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(Color(red: 0.36, green: 0.08, blue: 0.08).opacity(0.92), in: Capsule())
-            .overlay(Capsule().stroke(gold, lineWidth: 1.3))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(
+                LinearGradient(
+                    colors: [Color.black.opacity(0.86), Color(red: 0.16, green: 0.05, blue: 0.05).opacity(0.92), Color.black.opacity(0.86)],
+                    startPoint: .leading, endPoint: .trailing
+                ),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(gold.opacity(0.75), lineWidth: 1.1))
         }
+    }
+
+    private func clashOptionButton(title: String, subtitle: String, accent: Color, action: (() -> Void)?) -> some View {
+        Button {
+            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.85)
+            action?()
+        } label: {
+            VStack(spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .black, design: .serif))
+                    .foregroundStyle(.white)
+                Text(subtitle)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(gold.opacity(0.92))
+            }
+            .frame(minWidth: 86, minHeight: 42)
+            .padding(.horizontal, 8)
+            .background(accent.opacity(0.88), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(gold.opacity(0.72), lineWidth: 0.95))
+        }
+        .buttonStyle(.plain)
     }
 }
 

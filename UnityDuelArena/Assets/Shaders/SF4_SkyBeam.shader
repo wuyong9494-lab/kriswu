@@ -81,13 +81,14 @@ Shader "BladeRift/URP/SF4_SkyBeam"
                 half life = smoothstep(0.0h, 0.12h, _Progress) * smoothstep(1.0h, 0.42h, _Progress);
 
                 half streaks = saturate(n1.r * 0.65h + n2.r * 0.45h);
-                half inkVeil = smoothstep(0.28h, 0.72h, n1.g) * cylFresnel * vFade * life * 0.42h;
-                half energy = pow(max(1e-4h, saturate(streaks * cylFresnel)), 1.35h) * vFade * life * IN.color.a;
-                half core = pow(max(1e-4h, saturate(cylFresnel * (0.65h + 0.55h * n2.r))), 2.2h) * vFade * life;
+                half inkVeil = smoothstep(0.44h, 0.84h, n1.g) * cylFresnel * vFade * life * 0.46h;
+                half energy = pow(max(1e-4h, saturate(streaks * cylFresnel)), 1.55h) * vFade * life * IN.color.a * 1.15h;
+                half core = pow(max(1e-4h, saturate(cylFresnel * (0.62h + 0.58h * n2.r))), 2.6h) * vFade * life;
 
-                half3 col = lerp(_EdgeColor.rgb, _CoreColor.rgb, saturate(core * 1.4h)) * IN.color.rgb;
-                half alpha = saturate(max(inkVeil, energy * 0.85h));
-                half3 premul = clamp(half3(0.03h, 0.04h, 0.07h) * inkVeil + col * energy, half3(0.0h, 0.0h, 0.0h), half3(4.5h, 4.5h, 4.5h));
+                half3 col = lerp(_EdgeColor.rgb, _CoreColor.rgb, saturate(core * 1.5h)) * IN.color.rgb;
+                // Alpha = dark sumi-e ink ribbons ONLY -> glowing energy is 100% additive (zero milky opaque tube!)
+                half alpha = saturate(inkVeil);
+                half3 premul = clamp(half3(0.02h, 0.025h, 0.04h) * inkVeil + col * energy, half3(0.0h, 0.0h, 0.0h), half3(4.8h, 4.8h, 4.8h));
                 return half4(premul, alpha);
             }
             ENDHLSL

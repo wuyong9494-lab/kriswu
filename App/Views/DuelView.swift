@@ -4625,7 +4625,10 @@ struct DuelWeaponControls: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> DuelSourceControlsView {
-        let view = DuelSourceControlsView(assetDirectory: session.weaponAssets?.directory)
+        let view = DuelSourceControlsView(
+            assetDirectory: session.weaponAssets?.directory,
+            showsTsushimaSeals: session.usesUnityRenderer
+        )
         guard bind(view) else { return view }
         if session.usesUnityRenderer {
             let runtime = DuelUnityRuntime.shared
@@ -4729,6 +4732,19 @@ struct DuelWeaponControls: UIViewRepresentable {
         view.onGuard = { [weak session, weak view] held in
             guard let session, let view, session.acceptsWeaponControls(view) else { return }
             session.weaponGuard(held)
+        }
+        view.onImpact = { [weak session, weak view] in
+            guard let session, let view, session.acceptsWeaponControls(view), session.usesUnityRenderer else { return }
+            DuelUnityRuntime.shared.pushInput(
+                DuelUnityInputPayload(
+                    moveX: 0, vertical: 0, weapon: false, heavy: false,
+                    kick: false, ranged: false, shadow: false, guardHeld: false, impact: true
+                )
+            )
+        }
+        view.onStanceMorph = { [weak session, weak view] in
+            guard let session, let view, session.acceptsWeaponControls(view), session.usesUnityRenderer else { return }
+            DuelUnityRuntime.shared.sendNextGen20Command("STANCE_MORPH_P1")
         }
         view.onInputCancelled = { [weak session, weak view] in
             guard let session, let view, session.acceptsWeaponControls(view) else { return }

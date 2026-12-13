@@ -24,7 +24,7 @@ namespace BladeRift.SF4
 
     public sealed class SF4BladeClashDirector
     {
-        public const int ClashBindDurationTicks = 14;
+        public const int ClashBindDurationTicks = 48;
         public const int ClashCooldownTicksMax = 45;
 
         private Vector3 prevTip0, prevBase0;

@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -61,16 +63,24 @@ namespace BladeRift.SF4
         private Texture2D softDotTex;
         private Mesh unitQuadMesh;
 
-        public void ConfigureForStage(StageThemeId theme)
+        private StageThemeId configuredTheme = StageThemeId.Sanctuary;
+        private ParticleSystem mapleLeafParticles;
+        private Material mapleLeafMat;
+        private Texture2D mapleLeafTex;
+
+        public void ConfigureForStage(StageThemeId theme, string assetRoot = null)
         {
+            configuredTheme = theme;
             baseFogColor = RenderSettings.fogColor;
             baseFogDensity = RenderSettings.fogDensity;
-            BuildAndBindReflectionCubemap(theme);
+            BuildAndBindReflectionCubemap(theme, assetRoot);
             RebuildStageLocalLights(theme);
             RebuildVolumetricGodRaysAndMist(theme);
             RebuildAmbientParticles(theme);
+            RebuildMapleLeafParticles(theme);
             EnsureWeatherRainParticles();
             ResetWeatherGlobals();
+            ApplyAct1TsushimaBaseline(theme);
             EnsureShadowAccentLight();
             impactLightTimer = 0f;
             gustTimer = 0f;
@@ -94,10 +104,31 @@ namespace BladeRift.SF4
             }
         }
 
+        private void ApplyAct1TsushimaBaseline(StageThemeId theme)
+        {
+            // Ghost of Tsushima Act-1 living surface: Bamboo Shrine starts with moonlit drizzle & wet slate; others start with subtle damp sheen!
+            float act1Wet = theme == StageThemeId.BambooShrine ? 0.52f : 0.24f;
+            appliedWetFloor = act1Wet;
+            lastShaderWetFloor = act1Wet;
+            Shader.SetGlobalFloat(GlobalWetFloorProp, act1Wet);
+            if (weatherRainParticles != null && theme == StageThemeId.BambooShrine)
+            {
+                var em = weatherRainParticles.emission;
+                var main = weatherRainParticles.main;
+                var vel = weatherRainParticles.velocityOverLifetime;
+                main.startColor = new Color(0.76f, 0.90f, 1.0f, 0.36f);
+                vel.x = new ParticleSystem.MinMaxCurve(-2.4f, -1.6f);
+                vel.y = new ParticleSystem.MinMaxCurve(-12.5f, -9.8f);
+                em.rateOverTime = 58f;
+                if (!weatherRainParticles.isPlaying) weatherRainParticles.Play(true);
+            }
+        }
+
         public void ApplyDynamicWeather(ArenaWeatherAct act, float wetFloorSpecular, Color skyTint, float thunderFlash, float dt)
         {
             appliedWeatherAct = act;
-            float targetWet = act == ArenaWeatherAct.Act1_TwilightMist ? 0f : Mathf.Clamp01(wetFloorSpecular);
+            float act1BaseWet = configuredTheme == StageThemeId.BambooShrine ? 0.52f : 0.24f;
+            float targetWet = act == ArenaWeatherAct.Act1_TwilightMist ? act1BaseWet : Mathf.Clamp01(Mathf.Max(act1BaseWet, wetFloorSpecular));
             float rate = dt > 0f ? (1f - Mathf.Exp(-3.5f * Mathf.Clamp(dt, 0.001f, 0.1f))) : 1f;
             appliedWetFloor = Mathf.Lerp(appliedWetFloor, targetWet, rate);
             if (Mathf.Abs(appliedWetFloor - targetWet) < 0.005f) appliedWetFloor = targetWet;
@@ -144,23 +175,34 @@ namespace BladeRift.SF4
                 var vel = weatherRainParticles.velocityOverLifetime;
                 if (act == ArenaWeatherAct.Act1_TwilightMist)
                 {
-                    if (em.rateOverTime.constant > 0.1f) em.rateOverTime = 0f;
+                    if (configuredTheme == StageThemeId.BambooShrine)
+                    {
+                        if (!weatherRainParticles.isPlaying) weatherRainParticles.Play(true);
+                        em.rateOverTime = 58f;
+                        main.startColor = new Color(0.76f, 0.90f, 1.0f, 0.36f);
+                        vel.x = new ParticleSystem.MinMaxCurve(-2.4f, -1.6f);
+                        vel.y = new ParticleSystem.MinMaxCurve(-12.5f, -9.8f);
+                    }
+                    else if (em.rateOverTime.constant > 0.1f)
+                    {
+                        em.rateOverTime = 0f;
+                    }
                 }
                 else if (act == ArenaWeatherAct.Act2_MonsoonThunderRain)
                 {
                     if (!weatherRainParticles.isPlaying) weatherRainParticles.Play(true);
-                    em.rateOverTime = 115f;
-                    main.startColor = new Color(0.74f, 0.86f, 1.0f, 0.46f);
-                    vel.x = new ParticleSystem.MinMaxCurve(-4.2f, -3.0f);
-                    vel.y = new ParticleSystem.MinMaxCurve(-15.5f, -12.5f);
+                    em.rateOverTime = 135f;
+                    main.startColor = new Color(0.74f, 0.86f, 1.0f, 0.50f);
+                    vel.x = new ParticleSystem.MinMaxCurve(-4.6f, -3.2f);
+                    vel.y = new ParticleSystem.MinMaxCurve(-16.0f, -13.0f);
                 }
                 else
                 {
                     if (!weatherRainParticles.isPlaying) weatherRainParticles.Play(true);
-                    em.rateOverTime = 85f;
-                    main.startColor = new Color(1.0f, 0.34f, 0.26f, 0.54f);
-                    vel.x = new ParticleSystem.MinMaxCurve(-2.8f, -1.6f);
-                    vel.y = new ParticleSystem.MinMaxCurve(-11.8f, -8.8f);
+                    em.rateOverTime = 95f;
+                    main.startColor = new Color(1.0f, 0.34f, 0.26f, 0.58f);
+                    vel.x = new ParticleSystem.MinMaxCurve(-3.0f, -1.8f);
+                    vel.y = new ParticleSystem.MinMaxCurve(-12.2f, -9.2f);
                 }
             }
         }
@@ -192,6 +234,14 @@ namespace BladeRift.SF4
             if (ambientParticles != null)
             {
                 ambientParticles.Simulate(seconds, true, true);
+            }
+            if (mapleLeafParticles != null && mapleLeafParticles.gameObject.activeInHierarchy)
+            {
+                mapleLeafParticles.Simulate(seconds, true, true);
+            }
+            if (weatherRainParticles != null && weatherRainParticles.emission.rateOverTime.constant > 1f)
+            {
+                weatherRainParticles.Simulate(seconds, true, true);
             }
         }
 
@@ -289,10 +339,15 @@ namespace BladeRift.SF4
                 if (paused) ambientParticles.Pause(true);
                 else ambientParticles.Play(true);
             }
+            if (mapleLeafParticles != null)
+            {
+                if (paused) mapleLeafParticles.Pause(true);
+                else if (configuredTheme == StageThemeId.Sanctuary) mapleLeafParticles.Play(true);
+            }
             if (weatherRainParticles != null)
             {
                 if (paused) weatherRainParticles.Pause(true);
-                else if (appliedWeatherAct != ArenaWeatherAct.Act1_TwilightMist) weatherRainParticles.Play(true);
+                else if (appliedWeatherAct != ArenaWeatherAct.Act1_TwilightMist || configuredTheme == StageThemeId.BambooShrine) weatherRainParticles.Play(true);
             }
         }
 
@@ -326,9 +381,9 @@ namespace BladeRift.SF4
             weatherRainParticles = go.AddComponent<ParticleSystem>();
             var main = weatherRainParticles.main;
             main.loop = true;
-            main.prewarm = false;
+            main.prewarm = true;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.maxParticles = 160;
+            main.maxParticles = 180;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.72f);
             main.startSpeed = 0f;
             main.startSize = new ParticleSystem.MinMaxCurve(0.022f, 0.036f);
@@ -356,6 +411,91 @@ namespace BladeRift.SF4
             psr.receiveShadows = false;
         }
 
+        private void RebuildMapleLeafParticles(StageThemeId theme)
+        {
+            if (mapleLeafParticles != null)
+            {
+                SafeDestroy(mapleLeafParticles.gameObject);
+                mapleLeafParticles = null;
+            }
+            if (theme != StageThemeId.Sanctuary) return;
+
+            if (mapleLeafTex == null) mapleLeafTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_MapleLeaf");
+            if (mapleLeafTex == null) return;
+
+            if (mapleLeafMat == null)
+            {
+                Shader sh = Shader.Find("BladeRift/URP/SF4_FlipbookVFX")
+                    ?? Shader.Find("BladeRift/URP/SF4_Unlit");
+                if (sh == null) return;
+                mapleLeafMat = new Material(sh) { name = "SF4_TsushimaMapleLeafMat" };
+                if (mapleLeafMat.HasProperty("_MainTex")) mapleLeafMat.SetTexture("_MainTex", mapleLeafTex);
+                if (mapleLeafMat.HasProperty("_BaseMap")) mapleLeafMat.SetTexture("_BaseMap", mapleLeafTex);
+                if (mapleLeafMat.HasProperty("_Grid")) mapleLeafMat.SetVector("_Grid", new Vector4(1f, 1f, 0f, 0f));
+                if (mapleLeafMat.HasProperty("_Progress")) mapleLeafMat.SetFloat("_Progress", 0f);
+                if (mapleLeafMat.HasProperty("_Tint")) mapleLeafMat.SetVector("_Tint", new Vector4(1.05f, 0.92f, 0.85f, 1f));
+                if (mapleLeafMat.HasProperty("_SrcBlend")) mapleLeafMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                if (mapleLeafMat.HasProperty("_DstBlend")) mapleLeafMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                mapleLeafMat.renderQueue = 3018;
+            }
+
+            var go = new GameObject("SF4_TsushimaMapleLeaves");
+            go.transform.SetParent(transform, false);
+            go.transform.position = new Vector3(-1.5f, 3.8f, 0.6f);
+
+            mapleLeafParticles = go.AddComponent<ParticleSystem>();
+            var main = mapleLeafParticles.main;
+            main.loop = true;
+            main.prewarm = true;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 64;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(4.2f, 6.8f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.15f, 0.45f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.085f, 0.165f);
+            main.startRotation3D = true;
+            main.startRotationX = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startRotationY = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startRotationZ = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.95f, 0.24f, 0.12f, 0.95f),
+                new Color(1.00f, 0.48f, 0.16f, 0.95f)
+            );
+
+            var em = mapleLeafParticles.emission;
+            em.rateOverTime = 14f;
+
+            var shape = mapleLeafParticles.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(11.5f, 1.8f, 4.2f);
+
+            var vel = mapleLeafParticles.velocityOverLifetime;
+            vel.enabled = true;
+            vel.x = new ParticleSystem.MinMaxCurve(0.65f, 1.45f);
+            vel.y = new ParticleSystem.MinMaxCurve(-0.92f, -0.45f);
+            vel.z = new ParticleSystem.MinMaxCurve(-0.22f, 0.22f);
+
+            var rot = mapleLeafParticles.rotationOverLifetime;
+            rot.enabled = true;
+            rot.separateAxes = true;
+            rot.x = new ParticleSystem.MinMaxCurve(-2.2f, 2.2f);
+            rot.y = new ParticleSystem.MinMaxCurve(-2.6f, 2.6f);
+            rot.z = new ParticleSystem.MinMaxCurve(-1.8f, 1.8f);
+
+            var colOverLife = mapleLeafParticles.colorOverLifetime;
+            colOverLife.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.12f), new GradientAlphaKey(1f, 0.80f), new GradientAlphaKey(0f, 1f) }
+            );
+            colOverLife.color = new ParticleSystem.MinMaxGradient(grad);
+
+            var psr = go.GetComponent<ParticleSystemRenderer>();
+            psr.sharedMaterial = mapleLeafMat;
+            psr.shadowCastingMode = ShadowCastingMode.Off;
+            psr.receiveShadows = false;
+        }
+
         private void Update()
         {
             if (SF4CombatEngine.IsGloballyPaused || stageLocalLights.Count == 0) return;
@@ -370,7 +510,7 @@ namespace BladeRift.SF4
             }
         }
 
-        private static void SafeDestroy(Object obj)
+        private static void SafeDestroy(UnityEngine.Object obj)
         {
             if (obj == null) return;
             if (Application.isPlaying) Destroy(obj);
@@ -387,6 +527,7 @@ namespace BladeRift.SF4
             }
             SafeDestroy(activeCubemap);
             SafeDestroy(particleMat);
+            SafeDestroy(mapleLeafMat);
             SafeDestroy(weatherRainMat);
             SafeDestroy(softDotTex);
             SafeDestroy(unitQuadMesh);
@@ -416,14 +557,50 @@ namespace BladeRift.SF4
             shadowAccentLight.enabled = true;
         }
 
+        private void AddStagePointLight(string name, Vector3 pos, Color color, float intensity, float range)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            go.transform.position = pos;
+            var l = go.AddComponent<Light>();
+            l.type = LightType.Point;
+            l.color = color;
+            l.intensity = intensity;
+            l.range = range;
+            l.shadows = LightShadows.None;
+            stageLocalLights.Add(l);
+            stageLightBaseIntensity.Add(intensity);
+        }
+
         private void RebuildStageLocalLights(StageThemeId theme)
         {
             foreach (var l in stageLocalLights) if (l != null) SafeDestroy(l.gameObject);
             stageLocalLights.Clear();
             stageLightBaseIntensity.Clear();
-            // Mobile 60fps Metal optimization: stage braziers/lanterns shine via emissive materials +
-            // stage-matched HDR Reflection Cubemap IBL without costing 2 extra per-pixel URP point lights!
-            _ = theme;
+
+            // Restored real per-pixel flickering brazier & lantern point lights (4-light URP slot budget: 2 stage + 1 impact/shadow!)
+            switch (theme)
+            {
+                case StageThemeId.BambooShrine:
+                    // Warm Japanese amber stone lanterns cutting dramatically against cool blue moonlight!
+                    AddStagePointLight("SF4_LanternLight_L", new Vector3(-2.65f, 1.72f, 2.55f), new Color(1.00f, 0.58f, 0.18f), 4.6f, 7.6f);
+                    AddStagePointLight("SF4_LanternLight_R", new Vector3( 2.65f, 1.72f, 2.55f), new Color(1.00f, 0.58f, 0.18f), 4.6f, 7.6f);
+                    break;
+                case StageThemeId.CrimsonCliff:
+                    // Roaring war-camp braziers casting warm molten glow across basalt and steel!
+                    AddStagePointLight("SF4_BrazierLight_L", new Vector3(-2.95f, 1.68f, 2.45f), new Color(1.00f, 0.44f, 0.10f), 5.4f, 8.2f);
+                    AddStagePointLight("SF4_BrazierLight_R", new Vector3( 2.95f, 1.68f, 2.45f), new Color(1.00f, 0.44f, 0.10f), 5.4f, 8.2f);
+                    break;
+                case StageThemeId.FrostBridge:
+                    // Hanging glacial iron lanterns casting cool-cyan + subtle frost bounce onto timber planks!
+                    AddStagePointLight("SF4_FrostLamp_L", new Vector3(-2.70f, 2.38f, 1.85f), new Color(0.55f, 0.85f, 1.00f), 3.8f, 7.2f);
+                    AddStagePointLight("SF4_FrostLamp_R", new Vector3( 2.70f, 2.38f, 1.85f), new Color(0.55f, 0.85f, 1.00f), 3.8f, 7.2f);
+                    break;
+                default: // Sanctuary golden-hour temple braziers
+                    AddStagePointLight("SF4_SanctuaryBrazier_L", new Vector3(-2.75f, 1.62f, 2.25f), new Color(1.00f, 0.56f, 0.18f), 4.2f, 7.4f);
+                    AddStagePointLight("SF4_SanctuaryBrazier_R", new Vector3( 2.75f, 1.62f, 2.25f), new Color(1.00f, 0.56f, 0.18f), 4.2f, 7.4f);
+                    break;
+            }
         }
 
         private void RebuildVolumetricGodRaysAndMist(StageThemeId theme)
@@ -439,35 +616,37 @@ namespace BladeRift.SF4
             Texture2D shaftTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_GodRayShaft");
 
             Color rayCol, mistCol;
-            float rayTiltZ = -26f;
+            float rayTiltZ = -28f;
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    rayCol = new Color(0.55f, 0.88f, 1.25f, 0.14f);
-                    mistCol = new Color(0.32f, 0.58f, 0.72f, 0.11f);
-                    rayTiltZ = 24f; // Matches moonlit upper-right sky highlight
+                    rayCol = new Color(0.52f, 0.86f, 1.32f, 0.28f);
+                    mistCol = new Color(0.28f, 0.54f, 0.72f, 0.22f);
+                    rayTiltZ = 28f;
                     break;
                 case StageThemeId.CrimsonCliff:
-                    rayCol = new Color(1.45f, 0.58f, 0.20f, 0.14f);
-                    mistCol = new Color(0.90f, 0.28f, 0.11f, 0.10f);
-                    rayTiltZ = -26f;
+                    rayCol = new Color(1.55f, 0.60f, 0.20f, 0.28f);
+                    mistCol = new Color(0.92f, 0.28f, 0.10f, 0.18f);
+                    rayTiltZ = -30f;
                     break;
                 case StageThemeId.FrostBridge:
-                    rayCol = new Color(0.95f, 1.15f, 1.40f, 0.12f);
-                    mistCol = new Color(0.68f, 0.84f, 0.98f, 0.11f);
-                    rayTiltZ = 22f;
+                    rayCol = new Color(0.88f, 1.08f, 1.38f, 0.24f);
+                    mistCol = new Color(0.62f, 0.80f, 0.96f, 0.22f);
+                    rayTiltZ = 25f;
                     break;
-                default: // Sanctuary golden hour sun shafts + temple dust haze
-                    rayCol = new Color(1.48f, 1.12f, 0.62f, 0.15f);
-                    mistCol = new Color(0.92f, 0.72f, 0.48f, 0.10f);
-                    rayTiltZ = -26f;
+                default: // Sanctuary golden-hour autumn sun shafts
+                    rayCol = new Color(1.55f, 1.12f, 0.56f, 0.30f);
+                    mistCol = new Color(0.92f, 0.68f, 0.42f, 0.18f);
+                    rayTiltZ = -28f;
                     break;
             }
 
-            // Mobile-trimmed low-overdraw volumetric atmosphere: 2 crisp diagonal God Ray shafts + 1 clear-depth horizon mist ribbon (Z=2.35 clears Torii/vines/banners!)
-            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Left",   new Vector3(-2.1f, 2.8f, 4.8f), Quaternion.Euler(0f, 6f, rayTiltZ),  new Vector3(2.5f, 6.8f, 1f), rayCol, 2.2f, new Vector4(0.04f, -0.08f, 0f, 0f));
-            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Right",  new Vector3( 1.9f, 2.8f, 5.4f), Quaternion.Euler(0f, -6f, rayTiltZ - 1f), new Vector3(2.8f, 7.0f, 1f), rayCol * new Color(1f, 1f, 1f, 0.90f), 2.4f, new Vector4(0.04f, -0.07f, 0f, 0f));
-            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GroundMist_Near", new Vector3(0f, 0.82f, 2.35f), Quaternion.identity, new Vector3(13.5f, 1.75f, 1f), mistCol, 2.8f, new Vector4(0.06f, 0.01f, 0f, 0f));
+            // Ghost of Tsushima diagonal sunbeam/moonbeam shafts + layered ground mist ribbons
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Left",   new Vector3(-2.5f, 3.0f, 4.4f), Quaternion.Euler(0f, 6f, rayTiltZ),       new Vector3(2.8f, 7.2f, 1f), rayCol, 2.2f, new Vector4(0.04f, -0.08f, 0f, 0f));
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Center", new Vector3( 0.0f, 3.2f, 5.2f), Quaternion.Euler(0f, 0f, rayTiltZ - 2f),  new Vector3(3.2f, 7.6f, 1f), rayCol * new Color(1f, 1f, 1f, 0.82f), 2.5f, new Vector4(0.03f, -0.07f, 0f, 0f));
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GodRay_Right",  new Vector3( 2.4f, 3.0f, 4.9f), Quaternion.Euler(0f, -6f, rayTiltZ - 1f), new Vector3(2.8f, 7.2f, 1f), rayCol * new Color(1f, 1f, 1f, 0.90f), 2.4f, new Vector4(0.04f, -0.07f, 0f, 0f));
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GroundMist_Near", new Vector3(0f, 0.78f, 2.55f), Quaternion.identity, new Vector3(14.5f, 1.90f, 1f), mistCol, 2.8f, new Vector4(0.06f, 0.01f, 0f, 0f));
+            SpawnVolumetricQuad(beamShader, shaftTex, "SF4_GroundMist_Far",  new Vector3(0f, 1.45f, 6.20f), Quaternion.identity, new Vector3(18.0f, 3.10f, 1f), mistCol * new Color(1f, 1f, 1f, 0.85f), 2.2f, new Vector4(-0.04f, 0.01f, 0f, 0f));
         }
 
         private void SpawnVolumetricQuad(Shader shader, Texture2D shaftTex, string name, Vector3 pos, Quaternion rot, Vector3 scale, Color color, float noiseScale, Vector4 scroll)
@@ -487,7 +666,7 @@ namespace BladeRift.SF4
             mat.SetFloat("_NoiseScale", noiseScale);
             mat.SetVector("_ScrollSpeed", scroll);
             mat.SetFloat("_SoftFade", 0.90f);
-            mat.SetFloat("_EdgeSoftness", 0.30f);
+            mat.SetFloat("_EdgeSoftness", 0.20f);
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
@@ -496,17 +675,126 @@ namespace BladeRift.SF4
             volumetricMats.Add(mat);
         }
 
-        private void BuildAndBindReflectionCubemap(StageThemeId theme)
+        private static string HdrFileNameForTheme(StageThemeId theme) => theme switch
+        {
+            StageThemeId.BambooShrine => "DuelEnv_MoonBamboo.hdr",
+            StageThemeId.CrimsonCliff => "DuelEnv_CrimsonDusk.hdr",
+            StageThemeId.FrostBridge => "DuelEnv_FrostMist.hdr",
+            _ => "DuelEnv_Sunlit.hdr"
+        };
+
+        private static bool TryLoadRadianceHdr(string path, out Color[] pixels, out int width, out int height)
+        {
+            pixels = null;
+            width = 0;
+            height = 0;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+            try
+            {
+                byte[] data = File.ReadAllBytes(path);
+                int idx = 0;
+                // Find blank line ending Radiance header
+                while (idx < data.Length - 2)
+                {
+                    if (data[idx] == '\n' && data[idx + 1] == '\n') { idx += 2; break; }
+                    idx++;
+                }
+                int resEnd = idx;
+                while (resEnd < data.Length && data[resEnd] != '\n') resEnd++;
+                string resLine = System.Text.Encoding.ASCII.GetString(data, idx, resEnd - idx).Trim();
+                string[] parts = resLine.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 4 || !int.TryParse(parts[1], out height) || !int.TryParse(parts[3], out width))
+                    return false;
+                if (width <= 0 || height <= 0 || width > 4096 || height > 2048) return false;
+
+                int p = resEnd + 1;
+                pixels = new Color[width * height];
+                bool isRle = (p + 4 < data.Length && data[p] == 2 && data[p + 1] == 2 && ((data[p + 2] << 8) | data[p + 3]) == width);
+                if (!isRle)
+                {
+                    if (p + width * height * 4 > data.Length) return false;
+                    for (int i = 0; i < width * height; i++)
+                    {
+                        byte r = data[p++], g = data[p++], b = data[p++], e = data[p++];
+                        if (e == 0) pixels[i] = Color.black;
+                        else
+                        {
+                            float f = Mathf.Pow(2f, e - 136f);
+                            pixels[i] = new Color(Mathf.Min(8f, r * f), Mathf.Min(8f, g * f), Mathf.Min(8f, b * f), 1f);
+                        }
+                    }
+                    return true;
+                }
+                byte[] scanline = new byte[width * 4];
+                for (int y = 0; y < height; y++)
+                {
+                    if (p + 4 > data.Length) return false;
+                    p += 4;
+                    for (int ch = 0; ch < 4; ch++)
+                    {
+                        int x = 0;
+                        while (x < width && p < data.Length)
+                        {
+                            byte code = data[p++];
+                            if (code > 128)
+                            {
+                                int count = code - 128;
+                                byte val = data[p++];
+                                for (int k = 0; k < count && x < width; k++) scanline[x++ * 4 + ch] = val;
+                            }
+                            else
+                            {
+                                for (int k = 0; k < code && x < width && p < data.Length; k++) scanline[x++ * 4 + ch] = data[p++];
+                            }
+                        }
+                    }
+                    for (int x = 0; x < width; x++)
+                    {
+                        byte r = scanline[x * 4], g = scanline[x * 4 + 1], b = scanline[x * 4 + 2], e = scanline[x * 4 + 3];
+                        if (e == 0) pixels[y * width + x] = Color.black;
+                        else
+                        {
+                            float f = Mathf.Pow(2f, e - 136f);
+                            pixels[y * width + x] = new Color(Mathf.Min(8f, r * f), Mathf.Min(8f, g * f), Mathf.Min(8f, b * f), 1f);
+                        }
+                    }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string FindHdrPath(string assetRoot, string fileName)
+        {
+            if (!string.IsNullOrEmpty(assetRoot))
+            {
+                string direct = Path.Combine(assetRoot, fileName);
+                if (File.Exists(direct)) return direct;
+            }
+            string streaming = Path.Combine(Application.streamingAssetsPath, "DuelCharacters", fileName);
+            if (File.Exists(streaming)) return streaming;
+            string editorPath = Path.GetFullPath(Path.Combine(Application.dataPath, "../../App/Resources/DuelCharacters", fileName));
+            if (File.Exists(editorPath)) return editorPath;
+            return null;
+        }
+
+        private void BuildAndBindReflectionCubemap(StageThemeId theme, string assetRoot = null)
         {
             if (activeCubemap != null && cachedCubemapTheme == theme)
             {
                 RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
                 RenderSettings.customReflectionTexture = activeCubemap;
-                RenderSettings.reflectionIntensity = 1.15f;
+                RenderSettings.reflectionIntensity = 1.25f;
                 return;
             }
             SafeDestroy(activeCubemap);
             cachedCubemapTheme = theme;
+
+            string hdrPath = FindHdrPath(assetRoot, HdrFileNameForTheme(theme));
+            bool hasHdr = TryLoadRadianceHdr(hdrPath, out Color[] hdrPixels, out int hdrW, out int hdrH);
 
             Color zenith, horizon, ground, sunCol;
             Vector3 sunDir;
@@ -517,32 +805,32 @@ namespace BladeRift.SF4
                     horizon = new Color(0.22f, 0.38f, 0.50f);
                     ground = new Color(0.05f, 0.08f, 0.10f);
                     sunCol = new Color(1.85f, 2.20f, 2.65f);
-                    sunDir = new Vector3(0.45f, 0.58f, 0.68f).normalized;
+                    sunDir = new Vector3(0.70f, 0.58f, 0.42f).normalized;
                     break;
                 case StageThemeId.CrimsonCliff:
                     zenith = new Color(0.16f, 0.05f, 0.04f);
                     horizon = new Color(0.76f, 0.28f, 0.12f);
                     ground = new Color(0.12f, 0.04f, 0.03f);
                     sunCol = new Color(3.20f, 1.40f, 0.48f);
-                    sunDir = new Vector3(-0.42f, 0.48f, 0.76f).normalized;
+                    sunDir = new Vector3(-0.74f, 0.48f, 0.46f).normalized;
                     break;
                 case StageThemeId.FrostBridge:
                     zenith = new Color(0.14f, 0.26f, 0.44f);
                     horizon = new Color(0.58f, 0.74f, 0.90f);
                     ground = new Color(0.14f, 0.20f, 0.28f);
                     sunCol = new Color(2.10f, 2.35f, 2.70f);
-                    sunDir = new Vector3(0.35f, 0.62f, 0.70f).normalized;
+                    sunDir = new Vector3(0.68f, 0.62f, 0.38f).normalized;
                     break;
                 default: // Sanctuary
                     zenith = new Color(0.18f, 0.26f, 0.40f);
                     horizon = new Color(0.84f, 0.60f, 0.34f);
                     ground = new Color(0.12f, 0.10f, 0.09f);
                     sunCol = new Color(3.10f, 2.25f, 1.35f);
-                    sunDir = new Vector3(-0.48f, 0.52f, 0.70f).normalized;
+                    sunDir = new Vector3(-0.72f, 0.54f, 0.42f).normalized;
                     break;
             }
 
-            const int size = 64;
+            const int size = 128;
             activeCubemap = new Cubemap(size, TextureFormat.RGBAHalf, true)
             {
                 name = $"SF4_EnvCube_{theme}",
@@ -568,18 +856,24 @@ namespace BladeRift.SF4
                     {
                         float u = ((x + 0.5f) / size) * 2f - 1f;
                         Vector3 dir = FaceUVToDir(face, u, -v).normalized;
-                        float up = dir.y;
-                        Color c = up >= 0f
-                            ? Color.Lerp(horizon, zenith, Mathf.Pow(up, 0.65f))
-                            : Color.Lerp(horizon * 0.60f, ground, Mathf.Pow(-up, 0.55f));
-
-                        float sunDot = Mathf.Max(0f, Vector3.Dot(dir, sunDir));
-                        c += sunCol * (Mathf.Pow(sunDot, 46f) * 1.35f + Mathf.Pow(sunDot, 6f) * 0.24f);
-
-                        Vector3 rimDir = new Vector3(-sunDir.x, 0.28f, -sunDir.z).normalized;
-                        float rimDot = Mathf.Max(0f, Vector3.Dot(dir, rimDir));
-                        c += new Color(0.32f, 0.48f, 0.70f) * Mathf.Pow(rimDot, 12f) * 0.42f;
-
+                        Color c;
+                        if (hasHdr)
+                        {
+                            float eqU = Mathf.Repeat(Mathf.Atan2(dir.z, dir.x) / (2f * Mathf.PI) + 0.5f, 1f);
+                            float eqV = Mathf.Clamp01(Mathf.Acos(Mathf.Clamp(dir.y, -1f, 1f)) / Mathf.PI);
+                            int px = Mathf.Clamp((int)(eqU * (hdrW - 1)), 0, hdrW - 1);
+                            int py = Mathf.Clamp((int)(eqV * (hdrH - 1)), 0, hdrH - 1);
+                            c = hdrPixels[py * hdrW + px] * 1.18f;
+                        }
+                        else
+                        {
+                            float up = dir.y;
+                            c = up >= 0f
+                                ? Color.Lerp(horizon, zenith, Mathf.Pow(up, 0.65f))
+                                : Color.Lerp(horizon * 0.60f, ground, Mathf.Pow(-up, 0.55f));
+                            float sunDot = Mathf.Max(0f, Vector3.Dot(dir, sunDir));
+                            c += sunCol * (Mathf.Pow(sunDot, 46f) * 1.35f + Mathf.Pow(sunDot, 6f) * 0.24f);
+                        }
                         c.a = 1f;
                         pixels[y * size + x] = c;
                     }
@@ -590,7 +884,7 @@ namespace BladeRift.SF4
 
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.customReflectionTexture = activeCubemap;
-            RenderSettings.reflectionIntensity = 1.15f;
+            RenderSettings.reflectionIntensity = 1.25f;
         }
 
         private static Vector3 FaceUVToDir(CubemapFace face, float u, float v) => face switch

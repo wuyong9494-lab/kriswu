@@ -59,9 +59,18 @@ final class DuelSourceControlsView: UIView {
         let joystickTouch: CGRect
         let actions: [Action: CGRect]
         let actionTouch: [Action: CGRect]
+        let deflect: CGRect
+        let deflectTouch: CGRect
+        let impact: CGRect
+        let impactTouch: CGRect
+        let stance: CGRect
+        let stanceTouch: CGRect
 
         static let empty = Layout(scale: 0, joystick: .zero, joystickTouch: .zero,
-                                  actions: [:], actionTouch: [:])
+                                  actions: [:], actionTouch: [:],
+                                  deflect: .zero, deflectTouch: .zero,
+                                  impact: .zero, impactTouch: .zero,
+                                  stance: .zero, stanceTouch: .zero)
     }
 
     /// Shared input representation for UIKit touch callbacks and native router tests.
@@ -74,6 +83,8 @@ final class DuelSourceControlsView: UIView {
     var onDirection: ((Int, Int) -> Void)?
     var onAction: ((Action, Bool) -> Void)?
     var onGuard: ((Bool) -> Void)?
+    var onImpact: (() -> Void)?
+    var onStanceMorph: (() -> Void)?
     /// Cancellation precedes a matching release so a pending tap is discarded.
     var onActionCancelled: ((Action) -> Void)?
     /// Clears chord grace periods as well as buttons on pause/orientation/window loss.
@@ -88,6 +99,7 @@ final class DuelSourceControlsView: UIView {
             guard inputEnabled != oldValue else { return }
             if !inputEnabled { cancelAll() }
             for action in Action.allCases { refresh(action) }
+            refreshTsushimaTacticalButtons()
             refreshStickDirection()
         }
     }
@@ -98,6 +110,7 @@ final class DuelSourceControlsView: UIView {
         didSet {
             guard opponentProne != oldValue else { return }
             for action in Action.allCases { refresh(action) }
+            refreshTsushimaTacticalButtons()
         }
     }
     /// Softly dims on-screen touch artwork when a physical gamepad is paired,
@@ -107,6 +120,7 @@ final class DuelSourceControlsView: UIView {
             guard gamepadConnected != oldValue else { return }
             if !gamepadConnected { lastInputWasTouch = true }
             for action in Action.allCases { refresh(action) }
+            refreshTsushimaTacticalButtons()
             refreshStickDirection()
         }
     }
@@ -117,6 +131,7 @@ final class DuelSourceControlsView: UIView {
         guard lastInputWasTouch else { return }
         lastInputWasTouch = false
         for action in Action.allCases { refresh(action) }
+        refreshTsushimaTacticalButtons()
         refreshStickDirection()
     }
     private(set) var obscuredActions: Set<Action> = []
@@ -150,9 +165,10 @@ final class DuelSourceControlsView: UIView {
 
     private(set) var layoutSnapshot = Layout.empty
     private(set) var sourceArtAvailable = false
+    let showsTsushimaSeals: Bool
     private(set) var loadedSpriteNames: Set<String> = []
 
-    private enum Contact { case joystick, action(Action) }
+    private enum Contact: Equatable { case joystick, action(Action), deflect, impact, stance }
     private var contacts: [AnyHashable: Contact] = [:]
     private var joystickOwner: AnyHashable?
     private var floatingJoystickOrigin: CGPoint?
@@ -169,6 +185,17 @@ final class DuelSourceControlsView: UIView {
     private var ultimateAuraLayers: [Action: CAShapeLayer] = [:]
     private var ultimateOuterRings: [Action: CAShapeLayer] = [:]
     private var badgeLabels: [Action: UILabel] = [:]
+    // Ghost of Tsushima right-thumb Deflect/Guard medallion + ergonomic Impact & Stance Morph seals
+    private let deflectButton = DuelSourceTouchControl(type: .custom)
+    private let deflectBackdrop = UIImageView()
+    private let deflectTitleLabel = UILabel()
+    private let deflectSubLabel = UILabel()
+    private let impactButton = DuelSourceTouchControl(type: .custom)
+    private let impactBackdrop = UIImageView()
+    private let impactTitleLabel = UILabel()
+    private let stanceButton = DuelSourceTouchControl(type: .custom)
+    private let stanceBackdrop = UIImageView()
+    private let stanceTitleLabel = UILabel()
     private var accessibilityGuardHeld = false
     private let stick = DuelSourceTouchControl(type: .custom)
     private let stickBackground = UIImageView()
@@ -183,7 +210,8 @@ final class DuelSourceControlsView: UIView {
 
     /// `assetDirectory` can point at the already-verified private resource folder.
     /// Xcode's flattened resources and preserved directory layouts are both supported.
-    init(assetDirectory: URL? = nil, bundle: Bundle = .main) {
+    init(assetDirectory: URL? = nil, bundle: Bundle = .main, showsTsushimaSeals: Bool = false) {
+        self.showsTsushimaSeals = showsTsushimaSeals
         sprites = Self.loadSprites(assetDirectory: assetDirectory, bundle: bundle)
         super.init(frame: .zero)
         loadedSpriteNames = Set(sprites.keys)
@@ -192,7 +220,8 @@ final class DuelSourceControlsView: UIView {
     }
 
     /// Image injection is useful for rendering checks; it never claims source verification.
-    init(images: [String: UIImage]) {
+    init(images: [String: UIImage], showsTsushimaSeals: Bool = false) {
+        self.showsTsushimaSeals = showsTsushimaSeals
         sprites = images
         super.init(frame: .zero)
         loadedSpriteNames = Set(images.keys)
@@ -336,6 +365,66 @@ final class DuelSourceControlsView: UIView {
             addSubview(button)
             refresh(action)
         }
+        // Ghost of Tsushima Right-Thumb Tactical Seals (shown only on our original vector HUD, never in legacy sprite tests)
+        if showsTsushimaSeals {
+            configureTsushimaSeal(
+                button: deflectButton,
+                backdrop: deflectBackdrop,
+                sharedBackdrop: sharedMedallionBackdrop,
+                titleLabel: deflectTitleLabel,
+                title: "御",
+                subLabel: deflectSubLabel,
+                subTitle: "识破",
+                identifier: "duel.control.deflect",
+                a11yLabel: "招架与防御（轻点完美招架，长按防御，前推加御迎刃识破）",
+                borderColor: UIColor(red: 0.94, green: 0.78, blue: 0.40, alpha: 0.85)
+            )
+            deflectButton.activate = { [weak self] in
+                guard let self, self.inputEnabled, !self.isShutdown else { return false }
+                self.onGuard?(true)
+                self.onGuard?(false)
+                return true
+            }
+            configureTsushimaSeal(
+                button: impactButton,
+                backdrop: impactBackdrop,
+                sharedBackdrop: sharedMedallionBackdrop,
+                titleLabel: impactTitleLabel,
+                title: "破势",
+                subLabel: nil,
+                subTitle: nil,
+                identifier: "duel.control.impact",
+                a11yLabel: "破势刚体打击",
+                borderColor: UIColor(red: 0.96, green: 0.44, blue: 0.22, alpha: 0.82)
+            )
+            impactButton.activate = { [weak self] in
+                guard let self, self.inputEnabled, !self.isShutdown else { return false }
+                self.onImpact?()
+                return true
+            }
+            configureTsushimaSeal(
+                button: stanceButton,
+                backdrop: stanceBackdrop,
+                sharedBackdrop: sharedMedallionBackdrop,
+                titleLabel: stanceTitleLabel,
+                title: "变式",
+                subLabel: nil,
+                subTitle: nil,
+                identifier: "duel.control.stance",
+                a11yLabel: "切换流派变式",
+                borderColor: UIColor(red: 0.88, green: 0.74, blue: 0.44, alpha: 0.78)
+            )
+            stanceButton.activate = { [weak self] in
+                guard let self, self.inputEnabled, !self.isShutdown else { return false }
+                self.onStanceMorph?()
+                return true
+            }
+            refreshTsushimaTacticalButtons()
+        } else {
+            deflectButton.isHidden = true
+            impactButton.isHidden = true
+            stanceButton.isHidden = true
+        }
         shadowStatus.font = .systemFont(ofSize: 11, weight: .semibold)
         shadowStatus.textColor = .white
         shadowStatus.textAlignment = .center
@@ -352,6 +441,9 @@ final class DuelSourceControlsView: UIView {
             name: "切换防御", target: self, selector: #selector(toggleAccessibilityGuard))]
         var elements: [Any] = [stick]
         elements.append(contentsOf: Action.allCases.compactMap { buttons[$0] })
+        if showsTsushimaSeals {
+            elements.append(contentsOf: [deflectButton, impactButton, stanceButton])
+        }
         accessibilityElements = elements
         prefObserver.token = NotificationCenter.default.addObserver(
             forName: DuelControlPreferences.didChangeNotification,
@@ -362,6 +454,57 @@ final class DuelSourceControlsView: UIView {
                 self?.applyPreferencesLive()
             }
         }
+    }
+
+    private func configureTsushimaSeal(
+        button: DuelSourceTouchControl,
+        backdrop: UIImageView,
+        sharedBackdrop: UIImage,
+        titleLabel: UILabel,
+        title: String,
+        subLabel: UILabel?,
+        subTitle: String?,
+        identifier: String,
+        a11yLabel: String,
+        borderColor: UIColor
+    ) {
+        button.isMultipleTouchEnabled = true
+        button.isAccessibilityElement = true
+        button.accessibilityIdentifier = identifier
+        button.accessibilityLabel = a11yLabel
+        button.backgroundColor = .clear
+        button.layer.shadowColor = UIColor.black.cgColor
+        button.layer.shadowOpacity = 0.62
+        button.layer.shadowRadius = 6
+        button.layer.shadowOffset = CGSize(width: 0, height: 2.5)
+
+        backdrop.image = sharedBackdrop
+        backdrop.isUserInteractionEnabled = false
+        backdrop.contentMode = .scaleToFill
+        backdrop.layer.borderWidth = 1.6
+        backdrop.layer.borderColor = borderColor.cgColor
+        button.addSubview(backdrop)
+
+        titleLabel.text = title
+        titleLabel.textAlignment = .center
+        titleLabel.textColor = UIColor(red: 0.98, green: 0.93, blue: 0.80, alpha: 0.98)
+        titleLabel.shadowColor = UIColor.black.withAlphaComponent(0.95)
+        titleLabel.shadowOffset = CGSize(width: 0, height: 1)
+        titleLabel.isUserInteractionEnabled = false
+        titleLabel.isAccessibilityElement = false
+        button.addSubview(titleLabel)
+
+        if let subLabel, let subTitle {
+            subLabel.text = subTitle
+            subLabel.textAlignment = .center
+            subLabel.textColor = UIColor(red: 0.96, green: 0.80, blue: 0.44, alpha: 0.92)
+            subLabel.shadowColor = UIColor.black.withAlphaComponent(0.95)
+            subLabel.shadowOffset = CGSize(width: 0, height: 1)
+            subLabel.isUserInteractionEnabled = false
+            subLabel.isAccessibilityElement = false
+            button.addSubview(subLabel)
+        }
+        addSubview(button)
     }
 
     /// Equipment or unimplemented actions are disabled explicitly. Readiness is a visual
@@ -495,6 +638,69 @@ final class DuelSourceControlsView: UIView {
             }
             button.transform = savedTransform
         }
+        if showsTsushimaSeals {
+            layoutTsushimaSeal(
+                button: deflectButton,
+                backdrop: deflectBackdrop,
+                titleLabel: deflectTitleLabel,
+                subLabel: deflectSubLabel,
+                frame: layoutSnapshot.deflect,
+                titleScale: 0.42
+            )
+            layoutTsushimaSeal(
+                button: impactButton,
+                backdrop: impactBackdrop,
+                titleLabel: impactTitleLabel,
+                subLabel: nil,
+                frame: layoutSnapshot.impact,
+                titleScale: 0.30
+            )
+            layoutTsushimaSeal(
+                button: stanceButton,
+                backdrop: stanceBackdrop,
+                titleLabel: stanceTitleLabel,
+                subLabel: nil,
+                frame: layoutSnapshot.stance,
+                titleScale: 0.30
+            )
+        }
+    }
+
+    private func layoutTsushimaSeal(
+        button: DuelSourceTouchControl,
+        backdrop: UIImageView,
+        titleLabel: UILabel,
+        subLabel: UILabel?,
+        frame: CGRect,
+        titleScale: CGFloat
+    ) {
+        let savedTransform = button.transform
+        button.transform = .identity
+        button.frame = frame
+        button.layer.cornerRadius = frame.width * 0.5
+        let inset = min(3.5, frame.width * 0.07)
+        let visual = button.bounds.insetBy(dx: inset, dy: inset)
+        if visual.width > 1 {
+            button.layer.shadowPath = UIBezierPath(ovalIn: visual).cgPath
+        }
+        backdrop.frame = visual
+        backdrop.layer.cornerRadius = visual.width * 0.5
+        backdrop.clipsToBounds = true
+        let serifBase = UIFont.systemFont(ofSize: max(10, visual.width * titleScale), weight: .black)
+        if let desc = serifBase.fontDescriptor.withDesign(.serif) {
+            titleLabel.font = UIFont(descriptor: desc, size: serifBase.pointSize)
+        } else {
+            titleLabel.font = serifBase
+        }
+        if let subLabel {
+            let subSize = max(8, visual.width * 0.20)
+            subLabel.font = .systemFont(ofSize: subSize, weight: .heavy)
+            titleLabel.frame = CGRect(x: visual.minX, y: visual.minY + visual.height * 0.14, width: visual.width, height: visual.height * 0.48)
+            subLabel.frame = CGRect(x: visual.minX, y: visual.minY + visual.height * 0.60, width: visual.width, height: visual.height * 0.28)
+        } else {
+            titleLabel.frame = visual
+        }
+        button.transform = savedTransform
     }
 
     /// Source reference canvas is 2732 x 1536. Preserve its control sizes, offsets,
@@ -530,9 +736,19 @@ final class DuelSourceControlsView: UIView {
             .ranged: scaledZone(center: offset(2, 249.7), width: 460, height: 277),
             .shadow: scaledZone(center: offset(-152.75, 48.75), width: 315.5, height: 297.5)
         ]
+        // Ghost of Tsushima right-thumb Deflect (御/识破) medallion + ergonomic Impact (破势) & Stance (变式) arc seals
+        let deflectFrame = rect(center: offset(-225, -186), width: 178, height: 178)
+        let deflectTouch = scaledZone(center: offset(-235, -194), width: 235, height: 235)
+        let impactFrame = rect(center: offset(-225, 198), width: 122, height: 122)
+        let impactTouch = scaledZone(center: offset(-228, 200), width: 172, height: 172)
+        let stanceFrame = rect(center: offset(192, 202), width: 122, height: 122)
+        let stanceTouch = scaledZone(center: offset(195, 204), width: 172, height: 172)
         return Layout(scale: s, joystick: rect(center: left, width: 500, height: 500),
                       joystickTouch: rect(center: left, width: 700, height: 700),
-                      actions: frames, actionTouch: zones)
+                      actions: frames, actionTouch: zones,
+                      deflect: deflectFrame, deflectTouch: deflectTouch,
+                      impact: impactFrame, impactTouch: impactTouch,
+                      stance: stanceFrame, stanceTouch: stanceTouch)
     }
 
     /// Uses the prefab's 65-unit neutral radius and 60/30-degree cardinal/diagonal
@@ -577,6 +793,9 @@ final class DuelSourceControlsView: UIView {
         let inLeftHalf = point.x >= 0 && point.x <= bounds.width * 0.43 &&
             point.y >= bounds.height * 0.36 && point.y <= bounds.height
         guard inLeftHalf else { return false }
+        if showsTsushimaSeals && (layoutSnapshot.deflectTouch.contains(point) || layoutSnapshot.impactTouch.contains(point)) {
+            return false
+        }
         return !layoutSnapshot.actionTouch.values.contains { $0.contains(point) }
     }
 
@@ -595,7 +814,13 @@ final class DuelSourceControlsView: UIView {
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard inputEnabled, !isShutdown else { return false }
-        return layoutSnapshot.joystickTouch.contains(point) ||
+        let inTsushimaSeals = showsTsushimaSeals && (
+            layoutSnapshot.deflectTouch.contains(point) ||
+            layoutSnapshot.impactTouch.contains(point) ||
+            layoutSnapshot.stanceTouch.contains(point)
+        )
+        return inTsushimaSeals ||
+            layoutSnapshot.joystickTouch.contains(point) ||
             layoutSnapshot.actionTouch.values.contains { $0.contains(point) } ||
             isFloatingJoystickCandidate(point)
     }
@@ -604,6 +829,7 @@ final class DuelSourceControlsView: UIView {
         if !lastInputWasTouch {
             lastInputWasTouch = true
             for action in Action.allCases { refresh(action) }
+            refreshTsushimaTacticalButtons()
             refreshStickDirection()
         }
         var initial = touches
@@ -647,11 +873,40 @@ final class DuelSourceControlsView: UIView {
         for pointer in pointers {
             guard inputEnabled, !cancellingInput, inputEpoch == epoch else { break }
             guard contacts[pointer.id] == nil else { continue }
+            // Check dedicated Tsushima Deflect (御) / Impact (破势) / Stance (变式) seals first when touch lands directly inside them!
+            if showsTsushimaSeals {
+                if layoutSnapshot.deflect.contains(pointer.location)
+                    || (layoutSnapshot.deflectTouch.contains(pointer.location) && action(at: pointer.location) == nil) {
+                    let wasGuard = isDeflectHeld
+                    contacts[pointer.id] = .deflect
+                    refreshTsushimaTacticalButtons()
+                    if window != nil { DuelHapticsEngine.shared.play(.uiTick, intensity: 0.72) }
+                    if !wasGuard { onGuard?(true) }
+                    continue
+                }
+                if layoutSnapshot.impact.contains(pointer.location)
+                    || (layoutSnapshot.impactTouch.contains(pointer.location) && action(at: pointer.location) == nil) {
+                    contacts[pointer.id] = .impact
+                    refreshTsushimaTacticalButtons()
+                    if window != nil { DuelHapticsEngine.shared.play(.uiTick, intensity: 0.78) }
+                    onImpact?()
+                    continue
+                }
+                if layoutSnapshot.stance.contains(pointer.location)
+                    || (layoutSnapshot.stanceTouch.contains(pointer.location) && action(at: pointer.location) == nil) {
+                    contacts[pointer.id] = .stance
+                    refreshTsushimaTacticalButtons()
+                    if window != nil { DuelHapticsEngine.shared.play(.chargeLock, intensity: 0.72) }
+                    onStanceMorph?()
+                    continue
+                }
+            }
             guard contacts[pointer.id] == nil, let action = action(at: pointer.location),
                   state(for: action).enabled else { continue }
             let wasHeld = isHeld(action)
             contacts[pointer.id] = .action(action)
             refresh(action)
+            if window != nil && !wasHeld { DuelHapticsEngine.shared.play(.uiTick, intensity: 0.52) }
             if !wasHeld { onAction?(action, true) }
         }
     }
@@ -671,6 +926,21 @@ final class DuelSourceControlsView: UIView {
             let zone: CGRect
             switch contact {
             case .joystick: continue
+            case .deflect:
+                if !layoutSnapshot.deflectTouch.insetBy(dx: -24, dy: -24).contains(pointer.location) {
+                    release(pointer.id, cancelled: false)
+                }
+                continue
+            case .impact:
+                if !layoutSnapshot.impactTouch.insetBy(dx: -16, dy: -16).contains(pointer.location) {
+                    release(pointer.id, cancelled: true)
+                }
+                continue
+            case .stance:
+                if !layoutSnapshot.stanceTouch.insetBy(dx: -16, dy: -16).contains(pointer.location) {
+                    release(pointer.id, cancelled: true)
+                }
+                continue
             case .action(let owned):
                 guard let frame = layoutSnapshot.actionTouch[owned] else { continue }
                 action = owned
@@ -718,7 +988,7 @@ final class DuelSourceControlsView: UIView {
         inputEpoch &+= 1
         defer { cancellingInput = false }
         let held = Action.allCases.filter(isHeld)
-        let guardWasHeld = accessibilityGuardHeld
+        let guardWasHeld = accessibilityGuardHeld || isDeflectHeld
         contacts.removeAll()
         accessibilityGuardHeld = false
         joystickOwner = nil
@@ -726,6 +996,7 @@ final class DuelSourceControlsView: UIView {
         direction = (0, 0)
         resetStickVisuals()
         for action in Action.allCases { refresh(action) }
+        refreshTsushimaTacticalButtons()
         if notify {
             onInputCancelled?()
             held.forEach { onActionCancelled?($0) }
@@ -743,7 +1014,7 @@ final class DuelSourceControlsView: UIView {
         prefObserver.invalidate()
         peripheralInput.stop()
         let released = onShutdown; onShutdown = nil
-        onDirection = nil; onAction = nil; onGuard = nil
+        onDirection = nil; onAction = nil; onGuard = nil; onImpact = nil; onStanceMorph = nil
         onActionCancelled = nil; onInputCancelled = nil
         cancelAll(notify: false)
         inputEnabled = false
@@ -757,6 +1028,7 @@ final class DuelSourceControlsView: UIView {
         }
         setNeedsLayout()
         for action in Action.allCases { refresh(action) }
+        refreshTsushimaTacticalButtons()
         refreshStickDirection()
     }
 
@@ -818,6 +1090,13 @@ final class DuelSourceControlsView: UIView {
             direction = (0, 0)
             resetStickVisuals()
             if changed { onDirection?(0, 0) }
+        case .deflect:
+            if !isDeflectHeld && !accessibilityGuardHeld {
+                onGuard?(false)
+            }
+            refreshTsushimaTacticalButtons()
+        case .impact, .stance:
+            refreshTsushimaTacticalButtons()
         case .action(let action):
             if !isHeld(action) {
                 if cancelled { onActionCancelled?(action) }
@@ -826,6 +1105,10 @@ final class DuelSourceControlsView: UIView {
             refresh(action)
         }
     }
+
+    private var isDeflectHeld: Bool { contacts.values.contains(.deflect) }
+    private var isImpactHeld: Bool { contacts.values.contains(.impact) }
+    private var isStanceHeld: Bool { contacts.values.contains(.stance) }
 
     private func isHeld(_ action: Action) -> Bool {
         contacts.values.contains { if case .action(let value) = $0 { return value == action }; return false }
@@ -839,6 +1122,53 @@ final class DuelSourceControlsView: UIView {
         if !ids.isEmpty {
             onActionCancelled?(action)
             onAction?(action, false)
+        }
+    }
+
+    private func refreshTsushimaTacticalButtons() {
+        guard showsTsushimaSeals else { return }
+        let prefs = DuelControlPreferences.shared
+        let opacityScalar = CGFloat(max(0.45, min(1.0, prefs.hudOpacity)))
+        let scalePref = CGFloat(max(0.85, min(1.25, prefs.buttonScale)))
+        let hideForPad = prefs.hideTouchControlsOnGamepad && (gamepadConnected || UIScreen.screens.count > 1) && !lastInputWasTouch
+        let gamepadFade: CGFloat = hideForPad ? 0.04 : ((gamepadConnected && !lastInputWasTouch) ? 0.78 : 1.0)
+        let baseFade: CGFloat = (opponentProne ? 0.42 : 1.0) * gamepadFade * opacityScalar
+
+        let goldAccent = UIColor(red: 0.96, green: 0.80, blue: 0.38, alpha: 1.0)
+        let crimsonAccent = UIColor(red: 0.96, green: 0.42, blue: 0.22, alpha: 1.0)
+        let jadeAccent = UIColor(red: 0.86, green: 0.74, blue: 0.46, alpha: 1.0)
+
+        applySealState(deflectButton, backdrop: deflectBackdrop, held: isDeflectHeld, accent: goldAccent, baseFade: baseFade, scalePref: scalePref)
+        applySealState(impactButton, backdrop: impactBackdrop, held: isImpactHeld, accent: crimsonAccent, baseFade: baseFade * 0.92, scalePref: scalePref)
+        applySealState(stanceButton, backdrop: stanceBackdrop, held: isStanceHeld, accent: jadeAccent, baseFade: baseFade * 0.90, scalePref: scalePref)
+    }
+
+    private func applySealState(
+        _ button: DuelSourceTouchControl,
+        backdrop: UIImageView,
+        held: Bool,
+        accent: UIColor,
+        baseFade: CGFloat,
+        scalePref: CGFloat
+    ) {
+        button.isEnabled = inputEnabled
+        backdrop.layer.borderColor = (held ? UIColor.white : accent.withAlphaComponent(0.86)).cgColor
+        backdrop.layer.borderWidth = held ? 2.5 : 1.65
+        backdrop.backgroundColor = held ? accent.withAlphaComponent(0.36) : accent.withAlphaComponent(0.10)
+        button.layer.shadowColor = (held ? accent : UIColor.black).cgColor
+        button.layer.shadowOpacity = held ? 0.90 : 0.62
+        button.layer.shadowRadius = held ? 10 : 6
+        button.alpha = (inputEnabled ? (held ? 0.98 : 0.90) : 0.30) * baseFade
+        let targetScale: CGFloat = ((inputEnabled && held) ? 0.90 : 1.0) * scalePref
+        let targetTransform = CGAffineTransform(scaleX: targetScale, y: targetScale)
+        if button.transform != targetTransform {
+            if window != nil {
+                UIView.animate(withDuration: held ? 0.055 : 0.11, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    button.transform = targetTransform
+                }
+            } else {
+                button.transform = targetTransform
+            }
         }
     }
 

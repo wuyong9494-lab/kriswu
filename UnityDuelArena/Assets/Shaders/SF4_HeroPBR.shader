@@ -104,9 +104,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_local_fragment _ _ALPHATEST_ON
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM
             #pragma multi_compile_fog
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -274,6 +274,11 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 }
 
                 half metalMask = smoothstep(0.30h, 0.70h, metallic);
+                // Separate dark hair pixels baked inside photogrammetry head materials so hair NEVER gets skin wrap or grey grazing static!
+                half rawSkinLuma = dot(albedoTex.rgb, half3(0.299h, 0.587h, 0.114h));
+                half isHairMask = isSkinMask * smoothstep(0.24h, 0.07h, rawSkinLuma);
+                half pureSkinMask = isSkinMask * (1.0h - isHairMask);
+                roughness = lerp(roughness, max(roughness, 0.78h), isHairMask);
                 half smoothness = saturate(1.0h - clamp(roughness, 0.10h, 0.95h));
 
                 // Unconditional screen-space derivatives (NEVER inside a pixel-varying branch!)
@@ -281,24 +286,26 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 dNdy = ddy(N);
                 half curvature = saturate((length(dNdx) + length(dNdy)) * 3.2h);
                 half edgeWear = curvature * max(metalMask, (_PaladinArmorMode > 0.5 && _PaladinArmorMode < 1.5) ? 0.35h : 0.0h) * (half)_EdgeWearStrength * ao;
-                half3 albedo = albedoTex.rgb * lerp(1.0h, 0.78h, wetPatch * 0.55h) + edgeWear * half3(0.14h, 0.16h, 0.19h);
+                half3 albedo = albedoTex.rgb * lerp(1.0h, 0.76h, wetPatch * 0.58h) + edgeWear * half3(0.14h, 0.16h, 0.19h);
+                // Deepen dark hair slightly for rich obsidian sheen under MSAA
+                albedo = lerp(albedo, albedo * half3(0.76h, 0.74h, 0.72h), isHairMask * 0.55h);
 
                 // Plan C progressive battle damage: UV-locked soot scuffs on gear + faint bruise flush on skin (heroes only)
                 half dmgAmt = (half)saturate(_BattleDamage) * (1.0h - step(0.5h, (half)_IsStage));
                 float gn = sin(IN.uv.x * 41.3 + sin(IN.uv.y * 23.1) * 2.1) * sin(IN.uv.y * 37.7 + sin(IN.uv.x * 19.3) * 1.7);
                 half grime = (half)smoothstep(0.30, 0.92, gn * 0.5 + 0.5);
-                albedo *= 1.0h - dmgAmt * 0.30h * grime * (1.0h - isSkinMask * 0.55h);
-                albedo = lerp(albedo, albedo * half3(1.0h, 0.70h, 0.66h), dmgAmt * 0.28h * grime * isSkinMask);
+                albedo *= 1.0h - dmgAmt * 0.30h * grime * (1.0h - pureSkinMask * 0.55h);
+                albedo = lerp(albedo, albedo * half3(1.0h, 0.70h, 0.66h), dmgAmt * 0.28h * grime * pureSkinMask);
 
                 // Dramatic SF4 Shadow-World plunge on stage geometry (arena sinks into deep indigo shadow while heroes blaze!)
                 half stageShadowDim = saturate((half)_SF4GlobalShadowWorld) * step(0.5h, (half)_IsStage);
-                albedo = lerp(albedo, albedo * half3(0.24h, 0.30h, 0.44h), stageShadowDim * 0.86h);
+                albedo = lerp(albedo, albedo * half3(0.22h, 0.28h, 0.42h), stageShadowDim * 0.88h);
 
-                // True Trilight Hemisphere GI (no zenith sky leak onto downward undersides!)
+                // True Trilight Hemisphere GI (rich cool-shadow contrast for Ghost of Tsushima warm-key / cool-fill depth!)
                 half3 hemiAmbient = (N.y >= 0.0h)
                     ? lerp((half3)unity_AmbientEquator.rgb, (half3)unity_AmbientSky.rgb, saturate(N.y))
                     : lerp((half3)unity_AmbientEquator.rgb, (half3)unity_AmbientGround.rgb, saturate(-N.y));
-                half3 gi = max(SampleSH(N), hemiAmbient) * lerp(1.0h, 0.28h, stageShadowDim);
+                half3 gi = max(SampleSH(N), hemiAmbient * 0.86h) * lerp(1.0h, 0.26h, stageShadowDim);
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = IN.positionWS;
@@ -308,7 +315,6 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 inputData.shadowCoord = TransformWorldToShadowCoord(IN.positionWS);
                 inputData.shadowMask = half4(1.0h, 1.0h, 1.0h, 1.0h);
                 inputData.fogCoord = IN.fogFactor;
-                // FIX Double-AO (AO²): URP UniversalFragmentPBR already multiplies bakedGI by surf.occlusion!
                 inputData.bakedGI = gi;
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(IN.positionCS);
 
@@ -316,72 +322,76 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 surf.albedo = albedo;
                 surf.metallic = metallic;
                 surf.smoothness = smoothness;
-                surf.occlusion = ao;
+                surf.occlusion = lerp(ao, ao * 0.45h, isHairMask);
                 surf.emission = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, IN.uv).rgb * (half3)_EmissionColor.rgb;
                 surf.alpha = 1.0h;
 
                 half4 lit = UniversalFragmentPBR(inputData, surf);
 
-                // Single shadow-free main light fetch (ZERO duplicate PCF shadow taps on floor!)
-                Light mainLight = GetMainLight();
+                // Shadow-aware main light fetch so sculpted SSS, steel glints, and chiaroscuro respect real 2048px shadows!
+                Light mainLight = GetMainLight(inputData.shadowCoord);
+                half shadowAtten = mainLight.shadowAttenuation;
                 half ndl = dot(N, (half3)mainLight.direction);
 
-                // Zero-cost analytical 3-point Stage-Tinted Portrait Fill + Back Rim Kicker
+                // Restrained Tsushima cool-sky opposite fill + warm rim kicker (preserves 50/50 dramatic shadow modeling!)
                 half isHeroMask = 1.0h - step(0.5h, (half)_IsStage);
-                half3 fillDir = half3(-0.56h, 0.31h, -0.77h);
-                half3 backRimDir = half3(-0.35h, 0.34h, 0.87h);
+                half3 fillDir = (half3)SafeNormalize(float3(-mainLight.direction.x, 0.35, -0.55));
+                half3 backRimDir = (half3)SafeNormalize(float3(mainLight.direction.x * 0.6, 0.42, 0.85));
                 half fillNdl = saturate(dot(N, fillDir));
                 half backRimNdl = saturate(dot(N, backRimDir));
-                half3 stageFillTint = lerp(half3(0.42h, 0.42h, 0.42h), (half3)unity_AmbientEquator.rgb * 1.95h, 0.55h);
-                half3 fillBounce = albedo * (1.0h - metallic * 0.65h) * stageFillTint * fillNdl * ao * isHeroMask;
-                half3 kickerCol = lerp((half3)mainLight.color, (half3)unity_AmbientSky.rgb * 2.1h, 0.35h);
-                half3 backKicker = albedo * (1.0h - metallic * 0.50h) * kickerCol * backRimNdl * 0.24h * ao * isHeroMask;
-                lit.rgb += (fillBounce + backKicker) * lerp(1.0h, 0.40h, saturate((half)_SF4GlobalShadowWorld));
+                half3 coolSkyFill = lerp(half3(0.18h, 0.22h, 0.28h), (half3)unity_AmbientSky.rgb * 1.15h, 0.65h);
+                half3 fillBounce = albedo * (1.0h - metallic * 0.65h) * coolSkyFill * fillNdl * 0.48h * ao * isHeroMask;
+                half3 kickerCol = lerp((half3)mainLight.color, (half3)unity_AmbientSky.rgb * 1.85h, 0.25h);
+                half3 backKicker = albedo * (1.0h - metallic * 0.45h) * kickerCol * backRimNdl * 0.28h * ao * isHeroMask * (1.0h - isHairMask * 0.75h);
+                lit.rgb += (fillBounce + backKicker) * lerp(1.0h, 0.35h, saturate((half)_SF4GlobalShadowWorld));
 
-                // Sculpted 3/4 warm portrait skin lighting (symmetric camera-front bounce ensures P1 AND P2 faces read clearly on ALL 4 stages!)
+                // Sculpted Ghost of Tsushima Skin SSS: warm reddish subsurface glow right along the light-shadow terminator!
                 half wrap = saturate((ndl + max(skinWrap, 0.001h)) / (1.0h + max(skinWrap, 0.001h)));
-                half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.90h;
-                lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.48h, 0.30h) * subScatter * ao;
+                half terminatorGlow = exp(-abs(ndl) * 4.2h) * shadowAtten * pureSkinMask * 0.24h;
+                half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.55h * shadowAtten * pureSkinMask;
+                lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.42h, 0.24h) * (subScatter + terminatorGlow) * ao;
 
-                half3 portraitDir = (half3)SafeNormalize((float3)V * 0.82 + float3(0.0, 0.34, 0.0));
-                half portraitNdl = saturate((dot(N, portraitDir) + 0.42h) / 1.42h);
-                half shadowDeficit = saturate(1.0h - max(0.0h, ndl));
-                half3 portraitBounceCol = lerp(half3(0.98h, 0.86h, 0.76h), half3(0.62h, 0.80h, 1.00h), saturate((half)_SF4GlobalShadowWorld) * 0.60h);
-                half portraitStrength = isSkinMask * portraitNdl * (0.11h + 0.36h * shadowDeficit) * lerp(1.0h, 0.68h, saturate((half)_SF4GlobalShadowWorld));
+                // Subtle directional camera-side eye/cheek readability WITHOUT erasing jawline/nose shadows!
+                half3 portraitDir = (half3)SafeNormalize((float3)V * 0.75 + float3(0.0, 0.30, 0.0));
+                half portraitNdl = saturate((dot(N, portraitDir) + 0.25h) / 1.25h);
+                half shadowDeficit = saturate(1.0h - max(0.0h, ndl * shadowAtten));
+                half3 portraitBounceCol = lerp(half3(0.86h, 0.76h, 0.68h), half3(0.55h, 0.74h, 0.96h), saturate((half)_SF4GlobalShadowWorld) * 0.60h);
+                half portraitStrength = pureSkinMask * portraitNdl * (0.04h + 0.14h * shadowDeficit) * lerp(1.0h, 0.65h, saturate((half)_SF4GlobalShadowWorld));
                 lit.rgb += albedo * portraitBounceCol * portraitStrength * ao;
 
-                // Soft highlight roll-off on human skin so bright key lights NEVER clip forehead/cheek into flat pastel peach!
+                // Natural highlight headroom on human skin so cheekbones keep crisp specular modeling without pastel clipping
                 half skinLuma = dot(lit.rgb, half3(0.2126h, 0.7152h, 0.0722h));
-                half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.54h) * 0.78h);
-                lit.rgb *= lerp(1.0h, skinRoll, isSkinMask);
+                half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.72h) * 0.65h);
+                lit.rgb *= lerp(1.0h, skinRoll, pureSkinMask);
 
-                // Forged steel anisotropic catchlight band across armor & weapons (works on cotangent warhorse barding too!)
+                // Forged steel anisotropic catchlight band across armor & weapons (shadow-modulated!)
                 half3 H = (half3)SafeNormalize((half3)mainLight.direction + V);
                 half anisoBase = max(1e-4h, saturate(1.0h - abs(dot(safeT, H))));
-                half aniso = pow(anisoBase, 14.0h) * max(0.0h, ndl) * ((hasVertexTan || hasCotan) ? 1.0h : 0.0h);
-                lit.rgb += (half3)mainLight.color * aniso * metalMask * (half)_AnisoHighlight * ao * 0.54h;
+                half aniso = pow(anisoBase, 16.0h) * max(0.0h, ndl) * shadowAtten * ((hasVertexTan || hasCotan) ? 1.0h : 0.0h);
+                lit.rgb += (half3)mainLight.color * aniso * metalMask * (half)_AnisoHighlight * ao * 0.68h;
 
                 // Grazing Fresnel sky/sun reflection glaze on damp/rain-slicked stone flagstones (+ Act 3 Crimson Rift tint)
                 half fresnelBase = max(1e-4h, 1.0h - saturate(dot(N, V)));
-                half floorGlaze = pow(fresnelBase, lerp(4.2h, 2.8h, liveWet)) * wetPatch * lerp(0.72h, 1.38h, liveWet);
-                half3 weatherSkyRefl = lerp(lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.45h), (half3)_SF4GlobalWeatherTint.rgb, saturate((half)_SF4GlobalWeatherTint.w));
-                lit.rgb += weatherSkyRefl * floorGlaze * lerp(0.40h, 0.78h, liveWet);
+                half floorGlaze = pow(fresnelBase, lerp(3.8h, 2.5h, liveWet)) * wetPatch * lerp(0.85h, 1.48h, liveWet);
+                half3 weatherSkyRefl = lerp(lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.50h), (half3)_SF4GlobalWeatherTint.rgb, saturate((half)_SF4GlobalWeatherTint.w));
+                lit.rgb += weatherSkyRefl * floorGlaze * lerp(0.48h, 0.88h, liveWet);
 
-                // Controlled silhouette rim in normal combat; electric blazing edge during Shadow World (preserves HDR saturation!)
+                // Natural sun/moon rim silhouette in normal combat; electric blazing edge ONLY in Shadow World / Shadow Arts!
                 half rimPow = max(1.2h, (half)_RimPower);
                 half fresnel = pow(fresnelBase, rimPow);
-                half skinRimCap = lerp(1.0h, 0.16h, isSkinMask);
+                half skinRimCap = lerp(1.0h, 0.14h, isSkinMask) * (1.0h - isHairMask * 0.82h);
                 half3 cappedRimCol = min((half3)_RimColor.rgb, half3(3.2h, 3.2h, 3.2h));
-                // Preserve true hue saturation without crushing HDR rim color via SafeNormalize
-                lit.rgb += cappedRimCol * fresnel * ((half)_RimIntensity * (0.42h + 0.58h * metalMask) * skinRimCap);
-                half shadowSkinCap = lerp(1.0h, 0.42h, isSkinMask);
+                // Modulate gentle rim toward key-sun side so it reads as authentic Tsushima backlight, NOT a uniform neon outline!
+                half sunBackBias = lerp(0.45h, 1.15h, saturate(dot(N, (half3)mainLight.direction) * 0.5h + 0.5h));
+                lit.rgb += cappedRimCol * fresnel * sunBackBias * ((half)_RimIntensity * (0.42h + 0.58h * metalMask) * skinRimCap);
+                half shadowSkinCap = lerp(1.0h, 0.42h, pureSkinMask) * (1.0h - isHairMask * 0.70h);
                 lit.rgb += cappedRimCol * pow(fresnelBase, rimPow + 0.45h) * ((half)_ShadowWorldBlend * 1.55h * shadowSkinCap);
 
                 // Sculpted Fresnel Rim-Only impact & guard flash: preserves armor plate grooves & Xu Xiao white-gold filigree (zero chalky plaster blowout!)
-                half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(2.1h, 2.1h, 2.1h));
-                half paladinFlashCap = (_PaladinArmorMode > 0.5) ? 0.42h : 0.82h;
-                half flashRim = pow(fresnelBase, 2.1h);
-                lit.rgb += cappedFlashCol * (0.05h + 0.78h * flashRim) * ((half)_ImpactFlash * paladinFlashCap * lerp(1.0h, 0.20h, isSkinMask));
+                half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(1.95h, 1.95h, 1.95h));
+                half paladinFlashCap = (_PaladinArmorMode > 0.5) ? 0.34h : 0.78h;
+                half flashRim = pow(fresnelBase, 2.4h);
+                lit.rgb += cappedFlashCol * (0.04h + 0.76h * flashRim) * ((half)_ImpactFlash * paladinFlashCap * lerp(1.0h, 0.18h, isSkinMask));
 
                 // Plan C: localized contact burn at the exact strike point (0.45m radial falloff, decays with w)
                 float3 impDelta = IN.positionWS - _ImpactLocalPos.xyz;
@@ -404,15 +414,15 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 veinCol = lerp(half3(0.75h, 0.28h, 2.40h), half3(0.32h, 1.85h, 2.65h), saturate(fresnel * 1.35h));
                 lit.rgb += veinCol * veinCrest * veinBreath * veinAmp * (0.55h + 0.85h * fresnel);
 
-                // SF4 Height-Exponential Atmospheric Depth Haze + Sun Mie Glow (keeps Z=0 fighters 100% razor sharp!)
+                // Tsushima Height-Exponential Atmospheric Perspective Haze + Sun Mie Scatter (keeps Z=0 fighters 100% razor sharp!)
                 float camDist = length(_WorldSpaceCameraPos - IN.positionWS);
-                float depthPastArena = max(0.0, camDist - 6.2);
-                float heightAtten = exp(-max(0.0, IN.positionWS.y + 0.15) * 0.24);
-                half aerialMist = (half)saturate((1.0 - exp(-depthPastArena * 0.075)) * (0.55 + 0.45 * heightAtten));
-                half sunAlign = pow(max(1e-4h, saturate(dot(-V, (half3)mainLight.direction))), 6.0h);
-                half3 hazeCol = lerp((half3)unity_FogColor.rgb * 1.35h, (half3)mainLight.color * 0.55h, sunAlign * 0.48h);
+                float depthPastArena = max(0.0, camDist - 6.4);
+                float heightAtten = exp(-max(0.0, IN.positionWS.y + 0.10) * 0.22);
+                half aerialMist = (half)saturate((1.0 - exp(-depthPastArena * 0.115)) * (0.58 + 0.42 * heightAtten));
+                half sunAlign = pow(max(1e-4h, saturate(dot(-V, (half3)mainLight.direction))), 5.0h);
+                half3 hazeCol = lerp((half3)unity_FogColor.rgb * 1.45h, (half3)mainLight.color * 0.68h, sunAlign * 0.56h);
                 hazeCol = lerp(hazeCol, half3(0.03h, 0.07h, 0.14h), stageShadowDim * 0.88h);
-                lit.rgb = lerp(lit.rgb, hazeCol, aerialMist * 0.62h);
+                lit.rgb = lerp(lit.rgb, hazeCol, aerialMist * 0.72h);
 
                 // Explicit finite HDR bounds (Apple Metal -ffast-math safe — prevents FP16 Kawase Bloom overflow!)
                 lit.rgb = clamp(lit.rgb, half3(0.0h, 0.0h, 0.0h), half3(6.0h, 6.0h, 6.0h));

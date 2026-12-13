@@ -13,8 +13,8 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
     SubShader
     {
         Tags { "RenderType"="Transparent" "Queue"="Transparent+30" "RenderPipeline"="UniversalPipeline" }
-        // Depth-free & CopyColor-free 3D world-space razor pressure-wave ring (ZERO soap bubble, ZERO DRAM flush!)
-        Blend One OneMinusSrcAlpha
+        // True Ghost of Tsushima screen-space air-pressure refraction distortion + razor wind-shear rim!
+        Blend SrcAlpha OneMinusSrcAlpha
         ZWrite Off
         Cull Off
 
@@ -28,6 +28,7 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
             #pragma fragment frag
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 
             struct Attributes
             {
@@ -40,6 +41,7 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
             {
                 float4 positionCS : SV_POSITION;
                 float2 uv         : TEXCOORD0;
+                float4 screenPos  : TEXCOORD1;
                 half4  color      : COLOR;
             };
 
@@ -57,6 +59,7 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
             {
                 Varyings OUT;
                 OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
+                OUT.screenPos = ComputeScreenPos(OUT.positionCS);
                 OUT.uv = IN.uv;
                 OUT.color = IN.color;
                 return OUT;
@@ -64,26 +67,34 @@ Shader "BladeRift/URP/SF4_ShockwaveDistortion"
 
             half4 frag(Varyings IN) : SV_Target
             {
-                // U wraps around ring [0..1], V runs inner edge (0) -> razor outer air-pressure crest (1)
-                float2 nUV = float2(IN.uv.x * 5.0 + _Progress * 0.45, IN.uv.y * 1.6 - _Progress * 1.4);
+                float2 screenUV = IN.screenPos.xy / max(1e-5, IN.screenPos.w);
+                float2 nUV = float2(IN.uv.x * 5.0 + _Progress * 0.50, IN.uv.y * 1.6 - _Progress * 1.6);
                 half4 n = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, nUV);
-                half4 n2 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, float2(IN.uv.x * 9.0 - _Progress * 0.6, IN.uv.y * 2.2));
+                half4 n2 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, float2(IN.uv.x * 9.0 - _Progress * 0.7, IN.uv.y * 2.2));
 
-                half env = smoothstep(0.0h, 0.07h, _Progress) * pow(max(1e-4h, saturate(1.0h - _Progress)), 1.45h);
-                // Fractured high-velocity wind-shear pressure crest (organic streaks — NEVER a solid soap-bubble hoop!)
-                half outerCrest = smoothstep(0.62h, 0.86h, IN.uv.y) * smoothstep(1.0h, 0.90h, IN.uv.y);
-                half innerMist = smoothstep(0.24h, 0.72h, IN.uv.y) * smoothstep(0.94h, 0.68h, IN.uv.y) * n.g * n2.r;
+                half env = smoothstep(0.0h, 0.07h, _Progress) * pow(max(1e-4h, saturate(1.0h - _Progress)), 1.35h);
+                half band = smoothstep(0.45h, 0.80h, IN.uv.y) * smoothstep(1.0h, 0.88h, IN.uv.y);
+                half outerCrest = smoothstep(0.74h, 0.90h, IN.uv.y) * smoothstep(1.0h, 0.93h, IN.uv.y);
+                half windBreakup = pow(max(1e-4h, saturate(n.r * 1.15h - 0.10h)), 1.2h) * (0.60h + 0.50h * n2.g);
 
-                // Break ring organically into directional pressure wisps (Metal fast-math NaN-safe!)
-                half windBreakup = pow(max(1e-4h, saturate(n.r * 1.18h - 0.12h)), 1.25h) * (0.58h + 0.52h * n2.g);
-                half darkDustAlpha = saturate(innerMist * 0.22h * env * IN.color.a);
-                half crestGlow = saturate(outerCrest * windBreakup * env * _RingOpacity * 1.60h * IN.color.a);
+                // Radial screen-space air-pressure warp with subtle chromatic dispersion
+                float angle = IN.uv.x * 6.2831853;
+                float2 radialDir = float2(cos(angle), sin(angle));
+                float warpAmt = (float)(band * env * _DistortionStrength * (0.70h + 0.55h * n.g));
+                float2 uvR = saturate(screenUV + radialDir * (warpAmt * 1.15));
+                float2 uvG = saturate(screenUV + radialDir * warpAmt);
+                float2 uvB = saturate(screenUV + radialDir * (warpAmt * 0.85));
+                half3 refracted = half3(
+                    SampleSceneColor(uvR).r,
+                    SampleSceneColor(uvG).g,
+                    SampleSceneColor(uvB).b
+                );
 
-                half3 dustCol = half3(0.10h, 0.09h, 0.09h);
-                half3 airCol = _RingTint.rgb * IN.color.rgb;
-                // Pure additive crest (alpha = darkDustAlpha only) so shockwaves blaze cleanly over fighters & stone!
-                half3 premul = min(dustCol * darkDustAlpha + airCol * crestGlow, half3(4.5h, 4.5h, 4.5h));
-                return half4(premul, darkDustAlpha);
+                // Subtle silver-gold wind-shear catchlight along the refracted crest (never a solid cartoon donut!)
+                half crestGlow = saturate(outerCrest * windBreakup * env * _RingOpacity * 0.65h * IN.color.a);
+                half3 finalRgb = clamp(refracted + _RingTint.rgb * IN.color.rgb * crestGlow, half3(0.0h, 0.0h, 0.0h), half3(5.0h, 5.0h, 5.0h));
+                half finalAlpha = saturate(band * env * IN.color.a * 0.92h);
+                return half4(finalRgb, finalAlpha);
             }
             ENDHLSL
         }

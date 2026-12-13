@@ -1382,8 +1382,31 @@ private struct UnityFloatingDamageView: View {
     }
 }
 
-/// Zero-GeometryReader Equatable fighter gauge bar using GPU-accelerated `scaleEffect` so 20Hz HUD
-/// updates NEVER trigger 6 SwiftUI multi-pass layout sweeps per frame.
+/// Custom Ghost of Tsushima angled katana-blade gauge silhouette (sharp inner bevel toward center clock, tapered outer blade tip).
+private struct TsushimaBladeBarShape: Shape {
+    let trailing: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let bevel = min(rect.height * 0.85, rect.width * 0.08)
+        let tip = min(rect.height * 0.45, rect.width * 0.04)
+        var p = Path()
+        if trailing {
+            p.move(to: CGPoint(x: rect.minX + bevel, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX - tip, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        } else {
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX - bevel, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX + tip, y: rect.maxY))
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Zero-GeometryReader Equatable Ghost of Tsushima blade-silhouette gauge bar using GPU-accelerated `scaleEffect`.
 private struct UnityFighterGaugeView: View, Equatable {
     let name: String
     let hpRatio: Double
@@ -1398,6 +1421,9 @@ private struct UnityFighterGaugeView: View, Equatable {
     let reviveReady: Bool
     let trailing: Bool
 
+    private let brushedGold = Color(red: 0.92, green: 0.78, blue: 0.44)
+    private let ivoryInk = Color(red: 0.97, green: 0.94, blue: 0.86)
+
     var body: some View {
         let energyRatio = min(1.0, max(0.0, Double(energy) / 100.0))
         let guardRatio = min(1.0, max(0.0, Double(guardMeter) / 1000.0))
@@ -1406,20 +1432,22 @@ private struct UnityFighterGaugeView: View, Equatable {
         let shadowSkillReady = energy >= 50
         let anchor: UnitPoint = trailing ? .trailing : .leading
         VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 if trailing {
                     statusChips
-                    roundDots
+                    roundSeals
                     if reviveReady { reviveSigil }
                 }
                 Text(name)
-                    .font(.system(size: 12, weight: .heavy))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 13, weight: .black, design: .serif))
+                    .tracking(1.2)
+                    .foregroundStyle(ivoryInk)
+                    .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 if !trailing {
                     if reviveReady { reviveSigil }
-                    roundDots
+                    roundSeals
                     statusChips
                 }
             }
@@ -1432,76 +1460,81 @@ private struct UnityFighterGaugeView: View, Equatable {
     }
 
     private func hpBarView(anchor: UnitPoint, hpCritical: Bool) -> some View {
+        let shape = TsushimaBladeBarShape(trailing: trailing)
         let fillColors: [Color] = hpCritical
-            ? [Color(red: 0.98, green: 0.14, blue: 0.16), Color(red: 1.0, green: 0.44, blue: 0.16)]
-            : [Color(red: 0.86, green: 0.20, blue: 0.20), Color(red: 0.98, green: 0.64, blue: 0.22)]
+            ? [Color(red: 0.96, green: 0.14, blue: 0.12), Color(red: 1.0, green: 0.42, blue: 0.16)]
+            : [Color(red: 0.68, green: 0.12, blue: 0.12), Color(red: 0.88, green: 0.26, blue: 0.18)]
         let borderColor: Color = hpCritical
-            ? Color(red: 1.0, green: 0.28, blue: 0.22).opacity(0.95)
-            : (hitFlash > 0.1 ? Color.white.opacity(0.85) : Color.white.opacity(0.32))
-        let borderWidth: CGFloat = hpCritical ? 1.6 : 1.0
+            ? Color(red: 1.0, green: 0.34, blue: 0.24).opacity(0.95)
+            : (hitFlash > 0.1 ? Color.white.opacity(0.90) : brushedGold.opacity(0.68))
+        let borderWidth: CGFloat = hpCritical ? 1.5 : 1.0
         return ZStack {
-            Capsule().fill(Color.black.opacity(0.72))
-            Capsule()
-                .fill(Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.92))
+            shape.fill(Color(red: 0.05, green: 0.05, blue: 0.06).opacity(0.84))
+            Rectangle()
+                .fill(Color(red: 0.96, green: 0.80, blue: 0.36).opacity(0.92))
                 .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
-            Capsule()
-                .fill(LinearGradient(colors: fillColors, startPoint: .leading, endPoint: .trailing))
+            Rectangle()
+                .fill(LinearGradient(colors: fillColors, startPoint: trailing ? .trailing : .leading, endPoint: trailing ? .leading : .trailing))
                 .scaleEffect(x: max(0.0001, hpRatio), y: 1, anchor: anchor)
             if hitFlash > 0.01 {
-                Capsule()
+                Rectangle()
                     .fill(Color.white.opacity(hitFlash * 0.78))
                     .scaleEffect(x: max(0.0001, max(hpRatio, drainRatio)), y: 1, anchor: anchor)
             }
         }
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(borderColor, lineWidth: borderWidth))
-        .frame(height: 12.5)
+        .clipShape(shape)
+        .overlay(shape.stroke(borderColor, lineWidth: borderWidth))
+        .shadow(color: .black.opacity(0.65), radius: 3, x: 0, y: 1.5)
+        .frame(height: 13)
     }
 
     private func guardBarView(anchor: UnitPoint, guardRatio: Double, guardDanger: Bool) -> some View {
+        let shape = TsushimaBladeBarShape(trailing: trailing)
         let fillColor: Color = guardDanger
-            ? Color(red: 1.0, green: 0.26, blue: 0.22)
-            : Color(red: 0.88, green: 0.84, blue: 0.72)
+            ? Color(red: 1.0, green: 0.28, blue: 0.18)
+            : Color(red: 0.88, green: 0.82, blue: 0.66)
         return ZStack {
-            Capsule().fill(Color.black.opacity(0.52))
-            Capsule()
+            shape.fill(Color.black.opacity(0.62))
+            Rectangle()
                 .fill(fillColor)
                 .scaleEffect(x: max(0.0001, guardRatio), y: 1, anchor: anchor)
         }
-        .clipShape(Capsule())
-        .frame(height: 3.5)
+        .clipShape(shape)
+        .overlay(shape.stroke(guardDanger ? Color(red: 1.0, green: 0.36, blue: 0.22).opacity(0.85) : brushedGold.opacity(0.32), lineWidth: 0.65))
+        .frame(height: 4.0)
     }
 
     private func energyBarView(anchor: UnitPoint, energyRatio: Double, shadowSkillReady: Bool) -> some View {
+        let shape = TsushimaBladeBarShape(trailing: trailing)
         let glowing = ultReady || shadowActive
         let fillColors: [Color] = glowing
-            ? [Color(red: 0.24, green: 0.90, blue: 1.0), Color(red: 0.94, green: 0.99, blue: 1.0)]
+            ? [Color(red: 0.98, green: 0.84, blue: 0.38), Color(red: 1.0, green: 0.97, blue: 0.82)]
             : (shadowSkillReady
-                ? [Color(red: 0.22, green: 0.68, blue: 1.0), Color(red: 0.44, green: 0.94, blue: 1.0)]
-                : [Color(red: 0.16, green: 0.48, blue: 0.90), Color(red: 0.30, green: 0.76, blue: 0.98)])
+                ? [Color(red: 0.22, green: 0.64, blue: 0.88), Color(red: 0.60, green: 0.92, blue: 0.98)]
+                : [Color(red: 0.14, green: 0.36, blue: 0.58), Color(red: 0.28, green: 0.62, blue: 0.82)])
         let borderColor: Color = glowing
-            ? Color(red: 0.48, green: 0.96, blue: 1.0).opacity(0.95)
-            : (shadowSkillReady ? Color(red: 0.36, green: 0.86, blue: 1.0).opacity(0.52) : Color.clear)
-        let borderWidth: CGFloat = glowing ? 1.25 : 0.7
-        let dividerOpacity: Double = shadowSkillReady ? 0.68 : 0.34
+            ? brushedGold.opacity(0.96)
+            : (shadowSkillReady ? Color(red: 0.44, green: 0.84, blue: 0.96).opacity(0.55) : Color.white.opacity(0.14))
+        let borderWidth: CGFloat = glowing ? 1.15 : 0.65
+        let dividerOpacity: Double = shadowSkillReady ? 0.72 : 0.34
         return ZStack {
-            Capsule().fill(Color.black.opacity(0.60))
-            Capsule()
-                .fill(LinearGradient(colors: fillColors, startPoint: .leading, endPoint: .trailing))
+            shape.fill(Color.black.opacity(0.68))
+            Rectangle()
+                .fill(LinearGradient(colors: fillColors, startPoint: trailing ? .trailing : .leading, endPoint: trailing ? .leading : .trailing))
                 .scaleEffect(x: max(0.0001, energyRatio), y: 1, anchor: anchor)
             Rectangle()
                 .fill(Color.white.opacity(dividerOpacity))
                 .frame(width: 1.2)
         }
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(borderColor, lineWidth: borderWidth))
-        .frame(height: 6.5)
+        .clipShape(shape)
+        .overlay(shape.stroke(borderColor, lineWidth: borderWidth))
+        .frame(height: 6.0)
     }
 
     private var reviveSigil: some View {
         Image(systemName: "flame.fill")
             .font(.system(size: 9, weight: .black))
-            .foregroundStyle(Color(red: 0.50, green: 0.92, blue: 1.0))
+            .foregroundStyle(Color(red: 0.98, green: 0.78, blue: 0.36))
             .accessibilityHidden(true)
     }
 
@@ -1509,34 +1542,43 @@ private struct UnityFighterGaugeView: View, Equatable {
     private var statusChips: some View {
         if beastForm {
             Text("暗影兽")
-                .font(.system(size: 9, weight: .black))
-                .foregroundStyle(Color(red: 0.88, green: 0.54, blue: 1.0))
+                .font(.system(size: 9, weight: .black, design: .serif))
+                .foregroundStyle(Color(red: 0.94, green: 0.72, blue: 1.0))
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1.5)
-                .background(Color(red: 0.24, green: 0.08, blue: 0.34).opacity(0.88), in: Capsule())
+                .background(Color(red: 0.22, green: 0.06, blue: 0.30).opacity(0.90), in: RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(red: 0.76, green: 0.44, blue: 0.96).opacity(0.65), lineWidth: 0.7))
         } else if shadowActive {
             Text("暗影态")
-                .font(.system(size: 9, weight: .black))
-                .foregroundStyle(Color(red: 0.44, green: 0.96, blue: 1.0))
+                .font(.system(size: 9, weight: .black, design: .serif))
+                .foregroundStyle(Color(red: 0.64, green: 0.94, blue: 1.0))
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1.5)
-                .background(Color(red: 0.08, green: 0.26, blue: 0.36).opacity(0.85), in: Capsule())
+                .background(Color(red: 0.06, green: 0.20, blue: 0.30).opacity(0.88), in: RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(red: 0.44, green: 0.88, blue: 1.0).opacity(0.60), lineWidth: 0.7))
         } else if ultReady {
             Text("奥义满")
-                .font(.system(size: 9, weight: .black))
-                .foregroundStyle(Color(red: 1.0, green: 0.88, blue: 0.36))
+                .font(.system(size: 9, weight: .black, design: .serif))
+                .foregroundStyle(Color(red: 1.0, green: 0.90, blue: 0.46))
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1.5)
-                .background(Color(red: 0.32, green: 0.22, blue: 0.06).opacity(0.88), in: Capsule())
+                .background(Color(red: 0.42, green: 0.14, blue: 0.08).opacity(0.92), in: RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(brushedGold.opacity(0.85), lineWidth: 0.8))
         }
     }
 
-    private var roundDots: some View {
-        HStack(spacing: 4) {
+    private var roundSeals: some View {
+        HStack(spacing: 5) {
             ForEach(0..<2, id: \.self) { idx in
-                Circle()
-                    .fill(idx < wins ? Color(red: 0.98, green: 0.82, blue: 0.36) : Color.white.opacity(0.22))
+                let wonRound = idx < wins
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(wonRound ? Color(red: 0.86, green: 0.22, blue: 0.16) : Color.black.opacity(0.55))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .stroke(wonRound ? brushedGold : Color.white.opacity(0.32), lineWidth: 0.9)
+                    )
                     .frame(width: 7, height: 7)
+                    .rotationEffect(.degrees(45))
             }
         }
     }
@@ -1545,6 +1587,8 @@ private struct UnityFighterGaugeView: View, Equatable {
 private struct UnityMoveListQuickOverlay: View {
     let hero: DuelGame.Hero
     let onClose: () -> Void
+
+    private let brushedGold = Color(red: 0.92, green: 0.78, blue: 0.44)
 
     private var moves: [(String, String)] {
         switch hero {
@@ -1585,23 +1629,32 @@ private struct UnityMoveListQuickOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.72).ignoresSafeArea()
+            Color.black.opacity(0.80).ignoresSafeArea()
                 .onTapGesture { onClose() }
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("\(hero.name) · 出招表")
-                        .font(.system(size: 18, weight: .black))
-                        .foregroundStyle(Color(red: 0.96, green: 0.84, blue: 0.48))
+                    Text("\(hero.name) · 武录招式")
+                        .font(.system(size: 18, weight: .black, design: .serif))
+                        .tracking(1.6)
+                        .foregroundStyle(brushedGold)
                     Spacer()
-                    Button("关闭", action: onClose)
-                        .buttonStyle(.bordered)
+                    Button(action: onClose) {
+                        Text("收卷")
+                            .font(.system(size: 12, weight: .heavy, design: .serif))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(brushedGold.opacity(0.55), lineWidth: 0.9))
+                    }
+                    .buttonStyle(.plain)
                 }
-                Divider().overlay(.white.opacity(0.2))
+                Rectangle().fill(brushedGold.opacity(0.35)).frame(height: 1)
                 ForEach(moves, id: \.0) { row in
                     HStack(alignment: .top, spacing: 10) {
                         Text(row.0)
-                            .font(.system(size: 12, weight: .black, design: .rounded))
-                            .foregroundStyle(Color(red: 0.44, green: 0.94, blue: 1.0))
+                            .font(.system(size: 12, weight: .black, design: .serif))
+                            .foregroundStyle(Color(red: 0.96, green: 0.80, blue: 0.44))
                             .frame(width: 112, alignment: .leading)
                         Text(row.1)
                             .font(.system(size: 12, weight: .semibold))
@@ -1609,15 +1662,15 @@ private struct UnityMoveListQuickOverlay: View {
                         Spacer(minLength: 0)
                     }
                 }
-                Text("核心竞技：迎击按【→前+防】固定识破反制(破技能/开必暴一闪，空拆露破绽) · 主动【←后/防】格挡(站防不挡下段) · 刃尖甜区增伤 · 抓挥空打差合确反")
+                Text("剑道核心：落刃轻点【御】完美招架 / 【→前+御】迎刃识破反制奥义并开必暴一闪 · 长按【御】或【←后】稳守 · 右弧【破势/变式】一键瞬发")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(Color(red: 0.92, green: 0.86, blue: 0.72).opacity(0.78))
                     .padding(.top, 4)
             }
             .padding(20)
-            .frame(maxWidth: 480)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.55), lineWidth: 1))
+            .frame(maxWidth: 490)
+            .background(Color(red: 0.05, green: 0.05, blue: 0.06).opacity(0.94), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(brushedGold.opacity(0.60), lineWidth: 1.1))
         }
     }
 }
@@ -1835,14 +1888,33 @@ struct DuelUnityHudOverlay: View {
                 .allowsHitTesting(false)
             }
 
-            // Dedicated upper-center Clash Bind 3-way prompt (only visible during active 14f clash bind!)
+            // Interactive thumb-accessible Clash Bind 3-way slow-mo prompt (active during 48f slow-mo blade clash!)
             if snap.clashBindTicks > 0 {
                 VStack {
-                    DuelLiveClashBindPromptBanner(remainingTicks: snap.clashBindTicks)
-                        .padding(.top, 98)
                     Spacer()
+                    DuelLiveClashBindPromptBanner(
+                        remainingTicks: snap.clashBindTicks,
+                        onHeavy: {
+                            unity.pushInput(DuelUnityInputPayload(
+                                moveX: 0, vertical: 0, weapon: true, heavy: true,
+                                kick: false, ranged: false, shadow: false, guardHeld: false
+                            ))
+                        },
+                        onDeflect: {
+                            unity.pushInput(DuelUnityInputPayload(
+                                moveX: -1, vertical: 0, weapon: false, heavy: false,
+                                kick: false, ranged: false, shadow: false, guardHeld: true
+                            ))
+                        },
+                        onKick: {
+                            unity.pushInput(DuelUnityInputPayload(
+                                moveX: 0, vertical: 0, weapon: false, heavy: false,
+                                kick: true, ranged: false, shadow: false, guardHeld: false
+                            ))
+                        }
+                    )
+                    .padding(.bottom, 106)
                 }
-                .allowsHitTesting(false)
             }
 
             // Left P1 & Right P2 combo counters anchored cleanly on opposite flanks (1.5s SF4 linger + rank tier)
@@ -1873,7 +1945,7 @@ struct DuelUnityHudOverlay: View {
             }
 
             if isPauseModalVisible || isMatchOver {
-                Color.black.opacity(0.46)
+                Color.black.opacity(0.68)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                 overlayModalCard
@@ -1895,27 +1967,34 @@ struct DuelUnityHudOverlay: View {
 
     private var unityLoadingScrim: some View {
         ZStack {
-            Color.black.opacity(0.62).ignoresSafeArea()
+            Color.black.opacity(0.68).ignoresSafeArea()
             VStack(spacing: 10) {
                 ProgressView()
-                    .tint(Color(red: 0.96, green: 0.84, blue: 0.48))
+                    .tint(Color(red: 0.94, green: 0.80, blue: 0.44))
                     .scaleEffect(1.15)
-                Text(loadingTimedOut ? "战场载入耗时较长，可稍候或返回重试" : "正在准备战场…")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.88))
+                Text(loadingTimedOut ? "战场载入耗时较长，可稍候或返回重试" : "剑意凝聚中…")
+                    .font(.system(size: 14, weight: .bold, design: .serif))
+                    .tracking(1.5)
+                    .foregroundStyle(Color(red: 0.96, green: 0.92, blue: 0.82))
                 if loadingTimedOut {
-                    Button("返回大厅") {
+                    Button {
                         triggerExit()
+                    } label: {
+                        Text("返回大厅")
+                            .font(.system(size: 13, weight: .black, design: .serif))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(Color(red: 0.92, green: 0.78, blue: 0.44), in: RoundedRectangle(cornerRadius: 4))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(red: 0.88, green: 0.68, blue: 0.30))
+                    .buttonStyle(.plain)
                     .padding(.top, 4)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
-            .background(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.92), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+            .background(Color(red: 0.05, green: 0.05, blue: 0.06).opacity(0.92), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color(red: 0.92, green: 0.78, blue: 0.44).opacity(0.45), lineWidth: 1))
         }
         .allowsHitTesting(loadingTimedOut)
         .task(id: unity.latestHud == nil) {
@@ -2195,7 +2274,7 @@ struct DuelUnityHudOverlay: View {
             )
             .equatable()
 
-            VStack(spacing: 2) {
+            VStack(spacing: 3) {
                 Button {
                     guard !isMatchOver else { return }
                     let willPause = !unity.isMatchPaused
@@ -2206,11 +2285,18 @@ struct DuelUnityHudOverlay: View {
                     unity.setMatchPaused(willPause)
                 } label: {
                     Image(systemName: unity.isMatchPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(red: 0.96, green: 0.91, blue: 0.78))
                         .frame(width: 34, height: 34)
-                        .background(.black.opacity(0.68), in: Circle())
-                        .overlay(Circle().stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.42), lineWidth: 1))
+                        .background(
+                            Color(red: 0.06, green: 0.06, blue: 0.07).opacity(0.84),
+                            in: Circle()
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(Color(red: 0.88, green: 0.74, blue: 0.42).opacity(0.58), lineWidth: 1.0)
+                        )
+                        .shadow(color: .black.opacity(0.55), radius: 4, y: 2)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -2220,17 +2306,28 @@ struct DuelUnityHudOverlay: View {
                 .accessibilityLabel("暂停或继续对决")
                 .accessibilityIdentifier("duel.unity.pause")
 
-                HStack(spacing: 4) {
-                    Text("R\(max(1, snap.roundNumber))")
-                        .font(.system(size: 10, weight: .black, design: .rounded))
-                        .foregroundStyle(Color(red: 0.96, green: 0.84, blue: 0.52))
+                HStack(spacing: 5) {
+                    Text("第\(max(1, snap.roundNumber))局")
+                        .font(.system(size: 9.5, weight: .bold, design: .serif))
+                        .foregroundStyle(Color(red: 0.92, green: 0.78, blue: 0.46))
                     Text("\(max(0, min(99, snap.roundTimeSeconds)))")
-                        .font(.system(size: 12, weight: .black, design: .monospaced))
-                        .foregroundStyle(snap.roundTimeSeconds <= 15 ? Color(red: 1.0, green: 0.36, blue: 0.28) : .white)
+                        .font(.system(size: 12.5, weight: .black, design: .monospaced))
+                        .foregroundStyle(
+                            snap.roundTimeSeconds <= 15
+                                ? Color(red: 0.98, green: 0.32, blue: 0.24)
+                                : Color(red: 0.96, green: 0.93, blue: 0.86)
+                        )
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(.black.opacity(0.66), in: Capsule())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2.5)
+                .background(
+                    Color(red: 0.05, green: 0.05, blue: 0.06).opacity(0.84),
+                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(Color(red: 0.86, green: 0.72, blue: 0.40).opacity(0.45), lineWidth: 0.8)
+                )
                 .allowsHitTesting(false)
             }
 
@@ -2290,7 +2387,6 @@ struct DuelUnityHudOverlay: View {
 
     @ViewBuilder
     private var controlModeAndStatusRow: some View {
-        let isP1Modern = DuelControlPreferences.shared.controlStyle == .modern
         if !snap.isIntroActive {
             HStack(spacing: 6) {
                 DuelLiveTouchStanceAnd2PPalette(
@@ -2333,39 +2429,9 @@ struct DuelUnityHudOverlay: View {
                 if snap.p1VenomGreyHp > 40 {
                     tacticalPill("蛇毒 -\(snap.p1VenomGreyHp)", color: Color(red: 0.74, green: 0.42, blue: 1.0))
                 }
-                if isP1Modern && GCController.controllers().isEmpty {
-                    modernTouchShortcuts
-                }
                 Spacer()
             }
         }
-    }
-
-    @ViewBuilder
-    private var modernTouchShortcuts: some View {
-        Button {
-            unity.pushInput(
-                DuelUnityInputPayload(
-                    moveX: 0, vertical: 0, weapon: false, heavy: false,
-                    kick: false, ranged: false, shadow: false, guardHeld: false, impact: true
-                )
-            )
-        } label: {
-            tacticalPill("破势", color: Color(red: 0.98, green: 0.55, blue: 0.18))
-        }
-        .buttonStyle(.plain)
-
-        Button {
-            unity.pushInput(
-                DuelUnityInputPayload(
-                    moveX: 0, vertical: 0, weapon: false, heavy: false,
-                    kick: false, ranged: false, shadow: false, guardHeld: false, modernSpecial: true
-                )
-            )
-        } label: {
-            tacticalPill("SP必杀", color: Color(red: 0.25, green: 0.85, blue: 1.0))
-        }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -2889,7 +2955,7 @@ struct DuelUnityHudOverlay: View {
         case 1:
             return "第一式 · 刃尖三连斩与控距压制"
         case 2:
-            return "第二式 · 固定指令【→前 + 防】迎刃识破"
+            return "第二式 · 右手【御】弹反与【→前 + 御】识破"
         case 3:
             return "第三式 · 破势崩解 · 裂隙一闪处决"
         case 4:
@@ -2904,9 +2970,9 @@ struct DuelUnityHudOverlay: View {
         case 1:
             return "控好武器刃尖甜区距离命中对手 3 次，体验顿帧重创与差合立回"
         case 2:
-            return "敌方挥刃瞬间输入【→前推方向 + 防御键】触发迎刃识破，再接反击一闪！"
+            return "敌刃临身瞬间轻点右手【御】键精准弹反，或【→前推 + 御】迎刃识破并反击一闪！"
         case 3:
-            return "对手架势已残！用【长按重击】击破防御并在破绽瞬间补重斩触发「裂隙一闪处决」"
+            return "对手架势已残！用【破势】或【长按重击】击破防御并在破绽瞬间补重斩触发「裂隙一闪处决」"
         case 4:
             return "暗影气已满！输入【方向 + 暗影键】释放破势奥义重创收尾"
         default:
@@ -2960,12 +3026,18 @@ struct DuelUnityHudOverlay: View {
 
     private func tacticalPill(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .black, design: .rounded))
+            .font(.system(size: 10, weight: .bold, design: .serif))
             .foregroundStyle(color)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(.black.opacity(0.68), in: Capsule())
-            .overlay(Capsule().stroke(color.opacity(0.55), lineWidth: 0.9))
+            .background(
+                Color(red: 0.05, green: 0.05, blue: 0.06).opacity(0.76),
+                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .stroke(color.opacity(0.52), lineWidth: 0.85)
+            )
     }
 
     private func isCinematicBanner(_ text: String) -> Bool {
@@ -2992,127 +3064,141 @@ struct DuelUnityHudOverlay: View {
         if isCinematicBanner(text) {
             ZStack {
                 LinearGradient(
-                    colors: [.clear, .black.opacity(roundEnd ? 0.68 : 0.28), .black.opacity(roundEnd ? 0.78 : 0.42), .black.opacity(roundEnd ? 0.68 : 0.28), .clear],
+                    colors: [
+                        .clear,
+                        Color(red: 0.03, green: 0.03, blue: 0.04).opacity(roundEnd ? 0.72 : 0.34),
+                        Color(red: 0.03, green: 0.03, blue: 0.04).opacity(roundEnd ? 0.82 : 0.48),
+                        Color(red: 0.03, green: 0.03, blue: 0.04).opacity(roundEnd ? 0.72 : 0.34),
+                        .clear
+                    ],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
-                .frame(height: roundEnd ? 48 : 32)
+                .frame(height: roundEnd ? 52 : 34)
                 .overlay(alignment: .top) {
                     LinearGradient(
-                        colors: [.clear, accent.opacity(0.90), .clear],
+                        colors: [.clear, accent.opacity(0.82), .clear],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
-                    .frame(height: 1.6)
+                    .frame(height: 1.0)
                 }
                 .overlay(alignment: .bottom) {
                     LinearGradient(
-                        colors: [.clear, accent.opacity(0.90), .clear],
+                        colors: [.clear, accent.opacity(0.82), .clear],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
-                    .frame(height: 1.6)
+                    .frame(height: 1.0)
                 }
 
                 Text(text)
-                    .font(.system(size: roundEnd ? 30 : (text.count >= 8 ? 19 : 22), weight: .black, design: .rounded))
-                    .italic()
-                    .tracking(2.4)
+                    .font(.system(size: roundEnd ? 32 : (text.count >= 8 ? 20 : 24), weight: .black, design: .serif))
+                    .tracking(roundEnd ? 5.0 : 3.2)
                     .foregroundStyle(
                         LinearGradient(
-                            colors: [.white, accent],
+                            colors: [Color(red: 0.99, green: 0.97, blue: 0.92), accent],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
-                    .shadow(color: .black.opacity(0.95), radius: 3, x: 0, y: 2)
+                    .shadow(color: .black.opacity(0.95), radius: 5, x: 0, y: 2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, 26)
             }
-            .rotationEffect(.degrees(roundEnd ? -1.5 : 0.0))
             .allowsHitTesting(false)
         } else {
             Text(text)
-                .font(.system(size: 17, weight: .black, design: .rounded))
-                .italic()
-                .tracking(1.2)
-                .foregroundStyle(accent)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 6)
-                .background(.black.opacity(0.82), in: Capsule())
-                .overlay(Capsule().stroke(accent.opacity(0.85), lineWidth: 1.25))
+                .font(.system(size: 18, weight: .black, design: .serif))
+                .tracking(2.2)
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [Color(red: 0.99, green: 0.97, blue: 0.90), accent],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .shadow(color: .black.opacity(0.95), radius: 4, x: 0, y: 1.5)
+                .shadow(color: accent.opacity(0.42), radius: 8, x: 0, y: 0)
+                .padding(.horizontal, 10)
                 .allowsHitTesting(false)
         }
     }
 
     private func bannerAccentColor(for text: String) -> Color {
         if text.contains("奥义") || text.contains("瞬狱") || text.contains("裁决") || text.contains("擎天") || text.contains("虚空") {
-            return Color(red: 0.40, green: 0.94, blue: 1.0)
+            return Color(red: 0.96, green: 0.80, blue: 0.44)
         }
-        if text.contains("弹反") || text.contains("拼刀") || text.contains("拆投") || text.contains("极限闪避") {
-            return Color(red: 0.62, green: 0.96, blue: 1.0)
+        if text.contains("弹反") || text.contains("拼刀") || text.contains("拆投") || text.contains("极限闪避") || text.contains("识破") {
+            return Color(red: 0.98, green: 0.88, blue: 0.56)
         }
-        if text.contains("破招") || text.contains("破防") || text.contains("破 防") || text.contains("撞墙") {
-            return Color(red: 1.0, green: 0.42, blue: 0.22)
+        if text.contains("破招") || text.contains("破防") || text.contains("破 防") || text.contains("撞墙") || text.contains("处决") {
+            return Color(red: 0.96, green: 0.34, blue: 0.24)
         }
         if text.contains("暗影化身") || text.contains("暗影兽") {
-            return Color(red: 0.80, green: 0.46, blue: 1.0)
+            return Color(red: 0.84, green: 0.54, blue: 0.98)
         }
-        return Color(red: 0.98, green: 0.86, blue: 0.48)
+        return Color(red: 0.95, green: 0.82, blue: 0.48)
     }
 
     private func comboTierLabel(for hits: Int) -> (String, Color) {
         switch hits {
-        case 9...: return ("宗师", Color(red: 1.0, green: 0.36, blue: 0.24))
-        case 6...8: return ("压制", Color(red: 1.0, green: 0.58, blue: 0.20))
-        case 4...5: return ("猛攻", Color(red: 1.0, green: 0.82, blue: 0.28))
-        default: return ("精准", Color(red: 0.44, green: 0.94, blue: 1.0))
+        case 9...: return ("宗师", Color(red: 0.86, green: 0.22, blue: 0.16))
+        case 6...8: return ("压制", Color(red: 0.92, green: 0.46, blue: 0.18))
+        case 4...5: return ("猛攻", Color(red: 0.90, green: 0.72, blue: 0.30))
+        default: return ("精准", Color(red: 0.78, green: 0.68, blue: 0.46))
         }
     }
 
     private func comboCounter(hits: Int, damage: Int, trailing: Bool, popScale: CGFloat) -> some View {
         let tier = comboTierLabel(for: hits)
-        let colors = trailing
-            ? [Color(red: 1.0, green: 0.56, blue: 0.34), Color(red: 1.0, green: 0.84, blue: 0.38)]
-            : [Color(red: 0.46, green: 0.96, blue: 1.0), Color(red: 0.98, green: 0.86, blue: 0.42)]
-        let stroke = tier.1.opacity(0.70)
-        return VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
-            HStack(spacing: 5) {
+        let numeralColors = trailing
+            ? [Color(red: 0.99, green: 0.94, blue: 0.86), Color(red: 0.94, green: 0.42, blue: 0.26)]
+            : [Color(red: 0.99, green: 0.96, blue: 0.88), Color(red: 0.94, green: 0.78, blue: 0.40)]
+        return VStack(alignment: trailing ? .trailing : .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if !trailing {
-                    Text(tier.0)
-                        .font(.system(size: 10, weight: .black))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(tier.1, in: Capsule())
+                    comboHankoStamp(tier.0, color: tier.1)
                 }
-                Text("\(hits) 连击")
-                    .font(.system(size: 25, weight: .black, design: .rounded))
+                Text("\(hits)")
+                    .font(.system(size: 32, weight: .black, design: .serif))
                     .italic()
-                    .foregroundStyle(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
-                    .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1.5)
+                    .foregroundStyle(LinearGradient(colors: numeralColors, startPoint: .top, endPoint: .bottom))
+                    .shadow(color: .black.opacity(0.95), radius: 4, x: 0, y: 2)
+                Text("连斩")
+                    .font(.system(size: 13, weight: .bold, design: .serif))
+                    .tracking(1.4)
+                    .foregroundStyle(Color(red: 0.95, green: 0.90, blue: 0.78))
+                    .shadow(color: .black.opacity(0.95), radius: 3, x: 0, y: 1)
                 if trailing {
-                    Text(tier.0)
-                        .font(.system(size: 10, weight: .black))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(tier.1, in: Capsule())
+                    comboHankoStamp(tier.0, color: tier.1)
                 }
             }
             if damage > 0 {
-                Text("\(damage) 伤害")
-                    .font(.system(size: 11, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.90))
+                Text("\(damage) 创伤")
+                    .font(.system(size: 11, weight: .bold, design: .serif))
+                    .tracking(1.0)
+                    .foregroundStyle(Color(red: 0.92, green: 0.86, blue: 0.72).opacity(0.92))
+                    .shadow(color: .black.opacity(0.95), radius: 3, x: 0, y: 1)
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 6)
-        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(stroke, lineWidth: 1.15))
         .scaleEffect(popScale)
         .allowsHitTesting(false)
+    }
+
+    private func comboHankoStamp(_ label: String, color: Color) -> some View {
+        Text(label)
+            .font(.system(size: 9.5, weight: .black, design: .serif))
+            .foregroundStyle(Color(red: 0.99, green: 0.96, blue: 0.90))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.90), in: RoundedRectangle(cornerRadius: 2.5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .stroke(Color(red: 0.98, green: 0.88, blue: 0.66).opacity(0.65), lineWidth: 0.7)
+            )
+            .shadow(color: .black.opacity(0.75), radius: 2, y: 1)
     }
 
     private var overlayModalCard: some View {
@@ -3123,12 +3209,23 @@ struct DuelUnityHudOverlay: View {
             ? (activeTowerRun?.pendingDraftChoices ?? [])
             : []
         let towerCleared = isMatchOver && towerFloor != nil && won && (activeTowerRun?.isCompleted == true)
+        let goldHairline = Color(red: 0.86, green: 0.72, blue: 0.40)
+
         return VStack(spacing: 14) {
             overlayModalTitle(won: won, towerFloor: towerFloor, towerCleared: towerCleared)
 
-            Text("Unity URP 暗影引擎 · 局分 \(snap.p1Wins) : \(snap.p2Wins)")
-                .font(.caption.bold())
-                .foregroundStyle(.white.opacity(0.76))
+            HStack(spacing: 8) {
+                Rectangle()
+                    .fill(goldHairline.opacity(0.45))
+                    .frame(width: 24, height: 0.8)
+                Text("\(setup.stageTheme.title) · 局分 \(snap.p1Wins) : \(snap.p2Wins)")
+                    .font(.system(size: 12, weight: .bold, design: .serif))
+                    .tracking(1.6)
+                    .foregroundStyle(Color(red: 0.88, green: 0.83, blue: 0.72))
+                Rectangle()
+                    .fill(goldHairline.opacity(0.45))
+                    .frame(width: 24, height: 0.8)
+            }
 
             if isMatchOver {
                 matchOverSixAxisGrid
@@ -3152,12 +3249,31 @@ struct DuelUnityHudOverlay: View {
                 pauseUtilityRow
             }
         }
-        .padding(22)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.55), lineWidth: 1)
+        .padding(.horizontal, 26)
+        .padding(.vertical, 22)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.08, green: 0.07, blue: 0.07).opacity(0.94),
+                                Color(red: 0.04, green: 0.04, blue: 0.05).opacity(0.96)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(goldHairline.opacity(0.22), lineWidth: 0.7)
+                    .padding(5)
+            }
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(goldHairline.opacity(0.62), lineWidth: 1.1)
+        )
+        .shadow(color: .black.opacity(0.72), radius: 24, y: 12)
     }
 
     @ViewBuilder
@@ -3167,19 +3283,23 @@ struct DuelUnityHudOverlay: View {
                 ? "九重天登顶 · 裂隙宗师"
                 : (won ? "第\(floor.floor)重告捷 · \(floor.title)" : "止步第\(floor.floor)重")
             let titleColor = won
-                ? Color(red: 0.98, green: 0.86, blue: 0.48)
-                : Color(red: 0.96, green: 0.42, blue: 0.36)
+                ? Color(red: 0.96, green: 0.84, blue: 0.48)
+                : Color(red: 0.92, green: 0.34, blue: 0.26)
             Text(titleText)
-                .font(.system(size: 22, weight: .black))
+                .font(.system(size: 24, weight: .black, design: .serif))
+                .tracking(2.2)
                 .foregroundStyle(titleColor)
+                .shadow(color: .black.opacity(0.85), radius: 4, y: 2)
         } else {
-            let titleText: String = isMatchOver ? (won ? "胜 利" : "战 败") : "对决已暂停"
+            let titleText: String = isMatchOver ? (won ? "胜  利" : "战  败") : "对 决 暂 停"
             let titleColor = (isMatchOver && !won)
-                ? Color(red: 0.96, green: 0.42, blue: 0.36)
-                : Color(red: 0.96, green: 0.82, blue: 0.44)
+                ? Color(red: 0.92, green: 0.32, blue: 0.24)
+                : Color(red: 0.96, green: 0.84, blue: 0.48)
             Text(titleText)
-                .font(.system(size: 26, weight: .black))
+                .font(.system(size: 28, weight: .black, design: .serif))
+                .tracking(4.5)
                 .foregroundStyle(titleColor)
+                .shadow(color: .black.opacity(0.85), radius: 4, y: 2)
         }
     }
 
@@ -3190,8 +3310,9 @@ struct DuelUnityHudOverlay: View {
     ) -> some View {
         VStack(spacing: 8) {
             Text("择一裂隙秘卷 · 直赴第\(nextFloor)重")
-                .font(.subheadline.weight(.heavy))
-                .foregroundStyle(Color(red: 0.98, green: 0.84, blue: 0.42))
+                .font(.system(size: 13, weight: .bold, design: .serif))
+                .tracking(1.4)
+                .foregroundStyle(Color(red: 0.96, green: 0.82, blue: 0.44))
             HStack(spacing: 8) {
                 ForEach(relics) { relic in
                     towerRelicCard(relic: relic) {
@@ -3205,9 +3326,9 @@ struct DuelUnityHudOverlay: View {
     }
 
     private func towerRelicCard(relic: DuelRiftRelic, action: @escaping () -> Void) -> some View {
-        let goldAccent = Color(red: 0.98, green: 0.80, blue: 0.36)
-        let badgeGold = Color(red: 0.96, green: 0.82, blue: 0.44)
-        let borderGold = Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.65)
+        let goldAccent = Color(red: 0.96, green: 0.80, blue: 0.38)
+        let badgeGold = Color(red: 0.94, green: 0.80, blue: 0.44)
+        let borderGold = Color(red: 0.88, green: 0.74, blue: 0.42).opacity(0.60)
         return Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
@@ -3215,32 +3336,101 @@ struct DuelUnityHudOverlay: View {
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(goldAccent)
                     Text(relic.title)
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 12, weight: .heavy, design: .serif))
+                        .foregroundStyle(Color(red: 0.97, green: 0.94, blue: 0.88))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
                     Text(relic.rarityTag)
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 9, weight: .bold, design: .serif))
                         .foregroundStyle(Color.black)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(badgeGold, in: Capsule())
+                        .background(badgeGold, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                 }
                 Text(relic.summary)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.84))
+                    .foregroundStyle(Color(red: 0.88, green: 0.85, blue: 0.78).opacity(0.86))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
-            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderGold, lineWidth: 1))
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(borderGold, lineWidth: 0.9))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("选择秘卷 \(relic.title)：\(relic.summary)")
         .accessibilityIdentifier("duel.unity.tower.relic.\(relic.rawValue)")
+    }
+
+    private enum TsushimaModalButtonStyle {
+        case crimsonGold
+        case steelAccent
+        case darkLacquer
+        case vermilionOutline
+    }
+
+    private func tsushimaModalButton(
+        title: String,
+        systemImage: String? = nil,
+        style: TsushimaModalButtonStyle,
+        action: @escaping @MainActor () -> Void
+    ) -> some View {
+        let fg: Color
+        let bgTop: Color
+        let bgBottom: Color
+        let stroke: Color
+
+        switch style {
+        case .crimsonGold:
+            fg = Color(red: 0.99, green: 0.95, blue: 0.84)
+            bgTop = Color(red: 0.64, green: 0.14, blue: 0.11)
+            bgBottom = Color(red: 0.38, green: 0.08, blue: 0.07)
+            stroke = Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.88)
+        case .steelAccent:
+            fg = Color(red: 0.96, green: 0.94, blue: 0.88)
+            bgTop = Color(red: 0.22, green: 0.34, blue: 0.40)
+            bgBottom = Color(red: 0.12, green: 0.20, blue: 0.25)
+            stroke = Color(red: 0.74, green: 0.86, blue: 0.92).opacity(0.68)
+        case .darkLacquer:
+            fg = Color(red: 0.94, green: 0.89, blue: 0.78)
+            bgTop = Color(red: 0.15, green: 0.14, blue: 0.13)
+            bgBottom = Color(red: 0.08, green: 0.08, blue: 0.09)
+            stroke = Color(red: 0.86, green: 0.72, blue: 0.40).opacity(0.55)
+        case .vermilionOutline:
+            fg = Color(red: 0.96, green: 0.56, blue: 0.46)
+            bgTop = Color(red: 0.18, green: 0.08, blue: 0.08)
+            bgBottom = Color(red: 0.09, green: 0.05, blue: 0.05)
+            stroke = Color(red: 0.86, green: 0.32, blue: 0.24).opacity(0.68)
+        }
+
+        return Button(action: action) {
+            HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: .bold))
+                }
+                Text(title)
+                    .font(.system(size: 13.5, weight: .bold, design: .serif))
+                    .tracking(1.4)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(
+                LinearGradient(colors: [bgTop, bgBottom], startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(stroke, lineWidth: 1.0)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+        }
+        .buttonStyle(.plain)
     }
 
     private func modalPrimaryButtonsRow(
@@ -3251,59 +3441,44 @@ struct DuelUnityHudOverlay: View {
         let towerButtonLabel = towerCleared ? "再登九重天" : "重登九重天"
         return HStack(spacing: 10) {
             if !isMatchOver {
-                Button {
+                tsushimaModalButton(title: "继续战斗", style: .crimsonGold) {
                     session.resume()
                     unity.setMatchPaused(false)
-                } label: {
-                    Text("继续战斗").lineLimit(1).minimumScaleFactor(0.75)
                 }
-                .buttonStyle(.borderedProminent)
                 .accessibilityLabel("继续战斗")
                 .accessibilityIdentifier("duel.unity.resume")
             }
 
             if isMatchOver && towerFloor != nil {
                 if !hasDraftRelics, let onTowerRestart {
-                    Button {
+                    tsushimaModalButton(title: towerButtonLabel, style: .crimsonGold) {
                         onTowerRestart()
-                    } label: {
-                        Text(towerButtonLabel).lineLimit(1).minimumScaleFactor(0.75)
                     }
-                    .buttonStyle(.borderedProminent)
                     .accessibilityLabel(towerButtonLabel)
                     .accessibilityIdentifier("duel.unity.tower.restart")
                 }
             } else {
                 if isMatchOver && setup.mode == .versus {
-                    Button {
+                    tsushimaModalButton(title: "回到10秒前重打", systemImage: "gobackward.10", style: .steelAccent) {
                         session.resume()
                         unity.setMatchPaused(false)
                         unity.sendNextGen20Command("TAKEOVER_10S")
-                    } label: {
-                        Label("回到10秒前重打", systemImage: "gobackward.10")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(red: 0.16, green: 0.56, blue: 0.72))
                     .accessibilityLabel("回到10秒前重打")
                     .accessibilityIdentifier("duel.unity.takeover10s")
                 }
-                Button(action: triggerRematch) {
-                    Text("再来一局").lineLimit(1).minimumScaleFactor(0.75)
-                }
-                .buttonStyle(.bordered)
+                tsushimaModalButton(
+                    title: "再来一局",
+                    style: isMatchOver ? .crimsonGold : .darkLacquer,
+                    action: triggerRematch
+                )
                 .accessibilityLabel("再来一局")
                 .accessibilityIdentifier("duel.unity.rematch")
             }
 
-            Button(action: triggerExit) {
-                Text("返回大厅").lineLimit(1).minimumScaleFactor(0.75)
-            }
-            .buttonStyle(.bordered)
-            .tint(.red)
-            .accessibilityLabel("返回大厅")
-            .accessibilityIdentifier("duel.unity.exit")
+            tsushimaModalButton(title: "返回大厅", style: .vermilionOutline, action: triggerExit)
+                .accessibilityLabel("返回大厅")
+                .accessibilityIdentifier("duel.unity.exit")
         }
     }
 
@@ -3311,12 +3486,12 @@ struct DuelUnityHudOverlay: View {
         let gradeText = DuelEsportsEcosystemStore.styleGradeLabel(for: max(1, snap.p1StyleGrade))
         let whiffDisplay = max(snap.whiffPunishes, snap.counterHits)
         return VStack(spacing: 6) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 telemetryPill(title: "最大连击", value: "\(snap.maxCombo)")
                 telemetryPill(title: "差合确反", value: "\(whiffDisplay)")
                 telemetryPill(title: "迎刃识破", value: "\(snap.parryCount)")
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 telemetryPill(title: "刃尖甜区", value: "\(snap.sweetspotHits)")
                 telemetryPill(title: "裂隙处决", value: "\(snap.riftExecutions)")
                 telemetryPill(title: "武技评定", value: gradeText)
@@ -3325,45 +3500,60 @@ struct DuelUnityHudOverlay: View {
         .padding(.vertical, 2)
     }
 
+    private func tsushimaUtilityButton(
+        title: String,
+        systemImage: String,
+        action: @escaping @MainActor () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.90, green: 0.76, blue: 0.44))
+                Text(title)
+                    .font(.system(size: 11, weight: .bold, design: .serif))
+                    .foregroundStyle(Color(red: 0.92, green: 0.88, blue: 0.78))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                Color.white.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .stroke(Color(red: 0.86, green: 0.72, blue: 0.40).opacity(0.38), lineWidth: 0.8)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private var pauseUtilityRow: some View {
         let isModern = DuelControlPreferences.shared.controlStyle == .modern
         return HStack(spacing: 8) {
-            Button {
+            tsushimaUtilityButton(
+                title: isModern ? "现代一键" : "经典搓招",
+                systemImage: "gamecontroller.fill"
+            ) {
                 DuelControlPreferences.shared.controlStyle = isModern ? .classic : .modern
                 unity.syncControlModeToUnity()
                 DuelHapticsEngine.shared.play(.uiTick)
-            } label: {
-                Label(isModern ? "现代一键" : "经典搓招", systemImage: "gamecontroller.fill")
-                    .font(.caption.bold())
             }
-            .buttonStyle(.bordered)
 
-            Button {
+            tsushimaUtilityButton(title: "10s复盘", systemImage: "gobackward.10") {
                 session.resume()
                 unity.setMatchPaused(false)
                 unity.sendNextGen20Command("TAKEOVER_10S")
-            } label: {
-                Label("10s复盘", systemImage: "gobackward.10")
-                    .font(.caption.bold())
             }
-            .buttonStyle(.bordered)
 
-            Button {
+            tsushimaUtilityButton(title: "出招表", systemImage: "list.bullet.rectangle") {
                 showingMoveList = true
-            } label: {
-                Label("出招表", systemImage: "list.bullet.rectangle")
-                    .font(.caption.bold())
             }
-            .buttonStyle(.bordered)
             .accessibilityLabel("查看出招表")
 
-            Button {
+            tsushimaUtilityButton(title: "操控与画质", systemImage: "slider.horizontal.3") {
                 showingSettingsSheet = true
-            } label: {
-                Label("操控与画质", systemImage: "slider.horizontal.3")
-                    .font(.caption.bold())
             }
-            .buttonStyle(.bordered)
             .accessibilityLabel("操控与画质设置")
         }
     }
@@ -3371,15 +3561,22 @@ struct DuelUnityHudOverlay: View {
     private func telemetryPill(title: String, value: String) -> some View {
         VStack(spacing: 2) {
             Text(value)
-                .font(.system(size: 18, weight: .black, design: .rounded))
-                .foregroundStyle(Color(red: 0.44, green: 0.94, blue: 1.0))
+                .font(.system(size: 18, weight: .black, design: .serif))
+                .foregroundStyle(Color(red: 0.96, green: 0.84, blue: 0.48))
             Text(title)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.white.opacity(0.72))
+                .font(.system(size: 10, weight: .bold, design: .serif))
+                .foregroundStyle(Color(red: 0.86, green: 0.82, blue: 0.74).opacity(0.80))
         }
-        .frame(minWidth: 64)
+        .frame(minWidth: 70)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(
+            Color.white.opacity(0.05),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color(red: 0.86, green: 0.72, blue: 0.40).opacity(0.28), lineWidth: 0.75)
+        )
     }
 }

@@ -39,10 +39,12 @@ Shader "BladeRift/URP/SF4_Unlit"
             {
                 float4 positionCS : SV_POSITION;
                 float2 uv         : TEXCOORD0;
+                float3 positionWS : TEXCOORD1;
             };
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             float _SF4GlobalShadowWorld;
+            float4 _SF4GlobalWeatherTint;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -56,6 +58,7 @@ Shader "BladeRift/URP/SF4_Unlit"
                 Varyings OUT;
                 VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
                 OUT.positionCS = posInputs.positionCS;
+                OUT.positionWS = posInputs.positionWS;
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 return OUT;
             }
@@ -66,12 +69,17 @@ Shader "BladeRift/URP/SF4_Unlit"
                 #ifdef _ALPHATEST_ON
                     clip(col.a - _Cutoff);
                 #endif
-                // Plunge sky backdrop into dramatic SF4 Shadow-World midnight indigo when Shadow Form activates
+                // Tsushima HDR Sky: lift bright sun/moon/cloud highlights into >1.0 HDR so 6-mip Bloom wraps silhouettes!
                 half sw = saturate((half)_SF4GlobalShadowWorld);
                 half luma = dot(col.rgb, half3(0.2126h, 0.7152h, 0.0722h));
-                half3 normalSky = col.rgb * lerp(1.0h, 0.80h, smoothstep(0.55h, 0.95h, luma));
-                half3 shadowSky = lerp(half3(0.012h, 0.026h, 0.058h), half3(0.05h, 0.12h, 0.22h), saturate(luma * 1.10h));
-                half3 finalRgb = lerp(min(normalSky, half3(0.90h, 0.90h, 0.90h)), shadowSky, sw * 0.92h);
+                half hdrSunLift = smoothstep(0.62h, 0.98h, luma);
+                half3 normalSky = col.rgb * (1.0h + hdrSunLift * 0.72h);
+                // Seamless lower-horizon mist fusion with arena fog color (eliminates cardboard backdrop seam!)
+                half horizonMist = smoothstep(5.5h, -0.8h, (half)IN.positionWS.y) * 0.36h;
+                half3 weatherFog = lerp((half3)unity_FogColor.rgb * 1.45h, (half3)_SF4GlobalWeatherTint.rgb, saturate((half)_SF4GlobalWeatherTint.w) * 0.55h);
+                normalSky = lerp(normalSky, weatherFog, horizonMist);
+                half3 shadowSky = lerp(half3(0.012h, 0.026h, 0.058h), half3(0.06h, 0.14h, 0.26h), saturate(luma * 1.15h));
+                half3 finalRgb = lerp(min(normalSky, half3(2.20h, 2.20h, 2.20h)), shadowSky, sw * 0.90h);
                 return half4(finalRgb, 1.0h);
             }
             ENDHLSL

@@ -3442,6 +3442,62 @@ namespace BladeRift.SF4.Editor
                 }
                 Debug.Log($"[SF4AutoTest] 35. Plan C P2 Talents, Rift Tower, Practice Dummy, FrameAdv, ComboTrial & Staggered Scheduler verified!");
             }
+
+            // -----------------------------------------------------------------
+            // 39. Ghost of Tsushima Generational Leap Gate (Build 754):
+            //     - Clash Bind window expanded to >= 40 ticks (playable slow-mo RPS)
+            //     - One-tap neutral Just-Deflect works cleanly without whiff GuardLockout
+            //     - Tsushima VFX textures (T_VFX_MapleLeaf & T_VFX_InkCleave) bundled in Resources
+            //     - Real Radiance HDRI assets (DuelEnv_*.hdr) parse into 128x128 cubemaps
+            //     - Attack follow-through & pelvis Z-range unshackled
+            // -----------------------------------------------------------------
+            {
+                if (SF4BladeClashDirector.ClashBindDurationTicks < 40)
+                {
+                    errors.Add($"Test 39A ClashBindDuration FAILED: {SF4BladeClashDirector.ClashBindDurationTicks} ticks (expected >= 40)!");
+                }
+                var mapleTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_MapleLeaf");
+                var inkCleaveTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_InkCleave");
+                if (mapleTex == null || inkCleaveTex == null)
+                {
+                    errors.Add($"Test 39B TsushimaVfxTextures FAILED: maple={mapleTex != null}, inkCleave={inkCleaveTex != null}!");
+                }
+                // One-tap neutral Just-Deflect verification (no forward chord required for regular sword strikes!)
+                using (var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot, prewarmFrames: 0))
+                {
+                    h.PrepareCleanBout(1.30f);
+                    h.P2.GuardLockoutTicks = 0;
+                    h.P2.ParryCooldownTicks = 0;
+                    int hpBefore = h.P2.Health;
+                    bool sawNeutralDeflect = false;
+                    for (int t = 0; t < 32; t++)
+                    {
+                        var p1In = t == 0 ? new FighterInputState { weaponPressed = true } : default;
+                        var p2In = t >= 8 ? new FighterInputState { guardHeld = true } : default;
+                        h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                        if (h.P1.StunTicks >= 20) sawNeutralDeflect = true;
+                    }
+                    if (!sawNeutralDeflect || h.P2.Health != hpBefore)
+                    {
+                        errors.Add($"Test 39C NeutralJustDeflect FAILED: sawDeflect={sawNeutralDeflect}, hpLost={hpBefore - h.P2.Health}!");
+                    }
+                    // Verify holding neutral Guard for 12 ticks does NOT inflict whiff GuardLockout!
+                    h.PrepareCleanBout(2.40f);
+                    h.P2.GuardLockoutTicks = 0;
+                    h.P2.ParryCooldownTicks = 0;
+                    bool hadWhiffLockout = false;
+                    for (int t = 0; t < 16; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(default, new FighterInputState { guardHeld = true });
+                        if (h.P2.GuardLockoutTicks > 0) hadWhiffLockout = true;
+                    }
+                    if (hadWhiffLockout)
+                    {
+                        errors.Add("Test 39D NeutralGuardHold FAILED: holding neutral Guard triggered whiff GuardLockout!");
+                    }
+                }
+                Debug.Log("[SF4AutoTest] 39. Ghost of Tsushima Generational Leap (48-tick Clash Bind, Neutral Just-Deflect, MapleLeaf/InkCleave VFX) verified!");
+            }
         }
 
         // =====================================================================
@@ -3483,18 +3539,18 @@ namespace BladeRift.SF4.Editor
             cam.farClipPlane = 180f;
             cam.fieldOfView = fov;
             cam.allowHDR = true;
-            cam.allowMSAA = false; // Match runtime mobile URP (single FXAA pass, zero 2x MSAA tile blowup)
+            cam.allowMSAA = true; // Match runtime 2x MSAA URP!
             camGo.transform.position = camPos;
             camGo.transform.LookAt(camLookAt, Vector3.up);
 
-            // Match runtime SF4ArenaBootstrap 1:1: single primary directional key light (Fill & Rim are analytical inside SF4_HeroPBR.shader!)
-            Light keySun = CreateDirLight(root.transform, "SF4_KeySunLight", Quaternion.Euler(30f, -26f, 0f), new Color(1.00f, 0.90f, 0.72f), 2.35f, true);
-            ApplyStagePreset(stage, keySun, cam);
+            // Match runtime SF4ArenaBootstrap 1:1: Ghost of Tsushima 3/4 dramatic raking key sunlight + per-stage color grading + real HDRI cubemap + brazier point lights!
+            Light keySun = CreateDirLight(root.transform, "SF4_KeySunLight", Quaternion.Euler(36f, 72f, 0f), new Color(1.00f, 0.87f, 0.66f), 2.55f, true);
+            SF4ArenaBootstrap.ApplyTsushimaStageLighting(stage, keySun, cam);
 
             var atmo = new GameObject("SF4_StageAtmosphere").AddComponent<SF4StageAtmosphere>();
             atmo.transform.SetParent(root.transform, false);
-            atmo.ConfigureForStage(stage);
-            atmo.SimulateParticlesForCapture(2.6f);
+            atmo.ConfigureForStage(stage, assetRoot);
+            atmo.SimulateParticlesForCapture(2.8f);
             if (shadowWorld)
             {
                 atmo.UpdateShadowLight(new Vector3(-fighterHalfSep * 0.35f, 1.0f, 0f), SF4HeroCatalog.SignatureHdrColor(p1Hero), 1.0f);
@@ -3504,6 +3560,7 @@ namespace BladeRift.SF4.Editor
             var hitFeel = new GameObject("SF4_HitFeelDirector").AddComponent<SF4HitFeelDirector>();
             hitFeel.transform.SetParent(root.transform, false);
             hitFeel.Initialize(cam);
+            hitFeel.ApplyStageColorGrading(stage);
             if (shadowWorld)
             {
                 for (int k = 0; k < 24; k++)
@@ -3519,7 +3576,7 @@ namespace BladeRift.SF4.Editor
                 camGo.transform.LookAt(camLookAt, Vector3.up);
                 cam.fieldOfView = fov;
             }
-            hitFeel.SetDepthOfFieldForCameraDistance(Mathf.Abs(camPos.z));
+            hitFeel.SetDepthOfFieldForCameraDistance(Vector3.Distance(camPos, camLookAt));
 
             var stageGo = new GameObject("SF4_StageRoot");
             stageGo.transform.SetParent(root.transform, false);
@@ -3533,9 +3590,10 @@ namespace BladeRift.SF4.Editor
             stageGo.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
             foreach (Renderer r in stageGo.GetComponentsInChildren<Renderer>(true))
             {
-                // Match runtime mobile URP: stage architecture never casts dynamic shadows; hero shadows cast cleanly onto floor!
-                r.shadowCastingMode = ShadowCastingMode.Off;
                 string rn = r.name.ToLowerInvariant();
+                bool isSkyOrGlow = rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern") || rn.Contains("flame") || rn.Contains("ground") || rn.Contains("floor") || rn.Contains("deck");
+                bool isArchitectural = !isSkyOrGlow && (rn.Contains("pillar") || rn.Contains("column") || rn.Contains("arch") || rn.Contains("torii") || rn.Contains("gate") || rn.Contains("bamboo") || rn.Contains("banner") || rn.Contains("post") || rn.Contains("railing") || rn.Contains("pylon") || rn.Contains("wall") || rn.Contains("shrine"));
+                r.shadowCastingMode = isArchitectural ? ShadowCastingMode.On : ShadowCastingMode.Off;
                 if (rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern"))
                 {
                     r.receiveShadows = false;

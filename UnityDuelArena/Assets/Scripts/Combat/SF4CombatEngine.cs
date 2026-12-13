@@ -1609,7 +1609,8 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
             {
                 bool inPhase2Ult = fighters[0].CurrentMove == MoveId.Phase2Ultimate || fighters[1].CurrentMove == MoveId.Phase2Ultimate;
                 float hitStopScale = inPhase2Ult ? Mathf.Max(0.35f, hitFeel.SimulationTimeScale) : 1f;
-                float simDt = unscaledDt * (hitStopTicks > 0 ? hitStopScale : hitFeel.SimulationTimeScale);
+                float clashScale = (config.enable20ClashBind && bladeClash20.IsClashBindActive) ? 0.28f : 1f;
+                float simDt = unscaledDt * (hitStopTicks > 0 ? hitStopScale : (hitFeel.SimulationTimeScale * clashScale));
                 fixedAccum += simDt;
                 int steps = 0;
                 while (fixedAccum >= FixedDt && steps < 2)
@@ -3938,6 +3939,7 @@ modernMoveScale[idx] = 1f;
         bool activeManualGuard = input.guardHeld || holdingBack;
         bool passiveNeutralGuard = !activeManualGuard && input.moveX == 0 && f.GuardMeter >= 380;
         passiveGuardOnly[idx] = passiveNeutralGuard;
+        f.IsManualGuarding = f.GuardLockoutTicks == 0 && activeManualGuard;
         f.IsGuarding = f.GuardLockoutTicks == 0 && (activeManualGuard || passiveNeutralGuard);
 if (f.GuardMeter >= 1000 && burnoutTicks[idx] > 0) burnoutTicks[idx] = 0;
 if (burnoutTicks[idx] > 0)
@@ -3965,14 +3967,16 @@ f.WarSpiritStacks = Mathf.Min(3, f.WarSpiritStacks + 1);
 if (f.WarSpiritStacks == 3) ShowCallout("霸王战意满层！", 0.65f);
 }
 }
-bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0) && freshGuardEdge && burnoutTicks[idx] == 0;
-        if (f.GuardLockoutTicks == 0 && fixedForwardParryCmd && f.ParryCooldownTicks == 0)
+        bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0) && freshGuardEdge && burnoutTicks[idx] == 0;
+        bool neutralJustDeflectCmd = !pushingForward && !holdingBack && freshGuardEdge && burnoutTicks[idx] == 0;
+        if (f.GuardLockoutTicks == 0 && f.ParryCooldownTicks == 0 && (fixedForwardParryCmd || neutralJustDeflectCmd))
         {
+            f.IsManualGuarding = true;
             f.IsGuarding = true;
             passiveGuardOnly[idx] = false;
-            fixedCounterArmed[idx] = true;
-            f.ParryWindowTicks = 10 + talents[idx].extraParryTicks;
-            f.ParryCooldownTicks = 30;
+            fixedCounterArmed[idx] = fixedForwardParryCmd;
+            f.ParryWindowTicks = (fixedForwardParryCmd ? 10 : 8) + talents[idx].extraParryTicks;
+            f.ParryCooldownTicks = fixedForwardParryCmd ? 30 : 26;
             vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.03f, 0f), (int)f.Facing, 0.72f);
         }
             // Regenerate guard posture both when actively advancing (+4/tick) AND when standing neutral (+2/tick)!
@@ -5371,23 +5375,27 @@ return;
                 return false;
             }
 
-                    // Fixed Directional Skill-Counter & Perfect Parry (`→ + Guard` 迎刃识破)!
+            // Fixed Directional Skill-Counter (`→ + Guard` 迎刃识破) + One-Tap Neutral Tsushima Just-Deflect (`御`)!
             bool isSkillOrHeavyStrike = data.isShadowSkill || data.isPhase2Ultimate || heavy;
-            if ((!breaksBlockNow || (fixedCounterArmed[defIdx] && data.isShadowSkill && !data.IsThrow))
-                && def.IsGuarding && def.ParryWindowTicks > 0 && fixedCounterArmed[defIdx])
+            bool fixedCounterHit = (!breaksBlockNow || (fixedCounterArmed[defIdx] && data.isShadowSkill && !data.IsThrow))
+                && def.IsGuarding && def.ParryWindowTicks > 0 && fixedCounterArmed[defIdx];
+            bool neutralDeflectHit = !fixedCounterHit && !breaksBlockNow && !data.isPhase2Ultimate && !data.IsThrow
+                && def.IsGuarding && def.ParryWindowTicks > 0 && !fixedCounterArmed[defIdx];
+            if (fixedCounterHit || neutralDeflectHit)
             {
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
+                bool wasFixedCounter = fixedCounterHit;
                 fixedCounterArmed[defIdx] = false;
                 def.ParryWindowTicks = 0;
-                def.ParryCooldownTicks = 12;
-                def.RiposteWindowTicks = isSkillOrHeavyStrike ? 22 : 18;
-                def.GuardMeter = Mathf.Min(1000, def.GuardMeter + (isSkillOrHeavyStrike ? 320 : 240));
+                def.ParryCooldownTicks = wasFixedCounter ? 12 : 16;
+                def.RiposteWindowTicks = wasFixedCounter ? (isSkillOrHeavyStrike ? 22 : 18) : 12;
+                def.GuardMeter = Mathf.Min(1000, def.GuardMeter + (wasFixedCounter ? (isSkillOrHeavyStrike ? 320 : 240) : 190));
                 float parryEnMult = talents[defIdx].energyGainMult * (defIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
-                def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt((isSkillOrHeavyStrike ? 30 : 22) * parryEnMult));
+                def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt((wasFixedCounter ? (isSkillOrHeavyStrike ? 30 : 22) : 16) * parryEnMult));
                 def.TriggerGuardImpactFlash();
                 def.SetImpactContact(contactPt, 0.62f);
                 atk.CurrentMove = MoveId.None; riftImpactArmed[atkIdx] = false; riftArmorCharges[atkIdx] = 0; modernMoveScale[atkIdx] = 1f;
-                int baseParryStun = isSkillOrHeavyStrike ? 36 : 30;
+                int baseParryStun = wasFixedCounter ? (isSkillOrHeavyStrike ? 36 : 30) : 24;
                 int parryStun = (defIdx == 0 && HasPlayerRelic(RelicThunderParry)) ? baseParryStun + 8 : baseParryStun;
                 atk.StunTicks = parryStun;
                 atk.StunInitialTicks = parryStun;
@@ -5399,9 +5407,9 @@ return;
                     vfxPool?.SpawnLightning(atk.transform.position + Vector3.up * 0.4f, new Color(0.70f, 2.25f, 3.25f, 1f), 2.8f, 0.30f);
                     if (!deferKo) CheckDefeatOrRevive(defIdx, atkIdx, pan);
                 }
-                int stopFrames = isSkillOrHeavyStrike ? 9 : 7;
+                int stopFrames = wasFixedCounter ? (isSkillOrHeavyStrike ? 9 : 7) : 6;
                 hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, stopFrames) : stopFrames;
-                AddMartialStyle20(defIdx, MoveId.None, 260, true);
+                AddMartialStyle20(defIdx, MoveId.None, wasFixedCounter ? 260 : 190, true);
                 if (defIdx == 0)
                 {
                     parryCountP1++;
@@ -5414,16 +5422,16 @@ return;
                         ShowCallout("试炼达成！", 1.15f);
                     }
                 }
-                        Color parryTint = isSkillOrHeavyStrike ? new Color(1.00f, 0.84f, 0.28f, 1f) : new Color(0.80f, 2.25f, 3.25f, 1f);
+                Color parryTint = isSkillOrHeavyStrike ? new Color(1.00f, 0.84f, 0.28f, 1f) : new Color(1.00f, 0.88f, 0.48f, 1f);
                 hitFeel?.TriggerStarkFrame(-atk.Facing, isSkillOrHeavyStrike ? 0.13f : 0.11f);
                 hitFeel?.TriggerImpact(new Vector2(-atk.Facing, 0.22f), true, true, isBlock: true, edgeTint: parryTint);
-                hitFeel?.TriggerDramaticFocus(contactPt, 0.36f, 0.34f, 1.55f, 0.16f, 0.42f, parryTint, 0.82f);
+                hitFeel?.TriggerDramaticFocus(contactPt, 0.36f, 0.34f, 1.55f, 0.16f, 0.42f, parryTint, 0.82f, -atk.Facing * 14f);
                 stageAtmosphere?.TriggerImpactLight(contactPt, parryTint, 10.5f, 0.20f);
                 vfxPool?.SpawnParryBurst(contactPt);
                 SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.98f, pan);
                 SF4NativeBridge.Instance?.ScheduleSound("perfectParryRing", 0.76f, pan, 1.24f, 0.065f);
                 SF4NativeBridge.Instance?.EmitHaptic(3, 1.0f);
-                string counterLabel = isSkillOrHeavyStrike ? "识破反制！" : "精准识破！";
+                string counterLabel = wasFixedCounter ? (isSkillOrHeavyStrike ? "识破反制！" : "迎刃识破！") : "完美招架！";
                 ShowCallout(defIdx == 0 && HasPlayerRelic(RelicThunderParry) ? "雷鸣识破！" : counterLabel, 0.85f);
                 return false;
             }
@@ -5639,6 +5647,7 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 mult *= 1.18f;
                 hitFeel?.TriggerRiftExecution(contactPt, atk.Facing);
                 vfxPool?.SpawnParryBurst(contactPt);
+                vfxPool?.SpawnInkCleaveBurst(contactPt, atk.Facing >= 0f ? -26f : 206f, 2.05f, new Color(0.95f, 0.20f, 0.14f, 1f));
                 vfxPool?.SpawnStateRing(contactPt, new Color(3.4f, 0.42f, 0.24f, 1f), 0.20f, 2.20f, 0.34f);
                 stageAtmosphere?.TriggerImpactLight(contactPt, new Color(3.2f, 0.45f, 0.25f, 1f), 11.0f, 0.26f);
                 SF4NativeBridge.Instance?.EmitSound("riftExecution", 1.0f, pan, 1.0f);

@@ -63,156 +63,127 @@ struct Duel20LobbyMasterConsoleBar: View {
     private var zenMasterAndStanceStrip: some View {
         let pair = activeStancePair
         let isStanceB = (store.selectedP1WarriorId % 2) == 1
-        return VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                ForEach(0..<4, id: \.self) { slot in
-                    masterChip(slot: slot)
-                }
-                Spacer(minLength: 2)
-                forgeRankBadgeButton
-            }
-            HStack(spacing: 6) {
+        return VStack(spacing: 5) {
+            HStack(spacing: 5) {
                 stancePill(option: pair.0, labelPrefix: "壹式", active: !isStanceB)
                 stancePill(option: pair.1, labelPrefix: "贰式", active: isStanceB)
             }
+            forgeRankBadgeButton
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .background(obsidian.opacity(0.68), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(gold.opacity(0.32), lineWidth: 0.8))
-    }
-
-    private func masterChip(slot: Int) -> some View {
-        let baseId = Self.masterBaseIds[slot]
-        let baseOpt = DuelEsportsEcosystemStore.warriorOption(forId: baseId)
-        let selected = activeMasterSlot == slot
-        let fg: Color = selected ? .white : Color.white.opacity(0.72)
-        let bg: Color = selected ? cinnabar.opacity(0.88) : Color.white.opacity(0.06)
-        let border: Color = selected ? gold : Color.white.opacity(0.14)
-        return Button {
-            let curStance = store.selectedP1WarriorId % 2
-            let nextOpt = DuelEsportsEcosystemStore.warriorOption(forId: baseId + curStance)
-            store.applyP1Warrior(nextOpt)
-            onSyncLobbyHero(Self.slotToHero(slot))
-            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.72)
-        } label: {
-            HStack(spacing: 4) {
-                Text(baseOpt.sealChar)
-                    .font(.system(size: 10, weight: .black, design: .serif))
-                    .foregroundStyle(selected ? .black : gold)
-                    .frame(width: 17, height: 17)
-                    .background(selected ? gold : Color.black.opacity(0.55), in: Circle())
-                Text(baseOpt.nameZh)
-                    .font(.system(size: 11, weight: .heavy, design: .serif))
-                    .foregroundStyle(fg)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(bg, in: Capsule())
-            .overlay(Capsule().stroke(border, lineWidth: selected ? 1.1 : 0.6))
-        }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
+        .background(obsidian.opacity(0.54), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(gold.opacity(0.28), lineWidth: 0.8))
     }
 
     private func stancePill(option: DuelWarriorVariantOption, labelPrefix: String, active: Bool) -> some View {
-        let fg: Color = active ? .black : Color.white.opacity(0.82)
-        let bg: Color = active ? gold : Color.white.opacity(0.07)
+        let fg: Color = active ? .black : Color.white.opacity(0.84)
+        let bg: Color = active ? gold : Color.white.opacity(0.06)
         return Button {
             store.applyP1Warrior(option)
             onSyncLobbyHero(Self.slotToHero(option.baseHeroSlot))
             DuelHapticsEngine.shared.play(.uiTick, intensity: 0.75)
         } label: {
-            Text("\(labelPrefix) · \(option.stanceZh)")
-                .font(.system(size: 10.5, weight: .heavy, design: .serif))
+            Text("\(labelPrefix)·\(option.stanceZh)")
+                .font(.system(size: 10, weight: .heavy, design: .serif))
                 .foregroundStyle(fg)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .background(bg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4.5)
+                .background(bg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(active ? gold : gold.opacity(0.22), lineWidth: 0.7))
         }
         .buttonStyle(.plain)
     }
 
     private var forgeRankBadgeButton: some View {
         Button {
+            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.7)
             showingHub = true
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "flame.fill")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(gold)
                 Text("锻造 · \(store.rankTitleZh)")
                     .font(.system(size: 10, weight: .heavy, design: .serif))
                     .foregroundStyle(Color(red: 0.96, green: 0.90, blue: 0.76))
                     .lineLimit(1)
+                Spacer(minLength: 2)
                 if claimableBountyCount > 0 {
                     Circle()
                         .fill(Color(red: 1.0, green: 0.36, blue: 0.28))
                         .frame(width: 6, height: 6)
                 }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(gold.opacity(0.75))
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.black.opacity(0.60), in: Capsule())
-            .overlay(Capsule().stroke(gold.opacity(0.50), lineWidth: 0.8))
+            .padding(.vertical, 4.5)
+            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(gold.opacity(0.38), lineWidth: 0.75))
         }
         .buttonStyle(.plain)
     }
 
     private var zenPrimaryActionDock: some View {
-        HStack(spacing: 7) {
-            Button(action: onStartSolo8Warriors) {
-                HStack(spacing: 5) {
-                    Image(systemName: "bolt.shield.fill").font(.system(size: 11, weight: .bold))
-                    Text("演武 · 宗师选将").font(.system(size: 11.5, weight: .black, design: .serif)).lineLimit(1)
+        VStack(spacing: 5) {
+            HStack(spacing: 5) {
+                Button(action: onStartSolo8Warriors) {
+                    Text("宗师选将")
+                        .font(.system(size: 10.5, weight: .black, design: .serif))
+                        .lineLimit(1)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            LinearGradient(colors: [cinnabar.opacity(0.92), Color(red: 0.34, green: 0.08, blue: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(gold.opacity(0.58), lineWidth: 0.9))
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8.5)
-                .background(
-                    LinearGradient(colors: [cinnabar.opacity(0.95), Color(red: 0.34, green: 0.08, blue: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(gold.opacity(0.65), lineWidth: 1.0))
-            }
-            .buttonStyle(.plain)
+                .buttonStyle(.plain)
 
-            Button(action: onStartCouch2P) {
-                HStack(spacing: 4) {
-                    Image(systemName: "person.2.fill").font(.system(size: 10.5, weight: .bold))
-                    Text("双人同屏").font(.system(size: 11, weight: .black, design: .serif)).lineLimit(1)
+                Button(action: onStartCouch2P) {
+                    Text("同屏2P")
+                        .font(.system(size: 10.5, weight: .black, design: .serif))
+                        .lineLimit(1)
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(gold.opacity(0.92), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-                .foregroundStyle(.black)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8.5)
-                .background(gold, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
-            Button(action: onStartRemoteQuick) {
-                HStack(spacing: 4) {
-                    Image(systemName: "globe.asia.australia.fill").font(.system(size: 10.5, weight: .bold))
-                    Text("排位").font(.system(size: 11, weight: .heavy, design: .serif)).lineLimit(1)
+            HStack(spacing: 5) {
+                Button(action: onStartRemoteQuick) {
+                    Text("排位匹配")
+                        .font(.system(size: 10.5, weight: .heavy, design: .serif))
+                        .lineLimit(1)
+                        .foregroundStyle(.white.opacity(0.92))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6.5)
+                        .background(obsidian.opacity(0.76), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(gold.opacity(0.42), lineWidth: 0.8))
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8.5)
-                .background(Color(red: 0.12, green: 0.30, blue: 0.44).opacity(0.92), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.cyan.opacity(0.42), lineWidth: 0.8))
-            }
-            .buttonStyle(.plain)
-            .disabled(remoteService.isSearching)
+                .buttonStyle(.plain)
+                .disabled(remoteService.isSearching)
 
-            Button(action: onStartRemoteInvite) {
-                Image(systemName: "person.badge.plus")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(gold)
-                    .frame(width: 34, height: 32)
-                    .background(obsidian.opacity(0.80), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(gold.opacity(0.42), lineWidth: 0.8))
+                Button(action: onStartRemoteInvite) {
+                    Image(systemName: "person.badge.plus")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(gold)
+                        .frame(width: 34, height: 28)
+                        .background(obsidian.opacity(0.76), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(gold.opacity(0.42), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("好友联机约战")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("好友联机约战")
         }
     }
 
@@ -250,32 +221,14 @@ struct DuelLiveTouchStanceAnd2PPalette: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Button {
-                    DuelHapticsEngine.shared.play(.chargeLock, intensity: 0.88)
-                    onStanceMorphP1()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(p1Opt.sealChar)
-                            .font(.system(size: 10, weight: .black, design: .serif))
-                            .foregroundStyle(.black).frame(width: 16, height: 16)
-                            .background(gold, in: Circle())
-                        Text(p1Opt.stanceZh)
-                            .font(.system(size: 10, weight: .heavy, design: .serif))
-                            .foregroundStyle(p1GuardMeter >= 200 ? .white : Color.white.opacity(0.50))
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 3.5)
-                    .background(LinearGradient(colors: [cinnabar.opacity(0.86), Color(red: 0.22, green: 0.07, blue: 0.08)], startPoint: .leading, endPoint: .trailing), in: Capsule())
-                    .overlay(Capsule().stroke(gold.opacity(0.80), lineWidth: 0.95))
-                }
-                .buttonStyle(.plain)
-                if p2ControlMode == 1 && connectedGamepadCount == 0 {
+            if p2ControlMode == 1 && connectedGamepadCount == 0 {
+                HStack(spacing: 6) {
                     Button { show2PTouchDeck.toggle() } label: {
                         Text(show2PTouchDeck ? "收起2P" : "2P触控")
-                            .font(.system(size: 9.5, weight: .heavy))
+                            .font(.system(size: 9.5, weight: .heavy, design: .serif))
                             .foregroundStyle(jade).padding(.horizontal, 7).padding(.vertical, 3.5)
-                            .background(Color.black.opacity(0.72), in: Capsule())
-                            .overlay(Capsule().stroke(jade.opacity(0.55), lineWidth: 0.8))
+                            .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(jade.opacity(0.55), lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
                 }

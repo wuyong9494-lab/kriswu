@@ -76,6 +76,7 @@ namespace BladeRift.SF4
         private Material groundCraterMat;
         private Material debrisRockMat;
         private Material shieldShardMat;
+        private Material inkCleaveMat;
 
         private ParticleSystem gpuSparkSystem;
         private ParticleSystem gpuShadowSmokeSystem;
@@ -95,6 +96,7 @@ namespace BladeRift.SF4
         private Texture2D shockwaveRingTex;
         private Texture2D groundCraterTex;
         private Texture2D lightningCoreTex;
+        private Texture2D inkCleaveTex;
 
         private readonly List<ActiveInstance> slashPool = new();
         private readonly List<ActiveInstance> slashGashPool = new();
@@ -102,6 +104,7 @@ namespace BladeRift.SF4
         private readonly List<ActiveInstance> flashCorePool = new();
         private readonly List<ActiveInstance> ringPool = new();
         private readonly List<ActiveInstance> inkPool = new();
+        private readonly List<ActiveInstance> inkCleavePool = new();
         private readonly List<ActiveInstance> lightningPool = new();
         private readonly List<ActiveInstance> cloudPool = new();
         private readonly List<ActiveInstance> beamPool = new();
@@ -194,6 +197,8 @@ namespace BladeRift.SF4
                 ?? TrackFallback(BuildOrganicShockRingTexture(128));
             groundCraterTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_GroundCrater")
                 ?? dustPuffTex;
+            inkCleaveTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_InkCleave")
+                ?? slashBladeTex;
             lightningCoreTex = TrackFallback(BuildLightningCoreTexture(64));
 
             slashMat = MakeMaterial("BladeRift/URP/SF4_BladeSlash3D", "_NoiseTex", slashNoise);
@@ -203,6 +208,10 @@ namespace BladeRift.SF4
             // Use razor-tapered double-pointed `vfx_spark_streak` so slash gashes & curved claw arcs taper cleanly to 0px needle points (ZERO blunt rectangular bars!)
             slashGashMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
             slashGashMat.renderQueue = 3026;
+
+            // Kurosawa sumi-e dry-brush ink cleave material (alpha-blended deep ink silhouette behind razor steel sparks!)
+            inkCleaveMat = MakeSingleFrameParticleMat(inkCleaveTex, additive: false);
+            inkCleaveMat.renderQueue = 3023;
 
             shockRingMat = MakeMaterial("BladeRift/URP/SF4_ShockwaveDistortion", "_NoiseTex", slashNoise);
             shockRingMat.renderQueue = 3030;
@@ -250,6 +259,7 @@ namespace BladeRift.SF4
 
             AllocatePool(slashPool, "Slash3D", crescentMesh, slashMat, 12, freezeOnHitStop: true, slowOnUltFreeze: true);
             AllocatePool(slashGashPool, "SlashGash", quadMesh, slashGashMat, 14, freezeOnHitStop: true, slowOnUltFreeze: false);
+            AllocatePool(inkCleavePool, "InkCleaveBrush", quadMesh, inkCleaveMat, 10, freezeOnHitStop: true, slowOnUltFreeze: false);
             AllocatePool(shockRingPool, "ShockwaveRing3D", shockwaveRingMesh, shockRingMat, 10, freezeOnHitStop: true, slowOnUltFreeze: true);
             AllocatePool(flashCorePool, "ImpactFlashCore", quadMesh, flashCoreMat, 14, freezeOnHitStop: true, slowOnUltFreeze: false);
             AllocatePool(ringPool, "OrganicBlastRing", quadMesh, ringMat, 10, freezeOnHitStop: true, slowOnUltFreeze: true);
@@ -328,7 +338,7 @@ namespace BladeRift.SF4
             var pairs = new List<(Material mat, Mesh mesh)>
             {
                 (slashMat, crescentMesh), (slashMat, wideArcMesh), (slashGashMat, quadMesh), (slashGashMat, clawArcMesh),
-                (shockRingMat, shockwaveRingMesh), (flashCoreMat, quadMesh), (ringMat, quadMesh),
+                (inkCleaveMat, quadMesh), (shockRingMat, shockwaveRingMesh), (flashCoreMat, quadMesh), (ringMat, quadMesh),
                 (inkFlipbookMat, quadMesh), (beamMat, skyBeamMesh), (fissureMat, fissureMesh), (groundCraterMat, quadMesh),
                 (debrisRockMat, debrisRockMesh), (shieldShardMat, shieldShardMesh), (afterimagePrewarmMat, quadMesh),
                 (gpuSparkMat, quadMesh), (gpuSmokeMat, quadMesh), (gpuDustMat, quadMesh), (gpuMotesMat, quadMesh),
@@ -517,10 +527,10 @@ namespace BladeRift.SF4
 
         private void BuildGpuSparkShowerSystem()
         {
-            // NEUTRAL HDR WHITE _Tint so parry cyan, Liu violet, Sun Deng gold & forged-steel orange render in TRUE colors!
+            // Sekiro / Ghost of Tsushima molten steel spark cascade with real floor bounce & hot->amber cooling!
             gpuSparkMat = MakeSingleFrameParticleMat(sparkStreakTex, additive: true);
             gpuSparkMat.renderQueue = 3026;
-            gpuSparkMat.SetVector(TintProp, new Vector4(2.45f, 2.45f, 2.45f, 1f));
+            gpuSparkMat.SetVector(TintProp, new Vector4(2.85f, 2.75f, 2.55f, 1f));
             var go = new GameObject("SF4_GPU_SteelSparks");
             go.transform.SetParent(transform, false);
             gpuSparkSystem = go.AddComponent<ParticleSystem>();
@@ -530,11 +540,11 @@ namespace BladeRift.SF4
             main.loop = true;
             main.useUnscaledTime = true;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.22f, 0.48f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(4.8f, 11.8f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.032f, 0.068f);
-            main.gravityModifier = 1.95f;
-            main.maxParticles = 160;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.65f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(5.2f, 13.5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.036f, 0.082f);
+            main.gravityModifier = 2.15f;
+            main.maxParticles = 320;
 
             var emission = gpuSparkSystem.emission;
             emission.enabled = false;
@@ -544,7 +554,19 @@ namespace BladeRift.SF4
             shape.shapeType = ParticleSystemShapeType.Sphere;
             shape.radius = 0.04f;
 
-            // Pure white RGB fade (alpha curve ONLY — NEVER corrupts startColor hue into orange!)
+            // Physical stone-floor spark bounce!
+            var floorPlaneGo = new GameObject("SF4_SparkBouncePlane");
+            floorPlaneGo.transform.SetParent(transform, false);
+            floorPlaneGo.transform.position = new Vector3(0f, 0.02f, 0f);
+            var col = gpuSparkSystem.collision;
+            col.enabled = true;
+            col.type = ParticleSystemCollisionType.Planes;
+            col.SetPlane(0, floorPlaneGo.transform);
+            col.bounce = 0.52f;
+            col.dampen = 0.22f;
+            col.lifetimeLoss = 0.14f;
+
+            // Molten hot-white -> warm ember fade (preserves startColor tint while adding realistic cooling!)
             var colOverLife = gpuSparkSystem.colorOverLifetime;
             colOverLife.enabled = true;
             var grad = new Gradient();
@@ -552,13 +574,13 @@ namespace BladeRift.SF4
                 new[]
                 {
                     new GradientColorKey(Color.white, 0f),
-                    new GradientColorKey(new Color(0.95f, 0.92f, 0.88f), 0.55f),
-                    new GradientColorKey(new Color(0.65f, 0.62f, 0.60f), 1f)
+                    new GradientColorKey(new Color(1.0f, 0.84f, 0.56f), 0.45f),
+                    new GradientColorKey(new Color(0.85f, 0.36f, 0.14f), 1f)
                 },
                 new[]
                 {
                     new GradientAlphaKey(1f, 0f),
-                    new GradientAlphaKey(0.94f, 0.52f),
+                    new GradientAlphaKey(0.95f, 0.58f),
                     new GradientAlphaKey(0f, 1f)
                 }
             );
@@ -566,8 +588,8 @@ namespace BladeRift.SF4
 
             var psr = go.GetComponent<ParticleSystemRenderer>();
             psr.renderMode = ParticleSystemRenderMode.Stretch;
-            psr.lengthScale = 2.6f;
-            psr.velocityScale = 0.082f;
+            psr.lengthScale = 3.2f;
+            psr.velocityScale = 0.095f;
             psr.sharedMaterial = gpuSparkMat;
             psr.shadowCastingMode = ShadowCastingMode.Off;
             psr.receiveShadows = false;
@@ -896,11 +918,43 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// 4-Layer Visceral Hit Impact:
-        /// 1) Asymmetric 256px `vfx_hit_flare` starburst (honors scale & duration!)
+        /// Ghost of Tsushima / Kurosawa dry-brush sumi-e ink cleave (`T_VFX_InkCleave.png`):
+        /// slashes an expressive black ink ribbon across the impact plane behind glowing steel sparks!
+        /// </summary>
+        public void SpawnInkCleaveBurst(Vector3 pos, float angleDeg, float scale = 1.45f, Color? accentTint = null)
+        {
+            var inst = Acquire(inkCleavePool);
+            if (inst == null) return;
+            Quaternion rot = Quaternion.Euler(0f, 0f, angleDeg);
+            inst.go.transform.SetPositionAndRotation(pos + new Vector3(0f, 0f, -0.30f), rot);
+            inst.useNonUniformScale = true;
+            float sc = Mathf.Clamp(scale, 0.75f, 2.40f);
+            inst.nonUniformScale = new Vector3(1.85f * sc, 0.78f * sc, 1f);
+            inst.startScale = 0.62f;
+            inst.endScale = 1.24f;
+            inst.duration = 0.28f;
+            inst.age = 0f;
+            inst.faceCamera = false;
+            inst.fadeAlpha = true;
+            Color inkDark = accentTint.HasValue
+                ? Color.Lerp(new Color(0.05f, 0.05f, 0.06f, 0.92f), new Color(accentTint.Value.r * 0.22f, accentTint.Value.g * 0.16f, accentTint.Value.b * 0.14f, 0.92f), 0.35f)
+                : new Color(0.04f, 0.04f, 0.05f, 0.92f);
+            inst.baseTint = inkDark;
+            inst.velocity = Vector3.zero;
+            inst.mpb.SetVector(TintProp, ToLinearHdrVec(inkDark));
+            inst.mpb.SetFloat(ProgressProp, 0f);
+            inst.renderer.SetPropertyBlock(inst.mpb);
+            inst.go.transform.localScale = inst.nonUniformScale * inst.startScale;
+            inst.go.SetActive(true);
+            inst.active = true;
+        }
+
+        /// <summary>
+        /// 4-Layer Visceral Tsushima Hit Impact:
+        /// 1) Asymmetric 512px `vfx_hit_flare` molten spark starburst
         /// 2) Razor-tapered needle-point `vfx_spark_streak` wound flash aligned to strike vector
-        /// 3) True-color kinetic spark shower along `blowDir`
-        /// 4) Tight 3D air-pressure shock disc on heavy/crit impacts!
+        /// 3) High-velocity floor-bouncing molten steel spark shower along `blowDir`
+        /// 4) Kurosawa sumi-e ink cleave + real screen-space air-pressure refraction disc on heavy/crit blows!
         /// </summary>
         public void SpawnSparkImpact(Vector3 pos, Color hdrTint, float scale = 1.35f, float duration = 0.34f, bool heavy = false, Vector3? blowDir = null)
         {
@@ -908,8 +962,8 @@ namespace BladeRift.SF4
             float dur = Mathf.Clamp(duration, 0.18f, 0.48f);
             Vector3 burstPos = pos + new Vector3(0f, 0f, -0.34f);
             Color unitTint = NormalizeToUnitColor(hdrTint);
-            Color sparkA = Color.Lerp(new Color(1.0f, 0.96f, 0.80f, 1f), unitTint, 0.35f);
-            Color sparkB = Color.Lerp(new Color(1.0f, 0.56f, 0.14f, 1f), unitTint, 0.65f);
+            Color sparkA = Color.Lerp(new Color(1.0f, 0.96f, 0.80f, 1f), unitTint, 0.32f);
+            Color sparkB = Color.Lerp(new Color(1.0f, 0.52f, 0.12f, 1f), unitTint, 0.58f);
 
             bool hasDir = blowDir.HasValue && blowDir.Value.sqrMagnitude > 0.01f;
             Vector3 dirVec = hasDir ? blowDir.Value.normalized : Vector3.up;
@@ -918,39 +972,40 @@ namespace BladeRift.SF4
                 pos,
                 dirVec,
                 radial: !hasDir,
-                count: heavy ? 32 : 16,
-                minSpeed: heavy ? 4.8f : 3.4f,
-                maxSpeed: heavy ? 11.8f : 7.8f,
+                count: heavy ? 48 : 22,
+                minSpeed: heavy ? 6.0f : 4.2f,
+                maxSpeed: heavy ? 14.5f : 9.4f,
                 colA: sparkA,
                 colB: sparkB,
-                minSize: heavy ? 0.028f : 0.022f,
-                maxSize: heavy ? 0.062f : 0.044f,
-                minLife: 0.22f,
-                maxLife: heavy ? 0.46f : 0.30f);
+                minSize: heavy ? 0.032f : 0.024f,
+                maxSize: heavy ? 0.072f : 0.050f,
+                minLife: 0.26f,
+                maxLife: heavy ? 0.58f : 0.36f);
 
             // 1. Asymmetric sunburst flare scaled cleanly by caller's `scale` & `duration`!
-            Color coreGlow = Color.Lerp(new Color(2.65f, 2.05f, 1.15f, 1f), ClampHdrSaturation(hdrTint, 2.40f), 0.32f);
+            Color coreGlow = Color.Lerp(new Color(2.75f, 2.15f, 1.20f, 1f), ClampHdrSaturation(hdrTint, 2.40f), 0.32f);
             float flareStart = (heavy ? 0.24f : 0.16f) * sc;
-            float flareEnd = (heavy ? 0.76f : 0.48f) * sc;
+            float flareEnd = (heavy ? 0.82f : 0.50f) * sc;
             SpawnFlipbook(flashCorePool, burstPos, coreGlow, flareStart, flareEnd, Mathf.Clamp(dur * 0.68f, 0.16f, 0.28f), Vector3.zero, randomRoll: true);
 
             // 2. Sleek needle-tapered slash-gash aligned along blow vector!
             float gashAng = hasDir
                 ? Mathf.Atan2(dirVec.y, dirVec.x) * Mathf.Rad2Deg + (NextPseudoRandom01() - 0.5f) * 26f
                 : ((NextPseudoRandom01() - 0.5f) * 70f);
-            float gashLen = (heavy ? 1.12f : 0.78f) * sc;
+            float gashLen = (heavy ? 1.18f : 0.82f) * sc;
             float gashW = (heavy ? 0.18f : 0.13f) * sc;
-            SpawnSlashGash(pos, gashAng, Color.Lerp(new Color(2.5f, 2.2f, 1.65f, 1f), hdrTint, 0.55f), gashLen, gashW, Mathf.Clamp(dur * 0.65f, 0.15f, 0.26f));
+            SpawnSlashGash(pos, gashAng, Color.Lerp(new Color(2.55f, 2.25f, 1.65f, 1f), hdrTint, 0.52f), gashLen, gashW, Mathf.Clamp(dur * 0.65f, 0.15f, 0.26f));
 
-            // 3. Tight 3D fractured air-pressure shock disc on heavy/crit blows!
+            // 3. Kurosawa sumi-e brush ink cleave + real refracted air-pressure shock disc on heavy/crit blows!
             if (heavy)
             {
-                SpawnShockwaveDistortion(pos, Color.Lerp(hdrTint, new Color(2.2f, 1.95f, 1.55f, 1f), 0.30f), maxScale: 0.88f * sc, duration: Mathf.Clamp(dur * 0.72f, 0.18f, 0.28f));
+                SpawnInkCleaveBurst(pos, gashAng, scale: 1.18f * sc, accentTint: unitTint);
+                SpawnShockwaveDistortion(pos, Color.Lerp(hdrTint, new Color(2.2f, 1.95f, 1.55f, 1f), 0.30f), maxScale: 0.92f * sc, duration: Mathf.Clamp(dur * 0.72f, 0.18f, 0.28f));
             }
         }
 
-        /// <summary>Persistent flat shattered-stone courtyard crater decal (`T_VFX_GroundCrater.png`, 5.5s fade — ZERO glowing neon puddles!).</summary>
-        public void SpawnGroundCraterDecal(Vector3 groundPos, float scale = 1.65f, float duration = 5.5f)
+        /// <summary>Persistent flat shattered-stone courtyard crater decal (`T_VFX_GroundCrater.png`, 12.0s fade — battle scars endure through the duel!).</summary>
+        public void SpawnGroundCraterDecal(Vector3 groundPos, float scale = 1.65f, float duration = 12.0f)
         {
             var inst = Acquire(groundDecalPool);
             if (inst == null) return;
@@ -1012,7 +1067,7 @@ namespace BladeRift.SF4
             Vector3 p = new Vector3(groundPos.x, 0.05f, groundPos.z);
             if (spawnCrater && scale >= 1.0f)
             {
-                SpawnGroundCraterDecal(p, scale * 1.48f, 5.2f);
+                SpawnGroundCraterDecal(p, scale * 1.48f, 11.5f);
                 SpawnStoneDebris(p, 0f, scale >= 1.2f ? 12 : 7, Mathf.Clamp(scale, 0.8f, 1.35f));
             }
             // Authentic dusty stone pressure ripple (warm sandstone-ash, NEVER a glowing cyan puddle!)
@@ -1159,7 +1214,7 @@ namespace BladeRift.SF4
                 beam.active = true;
             }
             SpawnShockwaveDistortion(new Vector3(casterPos.x, 0.06f, casterPos.z), sig, maxScale: 1.55f, duration: 0.46f);
-            SpawnGroundCraterDecal(new Vector3(casterPos.x, 0.02f, casterPos.z), 1.95f, 6.0f);
+            SpawnGroundCraterDecal(new Vector3(casterPos.x, 0.02f, casterPos.z), 1.95f, 13.0f);
             SpawnStoneDebris(new Vector3(casterPos.x, 0.05f, casterPos.z), 0f, 6, 1.1f);
             SpawnSparkImpact(casterPos + Vector3.up * 1.14f, sig, scale: 1.25f, duration: 0.42f, heavy: true);
             SpawnShadowSmokePlume(casterPos + Vector3.up * 1.0f, sig, smokeCount: 6, emberCount: 10, spreadRadius: 0.78f);
@@ -1238,26 +1293,31 @@ namespace BladeRift.SF4
 
         public void SpawnParryBurst(Vector3 contactPt)
         {
-            Color parryCyan = new Color(0.52f, 2.05f, 2.65f, 1f);
-            Color parryGold = new Color(2.55f, 2.25f, 1.35f, 1f);
-            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), parryGold, 0.26f, 1.05f, 0.20f, Vector3.zero, randomRoll: true);
-            SpawnSlashGash(contactPt, 40f, parryCyan, 1.25f, 0.18f, 0.20f);
-            SpawnSlashGash(contactPt, -40f, parryGold, 1.12f, 0.16f, 0.20f);
-            SpawnShockwaveDistortion(contactPt, parryCyan, maxScale: 1.05f, duration: 0.24f);
-            EmitDirectionalSparks(contactPt, Vector3.zero, radial: true, count: 28, minSpeed: 5.0f, maxSpeed: 11.4f,
-                colA: new Color(0.82f, 0.98f, 1.0f, 1f), colB: new Color(0.32f, 0.78f, 1.0f, 1f));
+            // Sekiro / Ghost of Tsushima iconic molten gold deflect burst + Kurosawa sumi-e ink cleave!
+            Color parryAmber = new Color(2.75f, 1.85f, 0.58f, 1f);
+            Color parryGold = new Color(2.95f, 2.48f, 1.48f, 1f);
+            SpawnInkCleaveBurst(contactPt, 22f, scale: 1.45f, accentTint: new Color(0.95f, 0.72f, 0.25f, 1f));
+            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), parryGold, 0.30f, 1.24f, 0.22f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(contactPt, 38f, parryGold, 1.42f, 0.17f, 0.20f);
+            SpawnSlashGash(contactPt, -38f, parryAmber, 1.24f, 0.15f, 0.20f);
+            SpawnShockwaveDistortion(contactPt, parryAmber, maxScale: 1.15f, duration: 0.26f);
+            EmitDirectionalSparks(contactPt, Vector3.zero, radial: true, count: 64, minSpeed: 6.2f, maxSpeed: 14.2f,
+                colA: new Color(1.0f, 0.97f, 0.84f, 1f), colB: new Color(1.0f, 0.56f, 0.14f, 1f),
+                minSize: 0.032f, maxSize: 0.072f, minLife: 0.28f, maxLife: 0.62f);
         }
 
         public void SpawnGuardBreakShatter(Vector3 contactPt, float pushDir)
         {
             Color breakCrimson = new Color(2.75f, 0.28f, 0.12f, 1f);
-            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(2.9f, 0.72f, 0.24f, 1f), 0.30f, 1.28f, 0.24f, Vector3.zero, randomRoll: true);
-            SpawnSlashGash(contactPt, pushDir >= 0f ? -26f : 206f, breakCrimson, 1.55f, 0.22f, 0.25f);
-            SpawnSlashGash(contactPt, pushDir >= 0f ? 28f : 152f, new Color(2.8f, 1.45f, 0.35f, 1f), 1.32f, 0.18f, 0.24f);
-            SpawnShockwaveDistortion(contactPt, breakCrimson, maxScale: 1.15f, duration: 0.26f);
+            SpawnInkCleaveBurst(contactPt, pushDir >= 0f ? -24f : 204f, scale: 1.75f, accentTint: new Color(0.92f, 0.18f, 0.10f, 1f));
+            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.36f), new Color(2.9f, 0.72f, 0.24f, 1f), 0.34f, 1.38f, 0.24f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(contactPt, pushDir >= 0f ? -26f : 206f, breakCrimson, 1.65f, 0.22f, 0.25f);
+            SpawnSlashGash(contactPt, pushDir >= 0f ? 28f : 152f, new Color(2.8f, 1.45f, 0.35f, 1f), 1.38f, 0.18f, 0.24f);
+            SpawnShockwaveDistortion(contactPt, breakCrimson, maxScale: 1.24f, duration: 0.28f);
             SpawnGuardBreakShards(contactPt, pushDir, count: 7);
-            EmitDirectionalSparks(contactPt, new Vector3(pushDir, 0.25f, 0f), radial: false, count: 38, minSpeed: 5.2f, maxSpeed: 12.6f,
-                colA: new Color(1.0f, 0.64f, 0.20f, 1f), colB: new Color(1.0f, 0.16f, 0.05f, 1f));
+            EmitDirectionalSparks(contactPt, new Vector3(pushDir, 0.25f, 0f), radial: false, count: 68, minSpeed: 6.0f, maxSpeed: 14.8f,
+                colA: new Color(1.0f, 0.72f, 0.26f, 1f), colB: new Color(1.0f, 0.18f, 0.06f, 1f),
+                minSize: 0.032f, maxSize: 0.074f, minLife: 0.28f, maxLife: 0.62f);
         }
 
         /// <summary>Plan C P0: 6-8 tumbling 3D translucent crystal shield shards spraying along the Guard Break force vector (0 GC).</summary>
@@ -1302,12 +1362,14 @@ namespace BladeRift.SF4
         public void SpawnBladeClashExplosion(Vector3 clashPt)
         {
             Color clashGold = new Color(2.65f, 1.92f, 0.68f, 1f);
-            SpawnFlipbook(flashCorePool, clashPt + new Vector3(0f, 0f, -0.38f), new Color(2.95f, 2.45f, 1.45f, 1f), 0.30f, 1.32f, 0.22f, Vector3.zero, randomRoll: true);
-            SpawnSlashGash(clashPt, 35f, clashGold, 1.55f, 0.22f, 0.22f);
-            SpawnSlashGash(clashPt, -35f, new Color(1.4f, 2.1f, 2.7f, 1f), 1.38f, 0.19f, 0.22f);
-            SpawnShockwaveDistortion(clashPt, clashGold, maxScale: 1.15f, duration: 0.24f);
-            EmitDirectionalSparks(clashPt, Vector3.up * 0.55f, radial: true, count: 36, minSpeed: 5.5f, maxSpeed: 13.0f,
-                colA: new Color(1.0f, 0.96f, 0.72f, 1f), colB: new Color(1.0f, 0.50f, 0.10f, 1f));
+            SpawnInkCleaveBurst(clashPt, 14f, scale: 1.55f, accentTint: new Color(1.0f, 0.72f, 0.22f, 1f));
+            SpawnFlipbook(flashCorePool, clashPt + new Vector3(0f, 0f, -0.38f), new Color(2.95f, 2.45f, 1.45f, 1f), 0.34f, 1.44f, 0.24f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(clashPt, 35f, clashGold, 1.65f, 0.22f, 0.22f);
+            SpawnSlashGash(clashPt, -35f, new Color(2.75f, 2.35f, 1.65f, 1f), 1.46f, 0.19f, 0.22f);
+            SpawnShockwaveDistortion(clashPt, clashGold, maxScale: 1.24f, duration: 0.26f);
+            EmitDirectionalSparks(clashPt, Vector3.up * 0.55f, radial: true, count: 56, minSpeed: 6.2f, maxSpeed: 14.5f,
+                colA: new Color(1.0f, 0.96f, 0.76f, 1f), colB: new Color(1.0f, 0.50f, 0.10f, 1f),
+                minSize: 0.032f, maxSize: 0.072f, minLife: 0.26f, maxLife: 0.58f);
         }
 
         public void SpawnUnblockableGlint(Vector3 pos)
@@ -1319,22 +1381,24 @@ namespace BladeRift.SF4
 
         public void SpawnHyperArmorPulse(Vector3 torsoPos)
         {
-            Color steelWhite = new Color(1.95f, 2.25f, 2.65f, 1f);
-            SpawnShockwaveDistortion(torsoPos, steelWhite, maxScale: 0.70f, duration: 0.20f);
-            SpawnFlipbook(flashCorePool, torsoPos + new Vector3(0f, 0f, -0.34f), steelWhite, 0.16f, 0.48f, 0.16f, Vector3.zero, randomRoll: true);
+            Color warmGold = new Color(2.45f, 1.85f, 0.78f, 1f);
+            SpawnShockwaveDistortion(torsoPos, warmGold, maxScale: 0.70f, duration: 0.20f);
+            SpawnFlipbook(flashCorePool, torsoPos + new Vector3(0f, 0f, -0.34f), warmGold, 0.16f, 0.48f, 0.16f, Vector3.zero, randomRoll: true);
         }
 
         public void SpawnKoFinisherBurst(Vector3 contactPt, Vector3 groundPos, float facing, HeroId atkHero)
         {
             Color sig = SF4HeroCatalog.SignatureHdrColor(atkHero);
-            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.38f), new Color(3.0f, 2.55f, 1.75f, 1f), 0.38f, 1.72f, 0.30f, Vector3.zero, randomRoll: true);
-            SpawnSlashGash(contactPt, facing >= 0f ? -24f : 204f, sig, 2.05f, 0.28f, 0.32f);
-            SpawnSlashGash(contactPt, facing >= 0f ? 26f : 154f, new Color(2.8f, 2.2f, 1.25f, 1f), 1.72f, 0.24f, 0.30f);
-            SpawnShockwaveDistortion(contactPt, sig, maxScale: 1.55f, duration: 0.40f);
-            EmitDirectionalSparks(contactPt, new Vector3(facing, 0.35f, 0f), radial: false, count: 44, minSpeed: 5.8f, maxSpeed: 14.5f,
-                colA: new Color(1.0f, 0.94f, 0.68f, 1f), colB: NormalizeToUnitColor(sig));
+            SpawnInkCleaveBurst(contactPt, facing >= 0f ? -22f : 202f, scale: 2.15f, accentTint: NormalizeToUnitColor(sig));
+            SpawnFlipbook(flashCorePool, contactPt + new Vector3(0f, 0f, -0.38f), new Color(3.0f, 2.55f, 1.75f, 1f), 0.42f, 1.82f, 0.30f, Vector3.zero, randomRoll: true);
+            SpawnSlashGash(contactPt, facing >= 0f ? -24f : 204f, sig, 2.15f, 0.28f, 0.32f);
+            SpawnSlashGash(contactPt, facing >= 0f ? 26f : 154f, new Color(2.8f, 2.2f, 1.25f, 1f), 1.80f, 0.24f, 0.30f);
+            SpawnShockwaveDistortion(contactPt, sig, maxScale: 1.65f, duration: 0.42f);
+            EmitDirectionalSparks(contactPt, new Vector3(facing, 0.35f, 0f), radial: false, count: 72, minSpeed: 6.4f, maxSpeed: 15.8f,
+                colA: new Color(1.0f, 0.94f, 0.72f, 1f), colB: NormalizeToUnitColor(sig),
+                minSize: 0.034f, maxSize: 0.078f, minLife: 0.30f, maxLife: 0.65f);
             SpawnShadowSmokePlume(contactPt, sig, smokeCount: 10, emberCount: 16, spreadRadius: 0.80f);
-            SpawnGroundCraterDecal(groundPos, 2.15f, 6.5f);
+            SpawnGroundCraterDecal(groundPos, 2.15f, 14.0f);
             SpawnStoneDebris(groundPos, facing, 14, 1.25f);
             SpawnGroundFissure(groundPos, facing, sig, scale: 1.48f, duration: 1.9f);
         }
@@ -1435,6 +1499,7 @@ namespace BladeRift.SF4
 
             StepList(slashPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
             StepList(slashGashPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
+            StepList(inkCleavePool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
             StepList(shockRingPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
             StepList(flashCorePool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
             StepList(ringPool, unscaledDt, cam, hitStopFrozen, ultTimeFrozen);
@@ -2054,6 +2119,7 @@ namespace BladeRift.SF4
             sparksPausedForHitStop = false;
             DeactivatePool(slashPool);
             DeactivatePool(slashGashPool);
+            DeactivatePool(inkCleavePool);
             DeactivatePool(shockRingPool);
             DeactivatePool(flashCorePool);
             DeactivatePool(ringPool);
@@ -2121,6 +2187,7 @@ namespace BladeRift.SF4
         {
             DestroySafe(slashMat);
             DestroySafe(slashGashMat);
+            DestroySafe(inkCleaveMat);
             DestroySafe(shockRingMat);
             DestroySafe(flashCoreMat);
             DestroySafe(ringMat);

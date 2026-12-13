@@ -35,11 +35,14 @@ namespace BladeRift.SF4.Editor
                   || p.EndsWith("T_VFX_InkShadow_8x8.png", System.StringComparison.OrdinalIgnoreCase)
                   || p.EndsWith("T_VFX_GoldenCloud_8x8.png", System.StringComparison.OrdinalIgnoreCase)
                   || p.EndsWith("T_VFX_GroundCrater.png", System.StringComparison.OrdinalIgnoreCase)
+                  || p.EndsWith("T_VFX_MapleLeaf.png", System.StringComparison.OrdinalIgnoreCase)
+                  || p.EndsWith("T_VFX_InkCleave.png", System.StringComparison.OrdinalIgnoreCase)
                   || p.Contains("/vfx_"))
             {
                 ti.wrapMode = TextureWrapMode.Clamp;
-                ti.mipmapEnabled = p.EndsWith("T_VFX_GroundCrater.png", System.StringComparison.OrdinalIgnoreCase);
-                ApplyIosAstc4x4(ti, 512);
+                ti.mipmapEnabled = p.EndsWith("T_VFX_GroundCrater.png", System.StringComparison.OrdinalIgnoreCase)
+                    || p.EndsWith("T_VFX_MapleLeaf.png", System.StringComparison.OrdinalIgnoreCase);
+                ApplyIosAstc4x4(ti, p.EndsWith("T_VFX_InkCleave.png", System.StringComparison.OrdinalIgnoreCase) ? 1024 : 512);
             }
         }
 
