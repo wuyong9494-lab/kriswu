@@ -125,9 +125,9 @@ extension AppStore {
         let key = "\(today)-\(me)-\(dataRevision)-\(schedule.count)-\(role.rawValue)"
         if let cache = dutyTurnCache, cache.key == key { return cache.value }
 
-        // 把个人 schedule 并入个人视图，避免网站「我的分工」刚排而全员排班未补齐时漏掉
+        // 使用 mySchedule（已执行管理员改派驱逐），避免陈旧 schedule 复活已被改派给同事的遥测班
         var mergedRoster = roster
-        let mineMerged = (roster[me] ?? [:]).merging(schedule) { a, _ in a }
+        let mineMerged = mySchedule
         if !mineMerged.isEmpty { mergedRoster[me] = mineMerged }
 
         let hasScheduled = mineMerged.contains { $0.key >= today && SchedulePatterns.isDutyPost($0.value, matcher: matcher) }
@@ -167,11 +167,16 @@ extension AppStore {
                                             route: "forecast")
     }
 
-    /// 我最近和以后的遥测：按规则该休的日子排了岗位、或者工作日没写休息
+    /// 我最近和以后的遥测：按规则该休的日子排了岗位、或者工作日没写休息（按数据版本缓存，避免首页/日历高频重算）
     func myRestWarnings() -> [SchedulePatterns.Warning] {
         guard role != .manager, let me = myRosterName else { return [] }
-        return SchedulePatterns.restWarnings(name: me, roster: roster, published: publishedDays, from: .today,
-                                             matcher: matcher, calendar: .app)
+        let today = DayKey.today
+        let key = "\(today)-\(dataRevision)-\(me)-\(role.rawValue)"
+        if let cached = restWarningsCache, cached.key == key { return cached.value }
+        let value = SchedulePatterns.restWarnings(name: me, roster: roster, published: publishedDays, from: today,
+                                                  matcher: matcher, calendar: .app)
+        restWarningsCache = (key, value)
+        return value
     }
 
     /// 同步后：新出现的「该休却排了岗位」提醒一次（没写休息的只在首页显示，不推送）

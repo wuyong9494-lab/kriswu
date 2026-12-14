@@ -598,13 +598,17 @@ struct NextDutyProvider: TimelineProvider {
     }
 
     func entry(for date: Date, snapshot: WidgetSnapshot?) -> NextDutyEntry {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = WidgetDateMath.calendar
         let today = WidgetStore.key(for: date)
+        let snapshotDay = snapshot.map { WidgetStore.key(for: $0.updated) }
+        let isSnapshotDay = snapshotDay == today
         // App 算好的下次遥测（网站排好的或按顺序推算的），和今天页一致
-        if let key = snapshot?.nextDuty, key >= today, let nextDate = DateFormatterCache.day.date(from: key) {
+        if let key = snapshot?.nextDuty, key >= today, let nextDate = WidgetDateMath.date(from: key) {
             let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: nextDate)).day ?? 0
+            // 前面还有几人是生成快照当天的排队位置：跨零点或已是值班当天后不再沿用旧数字
+            let ahead = (isSnapshotDay && days > 0) ? snapshot?.nextDutyAhead : nil
             return NextDutyEntry(date: date, next: (key, days), predicted: snapshot?.nextDutyPredicted == true,
-                                 ahead: snapshot?.nextDutyAhead, line: snapshot?.nextDutyLine,
+                                 ahead: ahead, line: snapshot?.nextDutyLine,
                                  rest: snapshot?.restBalance)
         }
         // 兜底匹配：严格排除「值班调休」「值班休息」「值班请假」「值班交接前」
@@ -615,22 +619,28 @@ struct NextDutyProvider: TimelineProvider {
             return t.contains("值班") && !t.contains("交班") && !t.contains("交接")
                 && !t.contains("调休") && !t.contains("休息") && !t.contains("请假")
         }.map(\.date).min()
-        guard let next, let nextDate = DateFormatterCache.day.date(from: next) else {
-            return NextDutyEntry(date: date, next: nil, ahead: snapshot?.nextDutyAhead, line: snapshot?.nextDutyLine, rest: snapshot?.restBalance)
+        guard let next, let nextDate = WidgetDateMath.date(from: next) else {
+            return NextDutyEntry(date: date, next: nil, ahead: nil, line: snapshot?.nextDutyLine, rest: snapshot?.restBalance)
         }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: nextDate)).day ?? 0
-        return NextDutyEntry(date: date, next: (next, days), ahead: snapshot?.nextDutyAhead, line: snapshot?.nextDutyLine, rest: snapshot?.restBalance)
+        let ahead = (isSnapshotDay && days > 0) ? snapshot?.nextDutyAhead : nil
+        return NextDutyEntry(date: date, next: (next, days), ahead: ahead, line: snapshot?.nextDutyLine, rest: snapshot?.restBalance)
     }
 }
 
-enum DateFormatterCache {
-    static let day: DateFormatter = {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
+enum WidgetDateMath {
+    static var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .autoupdatingCurrent
+        return c
+    }
+
+    static func date(from yyyyMMdd: String) -> Date? {
+        let parts = yyyyMMdd.split(separator: "-")
+        guard parts.count == 3,
+              let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]) else { return nil }
+        return calendar.date(from: DateComponents(year: y, month: m, day: d))
+    }
 }
 
 struct NextDutyWidget: Widget {

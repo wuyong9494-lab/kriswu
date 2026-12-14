@@ -11,8 +11,10 @@ struct OnboardingView: View {
     @State private var query = ""
     @State private var notificationsAllowed: Bool?
     @State private var checking = false
-    /// 从设置里重新打开的（已经同步过）
-    private var reopened: Bool { store.settings.lastSync != nil }
+    /// 从设置里重新打开的（或已经同步过）：随时可关闭，不困住用户
+    private var reopened: Bool {
+        store.settings.lastSync != nil || UserDefaults.standard.bool(forKey: "onboardingReopenedFromSettings")
+    }
     @State private var showURL = AppStore.builtInSiteURL == nil
     private let steps = 5
 
@@ -46,7 +48,10 @@ struct OnboardingView: View {
             .overlay(alignment: .trailing) {
                 // 以前设置好过、又从设置里重新打开的：随时可以关掉
                 if reopened {
-                    Button("关闭") { store.settings.onboardingDone = true }
+                    Button("关闭") {
+                        UserDefaults.standard.removeObject(forKey: "onboardingReopenedFromSettings")
+                        store.settings.onboardingDone = true
+                    }
                         .padding(.top, DS.Space.l)
                         .padding(.trailing, DS.Space.l)
                 }
@@ -125,7 +130,7 @@ struct OnboardingView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(DSButtonStyle(kind: .secondary, fullWidth: true))
-                Text("进到「我的分工」那一页后，点右上角「设为同步地址」，网址会自动填到下面。")
+                Text("进到「我的分工」那一页后，点底部栏「设为同步地址」，网址会自动填到下面。")
                     .font(.footnote).foregroundStyle(.secondary)
                 field("② 排班页面网址", text: $store.settings.sourceURL, keyboard: .URL)
             } else {
@@ -260,6 +265,7 @@ struct OnboardingView: View {
             Button(nextTitle) {
                 Haptics.tap()
                 if step == steps - 1 {
+                    UserDefaults.standard.removeObject(forKey: "onboardingReopenedFromSettings")
                     store.settings.onboardingDone = true
                 } else {
                     Task { await next() }

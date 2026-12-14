@@ -15,6 +15,8 @@ struct GroupNoteView: View {
     var changedAt: Date? = nil
     /// 在亮色/深色 hero 卡片上时设为 true，让 diff 配色在彩色背景上也清晰
     var onDarkCard: Bool = false
+    /// 是否显示顶部「刚更新 / 重要变动」胶囊（历史回溯列表已有外层状态栏时可关闭）
+    var showBadge: Bool = true
     @State private var expanded = false
 
     private static let workPreview = 6
@@ -26,7 +28,8 @@ struct GroupNoteView: View {
         cautionBackground: Color = Color.secondary.opacity(0.12),
         previousNote: String? = nil,
         changedAt: Date? = nil,
-        onDarkCard: Bool = false
+        onDarkCard: Bool = false,
+        showBadge: Bool = true
     ) {
         self.group = group
         self.note = note
@@ -34,10 +37,11 @@ struct GroupNoteView: View {
         self.previousNote = previousNote
         self.changedAt = changedAt
         self.onDarkCard = onDarkCard
+        self.showBadge = showBadge
     }
 
-    init(text: String, previousText: String? = nil, changedAt: Date? = nil) {
-        self.init(group: nil, note: text, previousNote: previousText, changedAt: changedAt)
+    init(text: String, previousText: String? = nil, changedAt: Date? = nil, showBadge: Bool = true) {
+        self.init(group: nil, note: text, previousNote: previousText, changedAt: changedAt, showBadge: showBadge)
     }
 
     private var isRecentlyChanged: Bool {
@@ -59,14 +63,20 @@ struct GroupNoteView: View {
         }()
         let cautionDiffs: [GroupNoteDiffLine] = {
             let cur = parts.caution ?? ""
-            if cur.isEmpty && (prevParts?.caution ?? "").isEmpty { return [] }
-            if showDiff, let prevC = prevParts?.caution, !prevC.isEmpty || !cur.isEmpty {
+            let prevC = prevParts?.caution ?? ""
+            if cur.isEmpty && prevC.isEmpty { return [] }
+            if showDiff {
+                if prevC.isEmpty && !cur.isEmpty {
+                    // 原先无注意事项、本次新增注意事项：所有新行标为新增高亮
+                    return GroupNotes.displayLines(cur).map { GroupNoteDiffLine(kind: .added, text: $0) }
+                }
                 return GroupNotes.diff(old: prevC, new: cur)
             }
             return parts.caution.map(GroupNotes.displayLines)?.map { GroupNoteDiffLine(kind: .unchanged, text: $0) } ?? []
         }()
 
         let hasActualDiff = showDiff && (workDiffs.contains { $0.kind != .unchanged } || cautionDiffs.contains { $0.kind != .unchanged })
+        let changeSeverity = hasActualDiff ? GroupNotes.classifyChange(old: previousNote, new: note).severity : .none
         let workPreviewCount: Int = {
             let base = min(workDiffs.count, Self.workPreview)
             // 避免预览刚好截在「新星规划：」这种分组标题行，顺带多展示下面 1 条或收掉孤立标题
@@ -80,18 +90,27 @@ struct GroupNoteView: View {
         let shownCaution = expanded ? cautionDiffs : Array(cautionDiffs.prefix(Self.cautionPreview))
 
         VStack(alignment: .leading, spacing: DS.Space.xs) {
-            if group != nil || hasActualDiff {
+            if group != nil || (hasActualDiff && showBadge) {
                 HStack(spacing: 6) {
                     if let group {
                         Text(group).font(DS.Font.headline)
                     }
-                    if hasActualDiff {
-                        Text("刚更新")
+                    if hasActualDiff && showBadge {
+                        Text(changeSeverity == .highPriority ? "重要变动" : "刚更新")
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background((onDarkCard ? Color.white.opacity(0.24) : DS.Palette.success.opacity(0.16)), in: Capsule())
-                            .foregroundStyle(onDarkCard ? Color.white : DS.Palette.success)
+                            .background(
+                                (changeSeverity == .highPriority
+                                    ? (onDarkCard ? Color.orange.opacity(0.45) : DS.Palette.warning.opacity(0.20))
+                                    : (onDarkCard ? Color.white.opacity(0.24) : DS.Palette.success.opacity(0.16))),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(
+                                changeSeverity == .highPriority
+                                    ? (onDarkCard ? Color.white : DS.Palette.warning)
+                                    : (onDarkCard ? Color.white : DS.Palette.success)
+                            )
                     }
                 }
             }

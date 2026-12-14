@@ -360,12 +360,119 @@ public struct GroupNoteDiffLine: Equatable, Hashable, Sendable {
     }
 }
 
+/// 组别工作内容变动分级（高危关键词触发强提示，常规文案微调静默展示）
+public enum GroupNoteChangeSeverity: String, Codable, Equatable, Sendable {
+    case none
+    case normal
+    case highPriority
+}
+
+/// 组别工作内容历史版本快照（每组保留最近 30 次实质变更，支持按关键词溯源“哪天加的”）
+public struct GroupNoteSnapshot: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: String { "\(group)|\(Int(recordedAt.timeIntervalSince1970))" }
+    public var group: String
+    public var note: String
+    public var previousNote: String?
+    public var recordedAt: Date
+    public var severity: GroupNoteChangeSeverity
+    public var matchedKeywords: [String]
+
+    public init(group: String, note: String, previousNote: String? = nil,
+                recordedAt: Date, severity: GroupNoteChangeSeverity = .normal,
+                matchedKeywords: [String] = []) {
+        self.group = group
+        self.note = note
+        self.previousNote = previousNote
+        self.recordedAt = recordedAt
+        self.severity = severity
+        self.matchedKeywords = matchedKeywords
+    }
+}
+
 /// 各组的工作内容（电脑版网页上「组E　●当日应急……」这样的说明）。
 public enum GroupNotes {
     private static let groupName = try! NSRegularExpression(pattern: #"^组\s*[A-Za-z0-9一二三四五六七八九十]{1,2}$"#)
     static let minLength = 8
+    static let desktopMinLength = 4
     /// 电脑版表格右边那列（注意事项）存在这一行后面，和要做的事分开
     public static let cautionMarker = "【注意事项】"
+    /// 高优先级变动关键词（命中新增/修改行时标为高危变动提醒）
+    public static let highPriorityKeywords: [String] = [
+        "紧急", "变更", "停机", "发射", "严禁", "禁止", "双岗", "故障", "异常",
+        "应急", "临时保障", "重点", "取消", "改期", "延迟", "发令", "注意"
+    ]
+
+    /// 归一化内容指纹：忽略空格与重复项目符号，避免网页纯空白微调误触发「刚更新」或冲毁别组 Diff
+    public static func normalizedFingerprint(_ note: String) -> String {
+        let parts = split(note)
+        func normLines(_ s: String) -> String {
+            displayLines(s).map {
+                $0.replacingOccurrences(of: #"^[•●\s]+"#, with: "", options: .regularExpression)
+                    .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+            }.joined(separator: "\n")
+        }
+        return normLines(parts.work) + "||" + normLines(parts.caution ?? "")
+    }
+
+    /// 判定某组内容变动级别及命中的高危关键词（仅对新增/修改行判定，避免老文案反复误报）
+    public static func classifyChange(old: String?, new: String) -> (severity: GroupNoteChangeSeverity, keywords: [String]) {
+        guard let old, !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return (.none, [])
+        }
+        if normalizedFingerprint(old) == normalizedFingerprint(new) {
+            return (.none, [])
+        }
+        let oldParts = split(old)
+        let newParts = split(new)
+        var changedLines = diff(old: oldParts.work, new: newParts.work)
+            .filter { $0.kind == .added || $0.kind == .changed }
+            .map(\.text)
+        if let newC = newParts.caution, !newC.isEmpty {
+            if let oldC = oldParts.caution, !oldC.isEmpty {
+                changedLines += diff(old: oldC, new: newC)
+                    .filter { $0.kind == .added || $0.kind == .changed }
+                    .map(\.text)
+            } else {
+                changedLines += displayLines(newC)
+            }
+        }
+        let joined = changedLines.joined(separator: "\n")
+        let hits = highPriorityKeywords.filter { joined.contains($0) }
+        return (hits.isEmpty ? .normal : .highPriority, hits)
+    }
+
+    /// 记录一次组别实质变更到历史版本列表（按时间倒序保留最新 limit 条）
+    public static func recordHistory(existing: [GroupNoteSnapshot], group: String,
+                                     old: String?, new: String, at: Date,
+                                     limit: Int = 30) -> [GroupNoteSnapshot] {
+        let cleanNew = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanNew.isEmpty else { return existing }
+        if let latest = existing.first, normalizedFingerprint(latest.note) == normalizedFingerprint(cleanNew) {
+            return existing
+        }
+        let cls = classifyChange(old: old, new: cleanNew)
+        let snap = GroupNoteSnapshot(
+            group: group,
+            note: cleanNew,
+            previousNote: old,
+            recordedAt: at,
+            severity: cls.severity == .none ? .normal : cls.severity,
+            matchedKeywords: cls.keywords
+        )
+        return Array(([snap] + existing).prefix(max(1, limit)))
+    }
+
+    /// 按关键词跨组别检索历史变更（返回命中的快照，按时间新到旧）
+    public static func searchHistory(_ history: [String: [GroupNoteSnapshot]], query: String) -> [GroupNoteSnapshot] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let all = history.values.flatMap { $0 }.sorted { $0.recordedAt > $1.recordedAt }
+        guard !q.isEmpty else { return all }
+        return all.filter {
+            $0.group.lowercased().contains(q)
+                || $0.note.lowercased().contains(q)
+                || ($0.previousNote?.lowercased().contains(q) ?? false)
+        }
+    }
 
     /// 只是一串人名（「何强(4)、郭峰(2)」「组A 何强 郭峰」）：手机版「值班查看」里组别后面跟的是谁，不是这个组干什么
     public static func isNameList(_ text: String, matcher: ShiftMatcher) -> Bool {
@@ -533,6 +640,7 @@ public enum GroupNotes {
         func replace(_ pattern: String, _ with: String) {
             s = s.replacingOccurrences(of: pattern, with: with, options: [.regularExpression, .caseInsensitive])
         }
+        replace(#"<!--[\s\S]*?-->"#, " ")
         replace(#"<(script|style|noscript|template)\b[^>]*>[\s\S]*?</\1\s*>"#, " ")
         replace(#"<(del|s|strike)\b[^>]*>[\s\S]*?</\1\s*>"#, " ")
         // 迭代剥除带 line-through 的内联元素（支持内部嵌套 <b>/<span> 等子标签）
@@ -574,7 +682,7 @@ public enum GroupNotes {
             let work = cells.count > 1 ? cells[1] : ""
             let caution = cells.dropFirst(2).filter { !$0.isEmpty }.joined(separator: "\n")
             let note = ([work] + (caution.isEmpty ? [] : [cautionMarker, caution])).filter { !$0.isEmpty }.joined(separator: "\n")
-            if note.count >= minLength { notes[normalizeGroup(first)] = note }
+            if note.count >= desktopMinLength { notes[normalizeGroup(first)] = note }
         }
         if !notes.isEmpty { return notes }
 
@@ -583,7 +691,7 @@ public enum GroupNotes {
         var current: String?
         var body: [String] = []
         func flush() {
-            if let g = current, body.joined().count >= minLength { notes[normalizeGroup(g)] = body.joined(separator: "\n") }
+            if let g = current, body.joined().count >= desktopMinLength { notes[normalizeGroup(g)] = body.joined(separator: "\n") }
             body = []
         }
         for line in lines {

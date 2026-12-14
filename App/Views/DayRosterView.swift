@@ -169,80 +169,90 @@ struct DayRosterView: View {
                 }
                 .card()
 
-                if rows.isEmpty {
-                    AppEmptyStateCard(
-                        icon: "tablecells",
-                        title: allRows.isEmpty
-                            ? (store.roster.isEmpty ? "暂无全员排班数据" : "这一天暂无排班")
-                            : "当前筛选无匹配结果",
-                        message: allRows.isEmpty
-                            ? (store.roster.isEmpty
-                                ? "同步时 App 会读取「值班查看」全员排班；下拉即可刷新。"
-                                : "只能查看值班网站上已发布排班的日期，可左右滑切换其他日期。")
-                            : "清空搜索关键词或切回「全部」岗位查看完整名单。"
-                    )
-                } else {
-                    ForEach(rows, id: \.post) { row in
-                        let display = ShiftDisplay(raw: row.post, matcher: store.matcher)
-                        let tint = display?.color ?? DS.Palette.accent
-                        let groupKey = row.post.filter { !$0.isWhitespace }.uppercased()
-                        let note = store.groupNotes[groupKey]
-                        let prevNote = store.settings.previousDesktopGroupNotes[groupKey]
-                        let hasMe = row.names.contains { store.isMe($0) }
+                Group {
+                    if rows.isEmpty {
+                        AppEmptyStateCard(
+                            icon: "tablecells",
+                            title: allRows.isEmpty
+                                ? (store.roster.isEmpty ? "暂无全员排班数据" : "这一天暂无排班")
+                                : "当前筛选无匹配结果",
+                            message: allRows.isEmpty
+                                ? (store.roster.isEmpty
+                                    ? "同步时 App 会读取「值班查看」全员排班；下拉即可刷新。"
+                                    : "只能查看值班网站上已发布排班的日期，可左右滑切换其他日期。")
+                                : "清空搜索关键词或切回「全部」岗位查看完整名单。"
+                        )
+                    } else {
+                        ForEach(rows, id: \.post) { row in
+                            let display = ShiftDisplay(raw: row.post, matcher: store.matcher)
+                            let tint = display?.color ?? DS.Palette.accent
+                            let groupKey = row.post.filter { !$0.isWhitespace }.uppercased()
+                            let note = store.groupNotes[groupKey]
+                            let diffCtx = store.desktopNoteDiffContext(for: row.post)
+                            let hasMe = row.names.contains { store.isMe($0) }
 
-                        VStack(alignment: .leading, spacing: DS.Space.s) {
-                            HStack(spacing: DS.Space.xs) {
-                                IconBadge(icon: display?.symbol ?? "pin.fill", color: tint, size: 32)
-                                Text(row.post)
-                                    .font(DS.Font.headline)
-                                if hasMe {
-                                    Chip(text: "我在本岗", color: DS.Palette.accent)
-                                }
-                                Spacer()
-                                Text("\(row.names.count) 人")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
-                                ForEach(row.names, id: \.self) { person in
-                                    let isMe = store.isMe(person)
-                                    NavigationLink {
-                                        MemberScheduleView(name: person)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Avatar(name: person, size: 22)
-                                            Text(person)
-                                                .font(.subheadline.weight(isMe ? .bold : .medium))
-                                                .foregroundStyle(isMe ? .white : .primary)
-                                                .lineLimit(1)
-                                            Spacer(minLength: 0)
-                                        }
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            isMe ? DS.Palette.accent : DS.Palette.surfaceSunken,
-                                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                                        )
+                            VStack(alignment: .leading, spacing: DS.Space.s) {
+                                HStack(spacing: DS.Space.xs) {
+                                    IconBadge(icon: display?.symbol ?? "pin.fill", color: tint, size: 32)
+                                    Text(row.post)
+                                        .font(DS.Font.headline)
+                                    if hasMe {
+                                        Chip(text: "我在本岗", color: DS.Palette.accent)
                                     }
-                                    .buttonStyle(.plain)
+                                    Spacer()
+                                    Text("\(row.names.count) 人")
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
+                                    ForEach(row.names, id: \.self) { person in
+                                        let isMe = store.isMe(person)
+                                        NavigationLink {
+                                            MemberScheduleView(name: person)
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                Avatar(name: person, size: 22)
+                                                Text(person)
+                                                    .font(.subheadline.weight(isMe ? .bold : .medium))
+                                                    .foregroundStyle(isMe ? .white : .primary)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 0)
+                                            }
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 6)
+                                            .background(
+                                                isMe ? DS.Palette.accent : DS.Palette.surfaceSunken,
+                                                in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+
+                                if let note, !note.isEmpty {
+                                    GroupNoteView(
+                                        group: nil,
+                                        note: note,
+                                        previousNote: diffCtx.previous,
+                                        changedAt: diffCtx.changedAt
+                                    )
+                                    .padding(10)
+                                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
                                 }
                             }
-
-                            if let note, !note.isEmpty {
-                                GroupNoteView(
-                                    group: nil,
-                                    note: note,
-                                    previousNote: prevNote,
-                                    changedAt: store.settings.desktopNotesChangedAt
-                                )
-                                .padding(10)
-                                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
-                            }
+                            .card(tint: hasMe ? DS.Palette.accent : nil)
                         }
-                        .card(tint: hasMe ? DS.Palette.accent : nil)
                     }
                 }
+                // 仅在下方排班内容区响应左右划切日，避免滑动顶部岗位筛选胶囊时误切日期
+                .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
+                    withAnimation(DS.Motion.snappy) {
+                        if value.translation.width < -60 { day = day.adding(days: 1) }
+                        if value.translation.width > 60 { day = day.adding(days: -1) }
+                    }
+                })
             }
             .padding(.horizontal, DS.Space.m)
             .padding(.top, DS.Space.s)
@@ -251,7 +261,18 @@ struct DayRosterView: View {
             .frame(maxWidth: .infinity)
         }
         .refreshable {
-            await store.sync(full: false, userInitiated: true, source: "值班表下拉刷新")
+            guard store.canSync else { return }
+            let task = Task { @MainActor in
+                let ok = await store.sync(full: false, userInitiated: true, source: "值班表下拉刷新")
+                if ok && store.settings.syncViaWeb {
+                    _ = await store.readDesktopNotes(mayLogin: true, weeksBack: 0)
+                }
+                return ok
+            }
+            let ok = await task.value
+            guard !Task.isCancelled else { return }
+            ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "已同步全员排班与各组工作内容" : "同步失败"),
+                                    style: ok ? .success : .error)
         }
         .appBackground()
         .navigationTitle("值班表")
@@ -296,13 +317,6 @@ struct DayRosterView: View {
                 }
             }
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
-            guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
-            withAnimation(DS.Motion.snappy) {
-                if value.translation.width < -60 { day = day.adding(days: 1) }
-                if value.translation.width > 60 { day = day.adding(days: -1) }
-            }
-        })
     }
 }
 

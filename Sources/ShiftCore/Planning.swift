@@ -24,7 +24,9 @@ public enum HolidayDutyStats {
                 // 手动纠正过的日子按纠正的算
                 if let value = fixed[day] {
                     if value == WorkloadCounter.Kind.duty.rawValue { duty.append(day) }
-                    if value == WorkloadCounter.Kind.duty.rawValue || value == WorkloadCounter.Kind.regular.rawValue { work += 1 }
+                    if value == WorkloadCounter.Kind.duty.rawValue
+                        || value == WorkloadCounter.Kind.regular.rawValue
+                        || value == WorkloadCounter.Kind.attendance.rawValue { work += 1 }
                     continue
                 }
                 func posts(_ d: DayKey) -> [String] {

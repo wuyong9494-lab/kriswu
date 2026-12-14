@@ -1,3 +1,6 @@
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
 import AppIntents
 import Foundation
 import WidgetKit
@@ -185,6 +188,20 @@ struct ToggleWidgetTaskIntent: AppIntent {
         snapshot.tasks = tasks
         PendingTaskToggles.append(.init(day: day, group: group, key: key, done: tasks[i].done))
         WidgetStore.save(snapshot)
+        #if canImport(ActivityKit)
+        let dayTasks = tasks.filter { $0.day == day }
+        let doneCount = dayTasks.filter(\.done).count
+        let nextUndone = dayTasks.first(where: { !$0.done })
+        for activity in Activity<DutyAttributes>.activities where activity.attributes.day == day && activity.activityState == .active {
+            var nextState = activity.content.state
+            nextState.tasksDone = doneCount
+            nextState.tasksTotal = dayTasks.count
+            nextState.nextTask = nextUndone?.title
+            nextState.nextTaskGroup = nextUndone?.group
+            nextState.nextTaskKey = nextUndone?.key
+            await activity.update(ActivityContent(state: nextState, staleDate: nextState.end))
+        }
+        #endif
         NotificationCenter.default.post(name: .pendingTaskToggles, object: nil)
         return .result()
     }

@@ -26,8 +26,6 @@ enum NotificationService {
         var voiceFiles = Set<String>()
         var requests: [UNNotificationRequest] = []
         let store = AppStore.shared
-        let avatars = false
-        if avatars { await ShiftNotificationAvatar.clearDonations() }
         for n in plan {
             let content = UNMutableNotificationContent()
             content.title = n.title
@@ -56,10 +54,7 @@ enum NotificationService {
             let when = DateComponents(calendar: Calendar(identifier: .gregorian), year: n.day.year, month: n.day.month,
                                       day: n.day.day, hour: n.time.hour, minute: n.time.minute)
             let trigger = UNCalendarNotificationTrigger(dateMatching: when, repeats: false)
-            let final: UNNotificationContent = avatars
-                ? await ShiftNotificationAvatar.apply(to: content, icon: store.iconName(for: store.shift(on: about)))
-                : content
-            requests.append(UNNotificationRequest(identifier: n.id, content: final, trigger: trigger))
+            requests.append(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger))
         }
         // 已经有更新的一次在排队：这次的内容过时了，不要替换
         if Task.isCancelled { return }
@@ -98,6 +93,7 @@ enum NotificationService {
                 || $0.hasPrefix("schedule-changed-")
                 || $0.hasPrefix("favorites-")
                 || $0.hasPrefix("roster-edits-")
+                || $0.hasPrefix("group-note-urgent-")
                 || $0 == "sync-stale"
                 || $0 == "sync-health"
                 || $0 == "sync-anomaly"
@@ -153,24 +149,33 @@ enum NotificationService {
                                                     trigger: UNCalendarNotificationTrigger(dateMatching: c, repeats: false)))
     }
 
-    /// 周一早上 9 点提醒我在新版「部门周工作台」里还有哪些待推进事项（周会前看一眼进展）。
-    /// 工作台数据一变、重排提醒时重新登记；没有就取消。每周重复触发，确保 App 一周没打开也照常提醒。
-    static func scheduleMeetingReminder(_ titles: [String]) async {
+    /// 下一个周一早上 9 点提醒我在新版「部门周工作台」里还有哪些待推进事项（单次触发，避免旧任务列表每周循环播报）。
+    static func scheduleMeetingReminder(_ titles: [String], fireDate: Date? = nil) async {
         let id = "meeting-mine"
         guard !titles.isEmpty else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return
         }
+        let targetDate = fireDate ?? nextMondayMorning(after: Date())
         let content = UNMutableNotificationContent()
         content.title = "📋 本周部门周工作台还有 \(titles.count) 项待推进"
         content.body = titles.prefix(3).map { "· " + $0 }.joined(separator: "\n")
             + (titles.count > 3 ? "\n· 还有 \(titles.count - 3) 项" : "")
         content.sound = .default
         content.userInfo = ["route": "weeklyPlanner"]
-        var comps = DateComponents(calendar: Calendar(identifier: .gregorian), timeZone: Calendar.app.timeZone, hour: 9, minute: 0, weekday: 2)
+        var comps = Calendar.app.dateComponents([.year, .month, .day, .hour, .minute], from: targetDate)
         comps.calendar = Calendar(identifier: .gregorian)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
         try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+    }
+
+    /// 计算下一个（或今天 9 点前的）周一 09:00
+    static func nextMondayMorning(after now: Date, calendar: Calendar = .app) -> Date {
+        let target = DateComponents(hour: 9, minute: 0, weekday: 2)
+        if let next = calendar.nextDate(after: now, matching: target, matchingPolicy: .nextTime) {
+            return next
+        }
+        return now.addingTimeInterval(7 * 86_400)
     }
 
     /// 每天到点提醒发数传计划：登记未来 7 天滚动提醒（今天已发则跳过今天），避免数天未开 App 漏提醒

@@ -162,6 +162,7 @@ struct WeekRosterView: View {
     @State private var postFilter: DayRosterView.PostFilter = .all
     @State private var selectedMember: String?
     @State private var editingDay: DayKey?
+    @State private var viewingRosterDay: DayKey?
     @State private var shareImageURL: URL?
     @State private var showingShareSheet = false
 
@@ -235,7 +236,13 @@ struct WeekRosterView: View {
                         days: days,
                         names: names,
                         onTapMember: { selectedMember = $0 },
-                        onTapDay: { editingDay = $0 }
+                        onTapCell: { member, day in
+                            if let member, store.isMe(member) {
+                                editingDay = day
+                            } else {
+                                viewingRosterDay = day
+                            }
+                        }
                     )
                     .card(padding: DS.Space.s)
                     .padding(.horizontal, DS.Space.m)
@@ -249,6 +256,9 @@ struct WeekRosterView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { selectedMember != nil }, set: { if !$0 { selectedMember = nil } })) {
             if let name = selectedMember { MemberScheduleView(name: name) }
+        }
+        .navigationDestination(isPresented: Binding(get: { viewingRosterDay != nil }, set: { if !$0 { viewingRosterDay = nil } })) {
+            if let day = viewingRosterDay { DayRosterView(day: day) }
         }
         .sheet(item: $editingDay) { DayEditor(day: $0) }
         .sheet(isPresented: $showingShareSheet) {
@@ -324,13 +334,13 @@ struct WeekRosterView: View {
     }
 }
 
-/// 左列固定人名 + 右侧 7 天横向平滑滚动矩阵（点人名看个人排班，点日期看当天详情）
+/// 左列固定人名 + 右侧 7 天横向平滑滚动矩阵（点人名看个人排班，点自己那行看个人详情，点同事或表头日期看当天全员分工）
 private struct StickyWeekMatrix: View {
     @EnvironmentObject private var store: AppStore
     let days: [DayKey]
     let names: [String]
     let onTapMember: (String) -> Void
-    let onTapDay: (DayKey) -> Void
+    let onTapCell: (String?, DayKey) -> Void
 
     private let rowHeight: CGFloat = 36
     private let headerHeight: CGFloat = 36
@@ -341,7 +351,7 @@ private struct StickyWeekMatrix: View {
         let today = DayKey.today
         HStack(alignment: .top, spacing: 0) {
             // 左侧固定姓名列
-            VStack(alignment: .leading, spacing: DS.Space.xxs) {
+            LazyVStack(alignment: .leading, spacing: DS.Space.xxs) {
                 Text("人员")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -372,12 +382,12 @@ private struct StickyWeekMatrix: View {
 
             // 右侧 7 天可横滑列
             ScrollView(.horizontal, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                LazyVStack(alignment: .leading, spacing: DS.Space.xxs) {
                     HStack(spacing: DS.Space.xxs) {
                         ForEach(days, id: \.self) { d in
                             Button {
                                 Haptics.tap()
-                                onTapDay(d)
+                                onTapCell(nil, d)
                             } label: {
                                 VStack(spacing: 0) {
                                     Text(d.weekdayText).font(.caption2)
@@ -399,7 +409,7 @@ private struct StickyWeekMatrix: View {
                                 let type = raw.flatMap(store.matcher.match)
                                 Button {
                                     Haptics.tap()
-                                    onTapDay(d)
+                                    onTapCell(name, d)
                                 } label: {
                                     Text(raw.map(store.matcher.displayName) ?? "")
                                         .font(DS.Font.caption)

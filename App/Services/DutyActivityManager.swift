@@ -54,8 +54,17 @@ enum DutyActivityManager {
                                    nextTaskGroup: nextEntry?.group, nextTaskKey: nextEntry?.key))
     }
 
+    private static let shownDayKey = "dutyActivityShownDay"
+    private static let shownTimeKey = "dutyActivityShownAt"
+
+    private static func clearCooldown() {
+        UserDefaults.standard.removeObject(forKey: shownDayKey)
+        UserDefaults.standard.removeObject(forKey: shownTimeKey)
+    }
+
     /// End every duty Live Activity immediately (external-account boundary / sign-out).
     static func endAll() {
+        clearCooldown()
         for activity in Activity<DutyAttributes>.activities {
             let id = activity.id
             Task { await endActivity(id: id) }
@@ -71,30 +80,39 @@ enum DutyActivityManager {
         let target = enabled && ActivityAuthorizationInfo().areActivitiesEnabled
             ? current(schedule: schedule, matcher: matcher) : nil
         var showing = false
+        var replacedPost = false
         for activity in Activity<DutyAttributes>.activities {
-            if let target, activity.attributes.day == target.day.description, activity.activityState == .active {
+            if let target,
+               activity.attributes.day == target.day.description,
+               activity.attributes.post == target.post,
+               activity.activityState == .active {
                 showing = true
                 if activity.content.state != target.state {
                     let id = activity.id, state = target.state
                     Task { await updateActivity(id: id, state: state) }
                 }
             } else {
+                if let target, activity.attributes.day == target.day.description, activity.attributes.post != target.post {
+                    replacedPost = true
+                }
                 let id = activity.id
                 Task { await endActivity(id: id) }
             }
         }
+        if !enabled || target == nil || replacedPost {
+            clearCooldown()
+        }
         // 你划掉了就不再弹出来；系统显示满 8 小时收起后，再打开 App 时重新显示（夜里那段也能看到）
-        let dayKey = "dutyActivityShownDay", timeKey = "dutyActivityShownAt"
         guard let target, !showing, UIApplication.shared.applicationState == .active else { return }
-        if UserDefaults.standard.string(forKey: dayKey) == target.day.description,
-           let shown = UserDefaults.standard.object(forKey: timeKey) as? Date,
+        if UserDefaults.standard.string(forKey: shownDayKey) == target.day.description,
+           let shown = UserDefaults.standard.object(forKey: shownTimeKey) as? Date,
            Date().timeIntervalSince(shown) < 8 * 3600 { return }
         if (try? Activity.request(attributes: DutyAttributes(day: target.day.description, post: target.post),
                                   content: ActivityContent(state: target.state, staleDate: target.state.end),
                                   pushType: nil)) != nil {
             // 只有系统确实创建了活动才记展示时间；失败不能阻止之后 8 小时内重试。
-            UserDefaults.standard.set(target.day.description, forKey: dayKey)
-            UserDefaults.standard.set(Date(), forKey: timeKey)
+            UserDefaults.standard.set(target.day.description, forKey: shownDayKey)
+            UserDefaults.standard.set(Date(), forKey: shownTimeKey)
         }
     }
 

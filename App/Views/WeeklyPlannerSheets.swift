@@ -284,12 +284,16 @@ struct WeeklyWorkEditorSheet: View {
                             .tint(WeeklyPlannerStyle.color(for: status))
                             .accessibilityLabel("完成进度百分比")
                             .onChange(of: progress) { newVal in
-                                if Int(newVal) >= 100 && status != .completed && status != .stopped {
+                                let pct = Int(newVal.rounded())
+                                if pct >= 100 && status != .completed && status != .stopped {
                                     status = .completed
                                     if !hasCompletedDate {
                                         hasCompletedDate = true
                                         completedDate = Date()
                                     }
+                                } else if pct < 100 && status == .completed {
+                                    status = .inProgress
+                                    hasCompletedDate = false
                                 }
                             }
                         HStack(spacing: DS.Space.xs) {
@@ -302,6 +306,9 @@ struct WeeklyWorkEditorSheet: View {
                                             hasCompletedDate = true
                                             completedDate = Date()
                                         }
+                                    } else if status == .completed {
+                                        status = .inProgress
+                                        hasCompletedDate = false
                                     }
                                 }
                                 .font(.caption.weight(.semibold))

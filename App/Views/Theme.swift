@@ -802,6 +802,7 @@ struct CountUpText: View {
 
 /// 顶部导航栏统一的「返回工作区首页」按钮
 struct WorkspaceHomeButton: View {
+    var accessibilityID: String = "duty.nav.returnHome"
     let action: () -> Void
 
     var body: some View {
@@ -816,7 +817,52 @@ struct WorkspaceHomeButton: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("返回工作区首页")
-        .accessibilityIdentifier("duty.nav.returnHome")
+        .accessibilityIdentifier(accessibilityID)
+    }
+}
+
+/// 响应式的流式自动换行布局（iOS 16+ 原生 Layout，避免 375pt 小屏或大字号溢出截断）
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var rowSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + rowSpacing
+                rowHeight = 0
+            }
+            usedWidth = max(usedWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+        }
+        return CGSize(width: min(usedWidth, maxWidth), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + rowSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+        }
     }
 }
 

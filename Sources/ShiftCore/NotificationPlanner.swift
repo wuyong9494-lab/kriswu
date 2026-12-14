@@ -45,8 +45,8 @@ public struct NotificationPlanner: Sendable {
     public var dutyStart = ClockTime(hour: 8, minute: 30)
     public var dutyLeadMinutes = 0
 
-    /// iOS 最多保留 64 条待发通知；还要给签名到期、很久没同步、排班变动等几条留位置。
-    public static let maxPending = 56
+    /// iOS 最多保留 64 条待发通知；需为 7 条过境计划滚动提醒 + 周会/签名到期/同步滞后/即时通知留出充足配额，避免超出 64 条被系统静默丢弃。
+    public static let maxPending = 48
 
     public init(morning: ClockTime?, evening: ClockTime?, notifyWhenEmpty: Bool,
                 matcher: ShiftMatcher, calendar: Calendar = .current) {

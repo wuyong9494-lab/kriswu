@@ -216,13 +216,33 @@ struct MemberScheduleView: View {
 
             // 我 vs 他 14 天双人同屏对照
             if showCompare {
+                let singleRoster: Roster = [name: store.roster[name] ?? [:]]
+                let profiles = Array(store.settings.profiles.values)
                 Section {
                     ForEach(compareDays, id: \.self) { d in
                         let myRaw = store.shift(on: d)
                         let theirRaw = store.roster[name]?[d]
-                        let bothOff = store.publishedDays.contains(d) && isOff(store.myRosterName ?? "", d, me: store.myRosterName) && isOff(name, d, me: store.myRosterName)
-                        let canSwapToThem = myRaw.map { !DayRules.posts($0, matcher: store.matcher).isEmpty } == true
-                            && DayRules.canCover(theirRaw, matcher: store.matcher)
+                        let isPublished = store.publishedDays.contains(d)
+                        let bothOff = isPublished && isOff(store.myRosterName ?? "", d, me: store.myRosterName) && isOff(name, d, me: store.myRosterName)
+                        let canSwapToThem: Bool = {
+                            guard isPublished,
+                                  let myRaw,
+                                  !DayRules.posts(myRaw, matcher: store.matcher).isEmpty else { return false }
+                            return !SwapFinder.candidates(
+                                day: d,
+                                myPost: myRaw,
+                                mine: store.mySchedule,
+                                roster: singleRoster,
+                                records: store.settings.swapRecords,
+                                matcher: store.matcher,
+                                isMe: store.isMe,
+                                calendar: .app,
+                                today: today,
+                                publishedDays: store.publishedDays,
+                                profiles: profiles,
+                                sitePeople: store.settings.sitePeople
+                            ).isEmpty
+                        }()
                         NavigationLink {
                             if canSwapToThem {
                                 SwapHelperView(day: d)

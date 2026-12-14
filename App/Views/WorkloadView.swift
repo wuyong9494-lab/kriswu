@@ -3,6 +3,7 @@ import SwiftUI
 /// 每个人一个月的工作量：上班天数、各组各几天、休息几天（数据来自同步读到的全员排班）。
 struct WorkloadView: View {
     var embedded: Bool = false
+    var onExportChange: ((StatsHubExport) -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @State private var year = DayKey.today.year
     @State private var month = DayKey.today.month
@@ -69,8 +70,40 @@ struct WorkloadView: View {
     }
 
     var body: some View {
+        let today = DayKey.today
+        let canGoForward = (year, month) < (today.year, today.month)
         let report = store.workload(year: year, month: month)
         let matches = people(report)
+        listContent(report: report, matches: matches, canGoForward: canGoForward)
+            .task(id: "\(year)-\(month)-\(store.dataRevision)-\(today)") {
+                let file = store.workloadCSVFile(year: year, month: month)
+                monthFile = file
+                onExportChange?(StatsHubExport(text: report.text, csvURL: file))
+            }
+            .modifier(ConditionalSearchable(enabled: !embedded, text: $query, prompt: "搜姓名或拼音"))
+            .appList()
+            .navigationDestination(isPresented: Binding(get: { toolIndex != nil }, set: { if !$0 { toolIndex = nil } })) {
+                if let i = toolIndex { tools[i].destination }
+            }
+            .navigationTitle(embedded ? "统计与洞察" : "工作量统计")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !embedded {
+                    ToolbarItem(placement: .primaryAction) {
+                        NavigationLink {
+                            FairnessView()
+                        } label: {
+                            Label("均衡分析", systemImage: "scalemass")
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        ShareLink(item: report.text) { Label("分享", systemImage: "square.and.arrow.up") }
+                    }
+                }
+            }
+    }
+
+    private func listContent(report: AppStore.Workload, matches: [PersonWorkload], canGoForward: Bool) -> some View {
         List {
             if !ChinaHolidays.knownYears.contains(year) {
                 Label("App 里还没有 \(year) 年的法定节假日，假期会被当成工作日算，请更新 App", systemImage: "exclamationmark.triangle")
@@ -78,7 +111,8 @@ struct WorkloadView: View {
                     .foregroundStyle(.orange)
             }
             Section {
-                PeriodPager(caption: "\(year)年", title: "\(month)月", back: { move(-1) }, forward: { move(1) })
+                PeriodPager(caption: "\(year)年", title: "\(month)月", canGoForward: canGoForward,
+                            back: { move(-1) }, forward: { move(1) })
                 if let first = report.days.first, let last = report.days.last {
                     HStack(spacing: DS.Space.xs) {
                         Chip(text: "\(report.days.count) 天", color: .secondary, icon: "calendar")
@@ -97,7 +131,7 @@ struct WorkloadView: View {
                 }
             }
             if report.days.isEmpty {
-                AppEmptyStateCard(icon: "calendar", title: "本月暂无已读取的排班", message: "可切换月份或从右上角菜单补读历史排班。")
+                AppEmptyStateCard(icon: "calendar", title: "本月暂无已读取的排班", message: "可切换月份或在下方「补读电脑版历史排班」补读历史排班。")
                     .listRowBackground(Color.clear)
             }
             GroupAttendanceSection(people: report.people)
@@ -183,6 +217,25 @@ struct WorkloadView: View {
             }
             if !report.people.isEmpty {
                 Section {
+                    if embedded {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                            TextField("搜姓名或拼音", text: $query)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            if !query.isEmpty {
+                                Button {
+                                    query = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("清除搜索")
+                            }
+                        }
+                    }
                     Picker("排序", selection: $sort) {
                         ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -221,28 +274,6 @@ struct WorkloadView: View {
                 }
             }
         }
-        .task(id: "\(year)-\(month)-\(store.dataRevision)") { monthFile = store.workloadCSVFile(year: year, month: month) }
-        .searchable(text: $query, prompt: "搜姓名或拼音")
-        .appList()
-        .navigationDestination(isPresented: Binding(get: { toolIndex != nil }, set: { if !$0 { toolIndex = nil } })) {
-            if let i = toolIndex { tools[i].destination }
-        }
-        .navigationTitle(embedded ? "统计与洞察" : "工作量统计")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !embedded {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink {
-                        FairnessView()
-                    } label: {
-                        Label("均衡分析", systemImage: "scalemass")
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: report.text) { Label("分享", systemImage: "square.and.arrow.up") }
-                }
-            }
-        }
     }
 
     /// 「值班 2 · 日常 8 · 休息 3 · 节假日放假 7」：只写不是 0 的（节假日上班和节假日放假分开算，不是其中的一部分）
@@ -262,26 +293,36 @@ struct WorkloadView: View {
     }
 }
 
-/// 一行放不下自动换行的小标签。
+private struct ConditionalSearchable: ViewModifier {
+    let enabled: Bool
+    @Binding var text: String
+    let prompt: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $text, prompt: prompt)
+        } else {
+            content
+        }
+    }
+}
+
+/// 一行放不下自动换行的小标签（基于 iOS 16+ 原生 FlowLayout，自适应 375pt 小屏与无障碍大字号）。
 private struct FlowChips: View {
     @EnvironmentObject private var store: AppStore
     let items: [(text: String, raw: String)]
 
     var body: some View {
-        // iOS 16 没有现成的流式布局：每行最多 4 个
-        let rows = stride(from: 0, to: items.count, by: 4).map { Array(items[$0..<min($0 + 4, items.count)]) }
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(rows.indices, id: \.self) { r in
-                HStack(spacing: 6) {
-                    ForEach(rows[r], id: \.text) { item in
-                        let display = ShiftDisplay(raw: item.raw, matcher: store.matcher)
-                        Text(item.text)
-                            .font(.footnote)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background((display?.color ?? .gray).opacity(0.18), in: Capsule())
-                    }
-                }
+        FlowLayout(spacing: 6, rowSpacing: 6) {
+            ForEach(items, id: \.text) { item in
+                let display = ShiftDisplay(raw: item.raw, matcher: store.matcher)
+                Text(item.text)
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background((display?.color ?? .gray).opacity(0.18), in: Capsule())
             }
         }
     }

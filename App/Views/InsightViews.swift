@@ -74,7 +74,7 @@ struct DataCheckView: View {
         switch kind {
         case .noRestAfterDuty: return "值完遥测后的工作日网站上什么都没写，现在按上班算。对一下网站：真的写了休息，说明 App 没读到，点「这天其实休息」改过来，再截图告诉我；确实上班了就点「确实上班了」。"
         case .thinDay: return "这天读到的人比平时少一半以上，可能网页没加载完。下拉刷新或在工作量统计里「从电脑版网页读取」再读一次。"
-        case .unknownPost: return "这些写法 App 不认识，按日常班算。如果其实是休息、请假之类，到「设置 › 显示 › 班次」里把它加到「休息」的关键字里。"
+        case .unknownPost: return "这些写法 App 不认识，按日常班算。如果其实是休息、请假之类，管理员可在「设置 › 外观与显示 › 班次类型与颜色」里把它加到「休息」的关键字里。"
         }
     }
 }
@@ -110,72 +110,78 @@ struct WorkloadRulesView: View {
 
     var body: some View {
         Form {
-            Group {
-                if !store.canEdit { Section { ReadOnlyNotice() } }
+            if !store.canEdit { Section { ReadOnlyNotice() } }
+            Section {
+                Toggle("只改以后，以前的日子还按原来的规则", isOn: $onlyFuture)
+                if onlyFuture {
+                    DatePicker("从这天起生效", selection: $effective, displayedComponents: .date)
+                }
+            } header: {
+                Text("改动生效时间")
+            } footer: {
+                Text("单位规则变了时用：比如从下个月 1 号起换计算方法，以前月份的统计不受影响。关掉后所有日子都按新规则重算。")
+            }
+            .disabled(!store.canEdit)
+
+            Section {
+                Toggle("周六是正常工作日（法定节假日除外）", isOn: $store.settings.saturdayIsWorkday)
+                Toggle("工作日没排岗位、也没写休息算上班", isOn: rule(\.blankWorkdayIsWork))
+                Toggle("调度只算排班表上有名字的日子", isOn: rule(\.dispatchScheduleOnly))
+            } footer: {
+                Text("工作日是周一到周六（周六可以关掉），法定节假日除外，调休上班的周日也算。工作日没排岗位、也没写休息的日子：除了调度，不管轮不轮组别都是正常上班，算工作量；调度只算排班表上有名字的日子。谁是调度看「人员档案」，没建档案的按最近三个月的排班认。「没排岗位算上班」关掉后，这些日子都显示「没排班」，不算上班也不算工作量。")
+            }
+            .disabled(!store.canEdit)
+
+            Section {
+                Label("休息、调休、请假、「值班交接前」一律不算工作量", systemImage: "bed.double.fill")
+            } header: {
+                Text("休息")
+            } footer: {
+                Text("统一规则：网站上写了休息、调休、请假的，以及「值班交接前」一列的人（前一天值了遥测），不管节假日还是平时都算休息，不算工作量。只有一种例外：假期里（不是假期最后一天）值了遥测，第二天还在假期里休息的那一天，不算工作量，但算上班天数，也算进节假日上班。出差算工作量。")
+            }
+
+            if !store.settings.ruleHistory.isEmpty {
                 Section {
-                    Toggle("只改以后，以前的日子还按原来的规则", isOn: $onlyFuture)
-                    if onlyFuture {
-                        DatePicker("从这天起生效", selection: $effective, displayedComponents: .date)
+                    ForEach(Array(store.settings.ruleHistory.enumerated()), id: \.offset) { _, v in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(v.until.dateText) 以前").font(.subheadline.weight(.semibold))
+                            Text(describe(v.rules)).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
+                    ConfirmButton(title: "清除历史，所有日子都按现在的规则", message: "以前的日子也会按现在的规则重新算工作量，不能恢复。") {
+                        store.settings.ruleHistory = []
+                    }
+                    .disabled(!store.canEdit)
                 } header: {
-                    Text("改动生效时间")
-                } footer: {
-                    Text("单位规则变了时用：比如从下个月 1 号起换计算方法，以前月份的统计不受影响。关掉后所有日子都按新规则重算。")
-                }
-                Section {
-                    Toggle("周六是正常工作日（法定节假日除外）", isOn: $store.settings.saturdayIsWorkday)
-                    Toggle("工作日没排岗位、也没写休息算上班", isOn: rule(\.blankWorkdayIsWork))
-                    Toggle("调度只算排班表上有名字的日子", isOn: rule(\.dispatchScheduleOnly))
-                } footer: {
-                    Text("工作日是周一到周六（周六可以关掉），法定节假日除外，调休上班的周日也算。工作日没排岗位、也没写休息的日子：除了调度，不管轮不轮组别都是正常上班，算工作量；调度只算排班表上有名字的日子。谁是调度看「人员档案」，没建档案的按最近三个月的排班认。「没排岗位算上班」关掉后，这些日子都显示「没排班」，不算上班也不算工作量。")
-                }
-                Section {
-                    Label("休息、调休、请假、「值班交接前」一律不算工作量", systemImage: "bed.double.fill")
-                } header: {
-                    Text("休息")
-                } footer: {
-                    Text("统一规则：网站上写了休息、调休、请假的，以及「值班交接前」一列的人（前一天值了遥测），不管节假日还是平时都算休息，不算工作量。只有一种例外：假期里（不是假期最后一天）值了遥测，第二天还在假期里休息的那一天，不算工作量，但算上班天数，也算进节假日上班。出差算工作量。")
-                }
-                if !store.settings.ruleHistory.isEmpty {
-                    Section {
-                        ForEach(Array(store.settings.ruleHistory.enumerated()), id: \.offset) { _, v in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(v.until.dateText) 以前").font(.subheadline.weight(.semibold))
-                                Text(describe(v.rules)).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        ConfirmButton(title: "清除历史，所有日子都按现在的规则", message: "以前的日子也会按现在的规则重新算工作量，不能恢复。") {
-                            store.settings.ruleHistory = []
-                        }
-                    } header: {
-                        Text("以前的规则")
-                    }
-                }
-                Section {
-                    NavigationLink {
-                        PeopleProfilesView()
-                    } label: {
-                        LabeledContent("人员档案", value: "\(store.settings.profiles.count) 人已建")
-                    }
-                    NavigationLink {
-                        RotationMembersView()
-                    } label: {
-                        LabeledContent("没排班不算上班的人", value: store.settings.scheduleOnlyMembers.isEmpty ? "调度" : "调度 + \(store.settings.scheduleOnlyMembers.count) 人")
-                    }
-                    LabeledContent("手动改过的日子", value: "\(store.settings.workloadOverrides.values.map(\.count).reduce(0, +)) 天")
-                    if !store.settings.workloadOverrides.isEmpty {
-                        ConfirmButton(title: "清除全部手动修改", message: "所有人、所有日子的手动修改都会删掉，改回按规则算，不能恢复。") {
-                            store.settings.workloadOverrides = [:]
-                        }
-                    }
-                } footer: {
-                    Text("在每个人的每日明细里长按某一天可以手动改。")
-                }
-                Section {
-                    ConfirmButton(title: "恢复默认规则", message: "现在的规则设置会改回默认。", role: nil) { apply(WorkloadRules()) }
+                    Text("以前的规则")
                 }
             }
-            // 只读时按钮、输入框不能用，但页面照样能滚动（整个列表 disabled 会连滚动都禁掉）
+
+            Section {
+                NavigationLink {
+                    PeopleProfilesView()
+                } label: {
+                    LabeledContent("人员档案", value: "\(store.settings.profiles.count) 人已建")
+                }
+                NavigationLink {
+                    RotationMembersView()
+                } label: {
+                    LabeledContent("没排班不算上班的人", value: store.settings.scheduleOnlyMembers.isEmpty ? "调度" : "调度 + \(store.settings.scheduleOnlyMembers.count) 人")
+                }
+                LabeledContent("手动改过的日子", value: "\(store.settings.workloadOverrides.values.map(\.count).reduce(0, +)) 天")
+                if !store.settings.workloadOverrides.isEmpty {
+                    ConfirmButton(title: "清除全部手动修改", message: "所有人、所有日子的手动修改都会删掉，改回按规则算，不能恢复。") {
+                        store.settings.workloadOverrides = [:]
+                    }
+                    .disabled(!store.canEdit)
+                }
+            } footer: {
+                Text("在每个人的每日明细里长按某一天可以手动改。")
+            }
+
+            Section {
+                ConfirmButton(title: "恢复默认规则", message: "现在的规则设置会改回默认。", role: nil) { apply(WorkloadRules()) }
+            }
             .disabled(!store.canEdit)
         }
         .appList()
@@ -237,12 +243,13 @@ struct YearSummaryCard: View {
     let holidayDuty: Int
     let rank: Int
     let total: Int
+    var fixedWidth: CGFloat? = nil
 
     var body: some View {
         let busiest = months.max { $0.work < $1.work }
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: "\(year) 年 · \(me.name)").font(.title2.bold())
-            Grid(alignment: .leading, horizontalSpacing: DS.Space.l, verticalSpacing: DS.Space.s) {
+            Grid(alignment: .leading, horizontalSpacing: DS.Space.m, verticalSpacing: DS.Space.s) {
                 GridRow {
                     stat("\(me.workDays)", "天工作量")
                     stat("\(me.dutyDays)", "次遥测")
@@ -257,15 +264,17 @@ struct YearSummaryCard: View {
             if let busiest, busiest.work > 0 {
                 Text("最忙的是 \(busiest.month) 月，上了 \(busiest.work) 天").font(.headline)
             }
-            // 每月工作量的小柱子
+            // 每月工作量的小柱子（自适应宽度，避免 375pt 小屏溢出）
             HStack(alignment: .bottom, spacing: 4) {
                 let top = max(1, months.map(\.work).max() ?? 1)
                 ForEach(months, id: \.month) { m in
                     VStack(spacing: 2) {
                         RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(0.8))
-                            .frame(width: 16, height: CGFloat(m.work) / CGFloat(top) * 80 + 2)
+                            .frame(maxWidth: 16, minHeight: 2)
+                            .frame(height: CGFloat(m.work) / CGFloat(top) * 80 + 2)
                         Text("\(m.month)").font(.system(size: 9))
                     }
+                    .frame(maxWidth: .infinity)
                 }
             }
             if total > 1 {
@@ -275,8 +284,9 @@ struct YearSummaryCard: View {
             if !posts.isEmpty { Text(posts).font(.footnote).foregroundStyle(.secondary) }
             Text("值班提醒").font(.caption2).foregroundStyle(.secondary)
         }
-        .padding(24)
-        .frame(width: 360, alignment: .leading)
+        .padding(20)
+        .frame(width: fixedWidth, alignment: .leading)
+        .frame(maxWidth: fixedWidth == nil ? 360 : nil, alignment: .leading)
         .background(LinearGradient(colors: [Color(hex: "#E8F4FF"), Color(hex: "#FFF6E5")],
                                    startPoint: .topLeading, endPoint: .bottomTrailing))
         .foregroundStyle(Color.black)
@@ -312,18 +322,27 @@ struct YearSummaryView: View {
                 }
             }
             .padding()
+            .frame(maxWidth: .infinity)
         }
         .appList()
         .navigationTitle("年度总结")
         .navigationBarTitleDisplayMode(.inline)
-        .task { build() }
+        .task(id: "\(year)-\(store.dataRevision)") { build() }
     }
 
     @MainActor
     private func build() {
-        guard let me = store.myRosterName else { return }
+        guard let me = store.myRosterName else {
+            card = nil
+            image = nil
+            return
+        }
         let report = store.workload(year: year, month: nil)
-        guard let mine = report.people.first(where: { $0.name == me }) else { return }
+        guard let mine = report.people.first(where: { $0.name == me }) else {
+            card = nil
+            image = nil
+            return
+        }
         let months = (1...12).map { m -> (month: Int, work: Int) in
             let days = report.days.filter { $0.month == m }
             let w = WorkloadCounter.count(roster: [me: store.roster[me] ?? [:]], days: days, matcher: store.matcher,
@@ -333,9 +352,9 @@ struct YearSummaryView: View {
         let holidayDuty = HolidayDutyStats.count(roster: [me: store.roster[me] ?? [:]], days: Set(report.days),
                                                  matcher: store.matcher).first?.dutyDays ?? 0
         let rank = (report.people.firstIndex { $0.name == me } ?? 0) + 1
-        let c = YearSummaryCard(year: year, me: mine, months: months, holidayDuty: holidayDuty, rank: rank, total: report.people.count)
-        card = c
-        let renderer = ImageRenderer(content: c)
+        card = YearSummaryCard(year: year, me: mine, months: months, holidayDuty: holidayDuty, rank: rank, total: report.people.count)
+        let exportCard = YearSummaryCard(year: year, me: mine, months: months, holidayDuty: holidayDuty, rank: rank, total: report.people.count, fixedWidth: 360)
+        let renderer = ImageRenderer(content: exportCard)
         renderer.scale = 3
         image = renderer.uiImage.map { Image(uiImage: $0) }
     }

@@ -59,7 +59,7 @@ extension AppStore {
             if settings.calendarSync {
                 var predicted: [DayKey: String] = [:]
                 if let turn = myDutyTurn(), !turn.scheduled, let day = turn.day, mine[day] == nil { predicted[day] = "遥测（预测）" }
-                CalendarSync.sync(mine, matcher: matcher, predicted: predicted)
+                await CalendarSync.syncAsync(mine, matcher: matcher, predicted: predicted)
             }
             // 值遥测那天早上的闹钟（iOS 26 起；关着就全部取消）
             if DutyAlarms.isSupported {
@@ -149,8 +149,8 @@ extension AppStore {
     func updateWidget() {
         // 演示的虚构数据不写给小组件（手机上原来的小组件内容留着）
         guard !Self.isDemo else { return }
-        // 小组件上勾过、App 还没合并的先合并，免得后台刷新时用旧的勾选把小组件上的勾冲掉
-        applyPendingTaskToggles()
+        // 小组件上勾过、App 还没合并的先合并，但 notifyWidget: false 避免下面紧接着再刷一次 WidgetKit 形成递归 2× 刷新
+        applyPendingTaskToggles(notifyWidget: false)
         let today = DayKey.today
         let offType = matcher.match("无分工")
         let offHex = offType?.colorHex ?? "#7ED321"
@@ -158,6 +158,8 @@ extension AppStore {
         let days = (-1...31).compactMap { offset -> WidgetDay? in
             let day = today.adding(days: offset)
             guard let raw = shift(on: day) else {
+                // 管理者没有个人班次，不把已同步日期误标为绿色「无分工」
+                guard role != .manager else { return nil }
                 // 取到过、但没给我排班：统一显示绿色「无分工」
                 return isCovered(day) ? WidgetDay(date: day.description, title: "无分工", emoji: offEmoji, colorHex: offHex) : nil
             }
@@ -171,9 +173,16 @@ extension AppStore {
         }
         // 下次遥测：和今天页同一个结果（网站排好的，或者按顺序推算的），小组件不再自己另算
         let turn = myDutyTurn()
-        // 明天的清单也写上：过了零点 App 还没打开时，小组件直接显示新一天的清单
+        // 昨天 + 今天 + 明天的清单都写上：
+        // - 昨天：00:00–08:30 跨零点值遥测期间锁屏 Live Activity 仍能一键勾选昨晚值班清单；
+        // - 明天：过了零点 App 还没打开时，桌面小组件直接切到新一天的清单。
+        let exportedTasks = role == .manager ? [] : (
+            widgetTasks(for: today.adding(days: -1))
+            + widgetTasks(for: today)
+            + widgetTasks(for: today.adding(days: 1))
+        )
         WidgetStore.save(WidgetSnapshot(days: days, updated: Date(),
-                                        tasks: widgetTasks(for: today) + widgetTasks(for: today.adding(days: 1)),
+                                        tasks: exportedTasks,
                                         nextDuty: turn?.day?.description, nextDutyPredicted: turn.map { !$0.scheduled },
                                         nextDutyAhead: turn?.ahead, nextDutyLine: turn?.line,
                                         lastSync: settings.lastSync,
@@ -181,10 +190,10 @@ extension AppStore {
                                         teamDuty: teamDutyForWidget(from: today)))
     }
 
-    /// 昨天到 7 天后，每天谁值遥测
+    /// 昨天到 8 天后，每天谁值遥测（覆盖第 7 天 timeline 条目显示的「明天」即第 8 天）
     private func teamDutyForWidget(from today: DayKey) -> [String: String] {
         var result: [String: String] = [:]
-        for offset in -1...7 {
+        for offset in -1...8 {
             let day = today.adding(days: offset)
             let names = dayRoster(day).filter { WorkloadCounter.isDuty($0.post) }.flatMap(\.names)
             if !names.isEmpty { result[day.description] = names.joined(separator: "、") }
@@ -206,9 +215,9 @@ extension AppStore {
     }
 
     /// 小组件上勾过的任务批量合并进来（单次存盘、单次刷新小组件）
-    func applyPendingTaskToggles() {
+    func applyPendingTaskToggles(notifyWidget: Bool = true) {
         let pending = PendingTaskToggles.takeAll()
         guard !pending.isEmpty else { return }
-        applyPendingTaskTogglesBatch(pending)
+        applyPendingTaskTogglesBatch(pending, notifyWidget: notifyWidget)
     }
 }

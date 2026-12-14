@@ -9,9 +9,9 @@ enum SyncError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .badURL: return "网址不对：到「设置 › 自动同步」检查排班页面网址"
+        case .badURL: return "网址不对：到「设置 › 账号与同步」检查排班页面网址"
         case .http(let code): return "网站暂时打不开（错误 \(code)），过一会儿会自动再试"
-        case .needsLogin: return "登录已过期，自动登录没成功：请检查「设置 › 自动同步」里的账号密码；网站要验证码时，在「网页登录」里手动登录一次"
+        case .needsLogin: return "登录已过期，自动登录没成功：请检查「设置 › 账号与同步」里的账号密码；网站要验证码时，点「在值班网站登录」手动登录一次"
         case .undecodable: return "网站返回的内容认不出来，可能网站改版了，过一会儿会自动再试"
         }
     }
@@ -40,26 +40,62 @@ enum SyncService {
         var best: CapturedRequest?
         var bestCount = 0
         var bestDays = Set<DayKey>()
+        var capturedDays = Set<DayKey>()
+        var capturedKeys = Set<String>()
         for request in captured where (200..<300).contains(request.status) {
+            capturedKeys.insert(requestDedupKey(request))
             let roster = teamRoster(request.body, reference: reference, matcher: matcher)
+            let days = Set(roster.values.flatMap(\.keys))
+            capturedDays.formUnion(days)
             let count = roster.values.reduce(0) { $0 + $1.count }
             if count > bestCount {
                 best = request
                 bestCount = count
-                bestDays = Set(roster.values.flatMap(\.keys))
+                bestDays = days
             }
         }
         guard let best, best.hasDateParameter else { return [] }
-        // 接口一次只给一天（手机版「值班查看」）：逐天取前一周到后三周；一次给一周的，按周取
+        // 接口一次只给一天（手机版「值班查看」）：逐天取前一周到后三周（跳过翻页已抓到的天与重复请求）
         if bestDays.count == 1, let base = bestDays.first {
             let today = DayKey.today
-            return (-7...21).map { today.adding(days: $0) }.filter { $0 != base }.map { day in
-                best.shifted(days: calendarDays(from: base, to: day))
-            }
+            var seen = capturedKeys
+            return (-7...21).map { today.adding(days: $0) }
+                .filter { $0 != base && !capturedDays.contains($0) }
+                .compactMap { day -> CapturedRequest? in
+                    let shifted = best.shifted(days: calendarDays(from: base, to: day))
+                    return seen.insert(requestDedupKey(shifted)).inserted ? shifted : nil
+                }
         }
-        // 按周的：以「这一条是哪一周」为准换算到本周，再取前一周、后三周
+        // 按周的：以「这一条是哪一周」为准换算到本周，再取前一周、后三周（跳过已抓到的请求）
         let base = weekOffset(of: bestDays)
-        return [-7, 0, 7, 14, 21].map { base + $0 }.filter { $0 != 0 }.map { best.shifted(days: $0) }
+        var seen = capturedKeys
+        return [-7, 0, 7, 14, 21].map { base + $0 }.filter { $0 != 0 }.compactMap { delta -> CapturedRequest? in
+            let shifted = best.shifted(days: delta)
+            return seen.insert(requestDedupKey(shifted)).inserted ? shifted : nil
+        }
+    }
+
+    private static func requestDedupKey(_ req: CapturedRequest) -> String {
+        "\(req.method.uppercased())|\(req.url)|\(req.requestBody ?? "")"
+    }
+
+    /// 判断排班接口返回体是否为有效业务 JSON（拦截 HTTP 200 但 code != 0/200 或 success/ok == false 的错误包，避免误清空 covered 窗口内旧排班）
+    static func isValidScheduleJSON(_ body: String) -> Bool {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) else { return false }
+        if obj is [Any] { return true }
+        guard let dict = obj as? [String: Any] else { return false }
+        if let ok = dict["ok"] as? Bool, !ok { return false }
+        if let success = dict["success"] as? Bool, !success { return false }
+        if let code = dict["code"] as? Int, code != 0, code != 200 { return false }
+        if let codeStr = dict["code"] as? String,
+           let codeInt = Int(codeStr.trimmingCharacters(in: .whitespacesAndNewlines)),
+           codeInt != 0, codeInt != 200 { return false }
+        if let status = dict["status"] as? Int, status >= 400 { return false }
+        if let err = dict["error"] as? String, !err.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        if dict["error"] is [String: Any] { return false }
+        return true
     }
 
     /// 一条接口回复里的全员排班：一人一条的、一天一行各岗位一列的（网站的周表）都认，
@@ -163,10 +199,8 @@ enum SyncService {
                     let more = JSONScheduleExtractor.extract(reply, aliases: aliases, matcher: matcher, reference: reference)
                     for (day, value) in more where entries[day] == nil { entries[day] = value }
                     if i < page.replyRequests.count {
-                        // 即使某周回复中我的班次全部被清空（more 为空），只要接口返回了有效 JSON 且请求带有明确日期窗口，也纳入 covered 以同步删除旧班
-                        let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let validJSON = trimmed.first == "{" || trimmed.first == "["
-                        if !more.isEmpty || validJSON {
+                        // 即使某周回复中我的班次全部被清空（more 为空），只要接口返回了有效业务 JSON（排除 HTTP 200 错误包）且请求带有明确日期窗口，也纳入 covered 以同步删除旧班
+                        if !more.isEmpty || isValidScheduleJSON(reply) {
                             covered.formUnion(window(page.replyRequests[i], more))
                         }
                     } else {
@@ -291,7 +325,9 @@ enum SyncService {
         var best: CapturedRequest?
         var bestCount = 0
         var bestDays = Set<DayKey>()
+        var capturedKeys = Set<String>()
         for request in captured where (200..<300).contains(request.status) {
+            capturedKeys.insert(requestDedupKey(request))
             let roster = teamRoster(request.body, reference: reference, matcher: matcher)
             let count = roster.values.reduce(0) { $0 + $1.count }
             if count > bestCount {
@@ -301,10 +337,14 @@ enum SyncService {
             }
         }
         guard let best, best.hasDateParameter, bestDays.count > 1 else { return [] }
-        // 翻页后最多的那一条可能是好几周前的：先换算到本周，再往前 weeksBack 周、往后三周
+        // 翻页后最多的那一条可能是好几周前的：先换算到本周，再往前 weeksBack 周、往后三周（跳过翻页已抓到的请求）
         let base = weekOffset(of: bestDays)
         let back = weeksBack > 0 ? (1...weeksBack).map { -7 * $0 } : []
-        return (back + [0, 7, 14, 21]).map { base + $0 }.filter { $0 != 0 }.map { best.shifted(days: $0) }
+        var seen = capturedKeys
+        return (back + [0, 7, 14, 21]).map { base + $0 }.filter { $0 != 0 }.compactMap { delta -> CapturedRequest? in
+            let shifted = best.shifted(days: delta)
+            return seen.insert(requestDedupKey(shifted)).inserted ? shifted : nil
+        }
     }
 
     private static func webURL(_ urlString: String) -> URL? {

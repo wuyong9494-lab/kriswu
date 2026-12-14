@@ -245,7 +245,7 @@ struct DiagnosticsView: View {
         let woke = s.lastBackgroundWake.map { Date().timeIntervalSince($0) < 6 * 3600 } ?? false
         list.append(Check(name: "后台自动同步", status: woke ? .ok : .warn,
                           detail: woke ? "系统按时在后台唤醒" + ago(s.lastBackgroundWake)
-                                       : "6 小时内没在后台同步过：打开「后台 App 刷新」，或者按设置里「自动同步设置向导」加个快捷指令"))
+                                       : "6 小时内没在后台同步过：打开「后台 App 刷新」，或者按「设置 › 自动同步向导」加个快捷指令"))
         list.append(Check(name: "全员排班", status: store.roster.isEmpty ? .warn : .ok,
                           detail: store.roster.isEmpty ? "还没读到全员排班（找人换班、工作量要用）" : rosterSummary,
                           fix: store.canSync && store.roster.isEmpty ? .refreshDesktop : nil))

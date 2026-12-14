@@ -61,23 +61,71 @@ struct CalendarView: View {
                 LazyVStack(spacing: 14) {
                     header
                     overlayBar
+                    if let activeHighlight = highlightShiftName {
+                        HStack(spacing: 6) {
+                            Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(DS.Palette.accent)
+                            Text("正在筛选：\(activeHighlight)")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            Button {
+                                Haptics.tap()
+                                withAnimation(DS.Motion.snappy) { highlightShiftName = nil }
+                            } label: {
+                                Label("清除筛选", systemImage: "xmark.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DS.Palette.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(DS.Palette.accentSoft, in: Capsule())
+                    }
                     VStack(spacing: DS.Space.xs) {
                         if typeSize.isAccessibilitySize {
                             ForEach(monthDays) { day in
+                                let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)
+                                let subLabel = overlayLabel(for: day)
                                 Button {
                                     Haptics.tap()
                                     selectedDay = day
                                     editing = day
                                 } label: {
                                     VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                                        Text(day.dateText).font(DS.Font.headline)
-                                        Text(ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)?.name
-                                             ?? "暂无数据")
-                                            .font(DS.Font.body)
-                                            .foregroundStyle(.secondary)
-                                        if store.settings.dayMemos[day.description] != nil {
-                                            Label("有备注", systemImage: "note.text").font(DS.Font.caption)
+                                        HStack(spacing: 6) {
+                                            Text(day.dateText).font(DS.Font.headline)
+                                            if day == DayKey.today {
+                                                Chip(text: "今天", color: DS.Palette.accent)
+                                            }
+                                            if day == selectedDay {
+                                                Chip(text: "已选", color: DS.Palette.info)
+                                            }
                                         }
+                                        Text(display?.name ?? "暂无数据")
+                                            .font(DS.Font.body)
+                                            .foregroundStyle(display?.color ?? .secondary)
+                                        if let subLabel {
+                                            Text(subLabel.text)
+                                                .font(DS.Font.caption)
+                                                .foregroundStyle(subLabel.tint)
+                                        }
+                                        HStack(spacing: 10) {
+                                            if store.settings.dayMemos[day.description] != nil {
+                                                Label("备注", systemImage: "note.text").foregroundStyle(DS.Palette.warning)
+                                            }
+                                            if swapDaySet.contains(day) {
+                                                Label("换班", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(Color.purple)
+                                            }
+                                            if warningDaySet.contains(day) {
+                                                Label("提醒", systemImage: "exclamationmark.triangle.fill").foregroundStyle(DS.Palette.danger)
+                                            }
+                                            if workLogDaySet.contains(day) {
+                                                Label("留痕", systemImage: "doc.text").foregroundStyle(DS.Palette.info)
+                                            }
+                                        }
+                                        .font(DS.Font.caption)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.vertical, DS.Space.xs)
@@ -127,6 +175,12 @@ struct CalendarView: View {
                     .id("\(year)-\(month)")
                     .transition(.asymmetric(insertion: .move(edge: flipForward ? .trailing : .leading).combined(with: .opacity),
                                             removal: .opacity))
+                    // 仅将水平切月手势限定在月历网格卡片上，避免与上方 overlayBar 横向滚动冲突
+                    .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
+                        if value.translation.width < -60 { move(1) }
+                        if value.translation.width > 60 { move(-1) }
+                    })
 
                     // 内联选中日详情抽屉（点日期即时切换，无需频繁弹窗）
                     SelectedDayDrawer(
@@ -142,11 +196,6 @@ struct CalendarView: View {
                 .frame(maxWidth: .infinity)
             }
             .appBackground()
-            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
-                if value.translation.width < -60 { move(1) }
-                if value.translation.width > 60 { move(-1) }
-            })
             .refreshable {
                 guard store.canSync else { return }
                 let task = Task { @MainActor in await store.sync(userInitiated: true, source: "日历下拉刷新") }
@@ -188,6 +237,16 @@ struct CalendarView: View {
                 }
             }
             .sheet(item: $editing) { DayEditor(day: $0) }
+            .onAppear {
+                if store.role == .manager && overlayMode == .mine {
+                    overlayMode = .telemetry
+                }
+            }
+            .onChange(of: store.role) { newRole in
+                if newRole == .manager && overlayMode == .mine {
+                    overlayMode = .telemetry
+                }
+            }
             .task(id: "\(overlayMode.rawValue)-\(store.dataRevision)-\(DayKey.today)") {
                 guard overlayMode == .preview else { return }
                 await store.warmRotation()
@@ -308,6 +367,7 @@ struct CalendarView: View {
                                         year = day.year
                                         month = day.month
                                         selectedDay = day
+                                        highlightShiftName = nil
                                     }
                                 }
                             }
@@ -323,6 +383,7 @@ struct CalendarView: View {
                         year = DayKey.today.year
                         month = DayKey.today.month
                         selectedDay = DayKey.today
+                        highlightShiftName = nil
                     }
                 }
                 .font(.subheadline.weight(.semibold))
@@ -352,6 +413,7 @@ struct CalendarView: View {
             month = next.month
             year = next.year
             selectedDay = DayKey(year: next.year, month: next.month, day: 1)
+            highlightShiftName = nil
         }
     }
 
@@ -422,17 +484,16 @@ private struct DayCell: View {
                     .foregroundStyle(subLabel.tint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-            } else {
-                HStack(spacing: 3) {
-                    if hasMemo { Circle().fill(DS.Palette.warning).frame(width: 4.5, height: 4.5) }
-                    if hasSwap { Circle().fill(Color.purple).frame(width: 4.5, height: 4.5) }
-                    if hasWarning { Circle().fill(DS.Palette.danger).frame(width: 4.5, height: 4.5) }
-                    if hasWorkLog { Circle().fill(DS.Palette.info).frame(width: 4.5, height: 4.5) }
-                }
-                .frame(height: 6)
             }
+            HStack(spacing: 3) {
+                if hasMemo { Circle().fill(DS.Palette.warning).frame(width: 4, height: 4) }
+                if hasSwap { Circle().fill(Color.purple).frame(width: 4, height: 4) }
+                if hasWarning { Circle().fill(DS.Palette.danger).frame(width: 4, height: 4) }
+                if hasWorkLog { Circle().fill(DS.Palette.info).frame(width: 4, height: 4) }
+            }
+            .frame(height: 5)
         }
-        .frame(maxWidth: .infinity, minHeight: 74, maxHeight: 74)
+        .frame(maxWidth: .infinity, minHeight: 76, maxHeight: 76)
         .padding(.vertical, 3)
         .opacity(dimmed ? 0.28 : 1)
         .background {

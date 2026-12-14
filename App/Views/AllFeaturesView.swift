@@ -105,14 +105,14 @@ struct AllFeaturesView: View {
                         withAnimation(DS.Motion.snappy) {
                             store.settings.wumindStandaloneMode = true
                         }
-                        ToastCenter.shared.show("已隐藏值班界面，进入全屏 WUMIND（左上角菜单可恢复）", style: .info)
+                        ToastCenter.shared.show("已切至全屏 WUMIND 工作区（随时可从工作区返回切回值班）", style: .info)
                     } label: {
                         DutySecondaryBanner(
-                            title: "隐藏值班界面 · 纯享 WUMIND",
-                            subtitle: "一键切换为纯全屏 WUMIND AI 界面，不展示任何值班与排班信息。",
-                            icon: "eye.slash.circle.fill",
+                            title: "切换全屏 WUMIND 工作区",
+                            subtitle: "专注进入全屏 WUMIND AI 对话与创作界面，随时可从工作区入口返回 On Duty 值班。",
+                            icon: "sparkles",
                             color: .indigo,
-                            badge: "全屏"
+                            badge: "专注模式"
                         )
                     }
                     .buttonStyle(.plain)

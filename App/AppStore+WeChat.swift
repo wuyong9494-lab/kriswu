@@ -192,14 +192,10 @@ extension AppStore {
         let title = "🗓️ 你的一周小结"
         let body = DigestText.personalWeekly(workDays: mine.workDays, dutyDays: mine.dutyDays, rest: settings.restBalance[me],
                                              week: week, nextDuty: next, nextDutyScheduled: turn?.scheduled ?? true)
-        if settings.weChatEnabled {
-            let sent = await pushToWeChat(title: title, content: body)
-            if !sent {
-                settings.lastPersonalWeekly = last
-                return
-            }
-        }
         await NotificationService.notifyNow(id: "personal-weekly", title: title, body: body)
+        if settings.weChatEnabled {
+            _ = await pushToWeChat(title: title, content: body)
+        }
     }
 
     func sendDueWeChatReminders() async {

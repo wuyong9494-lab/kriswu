@@ -299,4 +299,156 @@ final class DutyOSV2CoreTests: XCTestCase {
         let r = SiteAPI.parse([fake], reference: d(2026, 10, 15), matcher: m)
         XCTAssertEqual(r.notices, ["国庆值班调休安排通知：请提前在系统提交申请"])
     }
+
+    // MARK: - Plan B 深度排雷与高价值打磨核心单测
+
+    func testRosterMergerPreservesBusinessTripWhenNonAuthoritativeHistoryHasLeave() {
+        let day = d(2026, 10, 20)
+        let existing: Roster = [
+            "张三": [day: "出差"],
+            "李四": [day: "组A+出差"],
+            "王五": [day: "请假"],
+        ]
+        // 桌面历史回看包含一条「请假」（但 authoritativeLeave == false），绝不能把别人的「出差」抹掉
+        let incoming: Roster = [
+            "张三": [:],
+            "李四": [day: "组A"],
+            "王五": [day: "请假"],
+        ]
+        let merged = RosterMerger.merge(
+            old: existing,
+            oldSources: [:],
+            new: incoming,
+            source: "desktop",
+            at: Date(),
+            carriesLeave: true,
+            carriedKinds: ["请假"],
+            today: day,
+            authoritativeLeave: false,
+            matcher: m
+        )
+        XCTAssertEqual(merged.roster["张三"]?[day], "出差", "历史同步含请假时不得误删同事的出差记录")
+        XCTAssertEqual(merged.roster["李四"]?[day], "组A+出差", "复合班次中的出差也应保留")
+        XCTAssertEqual(merged.roster["王五"]?[day], "请假")
+    }
+
+    func testHolidayInputRejectsInvalidNonLeapDate() {
+        // 2026 不是闰年，2月29日应被 DayKey.isValid 拦截，整句判为无法解析（skipped）而非静默回滚成 3月1日
+        let res = HolidayInput.parse("2026-02-28 放假\n2026-02-29 放假\n2026-03-01 放假", reference: d(2026, 2, 1), calendar: cal)
+        XCTAssertEqual(res.off, [d(2026, 2, 28), d(2026, 3, 1)])
+        XCTAssertEqual(res.skipped, ["2026-02-29 放假"])
+    }
+
+    func testDutyForecasterIncludesTodayAsScheduled() {
+        let today = d(2026, 10, 15)
+        let roster: Roster = [
+            "张三": [d(2026, 10, 1): "遥测", today: "遥测"],
+            "李四": [d(2026, 10, 5): "遥测", d(2026, 10, 18): "遥测"],
+        ]
+        let list = DutyForecaster.forecast(roster: roster, today: today, matcher: m, calendar: cal)
+        let zhang = list.first { $0.name == "张三" }
+        XCTAssertEqual(zhang?.scheduled, today, "今天已排遥测必须出现在 scheduled 中")
+        XCTAssertEqual(zhang?.predicted, today, "今天已排遥测的 predicted 应直接为 today")
+        XCTAssertEqual(zhang?.last, d(2026, 10, 1), "last 仅记录 today 之前的最近一次")
+        XCTAssertEqual(zhang?.count, 2)
+    }
+
+    func testNotificationPlannerRespectsSafeBudgetBelow64() {
+        XCTAssertLessThanOrEqual(NotificationPlanner.maxPending, 48, "主通知预算应留足余量，避免叠加过境/周会通知突破 iOS 64 条上限")
+    }
+
+    func testHolidayDutyStatsCountsAttendanceOverrides() {
+        let prevOverrides = WorkloadCounter.overrides
+        defer { WorkloadCounter.overrides = prevOverrides }
+        // 2026-10-01、2026-10-02 为国庆法定假日
+        let oct1 = d(2026, 10, 1)
+        let oct2 = d(2026, 10, 2)
+        let roster: Roster = [
+            "张三": [oct1: "遥测", oct2: "休息"],
+        ]
+        WorkloadCounter.overrides = [
+            "张三": [oct2: WorkloadCounter.Kind.attendance.rawValue],
+        ]
+        let stats = HolidayDutyStats.count(
+            roster: roster,
+            days: [oct1, oct2],
+            matcher: m
+        )
+        let zhang = stats.first { $0.name == "张三" }
+        XCTAssertEqual(zhang?.dutyDays, 1)
+        XCTAssertEqual(zhang?.workDays, 2, "手动标为 attendance（上班不算工作量）也应计入节假日上班天数")
+    }
+
+    func testGroupNotesDesktopHTMLStripsCommentsAndAllowsShortNotes() {
+        let html = """
+        <table>
+          <tr>
+            <td>组A</td>
+            <td><!-- 过期注释不应被读出 -->常规巡检</td>
+            <td><!-- 隐藏备注 -->双岗确认</td>
+          </tr>
+        </table>
+        """
+        let parsed = GroupNotes.fromDesktopHTML(html)
+        let noteA = parsed["组A"] ?? ""
+        XCTAssertTrue(noteA.contains("常规巡检"), "4 字有效说明不应因 minLength 被丢弃")
+        XCTAssertTrue(noteA.contains("双岗确认"))
+        XCTAssertFalse(noteA.contains("过期注释"), "HTML 注释必须被剥离")
+        XCTAssertFalse(noteA.contains("隐藏备注"))
+    }
+
+    func testGroupNotesFingerprintSeverityHistoryAndSearch() {
+        let oldNote = "• 常规巡检\n• E01 任务"
+        let whitespaceOnly = "  ● 常规巡检  \n  ●  E01 任务 "
+        XCTAssertEqual(GroupNotes.normalizedFingerprint(oldNote), GroupNotes.normalizedFingerprint(whitespaceOnly))
+        XCTAssertEqual(GroupNotes.classifyChange(old: oldNote, new: whitespaceOnly).severity, .none)
+
+        let normalUpdate = "• 常规巡检\n• E01/E02 任务"
+        XCTAssertEqual(GroupNotes.classifyChange(old: oldNote, new: normalUpdate).severity, .normal)
+
+        let urgentUpdate = "• 常规巡检\n• E01/E02 任务\n\(GroupNotes.cautionMarker)\n严禁单人操作，发射窗口双岗值守"
+        let cls = GroupNotes.classifyChange(old: oldNote, new: urgentUpdate)
+        XCTAssertEqual(cls.severity, .highPriority)
+        XCTAssertTrue(cls.keywords.contains("严禁"))
+        XCTAssertTrue(cls.keywords.contains("双岗"))
+
+        // 记录历史：相同指纹去重，上限 30 条，支持关键词跨组搜索
+        var hist: [GroupNoteSnapshot] = []
+        let base = Date(timeIntervalSince1970: 1_760_000_000)
+        for i in 0..<35 {
+            hist = GroupNotes.recordHistory(
+                existing: hist,
+                group: "组A",
+                old: i == 0 ? nil : "• 任务\(i - 1)",
+                new: "• 任务\(i)" + (i == 34 ? " 新星规划发射双岗" : ""),
+                at: base.addingTimeInterval(Double(i) * 3600),
+                limit: 30
+            )
+        }
+        XCTAssertEqual(hist.count, 30, "历史快照上限应截断为 30 条")
+        // 相同内容不重复入库
+        let deduped = GroupNotes.recordHistory(existing: hist, group: "组A", old: nil, new: " ● 任务34 新星规划发射双岗 ", at: base.addingTimeInterval(40 * 3600), limit: 30)
+        XCTAssertEqual(deduped.count, 30)
+        XCTAssertEqual(deduped.first?.recordedAt, hist.first?.recordedAt)
+
+        let found = GroupNotes.searchHistory(["组A": hist], query: "新星规划")
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.first?.severity, .highPriority)
+    }
+
+    func testWuMindDutyQueryEngineValidatesDatesAndInfersNearestYear() {
+        let dec28 = d(2026, 12, 28)
+        let now = dec28.date(calendar: cal, hour: 12)
+        let (jan2, isTodayJan2) = WuMindDutyQueryEngine.resolveBusinessDate(in: "1月2日谁值遥测", now: now, calendar: cal)
+        XCTAssertEqual(jan2, d(2027, 1, 2), "12 月底查询 1 月 2 日应自动推断为次年 1 月")
+        XCTAssertFalse(isTodayJan2)
+
+        let (invalid, isTodayInvalid) = WuMindDutyQueryEngine.resolveBusinessDate(in: "2026-02-30谁值班", now: now, calendar: cal)
+        XCTAssertEqual(invalid, dec28, "非法日期 2026-02-30 应被忽略并回退到今日")
+        XCTAssertTrue(isTodayInvalid)
+
+        let (invalidMD, isTodayInvalidMD) = WuMindDutyQueryEngine.resolveBusinessDate(in: "2月30日谁值班", now: now, calendar: cal)
+        XCTAssertEqual(invalidMD, dec28, "非法日期 2月30日 应被忽略并回退到今日")
+        XCTAssertTrue(isTodayInvalidMD)
+    }
 }

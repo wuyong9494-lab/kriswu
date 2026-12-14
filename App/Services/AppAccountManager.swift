@@ -139,6 +139,7 @@ final class AppAccountManager: ObservableObject {
             AppStore.shared.settings.onboardingDone = false
         }
         syncSharedAccessBoundary()
+        AppStore.shared.requestReschedule()
         AppStore.shared.updateWidget()
     }
 

@@ -412,6 +412,7 @@ struct WorkLogDetailView: View {
     @State var entry: WorkLogEntry
     @State private var confirmDelete = false
     @State private var transcribeError: String?
+    @State private var promotingToWeekly = false
     /// 识别出的文字，可以手动改（关掉页面时保存）
     @State private var transcriptDraft: String?
 
@@ -509,14 +510,22 @@ struct WorkLogDetailView: View {
                     ShareLink(item: entry.note) { Label("分享文字", systemImage: "square.and.arrow.up") }
                 }
                 Button {
+                    guard !promotingToWeekly else { return }
+                    promotingToWeekly = true
                     var current = entry
                     if let transcriptDraft { current.transcript = transcriptDraft }
                     Task {
                         _ = await AppStore.shared.createWeeklyWorkFromWorkLog(current)
+                        promotingToWeekly = false
                     }
                 } label: {
-                    Label("转为本周周报（部门周工作台）", systemImage: "rectangle.3.group.bubble")
+                    HStack {
+                        Label(promotingToWeekly ? "正在转为本周周报…" : "转为本周周报（部门周工作台）", systemImage: "rectangle.3.group.bubble")
+                        Spacer()
+                        if promotingToWeekly { ProgressView().controlSize(.small) }
+                    }
                 }
+                .disabled(promotingToWeekly)
                 Button("删除这条", role: .destructive) { confirmDelete = true }
             }
         }

@@ -98,7 +98,7 @@ public enum RosterMerger {
         // 只读到休息、调休的（电脑版周表）只带这两列，以前读到的请假、出差不能当成取消了
         let all: Set<String> = ["休息", "调休", "请假", "出差"]
         let carried: Set<String> = !carriesLeave ? []
-            : (authoritativeLeave ? all : (carriedKinds.map { $0.contains("请假") || $0.contains("出差") ? all : ["休息", "调休"] } ?? all))
+            : (authoritativeLeave ? all : (carriedKinds.map { Set(["休息", "调休"]).union($0.intersection(all)) } ?? all))
         let days = Set(new.values.flatMap(\.keys))
         let knownDays = Set(old.values.flatMap(\.keys))
         var roster = old

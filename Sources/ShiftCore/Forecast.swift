@@ -26,8 +26,8 @@ public enum DutyForecaster {
         for (name, history) in roster {
             let duties = history.filter { WorkloadCounter.isDuty(matcher.displayName($0.value)) }.keys.sorted()
             guard !duties.isEmpty else { continue }
-            let past = duties.filter { $0 <= today }
-            let scheduled = duties.first { $0 > today }
+            let past = duties.filter { $0 < today }
+            let scheduled = duties.first { $0 >= today }
             let gaps = zip(duties, duties.dropFirst()).map { daysBetween($0, $1) }.filter { $0 > 0 }.sorted()
             // 中位数：偶尔一次换班、请假不会把间隔拉偏太多
             let interval = gaps.isEmpty ? nil : gaps[gaps.count / 2]

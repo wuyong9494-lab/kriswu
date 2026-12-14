@@ -12,13 +12,25 @@ private struct PersistedState: Encodable {
 final class AppStore: ObservableObject {
     static let shared = AppStore()
 
+    /// 正在从本地存档重载（解锁后恢复、退出演示）：跳过非管理员拦截、基准重置、二次存盘与重排提醒，避免破坏本地设置或误删管理员规则
+    private var isRestoringPersistedState = false
+
     @Published var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
             // 只有影响统计、推算的设置变了才清缓存：勾清单、同步记录、提醒开关这些不用重算
             if !settings.sameData(as: oldValue) {
                 workloadCache = [:]
+                restWarningsCache = nil
                 dataRevision &+= 1
+            }
+            if isRestoringPersistedState {
+                if settings.shiftTypes != oldValue.shiftTypes {
+                    matcher = ShiftMatcher(types: settings.shiftTypes)
+                    publishedDays = Self.published(in: roster, matcher: matcher)
+                }
+                applyCustomHolidays()
+                return
             }
             // 不是管理员：统计口径、班次类型这些改不了（同步自动更新的不受影响）。
             // 界面上这些地方本来就是灰的；万一从别处改到了，换回原样并明说，不悄悄跳回去
@@ -351,6 +363,8 @@ final class AppStore: ObservableObject {
     /// 首次解锁后重新读取之前被文件保护挡住的本地存档
     private func reloadAfterProtectedDataUnlock() {
         guard !Self.isDemo else { return }
+        isRestoringPersistedState = true
+        defer { isRestoringPersistedState = false }
         if persistenceBlocked, let data = try? Data(contentsOf: Self.fileURL),
            let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             persistenceBlocked = false
@@ -427,6 +441,8 @@ final class AppStore: ObservableObject {
 
     /// 退出演示：从手机上重新读回真实数据
     func exitDemo() {
+        isRestoringPersistedState = true
+        defer { isRestoringPersistedState = false }
         // 读回的过程中还算演示（不往手机上写），全部换回真实数据后才关掉，免得把虚构数据存进去
         let state = (try? Data(contentsOf: Self.fileURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
         settings = state.map { AppSettings.load(from: $0["settings"]) } ?? AppSettings()
@@ -639,7 +655,7 @@ final class AppStore: ObservableObject {
     private(set) var matcher = ShiftMatcher(types: ShiftType.defaults)
 
     var parser: ScheduleParser {
-        ScheduleParser(aliases: settings.aliases, reference: .today, timeZone: .current)
+        ScheduleParser(aliases: settings.aliases, reference: .today, timeZone: Calendar.app.timeZone)
     }
 
     func shift(on day: DayKey) -> String? { mySchedule[day] }
@@ -1040,9 +1056,10 @@ final class AppStore: ObservableObject {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200, let parsed = HolidayFeed.parse(data) else { continue }
-            // 这一年的整套替换（国家调整过安排时跟着变）
-            off = off.filter { !$0.hasPrefix("\(y)-") }.union(parsed.off)
-            work = work.filter { !$0.hasPrefix("\(y)-") }.union(parsed.work)
+            // 这一年的整套替换（国家调整过安排时跟着变）；只取目标年份内的日期，防止跨年元旦溢出覆盖邻年内置表
+            let yearPrefix = "\(y)-"
+            off = off.filter { !$0.hasPrefix(yearPrefix) }.union(parsed.off.filter { $0.hasPrefix(yearPrefix) })
+            work = work.filter { !$0.hasPrefix(yearPrefix) }.union(parsed.work.filter { $0.hasPrefix(yearPrefix) })
             gotAny = true
         }
         guard gotAny else { return }
@@ -1293,7 +1310,7 @@ final class AppStore: ObservableObject {
             if case SyncError.needsLogin = error, !settings.loginExpiredNotified {
                 settings.loginExpiredNotified = true
                 let title = "⚠️ 值班网站登录已过期"
-                let body = "打开「值班提醒 › 设置 › 网页登录」重新登录一次，之后会继续自动更新。"
+                let body = "打开「值班提醒 › 设置 › 账号与同步 › 在值班网站登录」重新登录一次，之后会继续自动更新。"
                 await NotificationService.notifyNow(id: "login-expired", title: title, body: body, route: "diagnostics")
                 guard canContinueSync(input) else { return false }
                 await pushToWeChat(title: title, content: body)
@@ -1529,8 +1546,15 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// 每天最多一次，存「值班提醒备份-日期.json」，只留最近 8 份（编码与磁盘 I/O 均在后台执行，不卡主线程）
+    /// 每天最多一次，存「值班提醒备份-日期.json」，只留最近 8 份（非阻塞触发封装）
     func autoBackupIfNeeded(force: Bool = false) {
+        Task { @MainActor [weak self] in
+            await self?.performAutoBackupIfNeeded(force: force)
+        }
+    }
+
+    /// 可等待版本的自动备份（编码与 iCloud 写盘在后台线程执行；供后台刷新与快捷指令 await 完成后再交还控制权）
+    func performAutoBackupIfNeeded(force: Bool = false) async {
         guard !Self.isDemo, !persistenceBlocked, let bookmark = settings.backupFolderBookmark else { return }
         if !force, let last = settings.lastAutoBackup, Date().timeIntervalSince(last) < 20 * 3600 { return }
         // 主线程仅快照值类型，把 JSON 编码与 iCloud 文件 I/O 移至后台线程
@@ -1543,39 +1567,36 @@ final class AppStore: ObservableObject {
         )
         let folderName = settings.backupFolderName
         let todayStamp = DayKey.today.description
-        Task { @MainActor [weak self] in
-            let outcome: (message: String, succeeded: Bool, refreshedBookmark: Data?) = await Task.detached(priority: .utility) {
-                var stale = false
-                guard let folder = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale) else {
-                    return ("找不到备份文件夹了，请重新选一次", false, nil)
+        let outcome: (message: String, succeeded: Bool, refreshedBookmark: Data?) = await Task.detached(priority: .utility) {
+            var stale = false
+            guard let folder = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale) else {
+                return ("找不到备份文件夹了，请重新选一次", false, nil)
+            }
+            let scoped = folder.startAccessingSecurityScopedResource()
+            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            do {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                encoder.dateEncodingStrategy = .iso8601
+                let data = try encoder.encode(payload)
+                let file = folder.appendingPathComponent("值班提醒备份-\(todayStamp).json")
+                try data.write(to: file, options: .atomic)
+                let fm = FileManager.default
+                let old = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+                for url in old.filter({ $0.lastPathComponent.hasPrefix("值班提醒备份-") && $0.pathExtension == "json" })
+                    .sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).dropFirst(8) {
+                    try? fm.removeItem(at: url)
                 }
-                let scoped = folder.startAccessingSecurityScopedResource()
-                defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
-                do {
-                    let encoder = JSONEncoder()
-                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                    encoder.dateEncodingStrategy = .iso8601
-                    let data = try encoder.encode(payload)
-                    let file = folder.appendingPathComponent("值班提醒备份-\(todayStamp).json")
-                    try data.write(to: file, options: .atomic)
-                    let fm = FileManager.default
-                    let old = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-                    for url in old.filter({ $0.lastPathComponent.hasPrefix("值班提醒备份-") && $0.pathExtension == "json" })
-                        .sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).dropFirst(8) {
-                        try? fm.removeItem(at: url)
-                    }
-                    let refreshedBookmark = stale ? (try? folder.bookmarkData()) : nil
-                    let displayName = folderName ?? folder.lastPathComponent
-                    return ("已备份到「\(displayName)」", true, refreshedBookmark)
-                } catch {
-                    return ("自动备份失败：\(error.localizedDescription)", false, nil)
-                }
-            }.value
-            guard let self else { return }
-            if let refreshed = outcome.refreshedBookmark { self.settings.backupFolderBookmark = refreshed }
-            if outcome.succeeded { self.settings.lastAutoBackup = Date() }
-            self.settings.autoBackupMessage = outcome.message
-        }
+                let refreshedBookmark = stale ? (try? folder.bookmarkData()) : nil
+                let displayName = folderName ?? folder.lastPathComponent
+                return ("已备份到「\(displayName)」", true, refreshedBookmark)
+            } catch {
+                return ("自动备份失败：\(error.localizedDescription)", false, nil)
+            }
+        }.value
+        if let refreshed = outcome.refreshedBookmark { settings.backupFolderBookmark = refreshed }
+        if outcome.succeeded { settings.lastAutoBackup = Date() }
+        settings.autoBackupMessage = outcome.message
     }
 
     /// 两天里没有一次快捷指令同步：多半还没设自动化
@@ -1676,7 +1697,8 @@ final class AppStore: ObservableObject {
 
     /// 保存从电脑版页面读到的各组说明：
     /// - 若旧数据 >= 3 个组而本次只读到 1 个组（页面半截加载），改为合并而非整表清空；
-    /// - 检测到实质变动时自动快照 previousDesktopGroupNotes + desktopNotesChangedAt，供前台行级 Diff 高亮。
+    /// - 按组归一化指纹对比，仅更新真正发生实质变动的组别（不因纯空白微调或单组修改冲毁其它组的 48 小时 Diff）；
+    /// - 自动写入每组近 30 条变更历史，并在命中高危要求关键词时推送一条精简提醒。
     func applyDesktopNotes(_ notes: [String: String]) async {
         let finalNotes: [String: String]
         if settings.desktopGroupNotes.count >= 3 && notes.count == 1 {
@@ -1684,17 +1706,64 @@ final class AppStore: ObservableObject {
         } else {
             finalNotes = notes
         }
-        let changed = settings.desktopGroupNotes != finalNotes
+        let now = Date()
+        let oldNotes = settings.desktopGroupNotes
         var updated = settings
-        if changed && !settings.desktopGroupNotes.isEmpty {
-            updated.previousDesktopGroupNotes = settings.desktopGroupNotes
-            updated.desktopNotesChangedAt = Date()
+        var anySubstantiveChange = false
+        var highPriorityGroups: [(group: String, keywords: [String])] = []
+
+        for (group, newNote) in finalNotes {
+            let oldNote = oldNotes[group]
+            let newFP = GroupNotes.normalizedFingerprint(newNote)
+            let oldFP = oldNote.map(GroupNotes.normalizedFingerprint)
+            if let oldNote, oldFP != newFP {
+                anySubstantiveChange = true
+                updated.previousDesktopGroupNotes[group] = oldNote
+                updated.desktopNotesChangedAtByGroup[group] = now
+                let cls = GroupNotes.classifyChange(old: oldNote, new: newNote)
+                if cls.severity == .highPriority {
+                    highPriorityGroups.append((group, cls.keywords))
+                }
+                updated.groupNoteHistory[group] = GroupNotes.recordHistory(
+                    existing: updated.groupNoteHistory[group] ?? [],
+                    group: group,
+                    old: oldNote,
+                    new: newNote,
+                    at: now,
+                    limit: 30
+                )
+            } else if oldNote == nil, !newNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // 首次读取到某组：若历史尚空则存一条基线快照，便于后续检索追溯，但不标为「刚更新」
+                if (updated.groupNoteHistory[group] ?? []).isEmpty {
+                    updated.groupNoteHistory[group] = GroupNotes.recordHistory(
+                        existing: [],
+                        group: group,
+                        old: nil,
+                        new: newNote,
+                        at: now,
+                        limit: 30
+                    )
+                }
+            }
+        }
+        if anySubstantiveChange {
+            updated.desktopNotesChangedAt = now
         }
         updated.desktopGroupNotes = finalNotes
-        updated.lastDesktopNotesFetch = Date()
+        updated.lastDesktopNotesFetch = now
         updated.desktopNotesMessage = "读到 \(finalNotes.count) 个组：" + finalNotes.keys.sorted().joined(separator: "、")
+        // settings.didSet 已在 sameData 变化时自增 dataRevision，此处不再重复自增
         settings = updated
-        if changed { dataRevision &+= 1 }
+        if !Self.isDemo, settings.notifyChanges, !settings.nextSyncIsBaseline, !highPriorityGroups.isEmpty {
+            let sorted = highPriorityGroups.sorted { $0.group < $1.group }
+            let groupsLabel = sorted.map(\.group).joined(separator: "、")
+            let keywords = Array(Set(sorted.flatMap(\.keywords))).sorted().prefix(4).joined(separator: " / ")
+            let title = "⚠️ \(groupsLabel) 工作要求有重要更新"
+            let body = keywords.isEmpty
+                ? "检测到重点要求变动，点开查看行级对比。"
+                : "新增/修改内容涉及：\(keywords)。点开查看行级对比。"
+            await NotificationService.notifyNow(id: "group-note-urgent-\(DayKey.today)", title: title, body: body, route: "day:\(DayKey.today)")
+        }
         await rescheduleNotifications()
     }
 
@@ -1719,7 +1788,7 @@ final class AppStore: ObservableObject {
         settings.syncStaleNotified = true
         let since = settings.lastSync.map { "从 " + $0.formatted(date: .abbreviated, time: .shortened) + " 起" } ?? ""
         let title = "⚠️ 排班\(since)一直没同步成功"
-        let body = "\(settings.lastSyncMessage ?? "同步失败")\n现在的提醒可能不是最新排班。打开值班提醒下拉刷新，或到「设置 › 诊断」查看原因。"
+        let body = "\(settings.lastSyncMessage ?? "同步失败")\n现在的提醒可能不是最新排班。打开值班提醒下拉刷新，或到「设置 › 自检与诊断」查看原因。"
         await NotificationService.notifyNow(id: "sync-stale", title: title, body: body, route: "diagnostics")
         await pushToWeChat(title: title, content: body)
     }
@@ -1763,7 +1832,7 @@ final class AppStore: ObservableObject {
                 await sendDueWeChatReminders()
             }
             await rescheduleNotifications()
-            autoBackupIfNeeded()
+            await performAutoBackupIfNeeded()
         } onCancel: {
             // 系统收回后台时间：让正在进行的同步马上停下（等待中的网页会抛出取消），不被系统强行杀掉
             Task { @MainActor in AppStore.shared.cancelRunningSync() }
@@ -1948,11 +2017,24 @@ final class AppStore: ObservableObject {
     /// 上次换主屏幕图标没成功的原因（诊断页显示）
     var appIconError: String?
 
-    // 遥测推算、下次遥测、待休对账的缓存（AppStore+Duty.swift 用）
+    // 遥测推算、下次遥测、待休对账、休息预警的缓存（AppStore+Duty.swift 用）
     var rotationCache: [String: SchedulePatterns.Rotation?] = [:]
     var rotationWarmup: (key: String, task: Task<Void, Never>)?
     var dutyTurnCache: (key: String, value: DutyTurn?)?
     var auditCache: (revision: Int, value: RestBalanceAudit.Result?)?
+    var restWarningsCache: (key: String, value: [SchedulePatterns.Warning])?
+
+    /// 只有当某组当前展示的说明来自「电脑版页面同步」时，才返回上次电脑版快照与该组独立变动时间，避免手动兜底说明和电脑版历史误对比
+    func desktopNoteDiffContext(for group: String) -> (previous: String?, changedAt: Date?) {
+        let key = group.filter { !$0.isWhitespace }.uppercased()
+        guard let currentDesktop = settings.desktopGroupNotes[key], !currentDesktop.isEmpty else {
+            return (nil, nil)
+        }
+        return (
+            previous: settings.previousDesktopGroupNotes[key],
+            changedAt: settings.desktopNotesChangedAtByGroup[key] ?? settings.desktopNotesChangedAt
+        )
+    }
 
     @Published private(set) var dataRevision = 0
 

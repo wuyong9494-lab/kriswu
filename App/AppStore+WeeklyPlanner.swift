@@ -48,14 +48,24 @@ extension AppStore {
         }
     }
 
-    /// 周一早上提醒我在「部门周工作台」本周待推进事项（没开、演示模式或暂无待办时取消）
+    /// 下一个周一早上 9 点提醒我在「部门周工作台」待推进事项（单次触发，避免旧任务每周循环播报）
     func scheduleMeetingReminder() async {
         guard settings.meetingMineReminder, !Self.isDemo else {
             await NotificationService.scheduleMeetingReminder([])
             return
         }
-        let titles = myPendingWeeklyWorks().map(\.title)
-        await NotificationService.scheduleMeetingReminder(titles)
+        let now = Date()
+        let nextMonday = NotificationService.nextMondayMorning(after: now)
+        let targetWeek = WeeklyWeek.weekKey(of: nextMonday)
+        let targetISO = WeeklyWeek.todayISO(nextMonday)
+        var pending = myPendingWeeklyWorks(weekKey: targetWeek, todayISO: targetISO)
+        if pending.isEmpty {
+            let currentWeek = WeeklyWeek.weekKey(of: now)
+            if currentWeek != targetWeek {
+                pending = myPendingWeeklyWorks(weekKey: currentWeek, todayISO: WeeklyWeek.todayISO(now))
+            }
+        }
+        await NotificationService.scheduleMeetingReminder(pending.map(\.title), fireDate: nextMonday)
     }
 
     // MARK: - 会话与链接配置
@@ -131,9 +141,9 @@ extension AppStore {
         isSyncingWeeklyPlanner = weeklyPlannerSyncCount > 0
     }
 
-    /// 合并服务端最新快照与仍在途的本地乐观进度（绝不因下拉刷新冲掉刚点的 +20%，也绝不丢弃其他同事的新数据）
-    private func mergeWeeklySnapshot(_ incoming: WeeklyPlannerSnapshot, startEpoch: Int) -> WeeklyPlannerSnapshot? {
-        guard weeklyPlannerSessionEpoch == startEpoch else { return nil }
+    /// 合并服务端最新快照与仍在途的本地乐观进度（校验会话代际与全局写入代际，防止旧请求复活刚删除或已修改的工作项）
+    private func mergeWeeklySnapshot(_ incoming: WeeklyPlannerSnapshot, startEpoch: Int, expectedGeneration: Int) -> WeeklyPlannerSnapshot? {
+        guard weeklyPlannerSessionEpoch == startEpoch, weeklyMutationGeneration == expectedGeneration else { return nil }
         guard !weeklyWorkBaseline.isEmpty else { return incoming }
         var merged = incoming
         let localByID = Dictionary(uniqueKeysWithValues: weeklyPlanner.snapshot.works.map { ($0.id, $0) })
@@ -169,12 +179,13 @@ extension AppStore {
         }
         if !force && isSyncingWeeklyPlanner { return false }
         let startEpoch = weeklyPlannerSessionEpoch
+        let startGen = weeklyMutationGeneration
         beginWeeklyPlannerSync()
         defer { endWeeklyPlannerSync() }
 
         do {
             let snap = try await WorkBuddyPlannerClient.shared.fetchSnapshot()
-            guard let mergedSnap = mergeWeeklySnapshot(snap, startEpoch: startEpoch) else { return false }
+            guard let mergedSnap = mergeWeeklySnapshot(snap, startEpoch: startEpoch, expectedGeneration: startGen) else { return false }
             var next = weeklyPlanner
             next.snapshot = mergedSnap
             next.lastSync = Date()
@@ -266,6 +277,7 @@ extension AppStore {
         beginWeeklyPlannerSync()
         defer { endWeeklyPlannerSync() }
         weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             if let editingID {
                 try await WorkBuddyPlannerClient.shared.updateWork(id: editingID, payload: payload)
@@ -275,7 +287,7 @@ extension AppStore {
                 await WorkBuddyPlannerClient.shared.logAction(action: "新增工作", target: payload.title, detail: payload.weekKey)
             }
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -398,7 +410,7 @@ extension AppStore {
                    self.weeklyPlannerSessionEpoch == startEpoch,
                    self.weeklyMutationGeneration == myGen,
                    let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-                   let mergedSnap = self.mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+                   let mergedSnap = self.mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                     self.weeklyPlanner.snapshot = mergedSnap
                     self.weeklyPlanner.lastSync = Date()
                 }
@@ -446,6 +458,7 @@ extension AppStore {
 
         let startEpoch = weeklyPlannerSessionEpoch
         weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.updateWork(
                 id: work.id,
@@ -459,7 +472,7 @@ extension AppStore {
             }
             await WorkBuddyPlannerClient.shared.logAction(action: "周会备注", target: work.title, detail: value ?? "清空")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -486,6 +499,7 @@ extension AppStore {
 
         let startEpoch = weeklyPlannerSessionEpoch
         weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.deleteWork(id: work.id)
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -495,7 +509,7 @@ extension AppStore {
             weeklyPlanner.snapshot = patched
             await WorkBuddyPlannerClient.shared.logAction(action: "删除工作", target: work.title, detail: work.weekKey)
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -544,13 +558,14 @@ extension AppStore {
         beginWeeklyPlannerSync()
         defer { endWeeklyPlannerSync() }
         weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             let count = try await WorkBuddyPlannerClient.shared.carryOverWorks(fromWeek: fromWeek, toWeek: toWeek)
             if count > 0 {
                 await WorkBuddyPlannerClient.shared.logAction(action: "顺延工作", target: toWeek, detail: "从 \(fromWeek) 顺延 \(count) 项")
             }
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return nil }
@@ -586,6 +601,8 @@ extension AppStore {
         }
 
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.saveMeeting(
                 weekKey: weekKey, meetingDate: meetingDate, location: location,
@@ -593,7 +610,7 @@ extension AppStore {
             )
             await WorkBuddyPlannerClient.shared.logAction(action: "保存周会信息", target: weekKey, detail: location ?? "")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -619,10 +636,12 @@ extension AppStore {
             return true
         }
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.bootstrapProfile(displayName: name, groupID: groupID)
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -655,11 +674,13 @@ extension AppStore {
             return true
         }
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.approveMember(targetUID: profile.userID, pass: pass)
             await WorkBuddyPlannerClient.shared.logAction(action: pass ? "批准成员" : "拒绝成员", target: profile.displayName, detail: "")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -692,6 +713,8 @@ extension AppStore {
             return true
         }
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             if trimmedName != profile.displayName {
                 try await WorkBuddyPlannerClient.shared.renameMember(targetUID: profile.userID, newName: trimmedName)
@@ -701,7 +724,7 @@ extension AppStore {
             )
             await WorkBuddyPlannerClient.shared.logAction(action: "修改成员", target: trimmedName, detail: role.label)
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -728,11 +751,13 @@ extension AppStore {
             return true
         }
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.deleteMember(targetUID: profile.userID)
             await WorkBuddyPlannerClient.shared.logAction(action: "移出成员", target: profile.displayName, detail: "")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -759,11 +784,13 @@ extension AppStore {
             return true
         }
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.restoreMember(targetUID: profile.userID)
             await WorkBuddyPlannerClient.shared.logAction(action: "恢复成员", target: profile.displayName, detail: "")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -791,11 +818,13 @@ extension AppStore {
             return true
         }
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.addGroup(name: trimmed, description: description)
             await WorkBuddyPlannerClient.shared.logAction(action: "新建分组", target: trimmed, detail: "")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -825,11 +854,13 @@ extension AppStore {
             return true
         }
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.updateGroup(id: group.id, name: trimmed, description: description)
             await WorkBuddyPlannerClient.shared.logAction(action: "修改分组", target: trimmed, detail: "")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -854,11 +885,13 @@ extension AppStore {
             return true
         }
         let startEpoch = weeklyPlannerSessionEpoch
+        weeklyMutationGeneration &+= 1
+        let myGen = weeklyMutationGeneration
         do {
             try await WorkBuddyPlannerClient.shared.deleteGroup(id: group.id)
             await WorkBuddyPlannerClient.shared.logAction(action: "删除分组", target: group.name, detail: "")
             if let fresh = try? await WorkBuddyPlannerClient.shared.fetchSnapshot(),
-               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch) {
+               let mergedSnap = mergeWeeklySnapshot(fresh, startEpoch: startEpoch, expectedGeneration: myGen) {
                 weeklyPlanner.snapshot = mergedSnap
             }
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -938,7 +971,8 @@ extension AppStore {
             return false
         }
         if !force {
-            guard settings.meetingWeChat, weeklyPlanner.pushedWeekKey != targetWeek else { return false }
+            // 周工作台摘要含全员姓名与工作项，自动推送必须同时满足 weChatTeam 隐私开关
+            guard settings.meetingWeChat, settings.weChatTeam, weeklyPlanner.pushedWeekKey != targetWeek else { return false }
         }
         let prev = weeklyPlanner.pushedWeekKey
         weeklyPlanner.pushedWeekKey = targetWeek

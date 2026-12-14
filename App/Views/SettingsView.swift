@@ -55,6 +55,7 @@ struct SettingsView: View {
                         .scrollDismissesKeyboard(.interactively)
                         .navigationTitle("账号与同步")
                         .navigationBarTitleDisplayMode(.inline)
+                        .fullScreenCover(isPresented: $showingWebLogin) { WebLoginView() }
                     } label: {
                         row("账号与同步", icon: "arrow.triangle.2.circlepath", detail: syncSummary)
                     }
@@ -73,6 +74,7 @@ struct SettingsView: View {
                     }
 
                     Button {
+                        UserDefaults.standard.set(true, forKey: "onboardingReopenedFromSettings")
                         store.settings.onboardingDone = false
                     } label: {
                         row("设置向导", icon: "wand.and.rays", detail: "分步引导")
@@ -98,6 +100,7 @@ struct SettingsView: View {
                         .appList()
                         .navigationTitle("提醒")
                         .navigationBarTitleDisplayMode(.inline)
+                        .task(id: reminderStatusKey) { await refreshStatus() }
                     } label: {
                         row("提醒与日历", icon: "bell", detail: reminderSummary)
                     }
@@ -167,12 +170,14 @@ struct SettingsView: View {
                     } label: {
                         row("备份与恢复", icon: "externaldrive", detail: "换手机 / 重装用")
                     }
-                    NavigationLink {
-                        dutySpecificSettingsPage
-                    } label: {
-                        row("高级与管理员工具", icon: "wrench.and.screwdriver", detail: store.canEdit ? "可编辑" : "只读")
+                    if store.canEdit {
+                        NavigationLink {
+                            adminToolsPage
+                        } label: {
+                            row("管理员工具", icon: "wrench.and.screwdriver", detail: "节假日 / 导入 / 排查")
+                        }
+                        .accessibilityIdentifier("settings.dutySpecific")
                     }
-                    .accessibilityIdentifier("settings.dutySpecific")
                 }
 
                 // 4. WuMind AI 与账号通道
@@ -250,12 +255,6 @@ struct SettingsView: View {
                 pushToken = Keychain.get(.pushPlusToken) ?? ""
             }
             .task(id: scenePhase) { await refreshStatus() }
-            .confirmationDialog("确定清空所有排班吗？", isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("清空", role: .destructive) { store.clearSchedule() }
-            }
-            .fullScreenCover(isPresented: $showingWebLogin) {
-                WebLoginView()
-            }
             .sheet(isPresented: $showingExternalAuth) {
                 ExternalAuthView()
             }
@@ -268,6 +267,11 @@ struct SettingsView: View {
                 wuMindSheet(destination)
             }
         }
+    }
+
+    private var reminderStatusKey: String {
+        let s = store.settings
+        return "\(scenePhase)-\(s.morningEnabled)-\(s.morning.hour):\(s.morning.minute)-\(s.eveningEnabled)-\(s.evening.hour):\(s.evening.minute)-\(s.remindUnassigned)-\(s.weeklyPreview)-\(s.dutyLeadMinutes)-\(s.meetingMineReminder)-\(store.dataRevision)"
     }
 
     private func openWuMindSheet(_ destination: WuMindDestination) {
@@ -309,86 +313,40 @@ struct SettingsView: View {
         }
     }
 
-    /// Duty-specific settings cleanly grouped in their own sub-page so WUMIND root settings stay uncluttered.
-    private var dutySpecificSettingsPage: some View {
+    /// 管理员工具专页：仅保留管理员维护工具（非管理员入口均在设置首页直达，不再重复堆叠）
+    private var adminToolsPage: some View {
         Form {
-            Section("排班账号与同步") {
+            Section("值班管理员工具") {
                 NavigationLink {
-                    Form {
-                        Section {
-                            DutySecondaryBanner(title: "账号与排班同步",
-                                                subtitle: "配置值班网站登录状态、我的名字别名及自动同步策略。",
-                                                icon: "arrow.triangle.2.circlepath",
-                                                color: DS.Palette.accent,
-                                                badge: syncSummary)
-                        }
-                        sourceSection
-                        nameSection
-                    }
-                    .appList()
-                    .scrollDismissesKeyboard(.interactively)
-                    .navigationTitle("账号与同步")
-                    .navigationBarTitleDisplayMode(.inline)
+                    HolidaysView()
                 } label: {
-                    row("账号与同步", icon: "arrow.triangle.2.circlepath", detail: syncSummary)
-                }
-                .accessibilityIdentifier("settings.rosterAccount")
-                NavigationLink {
-                    AutomationGuideView()
-                } label: {
-                    row("自动同步设置向导", icon: "wand.and.stars",
-                        detail: store.automationLooksMissing ? "还没设置" : "已在运行")
-                }
-            }
-
-            Section("值班数据") {
-                NavigationLink {
-                    GroupNotesView()
-                } label: {
-                    row("各组工作内容", icon: "list.bullet.rectangle", detail: groupNotesSummary)
+                    row("法定节假日", icon: "calendar.badge.exclamationmark",
+                        detail: ChinaHolidays.knownYears.sorted().map(String.init).joined(separator: "、"))
                 }
                 NavigationLink {
-                    SiteNoticesView()
+                    ImportView()
                 } label: {
-                    row("网站公告", icon: "pin", detail: store.settings.siteNotices.isEmpty ? "未读到" : "\(store.settings.siteNotices.count) 条")
+                    row("导入排班表", icon: "square.and.arrow.down", detail: "粘贴 / 文件")
                 }
                 NavigationLink {
-                    SwapLedgerView()
+                    APIFieldsView()
                 } label: {
-                    row("换班账本", icon: "book.closed", detail: ledgerSummary)
+                    row("接口字段查看", icon: "tablecells", detail: store.apiFields.isEmpty ? "同步后可看" : "\(store.apiFields.count) 张表")
                 }
-            }
-
-            if store.canEdit {
-                Section("值班管理员工具") {
-                    NavigationLink {
-                        HolidaysView()
-                    } label: {
-                        row("法定节假日", icon: "calendar.badge.exclamationmark",
-                            detail: ChinaHolidays.knownYears.sorted().map(String.init).joined(separator: "、"))
-                    }
-                    NavigationLink {
-                        ImportView()
-                    } label: {
-                        row("导入排班表", icon: "square.and.arrow.down", detail: "粘贴 / 文件")
-                    }
-                    NavigationLink {
-                        APIFieldsView()
-                    } label: {
-                        row("接口字段查看", icon: "tablecells", detail: store.apiFields.isEmpty ? "同步后可看" : "\(store.apiFields.count) 张表")
-                    }
-                    NavigationLink {
-                        SiteCodeFinderView()
-                    } label: {
-                        row("查找网页排班代码", icon: "doc.text.magnifyingglass", detail: "仅本机排查")
-                    }
-                    Button("清空所有排班", role: .destructive) { confirmClear = true }
+                NavigationLink {
+                    SiteCodeFinderView()
+                } label: {
+                    row("查找网页排班代码", icon: "doc.text.magnifyingglass", detail: "仅本机排查")
                 }
+                Button("清空所有排班", role: .destructive) { confirmClear = true }
             }
         }
         .appList()
-        .navigationTitle("值班专用设置")
+        .navigationTitle("管理员工具")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("确定清空所有排班吗？", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("清空", role: .destructive) { store.clearSchedule() }
+        }
     }
 
     /// 名字：用户改过才存
@@ -579,7 +537,12 @@ struct SettingsView: View {
             }
             Button {
                 syncingName = true
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                commitAliases()
+                commitPassword()
                 Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    commitAliases()
                     let ok = await store.sync(userInitiated: true, source: "改名字后同步")
                     syncingName = false
                     ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "已同步" : "同步失败"), style: ok ? .success : .error)
@@ -590,7 +553,7 @@ struct SettingsView: View {
                     if syncingName || store.isSyncing { Spacer(); DSSpinner() }
                 }
             }
-            .disabled(!store.canSync || syncingName || store.isSyncing || store.settings.aliases.isEmpty)
+            .disabled(!store.canSync || syncingName || store.isSyncing || Self.names(in: aliasText).isEmpty)
             if let me = store.myRosterName {
                 Label("全员排班里认出你是：\(me)", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.footnote)
             } else if !store.settings.aliases.isEmpty && !store.roster.isEmpty {
@@ -746,6 +709,9 @@ struct SettingsView: View {
                         await store.pushToWeChat(title: "\(name.map { $0.emoji + " " } ?? "")今天：\(name?.name ?? "无分工")",
                                                  content: "这是一条来自「值班提醒」的测试消息", force: true)
                         sendingWeChatTest = false
+                        let msg = store.settings.weChatMessage ?? "已尝试发送微信测试消息"
+                        let ok = msg.contains("成功") || msg.contains("已发送")
+                        ToastCenter.shared.show(msg, style: ok ? .success : .error)
                     }
                 } label: {
                     HStack {
@@ -753,7 +719,7 @@ struct SettingsView: View {
                         if sendingWeChatTest { Spacer(); DSSpinner() }
                     }
                 }
-                .disabled(pushToken.isEmpty || sendingWeChatTest)
+                .disabled(pushToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sendingWeChatTest)
                 if let message = store.settings.weChatMessage {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -807,7 +773,16 @@ struct SettingsView: View {
                 .onDisappear { commitPassword() }
             Toggle("用内置浏览器同步（沿用登录状态）", isOn: $store.settings.syncViaWeb)
             Button {
-                Task { await store.sync(userInitiated: true) }
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                commitAliases()
+                commitPassword()
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    commitAliases()
+                    commitPassword()
+                    let ok = await store.sync(userInitiated: true)
+                    ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "已同步" : "同步失败"), style: ok ? .success : .error)
+                }
             } label: {
                 Label(store.isSyncing ? "同步中…" : "立即同步", systemImage: "arrow.triangle.2.circlepath")
             }
@@ -972,6 +947,12 @@ struct GroupNotesView: View {
                 .disabled(reading || store.isReadingDesktop || !store.canSync)
                 Button("自己打开电脑版网页读取") { browsing = true }
                     .disabled(!store.canSync)
+                let historyCount = store.settings.groupNoteHistory.values.reduce(0) { $0 + $1.count }
+                NavigationLink {
+                    GroupNotesHistoryView()
+                } label: {
+                    LabeledContent("变更历史与关键词检索", value: historyCount > 0 ? "\(historyCount) 条快照" : "暂无记录")
+                }
                 if let text = store.desktopPageText {
                     NavigationLink("查看 App 读到的页面内容") {
                         ScrollView {
@@ -997,39 +978,37 @@ struct GroupNotesView: View {
             } header: {
                 Text("电脑版网页（优先）")
             } footer: {
-                Text("下拉刷新「今天」页或点上方按钮都会立即从电脑版「值班查看」更新各组工作内容；打开 App 间隔超过 15 分钟也会自动快刷。网页上没有的组，才用下面管理员填写的备用内容。")
+                Text("下拉刷新「今天」页或点上方按钮都会立即从电脑版「值班查看」更新各组工作内容；打开 App 间隔超过 15 分钟也会自动快刷。每组自动保留最近 30 次实质变更快照。网页上没有的组，才用下面管理员填写的备用内容。")
             }
-            Group {
-                ForEach(groups, id: \.self) { group in
-                    let desktop = store.settings.desktopGroupNotes[group]
-                    let prevDesktop = store.settings.previousDesktopGroupNotes[group]
-                    Section {
-                        if let desktop {
-                            GroupNoteView(text: desktop, previousText: prevDesktop, changedAt: store.settings.desktopNotesChangedAt)
-                                .textSelection(.enabled)
-                        }
-                        DraftTextField(desktop == nil ? (store.settings.autoGroupNotes[group] ?? "例如：负责设备巡检和日志记录")
-                                                      : "备用：电脑版读不到时显示",
-                                       value: store.settings.manualGroupNotes[group] ?? "", axis: .vertical) {
-                            let t = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-                            store.settings.manualGroupNotes[group] = t.isEmpty ? nil : t
-                        }
-                            .lineLimit(2...6)
-                            .foregroundStyle(desktop == nil ? Color.primary : Color.secondary)
-                    } header: {
-                        Text(group)
-                    } footer: {
-                        if desktop != nil {
-                            Text("来自电脑版网页")
-                        } else if store.settings.manualGroupNotes[group] != nil {
-                            Text("自己填写（电脑版网页上没读到这个组）")
-                        } else if store.settings.autoGroupNotes[group] != nil {
-                            Text("从其它页面读到")
-                        }
+            ForEach(groups, id: \.self) { group in
+                let desktop = store.settings.desktopGroupNotes[group]
+                let diffCtx = store.desktopNoteDiffContext(for: group)
+                Section {
+                    if let desktop {
+                        GroupNoteView(text: desktop, previousText: diffCtx.previousText, changedAt: diffCtx.changedAt)
+                            .textSelection(.enabled)
+                    }
+                    DraftTextField(desktop == nil ? (store.settings.autoGroupNotes[group] ?? "例如：负责设备巡检和日志记录")
+                                                  : "备用：电脑版读不到时显示",
+                                   value: store.settings.manualGroupNotes[group] ?? "", axis: .vertical) {
+                        let t = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                        store.settings.manualGroupNotes[group] = t.isEmpty ? nil : t
+                    }
+                        .lineLimit(2...6)
+                        .foregroundStyle(desktop == nil ? Color.primary : Color.secondary)
+                        .disabled(!store.canEdit)
+                } header: {
+                    Text(group)
+                } footer: {
+                    if desktop != nil {
+                        Text("来自电脑版网页")
+                    } else if store.settings.manualGroupNotes[group] != nil {
+                        Text("自己填写（电脑版网页上没读到这个组）")
+                    } else if store.settings.autoGroupNotes[group] != nil {
+                        Text("从其它页面读到")
                     }
                 }
             }
-            .disabled(!store.canEdit)
         }
         .appList()
         .navigationTitle("各组工作内容")
@@ -1070,6 +1049,118 @@ struct GroupNotesView: View {
             }
         }
         .onDisappear { Task { await store.rescheduleNotifications() } }
+    }
+}
+
+/// 各组工作内容近 30 次变更历史与关键词回溯（支持按组筛选、搜关键词查看「哪天加的」及高危变动标红）。
+struct GroupNotesHistoryView: View {
+    @EnvironmentObject private var store: AppStore
+    @State private var selectedGroup: String? = nil
+    @State private var onlyHighPriority = false
+    @State private var query = ""
+
+    private var availableGroups: [String] {
+        store.settings.groupNoteHistory.keys.sorted()
+    }
+
+    private var snapshots: [GroupNoteSnapshot] {
+        GroupNotes.searchHistory(store.settings.groupNoteHistory, query: query).filter { snap in
+            if let selectedGroup, snap.group != selectedGroup { return false }
+            if onlyHighPriority && snap.severity != .highPriority { return false }
+            return true
+        }
+    }
+
+    var body: some View {
+        let items = snapshots
+        List {
+            if !store.settings.groupNoteHistory.isEmpty {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            filterChip(title: "全部", active: selectedGroup == nil) {
+                                selectedGroup = nil
+                            }
+                            ForEach(availableGroups, id: \.self) { group in
+                                filterChip(title: group, active: selectedGroup == group) {
+                                    selectedGroup = (selectedGroup == group) ? nil : group
+                                }
+                            }
+                            filterChip(title: "仅重要变动", active: onlyHighPriority, tint: .red) {
+                                onlyHighPriority.toggle()
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                }
+            }
+
+            if store.settings.groupNoteHistory.isEmpty {
+                AppEmptyStateCard(
+                    icon: "clock.arrow.circlepath",
+                    title: "还没有变更历史",
+                    message: "每次从电脑版网页检测到组别工作内容有实质更新时，会自动记录最近 30 次快照，方便按关键词溯源。"
+                )
+                .listRowBackground(Color.clear)
+            } else if items.isEmpty {
+                AppEmptyStateCard(
+                    icon: "magnifyingglass",
+                    title: "没有匹配的变更记录",
+                    message: "尝试更换关键词（如卫星代号、双岗、发射、注意事项）或切换组别筛选。"
+                )
+                .listRowBackground(Color.clear)
+            } else {
+                ForEach(items) { snap in
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                Chip(text: snap.group, color: DS.Palette.accent)
+                                if snap.severity == .highPriority {
+                                    Text("重要变动")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.red)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.red.opacity(0.14), in: Capsule())
+                                }
+                                Spacer()
+                                Text(snap.recordedAt.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if !snap.matchedKeywords.isEmpty {
+                                Text("命中关键词：\(snap.matchedKeywords.prefix(5).joined(separator: "、"))")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.red.opacity(0.85))
+                            }
+                            GroupNoteView(text: snap.note, previousText: snap.previousNote, changedAt: nil, showBadge: false)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "搜关键词（如 卫星/新星规划/发射/双岗）")
+        .appList()
+        .navigationTitle("变更历史")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func filterChip(title: String, active: Bool, tint: Color = DS.Palette.accent, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.select()
+            withAnimation(DS.Motion.snappy) { action() }
+        } label: {
+            Text(title)
+                .font(.caption.weight(active ? .bold : .medium))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(active ? tint : DS.Palette.surfaceSunken, in: Capsule())
+                .foregroundStyle(active ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
     }
 }
 

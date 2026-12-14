@@ -103,61 +103,6 @@ public enum ChinaHolidays {
     }
 }
 
-/// 不可变值班规则快照：在主线程捕获后传入后台分析任务，避免并发读取全局静态状态产生不一致
-public struct DutyRuleContext: Equatable, Sendable {
-    public var customOff: Set<String>
-    public var customWork: Set<String>
-    public var downloadedOff: Set<String>
-    public var downloadedWork: Set<String>
-    public var downloadedYears: Set<Int>
-    public var saturdayIsWorkday: Bool
-    public var workloadRules: WorkloadRules
-    public var workloadOverrides: [String: [DayKey: String]]
-
-    public init(customOff: Set<String> = ChinaHolidays.customOff,
-                customWork: Set<String> = ChinaHolidays.customWork,
-                downloadedOff: Set<String> = ChinaHolidays.downloadedOff,
-                downloadedWork: Set<String> = ChinaHolidays.downloadedWork,
-                saturdayIsWorkday: Bool = ChinaHolidays.saturdayIsWorkday,
-                workloadRules: WorkloadRules = WorkloadCounter.rules,
-                workloadOverrides: [String: [DayKey: String]] = WorkloadCounter.overrides) {
-        self.customOff = customOff
-        self.customWork = customWork
-        self.downloadedOff = downloadedOff
-        self.downloadedWork = downloadedWork
-        self.downloadedYears = Set(downloadedOff.union(downloadedWork).compactMap { Int($0.prefix(4)) })
-        self.saturdayIsWorkday = saturdayIsWorkday
-        self.workloadRules = workloadRules
-        self.workloadOverrides = workloadOverrides
-    }
-
-    public static func current() -> DutyRuleContext { DutyRuleContext() }
-
-    public func isHoliday(_ day: DayKey) -> Bool {
-        let key = day.description
-        if customWork.contains(key) { return false }
-        if customOff.contains(key) { return true }
-        if downloadedWork.contains(key) { return false }
-        if downloadedOff.contains(key) { return true }
-        if downloadedYears.contains(day.year) { return false }
-        return ChinaHolidays.off.contains(key)
-    }
-
-    public func isWorkday(_ day: DayKey, calendar: Calendar) -> Bool {
-        let key = day.description
-        if customWork.contains(key) { return true }
-        if customOff.contains(key) { return false }
-        if downloadedWork.contains(key) { return true }
-        if downloadedOff.contains(key) { return false }
-        if !downloadedYears.contains(day.year) {
-            if ChinaHolidays.workingWeekends.contains(key) { return true }
-            if ChinaHolidays.off.contains(key) { return false }
-        }
-        let w = calendar.component(.weekday, from: day.date(calendar: calendar, hour: 12))
-        return w != 1 && (w != 7 || saturdayIsWorkday)
-    }
-}
-
 /// 公开的节假日数据（holiday-cn 的格式）：{"year":2027,"days":[{"name":"元旦","date":"2027-01-01","isOffDay":true},…]}
 public enum HolidayFeed {
     public static func url(year: Int) -> URL {
@@ -259,7 +204,13 @@ public enum HolidayInput {
             var dayOnly = false
             var day: DayKey?
             if let d = parser.parse(token) {
-                day = hasYear ? d : DayKey(year: year, month: d.month, day: d.day)
+                if hasYear {
+                    day = d
+                } else if DayKey.isValid(year: year, month: d.month, day: d.day) {
+                    day = DayKey(year: year, month: d.month, day: d.day)
+                } else {
+                    return nil
+                }
             } else if let p = previous, let d = parser.parseDayOnly(token, year: p.year, month: p.month) {
                 day = d
                 dayOnly = true
@@ -274,6 +225,7 @@ public enum HolidayInput {
                         d = DayKey(year: next.0, month: next.1, day: d.day)
                     } else if !hasYear {
                         // 跨年：「12月31日至1月2日」
+                        guard DayKey.isValid(year: d.year + 1, month: d.month, day: d.day) else { return nil }
                         d = DayKey(year: d.year + 1, month: d.month, day: d.day)
                     } else {
                         return nil

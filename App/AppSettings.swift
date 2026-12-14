@@ -213,6 +213,10 @@ struct AppSettings: Codable, Equatable, Sendable {
     var previousDesktopGroupNotes: [String: String] = [:]
     /// 最近一次检测到各组工作内容发生实质变动的时间
     var desktopNotesChangedAt: Date? = nil
+    /// 按组记录最近一次检测到工作内容发生实质变动的时间（避免单组微调影响其它组 48 小时 diff 窗口）
+    var desktopNotesChangedAtByGroup: [String: Date] = [:]
+    /// 各组工作内容实质变更历史（每组最多保留近 30 条快照，支持关键词检索与追溯）
+    var groupNoteHistory: [String: [GroupNoteSnapshot]] = [:]
     var autoGroupNotes: [String: String] = [:]
     /// 全员排班的读取规则版本；规则改了以后清掉旧数据重新读
     var rosterVersion = 0
@@ -480,7 +484,15 @@ extension AppSettings {
         a.syncFailureCount = o.syncFailureCount
         a.previousDesktopGroupNotes = o.previousDesktopGroupNotes
         a.desktopNotesChangedAt = o.desktopNotesChangedAt
+        a.desktopNotesChangedAtByGroup = o.desktopNotesChangedAtByGroup
+        a.groupNoteHistory = o.groupNoteHistory
         a.readNoticeKeys = o.readNoticeKeys
+        // 纯视觉/引导偏好：不影响提醒内容与触发时间，切深色/主题色不重排 60 条系统通知
+        a.appearance = o.appearance
+        a.accentTheme = o.accentTheme
+        a.onboardingDone = o.onboardingDone
+        a.dynamicIcon = o.dynamicIcon
+        a.notifyWhenEmpty = o.notifyWhenEmpty
         // 勾清单、本班自建事项：小组件、实时活动由操作处自己刷新，提醒不用重排
         a.taskChecks = o.taskChecks
         a.personalTasks = o.personalTasks

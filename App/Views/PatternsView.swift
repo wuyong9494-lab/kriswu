@@ -155,7 +155,7 @@ struct SchedulePatternsView: View {
                     .opacity(i < plan.reserve.count ? 1 : 0.6)
                 }
             } else {
-                Text("App 里还没有下一个节假日的安排（明年的放假安排公布后，在「设置 › 法定节假日」里补上）。")
+                Text("App 里还没有下一个节假日的安排（明年的放假安排公布后，管理员可在「设置 › 管理员工具 › 法定节假日」里补上）。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } header: {

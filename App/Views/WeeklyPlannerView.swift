@@ -194,6 +194,8 @@ struct WeeklyPlannerView: View {
 
     @State private var activeTab: PlannerTab = .dashboard
     @State private var weekKey: String = WeeklyWeek.weekKey(of: Date())
+    @State private var dashboardStartWeekKey: String = WeeklyWeek.weekKey(of: Date())
+    @State private var dashboardEndWeekKey: String = WeeklyWeek.weekKey(of: Date())
     @State private var deptGroupFilter: String = ""
     @State private var deptOwnerFilter: String = ""
     @State private var showingLogin = false
@@ -779,7 +781,8 @@ struct WeeklyPlannerView: View {
         switch activeTab {
         case .dashboard:
             WeeklyDashboardTab(
-                anchorWeekKey: weekKey,
+                startWeekKey: $dashboardStartWeekKey,
+                endWeekKey: $dashboardEndWeekKey,
                 onDrillDownGroup: { gid, targetWeek in
                     weekKey = targetWeek
                     deptGroupFilter = gid
@@ -895,22 +898,10 @@ private struct WeeklyDashboardTab: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    let anchorWeekKey: String
+    @Binding var startWeekKey: String
+    @Binding var endWeekKey: String
     let onDrillDownGroup: (String, String) -> Void
     let onDrillDownOwner: (String, String) -> Void
-
-    @State private var startWeekKey: String
-    @State private var endWeekKey: String
-
-    init(anchorWeekKey: String,
-         onDrillDownGroup: @escaping (String, String) -> Void,
-         onDrillDownOwner: @escaping (String, String) -> Void) {
-        self.anchorWeekKey = anchorWeekKey
-        self.onDrillDownGroup = onDrillDownGroup
-        self.onDrillDownOwner = onDrillDownOwner
-        _startWeekKey = State(initialValue: anchorWeekKey)
-        _endWeekKey = State(initialValue: anchorWeekKey)
-    }
 
     private var snap: WeeklyPlannerSnapshot { store.weeklyPlanner.snapshot }
     private var todayISO: String { WeeklyWeek.todayISO() }
@@ -1410,7 +1401,12 @@ private struct WeeklyDashboardTab: View {
 
                 Button {
                     Haptics.tap()
-                    onDrillDownGroup(String(gs.id), effectiveEndWeek)
+                    let gid = String(gs.id)
+                    let targetWeek = scopedWorks
+                        .filter { ($0.groupID ?? snap.profile(for: $0.ownerID)?.groupID) == gid }
+                        .map(\.weekKey)
+                        .max() ?? effectiveEndWeek
+                    onDrillDownGroup(gid, targetWeek)
                 } label: {
                     VStack(spacing: 5) {
                         HStack(spacing: 6) {
@@ -1482,7 +1478,13 @@ private struct WeeklyDashboardTab: View {
             ForEach(rollups) { r in
                 Button {
                     Haptics.tap()
-                    onDrillDownOwner(r.ownerID, effectiveEndWeek)
+                    let targetWeek = scopedWorks
+                        .filter { $0.ownerID == r.ownerID && WeeklyPlannerAnalytics.isPendingFuturePlan($0, todayISO: todayISO) }
+                        .map(\.weekKey)
+                        .max()
+                        ?? scopedWorks.filter { $0.ownerID == r.ownerID }.map(\.weekKey).max()
+                        ?? effectiveEndWeek
+                    onDrillDownOwner(r.ownerID, targetWeek)
                 } label: {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 1) {
@@ -1539,7 +1541,13 @@ private struct WeeklyDashboardTab: View {
             ForEach(rollups) { r in
                 Button {
                     Haptics.tap()
-                    onDrillDownOwner(r.ownerID, effectiveEndWeek)
+                    let targetWeek = scopedWorks
+                        .filter { $0.ownerID == r.ownerID && WeeklyPlannerAnalytics.isOverdue($0, todayISO: todayISO) }
+                        .map(\.weekKey)
+                        .max()
+                        ?? scopedWorks.filter { $0.ownerID == r.ownerID }.map(\.weekKey).max()
+                        ?? effectiveEndWeek
+                    onDrillDownOwner(r.ownerID, targetWeek)
                 } label: {
                     HStack {
                         Text(r.name)
@@ -1760,6 +1768,30 @@ private struct WeeklyDepartmentTab: View {
 
         List {
             Section {
+                // 内联搜索栏（替代嵌入 Tab 内的 .searchable，避免与顶部周次条和导航栏冲突）
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("搜部门成员、标题或进展…", text: $query)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("清空搜索")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+
                 // 分组筛选条
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DS.Space.xs) {
@@ -1889,7 +1921,6 @@ private struct WeeklyDepartmentTab: View {
                 }
             }
         }
-        .searchable(text: $query, prompt: "搜部门成员、标题或进展")
         .appList()
         .refreshable {
             await store.refreshWeeklyPlannerDetached(silent: false)
@@ -1942,6 +1973,20 @@ private struct WeeklyMeetingTab: View {
 
     private var currentMeeting: WeeklyMeeting? {
         snap.meetings.first { $0.weekKey == weekKey }
+    }
+
+    /// 导出纪要时合并当前尚未点「保存」的草稿字段，避免复制/导出漏掉刚填的地点、主持人或决议要点
+    private var liveDraftMeeting: WeeklyMeeting {
+        let cleanLoc = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return WeeklyMeeting(
+            id: currentMeeting?.id ?? 0,
+            weekKey: weekKey,
+            meetingDate: hasMeetingDate ? WeeklyPlannerStyle.dateToISO(meetingDate) : nil,
+            location: cleanLoc.isEmpty ? nil : cleanLoc,
+            hostUserID: hostUserID.isEmpty ? nil : hostUserID,
+            notes: cleanNotes.isEmpty ? nil : cleanNotes
+        )
     }
 
     private var hostCandidates: [WeeklyProfile] {
@@ -2017,11 +2062,11 @@ private struct WeeklyMeetingTab: View {
                     .padding(.vertical, 2)
                 }
 
-                // 纪要导出动作条
+                // 纪要导出动作条（直接带上现场草稿，未点保存也不漏）
                 HStack(spacing: DS.Space.xs) {
                     Button {
                         let text = WeeklyPlannerFormatter.meetingMinutesText(
-                            weekKey: weekKey, meeting: currentMeeting,
+                            weekKey: weekKey, meeting: liveDraftMeeting,
                             works: weekWorks, profiles: snap.profiles, groups: snap.groups
                         )
                         UIPasteboard.general.string = text
@@ -2034,7 +2079,7 @@ private struct WeeklyMeetingTab: View {
 
                     Button {
                         let text = WeeklyPlannerFormatter.meetingMinutesText(
-                            weekKey: weekKey, meeting: currentMeeting,
+                            weekKey: weekKey, meeting: liveDraftMeeting,
                             works: weekWorks, profiles: snap.profiles, groups: snap.groups
                         )
                         shareText = ShareTextBox(text: text)
@@ -2045,7 +2090,7 @@ private struct WeeklyMeetingTab: View {
 
                     Button {
                         let csv = WeeklyPlannerFormatter.meetingMinutesCSV(
-                            weekKey: weekKey, meeting: currentMeeting,
+                            weekKey: weekKey, meeting: liveDraftMeeting,
                             works: weekWorks, profiles: snap.profiles, groups: snap.groups
                         )
                         if let url = WeeklyCSVExporter.write(filename: "周例会纪要_\(weekKey).csv", content: csv) {

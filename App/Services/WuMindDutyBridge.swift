@@ -76,16 +76,14 @@ enum WuMindDutyBridge {
         }()
 
         let nextTelemetrySummary: String? = {
-            guard let me = store.myRosterName else { return nil }
-            let future = store.mySchedule
-                .filter { $0.key >= today && WorkloadCounter.isDuty(store.matcher.displayName($0.value)) }
-                .sorted { $0.key < $1.key }
-            if let first = future.first {
-                return "已发布排班中，\(me) 下一次遥测值班为 \(first.key.description)（\(store.matcher.displayName(first.value))）"
+            guard let me = store.myRosterName, let turn = store.myDutyTurn() else { return nil }
+            let lineTag = turn.line.map { "（\($0)线）" } ?? ""
+            if turn.scheduled, let day = turn.day {
+                return "已发布排班中，\(me) 下一次遥测值班为 \(day.description)（\(day.weekdayText)）"
             }
-            if let rot = store.dutyRotation(forecastDays: 30),
-               let nextHit = rot.forecast.first(where: { $0.name == me && $0.day >= today }) {
-                return "按排班规律推算，\(me) 下一次可能值遥测的日期为 \(nextHit.day.description)（仅供参考，以正式排班为准）"
+            if let day = turn.day {
+                let ahead = turn.ahead == 0 ? "下一个轮到你" : "前面约 \(turn.ahead) 人"
+                return "按排班规律推算\(lineTag)，\(me) 下一次可能值遥测的日期为 \(day.description)（\(ahead)，仅供参考，以正式排班为准）"
             }
             return nil
         }()
@@ -103,28 +101,19 @@ enum WuMindDutyBridge {
             let wbSnap = store.weeklyPlanner.snapshot
             let thisWeek = WeeklyWeek.weekKey(of: now)
             let todayISO = WeeklyWeek.todayISO(now)
-            let weekWorks = wbSnap.works.filter { $0.weekKey == thisWeek }
-            if !weekWorks.isEmpty {
-                let kpi = WeeklyPlannerAnalytics.kpi(for: weekWorks, todayISO: todayISO)
-                var summaries: [String] = [
-                    "【部门周工作台 \(thisWeek)】共 \(kpi.total) 项（已完成 \(kpi.done) · 进行中 \(kpi.inProgress) · 延期 \(kpi.delayed) · 按时完成率 \(kpi.planCompletionRate)%）"
-                ]
-                let active = weekWorks
-                    .filter { WeeklyPlannerAnalytics.isPending($0) }
-                    .sorted { a, b in
-                        let ao = WeeklyPlannerAnalytics.isOverdue(a, todayISO: todayISO)
-                        let bo = WeeklyPlannerAnalytics.isOverdue(b, todayISO: todayISO)
-                        if ao != bo { return ao }
-                        return a.progress < b.progress
-                    }
-                for w in active.prefix(7) {
-                    let group = wbSnap.groupName(for: w.groupID ?? wbSnap.profile(for: w.ownerID)?.groupID) ?? "未分组"
-                    let owner = w.ownerName ?? wbSnap.profile(for: w.ownerID)?.displayName ?? "未知"
-                    summaries.append("[\(group)] \(w.title)（\(owner) · \(w.status.label) \(w.progress)%）")
+            let active = wbSnap.works
+                .filter { $0.weekKey == thisWeek && WeeklyPlannerAnalytics.isPending($0) }
+                .sorted { a, b in
+                    let ao = WeeklyPlannerAnalytics.isOverdue(a, todayISO: todayISO)
+                    let bo = WeeklyPlannerAnalytics.isOverdue(b, todayISO: todayISO)
+                    if ao != bo { return ao }
+                    return a.progress < b.progress
                 }
-                return summaries
+            return active.prefix(8).map { w in
+                let group = wbSnap.groupName(for: w.groupID ?? wbSnap.profile(for: w.ownerID)?.groupID) ?? "未分组"
+                let owner = w.ownerName ?? wbSnap.profile(for: w.ownerID)?.displayName ?? "未知"
+                return "[\(group)] \(w.title)（\(owner) · \(w.status.label) \(w.progress)%）"
             }
-            return []
         }()
 
         return WuMindDutyQueryEngine.DutyDataSnapshot(

@@ -35,7 +35,7 @@ struct SyncScheduleIntent: AppIntent {
         await store.sync(full: false, source: "快捷指令")
         await store.sendDueWeChatReminders()
         await store.rescheduleNotifications()
-        store.autoBackupIfNeeded()
+        await store.performAutoBackupIfNeeded()
         // 快捷指令跑完 App 可能马上被系统收起：同步结果当场存好，不等延迟保存
         store.flushSave(wait: true)
         return .result(dialog: "\(store.settings.lastSyncMessage ?? "已同步")")

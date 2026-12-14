@@ -42,23 +42,35 @@ extension AppStore {
     }
 
     /// 批量合并小组件/锁屏勾选（单次保存 + 单次小组件刷新，避免连点触发多次刷新配额消耗）
-    func applyPendingTaskTogglesBatch(_ pending: [PendingTaskToggles.Item]) {
+    func applyPendingTaskTogglesBatch(_ pending: [PendingTaskToggles.Item], notifyWidget: Bool = true) {
         guard !pending.isEmpty else { return }
         var s = settings
         var touchedDays = Set<DayKey>()
         var changed = false
+        var entriesByDay: [DayKey: [DutyTaskEntry]] = [:]
         for item in pending {
             guard let day = DayKey(string: item.day) else { continue }
-            let currentlyDone = (s.taskChecks[taskKey(day, item.group)] ?? []).contains(item.key)
+            let entries = entriesByDay[day] ?? {
+                let loaded = taskEntries(on: day, personalOverride: s.personalTasks[day.description])
+                entriesByDay[day] = loaded
+                return loaded
+            }()
+            let legacyKey = entries.first(where: { $0.group == item.group && $0.key == item.key })?.legacyKey
+            let checked = s.taskChecks[taskKey(day, item.group)] ?? []
+            let currentlyDone = checked.contains(item.key) || (legacyKey.map { checked.contains($0) } ?? false)
             guard currentlyDone != item.done else { continue }
-            applyTaskToggle(&s, day: day, group: item.group, itemKey: item.key, legacyKey: nil, forcedDone: item.done)
+            applyTaskToggle(&s, day: day, group: item.group, itemKey: item.key, legacyKey: legacyKey, forcedDone: item.done)
             touchedDays.insert(day)
             changed = true
         }
         guard changed else { return }
         for day in touchedDays { archiveTasks(on: day, into: &s) }
         settings = s
-        tasksChanged()
+        if notifyWidget {
+            tasksChanged()
+        } else if !Self.isDemo {
+            DutyActivityManager.update(schedule: mySchedule, matcher: matcher, enabled: settings.liveActivity && role != .manager)
+        }
     }
 
     private func applyTaskToggle(_ s: inout AppSettings, day: DayKey, group: String,
@@ -114,7 +126,7 @@ extension AppStore {
     }
 
     /// 这天所有可执行事项（各组内容 1 条以上 + 当天自建事项），统一使用内容稳定键
-    func taskEntries(on day: DayKey) -> [DutyTaskEntry] {
+    func taskEntries(on day: DayKey, personalOverride: [String]? = nil) -> [DutyTaskEntry] {
         var entries: [DutyTaskEntry] = []
         for n in notes(for: shift(on: day)) {
             let keyed = TaskList.keyedItems(group: n.group, from: n.note)
@@ -128,7 +140,7 @@ extension AppStore {
                 ))
             }
         }
-        let custom = personalTasks(on: day)
+        let custom = personalOverride ?? personalTasks(on: day)
         var seen: [String: Int] = [:]
         for text in custom {
             let base = TaskList.stableKey(group: Self.personalTaskGroup, item: text)
@@ -151,10 +163,11 @@ extension AppStore {
     }
 
     /// 按现在的清单和勾选，这天做了哪些、还差哪些（这天没有清单时为 nil）
-    func liveTaskRecord(on day: DayKey, checks: [String: [String]]? = nil) -> TaskDayRecord? {
+    func liveTaskRecord(on day: DayKey, checks: [String: [String]]? = nil,
+                        personalOverride: [String]? = nil) -> TaskDayRecord? {
         let checks = checks ?? settings.taskChecks
         var done: [String] = [], todo: [String] = []
-        for entry in taskEntries(on: day) {
+        for entry in taskEntries(on: day, personalOverride: personalOverride) {
             let checked = checks[taskKey(day, entry.group)] ?? []
             let isDone = checked.contains(entry.key) || (entry.legacyKey.map { checked.contains($0) } ?? false)
             if isDone { done.append(entry.text) } else { todo.append(entry.text) }
@@ -175,7 +188,7 @@ extension AppStore {
 
     /// 勾了清单就存一份这天的情况（存在 records.json）；一件都没勾就不存。只留一年。
     private func archiveTasks(on day: DayKey, into s: inout AppSettings) {
-        let record = liveTaskRecord(on: day, checks: s.taskChecks)
+        let record = liveTaskRecord(on: day, checks: s.taskChecks, personalOverride: s.personalTasks[day.description] ?? [])
         var history = records.taskHistory
         history[day.description] = record.flatMap { $0.done.isEmpty ? nil : $0 }
         if history.count > 370 {

@@ -1235,10 +1235,14 @@ struct PassPlanView: View {
                     Text("图片附带提示语")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    TextField("普通计划提示语（例如：麻烦确认一下数传计划）", text: $store.settings.passPlanCaption)
-                        .textFieldStyle(DSFieldStyle())
-                    TextField("应急计划提示语（含应急行时自动使用）", text: $store.settings.passPlanUrgentCaption)
-                        .textFieldStyle(DSFieldStyle())
+                    DraftTextField("普通计划提示语（例如：麻烦确认一下数传计划）", value: store.settings.passPlanCaption) {
+                        store.settings.passPlanCaption = $0
+                    }
+                    .textFieldStyle(DSFieldStyle())
+                    DraftTextField("应急计划提示语（含应急行时自动使用）", value: store.settings.passPlanUrgentCaption) {
+                        store.settings.passPlanUrgentCaption = $0
+                    }
+                    .textFieldStyle(DSFieldStyle())
                 }
 
                 Divider()

@@ -1,5 +1,11 @@
 import SwiftUI
 
+struct StatsHubExport: Equatable {
+    var text: String?
+    var csvURL: URL?
+    var isEmpty: Bool { text == nil && csvURL == nil }
+}
+
 /// 统计中心（Tab 4 根页面）：四段式顶部导航（工作量 · 均衡负担 · 遥测雷达 · 待休账本）
 /// + 右上角直达全年统计、历年对比、节假日值班、排班规律、排班预演、请假拼假、数据核对等全套深度分析工具。
 struct StatsHubView: View {
@@ -7,6 +13,7 @@ struct StatsHubView: View {
     @EnvironmentObject private var store: AppStore
     @State private var segment: Segment = .workload
     @State private var activeTool: MoreTool?
+    @State private var activeExport = StatsHubExport()
 
     enum Segment: String, CaseIterable, Identifiable {
         case workload = "工作量"
@@ -37,15 +44,18 @@ struct StatsHubView: View {
                 Group {
                     switch segment {
                     case .workload:
-                        WorkloadView(embedded: true)
+                        WorkloadView(embedded: true, onExportChange: { activeExport = $0 })
                     case .balance:
-                        FairnessView(embedded: true)
+                        FairnessView(embedded: true, onExportChange: { activeExport = $0 })
                     case .radar:
                         DutyForecastView(embedded: true)
                     case .rest:
                         RestTrendView(embedded: true)
                     }
                 }
+            }
+            .onChange(of: segment) { _ in
+                activeExport = StatsHubExport()
             }
             .navigationTitle("统计与洞察")
             .navigationBarTitleDisplayMode(.inline)
@@ -62,6 +72,22 @@ struct StatsHubView: View {
                 if let onReturnHome {
                     ToolbarItem(placement: .navigationBarLeading) {
                         WorkspaceHomeButton(action: onReturnHome)
+                    }
+                }
+                if !activeExport.isEmpty {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Menu {
+                            if let text = activeExport.text, !text.isEmpty {
+                                ShareLink(item: text) { Label("分享文字", systemImage: "text.alignleft") }
+                            }
+                            if let csvURL = activeExport.csvURL {
+                                ShareLink(item: csvURL) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
+                            }
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("分享与导出")
+                        .accessibilityIdentifier("stats.toolbar.share")
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {

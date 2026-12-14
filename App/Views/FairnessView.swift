@@ -3,6 +3,7 @@ import SwiftUI
 /// 工作量均衡分析：有组别（组A–E）排班的人，这一周、这一个月谁干得多、谁干得少。
 struct FairnessView: View {
     var embedded: Bool = false
+    var onExportChange: ((StatsHubExport) -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @State private var weekOffset = 0
     @State private var year = DayKey.today.year
@@ -26,7 +27,11 @@ struct FairnessView: View {
     }
 
     var body: some View {
+        let today = DayKey.today
         let known = store.publishedDays
+        let maxDay = untilToday ? today : max(today, known.max() ?? today)
+        let canGoForwardWeek = weekDays.last.map { $0 < maxDay } ?? false
+        let canGoForwardMonth = (year, month) < (maxDay.year, maxDay.month)
         let week = usable(weekDays, known: known)
         let monthKnown = usable(monthDays, known: known)
         let weekReport = self.weekReport ?? BalanceReport.empty
@@ -55,6 +60,7 @@ struct FairnessView: View {
             }
             Section {
                 switcher(title: "\(weekDays[0].month)/\(weekDays[0].day) – \(weekDays[6].month)/\(weekDays[6].day)",
+                         canGoForward: canGoForwardWeek,
                          back: { weekOffset -= 1 }, forward: { weekOffset += 1 })
                 Summary(report: weekReport, empty: week.isEmpty ? "这一周还没有全员排班数据" : (self.weekReport == nil ? "正在计算…" : nil), range: rangeText(week))
             } header: {
@@ -71,7 +77,8 @@ struct FairnessView: View {
             }
 
             Section {
-                switcher(title: "\(year)年\(month)月", back: { moveMonth(-1) }, forward: { moveMonth(1) })
+                switcher(title: "\(year)年\(month)月", canGoForward: canGoForwardMonth,
+                         back: { moveMonth(-1) }, forward: { moveMonth(1) })
                 Summary(report: monthReport, empty: monthKnown.isEmpty ? "这个月还没有全员排班数据" : (self.monthReport == nil ? "正在计算…" : nil), range: rangeText(monthKnown))
             } header: {
                 Text("本月工作量")
@@ -86,7 +93,7 @@ struct FairnessView: View {
                 }
             }
         }
-        .task(id: "\(weekOffset)-\(year)-\(month)-\(untilToday)-\(store.dataRevision)") {
+        .task(id: "\(weekOffset)-\(year)-\(month)-\(untilToday)-\(store.dataRevision)-\(today)") {
             let roster = store.roster, matcher = store.matcher, members = store.rotationMembers
             let (w, m) = await Task.detached(priority: .userInitiated) {
                 (WorkloadBalance.analyze(roster: roster, days: week, matcher: matcher, tolerance: 2, members: members, calendar: .app),
@@ -95,9 +102,11 @@ struct FairnessView: View {
             guard !Task.isCancelled else { return }
             self.weekReport = w
             self.monthReport = m
-            csvURL = store.csvFile(named: "工作量均衡\(year)年\(month)月.csv",
-                                   text: WorkloadCSV.balance(w, title: "本周（\(rangeText(week) ?? "")）") + "\n"
-                                       + WorkloadCSV.balance(m, title: "\(year)年\(month)月（\(rangeText(monthKnown) ?? "")）"))
+            let url = store.csvFile(named: "工作量均衡\(year)年\(month)月.csv",
+                                    text: WorkloadCSV.balance(w, title: "本周（\(rangeText(week) ?? "")）") + "\n"
+                                        + WorkloadCSV.balance(m, title: "\(year)年\(month)月（\(rangeText(monthKnown) ?? "")）"))
+            csvURL = url
+            onExportChange?(StatsHubExport(text: shareText(w, m), csvURL: url))
         }
         .appList()
         .navigationTitle(embedded ? "统计与洞察" : "工作量均衡")
@@ -124,8 +133,8 @@ struct FairnessView: View {
             + (!untilToday && last > .today ? "（含已排好的以后几天）" : "")
     }
 
-    private func switcher(title: String, back: @escaping () -> Void, forward: @escaping () -> Void) -> some View {
-        PeriodPager(title: title, back: back, forward: forward)
+    private func switcher(title: String, canGoForward: Bool, back: @escaping () -> Void, forward: @escaping () -> Void) -> some View {
+        PeriodPager(title: title, canGoForward: canGoForward, back: back, forward: forward)
     }
 
     private func moveMonth(_ delta: Int) {

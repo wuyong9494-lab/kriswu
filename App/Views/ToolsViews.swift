@@ -860,7 +860,7 @@ struct DutyForecastView: View {
             let turn = store.myDutyTurn(computeIfNeeded: true)
             let computed = await Task.detached(priority: .userInitiated) {
                 var next: [String: DayKey] = [:]
-                for f in rot?.forecast ?? [] where next[f.name] == nil { next[f.name] = f.day }
+                for f in rot?.forecast ?? [] where f.day >= today && next[f.name] == nil { next[f.name] = f.day }
                 let rawList = DutyForecaster.forecast(roster: roster, today: today, matcher: matcher, calendar: .app)
                     .map { f -> DutyForecast in
                         var copy = f

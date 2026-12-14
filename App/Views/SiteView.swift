@@ -7,85 +7,36 @@ struct SiteView: View {
     var onClose: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @StateObject private var mobileModel = WebModel()
-    @StateObject private var desktopModel = WebModel(userAgent: WebPageLoader.desktopUserAgent)
+    /// 懒创建电脑版 1440×900 WKWebView：只有用户点「切到电脑版」时才分配第二个 WebProcess，避免白占内存
+    @State private var desktopModel: WebModel? = nil
     @State private var lastMobileAddress: String?
     @State private var lastDesktopAddress: String?
     @State private var showingWebLogin = false
     @State private var isDesktopMode = false
     @State private var syncingPage = false
 
-    private var activeModel: WebModel { isDesktopMode ? desktopModel : mobileModel }
+    private var activeModel: WebModel {
+        (isDesktopMode ? desktopModel : nil) ?? mobileModel
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if store.settings.sourceURL.isEmpty {
-                    AppEmptyStateCard(
-                        icon: "globe", title: "还没有设置值班网站",
-                        message: "登录后打开排班页，再点「设为同步地址」。",
-                        actionTitle: "打开网页登录", action: { showingWebLogin = true }
-                    )
-                    .padding(DS.Space.m)
-                    .frame(maxWidth: DS.readableWidth)
-                } else if activeModel.navigationFailed {
-                    AppErrorBannerCard(message: "值班网站加载失败。请检查网络连接后重试。", retryTitle: "重新加载") {
-                        loadTargetURL(force: true)
+            SiteWebContent(
+                model: activeModel,
+                isDesktopMode: isDesktopMode,
+                isSourceEmpty: store.settings.sourceURL.isEmpty,
+                syncingPage: syncingPage,
+                onClose: onClose.map { close in
+                    {
+                        triggerBackgroundNotesRefreshIfNeeded()
+                        close()
                     }
-                    .padding(DS.Space.m)
-                    .frame(maxWidth: DS.readableWidth)
-                } else {
-                    WebView(webView: activeModel.webView)
-                        .id(isDesktopMode ? "site.desktop" : "site.mobile")
-                }
-            }
-            .overlay(alignment: .top) {
-                if activeModel.isLoading {
-                    ProgressView(isDesktopMode ? "正在加载电脑版值班网站" : "正在加载值班网站")
-                        .padding(DS.Space.s)
-                }
-            }
-            .appBackground()
-            .navigationTitle(isDesktopMode ? "值班网站 · 电脑版" : "值班网站")
-            .observeTabRootNavigationDepth(tabID: "site")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .navigationBarLeading) {
-                    if let onClose {
-                        Button("关闭") {
-                            triggerBackgroundNotesRefreshIfNeeded()
-                            onClose()
-                        }
-                    }
-                    Button { activeModel.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
-                        .disabled(!activeModel.canGoBack)
-                    Button { activeModel.webView.goForward() } label: { Image(systemName: "chevron.right").accessibilityLabel("前进") }
-                        .disabled(!activeModel.canGoForward)
-                }
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button {
-                        toggleDesktopMode()
-                    } label: {
-                        Image(systemName: isDesktopMode ? "iphone" : "desktopcomputer")
-                            .accessibilityLabel(isDesktopMode ? "切回手机版" : "切到电脑版")
-                    }
-                    .disabled(store.settings.sourceURL.isEmpty)
-
-                    Button {
-                        Task { await syncCurrentPage() }
-                    } label: {
-                        if syncingPage {
-                            DSSpinner(size: 14)
-                        } else {
-                            Image(systemName: "arrow.down.doc")
-                                .accessibilityLabel("同步本页内容")
-                        }
-                    }
-                    .disabled(!activeModel.hasLoadedPage || syncingPage)
-
-                    Button { activeModel.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
-                        .disabled(!activeModel.hasLoadedPage)
-                }
-            }
+                },
+                onOpenLogin: { showingWebLogin = true },
+                onReloadTarget: { loadTargetURL(force: true) },
+                onToggleDesktop: toggleDesktopMode,
+                onSyncPage: { Task { await syncCurrentPage() } }
+            )
             .onAppear {
                 syncCredentials()
                 openConfiguredSiteIfNeeded()
@@ -110,13 +61,23 @@ struct SiteView: View {
     private func syncCredentials() {
         let creds = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
         mobileModel.credentials = creds
-        desktopModel.credentials = creds
+        desktopModel?.credentials = creds
+    }
+
+    private func ensureDesktopModel() -> WebModel {
+        if let existing = desktopModel { return existing }
+        let created = WebModel(userAgent: WebPageLoader.desktopUserAgent)
+        created.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
+        desktopModel = created
+        return created
     }
 
     private func toggleDesktopMode() {
         Haptics.tap()
         let previous = activeModel
-        isDesktopMode.toggle()
+        let targetDesktop = !isDesktopMode
+        if targetDesktop { _ = ensureDesktopModel() }
+        isDesktopMode = targetDesktop
         syncCredentials()
         Task {
             await previous.shareCookies()
@@ -139,9 +100,10 @@ struct SiteView: View {
         let address = targetAddress()
         guard !address.isEmpty else { return }
         if isDesktopMode {
+            let model = ensureDesktopModel()
             if force || address != lastDesktopAddress {
                 lastDesktopAddress = address
-                desktopModel.load(address)
+                model.load(address)
             }
         } else {
             if force || address != lastMobileAddress {
@@ -163,15 +125,31 @@ struct SiteView: View {
             ToastCenter.shared.show("未能读取当前页面", style: .warning)
             return
         }
-        let weekRoster = RosterExtractor.fromDesktopHTML(html, reference: .today, matcher: store.matcher)
+        let today = DayKey.today
+        let weekRoster = RosterExtractor.fromDesktopHTML(html, reference: today, matcher: store.matcher)
         if !weekRoster.isEmpty {
             store.mergeRoster(weekRoster, source: "desktop", authoritativeLeave: false)
         }
-        let balances = RosterExtractor.restBalances(HTMLText.toText(html), matcher: store.matcher)
-        if !balances.isEmpty {
-            store.updateRestBalance(balances, live: true)
+        // 按周表日期解析待休并只取 <= 今天最近一天，且以 live: false 写入，避免浏览历史周页面污染待休对账基线
+        let restByDay = RestBalanceHistory.fromTable(HTMLText.tablesOnly(html), reference: today, matcher: store.matcher)
+        if !restByDay.isEmpty {
+            store.mergeRestHistory(restByDay)
+            var latestBalances: [String: Int] = [:]
+            for (name, days) in restByDay {
+                if let latest = days.filter({ $0.key <= today }).max(by: { $0.key < $1.key }) {
+                    latestBalances[name] = latest.value
+                }
+            }
+            if !latestBalances.isEmpty {
+                store.updateRestBalance(latestBalances, live: false)
+            }
+        } else {
+            let balances = RosterExtractor.restBalances(HTMLText.toText(html), matcher: store.matcher)
+            if !balances.isEmpty {
+                store.updateRestBalance(balances, live: false)
+            }
         }
-        let notes = SyncService.groupNotes(fromHTML: html, reference: .today)
+        let notes = SyncService.groupNotes(fromHTML: html, reference: today)
         if !notes.isEmpty {
             await store.applyDesktopNotes(notes)
             ToastCenter.shared.show("已同步本页 \(notes.count) 个组的工作内容", style: .success)
@@ -188,9 +166,84 @@ struct SiteView: View {
     private func triggerBackgroundNotesRefreshIfNeeded() {
         guard activeModel.hasLoadedPage, store.canSync, store.settings.syncViaWeb,
               Date().timeIntervalSince(store.settings.lastDesktopNotesAttempt ?? .distantPast) > 60 else { return }
+        let model = activeModel
         Task {
-            await activeModel.shareCookies()
+            await model.shareCookies()
             await store.readDesktopNotes(mayLogin: true, weeksBack: 0)
+        }
+    }
+}
+
+/// 观察当前激活 WebModel 的发布状态（支持懒创建电脑版 WebModel 同时保持工具栏按钮响应式更新）
+private struct SiteWebContent: View {
+    @ObservedObject var model: WebModel
+    let isDesktopMode: Bool
+    let isSourceEmpty: Bool
+    let syncingPage: Bool
+    let onClose: (() -> Void)?
+    let onOpenLogin: () -> Void
+    let onReloadTarget: () -> Void
+    let onToggleDesktop: () -> Void
+    let onSyncPage: () -> Void
+
+    var body: some View {
+        Group {
+            if isSourceEmpty {
+                AppEmptyStateCard(
+                    icon: "globe", title: "还没有设置值班网站",
+                    message: "登录后打开排班页，再点「设为同步地址」。",
+                    actionTitle: "打开网页登录", action: onOpenLogin
+                )
+                .padding(DS.Space.m)
+                .frame(maxWidth: DS.readableWidth)
+            } else if model.navigationFailed {
+                AppErrorBannerCard(message: "值班网站加载失败。请检查网络连接后重试。", retryTitle: "重新加载", action: onReloadTarget)
+                    .padding(DS.Space.m)
+                    .frame(maxWidth: DS.readableWidth)
+            } else {
+                WebView(webView: model.webView)
+                    .id(isDesktopMode ? "site.desktop" : "site.mobile")
+            }
+        }
+        .overlay(alignment: .top) {
+            if model.isLoading {
+                ProgressView(isDesktopMode ? "正在加载电脑版值班网站" : "正在加载值班网站")
+                    .padding(DS.Space.s)
+            }
+        }
+        .appBackground()
+        .navigationTitle(isDesktopMode ? "值班网站 · 电脑版" : "值班网站")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarLeading) {
+                if let onClose {
+                    Button("关闭", action: onClose)
+                }
+                Button { model.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
+                    .disabled(!model.canGoBack)
+                Button { model.webView.goForward() } label: { Image(systemName: "chevron.right").accessibilityLabel("前进") }
+                    .disabled(!model.canGoForward)
+            }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button(action: onToggleDesktop) {
+                    Image(systemName: isDesktopMode ? "iphone" : "desktopcomputer")
+                        .accessibilityLabel(isDesktopMode ? "切回手机版" : "切到电脑版")
+                }
+                .disabled(isSourceEmpty)
+
+                Button(action: onSyncPage) {
+                    if syncingPage {
+                        DSSpinner(size: 14)
+                    } else {
+                        Image(systemName: "arrow.down.doc")
+                            .accessibilityLabel("同步本页内容")
+                    }
+                }
+                .disabled(!model.hasLoadedPage || syncingPage)
+
+                Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
+                    .disabled(!model.hasLoadedPage)
+            }
         }
     }
 }

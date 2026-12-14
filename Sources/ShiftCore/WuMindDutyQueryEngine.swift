@@ -408,20 +408,27 @@ public enum WuMindDutyQueryEngine {
            let r2 = Range(m.range(at: 2), in: text),
            let r3 = Range(m.range(at: 3), in: text),
            let y = Int(text[r1]), let mo = Int(text[r2]), let d = Int(text[r3]),
-           (1...12).contains(mo), (1...31).contains(d) {
+           DayKey.isValid(year: y, month: mo, day: d) {
             let parsed = DayKey(year: y, month: mo, day: d)
             return (parsed, parsed == today)
         }
 
-        // 2. Explicit M月D日 / M月D号
+        // 2. Explicit M月D日 / M月D号（12 月问「1月2日」自动就近推断到次年 1 月）
         if let regex = try? NSRegularExpression(pattern: #"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?"#),
            let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
            let r1 = Range(m.range(at: 1), in: text),
            let r2 = Range(m.range(at: 2), in: text),
-           let mo = Int(text[r1]), let d = Int(text[r2]),
-           (1...12).contains(mo), (1...31).contains(d) {
-            let parsed = DayKey(year: today.year, month: mo, day: d)
-            return (parsed, parsed == today)
+           let mo = Int(text[r1]), let d = Int(text[r2]) {
+            let candidates = [today.year - 1, today.year, today.year + 1].compactMap { y -> DayKey? in
+                DayKey.isValid(year: y, month: mo, day: d) ? DayKey(year: y, month: mo, day: d) : nil
+            }
+            let todayDate = today.date(calendar: calendar, hour: 12)
+            if let parsed = candidates.min(by: {
+                abs($0.date(calendar: calendar, hour: 12).timeIntervalSince(todayDate))
+                    < abs($1.date(calendar: calendar, hour: 12).timeIntervalSince(todayDate))
+            }) {
+                return (parsed, parsed == today)
+            }
         }
 
         // 3. Relative Chinese expressions
