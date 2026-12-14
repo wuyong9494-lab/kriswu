@@ -423,8 +423,12 @@ namespace BladeRift.SF4
         public SF4ArticulatedPhysicsRig PhysicsRig => physicsRig;
         public SF4MeshClothDriver MeshCloth => meshCloth;
         public SF4SpringBone SpringBone => springBone;
+        public Transform ThighLeftTransform => thighLeftBone;
+        public Transform ThighRightTransform => thighRightBone;
         public Transform KneeLeftTransform => kneeLeftBone;
         public Transform KneeRightTransform => kneeRightBone;
+        public Transform FootLeftTransform => footLeftBone;
+        public Transform FootRightTransform => footRightBone;
         public float PaladinCapeMaxCornerSpread { get; private set; }
 
         // Xu Xiao Royal White Paladin 2D 3x5 (15-Bone) Multi-Column World-Space Verlet Cloth Sheet
@@ -1531,7 +1535,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             // (d) All-HP Living Breathing & Samurai Stance Cadence (distinct living posture for all 4 heroes!)
             float hpFrac = MaxHealth > 0 ? Health / (float)MaxHealth : 1f;
-            if (Health > 0 && !isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && spineBone != null)
+            if (Health > 0 && !isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && IaidoChargeTicks == 0 && DarkIncarnationReviveTicks == 0 && spineBone != null)
             {
                 float lowHpK = hpFrac < 0.35f ? Mathf.Clamp01((0.35f - hpFrac) / 0.25f) : 0f;
                 float baseFreq = Hero switch
@@ -1589,13 +1593,26 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     if (upperArmLeftBone != null) ApplyWorldDeltaRotation(upperArmLeftBone, -1.8f * weaponPoise, pitchAxis);
                 }
             }
+            else if (Health > 0 && !isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0
+                && IaidoChargeTicks > 0 && Hero == HeroId.WuYong && spineBone != null)
+            {
+                // Upper-body-only coiled Iaido draw tension (escalating subtle chest/blade tremor with tier — ZERO hip/leg distortion!)
+                float chargeK = Mathf.Clamp01(IaidoChargeTicks / 50f);
+                float coilBreath = Mathf.Sin(statePulseTime * (4.2f + chargeK * 3.8f));
+                float bladeTremor = Mathf.Sin(statePulseTime * (22f + IaidoTier * 8f)) * (0.45f + chargeK * 1.15f);
+                ApplyWorldDeltaRotation(spineBone, (1.6f + chargeK * 2.2f) + coilBreath * 0.75f, pitchAxis);
+                if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -(0.8f + chargeK * 1.4f) * yawSign, Vector3.up);
+                if (clavicleRightBone != null) ApplyWorldDeltaRotation(clavicleRightBone, bladeTremor * 0.75f, rollAxis);
+                if (forearmRightBone != null) ApplyWorldDeltaRotation(forearmRightBone, bladeTremor, pitchAxis);
+            }
 
             // (e) Real Acceleration Weight Lean, Decel Knee Cushion & Weapon Arm Inertia (tracks real ground footwork!)
             float vxLocal = ComputeEffectiveWorldVelX() * yawSign;
             smoothedLocalVelX = Mathf.Lerp(smoothedLocalVelX, vxLocal, 1f - Mathf.Exp(-dt * 9.5f));
             float accelLocal = vxLocal - smoothedLocalVelX;
             bool groundedNeutral = !isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0
-                && KnockdownTicks == 0 && transform.position.y < 0.08f && !IsCrouching;
+                && KnockdownTicks == 0 && IaidoChargeTicks == 0 && DarkIncarnationReviveTicks == 0
+                && transform.position.y < 0.08f && !IsCrouching;
             float targetLean = groundedNeutral
                 ? Mathf.Clamp(vxLocal * 1.45f + accelLocal * 2.15f, -7.2f, 8.8f)
                 : 0f;
@@ -1615,7 +1632,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             weaponLagVel = Mathf.Lerp(weaponLagVel, vxLocal, 1f - Mathf.Exp(-dt * 5f));
             float lag = Mathf.Clamp((vxLocal - weaponLagVel) * 3.2f, -12f, 12f);
-            if (!isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && Mathf.Abs(lag) > 0.2f && forearmRightBone != null)
+            if (!isDownOrDefeated && CurrentMove == MoveId.None && StunTicks == 0 && IaidoChargeTicks == 0 && Mathf.Abs(lag) > 0.2f && forearmRightBone != null)
             {
                 ApplyWorldDeltaRotation(forearmRightBone, -lag, pitchAxis);
             }
@@ -1970,9 +1987,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         float dt = Mathf.Clamp(lastVisualDt > 0f ? lastVisualDt : (1f / 60f), 0.001f, 0.05f);
         bool groundedLocomotion = !introPoseActive && !isDownOrDefeated && !IsGrappleVictim && !IsMonkeyPerched
             && CurrentMove == MoveId.None && StunTicks == 0 && KnockdownTicks == 0
+            && IaidoChargeTicks == 0 && DarkIncarnationReviveTicks == 0
             && transform.position.y < 0.045f && !IsCrouching && crouchBlend < 0.05f;
 
-        legGroundIkBlend = Mathf.MoveTowards(legGroundIkBlend, groundedLocomotion ? 1f : 0f, dt * (groundedLocomotion ? 9.5f : 14f));
+        legGroundIkBlend = Mathf.MoveTowards(legGroundIkBlend, groundedLocomotion ? 1f : 0f, dt * (groundedLocomotion ? 9.5f : 28f));
         if (legGroundIkBlend <= 0.002f)
         {
             walkSoleFloorPrimed = false;
@@ -2106,8 +2124,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         Vector3 curDir = curChain / curDist;
         Vector3 tgtDir = tgtChain.sqrMagnitude > 1e-6f ? tgtChain.normalized : curDir;
 
+        // Preserve the clip's authentic 3D knee bend plane whenever the leg has real bend (>= 2cm),
+        // even in open-hip side-on samurai/martial stances where one knee opens away from +Facing!
+        // Only fall back to forwardKneeFallback when the leg is nearly colinear (< 2cm bend).
         Vector3 curBend = kneePos - (hipPos + curDir * Vector3.Dot(kneePos - hipPos, curDir));
-        if (curBend.sqrMagnitude < 1e-5f || Vector3.Dot(curBend, forwardKneeFallback) < -0.15f)
+        if (curBend.sqrMagnitude < 0.0004f)
         {
             curBend = Vector3.ProjectOnPlane(forwardKneeFallback, curDir);
         }
@@ -2123,14 +2144,28 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         Vector3 oldUpper = (kneePos - hipPos).normalized;
         Vector3 newUpper = (solvedKnee - hipPos).normalized;
-        thigh.rotation = Quaternion.FromToRotation(oldUpper, newUpper) * thigh.rotation;
+        Quaternion thighDelta = Quaternion.FromToRotation(oldUpper, newUpper);
+        thighDelta.ToAngleAxis(out float thighAng, out Vector3 thighAxis);
+        if (thighAng > 180f) { thighAng = 360f - thighAng; thighAxis = -thighAxis; }
+        if (thighAng > 26f && thighAxis.sqrMagnitude > 1e-4f)
+        {
+            thighDelta = Quaternion.AngleAxis(26f, thighAxis.normalized);
+        }
+        thigh.rotation = thighDelta * thigh.rotation;
 
         Vector3 updatedKnee = knee.position;
         Vector3 oldLower = (foot.position - updatedKnee).normalized;
         Vector3 newLower = (solvedAnkle - updatedKnee).normalized;
         if (oldLower.sqrMagnitude > 0.5f && newLower.sqrMagnitude > 0.5f)
         {
-            knee.rotation = Quaternion.FromToRotation(oldLower, newLower) * knee.rotation;
+            Quaternion kneeDelta = Quaternion.FromToRotation(oldLower, newLower);
+            kneeDelta.ToAngleAxis(out float kneeAng, out Vector3 kneeAxis);
+            if (kneeAng > 180f) { kneeAng = 360f - kneeAng; kneeAxis = -kneeAxis; }
+            if (kneeAng > 32f && kneeAxis.sqrMagnitude > 1e-4f)
+            {
+                kneeDelta = Quaternion.AngleAxis(32f, kneeAxis.normalized);
+            }
+            knee.rotation = kneeDelta * knee.rotation;
         }
         foot.rotation = Quaternion.Slerp(foot.rotation, savedFootRot, 0.88f);
     }
@@ -2174,7 +2209,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 meshCloth.SetFacing(Facing);
             }
             bool groundedNeutralNow = !introPoseActive && !IsDefeatedNow && CurrentMove == MoveId.None
-                && StunTicks == 0 && KnockdownTicks == 0 && transform.position.y < 0.08f && !IsCrouching;
+                && StunTicks == 0 && KnockdownTicks == 0 && IaidoChargeTicks == 0 && DarkIncarnationReviveTicks == 0
+                && transform.position.y < 0.08f && !IsCrouching;
             physicsRig.StepActiveSprings(
                 dt * clampedScale,
                 ComputeEffectiveWorldVelX(),
@@ -4467,6 +4503,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             Transform exactLeftWeapon = null;
             Transform socketLeftWeapon = null;
             Transform fallbackLeftHand = null;
+            Transform fallbackKneeLeft = null;
+            Transform fallbackKneeRight = null;
 
             foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
             {
@@ -4487,9 +4525,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (cache.upperArmRightBone == null && (n == "upperarm_r" || n == "upperarm.r" || n == "biceps_r" || n == "arm_r" || n == "rightarm")) cache.upperArmRightBone = t;
                 if (cache.forearmRightBone == null && (n == "forearm_r" || n == "forearm.r" || n == "lowerarm_r" || n == "rightforearm")) cache.forearmRightBone = t;
                 if (cache.thighLeftBone == null && (n == "thigh_l" || n == "thigh.l" || n == "upleg_l" || n == "leftupleg")) cache.thighLeftBone = t;
-                if (cache.kneeLeftBone == null && (n == "calf_l" || n == "shin_l" || n == "shin.l" || n == "knee_l" || n == "leg_l" || n == "leftleg")) cache.kneeLeftBone = t;
+                if (cache.kneeLeftBone == null && (n == "calf_l" || n == "shin_l" || n == "shin.l" || n == "leg_l" || n == "leftleg")) cache.kneeLeftBone = t;
+                if (fallbackKneeLeft == null && n == "knee_l") fallbackKneeLeft = t;
                 if (cache.thighRightBone == null && (n == "thigh_r" || n == "thigh.r" || n == "upleg_r" || n == "rightupleg")) cache.thighRightBone = t;
-                if (cache.kneeRightBone == null && (n == "calf_r" || n == "shin_r" || n == "shin.r" || n == "knee_r" || n == "leg_r" || n == "rightleg")) cache.kneeRightBone = t;
+                if (cache.kneeRightBone == null && (n == "calf_r" || n == "shin_r" || n == "shin.r" || n == "leg_r" || n == "rightleg")) cache.kneeRightBone = t;
+                if (fallbackKneeRight == null && n == "knee_r") fallbackKneeRight = t;
                 if (cache.footRightBone == null && (n == "foot_r" || n == "foot.r" || n == "rightfoot")) cache.footRightBone = t;
                 if (cache.footLeftBone == null && (n == "foot_l" || n == "foot.l" || n == "leftfoot")) cache.footLeftBone = t;
 
@@ -4502,6 +4542,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (fallbackLeftHand == null && (n == "hand_l" || n == "hand.l" || n == "lefthand")) fallbackLeftHand = t;
             }
             if (cache.spineBone == null) cache.spineBone = cache.chestBone;
+            if (cache.kneeLeftBone == null) cache.kneeLeftBone = fallbackKneeLeft;
+            if (cache.kneeRightBone == null) cache.kneeRightBone = fallbackKneeRight;
 
             cache.weaponBaseBone = exactRightWeapon ?? socketRightWeapon ?? fallbackRightHand;
             cache.leftWeaponBaseBone = exactLeftWeapon ?? (isBeast ? fallbackLeftHand : (Hero == HeroId.LiuQuanwei ? (fallbackLeftHand ?? socketLeftWeapon) : socketLeftWeapon));

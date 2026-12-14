@@ -867,14 +867,14 @@ namespace BladeRift.SF4
                             float eqV = Mathf.Clamp01(Mathf.Acos(Mathf.Clamp(dir.y, -1f, 1f)) / Mathf.PI);
                             int px = Mathf.Clamp((int)(eqU * (hdrW - 1)), 0, hdrW - 1);
                             int py = Mathf.Clamp((int)(eqV * (hdrH - 1)), 0, hdrH - 1);
-                            // Brighten dim equirectangular HDRIs and add physical sky-bounce floor so steel/lacquer gleam!
-                            c = hdrPixels[py * hdrW + px] * 2.15f + skyGrad * 0.42f;
+                            // Calibrated HDRI luminance + sky bounce so steel/lacquer gleam richly without blowing out white/gold armor!
+                            c = hdrPixels[py * hdrW + px] * 1.45f + skyGrad * 0.20f;
                         }
                         else
                         {
                             c = skyGrad;
                             float sunDot = Mathf.Max(0f, Vector3.Dot(dir, sunDir));
-                            c += sunCol * (Mathf.Pow(sunDot, 42f) * 1.45f + Mathf.Pow(sunDot, 6f) * 0.28f);
+                            c += sunCol * (Mathf.Pow(sunDot, 42f) * 1.15f + Mathf.Pow(sunDot, 6f) * 0.22f);
                         }
                         c.a = 1f;
                         pixels[y * size + x] = c;
@@ -886,7 +886,7 @@ namespace BladeRift.SF4
 
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.customReflectionTexture = activeCubemap;
-            RenderSettings.reflectionIntensity = 1.60f;
+            RenderSettings.reflectionIntensity = 1.15f;
         }
 
         private static Vector3 FaceUVToDir(CubemapFace face, float u, float v) => face switch

@@ -301,11 +301,11 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half stageShadowDim = saturate((half)_SF4GlobalShadowWorld) * step(0.5h, (half)_IsStage);
                 albedo = lerp(albedo, albedo * half3(0.28h, 0.36h, 0.52h), stageShadowDim * 0.84h);
 
-                // True Trilight Hemisphere GI (luminous sky-lit shadows for Ghost of Tsushima golden-hour clarity!)
+                // True Trilight Hemisphere GI (balanced sky-lit shadows preserving rich 3D depth!)
                 half3 hemiAmbient = (N.y >= 0.0h)
                     ? lerp((half3)unity_AmbientEquator.rgb, (half3)unity_AmbientSky.rgb, saturate(N.y))
                     : lerp((half3)unity_AmbientEquator.rgb, (half3)unity_AmbientGround.rgb, saturate(-N.y));
-                half3 gi = max(SampleSH(N), hemiAmbient * 0.92h) * lerp(1.0h, 0.36h, stageShadowDim);
+                half3 gi = max(SampleSH(N), hemiAmbient * 0.80h) * lerp(1.0h, 0.36h, stageShadowDim);
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = IN.positionWS;
@@ -333,22 +333,22 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half shadowAtten = mainLight.shadowAttenuation;
                 half ndl = dot(N, (half3)mainLight.direction);
 
-                // Balanced Tsushima cool-sky opposite fill + golden rim kicker (rich 3D cheekbones & armor modeling without highlight clip!)
+                // Balanced Tsushima cool-sky opposite fill + restrained rim kicker (sculpted 3D modeling without flattening shadows!)
                 half isHeroMask = 1.0h - step(0.5h, (half)_IsStage);
                 half3 fillDir = (half3)SafeNormalize(float3(-mainLight.direction.x, 0.35, -0.55));
                 half3 backRimDir = (half3)SafeNormalize(float3(mainLight.direction.x * 0.6, 0.42, 0.85));
                 half fillNdl = saturate(dot(N, fillDir));
                 half backRimNdl = saturate(dot(N, backRimDir));
-                half3 coolSkyFill = lerp(half3(0.24h, 0.29h, 0.38h), (half3)unity_AmbientSky.rgb * 1.20h, 0.65h);
-                half3 fillBounce = (albedo + half3(0.018h, 0.020h, 0.025h) * (1.0h - pureSkinMask)) * (1.0h - metallic * 0.55h) * coolSkyFill * fillNdl * 0.58h * ao * isHeroMask;
-                half3 kickerCol = lerp((half3)mainLight.color, (half3)unity_AmbientSky.rgb * 1.85h, 0.25h);
-                half3 backKicker = albedo * (1.0h - metallic * 0.40h) * kickerCol * backRimNdl * 0.34h * ao * isHeroMask * (1.0h - isHairMask * 0.70h);
+                half3 coolSkyFill = lerp(half3(0.22h, 0.27h, 0.36h), (half3)unity_AmbientSky.rgb * 1.10h, 0.65h);
+                half3 fillBounce = (albedo + half3(0.014h, 0.016h, 0.020h) * (1.0h - pureSkinMask)) * (1.0h - metallic * 0.55h) * coolSkyFill * fillNdl * 0.34h * ao * isHeroMask;
+                half3 kickerCol = lerp((half3)mainLight.color, (half3)unity_AmbientSky.rgb * 1.65h, 0.25h);
+                half3 backKicker = albedo * (1.0h - metallic * 0.40h) * kickerCol * backRimNdl * 0.22h * ao * isHeroMask * (1.0h - isHairMask * 0.70h);
                 lit.rgb += (fillBounce + backKicker) * lerp(1.0h, 0.42h, saturate((half)_SF4GlobalShadowWorld));
 
                 // Sculpted Ghost of Tsushima Skin SSS: warm reddish subsurface glow right along the light-shadow terminator!
                 half wrap = saturate((ndl + max(skinWrap, 0.001h)) / (1.0h + max(skinWrap, 0.001h)));
-                half terminatorGlow = exp(-abs(ndl) * 4.2h) * shadowAtten * pureSkinMask * 0.24h;
-                half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.55h * shadowAtten * pureSkinMask;
+                half terminatorGlow = exp(-abs(ndl) * 4.2h) * shadowAtten * pureSkinMask * 0.22h;
+                half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.50h * shadowAtten * pureSkinMask;
                 lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.42h, 0.24h) * (subScatter + terminatorGlow) * ao;
 
                 // Subtle directional camera-side eye/cheek readability WITHOUT erasing jawline/nose shadows!
@@ -359,10 +359,17 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half portraitStrength = pureSkinMask * portraitNdl * (0.04h + 0.14h * shadowDeficit) * lerp(1.0h, 0.65h, saturate((half)_SF4GlobalShadowWorld));
                 lit.rgb += albedo * portraitBounceCol * portraitStrength * ao;
 
-                // Natural highlight headroom on human skin so cheekbones keep crisp specular modeling without pastel clipping
-                half skinLuma = dot(lit.rgb, half3(0.2126h, 0.7152h, 0.0722h));
-                half skinRoll = 1.0h / (1.0h + max(0.0h, skinLuma - 0.72h) * 0.65h);
-                lit.rgb *= lerp(1.0h, skinRoll, pureSkinMask);
+                // Physical highlight headroom roll-off on skin, sunlit white-gold armor, and alpine snow/stone BEFORE emissives/VFX
+                half nonEmissiveMask = 1.0h - saturate(max(surf.emission.r, max(surf.emission.g, surf.emission.b)));
+                half litLuma = dot(lit.rgb, half3(0.2126h, 0.7152h, 0.0722h));
+                half skinRoll = 1.0h / (1.0h + max(0.0h, litLuma - 0.72h) * 0.65h);
+                half armorRoll = 1.0h / (1.0h + max(0.0h, litLuma - 0.88h) * 0.65h);
+                half stageRoll = 1.0h / (1.0h + max(0.0h, litLuma - 0.92h) * 0.55h);
+                half rollFactor = lerp(
+                    lerp(stageRoll, armorRoll, isHeroMask),
+                    skinRoll,
+                    pureSkinMask);
+                lit.rgb *= lerp(1.0h, rollFactor, nonEmissiveMask);
 
                 // Forged steel anisotropic catchlight band across armor & weapons (shadow-modulated!)
                 half3 H = (half3)SafeNormalize((half3)mainLight.direction + V);

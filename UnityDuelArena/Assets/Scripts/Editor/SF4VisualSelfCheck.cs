@@ -42,7 +42,8 @@ namespace BladeRift.SF4.Editor
             BladeTrailAndParryClash,
             UltimatesClawAndLightning,
             GuardBreakKickAndArmor,
-            KnockdownAndImpaleSlam
+            KnockdownAndImpaleSlam,
+            WuYongIaidoCharge
         }
 
         [MenuItem("BladeRift SF4/3. Capture In-Game Visual Self-Check Screenshots")]
@@ -75,7 +76,7 @@ namespace BladeRift.SF4.Editor
 
             var failures = new List<string>();
 
-            // PHASE 2: Render all 10 URP 14 in-game verification screenshots using the REAL private 4 heroes!
+            // PHASE 2: Render all 15 URP 14 in-game verification screenshots using the REAL private 4 heroes!
             RenderScenario(
                 outPath: Path.Combine(outDir, "01_sanctuary_gameplay.png"),
                 stage: StageThemeId.Sanctuary,
@@ -90,9 +91,11 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.34f,
+                minMeanLuma: 0.22f,
                 failures: failures,
-                logStageDiagnostics: true
+                logStageDiagnostics: true,
+                maxMeanLuma: 0.54f,
+                maxBlownOutPct: 0.08f
             );
 
             RenderScenario(
@@ -109,9 +112,11 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.30f,
+                minMeanLuma: 0.20f,
                 failures: failures,
-                fighterHalfSep: 1.08f
+                fighterHalfSep: 1.08f,
+                maxMeanLuma: 0.54f,
+                maxBlownOutPct: 0.08f
             );
 
             RenderScenario(
@@ -128,9 +133,11 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: true,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.30f,
+                minMeanLuma: 0.20f,
                 failures: failures,
-                fighterHalfSep: 1.54f
+                fighterHalfSep: 1.54f,
+                maxMeanLuma: 0.58f,
+                maxBlownOutPct: 0.14f
             );
 
             // Shot 04 upgraded: LIVE rigged Oni-Kabuto SF4ShogunCompanion mid-slash in Shadow World!
@@ -148,9 +155,11 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: true,
                 shadowWorld: true,
                 spawnRetainer: true,
-                minMeanLuma: 0.14f,
+                minMeanLuma: 0.10f,
                 failures: failures,
-                fighterHalfSep: 1.32f
+                fighterHalfSep: 1.32f,
+                maxMeanLuma: 0.45f,
+                maxBlownOutPct: 0.16f
             );
 
             RenderScenario(
@@ -167,8 +176,10 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.30f,
-                failures: failures
+                minMeanLuma: 0.18f,
+                failures: failures,
+                maxMeanLuma: 0.54f,
+                maxBlownOutPct: 0.08f
             );
 
             RenderScenario(
@@ -185,10 +196,12 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.22f,
+                minMeanLuma: 0.15f,
                 failures: failures,
                 p2BeastForm: true,
-                spawnMonkeyPillar: true
+                spawnMonkeyPillar: true,
+                maxMeanLuma: 0.50f,
+                maxBlownOutPct: 0.08f
             );
 
             RenderScenario(
@@ -205,9 +218,11 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.30f,
+                minMeanLuma: 0.20f,
                 failures: failures,
-                p2BeastForm: true
+                p2BeastForm: true,
+                maxMeanLuma: 0.56f,
+                maxBlownOutPct: 0.10f
             );
 
             // Shot 08: Xu Xiao in Royal White Paladin Armor + Flowing Cape seated on halted warhorse drawing his greatsword in BLAZING CRIMSON-RED!
@@ -225,10 +240,12 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.26f,
+                minMeanLuma: 0.18f,
                 failures: failures,
                 fighterHalfSep: 1.60f,
-                special: ScenarioSpecial.XuXiaoWarhorseRiding
+                special: ScenarioSpecial.XuXiaoWarhorseRiding,
+                maxMeanLuma: 0.58f,
+                maxBlownOutPct: 0.12f
             );
 
             // Shot 09: Xu Xiao White Paladin + Flowing Cape dismount landing slam + crimson-gold fissure beside rearing warhorse!
@@ -249,7 +266,9 @@ namespace BladeRift.SF4.Editor
                 minMeanLuma: 0.090f,
                 failures: failures,
                 fighterHalfSep: 1.55f,
-                special: ScenarioSpecial.XuXiaoDismountDraw
+                special: ScenarioSpecial.XuXiaoDismountDraw,
+                maxMeanLuma: 0.58f,
+                maxBlownOutPct: 0.14f
             );
 
             // Shot 10: Wu Yong + LIVE rigged Oni-Kabuto Shogun Companion vs Xu Xiao casting 18-Link Forged-Iron/Gold Shadow Chain!
@@ -270,7 +289,9 @@ namespace BladeRift.SF4.Editor
                 minMeanLuma: 0.12f,
                 failures: failures,
                 fighterHalfSep: 1.62f,
-                special: ScenarioSpecial.WuYongRetainerAndXuXiaoChain
+                special: ScenarioSpecial.WuYongRetainerAndXuXiaoChain,
+                maxMeanLuma: 0.58f,
+                maxBlownOutPct: 0.14f
             );
 
             // Shot 11: Live 3D sumi-e + forged-steel blade ribbon trail + Perfect Parry hairline burst + Blade Clash sparks!
@@ -291,7 +312,9 @@ namespace BladeRift.SF4.Editor
                 minMeanLuma: 0.12f,
                 failures: failures,
                 fighterHalfSep: 1.15f,
-                special: ScenarioSpecial.BladeTrailAndParryClash
+                special: ScenarioSpecial.BladeTrailAndParryClash,
+                maxMeanLuma: 0.62f,
+                maxBlownOutPct: 0.20f
             );
 
             // Shot 12: Sun Deng Phase-2 Ultimate (Dragon Pillar + Golden Cloud Sea + 3D Fractal Lightning) vs Liu Beast Triple Claw Rip!
@@ -314,7 +337,9 @@ namespace BladeRift.SF4.Editor
                 p2BeastForm: true,
                 spawnMonkeyPillar: true,
                 fighterHalfSep: 1.52f,
-                special: ScenarioSpecial.UltimatesClawAndLightning
+                special: ScenarioSpecial.UltimatesClawAndLightning,
+                maxMeanLuma: 0.56f,
+                maxBlownOutPct: 0.22f
             );
 
             // Shot 13: Xu Xiao White Paladin Hyper-Armor Fresnel Rim + Unblockable Glint vs Wu Yong High Kick Wind Arc & Guard-Break Shatter!
@@ -335,10 +360,12 @@ namespace BladeRift.SF4.Editor
                 minMeanLuma: 0.095f,
                 failures: failures,
                 fighterHalfSep: 1.32f,
-                special: ScenarioSpecial.GuardBreakKickAndArmor
+                special: ScenarioSpecial.GuardBreakKickAndArmor,
+                maxMeanLuma: 0.60f,
+                maxBlownOutPct: 0.20f
             );
 
-            // Shot 14 (NEW): Wu Yong standing over flat-on-the-floor knocked-down opponent after Impale-Flip / Throw slam + scorched ground fissure & dust!
+            // Shot 14: Wu Yong standing over flat-on-the-floor knocked-down opponent after Impale-Flip / Throw slam + scorched ground fissure & dust!
             RenderScenario(
                 outPath: Path.Combine(outDir, "14_combat_impale_throw_knockdown.png"),
                 stage: StageThemeId.Sanctuary,
@@ -356,7 +383,32 @@ namespace BladeRift.SF4.Editor
                 minMeanLuma: 0.12f,
                 failures: failures,
                 fighterHalfSep: 1.22f,
-                special: ScenarioSpecial.KnockdownAndImpaleSlam
+                special: ScenarioSpecial.KnockdownAndImpaleSlam,
+                maxMeanLuma: 0.58f,
+                maxBlownOutPct: 0.14f
+            );
+
+            // Shot 15 (Build 757): Wu Yong long-press katana Iaido Charge full-body leg & stance integrity close-up!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "15_wuyong_iaido_charge_legs.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.SunDeng,
+                assetRoot: assetRoot,
+                camPos: new Vector3(-0.95f, 0.96f, -3.55f),
+                camLookAt: new Vector3(-1.05f, 0.88f, 0f),
+                fov: 32.5f,
+                p1Clip: "idle", p1ClipTime: 0.20f,
+                p2Clip: "idle", p2ClipTime: 0.25f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.20f,
+                failures: failures,
+                fighterHalfSep: 1.35f,
+                special: ScenarioSpecial.WuYongIaidoCharge,
+                maxMeanLuma: 0.54f,
+                maxBlownOutPct: 0.10f
             );
 
             // Restore clean main scene afterwards
@@ -365,7 +417,7 @@ namespace BladeRift.SF4.Editor
             {
                 throw new Exception("[SF4VisualSelfCheck] Visual quality gate failed:\n" + string.Join("\n", failures));
             }
-            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 14 IN-GAME SCREENSHOTS PASSED at {outDir}");
+            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 15 IN-GAME SCREENSHOTS PASSED at {outDir}");
         }
 
         // =====================================================================
@@ -3696,10 +3748,97 @@ namespace BladeRift.SF4.Editor
                 }
                 Debug.Log("[SF4AutoTest] 44. All-Hero Non-Stiff Guard Stability & Secondary Physics verified across WuYong/XuXiao/SunDeng/LiuQuanwei!");
             }
+
+            // -----------------------------------------------------------------
+            // 45. Wu Yong Long-Press Katana Iaido Leg-Twist Immunity & Step-Cancel (Build 757)
+            // -----------------------------------------------------------------
+            {
+                using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot, prewarmFrames: 0))
+                {
+                    h.PrepareCleanBout(2.40f);
+                    // 45A: Hold katana from tick 1..54 (IaidoChargeTicks 12 -> 64) and assert neither knee ever flips or twists backward!
+                    bool havePrevL = false, havePrevR = false;
+                    Vector3 prevBendL = Vector3.zero, prevBendR = Vector3.zero;
+                    float minDotL = 1f, minDotR = 1f;
+                    float maxSoleY = 0f;
+                    int maxIaidoTicks = 0;
+                    bool kneeHierarchyOk = true;
+                    for (int t = 0; t < 54; t++)
+                    {
+                        var inp = t == 1
+                            ? new FighterInputState { weaponHeld = true, weaponHeldHeavy = true }
+                            : (t > 1 ? new FighterInputState { weaponHeld = true } : default);
+                        h.Engine.StepDeterministicFixedTick(inp, default);
+                        if (h.P1.IaidoChargeTicks > 0)
+                        {
+                            maxIaidoTicks = Mathf.Max(maxIaidoTicks, h.P1.IaidoChargeTicks);
+                            maxSoleY = Mathf.Max(maxSoleY, Mathf.Abs(h.P1.GetLowestSoleWorldY()));
+                            if (h.P1.ThighLeftTransform != null && h.P1.KneeLeftTransform != null && h.P1.FootLeftTransform != null)
+                            {
+                                Vector3 hL = h.P1.ThighLeftTransform.position;
+                                Vector3 kL = h.P1.KneeLeftTransform.position;
+                                Vector3 fL = h.P1.FootLeftTransform.position;
+                                if (kL.y <= fL.y + 0.12f || kL.y >= hL.y - 0.08f) kneeHierarchyOk = false;
+                                Vector3 dirL = (fL - hL).normalized;
+                                Vector3 bL = (kL - hL) - dirL * Vector3.Dot(kL - hL, dirL);
+                                if (bL.sqrMagnitude > 0.0004f)
+                                {
+                                    Vector3 bnL = bL.normalized;
+                                    if (havePrevL) minDotL = Mathf.Min(minDotL, Vector3.Dot(prevBendL, bnL));
+                                    prevBendL = bnL;
+                                    havePrevL = true;
+                                }
+                            }
+                            if (h.P1.ThighRightTransform != null && h.P1.KneeRightTransform != null && h.P1.FootRightTransform != null)
+                            {
+                                Vector3 hR = h.P1.ThighRightTransform.position;
+                                Vector3 kR = h.P1.KneeRightTransform.position;
+                                Vector3 fR = h.P1.FootRightTransform.position;
+                                if (kR.y <= fR.y + 0.12f || kR.y >= hR.y - 0.08f) kneeHierarchyOk = false;
+                                Vector3 dirR = (fR - hR).normalized;
+                                Vector3 bR = (kR - hR) - dirR * Vector3.Dot(kR - hR, dirR);
+                                if (bR.sqrMagnitude > 0.0004f)
+                                {
+                                    Vector3 bnR = bR.normalized;
+                                    if (havePrevR) minDotR = Mathf.Min(minDotR, Vector3.Dot(prevBendR, bnR));
+                                    prevBendR = bnR;
+                                    havePrevR = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // 45B: Iaido Step-Cancel (居合步取消) via double-tap forward dash while charging!
+                    h.PrepareCleanBout(2.40f);
+                    bool stepCancelledIntoDash = false;
+                    for (int t = 0; t < 24; t++)
+                    {
+                        FighterInputState inp = default;
+                        if (t == 1) inp = new FighterInputState { weaponHeld = true, weaponHeldHeavy = true };
+                        else if (t >= 2 && t <= 7) inp = new FighterInputState { weaponHeld = true };
+                        else if (t == 8) inp = new FighterInputState { weaponHeld = true, moveX = 1 };
+                        else if (t == 9) inp = new FighterInputState { weaponHeld = true, moveX = 0 };
+                        else if (t == 10) inp = new FighterInputState { weaponHeld = true, moveX = 1 };
+                        else if (t > 10) inp = new FighterInputState { weaponHeld = true };
+                        h.Engine.StepDeterministicFixedTick(inp, default);
+                        if (t >= 10 && h.P1.IaidoChargeTicks == 0 && h.P1.CurrentMove == MoveId.DashForward)
+                        {
+                            stepCancelledIntoDash = true;
+                            break;
+                        }
+                    }
+
+                    if (maxIaidoTicks < 50 || !kneeHierarchyOk || minDotL < 0.75f || minDotR < 0.75f || maxSoleY > 0.055f || !stepCancelledIntoDash)
+                    {
+                        errors.Add($"Test 45 WuYongIaidoLegIntegrity FAILED: maxIaido={maxIaidoTicks}, kneeHierarchy={kneeHierarchyOk}, minDotL={minDotL:F3}, minDotR={minDotR:F3}, maxSoleY={maxSoleY:F3}m, stepCancel={stepCancelledIntoDash}");
+                    }
+                    Debug.Log($"[SF4AutoTest] 45. WuYong Iaido Leg-Twist Immunity & Step-Cancel verified: maxIaido={maxIaidoTicks}, minDotL={minDotL:F3}, minDotR={minDotR:F3}, maxSoleY={maxSoleY:F3}m, stepCancel={stepCancelledIntoDash}");
+                }
+            }
         }
 
         // =====================================================================
-        // PART 2: 14-SHOT URP 14 HEADLESS IN-GAME SCREENSHOT RENDERER
+        // PART 2: 15-SHOT URP 14 HEADLESS IN-GAME SCREENSHOT RENDERER
         // =====================================================================
 
         private static void RenderScenario(
@@ -3722,7 +3861,9 @@ namespace BladeRift.SF4.Editor
             bool logStageDiagnostics = false,
             bool p2BeastForm = false,
             bool spawnMonkeyPillar = false,
-            ScenarioSpecial special = ScenarioSpecial.None)
+            ScenarioSpecial special = ScenarioSpecial.None,
+            float maxMeanLuma = 0.62f,
+            float maxBlownOutPct = 0.16f)
         {
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             _ = scene;
@@ -4016,6 +4157,24 @@ namespace BladeRift.SF4.Editor
                 vfx?.SpawnGroundImpactDust(p2.transform.position + Vector3.up * 0.05f, wSig, 1.25f, spawnCrater: true);
                 vfx?.SpawnStoneDebris(p2.transform.position + Vector3.up * 0.06f, 1f, 12, 1.0f);
             }
+            else if (special == ScenarioSpecial.WuYongIaidoCharge)
+            {
+                // Shot 15: Drive REAL Wu Yong long-press katana Iaido Charge (IaidoChargeTicks 12 -> 44) to visually verify clean leg stance & golden charge tension!
+                for (int k = 0; k < 32; k++)
+                {
+                    p1.IaidoChargeTicks = 12 + k;
+                    p1.IaidoTier = p1.IaidoChargeTicks >= 30 ? 2 : 1;
+                    p1.SyncLocomotionAnimation(0, false, false, 0f);
+                    p1.UpdateVisuals(1f / 60f, 0f, false, 1f);
+                    p1.ApplyPostAnimationPoseImmediate();
+                    p1.StepSecondaryClothImmediate(1f / 60f);
+                }
+                Vector3 tipPt = p1.PeekWeaponTipPosition();
+                Color gold = new Color(3.4f, 2.2f, 0.55f, 1f);
+                vfx?.SpawnUnblockableGlint(tipPt);
+                vfx?.SpawnRisingMotes(tipPt, gold, 6, 0.24f, 0.80f);
+                vfx?.SpawnFootworkDust(new Vector3(p1.transform.position.x, 0.02f, 0f), -p1.Facing, 0.65f);
+            }
 
             // Step 14 frames of real 3D Verlet SpringBone + 2D XPBD Mesh Cloth + 15-bone Cape wind so every screenshot captures live flowing fabric!
             if (showSlashVfx || special != ScenarioSpecial.None)
@@ -4100,7 +4259,7 @@ namespace BladeRift.SF4.Editor
                 string shotName = Path.GetFileName(outPath);
                 float minFloor = shadowWorld ? 0.008f : 0.025f;
                 float minNonBlack = shadowWorld ? 0.28f : 0.65f;
-                AnalyzeAndAssertShot(shotName, readTex, minMeanLuma, minFloor, minNonBlack, failures);
+                AnalyzeAndAssertShot(shotName, readTex, minMeanLuma, maxMeanLuma, maxBlownOutPct, minFloor, minNonBlack, failures);
 
                 // Automatic Sun Deng Face ROI Luminance Check on Portrait (Shot 02) & Bamboo Shrine (Shot 06) — catches black-face regression!
                 if (!shadowWorld && (shotName.StartsWith("02_") || shotName.StartsWith("06_")))
@@ -4598,6 +4757,8 @@ namespace BladeRift.SF4.Editor
             string fileName,
             Texture2D tex,
             float minMeanLuma,
+            float maxMeanLuma,
+            float maxBlownOutPct,
             float minFloorLuma,
             float minNonBlackPct,
             List<string> failures)
@@ -4613,6 +4774,7 @@ namespace BladeRift.SF4.Editor
             int botCount = 0;
             int nonBlack = 0;
             int pitchBlack = 0;
+            int blownOut = 0;
             int magenta = 0;
 
             for (int y = 0; y < h; y++)
@@ -4627,6 +4789,7 @@ namespace BladeRift.SF4.Editor
                     sumLuma += luma;
                     if (luma > 0.04f) nonBlack++;
                     if (luma < (30f / 255f)) pitchBlack++;
+                    if (luma > (245f / 255f)) blownOut++;
                     if (r > 0.85f && b > 0.85f && g < 0.15f) magenta++;
                     if (y >= h * 2 / 3) { topLuma += luma; topCount++; }
                     if (y < h / 4) { botLuma += luma; botCount++; }
@@ -4636,11 +4799,12 @@ namespace BladeRift.SF4.Editor
             float meanLuma = (float)(sumLuma / total);
             float nonBlackPct = (float)nonBlack / total;
             float pitchBlackPct = (float)pitchBlack / total;
+            float blownOutPct = (float)blownOut / total;
             float magentaPct = (float)magenta / total;
             float skyLuma = (float)(topLuma / Mathf.Max(1, topCount));
             float floorLuma = (float)(botLuma / Mathf.Max(1, botCount));
 
-            Debug.Log($"[SF4VisualSelfCheck] {fileName}: meanLuma={meanLuma:F3} ({meanLuma * 255f:F1}/255), skyTop={skyLuma:F3}, floorBot={floorLuma:F3}, pitchBlack(<30)={pitchBlackPct * 100f:F1}%, nonBlack={nonBlackPct * 100f:F1}%, magenta={magentaPct * 100f:F2}%");
+            Debug.Log($"[SF4VisualSelfCheck] {fileName}: meanLuma={meanLuma:F3} ({meanLuma * 255f:F1}/255), skyTop={skyLuma:F3}, floorBot={floorLuma:F3}, pitchBlack(<30)={pitchBlackPct * 100f:F1}%, blownOut(>245)={blownOutPct * 100f:F1}%, nonBlack={nonBlackPct * 100f:F1}%, magenta={magentaPct * 100f:F2}%");
 
             if (magentaPct > 0.01f)
             {
@@ -4651,6 +4815,10 @@ namespace BladeRift.SF4.Editor
             if (meanLuma < minMeanLuma || nonBlackPct < minNonBlackPct || floorLuma < minFloorLuma || pitchBlackPct > maxPitchBlack)
             {
                 failures.Add($"{fileName}: Too dark! meanLuma={meanLuma:F3} (min {minMeanLuma:F3}), pitchBlack={pitchBlackPct * 100f:F1}% (max {maxPitchBlack * 100f:F0}%), floorBot={floorLuma:F3} (min {minFloorLuma:F3}), nonBlack={nonBlackPct * 100f:F1}%");
+            }
+            if (meanLuma > maxMeanLuma || blownOutPct > maxBlownOutPct)
+            {
+                failures.Add($"{fileName}: Too bright / highlight clipped! meanLuma={meanLuma:F3} (max {maxMeanLuma:F3}), blownOut(>245)={blownOutPct * 100f:F1}% (max {maxBlownOutPct * 100f:F0}%)");
             }
         }
     }

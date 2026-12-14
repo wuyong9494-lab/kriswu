@@ -111,8 +111,9 @@ namespace BladeRift.SF4
         private float lastKeySunIntensity = -1f;
 
         private Light keySunLight;
-        private float baseKeySunIntensity = 2.48f;
-        private float stageBaseExposure = 0.08f;
+        private float baseKeySunIntensity = 1.78f;
+        private float stageBaseExposure = -0.06f;
+        private float smoothedLethalTension;
 
         public void Initialize(Camera cam)
         {
@@ -139,9 +140,9 @@ namespace BladeRift.SF4
             tonemapping.mode.Override(TonemappingMode.ACES);
 
             bloom = profile.Add<Bloom>(true);
-            bloom.threshold.Override(1.02f);
-            bloom.intensity.Override(0.50f);
-            bloom.scatter.Override(0.68f);
+            bloom.threshold.Override(1.28f);
+            bloom.intensity.Override(0.36f);
+            bloom.scatter.Override(0.64f);
             bloom.highQualityFiltering.Override(true);
             bloom.maxIterations.Override(6);
 
@@ -156,24 +157,24 @@ namespace BladeRift.SF4
             chroma.intensity.Override(0f);
 
             vignette = profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.14f);
+            vignette.intensity.Override(0.16f);
             vignette.smoothness.Override(0.52f);
             vignette.color.Override(Color.black);
 
             splitToning = profile.Add<SplitToning>(true);
-            splitToning.shadows.Override(new Color(0.42f, 0.50f, 0.66f, 1f));
+            splitToning.shadows.Override(new Color(0.40f, 0.48f, 0.64f, 1f));
             splitToning.highlights.Override(new Color(0.86f, 0.70f, 0.48f, 1f));
             splitToning.balance.Override(-4f);
 
             liftGammaGain = profile.Add<LiftGammaGain>(true);
             liftGammaGain.lift.Override(new Vector4(0.99f, 1.00f, 1.02f, 0.000f));
-            liftGammaGain.gamma.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.012f));
-            liftGammaGain.gain.Override(new Vector4(1.03f, 1.01f, 0.97f, 0.015f));
+            liftGammaGain.gamma.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.000f));
+            liftGammaGain.gain.Override(new Vector4(1.02f, 1.01f, 0.98f, 0.000f));
 
             colorAdjust = profile.Add<ColorAdjustments>(true);
             colorAdjust.postExposure.Override(stageBaseExposure);
-            colorAdjust.contrast.Override(11f);
-            colorAdjust.saturation.Override(12f);
+            colorAdjust.contrast.Override(14f);
+            colorAdjust.saturation.Override(10f);
 
             postVolume.sharedProfile = profile;
         }
@@ -184,40 +185,40 @@ namespace BladeRift.SF4
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    stageBaseExposure = -0.02f;
+                    stageBaseExposure = -0.08f;
                     splitToning.shadows.Override(new Color(0.28f, 0.42f, 0.60f, 1f));
                     splitToning.highlights.Override(new Color(0.80f, 0.76f, 0.62f, 1f));
                     splitToning.balance.Override(-12f);
                     liftGammaGain.lift.Override(new Vector4(0.97f, 1.00f, 1.04f, 0.000f));
-                    liftGammaGain.gamma.Override(new Vector4(0.99f, 1.01f, 1.02f, 0.010f));
-                    liftGammaGain.gain.Override(new Vector4(0.98f, 1.01f, 1.04f, 0.010f));
+                    liftGammaGain.gamma.Override(new Vector4(0.99f, 1.01f, 1.02f, 0.000f));
+                    liftGammaGain.gain.Override(new Vector4(0.98f, 1.01f, 1.03f, 0.000f));
                     break;
                 case StageThemeId.CrimsonCliff:
-                    stageBaseExposure = 0.14f;
+                    stageBaseExposure = -0.08f;
                     splitToning.shadows.Override(new Color(0.36f, 0.34f, 0.48f, 1f));
-                    splitToning.highlights.Override(new Color(0.94f, 0.68f, 0.42f, 1f));
-                    splitToning.balance.Override(4f);
+                    splitToning.highlights.Override(new Color(0.92f, 0.68f, 0.44f, 1f));
+                    splitToning.balance.Override(2f);
                     liftGammaGain.lift.Override(new Vector4(1.00f, 0.99f, 1.02f, 0.000f));
-                    liftGammaGain.gamma.Override(new Vector4(1.01f, 1.00f, 0.99f, 0.014f));
-                    liftGammaGain.gain.Override(new Vector4(1.04f, 1.00f, 0.95f, 0.015f));
+                    liftGammaGain.gamma.Override(new Vector4(1.01f, 1.00f, 0.99f, 0.000f));
+                    liftGammaGain.gain.Override(new Vector4(1.03f, 1.00f, 0.96f, 0.000f));
                     break;
                 case StageThemeId.FrostBridge:
-                    stageBaseExposure = -0.18f;
+                    stageBaseExposure = -0.20f;
                     splitToning.shadows.Override(new Color(0.32f, 0.44f, 0.62f, 1f));
                     splitToning.highlights.Override(new Color(0.80f, 0.85f, 0.92f, 1f));
                     splitToning.balance.Override(-12f);
                     liftGammaGain.lift.Override(new Vector4(0.98f, 1.00f, 1.04f, 0.000f));
-                    liftGammaGain.gamma.Override(new Vector4(0.99f, 1.00f, 1.02f, 0.008f));
-                    liftGammaGain.gain.Override(new Vector4(0.99f, 1.01f, 1.04f, 0.010f));
+                    liftGammaGain.gamma.Override(new Vector4(0.99f, 1.00f, 1.02f, 0.000f));
+                    liftGammaGain.gain.Override(new Vector4(0.99f, 1.00f, 1.03f, 0.000f));
                     break;
-                default: // Sanctuary autumn golden hour (crisp, luminous Ghost of Tsushima maple sanctuary)
-                    stageBaseExposure = 0.08f;
-                    splitToning.shadows.Override(new Color(0.42f, 0.50f, 0.66f, 1f));
-                    splitToning.highlights.Override(new Color(0.88f, 0.70f, 0.46f, 1f));
+                default: // Sanctuary autumn golden hour (Goldilocks balanced Ghost of Tsushima contrast & warmth!)
+                    stageBaseExposure = -0.06f;
+                    splitToning.shadows.Override(new Color(0.40f, 0.48f, 0.64f, 1f));
+                    splitToning.highlights.Override(new Color(0.86f, 0.70f, 0.48f, 1f));
                     splitToning.balance.Override(-4f);
                     liftGammaGain.lift.Override(new Vector4(0.99f, 1.00f, 1.02f, 0.000f));
-                    liftGammaGain.gamma.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.012f));
-                    liftGammaGain.gain.Override(new Vector4(1.04f, 1.01f, 0.96f, 0.015f));
+                    liftGammaGain.gamma.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.000f));
+                    liftGammaGain.gain.Override(new Vector4(1.02f, 1.01f, 0.97f, 0.000f));
                     break;
             }
             if (colorAdjust != null)
@@ -258,6 +259,7 @@ namespace BladeRift.SF4
             ultimateFreezeRemaining = 0f;
             slowMoRemaining = 0f;
             slowMoScale = 0.22f;
+            smoothedLethalTension = 0f;
             introSlowMoRemaining = 0f;
             SimulationTimeScale = 1f;
             IntroTimeScale = 1f;
@@ -556,7 +558,8 @@ namespace BladeRift.SF4
             bool shadowWorldActive,
             bool holdIntroForPrewarm = false,
             bool hitStopActive = false,
-            float lowHpHeartbeatWeight = 0f)
+            float lowHpHeartbeatWeight = 0f,
+            float lethalDuelTension = 0f)
         {
             // 1. Update Round Intro timeline with dramatic Entrance Slow-Mo!
             if (introActive)
@@ -672,9 +675,11 @@ namespace BladeRift.SF4
                 }
             }
 
-            // 3. Drive live URP Global Volume + High-Contrast Shadow-World Stage Plunge (keySun -> 24%!)
+            // 3. Drive live URP Global Volume + High-Contrast Shadow-World Stage Plunge (keySun -> 34%!)
             float targetShadow = (shadowWorldActive || ultimateOrbitActive) ? 1f : 0f;
             shadowWorldBlend = Mathf.Lerp(shadowWorldBlend, targetShadow, 1f - Mathf.Exp(-9f * unscaledDt));
+            float targetLethal = (!introActive && !koCinematicActive) ? Mathf.Clamp01(lethalDuelTension) : 0f;
+            smoothedLethalTension = Mathf.Lerp(smoothedLethalTension, targetLethal, 1f - Mathf.Exp(-3.5f * unscaledDt));
             if (Mathf.Abs(shadowWorldBlend - lastGlobalShadowWorld) > 0.002f)
             {
                 lastGlobalShadowWorld = shadowWorldBlend;
@@ -722,15 +727,15 @@ namespace BladeRift.SF4
                 float dub = 0.72f * Mathf.Exp(-Mathf.Pow((frac - 0.30f) / 0.065f, 2f));
                 hbPulse = Mathf.Clamp01(lub + dub) * Mathf.Clamp01(lowHpHeartbeatWeight);
             }
-            float nextBloomI = 0.50f + impactPulse * 0.70f + shadowWorldBlend * 0.36f + koBoost * 1.00f;
-            float nextBloomT = Mathf.Lerp(1.02f, 0.78f, Mathf.Max(impactPulse, shadowWorldBlend * 0.60f));
+            float nextBloomI = 0.36f + impactPulse * 0.62f + shadowWorldBlend * 0.34f + koBoost * 0.90f;
+            float nextBloomT = Mathf.Lerp(1.28f, 0.92f, Mathf.Max(impactPulse, shadowWorldBlend * 0.60f));
             float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse);
-            float nextVig = Mathf.Clamp(0.14f + shadowWorldBlend * 0.16f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + koBoost + hbPulse * 0.065f + (introSlowMoRemaining > 0f ? 0.04f : 0f), 0.12f, 0.56f);
+            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.16f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f), 0.14f, 0.56f);
             Color baseVigCol = hbPulse > 0.02f ? Color.Lerp(Color.black, new Color(0.68f, 0.06f, 0.08f, 1f), hbPulse * 0.58f) : Color.black;
             Color nextVigCol = Color.Lerp(baseVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
-            float nextSat = Mathf.Lerp(Mathf.Lerp(12f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -84f, starkW);
-            float nextCon = 11f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + starkW * 42f;
-            float nextExp = stageBaseExposure - shadowWorldBlend * 0.18f + impactPulse * 0.16f;
+            float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -84f, starkW);
+            float nextCon = 14f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 42f;
+            float nextExp = stageBaseExposure - shadowWorldBlend * 0.16f + impactPulse * 0.12f;
 
             if (bloom != null)
             {
@@ -763,8 +768,8 @@ namespace BladeRift.SF4
             float aspect = Mathf.Clamp(MainCamera.aspect, 1.25f, 2.35f);
             float halfTanV = Mathf.Tan(BaseFov * 0.5f * Mathf.Deg2Rad);
             float minZForAspect = (sep * 0.5f + 1.38f) / Mathf.Max(0.32f, halfTanV * aspect);
-            float baseZ = 5.05f + Mathf.Max(0f, sep - 1.3f) * 0.34f + maxAir * 0.95f;
-            float targetZ = Mathf.Clamp(Mathf.Max(baseZ, minZForAspect), 4.65f, 10.6f);
+            float baseZ = 5.05f + Mathf.Max(0f, sep - 1.3f) * 0.34f + maxAir * 0.95f - smoothedLethalTension * 0.24f;
+            float targetZ = Mathf.Clamp(Mathf.Max(baseZ, minZForAspect), 4.45f, 10.6f);
             smoothedCamZ = Mathf.Lerp(smoothedCamZ, targetZ, 1f - Mathf.Exp(-(targetZ > smoothedCamZ ? 12f : 6f) * dt));
             Vector3 battleLook = new Vector3((p1.x + p2.x) * 0.5f, 1.04f + maxAir * 0.52f, 0f);
             smoothedFocus = Vector3.Lerp(smoothedFocus, battleLook, 1f - Mathf.Exp(-11f * dt));

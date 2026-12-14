@@ -1487,6 +1487,13 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
             float lowHpWeight = (!IsTrainingSandbox && !koSequenceActive && !matchOver && fighters[0].Health > 0 && fighters[0].Health * 4 <= fighters[0].MaxHealth)
                 ? Mathf.Clamp01(1f - (float)fighters[0].Health / Mathf.Max(1f, fighters[0].MaxHealth * 0.25f))
                 : 0f;
+            bool isMatchPointRound = wins[0] >= 1 || wins[1] >= 1;
+            float minHpRatio = Mathf.Min(
+                fighters[0].MaxHealth > 0 ? fighters[0].Health / (float)fighters[0].MaxHealth : 1f,
+                fighters[1].MaxHealth > 0 ? fighters[1].Health / (float)fighters[1].MaxHealth : 1f);
+            float lethalDuelTension = (!IsTrainingSandbox && !koSequenceActive && !matchOver && isMatchPointRound && minHpRatio <= 0.26f)
+                ? Mathf.Clamp01((0.26f - minHpRatio) / 0.18f)
+                : 0f;
             hitFeel.Step(
                 unscaledDt,
                 fighters[0].transform.position, fighters[0].Facing, fighters[0].Hero,
@@ -1494,7 +1501,8 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 shadowWorld,
                 holdIntroForPrewarm: holdingForPrewarm,
                 hitStopActive: hitStopTicks > 0,
-                lowHpHeartbeatWeight: lowHpWeight);
+                lowHpHeartbeatWeight: lowHpWeight,
+                lethalDuelTension: lethalDuelTension);
 
             // Keep prewarm targets anchored strictly in front of the updated camera during prewarm frames!
             if (holdingForPrewarm)
@@ -3048,12 +3056,37 @@ p2Burnout = burnoutTicks[1] > 0,
             }
             else if (f.IaidoChargeTicks > 0 && f.Hero == HeroId.WuYong)
             {
-                // Plan C: Wu Yong 3-Tier Iaido Charge (Tier1 >=12, Tier2 >=30, Tier3 >=50) + Gold 5-Frame Perfect Release Window!
+                // Plan C + Build 757: Wu Yong 3-Tier Iaido Charge + Pro-Level Iaido Step-Cancel (居合步取消) feint!
                 f.IsGuarding = false;
-                if (input.weaponHeld && f.IaidoChargeTicks < 68)
+                if (f.IaidoChargeTicks >= 6 && bufferedDashDir != 0)
+                {
+                    f.IaidoChargeTicks = 0;
+                    f.IaidoTier = 0;
+                    f.IaidoPerfectRelease = false;
+                    actionBuffers[idx].dashTTL = 0;
+                    actionBuffers[idx].dashDir = 0;
+                    actionBuffers[idx].heavyTTL = 0;
+                    bool forward = bufferedDashDir == (int)f.Facing;
+                    StartMove(idx, f, forward ? MoveId.DashForward : MoveId.DashBack);
+                    vfxPool?.SpawnAfterimage(f.PrimaryBodySkinnedMesh, new Color(3.2f, 2.0f, 0.55f, 1f), 0.24f);
+                    vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.02f, 0f), bufferedDashDir, 1.05f);
+                    SF4NativeBridge.Instance?.EmitSound("rollClothArmor", 0.80f, pan, 1.12f);
+                    SF4NativeBridge.Instance?.EmitHaptic(2, 0.55f);
+                    ShowCallout("居合步！", 0.52f);
+                }
+                else if (input.weaponHeld && f.IaidoChargeTicks < 68)
                 {
                     f.IaidoChargeTicks++;
                     f.IaidoTier = f.IaidoChargeTicks >= 50 ? 3 : (f.IaidoChargeTicks >= 30 ? 2 : 1);
+                    if (f.IaidoChargeTicks % 10 == 0)
+                    {
+                        Vector3 tipPt = f.PeekWeaponTipPosition();
+                        Color chargeCol = f.IaidoTier >= 3
+                            ? new Color(3.8f, 2.6f, 0.65f, 1f)
+                            : new Color(3.0f, 1.55f, 0.45f, 1f);
+                        vfxPool?.SpawnRisingMotes(tipPt, chargeCol, 3 + f.IaidoTier, 0.22f, 0.72f);
+                        vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.02f, 0f), -f.Facing, 0.45f + f.IaidoTier * 0.14f);
+                    }
                     if (f.IaidoChargeTicks == 30)
                     {
                         Vector3 tipPt = f.PeekWeaponTipPosition();
@@ -3085,6 +3118,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     StartMove(idx, f, MoveId.Heavy, chargeTicks: charged);
                     f.IaidoTier = tier;
                     f.IaidoPerfectRelease = perfectRel;
+                    vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.02f, 0f), f.Facing, 1.15f);
                     if (perfectRel)
                     {
                         vfxPool?.SpawnAfterimage(f.PrimaryBodySkinnedMesh, new Color(3.4f, 2.2f, 0.55f, 1f), 0.26f);
@@ -6014,6 +6048,7 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
             }
 
             float atkEnMult = talents[atkIdx].energyGainMult
+                * (counterHit ? 1.25f : 1f)
                 * (atkIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f)
                 * (atkIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
             float defEnMult = talents[defIdx].energyGainMult
@@ -6104,6 +6139,14 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 if (counterHit || isCrit)
                 {
                     vfxPool?.SpawnStateRing(contactPt, new Color(4.2f, 1.85f, 0.35f, 1f), 0.20f, 1.65f, 0.30f);
+                    if (counterHit)
+                    {
+                        vfxPool?.SpawnInkCleaveBurst(contactPt, atk.Facing >= 0f ? -24f : 204f, heavy ? 2.10f : 1.55f, new Color(1.00f, 0.28f, 0.14f, 1f));
+                        if (!data.isPhase2Ultimate && !data.isShadowSkill && (heavy || atk.MoveHitsLanded <= 1))
+                        {
+                            ShowCallout("破招！", 0.58f);
+                        }
+                    }
                     hitFeel?.TriggerDramaticFocus(contactPt, 0.34f, 0.34f, 1.6f, 0.14f, 0.48f, critGold, 0.80f);
                 }
                 else if (hitZone == HitZone.High && heavy && !data.isPhase2Ultimate)
