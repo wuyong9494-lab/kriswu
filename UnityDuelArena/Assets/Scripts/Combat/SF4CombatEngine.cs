@@ -6548,7 +6548,7 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                     // Sun Deng 《雷鸣金箍》: Monkey Plunge / Heavenly Pillar calls tracking golden lightning bolts!
                     else if (atk.Hero == HeroId.SunDeng
                         && (HasPlayerRelic(RelicThunderParry) || HasPlayerRelic(RelicLightningCombo))
-                        && (data.move == MoveId.MonkeyPlunge || data.move == MoveId.MonkeyHeavenlyPillar || heavy))
+                        && (data.move == MoveId.MonkeyAscensionPlunge || data.move == MoveId.MonkeyHeavenlyPillar || heavy))
                     {
                         Color goldBolt = new Color(3.4f, 2.5f, 0.65f, 1f);
                         vfxPool?.SpawnLightning(def.transform.position + Vector3.up * 0.4f, goldBolt, 2.85f, 0.30f);

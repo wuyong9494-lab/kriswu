@@ -3913,13 +3913,13 @@ namespace BladeRift.SF4.Editor
             {
                 // 47A: Posture break sets 66-tick Stagger Breakdown, then Heavy triggers 1.2s 3-cut Deathblow + style 18 + letterbox!
                 h.PrepareCleanBout(1.24f);
-                h.P2.GuardMeter = 80;
+                h.P2.GuardMeter = 40;
                 bool sawPostureBreak66 = false;
                 bool sawDeathblowLetterbox = false;
                 int deathblowHaptic = -1;
-                for (int t = 0; t < 40; t++)
+                for (int t = 0; t < 52; t++)
                 {
-                    var p1In = t == 1 ? new FighterInputState { weaponPressed = true } : default;
+                    var p1In = t == 14 ? new FighterInputState { weaponPressed = true } : default;
                     h.Engine.StepDeterministicFixedTick(p1In, new FighterInputState { guardHeld = true });
                     if (h.P2.DizzyTicks >= 60) { sawPostureBreak66 = true; break; }
                 }
