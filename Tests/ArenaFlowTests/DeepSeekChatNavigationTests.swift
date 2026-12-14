@@ -882,13 +882,14 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         XCTAssertTrue(onDutyCard.waitForExistence(timeout: 10), "从 WuMind 返回首页后缺少 On Duty 卡片")
         onDutyCard.tap()
         XCTAssertTrue(backHomeBtn.waitForExistence(timeout: 10))
-        XCTAssertTrue(gamesTab.waitForExistence(timeout: 10))
+        XCTAssertTrue(rosterTab.waitForExistence(timeout: 10))
 
         // Verify External User Registration & Viewing Boundary Sheet from Settings tab
         let settingsTab = app.buttons["app.tab.设置"]
         if settingsTab.waitForExistence(timeout: 5) && settingsTab.isHittable {
             settingsTab.tap()
             let extRow = app.buttons["settings.externalAuth"]
+            scrollToDutyControl(extRow, in: app)
             XCTAssertTrue(extRow.waitForExistence(timeout: 8), "设置页缺少外部人员登录与查看界限入口")
             extRow.tap()
             XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "external.auth.phone").firstMatch.waitForExistence(timeout: 8),
@@ -1609,10 +1610,7 @@ final class DeepSeekChatNavigationTests: XCTestCase {
 
         // Push L2: 商业计费管理
         let adminBillingRow = app.buttons["settings.wumindAdmin"]
-        for _ in 0..<2 where !adminBillingRow.isHittable {
-            app.swipeUp()
-            usleep(200_000)
-        }
+        scrollToDutyControl(adminBillingRow, in: app)
         XCTAssertTrue(adminBillingRow.waitForExistence(timeout: 8), "设置页缺少「商业计费管理」入口")
         adminBillingRow.tap()
 
