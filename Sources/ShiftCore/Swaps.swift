@@ -97,69 +97,194 @@ public struct SwapCandidate: Equatable, Sendable {
     public var owesMe: Int
     /// 以前和我换过几次
     public var pastSwaps: Int
-    /// 这个月（到这天为止）他上了几天班
+    /// 近 30 天（含出差）他上了几天班
     public var recentWork: Int
-    /// 以后两周里他有班、我正好没班的日子（可以换回来）
+    /// 近 30 天他值了几次遥测
+    public var recentDutyCount: Int = 0
+    /// 如果替我上这天，他会连续上班几天（>= 5 天时界面给负荷预警）
+    public var consecutiveStreak: Int = 0
+    /// 目标日期尚未正式发布排班（仅按近期活跃成员供提前沟通参考）
+    public var isUnpublishedDay: Bool = false
+    /// 换班前后两周里他有班、我正好有空且无规则冲突的日子（优先同级别岗位）
     public var returnDays: [DayKey]
     /// 为什么排在前面
     public var reasons: [String]
+
+    public init(name: String, thatDay: String, owesMe: Int, pastSwaps: Int, recentWork: Int,
+                recentDutyCount: Int = 0, consecutiveStreak: Int = 0, isUnpublishedDay: Bool = false,
+                returnDays: [DayKey], reasons: [String]) {
+        self.name = name
+        self.thatDay = thatDay
+        self.owesMe = owesMe
+        self.pastSwaps = pastSwaps
+        self.recentWork = recentWork
+        self.recentDutyCount = recentDutyCount
+        self.consecutiveStreak = consecutiveStreak
+        self.isUnpublishedDay = isUnpublishedDay
+        self.returnDays = returnDays
+        self.reasons = reasons
+    }
 }
 
 public enum SwapFinder {
     /// day：要换出去的那天；myPost：我那天的岗位；mine：我的排班；roster：全员排班；records：换班账本。
+    /// today：当前日期（用于锚定近期活跃同事与滚动 30 天负荷，避免选 14 天后的未来班次时返回 0 人）。
+    /// publishedDays：网站已正式发布排班的日期集合（非空且不含 day 时标记为未发布预沟通）。
+    /// profiles：人员档案（用于过滤已离职、未入职或领导角色）。
     public static func candidates(day: DayKey, myPost: String, mine: [DayKey: String], roster: Roster,
                                   records: [SwapRecord], matcher: ShiftMatcher, isMe: (String) -> Bool,
-                                  calendar: Calendar = .current) -> [SwapCandidate] {
-        let wantDuty = WorkloadCounter.isDuty(matcher.displayName(myPost))
-        let wantGroup = matcher.displayName(myPost).split(separator: "+").contains { GroupNotes.isGroup(String($0)) }
+                                  calendar: Calendar = .current, today: DayKey? = nil,
+                                  publishedDays: Set<DayKey> = [], profiles: [PersonProfile] = [],
+                                  sitePeople: [String: SiteAPI.Person] = [:]) -> [SwapCandidate] {
+        let myDisplay = matcher.displayName(myPost)
+        let myParts = DayRules.parts(myPost, matcher: matcher)
+        let wantDuty = myParts.contains(.duty)
+        let wantDispatch = myDisplay.split(separator: "+").contains { String($0).contains("调度") }
+        let wantGroup = myDisplay.split(separator: "+").contains { GroupNotes.isGroup(String($0)) }
         let balances = SwapLedger.balances(records)
-        let window = day.adding(days: -14, calendar: calendar)...day.adding(days: 14, calendar: calendar)
-        let monthStart = DayKey(year: day.year, month: day.month, day: 1)
-        // 有空：没排，或者只是普通休息（调休、请假、出差、值班交接前都不算有空）；有班：排了岗位
+        let anchor = today ?? day
+        let activeWindowA = anchor.adding(days: -21, calendar: calendar)...anchor.adding(days: 14, calendar: calendar)
+        let activeWindowB = day.adding(days: -14, calendar: calendar)...day.adding(days: 14, calendar: calendar)
+        let unpublished = !publishedDays.isEmpty && !publishedDays.contains(day)
+        let profileMap = Dictionary(profiles.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+
+        // 有空：没排，或者只是普通休息（调休、请假、出差、值班交接前都不算有空）
         func free(_ raw: String?) -> Bool { DayRules.canCover(raw, matcher: matcher) }
         func works(_ raw: String?) -> Bool { !DayRules.posts(raw, matcher: matcher).isEmpty }
-        func isDutyDay(_ raw: String?) -> Bool { raw.map { WorkloadCounter.isDuty(matcher.displayName($0)) } ?? false }
+        func busyOrTrip(_ raw: String?) -> Bool { DayRules.isWorking(raw, matcher: matcher) }
+        func isDutyDay(_ raw: String?) -> Bool { DayRules.parts(raw, matcher: matcher).contains(.duty) }
+        func isDispatchDay(_ raw: String?) -> Bool {
+            guard let raw else { return false }
+            return matcher.displayName(raw).split(separator: "+").contains { String($0).contains("调度") }
+        }
+        func isGroupDay(_ raw: String?) -> Bool {
+            guard let raw else { return false }
+            return matcher.displayName(raw).split(separator: "+").contains { GroupNotes.isGroup(String($0)) }
+        }
+        func inMandatoryRest(on target: DayKey, in history: [DayKey: String]) -> Bool {
+            (1...3).contains { back in
+                let d = target.adding(days: -back, calendar: calendar)
+                return isDutyDay(history[d]) && SchedulePatterns.expectedRest(after: d, calendar: calendar).contains(target)
+            }
+        }
+        func hasForwardDutyConflict(takingDutyOn target: DayKey, in history: [DayKey: String]) -> Bool {
+            let restWindow = SchedulePatterns.expectedRest(after: target, calendar: calendar)
+            let nextDay = target.adding(days: 1, calendar: calendar)
+            // 次日 08:30 才交班：次日有岗、出差、请假或调休都会撞上
+            if let rawNext = history[nextDay] {
+                let parts = DayRules.parts(rawNext, matcher: matcher)
+                if parts.contains(.duty) || parts.contains(.post) || parts.contains(.trip)
+                    || parts.contains(.leave) || parts.contains(.compLeave) {
+                    return true
+                }
+            }
+            // 整个 2–3 天强制休息期不得有岗位或出差
+            for restDay in restWindow where busyOrTrip(history[restDay]) {
+                return true
+            }
+            return false
+        }
+
+        // 我的历史岗位资质（用于校验双向互换日我能否顶对方的班）
+        let myAllPosts = Array(mine.values)
+        let myHasHistory = !myAllPosts.isEmpty
+        let iCanDoDuty = !myHasHistory || myAllPosts.contains(where: isDutyDay) || wantDuty
+        let iCanDoDispatch = !myHasHistory || myAllPosts.contains(where: isDispatchDay) || wantDispatch
+        let iCanDoGroup = !myHasHistory || myAllPosts.contains(where: isGroupDay) || wantGroup
+
+        // 滚动 30 天窗口：消除每月 1–3 号全员 0 天的断崖
+        let loadEnd = min(day, anchor)
+        let loadDays = (0..<30).map { loadEnd.adding(days: -$0, calendar: calendar) }
 
         var result: [SwapCandidate] = []
         for (name, history) in roster where !isMe(name) {
-            // 最近两周在网站上出现过（调走的人不算）
-            guard history.keys.contains(where: window.contains) else { continue }
+            // 过滤网站人员表标记不参加值班的人员
+            if sitePeople[name]?.onDuty == false { continue }
+            // 过滤档案中已离职、未入职或领导
+            if let profile = profileMap[name] {
+                if profile.role(on: day) == .leader { continue }
+                if let left = profile.left, left < day { continue }
+                if let joined = profile.joined, joined > day { continue }
+            }
+            // 最近活跃（锚定当前日期，同时兼容历史测试日期）
+            guard history.keys.contains(where: { activeWindowA.contains($0) || activeWindowB.contains($0) }) else { continue }
             let raw = history[day]
-            // 那天要有空：没排岗位，也不是调休、请假、出差（只有普通休息、没排班的能找）
+            // 那天要有空：没排岗位，也不是调休、请假、出差
             guard free(raw) else { continue }
-            // 还在值完遥测后的休息里（休两三天），不打扰
-            guard !(1...3).contains(where: { back in
-                let d = day.adding(days: -back, calendar: calendar)
-                return isDutyDay(history[d]) && SchedulePatterns.expectedRest(after: d, calendar: calendar).contains(day)
-            }) else { continue }
-            let all = history.values.map { matcher.displayName($0) }
-            // 遥测找值过遥测的人，组别找轮过组别的人
-            if wantDuty && !all.contains(where: WorkloadCounter.isDuty) { continue }
-            if wantGroup && !all.contains(where: { $0.split(separator: "+").contains { GroupNotes.isGroup(String($0)) } }) { continue }
-            // 我上遥测换给他：他第二天有班就会连上，不推荐
-            if wantDuty && works(history[day.adding(days: 1, calendar: calendar)]) { continue }
+            // 还在值完遥测后的 2–3 天强制休息里，不打扰
+            guard !inMandatoryRest(on: day, in: history) else { continue }
+
+            let allRaw = Array(history.values)
+            if wantDuty && !allRaw.contains(where: isDutyDay) { continue }
+            if wantDispatch && !allRaw.contains(where: isDispatchDay) { continue }
+            if wantGroup && !allRaw.contains(where: isGroupDay) { continue }
+
+            // 我值遥测换给他：完整校验随后 2–3 天强制休息期与次日出差/请假冲突
+            if wantDuty && hasForwardDutyConflict(takingDutyOn: day, in: history) { continue }
+
+            // 计算替班后产生的连续上班天数
+            var streak = 1
+            var back = 1
+            while back <= 10 && busyOrTrip(history[day.adding(days: -back, calendar: calendar)]) {
+                streak += 1
+                back += 1
+            }
+            var fwd = 1
+            while fwd <= 10 && busyOrTrip(history[day.adding(days: fwd, calendar: calendar)]) {
+                streak += 1
+                fwd += 1
+            }
 
             let past = records.filter { $0.person == name }.count
-            let recent = (0...max(0, calendar.dateComponents([.day], from: monthStart.date(calendar: calendar, hour: 12),
-                                                              to: day.date(calendar: calendar, hour: 12)).day ?? 0))
-                .map { monthStart.adding(days: $0, calendar: calendar) }
-                .filter { !SwapLedger.posts(history[$0], matcher: matcher).isEmpty }.count
-            let back = (1...14).map { day.adding(days: $0, calendar: calendar) }
-                .filter { works(history[$0]) && free(mine[$0]) && !isDutyDay(mine[$0.adding(days: -1, calendar: calendar)]) }
+            let recent = loadDays.filter { busyOrTrip(history[$0]) }.count
+            let recentDuties = loadDays.filter { isDutyDay(history[$0]) }.count
+
+            // 双向互换日：同时搜索换班前（today+1..<day）和换班后（day+1...day+14）
+            let minReturn = anchor.adding(days: 1, calendar: calendar)
+            let beforeCandidates = (-14 ... -1).map { day.adding(days: $0, calendar: calendar) }.filter { $0 >= minReturn }
+            let afterCandidates = (1...14).map { day.adding(days: $0, calendar: calendar) }
+            let returnPool = (beforeCandidates + afterCandidates).filter { r in
+                guard let theirRaw = history[r], works(theirRaw) else { return false }
+                guard free(mine[r]) else { return false }
+                guard !inMandatoryRest(on: r, in: mine) else { return false }
+                let theirDuty = isDutyDay(theirRaw)
+                let theirDispatch = isDispatchDay(theirRaw)
+                let theirGroup = isGroupDay(theirRaw)
+                if theirDuty && (!iCanDoDuty || hasForwardDutyConflict(takingDutyOn: r, in: mine)) { return false }
+                if theirDispatch && !iCanDoDispatch { return false }
+                if theirGroup && !iCanDoGroup { return false }
+                return true
+            }
+            // 同级别岗位互换优先（遥测↔遥测、调度↔调度、组↔组），其次距离目标日更近的日期
+            let sortedBack = returnPool.sorted { a, b in
+                let aSame = (wantDuty && isDutyDay(history[a]))
+                    || (wantDispatch && isDispatchDay(history[a]))
+                    || (wantGroup && isGroupDay(history[a]))
+                let bSame = (wantDuty && isDutyDay(history[b]))
+                    || (wantDispatch && isDispatchDay(history[b]))
+                    || (wantGroup && isGroupDay(history[b]))
+                if aSame != bSame { return aSame }
+                return a < b
+            }
+
             var reasons: [String] = []
             let owes = balances[name] ?? 0
             if owes > 0 { reasons.append("欠你 \(owes) 天") }
             if owes < 0 { reasons.append("你欠他 \(-owes) 天") }
             if past > 0 { reasons.append("换过 \(past) 次") }
-            if !back.isEmpty { reasons.append("可以换回来") }
+            if !sortedBack.isEmpty { reasons.append("可双向互换") }
+            if streak >= 5 { reasons.append("替班后连上 \(streak) 天") }
             result.append(SwapCandidate(name: name, thatDay: raw.map(matcher.displayName) ?? "没排班", owesMe: owes,
-                                        pastSwaps: past, recentWork: recent, returnDays: Array(back.prefix(3)),
-                                        reasons: reasons))
+                                        pastSwaps: past, recentWork: recent, recentDutyCount: recentDuties,
+                                        consecutiveStreak: streak, isUnpublishedDay: unpublished,
+                                        returnDays: Array(sortedBack.prefix(5)), reasons: reasons))
         }
-        // 欠我的优先，其次换过的、能换回来的、这个月上班少的
+        // 欠我的优先，其次无高连班风险、换过的、能双向互换的、近 30 天上班少的
         return result.sorted {
-            ($0.owesMe, $0.pastSwaps, $0.returnDays.isEmpty ? 0 : 1, -$0.recentWork, $1.name)
-                > ($1.owesMe, $1.pastSwaps, $1.returnDays.isEmpty ? 0 : 1, -$1.recentWork, $0.name)
+            let aOk = $0.consecutiveStreak < 5 ? 1 : 0
+            let bOk = $1.consecutiveStreak < 5 ? 1 : 0
+            return ($0.owesMe, aOk, $0.pastSwaps, $0.returnDays.isEmpty ? 0 : 1, -$0.recentWork, $1.name)
+                > ($1.owesMe, bOk, $1.pastSwaps, $1.returnDays.isEmpty ? 0 : 1, -$1.recentWork, $0.name)
         }
     }
 }

@@ -1,0 +1,111 @@
+import SwiftUI
+
+/// 统计中心（Tab 4 根页面）：四段式顶部导航（工作量 · 均衡负担 · 遥测雷达 · 待休账本）
+/// + 右上角直达全年统计、历年对比、节假日值班、排班规律、排班预演、请假拼假、数据核对等全套深度分析工具。
+struct StatsHubView: View {
+    var onReturnHome: (() -> Void)? = nil
+    @EnvironmentObject private var store: AppStore
+    @State private var segment: Segment = .workload
+    @State private var activeTool: MoreTool?
+
+    enum Segment: String, CaseIterable, Identifiable {
+        case workload = "工作量"
+        case balance = "均衡负担"
+        case radar = "遥测雷达"
+        case rest = "待休账本"
+        var id: String { rawValue }
+    }
+
+    enum MoreTool: String, Identifiable {
+        case yearStats, multiYear, burden, holidayDuty, patterns, preview, leave, check, teamChanges, profiles
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("统计视图", selection: $segment) {
+                    ForEach(Segment.allCases) { seg in
+                        Text(seg.rawValue).tag(seg)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, DS.Space.m)
+                .padding(.vertical, DS.Space.xs)
+                .background(.bar)
+
+                Group {
+                    switch segment {
+                    case .workload:
+                        WorkloadView(embedded: true)
+                    case .balance:
+                        FairnessView(embedded: true)
+                    case .radar:
+                        DutyForecastView(embedded: true)
+                    case .rest:
+                        RestTrendView(embedded: true)
+                    }
+                }
+            }
+            .navigationTitle("统计与洞察")
+            .navigationBarTitleDisplayMode(.inline)
+            .observeTabRootNavigationDepth(tabID: "stats")
+            .navigationDestination(isPresented: Binding(
+                get: { activeTool != nil },
+                set: { if !$0 { activeTool = nil } }
+            )) {
+                if let tool = activeTool {
+                    toolView(tool)
+                }
+            }
+            .toolbar {
+                if let onReturnHome {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        WorkspaceHomeButton(action: onReturnHome)
+                    }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Menu {
+                        Button { activeTool = .yearStats } label: { Label("全年统计", systemImage: "calendar") }
+                        Button { activeTool = .multiYear } label: { Label("历年对比", systemImage: "calendar.badge.clock") }
+                        Button { activeTool = .burden } label: { Label("近 30 天值班负担", systemImage: "waveform.path.ecg") }
+                        Button { activeTool = .holidayDuty } label: { Label("节假日值班", systemImage: "flag.fill") }
+                        Divider()
+                        Button { activeTool = .patterns } label: { Label("排班规律", systemImage: "wand.and.stars") }
+                        Button { activeTool = .preview } label: { Label("排班预演", systemImage: "sparkles.rectangle.stack") }
+                        Button { activeTool = .leave } label: { Label("请假与智能拼假", systemImage: "calendar.badge.minus") }
+                        Divider()
+                        Button { activeTool = .check } label: { Label("数据核对", systemImage: "checkmark.shield") }
+                        Button { activeTool = .teamChanges } label: { Label("全员换班记录", systemImage: "arrow.left.arrow.right") }
+                        Button { activeTool = .profiles } label: { Label("人员档案", systemImage: "person.text.rectangle") }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("更多统计工具")
+                    .accessibilityIdentifier("stats.toolbar.more")
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .dutyTabReselected)) { note in
+                if (note.object as? String) == "stats" {
+                    withAnimation(DS.Motion.snappy) { segment = .workload }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func toolView(_ tool: MoreTool) -> some View {
+        switch tool {
+        case .yearStats: YearStatsView()
+        case .multiYear: MultiYearStatsView()
+        case .burden: DutyBurdenView()
+        case .holidayDuty: HolidayDutyView()
+        case .patterns: SchedulePatternsView()
+        case .preview: RosterPreviewView()
+        case .leave: LeavePlannerView()
+        case .check: DataCheckView()
+        case .teamChanges: TeamChangesView()
+        case .profiles: PeopleProfilesView()
+        }
+    }
+}

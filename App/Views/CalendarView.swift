@@ -3,30 +3,70 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct CalendarView: View {
+    var onReturnHome: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ObservedObject private var workLog = WorkLogStore.shared
     @State private var year = DayKey.today.year
     @State private var month = DayKey.today.month
+    @State private var selectedDay: DayKey = .today
     @State private var editing: DayKey?
-    /// 翻月方向，决定日历从哪边滑进来
     @State private var flipForward = true
     @State private var jumping = false
     @State private var jumpDate = Date()
+    @State private var overlayMode: OverlayMode = .mine
+    @State private var compareColleague: String = ""
+    @State private var highlightShiftName: String? = nil
+    @State private var previewTelemetryMap: [DayKey: String] = [:]
+
+    enum OverlayMode: String, CaseIterable, Identifiable {
+        case mine = "我的班"
+        case telemetry = "叠加遥测"
+        case preview = "叠加预演"
+        case compare = "双人对比"
+        var id: String { rawValue }
+    }
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
     private let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
 
+    private var colleagueNames: [String] {
+        let zh = Locale(identifier: "zh_CN")
+        return store.roster.keys
+            .filter { !store.isMe($0) }
+            .sorted { a, b in
+                let fa = store.isFavorite(a), fb = store.isFavorite(b)
+                if fa != fb { return fa }
+                return a.compare(b, locale: zh) == .orderedAscending
+            }
+    }
+
+    private var activeCompareName: String? {
+        if !compareColleague.isEmpty && store.roster[compareColleague] != nil {
+            return compareColleague
+        }
+        return colleagueNames.first
+    }
+
     var body: some View {
+        let monthDays = days
+        let swapDaySet = Set(store.settings.swapRecords.map(\.day))
+        let warningDaySet = Set(store.myRestWarnings().map(\.day))
+        let workLogDaySet: Set<DayKey> = (store.settings.workLogLock && !workLog.unlocked)
+            ? []
+            : Set(workLog.entries.map { DayKey(date: $0.date, calendar: .app) })
+
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 14) {
                     header
+                    overlayBar
                     VStack(spacing: DS.Space.xs) {
                         if typeSize.isAccessibilitySize {
-                            let monthDays = days
                             ForEach(monthDays) { day in
                                 Button {
                                     Haptics.tap()
+                                    selectedDay = day
                                     editing = day
                                 } label: {
                                     VStack(alignment: .leading, spacing: DS.Space.xxs) {
@@ -55,28 +95,47 @@ struct CalendarView: View {
                                 ForEach(0..<leadingBlanks, id: \.self) { i in
                                     Color.clear.frame(height: 64).id("blank-\(i)")
                                 }
-                                ForEach(days) { day in
-                                    // 按钮（读屏会说「按钮」，也有按下效果）
-                                    Button { Haptics.tap(); editing = day } label: {
-                                        DayCell(day: day, isToday: day == DayKey.today)
+                                ForEach(monthDays) { day in
+                                    let subLabel = overlayLabel(for: day)
+                                    Button {
+                                        Haptics.select()
+                                        if selectedDay == day {
+                                            editing = day
+                                        } else {
+                                            withAnimation(DS.Motion.snappy) { selectedDay = day }
+                                        }
+                                    } label: {
+                                        DayCell(
+                                            day: day,
+                                            isToday: day == DayKey.today,
+                                            isSelected: day == selectedDay,
+                                            subLabel: subLabel,
+                                            hasMemo: store.settings.dayMemos[day.description] != nil,
+                                            hasSwap: swapDaySet.contains(day),
+                                            hasWarning: warningDaySet.contains(day),
+                                            hasWorkLog: workLogDaySet.contains(day),
+                                            highlightShiftName: highlightShiftName
+                                        )
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityIdentifier("calendar.day.\(day.description)")
                                 }
                             }
-                            HStack(spacing: 4) {
-                                Image(systemName: "hand.tap")
-                                Text("格子里是你自己的班，未安排岗位统一显示绿色「无分工」。点一天看全员分工、谁值遥测")
-                            }
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     .card(padding: DS.Space.s)
                     .id("\(year)-\(month)")
                     .transition(.asymmetric(insertion: .move(edge: flipForward ? .trailing : .leading).combined(with: .opacity),
                                             removal: .opacity))
-                    MonthSummary(days: days)
+
+                    // 内联选中日详情抽屉（点日期即时切换，无需频繁弹窗）
+                    SelectedDayDrawer(
+                        day: selectedDay,
+                        compareColleague: overlayMode == .compare ? activeCompareName : nil,
+                        onOpenEditor: { editing = selectedDay }
+                    )
+
+                    MonthSummary(days: monthDays, selectedShiftName: $highlightShiftName)
                 }
                 .padding(DS.Space.m)
                 .frame(maxWidth: DS.readableWidth)
@@ -84,22 +143,31 @@ struct CalendarView: View {
             }
             .appBackground()
             .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
-                // 只认明显的横向滑动，上下滚动时不翻月
                 guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
                 if value.translation.width < -60 { move(1) }
                 if value.translation.width > 60 { move(-1) }
             })
-            .refreshable { await store.sync(userInitiated: true) }
+            .refreshable {
+                guard store.canSync else { return }
+                let task = Task { @MainActor in await store.sync(userInitiated: true, source: "日历下拉刷新") }
+                let ok = await task.value
+                guard !Task.isCancelled else { return }
+                ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "已同步" : "同步失败"), style: ok ? .success : .error)
+            }
             .navigationTitle("排班日历")
             .observeTabRootNavigationDepth(tabID: "calendar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let onReturnHome {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        WorkspaceHomeButton(action: onReturnHome)
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         ShareLink(item: store.monthReport(year: year, month: month)) {
                             Label("分享 / 复制本月统计", systemImage: "square.and.arrow.up")
                         }
-                        // 给家人：导出成日历文件，导入后他们的日历里就有我的班
                         ShareLink(item: ScheduleICS(schedule: store.mySchedule, matcher: store.matcher),
                                   preview: SharePreview("我的排班.ics")) {
                             Label("导出日历文件（给家人）", systemImage: "calendar.badge.plus")
@@ -118,21 +186,96 @@ struct CalendarView: View {
                         Label("导出", systemImage: "square.and.arrow.up")
                     }
                 }
-                ToolbarItem(placement: .navigationBarLeading) {
-                    NavigationLink {
-                        WorkloadView()
-                    } label: {
-                        Label("工作量", systemImage: "chart.bar")
+            }
+            .sheet(item: $editing) { DayEditor(day: $0) }
+            .task(id: "\(overlayMode.rawValue)-\(store.dataRevision)-\(DayKey.today)") {
+                guard overlayMode == .preview else { return }
+                await store.warmRotation()
+                let preview = store.rosterPreview(days: 35)
+                var map: [DayKey: String] = [:]
+                for item in preview {
+                    if let name = item.telemetry { map[item.day] = name }
+                }
+                previewTelemetryMap = map
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .dutyTabReselected)) { note in
+                if (note.object as? String) == "calendar" {
+                    let today = DayKey.today
+                    withAnimation(DS.Motion.spring) {
+                        year = today.year
+                        month = today.month
+                        selectedDay = today
+                        highlightShiftName = nil
                     }
                 }
             }
-            .sheet(item: $editing) { DayEditor(day: $0) }
+        }
+    }
+
+    private func overlayLabel(for day: DayKey) -> (text: String, tint: Color)? {
+        switch overlayMode {
+        case .mine:
+            return nil
+        case .telemetry:
+            let names = store.dayRoster(day).filter { WorkloadCounter.isDuty($0.post) }.flatMap(\.names)
+            guard let first = names.first else { return nil }
+            let short = names.count > 1 ? "\(first)等" : first
+            return (short, DS.Palette.vivid[1])
+        case .preview:
+            if let name = previewTelemetryMap[day] {
+                return ("预:\(name)", DS.Palette.info)
+            }
+            return nil
+        case .compare:
+            guard let col = activeCompareName, let raw = store.roster[col]?[day] else { return nil }
+            let name = store.matcher.displayName(raw)
+            return name.isEmpty ? nil : (name, DS.Palette.vivid[4])
+        }
+    }
+
+    private var overlayBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(OverlayMode.allCases) { mode in
+                    let active = overlayMode == mode
+                    Button {
+                        Haptics.select()
+                        withAnimation(DS.Motion.snappy) { overlayMode = mode }
+                    } label: {
+                        Text(mode.rawValue)
+                            .font(.caption.weight(active ? .bold : .medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(active ? DS.Palette.accent : DS.Palette.cardSurface, in: Capsule())
+                            .foregroundStyle(active ? Color.white : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if overlayMode == .compare, !colleagueNames.isEmpty {
+                    Menu {
+                        ForEach(colleagueNames, id: \.self) { name in
+                            Button(name) { compareColleague = name }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person.2")
+                            Text(activeCompareName ?? "选同事")
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(DS.Palette.vivid[4].opacity(0.16), in: Capsule())
+                        .foregroundStyle(DS.Palette.vivid[4])
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
         }
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            // 点年月：选一个日期直接跳过去，不用一个月一个月翻
             Button {
                 jumpDate = DayKey(year: year, month: month, day: 1).date(calendar: .app, hour: 12)
                 jumping = true
@@ -161,8 +304,11 @@ struct CalendarView: View {
                                 Button("查看这天") {
                                     let day = DayKey(date: jumpDate, calendar: .app)
                                     jumping = false
-                                    withAnimation(DS.Motion.spring) { year = day.year; month = day.month }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editing = day }
+                                    withAnimation(DS.Motion.spring) {
+                                        year = day.year
+                                        month = day.month
+                                        selectedDay = day
+                                    }
                                 }
                             }
                         }
@@ -170,10 +316,14 @@ struct CalendarView: View {
                 .presentationDetents([.medium, .large])
             }
             Spacer()
-            if year != DayKey.today.year || month != DayKey.today.month {
+            if year != DayKey.today.year || month != DayKey.today.month || selectedDay != DayKey.today {
                 Button("今天") {
                     Haptics.tap()
-                    withAnimation { year = DayKey.today.year; month = DayKey.today.month }
+                    withAnimation {
+                        year = DayKey.today.year
+                        month = DayKey.today.month
+                        selectedDay = DayKey.today
+                    }
                 }
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.bordered)
@@ -198,7 +348,11 @@ struct CalendarView: View {
     private func move(_ delta: Int) {
         let next = Period.shiftMonth(year: year, month: month, by: delta)
         flipForward = delta > 0
-        withAnimation(DS.Motion.spring) { month = next.month; year = next.year }
+        withAnimation(DS.Motion.spring) {
+            month = next.month
+            year = next.year
+            selectedDay = DayKey(year: next.year, month: next.month, day: 1)
+        }
     }
 
     private var firstDay: DayKey { DayKey(year: year, month: month, day: 1) }
@@ -211,7 +365,7 @@ struct CalendarView: View {
 
     /// 周一为一周第一天
     private var leadingBlanks: Int {
-        let weekday = Calendar.app.component(.weekday, from: firstDay.date(calendar: .app, hour: 12)) // 1 = 周日
+        let weekday = Calendar.app.component(.weekday, from: firstDay.date(calendar: .app, hour: 12))
         return (weekday + 5) % 7
     }
 }
@@ -220,44 +374,74 @@ private struct DayCell: View {
     @EnvironmentObject private var store: AppStore
     let day: DayKey
     let isToday: Bool
+    let isSelected: Bool
+    let subLabel: (text: String, tint: Color)?
+    let hasMemo: Bool
+    let hasSwap: Bool
+    let hasWarning: Bool
+    let hasWorkLog: Bool
+    let highlightShiftName: String?
 
     var body: some View {
         let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)
         let holiday = ChinaHolidays.isHoliday(day)
-        VStack(spacing: DS.Space.xxs) {
-            Text("\(day.day)")
-                .font(.system(size: 15, weight: isToday ? .heavy : .medium, design: .rounded))
-                // 写了备注的日子：右上角一个小点
-                .overlay(alignment: .topTrailing) {
-                    if store.settings.dayMemos[day.description] != nil {
-                        Circle().fill(DS.Palette.warning).frame(width: 6, height: 6).offset(x: 3, y: -1)
-                    }
+        let makeup = ChinaHolidays.isWorkingWeekend(day)
+        let dimmed: Bool = {
+            guard let target = highlightShiftName else { return false }
+            return display?.name != target
+        }()
+
+        VStack(spacing: 2) {
+            ZStack(alignment: .topTrailing) {
+                Text("\(day.day)")
+                    .font(.system(size: 14, weight: (isToday || isSelected) ? .heavy : .medium, design: .rounded))
+                    .foregroundStyle(isToday ? Color.white : (holiday ? DS.Palette.danger : Color.primary))
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(isToday ? DS.Palette.accent : Color.clear))
+                if holiday || makeup {
+                    Text(holiday ? "休" : "班")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(holiday ? DS.Palette.danger : DS.Palette.info)
+                        .offset(x: 9, y: -2)
                 }
-                .foregroundStyle(isToday ? Color.white : (holiday ? DS.Palette.danger : Color.primary))
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(isToday ? DS.Palette.accent : Color.clear))
+            }
             if let display {
-                // 颜色只用在图标和字上，格子本身不涂色
-                Image(systemName: display.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(display.color)
                 Text(display.name)
-                    .font(DS.Font.overline)
-                    .foregroundStyle(.primary)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(display.color)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             } else {
-                Spacer(minLength: 0)
+                Text("—")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
             }
-            // 格子里只放我自己的班：同事的名字（谁值遥测）放在格子里，看着就像把同事的名字当成了我的班。
-            // 谁值遥测、全员分工点开这一天看
+            if let subLabel {
+                Text(subLabel.text)
+                    .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(subLabel.tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            } else {
+                HStack(spacing: 3) {
+                    if hasMemo { Circle().fill(DS.Palette.warning).frame(width: 4.5, height: 4.5) }
+                    if hasSwap { Circle().fill(Color.purple).frame(width: 4.5, height: 4.5) }
+                    if hasWarning { Circle().fill(DS.Palette.danger).frame(width: 4.5, height: 4.5) }
+                    if hasWorkLog { Circle().fill(DS.Palette.info).frame(width: 4.5, height: 4.5) }
+                }
+                .frame(height: 6)
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 76, maxHeight: 76)
-        .padding(.vertical, DS.Space.xxs)
+        .frame(maxWidth: .infinity, minHeight: 74, maxHeight: 74)
+        .padding(.vertical, 3)
+        .opacity(dimmed ? 0.28 : 1)
         .background {
-            // 只有遥测这种重要的日子才给一层很淡的底
-            if let display, WorkloadCounter.isDuty(display.name) {
-                RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous).fill(display.color.opacity(0.12))
+            let shape = RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+            if isSelected {
+                shape.fill(DS.Palette.accent.opacity(0.14))
+                    .overlay(shape.strokeBorder(DS.Palette.accent, lineWidth: 1.5))
+            } else if let display, WorkloadCounter.isDuty(display.name) {
+                shape.fill(display.color.opacity(0.12))
             }
         }
         .contentShape(Rectangle())
@@ -265,9 +449,127 @@ private struct DayCell: View {
     }
 }
 
+/// 日历下方内联选中日抽屉：即时呈现当日班次、组别工作、备注、遥测同事与一键换班/详情入口
+private struct SelectedDayDrawer: View {
+    @EnvironmentObject private var store: AppStore
+    let day: DayKey
+    let compareColleague: String?
+    let onOpenEditor: () -> Void
+
+    var body: some View {
+        let raw = store.shift(on: day)
+        let display = ShiftDisplay.resolved(raw: raw, covered: store.isCovered(day), matcher: store.matcher)
+        let notes = store.notes(for: raw)
+        let memo = store.settings.dayMemos[day.description]
+        let dayRows = store.dayRoster(day)
+        let telemetryNames = dayRows.filter { WorkloadCounter.isDuty($0.post) }.flatMap(\.names)
+        let hasWorkPost = raw.map { !DayRules.posts($0, matcher: store.matcher).isEmpty } ?? false
+
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.xs) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("\(day.dateText) \(day.weekdayText)")
+                            .font(DS.Font.headline)
+                        if ChinaHolidays.isHoliday(day) {
+                            Chip(text: "法定假日", color: DS.Palette.danger)
+                        } else if ChinaHolidays.isWorkingWeekend(day) {
+                            Chip(text: "调休上班", color: DS.Palette.info)
+                        }
+                    }
+                    if let compareColleague {
+                        let colRaw = store.roster[compareColleague]?[day]
+                        Text("\(compareColleague)：\(colRaw.map(store.matcher.displayName) ?? "无数据")")
+                            .font(.caption)
+                            .foregroundStyle(DS.Palette.vivid[4])
+                    }
+                }
+                Spacer()
+                if let display {
+                    ShiftLabel(display: display, font: DS.Font.callout)
+                } else {
+                    Text("暂无排班").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            if !telemetryNames.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.caption)
+                        .foregroundStyle(DS.Palette.vivid[1])
+                    Text("当日遥测：\(telemetryNames.joined(separator: "、"))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("共 \(Set(dayRows.flatMap(\.names)).count) 人排班")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let memo, !memo.isEmpty {
+                Label(memo, systemImage: "note.text")
+                    .font(.caption)
+                    .foregroundStyle(DS.Palette.warning)
+                    .lineLimit(2)
+            }
+
+            if let first = notes.first {
+                let preview = GroupNotes.displayLines(GroupNotes.split(first.note).work).prefix(2).joined(separator: "；")
+                if !preview.isEmpty {
+                    Text(notes.count > 1 ? "\(first.group)：\(preview)" : preview)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    Haptics.tap()
+                    onOpenEditor()
+                } label: {
+                    Label("详情与备注", systemImage: "square.and.pencil")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(DS.Palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(DS.Palette.accent)
+                }
+                .buttonStyle(.plain)
+
+                if hasWorkPost {
+                    NavigationLink {
+                        SwapHelperView(day: day)
+                    } label: {
+                        Label("找人换班", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .foregroundStyle(.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                NavigationLink {
+                    DayRosterView(day: day)
+                } label: {
+                    Label("全员分工", systemImage: "tablecells")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .card(tint: display?.color)
+    }
+}
+
 private struct MonthSummary: View {
     @EnvironmentObject private var store: AppStore
     let days: [DayKey]
+    @Binding var selectedShiftName: String?
 
     var body: some View {
         let counts = Dictionary(grouping: days.compactMap { ShiftDisplay.resolved(raw: store.shift(on: $0), covered: store.isCovered($0), matcher: store.matcher) },
@@ -276,27 +578,46 @@ private struct MonthSummary: View {
             .sorted { $0.count > $1.count }
         if !counts.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                CardTitle(title: "本月统计", icon: "chart.pie")
+                CardTitle(title: "本月分布（点按筛选高亮）", icon: "chart.pie") {
+                    if selectedShiftName != nil {
+                        Button("重置") {
+                            Haptics.tap()
+                            withAnimation(DS.Motion.snappy) { selectedShiftName = nil }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                }
                 let total = max(1, counts.map(\.count).reduce(0, +))
                 ForEach(counts, id: \.name) { item in
-                    VStack(spacing: DS.Space.xxs) {
-                        HStack(spacing: DS.Space.xs) {
-                            Image(systemName: item.symbol).font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(item.color).frame(width: 18)
-                            Text(item.name).font(DS.Font.body)
-                            Spacer()
-                            Text("\(item.count) 天").font(DS.Font.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    let active = selectedShiftName == item.name
+                    Button {
+                        Haptics.select()
+                        withAnimation(DS.Motion.snappy) {
+                            selectedShiftName = active ? nil : item.name
                         }
-                        // 占比条
-                        GeometryReader { geo in
-                            Capsule().fill(DS.Palette.surfaceSunken)
-                                .overlay(alignment: .leading) {
-                                    Capsule().fill(item.color.opacity(0.7))
-                                        .frame(width: geo.size.width * CGFloat(item.count) / CGFloat(total))
-                                }
+                    } label: {
+                        VStack(spacing: DS.Space.xxs) {
+                            HStack(spacing: DS.Space.xs) {
+                                Image(systemName: item.symbol).font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(item.color).frame(width: 18)
+                                Text(item.name)
+                                    .font(DS.Font.body.weight(active ? .bold : .regular))
+                                    .foregroundStyle(active ? DS.Palette.accent : .primary)
+                                Spacer()
+                                Text("\(item.count) 天").font(DS.Font.callout.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            GeometryReader { geo in
+                                Capsule().fill(DS.Palette.surfaceSunken)
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(item.color.opacity(active ? 1.0 : 0.7))
+                                            .frame(width: geo.size.width * CGFloat(item.count) / CGFloat(total))
+                                    }
+                            }
+                            .frame(height: active ? 6 : 4)
                         }
-                        .frame(height: 4)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
             .card()
@@ -307,14 +628,16 @@ private struct MonthSummary: View {
 struct DayEditor: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    /// 工作留痕解锁、新加了记录时这页跟着刷新
     @ObservedObject private var log = WorkLogStore.shared
-    let day: DayKey
+    @State private var activeDay: DayKey
     @State private var custom = ""
-    /// 正在写的备注（nil = 没改过）。点「保存」、关掉这页时存
     @State private var memoDraft: String?
 
-    private var savedMemo: String { store.settings.dayMemos[day.description] ?? "" }
+    init(day: DayKey) {
+        _activeDay = State(initialValue: day)
+    }
+
+    private var savedMemo: String { store.settings.dayMemos[activeDay.description] ?? "" }
     private var memoChanged: Bool {
         memoDraft.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) != savedMemo } ?? false
     }
@@ -324,11 +647,21 @@ struct DayEditor: View {
         memoDraft = nil
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t != savedMemo else { return }
-        store.settings.dayMemos[day.description] = t.isEmpty ? nil : t
+        store.settings.dayMemos[activeDay.description] = t.isEmpty ? nil : t
         ToastCenter.shared.show(t.isEmpty ? "备注已删除" : "备注已保存", style: .success)
     }
 
+    private func stepDay(_ delta: Int) {
+        saveMemo()
+        Haptics.select()
+        withAnimation(DS.Motion.snappy) {
+            activeDay = activeDay.adding(days: delta)
+            custom = ""
+        }
+    }
+
     var body: some View {
+        let day = activeDay
         let current = store.shift(on: day)
         let resolvedDisplay = ShiftDisplay.resolved(raw: current, covered: store.isCovered(day), matcher: store.matcher)
         NavigationStack {
@@ -336,13 +669,23 @@ struct DayEditor: View {
                 if let resolvedDisplay {
                     Section("我的班") {
                         ShiftLabel(display: resolvedDisplay, font: DS.Font.headline)
-                        // 这个组这天要做什么
                         if let current {
                             ForEach(store.notes(for: current), id: \.group) { n in
-                                GroupNoteView(group: n.group, note: n.note)
+                                let key = n.group.filter { !$0.isWhitespace }.uppercased()
+                                GroupNoteView(
+                                    group: n.group,
+                                    note: n.note,
+                                    previousNote: store.settings.previousDesktopGroupNotes[key],
+                                    changedAt: store.settings.desktopNotesChangedAt
+                                )
                             }
                         }
                     }
+                }
+                Section {
+                    TaskChecklistCard(day: day, alwaysShowAdd: true)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear)
                 }
                 Section {
                     TextField("输入当天备注", text: Binding(get: { memoDraft ?? savedMemo }, set: { memoDraft = $0 }),
@@ -353,20 +696,31 @@ struct DayEditor: View {
                 } footer: {
                     Text("那天的提醒里会带上，日历上有小点。")
                 }
-                // 这一天全员分工直接看（不用再点进去）
                 let roster = store.dayRoster(day)
                 if !roster.isEmpty {
-                    Section("这天的分工") {
+                    Section("这天的分工（共 \(roster.count) 岗）") {
                         ForEach(Array(roster.prefix(8)), id: \.post) { item in
                             LabeledContent(item.post, value: item.names.joined(separator: "、"))
+                        }
+                        if roster.count > 8 {
+                            NavigationLink("查看全部 \(roster.count) 个岗位") {
+                                DayRosterView(day: day)
+                            }
                         }
                     }
                 }
                 let logs = log.entries.filter { DayKey(date: $0.date, calendar: .app) == day }
-                if !logs.isEmpty && !(store.settings.workLogLock && !log.unlocked) {
+                if !logs.isEmpty {
                     Section("这天的工作留痕") {
-                        ForEach(Array(logs.prefix(5))) { entry in
-                            NavigationLink { WorkLogDetailView(entry: entry) } label: { WorkLogRow(entry: entry) }
+                        if store.settings.workLogLock && !log.unlocked {
+                            NavigationLink { WorkLogView() } label: {
+                                Label("有 \(logs.count) 条工作留痕（已锁定，点此解锁查看）", systemImage: "lock.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            ForEach(Array(logs.prefix(5))) { entry in
+                                NavigationLink { WorkLogDetailView(entry: entry) } label: { WorkLogRow(entry: entry) }
+                            }
                         }
                     }
                 }
@@ -376,7 +730,7 @@ struct DayEditor: View {
                     } label: {
                         Label("这天全部分工", systemImage: "tablecells")
                     }
-                    if let current, !SwapLedger.posts(current, matcher: store.matcher).isEmpty {
+                    if let current, !DayRules.posts(current, matcher: store.matcher).isEmpty {
                         NavigationLink {
                             SwapHelperView(day: day)
                         } label: {
@@ -390,61 +744,61 @@ struct DayEditor: View {
                     }
                 }
                 if store.canEdit {
-                Section("改成（管理员）") {
-                    ForEach(store.settings.shiftTypes) { type in
-                        Button {
-                            store.setShift(type.name, on: day)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: DS.Space.s) {
-                                Image(systemName: type.symbol)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Color(hex: type.colorHex))
-                                    .frame(width: 20)
-                                Text(type.name).foregroundStyle(Color.primary)
-                                Spacer()
-                                Circle().fill(Color(hex: type.colorHex)).frame(width: 12, height: 12)
-                                if current.flatMap(store.matcher.match)?.id == type.id {
-                                    Image(systemName: "checkmark")
+                    Section("改成（管理员）") {
+                        ForEach(store.settings.shiftTypes) { type in
+                            Button {
+                                store.setShift(type.name, on: day)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: DS.Space.s) {
+                                    Image(systemName: type.symbol)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(Color(hex: type.colorHex))
+                                        .frame(width: 20)
+                                    Text(type.name).foregroundStyle(Color.primary)
+                                    Spacer()
+                                    Circle().fill(Color(hex: type.colorHex)).frame(width: 12, height: 12)
+                                    if current.flatMap(store.matcher.match)?.id == type.id {
+                                        Image(systemName: "checkmark")
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Section("自定义") {
-                    TextField("例如：培训、加班、调休", text: $custom)
-                    Button("应用自定义班次") {
-                        store.setShift(custom, on: day)
-                        dismiss()
-                    }
-                    .disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                if current != nil {
-                    Section {
-                        Button("清除这一天", role: .destructive) {
-                            store.setShift(nil, on: day)
+                    Section("自定义") {
+                        TextField("例如：培训、加班、调休", text: $custom)
+                        Button("应用自定义班次") {
+                            store.setShift(custom, on: day)
                             dismiss()
+                        }
+                        .disabled(custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if current != nil {
+                        Section {
+                            Button("清除这一天", role: .destructive) {
+                                store.setShift(nil, on: day)
+                                dismiss()
+                            }
                         }
                     }
                 }
-                }
             }
             .appList()
-            .navigationTitle(day.dateText)
+            .navigationTitle("\(day.dateText) \(day.weekdayText)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    // 关掉也会存下写好的备注
                     Button("关闭") { saveMemo(); dismiss() }
                 }
-                if memoChanged {
-                    ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button { stepDay(-1) } label: { Image(systemName: "chevron.left").accessibilityLabel("前一天") }
+                    Button { stepDay(1) } label: { Image(systemName: "chevron.right").accessibilityLabel("后一天") }
+                    if memoChanged {
                         AppSaveToolbarButton(accessibilityID: "calendar.day.saveMemo") { saveMemo(); dismiss() }
                     }
                 }
             }
         }
-        // 下拉关掉这页：写好的备注也存下
         .onDisappear { saveMemo() }
         .presentationDetents([.medium, .large])
     }

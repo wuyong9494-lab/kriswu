@@ -5,7 +5,7 @@ final class OfflineStateReviewTests: XCTestCase {
     func testDutyConfigurationAndMeetingSamples() {
         for (route, title) in [
             ("swap", "找人换班"), ("patterns", "排班规律"), ("rules", "工作量规则"),
-            ("holidays", "法定节假日"), ("profiles", "人员档案"), ("meetingSource", "导入周会文档")
+            ("holidays", "法定节假日"), ("profiles", "人员档案"), ("weeklyPlanner", "部门周工作台")
         ] {
             review(route) { $0.navigationBars[title].firstMatch }
         }

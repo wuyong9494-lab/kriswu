@@ -65,6 +65,30 @@ public struct LeavePlan: Equatable, Sendable {
 }
 
 public enum LeavePlanner {
+    /// 智能拼假推荐（如「请 2 天休 7 天」）
+    public struct BridgeSuggestion: Equatable, Hashable, Sendable {
+        public var start: DayKey
+        public var end: DayKey
+        public var needDays: [DayKey]
+        public var freeDays: [DayKey]
+        public var dutyDays: [DayKey]
+        public var totalDays: Int
+        public var title: String
+        /// 杠杆倍率 = totalDays / max(1, needDays.count)
+        public var ratio: Double { Double(totalDays) / Double(max(1, needDays.count)) }
+
+        public init(start: DayKey, end: DayKey, needDays: [DayKey], freeDays: [DayKey],
+                    dutyDays: [DayKey], totalDays: Int, title: String) {
+            self.start = start
+            self.end = end
+            self.needDays = needDays
+            self.freeDays = freeDays
+            self.dutyDays = dutyDays
+            self.totalDays = totalDays
+            self.title = title
+        }
+    }
+
     /// mine：我的排班；published：网站已经正式排了班的日子。
     public static func plan(from start: DayKey, to end: DayKey, mine: [DayKey: String], published: Set<DayKey>,
                             matcher: ShiftMatcher, calendar: Calendar = .current) -> LeavePlan {
@@ -92,11 +116,105 @@ public enum LeavePlanner {
         }
         return plan
     }
+
+    /// 扫描未来 horizonDays 天内的法定节假日块，计算高性价比「请 N 天休 M 天」拼假方案
+    public static func bridgeSuggestions(from today: DayKey, horizonDays: Int = 180,
+                                         mine: [DayKey: String], published: Set<DayKey>,
+                                         matcher: ShiftMatcher, maxNeedDays: Int = 4,
+                                         calendar: Calendar = .current) -> [BridgeSuggestion] {
+        guard horizonDays > 0, maxNeedDays >= 1 else { return [] }
+        let limit = today.adding(days: horizonDays, calendar: calendar)
+        // 找出未来所有连续法定节假日块
+        var runs: [[DayKey]] = []
+        var cursor = today
+        while cursor <= limit {
+            if ChinaHolidays.isHoliday(cursor) {
+                var run = [cursor]
+                var next = cursor.adding(days: 1, calendar: calendar)
+                while next <= limit && ChinaHolidays.isHoliday(next) {
+                    run.append(next)
+                    next = next.adding(days: 1, calendar: calendar)
+                }
+                runs.append(run)
+                cursor = next
+            } else {
+                cursor = cursor.adding(days: 1, calendar: calendar)
+            }
+        }
+
+        func festivalTitle(for day: DayKey) -> String {
+            switch (day.month, day.day) {
+            case (1, 1...5): return "元旦拼假"
+            case (1, 20...31), (2, 1...25): return "春节拼假"
+            case (4, 1...8): return "清明拼假"
+            case (4, 28...30), (5, 1...7): return "五一拼假"
+            case (5, 25...31), (6, 1...25): return "端午拼假"
+            case (9, 10...28): return "中秋拼假"
+            case (9, 29...30), (10, 1...10): return "国庆拼假"
+            default: return "\(day.month)月假期拼假"
+            }
+        }
+
+        var results: [BridgeSuggestion] = []
+        for run in runs {
+            guard let first = run.first, let last = run.last else { continue }
+            var best: BridgeSuggestion?
+            // 在假期前/后分别尝试延伸 0...6 天，把相邻周末也自动接进来
+            for before in 0...6 {
+                for after in 0...6 where before > 0 || after > 0 {
+                    var start = first.adding(days: -before, calendar: calendar)
+                    var end = last.adding(days: after, calendar: calendar)
+                    if start < today { start = today }
+                    // 向外吞并相邻免费日（周末/已有休息）最大化总连休天数
+                    while start > today {
+                        let prev = start.adding(days: -1, calendar: calendar)
+                        let p = plan(from: prev, to: prev, mine: mine, published: published, matcher: matcher, calendar: calendar)
+                        if p.needDays.isEmpty { start = prev } else { break }
+                    }
+                    while true {
+                        let next = end.adding(days: 1, calendar: calendar)
+                        if next > limit.adding(days: 14, calendar: calendar) { break }
+                        let p = plan(from: next, to: next, mine: mine, published: published, matcher: matcher, calendar: calendar)
+                        if p.needDays.isEmpty { end = next } else { break }
+                    }
+                    let p = plan(from: start, to: end, mine: mine, published: published, matcher: matcher, calendar: calendar)
+                    let total = p.needDays.count + p.freeDays.count
+                    guard !p.needDays.isEmpty, p.needDays.count <= maxNeedDays,
+                          total >= p.needDays.count + 3, total > run.count + p.needDays.count else { continue }
+                    let candidate = BridgeSuggestion(
+                        start: start, end: end,
+                        needDays: p.needDays, freeDays: p.freeDays, dutyDays: p.dutyDays,
+                        totalDays: total, title: festivalTitle(for: first))
+                    if let cur = best {
+                        // 优先不撞遥测，再比杠杆倍率，再比总连休天数，最后取请假天数更少的
+                        let curSafe = cur.dutyDays.isEmpty ? 1 : 0
+                        let candSafe = candidate.dutyDays.isEmpty ? 1 : 0
+                        if candSafe != curSafe {
+                            if candSafe > curSafe { best = candidate }
+                        } else if abs(candidate.ratio - cur.ratio) > 0.05 {
+                            if candidate.ratio > cur.ratio { best = candidate }
+                        } else if candidate.totalDays != cur.totalDays {
+                            if candidate.totalDays > cur.totalDays { best = candidate }
+                        } else if candidate.needDays.count < cur.needDays.count {
+                            best = candidate
+                        }
+                    } else {
+                        best = candidate
+                    }
+                }
+            }
+            if let best { results.append(best) }
+        }
+        return results.sorted { a, b in
+            if abs(a.ratio - b.ratio) > 0.1 { return a.ratio > b.ratio }
+            return a.start < b.start
+        }
+    }
 }
 
 /// 把组别工作内容拆成一条条，做成当天的任务清单。
 public enum TaskList {
-    private static let numbering = try! NSRegularExpression(pattern: #"^\s*(?:\d+|[一二三四五六七八九十]+)\s*[、.．)）:：]\s*"#)
+    private static let numbering = try! NSRegularExpression(pattern: #"^\s*(?:[•●]\s*)?(?:\d+|[一二三四五六七八九十]+)\s*[、.．)）:：]\s*"#)
 
     public static func items(from note: String) -> [String] {
         // 注意事项不是要做的事，不进清单；先按行，行里再按「；」「。」分
@@ -105,8 +223,32 @@ public enum TaskList {
         return pieces.compactMap { raw in
             let ns = raw as NSString
             let stripped = numbering.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: ns.length), withTemplate: "")
-            let t = stripped.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "，,")))
+            let t = stripped
+                .replacingOccurrences(of: #"^[•●/／]+\s*"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "，,")))
             return t.isEmpty ? nil : t
+        }
+    }
+
+    /// 内容稳定键：避免网站在顶部插入一条或调整顺序导致已勾选事项错位。
+    /// occurrence 用于同一组内出现完全相同文案时的消歧（0 = 第一次出现）
+    public static func stableKey(group: String, item: String, occurrence: Int = 0) -> String {
+        let normalized = item
+            .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "，,。；;：:•●"))
+            .lowercased()
+        let base = "\(group)|\(normalized)"
+        return occurrence > 0 ? "\(base)#\(occurrence)" : base
+    }
+
+    /// 返回带稳定键的任务条目（供 App、小组件、Live Activity 共用）
+    public static func keyedItems(group: String, from note: String) -> [(key: String, text: String)] {
+        var seen: [String: Int] = [:]
+        return items(from: note).map { text in
+            let base = stableKey(group: group, item: text)
+            let count = seen[base, default: 0]
+            seen[base] = count + 1
+            return (key: stableKey(group: group, item: text, occurrence: count), text: text)
         }
     }
 }

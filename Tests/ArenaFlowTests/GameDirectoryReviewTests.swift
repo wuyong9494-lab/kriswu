@@ -69,11 +69,8 @@ final class GameDirectoryReviewTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo"]
         app.launch()
-        let duty = app.buttons["workspace.home.onDuty"]
-        XCTAssertTrue(duty.waitForExistence(timeout: 12))
-        duty.tap()
-        let games = app.buttons["app.tab.游戏"]
-        XCTAssertTrue(games.waitForExistence(timeout: 10))
+        let games = app.buttons["workspace.home.games"]
+        XCTAssertTrue(games.waitForExistence(timeout: 12))
         games.tap()
         XCTAssertTrue(app.navigationBars["小游戏"].waitForExistence(timeout: 8))
         return app

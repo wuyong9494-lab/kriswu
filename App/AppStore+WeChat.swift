@@ -24,8 +24,8 @@ extension AppStore {
     /// 早上那条过了晚上提醒时间就不再补发。
     /// 排班变动的微信通知：发成功才清掉，没发出去（网络、后台时间到了）下次 App 运行时补发
     func sendPendingWeChatChange() async {
-        // 已经有一次在发了就不重复发同一条
-        guard settings.weChatEnabled, !isSendingWeChatChange, let pending = settings.pendingWeChatChange else { return }
+        // 已经有一次在发了或关闭了排班变动微信推送就不发
+        guard settings.weChatEnabled, settings.weChatChanges, !isSendingWeChatChange, let pending = settings.pendingWeChatChange else { return }
         isSendingWeChatChange = true
         defer { isSendingWeChatChange = false }
         let parts = pending.text.split(separator: "\n", maxSplits: 1).map(String.init)
@@ -171,7 +171,7 @@ extension AppStore {
 
     /// 每周第一次运行时（周一起）给自己发一条小结通知；开了微信推送也发到微信
     func sendPersonalWeeklyIfDue() async {
-        guard settings.personalWeekly, !Self.isDemo, let me = myRosterName else { return }
+        guard settings.personalWeekly, !Self.isDemo, role != .manager, let me = myRosterName else { return }
         var cal = Calendar.app
         cal.firstWeekday = 2
         let now = Date()
@@ -192,8 +192,14 @@ extension AppStore {
         let title = "🗓️ 你的一周小结"
         let body = DigestText.personalWeekly(workDays: mine.workDays, dutyDays: mine.dutyDays, rest: settings.restBalance[me],
                                              week: week, nextDuty: next, nextDutyScheduled: turn?.scheduled ?? true)
+        if settings.weChatEnabled {
+            let sent = await pushToWeChat(title: title, content: body)
+            if !sent {
+                settings.lastPersonalWeekly = last
+                return
+            }
+        }
         await NotificationService.notifyNow(id: "personal-weekly", title: title, body: body)
-        if settings.weChatEnabled { _ = await pushToWeChat(title: title, content: body) }
     }
 
     func sendDueWeChatReminders() async {

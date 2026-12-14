@@ -533,7 +533,7 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         XCTAssertTrue(dutyCard.waitForExistence(timeout: 10) && dutyCard.isHittable, "首页缺少值班入口")
         XCTAssertTrue(wumindCard.waitForExistence(timeout: 10) && wumindCard.isHittable, "首页缺少 WuMind 卡片")
         XCTAssertFalse(app.buttons["app.tab.今天"].exists, "工作区选择首页不得出现底部导航栏")
-        XCTAssertFalse(app.buttons["app.tab.游戏"].exists, "工作区选择首页不得出现游戏标签栏")
+        XCTAssertFalse(app.buttons["app.tab.值班表"].exists, "工作区选择首页不得出现值班表标签栏")
 
         XCTAssertEqual(dutyCard.frame.width, wumindCard.frame.width, accuracy: 2.0, "两张入口卡片宽度必须一致")
         XCTAssertEqual(dutyCard.frame.height, wumindCard.frame.height, accuracy: 2.0, "两张入口卡片高度必须一致")
@@ -610,11 +610,11 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         ensurePortrait(app)
         defer { app.terminate() }
 
-        // Verify Games tab sits directly in bottom tab bar and Duty top-left has 返回首页
-        let gamesTab = app.buttons["app.tab.游戏"]
-        XCTAssertTrue(gamesTab.waitForExistence(timeout: 15), "底部导航栏缺少游戏标签")
+        // Verify 5-Tab bottom bar (值班表 tab) sits directly at bottom and Duty top-left has 返回首页
+        let rosterTab = app.buttons["app.tab.值班表"]
+        XCTAssertTrue(rosterTab.waitForExistence(timeout: 15), "底部导航栏缺少值班表标签")
         XCTAssertLessThanOrEqual(
-            app.frame.maxY - gamesTab.frame.maxY,
+            app.frame.maxY - rosterTab.frame.maxY,
             46,
             "底部导航栏应紧贴屏幕最底部安全区，不应悬浮抬高"
         )
@@ -637,7 +637,7 @@ final class DeepSeekChatNavigationTests: XCTestCase {
             .matching(identifier: "deepSeek.chat.composer").firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 10), "WUMIND 输入框未显示")
         XCTAssertFalse(app.buttons["app.tab.今天"].isHittable, "打开 WUMIND 时不应显示底部导航栏")
-        XCTAssertFalse(app.buttons["app.tab.游戏"].isHittable, "打开 WUMIND 时底部游戏栏不应可见")
+        XCTAssertFalse(app.buttons["app.tab.值班表"].isHittable, "打开 WUMIND 时底部值班表栏不应可见")
         XCTAssertTrue(app.buttons["wumind.model.picker"].exists, "缺少顶部模型切换胶囊")
         XCTAssertTrue(app.buttons["wumind.sidebar.open"].exists, "缺少历史对话侧边栏按钮")
         XCTAssertTrue(app.buttons["wumind.tempChat.toggle"].exists, "缺少临时聊天模式切换按钮")

@@ -12,13 +12,17 @@ struct DiagnosticsView: View {
     /// 通知权限、已登记的提醒条数（load 里读）
     @State private var notifications: (allowed: Bool, pending: Int)?
 
+    @State private var showingWebLogin = false
+
     /// 自检的一条：一条对外连接（或者系统权限）现在通不通
     struct Check: Identifiable {
         enum Status { case ok, warn, fail, off }
+        enum FixAction { case relogin, syncNow, refreshDesktop, openNotificationSettings }
         var id: String { name }
         var name: String
         var status: Status
         var detail: String
+        var fix: FixAction? = nil
     }
 
     struct Row: Identifiable {
@@ -41,7 +45,7 @@ struct DiagnosticsView: View {
             SwiftUI.Section {
                 DutySecondaryBanner(
                     title: "连接自检与运行诊断",
-                    subtitle: "一页核查排班同步、系统通知、微信推送与本机状态，定位问题无需逐页排查。",
+                    subtitle: "一页核查排班同步、系统通知、微信推送与本机状态，发现异常支持一键修复。",
                     icon: "stethoscope",
                     color: failCount == 0 ? DS.Palette.success : DS.Palette.danger,
                     badge: failCount == 0 ? "状态正常" : "\(failCount) 项异常"
@@ -51,12 +55,21 @@ struct DiagnosticsView: View {
                 ForEach(checks) { check in
                     HStack(alignment: .top, spacing: DS.Space.s) {
                         Image(systemName: symbol(check.status)).foregroundStyle(color(check.status)).frame(width: 20)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(check.name).font(.subheadline.weight(.medium))
                             Text(check.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                         }
-                        Spacer(minLength: 0)
-                        if checking == check.name { ProgressView() }
+                        Spacer(minLength: 4)
+                        if checking == check.name {
+                            ProgressView()
+                        } else if let fix = check.fix {
+                            Button(fixLabel(fix)) {
+                                performFix(fix)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
                     }
                 }
                 Button {
@@ -68,7 +81,7 @@ struct DiagnosticsView: View {
             } header: {
                 Text(summary(checks))
             } footer: {
-                Text("「全部检查一遍」会真的去连一次：同步一次网站、下载一次周会表格、测一次写回脚本。出问题截这一屏就够了。")
+                Text("「全部检查一遍」会实测值班网站同步、部门周工作台连接和系统通知权限。遇到异常可直接点右侧按钮修复。")
             }
             crashSection
             ForEach(sections) { section in
@@ -91,12 +104,14 @@ struct DiagnosticsView: View {
             }
             SwiftUI.Section {
                 Button(copied ? "已复制" : "复制全部诊断信息") {
+                    let checkBlock = "【自检结果】\n" + checks.map { "[\($0.status)] \($0.name)：\($0.detail)" }.joined(separator: "\n")
                     let crashes = store.records.crashes.prefix(10).map {
                         "\($0.date.formatted(date: .abbreviated, time: .shortened)) \($0.kind)：\($0.summary)（build \($0.build)）"
                     }
-                    UIPasteboard.general.string = (sections.map { s in
-                        "【\(s.title)】\n" + s.rows.map { "\($0.label)：\($0.value)" }.joined(separator: "\n")
-                    } + (crashes.isEmpty ? [] : ["【闪退和卡顿】\n" + crashes.joined(separator: "\n")])).joined(separator: "\n\n")
+                    let blocks = [checkBlock]
+                        + sections.map { s in "【\(s.title)】\n" + s.rows.map { "\($0.label)：\($0.value)" }.joined(separator: "\n") }
+                        + (crashes.isEmpty ? [] : ["【闪退和卡顿】\n" + crashes.joined(separator: "\n")])
+                    UIPasteboard.general.string = blocks.joined(separator: "\n\n")
                     copied = true
                 }
                 Button("重新检查") { Task { await load() } }
@@ -107,7 +122,43 @@ struct DiagnosticsView: View {
         .appList()
         .hidesFloatingTabBar()
         .navigationTitle("自检与诊断")
+        .fullScreenCover(isPresented: $showingWebLogin) { WebLoginView() }
         .task { await load() }
+    }
+
+    private func fixLabel(_ action: Check.FixAction) -> String {
+        switch action {
+        case .relogin: return "去登录"
+        case .syncNow: return "立即同步"
+        case .refreshDesktop: return "刷电脑版"
+        case .openNotificationSettings: return "开权限"
+        }
+    }
+
+    private func performFix(_ action: Check.FixAction) {
+        Haptics.tap()
+        switch action {
+        case .relogin:
+            showingWebLogin = true
+        case .syncNow:
+            Task {
+                checking = "值班网站"
+                _ = await store.sync(full: true, userInitiated: true, source: "诊断修复")
+                checking = nil
+                await load()
+            }
+        case .refreshDesktop:
+            Task {
+                checking = "全员排班"
+                await store.readDesktopNotesNow()
+                checking = nil
+                await load()
+            }
+        case .openNotificationSettings:
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        }
     }
 
     // MARK: - 闪退和卡顿
@@ -181,20 +232,23 @@ struct DiagnosticsView: View {
         var list: [Check] = []
 
         if s.sourceURL.isEmpty {
-            list.append(Check(name: "值班网站", status: .fail, detail: "还没填排班网址（设置 › 账号与同步）"))
+            list.append(Check(name: "值班网站", status: .fail, detail: "还没填排班网址（设置 › 账号与同步）", fix: .relogin))
         } else {
             let fresh = s.lastSync.map { Date().timeIntervalSince($0) < 86_400 } ?? false
             let status: Check.Status = s.syncState == .ok ? (fresh ? .ok : .warn) : (s.syncState == nil ? .warn : .fail)
             let when = s.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "从没成功过"
+            let fix: Check.FixAction? = s.syncState == .needsLogin ? .relogin : (status != .ok ? .syncNow : nil)
             list.append(Check(name: "值班网站", status: status,
-                              detail: (s.lastSyncMessage ?? "还没同步过") + "（上次成功：\(when)）"))
+                              detail: (s.lastSyncMessage ?? "还没同步过") + "（上次成功：\(when)）",
+                              fix: fix))
         }
         let woke = s.lastBackgroundWake.map { Date().timeIntervalSince($0) < 6 * 3600 } ?? false
         list.append(Check(name: "后台自动同步", status: woke ? .ok : .warn,
                           detail: woke ? "系统按时在后台唤醒" + ago(s.lastBackgroundWake)
                                        : "6 小时内没在后台同步过：打开「后台 App 刷新」，或者按设置里「自动同步设置向导」加个快捷指令"))
         list.append(Check(name: "全员排班", status: store.roster.isEmpty ? .warn : .ok,
-                          detail: store.roster.isEmpty ? "还没读到全员排班（找人换班、工作量要用）" : rosterSummary))
+                          detail: store.roster.isEmpty ? "还没读到全员排班（找人换班、工作量要用）" : rosterSummary,
+                          fix: store.canSync && store.roster.isEmpty ? .refreshDesktop : nil))
 
         if !store.isWeeklyPlannerSignedIn {
             list.append(Check(name: "部门周工作台", status: .off, detail: "未登录（今天页「部门周工作台」里完成一次登录即可双向同步）"))
@@ -207,27 +261,6 @@ struct DiagnosticsView: View {
             } ?? "已登录，等待首次同步")
             list.append(Check(name: "部门周工作台", status: st, detail: detail))
         }
-        let link = store.meeting.docURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if link.isEmpty {
-            list.append(Check(name: "周会文档", status: .off, detail: "没设置（今天页「周会问题」里导入）"))
-        } else {
-            let recent = store.meeting.lastImport.map { Date().timeIntervalSince($0) < 8 * 86_400 } ?? false
-            list.append(Check(name: "周会文档", status: recent ? .ok : .warn,
-                              detail: store.meeting.message ?? (recent ? "这周读到过" : "一周多没读到新的一版")))
-            if URL(string: link).map(DocDownload.isSupported) == true {
-                let last = store.meeting.downloadLog.last ?? ""
-                list.append(Check(name: "周会表格自动下载",
-                                  status: store.meeting.downloadLog.isEmpty ? .warn : (last.hasPrefix("✗") ? .fail : .ok),
-                                  detail: store.meeting.downloadLog.isEmpty ? "还没自动下载过" : last))
-            }
-        }
-        if !store.meetingWritebackReady {
-            list.append(Check(name: "写回金山文档", status: .off, detail: "没设置（周会问题 › 导入 › 写回金山文档）"))
-        } else {
-            let last = store.meeting.writeLog.first(where: { $0.hasPrefix("✓") || $0.hasPrefix("✗") })
-            list.append(Check(name: "写回金山文档", status: last?.hasPrefix("✗") == true ? .fail : .ok,
-                              detail: last ?? "设置好了，还没写过"))
-        }
         if s.weChatEnabled {
             let hasToken = !(Keychain.get(.pushPlusToken) ?? "").isEmpty
             let failed = s.weChatMessage?.contains("失败") == true
@@ -237,7 +270,8 @@ struct DiagnosticsView: View {
         if let n = notifications {
             list.append(Check(name: "提醒", status: !n.allowed ? .fail : (n.pending > 0 ? .ok : .warn),
                               detail: !n.allowed ? "通知被关了：设置 › 通知 › 值班提醒"
-                                                 : (n.pending > 0 ? "已登记 \(n.pending) 条提醒" : "通知开着，但没有登记的提醒（排班同步过来后会有）")))
+                                                 : (n.pending > 0 ? "已登记 \(n.pending) 条提醒" : "通知开着，但没有登记的提醒（排班同步过来后会有）"),
+                              fix: !n.allowed ? .openNotificationSettings : nil))
         }
         let widget = WidgetStore.load()
         list.append(Check(name: "小组件", status: widget == nil ? .fail : .ok,
@@ -251,7 +285,7 @@ struct DiagnosticsView: View {
         return list.map { tested[$0.name] ?? $0 }
     }
 
-    /// 当场测一遍：同步网站、同步工作台、下载周会表格、测写回脚本、看通知权限
+    /// 当场测一遍：同步网站、同步工作台、看通知权限
     private func runChecks() async {
         tested = [:]
         checking = "值班网站"
@@ -266,18 +300,6 @@ struct DiagnosticsView: View {
                 status: wbOK ? .ok : .fail,
                 detail: wbOK ? "刚才同步成功：共 \(store.weeklyPlanner.snapshot.works.count) 条工作" : (store.weeklyPlanner.lastError ?? "同步失败")
             )
-        }
-        let link = store.meeting.docURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let url = URL(string: link), DocDownload.isSupported(url) {
-            checking = "周会表格自动下载"
-            let r = await store.downloadMeeting(link: url)
-            tested["周会表格自动下载"] = Check(name: "周会表格自动下载", status: r.ok ? .ok : .fail,
-                                                detail: (r.ok ? "刚才下载成功：" : "刚才下载失败：") + r.message)
-        }
-        if store.meetingWritebackReady {
-            checking = "写回金山文档"
-            let r = await store.testMeetingScript()
-            tested["写回金山文档"] = Check(name: "写回金山文档", status: r.ok ? .ok : .fail, detail: "刚才测试：" + r.message)
         }
         checking = "提醒"
         let auth = await NotificationService.authorizationStatus()
@@ -351,6 +373,7 @@ struct DiagnosticsView: View {
             default: return ("未询问", false)
             }
         }()
+        let hasPendingWeekly = !store.myPendingWeeklyWorks().isEmpty
         let reminderRows = [
             Row(label: "通知权限", value: authText.0, ok: authText.1),
             Row(label: "已登记排班提醒", value: "\(pending) 条", ok: pending > 0),
@@ -358,9 +381,9 @@ struct DiagnosticsView: View {
             Row(label: "数传计划提醒", value: s.passPlanReminder
                 ? (otherReminders.plan.map(fmt) ?? "已开启，但系统未登记") : "关",
                 ok: s.passPlanReminder ? otherReminders.plan != nil : nil),
-            Row(label: "周会问题提醒", value: s.meetingMineReminder && !store.myMeetingIssues.filter({ $0.status == .open }).isEmpty
+            Row(label: "部门周工作台提醒", value: s.meetingMineReminder && hasPendingWeekly
                 ? (otherReminders.meeting.map(fmt) ?? "已开启，但系统未登记") : "关或暂无待办",
-                ok: s.meetingMineReminder && !store.myMeetingIssues.filter({ $0.status == .open }).isEmpty
+                ok: s.meetingMineReminder && hasPendingWeekly
                     ? otherReminders.meeting != nil : nil),
             Row(label: "语音播报", value: s.voiceEnabled ? "开" : "关", ok: nil),
             Row(label: "网站一般排班时间", value: PublishPattern.describe(s.publishTimes, calendar: .app) ?? "还在学（发现新排班 \(s.publishTimes.count) 次）",

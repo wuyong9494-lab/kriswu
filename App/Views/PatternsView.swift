@@ -453,37 +453,69 @@ struct SchedulePatternsView: View {
     private func signed(_ n: Int) -> String { n > 0 ? "+\(n)" : (n < 0 ? "−\(abs(n))" : "0") }
 }
 
-/// 值班网站上的公告：新出现的标出来
+/// 值班网站上的公告：未读新公告高亮并支持一键标为已读
 struct SiteNoticesView: View {
     @EnvironmentObject private var store: AppStore
 
     var body: some View {
+        let unread = Set(store.unreadNewNotices)
         let fresh = Set(store.settings.siteNoticesNew)
         List {
             if store.settings.siteNotices.isEmpty {
-                Text("还没读到网站公告。同步一次后再看。").foregroundStyle(.secondary)
+                AppEmptyStateCard(icon: "pin", title: "还没读到网站公告", message: "同步一次后会显示值班网站公告。")
                 SyncNowButton(source: "网站公告")
             }
-            Section {
-                ForEach(Array(store.settings.siteNotices.enumerated()), id: \.offset) { _, text in
-                    VStack(alignment: .leading, spacing: 4) {
-                        if fresh.contains(text) {
-                            Text("新").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Color.orange, in: Capsule())
+            if !store.settings.siteNotices.isEmpty {
+                Section {
+                    ForEach(Array(store.settings.siteNotices.enumerated()), id: \.offset) { _, text in
+                        let isUnread = unread.contains(text)
+                        let isFresh = fresh.contains(text)
+                        VStack(alignment: .leading, spacing: 5) {
+                            if isUnread || isFresh {
+                                HStack(spacing: 6) {
+                                    Text(isUnread ? "新公告 · 未读" : "近期新增")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(isUnread ? Color.orange : Color.secondary, in: Capsule())
+                                }
+                            }
+                            Text(text)
+                                .font(.subheadline)
+                                .fontWeight(isUnread ? .medium : .regular)
+                                .textSelection(.enabled)
                         }
-                        Text(text).font(.subheadline).textSelection(.enabled)
+                        .padding(.vertical, 3)
                     }
-                    .padding(.vertical, 2)
-                }
-            } footer: {
-                if let changed = store.settings.siteNoticesChanged {
-                    Text("上次发现公告变化：\(changed.formatted(date: .abbreviated, time: .shortened))。每次同步都会对比，有新内容会通知你。")
+                } header: {
+                    HStack {
+                        Text("共 \(store.settings.siteNotices.count) 条")
+                        if !unread.isEmpty {
+                            Text("· \(unread.count) 条未读")
+                                .foregroundStyle(Color.orange)
+                        }
+                    }
+                } footer: {
+                    if let changed = store.settings.siteNoticesChanged {
+                        Text("上次发现公告变化：\(changed.formatted(date: .abbreviated, time: .shortened))。每次同步都会对比，有新内容会通知你。")
+                    }
                 }
             }
         }
         .appList()
         .navigationTitle("网站公告")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !unread.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("标为已读") {
+                        Haptics.success()
+                        store.markNoticesRead()
+                        ToastCenter.shared.show("已全部标为已读", style: .success)
+                    }
+                }
+            }
+        }
     }
 }

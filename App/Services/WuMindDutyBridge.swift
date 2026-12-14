@@ -124,10 +124,7 @@ enum WuMindDutyBridge {
                 }
                 return summaries
             }
-            return store.meeting.issues
-                .filter { $0.status == .open }
-                .prefix(8)
-                .map { "[\($0.group)] \($0.text)（首见 \($0.firstWeek.description)）" }
+            return []
         }()
 
         return WuMindDutyQueryEngine.DutyDataSnapshot(

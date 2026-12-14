@@ -80,58 +80,79 @@ enum CalendarSync {
         return nil
     }
 
+    /// 后台串行队列执行 EventKit I/O，避免在主线程卡顿
+    private static let ioQueue = DispatchQueue(label: "com.kriswu.shiftreminder.calendarSync", qos: .utility)
+
     /// 让日历和排班一致：过去 2 周到未来约 2 个月，有排班的日子一个全天事件，没有的删掉。
     /// predicted：网站还没排、推算出来的日子（标题自己带「预测」），网站排出来后自动换成正式的
     static func sync(_ schedule: [DayKey: String], matcher: ShiftMatcher, predicted: [DayKey: String] = [:]) {
         lastError = nil
         guard authorized else { lastError = "没有日历的完全访问权限，本次未同步。"; return }
         guard let managed = calendar(create: true) else { return }
-        let cal = managed.calendar
+        let calID = managed.calendar.calendarIdentifier
+        let ownership = managed.ownership
         let today = DayKey.today
         let first = today.adding(days: -14), last = today.adding(days: 62)
-        let predicate = store.predicateForEvents(withStart: first.date(calendar: .app),
-                                                 end: last.adding(days: 1).date(calendar: .app), calendars: [cal])
-        do {
-            var existing: [DayKey: EKEvent] = [:]
-            for event in store.events(matching: predicate) {
-                guard managed.ownership.managedDay(eventURL: event.url,
-                                                   calendarIdentifier: event.calendar.calendarIdentifier) != nil else { continue }
-                let day = DayKey(date: event.startDate, calendar: .app)
-                guard day >= first && day <= last else { continue }
-                if existing[day] == nil {
-                    existing[day] = event
-                } else {
-                    try store.remove(event, span: .thisEvent, commit: false)
-                }
+        // 预先在当前线程计算好每一天的标题，后台只做纯 EventKit 读写
+        var wantedByDay: [DayKey: String] = [:]
+        var d = first
+        while d <= last {
+            if let title = schedule[d].map(matcher.displayName) ?? predicted[d] {
+                wantedByDay[d] = title
             }
+            d = d.adding(days: 1)
+        }
+        ioQueue.async {
+            let bgStore = EKEventStore()
+            guard let cal = bgStore.calendar(withIdentifier: calID) else {
+                Task { @MainActor in lastError = "找不到「\(calendarTitle)」日历，本次未同步。" }
+                return
+            }
+            let predicate = bgStore.predicateForEvents(withStart: first.date(calendar: .app),
+                                                       end: last.adding(days: 1).date(calendar: .app), calendars: [cal])
+            do {
+                var existing: [DayKey: EKEvent] = [:]
+                for event in bgStore.events(matching: predicate) {
+                    // 直接以事件 URL 中编码的 managedDay 为准，跨时区旅行也不会错位一天
+                    guard let day = ownership.managedDay(eventURL: event.url,
+                                                         calendarIdentifier: event.calendar.calendarIdentifier),
+                          day >= first && day <= last else { continue }
+                    if existing[day] == nil {
+                        existing[day] = event
+                    } else {
+                        try bgStore.remove(event, span: .thisEvent, commit: false)
+                    }
+                }
 
-            var day = first
-            while day <= last {
-                let wanted = schedule[day].map(matcher.displayName) ?? predicted[day]
-                switch (wanted, existing[day]) {
-                case (nil, let event?):
-                    try store.remove(event, span: .thisEvent, commit: false)
-                case (let title?, let event?) where event.title != title:
-                    event.title = title
-                    try store.save(event, span: .thisEvent, commit: false)
-                case (let title?, nil):
-                    let event = EKEvent(eventStore: store)
-                    event.calendar = cal
-                    event.title = title
-                    event.url = managed.ownership.eventURL(for: day)
-                    event.isAllDay = true
-                    event.startDate = day.date(calendar: .app)
-                    event.endDate = day.date(calendar: .app, hour: 23, minute: 59)
-                    try store.save(event, span: .thisEvent, commit: false)
-                default:
-                    break
+                var day = first
+                while day <= last {
+                    let wanted = wantedByDay[day]
+                    switch (wanted, existing[day]) {
+                    case (nil, let event?):
+                        try bgStore.remove(event, span: .thisEvent, commit: false)
+                    case (let title?, let event?) where event.title != title:
+                        event.title = title
+                        try bgStore.save(event, span: .thisEvent, commit: false)
+                    case (let title?, nil):
+                        let event = EKEvent(eventStore: bgStore)
+                        event.calendar = cal
+                        event.title = title
+                        event.url = ownership.eventURL(for: day)
+                        event.isAllDay = true
+                        event.startDate = day.date(calendar: .app)
+                        event.endDate = day.date(calendar: .app, hour: 23, minute: 59)
+                        try bgStore.save(event, span: .thisEvent, commit: false)
+                    default:
+                        break
+                    }
+                    day = day.adding(days: 1)
                 }
-                day = day.adding(days: 1)
+                try bgStore.commit()
+            } catch {
+                bgStore.reset()
+                let msg = "日历同步未完成，原有日程已保留：\(error.localizedDescription)"
+                Task { @MainActor in lastError = msg }
             }
-            try store.commit()
-        } catch {
-            store.reset()
-            lastError = "日历同步未完成，原有日程已保留：\(error.localizedDescription)"
         }
     }
 
@@ -140,22 +161,28 @@ enum CalendarSync {
         lastError = nil
         guard authorized else { lastError = "已停止同步，但没有日历权限，未能清理近期排班。"; return }
         guard let managed = calendar(create: false) else { return }
+        let calID = managed.calendar.calendarIdentifier
+        let ownership = managed.ownership
         let today = DayKey.today
         let first = today.adding(days: -14), last = today.adding(days: 62)
-        let predicate = store.predicateForEvents(withStart: first.date(calendar: .app),
-                                                 end: last.adding(days: 1).date(calendar: .app), calendars: [managed.calendar])
-        do {
-            for event in store.events(matching: predicate) {
-                guard managed.ownership.managedDay(eventURL: event.url,
-                                                   calendarIdentifier: event.calendar.calendarIdentifier) != nil else { continue }
-                let day = DayKey(date: event.startDate, calendar: .app)
-                guard day >= first && day <= last else { continue }
-                try store.remove(event, span: .thisEvent, commit: false)
+        ioQueue.async {
+            let bgStore = EKEventStore()
+            guard let cal = bgStore.calendar(withIdentifier: calID) else { return }
+            let predicate = bgStore.predicateForEvents(withStart: first.date(calendar: .app),
+                                                       end: last.adding(days: 1).date(calendar: .app), calendars: [cal])
+            do {
+                for event in bgStore.events(matching: predicate) {
+                    guard let day = ownership.managedDay(eventURL: event.url,
+                                                         calendarIdentifier: event.calendar.calendarIdentifier),
+                          day >= first && day <= last else { continue }
+                    try bgStore.remove(event, span: .thisEvent, commit: false)
+                }
+                try bgStore.commit()
+            } catch {
+                bgStore.reset()
+                let msg = "已停止同步，但近期排班未能清理完成：\(error.localizedDescription)"
+                Task { @MainActor in lastError = msg }
             }
-            try store.commit()
-        } catch {
-            store.reset()
-            lastError = "已停止同步，但近期排班未能清理完成：\(error.localizedDescription)"
         }
     }
 }

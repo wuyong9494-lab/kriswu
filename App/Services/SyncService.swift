@@ -70,10 +70,17 @@ enum SyncService {
     }
 
     /// 这批日子所在的周离本周有几天（本周 = 0；上一周的数据 = 7，要往后推 7 天才是本周）。
+    /// 按周一作为一周起点计算整周偏移，避免周一/周日边界差 7 天。
     private static func weekOffset(of days: Set<DayKey>) -> Int {
         guard let first = days.min() else { return 0 }
-        let d = calendarDays(from: first, to: DayKey.today)
-        return Int((Double(d) / 7).rounded(.down)) * 7
+        var cal = Calendar.app
+        cal.firstWeekday = 2
+        let todayStart = cal.dateInterval(of: .weekOfYear, for: DayKey.today.date(calendar: cal, hour: 12))?.start
+            ?? DayKey.today.date(calendar: cal, hour: 12)
+        let firstStart = cal.dateInterval(of: .weekOfYear, for: first.date(calendar: cal, hour: 12))?.start
+            ?? first.date(calendar: cal, hour: 12)
+        let diff = cal.dateComponents([.day], from: firstStart, to: todayStart).day ?? 0
+        return (diff / 7) * 7
     }
 
     private static func calendarDays(from a: DayKey, to b: DayKey) -> Int {
@@ -88,12 +95,12 @@ enum SyncService {
         var rest: [String: Int] = [:]
         for body in json {
             RosterExtractor.merge(RosterExtractor.fromJSON(body, reference: reference, matcher: matcher), into: &roster)
-            notes.merge(GroupNotes.fromJSON(body)) { _, n in n }
+            notes.merge(GroupNotes.fromJSON(body, matcher: matcher)) { _, n in n }
         }
         for text in texts {
             RosterExtractor.merge(RosterExtractor.fromTable(text, reference: reference, matcher: matcher), into: &roster)
             RosterExtractor.merge(RosterExtractor.fromCards(text, reference: reference, matcher: matcher), into: &roster)
-            notes.merge(GroupNotes.fromText(text, reference: reference)) { _, n in n }
+            notes.merge(GroupNotes.fromText(text, reference: reference, matcher: matcher)) { _, n in n }
             rest.merge(RosterExtractor.restBalances(text, matcher: matcher)) { first, _ in first }
         }
         return (roster, notes, rest)
@@ -116,9 +123,9 @@ enum SyncService {
             }
             let page = try await WebPageLoader.load(
                 url: url, username: username, password: password, extraTabs: includeRoster ? ["值班查看"] : [],
-                // 「值班查看」一次只显示一天：先往前翻到本周第一天，再往后翻，能翻到的日子都读一遍
+                // 「值班查看」默认在今天：直接往后翻 14 天，前面一周由接口回放补齐，避免先退 7 天再重复翻回 7 天白白浪费一半时间
                 // 后台时间有限：不一页页翻，只靠下面的接口补取各天/各周
-                pager: includeRoster && pageThroughRoster ? [(label: "上一天", steps: 7), (label: "下一天", steps: 21)] : [],
+                pager: includeRoster && pageThroughRoster ? [(label: "下一天", steps: 14)] : [],
                 afterTabs: rosterWeeks,
                 // 后台、快捷指令里只有约 30 秒
                 timeBudget: includeRoster && pageThroughRoster ? nil : 20) { captured in
@@ -147,7 +154,7 @@ enum SyncService {
                 func window(_ request: CapturedRequest, _ e: [DayKey: String]) -> Set<DayKey> {
                     if let w = request.dateWindow, w.lowerBound != w.upperBound {
                         let days = ParseResult.days(in: w, calendar: .app)
-                        if days.count <= 62, Set(e.keys).isSubset(of: days) { return days }
+                        if days.count <= 62, (e.isEmpty || Set(e.keys).isSubset(of: days)) { return days }
                     }
                     return span(e)
                 }
@@ -155,8 +162,13 @@ enum SyncService {
                 for (i, reply) in page.replies.enumerated() {
                     let more = JSONScheduleExtractor.extract(reply, aliases: aliases, matcher: matcher, reference: reference)
                     for (day, value) in more where entries[day] == nil { entries[day] = value }
-                    if i < page.replyRequests.count, !more.isEmpty {
-                        covered.formUnion(window(page.replyRequests[i], more))
+                    if i < page.replyRequests.count {
+                        // 即使某周回复中我的班次全部被清空（more 为空），只要接口返回了有效 JSON 且请求带有明确日期窗口，也纳入 covered 以同步删除旧班
+                        let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let validJSON = trimmed.first == "{" || trimmed.first == "["
+                        if !more.isEmpty || validJSON {
+                            covered.formUnion(window(page.replyRequests[i], more))
+                        }
                     } else {
                         covered.formUnion(span(more))
                     }
@@ -182,6 +194,8 @@ enum SyncService {
         var restBalance: [String: Int] = [:]
         /// 每一周表上每一天人名后的待休天数（往前翻的几周都有）：人名 → 日期 → 天数
         var restByDay: [String: [DayKey: Int]] = [:]
+        /// 电脑版抓包接口里顺带解析出的人员、公告、固定遥测与周表信息
+        var site = SiteAPI.Result()
         var url: String
         /// 没读到时的原因和页面文字（给「设置 › 各组工作内容」排查用）
         var reason: String?
@@ -242,14 +256,16 @@ enum SyncService {
             if notes.isEmpty { notes = groupNotes(fromHTML: html, reference: reference) }
         }
         let capturedBodies = page.captured.map(\.body) + page.extraReplies
+        let site = SiteAPI.parse(capturedBodies, reference: reference, matcher: matcher)
         if weeksBack > 0 {
             for body in capturedBodies {
                 RosterExtractor.merge(RosterExtractor.fromJSON(body, reference: reference, matcher: matcher), into: &roster)
             }
+            RosterExtractor.merge(site.roster, into: &roster)
         }
         if notes.isEmpty {
             for body in capturedBodies {
-                let jsonNotes = GroupNotes.fromJSON(body)
+                let jsonNotes = GroupNotes.fromJSON(body, matcher: matcher)
                 if !jsonNotes.isEmpty { notes.merge(jsonNotes) { _, n in n } }
             }
         }
@@ -265,8 +281,8 @@ enum SyncService {
                 : text.contains("组A") ? "页面上有「组A」，但没认出说明的位置"
                 : "页面上没有「组A」等字样，可能不是电脑版「值班查看」页面"
         }
-        return DesktopNotes(notes: notes, roster: roster, restBalance: rest, restByDay: restByDay, url: page.url ?? dutyURL.absoluteString,
-                            reason: reason, pageText: String(text.prefix(6000)))
+        return DesktopNotes(notes: notes, roster: roster, restBalance: rest, restByDay: restByDay, site: site,
+                            url: page.url ?? dutyURL.absoluteString, reason: reason, pageText: String(text.prefix(6000)))
     }
 
     /// 全员排班接口往前取 weeksBack 周（以及后面三周）。

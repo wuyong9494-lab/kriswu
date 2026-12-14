@@ -594,31 +594,9 @@ struct WeeklyPlannerConnectionSheet: View {
                         }
                     }
                 }
-
-                Section {
-                    NavigationLink {
-                        MeetingIssuesView()
-                    } label: {
-                        Label("旧版金山周会问题（只读/归档）", systemImage: "doc.text.magnifyingglass")
-                    }
-                    NavigationLink {
-                        MeetingTrendView()
-                    } label: {
-                        Label("旧版各组趋势统计", systemImage: "chart.xyaxis.line")
-                    }
-                    NavigationLink {
-                        MeetingSourceView()
-                    } label: {
-                        Label("旧版金山文档导入设置", systemImage: "square.and.arrow.down")
-                    }
-                } header: {
-                    Text("历史旧版周会模块")
-                } footer: {
-                    Text("保留原有金山文档表格周会记录，随时查阅历史归档。")
-                }
             }
             .appList()
-            .navigationTitle("工作台设置与归档")
+            .navigationTitle("工作台连接与设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

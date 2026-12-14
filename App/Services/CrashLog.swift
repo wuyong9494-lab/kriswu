@@ -9,7 +9,7 @@ final class CrashLog: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let keep = 30
 
     /// 一条记录（摘要）
-    struct Entry: Codable, Equatable, Identifiable {
+    struct Entry: Codable, Equatable, Identifiable, Sendable {
         var id: String
         var date: Date
         /// 闪退 / 卡顿 / CPU 过高 / 写盘过多 / 启动太慢

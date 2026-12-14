@@ -1,88 +1,245 @@
 import SwiftUI
 
-// MARK: - 组别任务清单
+// MARK: - 组别任务清单 2.0
 
-/// 今天组别要做的事，做完打勾（内容来自「各组工作内容」）。
+/// 当日可执行清单：整合各组工作内容（1 条以上即展示）与本班自建事项，支持进度条、一键全完与随时增删。
 struct TaskChecklistCard: View {
     @EnvironmentObject private var store: AppStore
     let day: DayKey
+    var alwaysShowAdd: Bool = false
+    @State private var addingTask = false
+    @State private var newTaskText = ""
 
-    /// 同样的事项写了两遍也分得开
+    /// 兼容旧键生成（历史数据迁移）
     static func key(_ index: Int, _ item: String) -> String { "\(index).\(item)" }
 
     var body: some View {
-        let groups = store.notes(for: store.shift(on: day))
-            .map { (group: $0.group, items: TaskList.items(from: $0.note)) }
-            .filter { $0.items.count > 1 }
-        if !groups.isEmpty {
+        let entries = store.taskEntries(on: day)
+        let hasShift = store.shift(on: day) != nil
+        if !entries.isEmpty || alwaysShowAdd || hasShift {
+            let total = entries.count
+            let done = entries.filter { store.isTaskDone($0, on: day) }.count
+            let allDone = total > 0 && done == total
+            let grouped = Dictionary(grouping: entries, by: \.group)
+            let groupOrder: [String] = {
+                var seen = Set<String>()
+                return entries.map(\.group).filter { seen.insert($0).inserted }
+            }()
+            let isDutyDay = store.shift(on: day).map { WorkloadCounter.isDuty(store.matcher.displayName($0)) } ?? false
+            let cardHeading = day == .today ? (isDutyDay ? "今日值班待办" : "今天要做") : "\(day.month)/\(day.day) 待办清单"
+
             VStack(alignment: .leading, spacing: DS.Space.s) {
-                let total = groups.map(\.items.count).reduce(0, +)
-                let done = groups.map { g in g.items.indices.filter { store.isTaskDone(day, g.group, Self.key($0, g.items[$0])) }.count }
-                    .reduce(0, +)
-                CardTitle(title: "今天要做", icon: "checklist", color: done == total ? DS.Palette.success : DS.Palette.accent) {
-                    Chip(text: "\(done)/\(total)", color: done == total ? DS.Palette.success : DS.Palette.accent)
-                }
-                ForEach(groups, id: \.group) { g in
-                    if groups.count > 1 {
-                        Text(g.group)
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(g.items.enumerated()), id: \.offset) { i, item in
-                        let checked = store.isTaskDone(day, g.group, Self.key(i, item))
+                CardTitle(title: cardHeading, icon: "checklist", color: allDone ? DS.Palette.success : DS.Palette.accent) {
+                    HStack(spacing: 6) {
+                        if total > 0 {
+                            Chip(text: "\(done)/\(total)", color: allDone ? DS.Palette.success : DS.Palette.accent)
+                            if !allDone {
+                                Button("全完") {
+                                    Haptics.success()
+                                    store.markAllTasksDone(on: day)
+                                }
+                                .font(.caption2.weight(.bold))
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .accessibilityLabel("全部标为已完成")
+                            }
+                        }
                         Button {
                             Haptics.tap()
-                            store.toggleTask(day, g.group, Self.key(i, item))
+                            withAnimation(DS.Motion.snappy) { addingTask.toggle() }
                         } label: {
-                            HStack(alignment: .top, spacing: DS.Space.xs) {
-                                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(checked ? DS.Palette.success : DS.Palette.iconSecondary)
-                                Text(item)
-                                    .font(.subheadline)
-                                    .strikethrough(checked)
-                                    .foregroundStyle(checked ? Color.secondary : Color.primary)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
+                            Image(systemName: addingTask ? "xmark.circle.fill" : "plus.circle.fill")
+                                .font(.body)
+                                .foregroundStyle(DS.Palette.accent)
+                                .accessibilityLabel(addingTask ? "收起新增待办" : "添加本班待办")
                         }
                         .buttonStyle(.plain)
-                        .accessibilityValue(checked ? "已完成" : "未完成")
-                        .accessibilityIdentifier("duty.checklist.task")
+                    }
+                }
+
+                if total > 0 {
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(DS.Palette.surfaceSunken)
+                            .overlay(alignment: .leading) {
+                                Capsule()
+                                    .fill(allDone ? DS.Palette.success : DS.Palette.accent)
+                                    .frame(width: geo.size.width * CGFloat(done) / CGFloat(max(1, total)))
+                                    .animation(DS.Motion.spring, value: done)
+                            }
+                    }
+                    .frame(height: 5)
+                }
+
+                if addingTask {
+                    HStack(spacing: 8) {
+                        TextField("输入本班临时待办…", text: $newTaskText)
+                            .font(.subheadline)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit(commitNewTask)
+                        Button("添加", action: commitNewTask)
+                            .font(.subheadline.weight(.semibold))
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(newTaskText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                if entries.isEmpty {
+                    Text("今天暂无组别细项，点右上角 ＋ 可随时记一条本班待办（会同步到锁屏小组件）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(groupOrder, id: \.self) { group in
+                        if groupOrder.count > 1 {
+                            Text(group)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                        }
+                        ForEach(grouped[group] ?? []) { entry in
+                            let checked = store.isTaskDone(entry, on: day)
+                            HStack(alignment: .top, spacing: DS.Space.xs) {
+                                Button {
+                                    Haptics.tap()
+                                    store.toggleTask(entry, on: day)
+                                } label: {
+                                    HStack(alignment: .top, spacing: DS.Space.xs) {
+                                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(checked ? DS.Palette.success : DS.Palette.iconSecondary)
+                                        Text(entry.text)
+                                            .font(.subheadline)
+                                            .strikethrough(checked)
+                                            .foregroundStyle(checked ? Color.secondary : Color.primary)
+                                            .multilineTextAlignment(.leading)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.vertical, 3)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityValue(checked ? "已完成" : "未完成")
+                                .accessibilityIdentifier("duty.checklist.task")
+
+                                if entry.isPersonal {
+                                    Button {
+                                        Haptics.tap()
+                                        store.removePersonalTask(entry.text, on: day)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .padding(4)
+                                            .accessibilityLabel("删除待办：\(entry.text)")
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
                     }
                 }
             }
-            .card(tint: nil)
+            .card(tint: allDone ? DS.Palette.success : nil)
         }
+    }
+
+    private func commitNewTask() {
+        let clean = newTaskText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        Haptics.success()
+        store.addPersonalTask(clean, on: day)
+        newTaskText = ""
+        addingTask = false
     }
 }
 
-// MARK: - 本周全员排班表
+// MARK: - 本周全员排班矩阵（左列姓名吸顶固定 + 岗位筛选 + 点击跳转 + 按需懒渲染分享）
 
 struct WeekRosterView: View {
     @EnvironmentObject private var store: AppStore
     @State private var weekOffset = 0
-    @State private var image: Image?
+    @State private var postFilter: DayRosterView.PostFilter = .all
+    @State private var selectedMember: String?
+    @State private var editingDay: DayKey?
+    @State private var shareImageURL: URL?
+    @State private var showingShareSheet = false
 
     private var days: [DayKey] { Period.week(of: .today, offset: weekOffset) }
 
+    private var weekCaption: String {
+        switch weekOffset {
+        case 0: return "本周"
+        case 1: return "下周"
+        case -1: return "上周"
+        default: return weekOffset > 0 ? "\(weekOffset) 周后" : "\(-weekOffset) 周前"
+        }
+    }
+
     var body: some View {
         let days = self.days
+        let names = filteredNames(days: days)
+
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: DS.Space.m) {
-                PeriodPager(caption: weekOffset == 0 ? "本周" : (weekOffset == 1 ? "下周" : (weekOffset == -1 ? "上周" : "第 \(weekOffset) 周")),
-                            title: "\(days[0].month)/\(days[0].day) – \(days[6].month)/\(days[6].day)",
-                            back: { withAnimation(DS.Motion.spring) { weekOffset -= 1 } },
-                            forward: { withAnimation(DS.Motion.spring) { weekOffset += 1 } })
-                    .padding(.horizontal, DS.Space.m)
+                PeriodPager(
+                    caption: weekCaption,
+                    title: "\(days[0].month)/\(days[0].day) – \(days[6].month)/\(days[6].day)",
+                    back: { withAnimation(DS.Motion.spring) { weekOffset -= 1 } },
+                    forward: { withAnimation(DS.Motion.spring) { weekOffset += 1 } }
+                )
+                .padding(.horizontal, DS.Space.m)
+
                 ScrollView(.horizontal, showsIndicators: false) {
-                    WeekTable(days: days)
-                        .padding(DS.Space.s)
-                        .card(padding: 0)
-                        .padding(.horizontal, DS.Space.m)
-                        .padding(.bottom, DS.Space.l)
+                    HStack(spacing: 8) {
+                        ForEach(DayRosterView.PostFilter.allCases) { item in
+                            let active = postFilter == item
+                            Button {
+                                Haptics.select()
+                                withAnimation(DS.Motion.snappy) { postFilter = item }
+                            } label: {
+                                Text(item.rawValue)
+                                    .font(.caption.weight(active ? .bold : .medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(active ? DS.Palette.accent : DS.Palette.cardSurface, in: Capsule())
+                                    .foregroundStyle(active ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if weekOffset != 0 {
+                            Button("回到本周") {
+                                Haptics.tap()
+                                withAnimation(DS.Motion.spring) { weekOffset = 0 }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(DS.Palette.accentSoft, in: Capsule())
+                            .foregroundStyle(DS.Palette.accent)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, DS.Space.m)
+                }
+
+                if names.isEmpty {
+                    AppEmptyStateCard(
+                        icon: "tablecells",
+                        title: "本周暂无匹配排班",
+                        message: "切换周次或选择「全部」岗位查看全员矩阵。"
+                    )
+                    .padding(.horizontal, DS.Space.m)
+                } else {
+                    StickyWeekMatrix(
+                        days: days,
+                        names: names,
+                        onTapMember: { selectedMember = $0 },
+                        onTapDay: { editingDay = $0 }
+                    )
+                    .card(padding: DS.Space.s)
+                    .padding(.horizontal, DS.Space.m)
+                    .padding(.bottom, DS.Space.l)
                 }
             }
             .padding(.top, DS.Space.xs)
@@ -90,56 +247,188 @@ struct WeekRosterView: View {
         .appBackground()
         .navigationTitle("本周全员")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                if let image {
-                    ShareLink(item: image, preview: SharePreview("全员排班", image: image)) {
-                        Label("分享图片", systemImage: "square.and.arrow.up")
-                    }
-                }
+        .navigationDestination(isPresented: Binding(get: { selectedMember != nil }, set: { if !$0 { selectedMember = nil } })) {
+            if let name = selectedMember { MemberScheduleView(name: name) }
+        }
+        .sheet(item: $editingDay) { DayEditor(day: $0) }
+        .sheet(isPresented: $showingShareSheet) {
+            if let url = shareImageURL {
+                ActivityShareView(items: [url])
             }
         }
-        .task(id: "\(weekOffset)-\(store.dataRevision)") {
-            image = nil
-            try? await Task.sleep(nanoseconds: 280_000_000)
-            guard !Task.isCancelled else { return }
-            render(days)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Haptics.tap()
+                    exportLazyShareImage(days: days, names: names)
+                } label: {
+                    Label("分享图片", systemImage: "square.and.arrow.up")
+                }
+                .disabled(names.isEmpty)
+            }
         }
     }
 
-    @MainActor
-    private func render(_ days: [DayKey]) {
-        let renderer = ImageRenderer(content: WeekTable(days: days).padding(12).background(Color.white)
-            .environmentObject(store).environment(\.colorScheme, .light))
-        renderer.scale = 2
-        image = renderer.uiImage.map { Image(uiImage: $0) }
-    }
-}
-
-/// 一周的表：每人一行，一天一列。轮组别、遥测、调度的人在前面。
-private struct WeekTable: View {
-    @EnvironmentObject private var store: AppStore
-    let days: [DayKey]
-
-    var body: some View {
+    private func filteredNames(days: [DayKey]) -> [String] {
         let range = days[0]...days[6]
-        let people = store.roster.filter { $0.value.keys.contains(where: range.contains) }
+        let activePeople = store.roster.filter { $0.value.keys.contains(where: range.contains) }
         let zh = Locale(identifier: "zh_CN")
-        // 轮组别、遥测、调度的人排在前面（先算好，别在排序里一遍遍翻整段历史）
-        let rotating = Set(people.keys.filter { name in
-            people[name]?.values.contains { raw in
+        let rotating = Set(activePeople.keys.filter { name in
+            activePeople[name]?.values.contains { raw in
                 raw.split(separator: "+").contains { p in
                     let post = store.matcher.displayName(String(p))
                     return GroupNotes.isGroup(post) || WorkloadCounter.isDuty(post) || post.contains("调度")
                 }
             } ?? false
         })
-        let names = people.keys.sorted { a, b in
+        let filtered = activePeople.keys.filter { name in
+            guard postFilter != .all else { return true }
+            return days.contains { d in
+                guard let raw = activePeople[name]?[d] else { return false }
+                let post = store.matcher.displayName(raw)
+                switch postFilter {
+                case .all: return true
+                case .telemetry: return post.contains("遥测")
+                case .dispatch: return post.contains("调度")
+                case .groups: return post.contains("组")
+                case .off: return post.contains("休") || post.contains("假") || post.contains("差")
+                }
+            }
+        }
+        return filtered.sorted { a, b in
+            if store.isMe(a) != store.isMe(b) { return store.isMe(a) }
             let ra = rotating.contains(a), rb = rotating.contains(b)
             if ra != rb { return ra }
             return a.compare(b, locale: zh) == .orderedAscending
         }
-        Grid(horizontalSpacing: DS.Space.xxs, verticalSpacing: DS.Space.xxs) {
+    }
+
+    /// 懒渲染导出图片：仅在用户点击「分享图片」时才触发 ImageRenderer，平时滑周零 CPU 开销
+    @MainActor
+    private func exportLazyShareImage(days: [DayKey], names: [String]) {
+        let snapshot = WeekTableSnapshot(days: days, names: names)
+            .padding(14)
+            .background(Color.white)
+            .environmentObject(store)
+            .environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: snapshot)
+        renderer.scale = 2
+        if let ui = renderer.uiImage, let data = ui.pngData() {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("全员排班-\(days[0].description).png")
+            try? data.write(to: url, options: .atomic)
+            shareImageURL = url
+            showingShareSheet = true
+        } else {
+            ToastCenter.shared.show("导出图片失败", style: .error)
+        }
+    }
+}
+
+/// 左列固定人名 + 右侧 7 天横向平滑滚动矩阵（点人名看个人排班，点日期看当天详情）
+private struct StickyWeekMatrix: View {
+    @EnvironmentObject private var store: AppStore
+    let days: [DayKey]
+    let names: [String]
+    let onTapMember: (String) -> Void
+    let onTapDay: (DayKey) -> Void
+
+    private let rowHeight: CGFloat = 36
+    private let headerHeight: CGFloat = 36
+    private let nameColWidth: CGFloat = 70
+    private let cellWidth: CGFloat = 62
+
+    var body: some View {
+        let today = DayKey.today
+        HStack(alignment: .top, spacing: 0) {
+            // 左侧固定姓名列
+            VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                Text("人员")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: nameColWidth, height: headerHeight, alignment: .leading)
+                ForEach(names, id: \.self) { name in
+                    let isMe = store.isMe(name)
+                    Button {
+                        Haptics.tap()
+                        onTapMember(name)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(name)
+                                .font(DS.Font.caption.weight(isMe ? .bold : .semibold))
+                                .foregroundStyle(isMe ? DS.Palette.accent : Color.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(width: nameColWidth, height: rowHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.trailing, 4)
+            .overlay(alignment: .trailing) {
+                Rectangle().fill(DS.Palette.hairline).frame(width: 0.75)
+            }
+
+            // 右侧 7 天可横滑列
+            ScrollView(.horizontal, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    HStack(spacing: DS.Space.xxs) {
+                        ForEach(days, id: \.self) { d in
+                            Button {
+                                Haptics.tap()
+                                onTapDay(d)
+                            } label: {
+                                VStack(spacing: 0) {
+                                    Text(d.weekdayText).font(.caption2)
+                                    Text("\(d.month)/\(d.day)").font(.caption.bold())
+                                }
+                                .frame(width: cellWidth, height: headerHeight)
+                                .background(d == today ? DS.Palette.accentSoft : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .foregroundStyle(d == today ? DS.Palette.accent : (ChinaHolidays.isHoliday(d) ? DS.Palette.danger : Color.primary))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    ForEach(names, id: \.self) { name in
+                        HStack(spacing: DS.Space.xxs) {
+                            ForEach(days, id: \.self) { d in
+                                let raw = store.roster[name]?[d]
+                                let type = raw.flatMap(store.matcher.match)
+                                Button {
+                                    Haptics.tap()
+                                    onTapDay(d)
+                                } label: {
+                                    Text(raw.map(store.matcher.displayName) ?? "")
+                                        .font(DS.Font.caption)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(2)
+                                        .minimumScaleFactor(0.7)
+                                        .frame(width: cellWidth, height: rowHeight)
+                                        .background((type.map { Color(hex: $0.colorHex) } ?? DS.Palette.surfaceSunken).opacity(type == nil ? 1 : 0.22),
+                                                    in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.leading, 6)
+            }
+        }
+    }
+}
+
+/// 静态导出快照表（专供点击分享图片时使用）
+private struct WeekTableSnapshot: View {
+    @EnvironmentObject private var store: AppStore
+    let days: [DayKey]
+    let names: [String]
+
+    var body: some View {
+        Grid(horizontalSpacing: 4, verticalSpacing: 4) {
             GridRow {
                 Text("").frame(width: 64)
                 ForEach(days, id: \.self) { d in
@@ -156,20 +445,28 @@ private struct WeekTable: View {
                     Text(name).font(DS.Font.caption.weight(.semibold)).lineLimit(1).frame(width: 64, alignment: .leading)
                         .foregroundStyle(store.isMe(name) ? Color.accentColor : Color.primary)
                     ForEach(days, id: \.self) { d in
-                        let raw = people[name]?[d]
+                        let raw = store.roster[name]?[d]
                         let type = raw.flatMap(store.matcher.match)
                         Text(raw.map(store.matcher.displayName) ?? "")
                             .font(DS.Font.caption)
                             .lineLimit(2)
                             .minimumScaleFactor(0.7)
                             .frame(width: 58, height: 32)
-                            .background((type.map { Color(hex: $0.colorHex) } ?? DS.Palette.surfaceSunken).opacity(type == nil ? 1 : 0.2),
-                                        in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
+                            .background((type.map { Color(hex: $0.colorHex) } ?? Color.gray.opacity(0.1)).opacity(type == nil ? 1 : 0.22),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
             }
         }
     }
+}
+
+private struct ActivityShareView: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - 自动同步设置向导
@@ -281,7 +578,7 @@ struct HolidayDutyView: View {
     }
 }
 
-// MARK: - 请假规划
+// MARK: - 请假规划 & 智能节假日拼假建议
 
 struct LeavePlannerView: View {
     @EnvironmentObject private var store: AppStore
@@ -289,41 +586,115 @@ struct LeavePlannerView: View {
     @State private var end = Date().addingTimeInterval(2 * 86_400)
 
     var body: some View {
-        let from = DayKey(date: start, calendar: .app), to = DayKey(date: max(start, end), calendar: .app)
+        let from = DayKey(date: start, calendar: .app)
+        let to = DayKey(date: max(start, end), calendar: .app)
         let plan = LeavePlanner.plan(from: from, to: to, mine: store.mySchedule, published: store.publishedDays,
                                      matcher: store.matcher, calendar: .app)
+        let bridges = LeavePlanner.bridgeSuggestions(from: .today, horizonDays: 180, mine: store.mySchedule,
+                                                     published: store.publishedDays, matcher: store.matcher,
+                                                     maxNeedDays: 4, calendar: .app)
         let rest = store.myRosterName.flatMap { store.settings.restBalance[$0] }
+
         List {
+            if !bridges.isEmpty {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(bridges.prefix(6), id: \.self) { b in
+                                Button {
+                                    Haptics.select()
+                                    withAnimation(DS.Motion.snappy) {
+                                        start = b.start.date(calendar: .app, hour: 12)
+                                        end = b.end.date(calendar: .app, hour: 12)
+                                    }
+                                    ToastCenter.shared.show("已套用「\(b.title)」", style: .info)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 6) {
+                                            Text(b.title)
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(DS.Palette.accent)
+                                            Spacer(minLength: 4)
+                                            Text(String(format: "%.1f×", b.ratio))
+                                                .font(.caption2.weight(.heavy).monospacedDigit())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(DS.Palette.success.opacity(0.18), in: Capsule())
+                                                .foregroundStyle(DS.Palette.success)
+                                        }
+                                        Text("请 \(b.needDays.count) 天 · 连休 \(b.totalDays) 天")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.primary)
+                                        Text("\(b.start.month)/\(b.start.day) – \(b.end.month)/\(b.end.day)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        if !b.dutyDays.isEmpty {
+                                            Text("含 \(b.dutyDays.count) 天遥测需换班")
+                                                .font(.caption2)
+                                                .foregroundStyle(DS.Palette.warning)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .frame(width: 170, alignment: .leading)
+                                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                } header: {
+                    Text("智能拼假攻略（未来半年高性价比连休）")
+                } footer: {
+                    Text("结合法定节假日与你的排班自动计算，点任意卡片即可一键套用到下方日期。")
+                }
+            }
+
             Section {
                 DatePicker("从", selection: $start, displayedComponents: .date)
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
                 DatePicker("到", selection: $end, in: start..., displayedComponents: .date)
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
             }
+            .onChange(of: start) { newStart in
+                if end < newStart { end = newStart }
+            }
+
             Section {
                 LabeledContent("要请几天", value: "\(plan.needDays.count) 天")
                 LabeledContent("本来就不用上班", value: "\(plan.freeDays.count) 天")
                 if let rest {
                     LabeledContent("现在待休", value: "\(rest) 天")
                     if plan.needDays.count > rest {
-                        Text("待休不够，还差 \(plan.needDays.count - rest) 天").foregroundStyle(.orange)
+                        Label("待休不够，还差 \(plan.needDays.count - rest) 天", systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.orange)
+                    } else if plan.needDays.count > 0 {
+                        Label("待休充足，请完还剩 \(rest - plan.needDays.count) 天", systemImage: "checkmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(DS.Palette.success)
                     }
                 }
             } footer: {
                 Text("排了岗位的日子要请；周末、法定假日、本来就休息的、网站排了班但没给你排的日子不用请。网站还没排到的工作日先按要请算。")
             }
+
             if !plan.dutyDays.isEmpty {
-                Section("这几天有遥测，要先换出去") {
+                Section("这几天有遥测，建议先找人换班") {
                     ForEach(plan.dutyDays, id: \.self) { d in
                         NavigationLink { SwapHelperView(day: d) } label: {
-                            LabeledContent(d.dateText, value: "找人换班")
+                            LabeledContent("\(d.dateText) \(d.weekdayText)", value: "找人换班")
                         }
                     }
                 }
             }
-            Section("每天") {
+
+            Section("每日明细") {
                 ForEach(dayList(from: from, to: to), id: \.self) { d in
                     let raw = store.shift(on: d)
                     let status = plan.unknownDays.contains(d) ? "网站还没排" : (plan.needDays.contains(d) ? "要请假" : "不用上班")
-                    LabeledContent("\(d.dateText) \(raw.map(store.matcher.displayName) ?? "")", value: status)
+                    LabeledContent("\(d.dateText) \(d.weekdayText) \(raw.map(store.matcher.displayName) ?? "")", value: status)
                         .foregroundStyle(plan.needDays.contains(d) ? Color.primary : Color.secondary)
                 }
             }
@@ -340,7 +711,6 @@ struct LeavePlannerView: View {
         }
     }
 
-    /// 发给领导或同事的一段话：哪几天、要请几天、遥测怎么安排
     private func summary(plan: LeavePlan, from: DayKey, to: DayKey, rest: Int?) -> String {
         func list(_ days: [DayKey]) -> String { days.map { "\($0.month)/\($0.day)" }.joined(separator: "、") }
         var lines = ["想请假：\(from.dateText)（\(from.weekdayText)）至 \(to.dateText)（\(to.weekdayText)）"]

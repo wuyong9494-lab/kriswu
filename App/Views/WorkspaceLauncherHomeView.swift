@@ -20,10 +20,24 @@ struct WorkspaceLauncherHomeView: View {
     private var dutyMicroStatus: String? {
         guard showLiveStatus, !AppStore.isDemo, !account.isExternalRestricted else { return nil }
         let today = DayKey(date: Date(), calendar: .app)
-        guard let display = ShiftDisplay.resolved(raw: appStore.shift(on: today), covered: appStore.isCovered(today), matcher: appStore.matcher) else {
-            return nil
+        var parts: [String] = []
+        if appStore.role == .manager {
+            let count = appStore.roster.values.compactMap { $0[today] }.count
+            if count > 0 { parts.append("今日在班 \(count) 人") }
+        } else if let display = ShiftDisplay.resolved(raw: appStore.shift(on: today), covered: appStore.isCovered(today), matcher: appStore.matcher) {
+            parts.append("今日 · \(display.name)")
         }
-        return "今日 · \(display.name)"
+        let pendingTasks = appStore.taskEntries(on: today).filter { !appStore.isTaskDone($0, on: today) }.count
+        let unreadNotices = appStore.unreadNewNotices.count
+        if pendingTasks > 0 {
+            parts.append("\(pendingTasks) 项待办")
+        } else if unreadNotices > 0 {
+            parts.append("\(unreadNotices) 条新公告")
+        } else if appStore.role != .manager,
+                  let tomorrow = ShiftDisplay.resolved(raw: appStore.shift(on: today.adding(days: 1)), covered: appStore.isCovered(today.adding(days: 1)), matcher: appStore.matcher) {
+            parts.append("明日 \(tomorrow.name)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var wumindMicroStatus: String? {

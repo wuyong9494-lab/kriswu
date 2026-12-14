@@ -92,13 +92,13 @@ public enum RosterMerger {
     /// 2. 这次读到的人数明显比以前少（翻页没加载全）：那天只补新读到的，不删已有的
     public static func merge(old: Roster, oldSources: RosterSources, new: Roster, source: String, at: Date,
                              carriesLeave: Bool, carriedKinds: Set<String>? = nil, today: DayKey? = nil,
-                             matcher: ShiftMatcher) -> Result {
+                             authoritativeLeave: Bool = false, matcher: ShiftMatcher) -> Result {
         guard !new.isEmpty else { return Result(roster: old, sources: oldSources, edits: []) }
-        // 这次读取带哪几列：读到了请假或出差的，是什么都带的读取方式（同步的数据接口、手机版）；
+        // 这次读取带哪几列：权威接口同步（authoritativeLeave = true）或读到了请假/出差的，全部 4 类均可更新与清除；
         // 只读到休息、调休的（电脑版周表）只带这两列，以前读到的请假、出差不能当成取消了
         let all: Set<String> = ["休息", "调休", "请假", "出差"]
         let carried: Set<String> = !carriesLeave ? []
-            : carriedKinds.map { $0.contains("请假") || $0.contains("出差") ? all : ["休息", "调休"] } ?? all
+            : (authoritativeLeave ? all : (carriedKinds.map { $0.contains("请假") || $0.contains("出差") ? all : ["休息", "调休"] } ?? all))
         let days = Set(new.values.flatMap(\.keys))
         let knownDays = Set(old.values.flatMap(\.keys))
         var roster = old
@@ -132,7 +132,18 @@ public enum RosterMerger {
                 let newValue = new[name]?[day]
                 var final: String?
                 if let newValue {
-                    final = newValue
+                    // 电脑版不含出差/请假列时，保留旧值里复合的 "+出差"/"请假" 片段避免冲掉
+                    if let oldValue, !carried.contains("出差") || !carried.contains("请假") {
+                        let oldParts = oldValue.split(separator: "+").map(String.init)
+                        let newParts = newValue.split(separator: "+").map(String.init)
+                        let uncarried = oldParts.filter { part in
+                            let pk = leaveKinds(of: part, matcher: matcher)
+                            return !pk.isEmpty && !pk.isSubset(of: carried) && !newParts.contains(part)
+                        }
+                        final = uncarried.isEmpty ? newValue : (newParts + uncarried).joined(separator: "+")
+                    } else {
+                        final = newValue
+                    }
                     sources[name, default: [:]][day] = Provenance(source: source, at: at)
                 } else if let oldValue, keep(name, day, oldValue) {
                     final = oldValue   // 来源不变
@@ -190,17 +201,18 @@ public enum PublishPattern {
         return hotSlots(times, calendar: calendar).contains { $0.slot.weekday == w && abs($0.slot.hour - h) <= 1 }
     }
 
-    /// 从 now 起，下一个常排班时段的开始（找不到返回 nil）
+    /// 从 now 起，下一个常排班时段的开始（找不到返回 nil；至少距今 30 分钟后，避免在热点小时内触发 0 秒后台刷新死循环）
     public static func nextHot(after now: Date, times: [Date], calendar: Calendar = .current) -> Date? {
         let slots = hotSlots(times, calendar: calendar).map(\.slot)
         guard !slots.isEmpty else { return nil }
-        // 从这个小时的整点开始找（这个小时本身也算，不能跳过）
+        let minTarget = now.addingTimeInterval(30 * 60)
         var t = calendar.dateInterval(of: .hour, for: now)?.start ?? now
         for i in 0..<(24 * 8) {
             if i > 0 { t = t.addingTimeInterval(3600) }
             let c = calendar.dateComponents([.weekday, .hour], from: t)
             if slots.contains(where: { $0.weekday == c.weekday && $0.hour == c.hour }) {
-                return max(now, t.addingTimeInterval(-1800))   // 提前半小时（已经过了就从现在起）
+                let candidate = t.addingTimeInterval(-1800)   // 提前半小时唤醒
+                if candidate >= minTarget { return candidate }
             }
         }
         return nil

@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 
 /// 用 iPhone 自带的中文语音把「今天，组D」录成提示音文件，作为通知铃声。
 /// 系统会在 App 数据目录的 Library/Sounds 里找通知铃声，所以到点时 App 不用运行也能播报。
@@ -136,32 +137,38 @@ enum VoiceSound {
 
     private static func record(_ text: String, to url: URL) async -> Bool {
         let recorder = Recorder()
+        let timeoutSeconds: TimeInterval = UIApplication.shared.applicationState == .background ? 4 : 10
         return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            recorder.lock.lock()
             recorder.continuation = c
+            recorder.lock.unlock()
             synthesizer.write(utterance(text)) { buffer in
                 guard let pcm = buffer as? AVAudioPCMBuffer else { return }
+                var shouldFinish: Bool?
                 recorder.lock.lock()
-                let alreadyDone = recorder.done
-                recorder.lock.unlock()
-                if alreadyDone { return }
-                // 最后一块长度为 0，表示读完了
-                if pcm.frameLength == 0 {
-                    recorder.finish(recorder.file != nil)
-                    return
-                }
-                do {
-                    if recorder.file == nil {
-                        recorder.file = try AVAudioFile(forWriting: url, settings: pcm.format.settings,
-                                                        commonFormat: pcm.format.commonFormat,
-                                                        interleaved: pcm.format.isInterleaved)
+                if !recorder.done {
+                    if pcm.frameLength == 0 {
+                        shouldFinish = recorder.file != nil
+                    } else {
+                        do {
+                            if recorder.file == nil {
+                                recorder.file = try AVAudioFile(forWriting: url, settings: pcm.format.settings,
+                                                                commonFormat: pcm.format.commonFormat,
+                                                                interleaved: pcm.format.isInterleaved)
+                            }
+                            try recorder.file?.write(from: pcm)
+                        } catch {
+                            shouldFinish = false
+                        }
                     }
-                    try recorder.file?.write(from: pcm)
-                } catch {
-                    recorder.finish(false)
+                }
+                recorder.lock.unlock()
+                if let ok = shouldFinish {
+                    recorder.finish(ok)
                 }
             }
-            // 万一系统没有送来结束标记，10 秒后算失败（用默认铃声），不留半截文件
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+            // 万一系统没有送来结束标记，超时后算失败（用默认铃声），不留半截文件
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
                 recorder.finish(false)
             }
         }

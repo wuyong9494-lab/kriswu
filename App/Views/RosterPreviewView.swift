@@ -42,7 +42,20 @@ struct RosterPreviewView: View {
         .navigationTitle("排班预演")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(store.dataRevision)-\(DayKey.today)") {
-            days = store.rosterPreview()
+            await store.warmRotation()
+            guard !Task.isCancelled else { return }
+            let rot = store.dutyRotation(forecastDays: 28)
+            let roster = store.roster
+            let published = store.publishedDays
+            let matcher = store.matcher
+            let today = DayKey.today
+            let computed = await Task.detached(priority: .userInitiated) {
+                guard let rot else { return [RosterPreview.Day]() }
+                return RosterPreview.build(rotation: rot, roster: roster, published: published, from: today, days: 14,
+                                           matcher: matcher, calendar: .app)
+            }.value
+            guard !Task.isCancelled else { return }
+            days = computed
         }
     }
 

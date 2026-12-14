@@ -86,10 +86,32 @@ public enum DutyIntelligenceEngine: Sendable {
     public struct SwapAdvice: Identifiable, Equatable, Sendable {
         public var id: String { candidate.name }
         public let candidate: SwapCandidate
-        /// 0...100 heuristic score balancing debt, past trust, mutual swapability, and low recent load.
+        /// 0...100 heuristic score balancing debt, past trust, mutual swapability, streak safety, and rolling 30d load.
         public let matchScore: Int
         public let summaryReason: String
         public let messageText: String
+        public let isTopPick: Bool
+        public let streakWarning: String?
+    }
+
+    /// 根据选中的互换日（nil 表示单向替班记账）实时生成得体的微信换班消息。
+    public static func buildSwapMessage(
+        day: DayKey,
+        myPostDisplay: String,
+        candidateName: String,
+        returnDay: DayKey?,
+        returnPostDisplay: String?
+    ) -> String {
+        let postText = myPostDisplay.isEmpty ? "班次" : "「\(myPostDisplay)」"
+        let returnClause: String
+        if let r = returnDay {
+            let their = returnPostDisplay ?? ""
+            let theirText = their.isEmpty ? "班" : "「\(their)」"
+            returnClause = "我可以 \(r.month)月\(r.day)日（\(Self.weekdayLabel(for: r))）帮你顶\(theirText)换回来"
+        } else {
+            returnClause = "后续你有需要换班随时叫我顶上"
+        }
+        return "\(candidateName)你好，麻烦问下 \(day.month)月\(day.day)日（\(Self.weekdayLabel(for: day))）方便帮我替一下\(postText)吗？\(returnClause)，感谢！"
     }
 
     public static func recommendSwaps(
@@ -102,50 +124,64 @@ public enum DutyIntelligenceEngine: Sendable {
     ) -> [SwapAdvice] {
         guard !candidates.isEmpty, topCount > 0 else { return [] }
         let avgWork: Double = Double(candidates.map(\.recentWork).reduce(0, +)) / Double(candidates.count)
+        let avgDuty: Double = Double(candidates.map(\.recentDutyCount).reduce(0, +)) / Double(candidates.count)
 
-        let scored: [SwapAdvice] = candidates.map { c in
-            var score = 55
+        let rawScored: [(candidate: SwapCandidate, score: Int, reason: String, msg: String, warning: String?)] = candidates.map { c in
+            var score = 56
             if c.owesMe > 0 { score += min(24, c.owesMe * 12) }
             if c.owesMe < 0 { score -= min(18, abs(c.owesMe) * 8) }
             if !c.returnDays.isEmpty { score += 14 }
             if c.pastSwaps > 0 { score += min(10, c.pastSwaps * 4) }
-            // Fairness bonus: prefer colleagues with fewer shifts so far this month.
-            let deltaLoad = avgWork - Double(c.recentWork)
-            score += Int((deltaLoad * 3.5).rounded())
+            if c.consecutiveStreak >= 6 { score -= 18 }
+            else if c.consecutiveStreak == 5 { score -= 10 }
+            // Fairness bonus: prefer colleagues with lighter rolling 30d load & telemetry count.
+            if candidates.count >= 3 {
+                let deltaLoad = avgWork - Double(c.recentWork)
+                score += Int((deltaLoad * 3.0).rounded())
+                let deltaDuty = avgDuty - Double(c.recentDutyCount)
+                score += Int((deltaDuty * 2.5).rounded())
+            }
             let clamped = max(20, min(99, score))
 
             var tags: [String] = []
             if c.owesMe > 0 { tags.append("欠你 \(c.owesMe) 班") }
-            if !c.returnDays.isEmpty { tags.append("近期可互换") }
-            if Double(c.recentWork) <= avgWork { tags.append("本月排班较轻(\(c.recentWork)天)") }
+            if !c.returnDays.isEmpty { tags.append("支持双向互换") }
+            if candidates.count >= 3 && Double(c.recentWork) <= avgWork { tags.append("近30天排班较轻(\(c.recentWork)天)") }
             if c.pastSwaps > 0 { tags.append("合作过 \(c.pastSwaps) 次") }
             if tags.isEmpty { tags.append("当日空闲(\(c.thatDay))") }
 
-            let postText = myPostDisplay.isEmpty ? "班次" : "「\(myPostDisplay)」"
-            let returnClause: String
-            if let r = c.returnDays.first {
-                let theirPost = roster[c.name]?[r].map(matcher.displayName) ?? ""
-                let theirText = theirPost.isEmpty ? "班" : "「\(theirPost)」"
-                returnClause = "我可以 \(r.month)月\(r.day)日（\(Self.weekdayLabel(for: r))）帮你顶\(theirText)换回来"
-            } else {
-                returnClause = "后续你有需要换班随时叫我顶上"
-            }
-            let msg = "\(c.name)你好，麻烦问下 \(day.month)月\(day.day)日（\(Self.weekdayLabel(for: day))）方便帮我替一下\(postText)吗？\(returnClause)，感谢！"
-            return SwapAdvice(
-                candidate: c,
-                matchScore: clamped,
-                summaryReason: tags.prefix(3).joined(separator: " · "),
-                messageText: msg
+            let firstReturn = c.returnDays.first
+            let theirPost = firstReturn.flatMap { roster[c.name]?[$0].map(matcher.displayName) }
+            let msg = buildSwapMessage(
+                day: day,
+                myPostDisplay: myPostDisplay,
+                candidateName: c.name,
+                returnDay: firstReturn,
+                returnPostDisplay: theirPost
+            )
+            let warning = c.consecutiveStreak >= 5 ? "替班后将连上 \(c.consecutiveStreak) 天" : nil
+            return (c, clamped, tags.prefix(3).joined(separator: " · "), msg, warning)
+        }
+        let sorted = rawScored.sorted {
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.candidate.recentWork != $1.candidate.recentWork { return $0.candidate.recentWork < $1.candidate.recentWork }
+            return $0.candidate.name < $1.candidate.name
+        }
+        return sorted.prefix(topCount).enumerated().map { idx, item in
+            SwapAdvice(
+                candidate: item.candidate,
+                matchScore: item.score,
+                summaryReason: item.reason,
+                messageText: item.msg,
+                isTopPick: idx < 3 && item.score >= 60,
+                streakWarning: item.warning
             )
         }
-        return Array(scored.sorted {
-            if $0.matchScore != $1.matchScore { return $0.matchScore > $1.matchScore }
-            return $0.candidate.recentWork < $1.candidate.recentWork
-        }.prefix(topCount))
     }
 
     private static func weekdayLabel(for day: DayKey) -> String {
-        let cal = Calendar(identifier: .gregorian)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         let wd = cal.component(.weekday, from: day.date(calendar: cal, hour: 12))
         let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
         return (1...7).contains(wd) ? names[wd - 1] : ""

@@ -25,9 +25,13 @@ public enum RosterExtractor {
         "交班与休息", "其他", "今天", "明天", "无分工", "暂无", "无",
     ]
 
-    /// 常见岗位名：即使「班次类型」里没有，也当作岗位
-    private static let postWords = ["遥测", "调度", "值班", "交班", "交接", "休息", "调休", "请假", "出差", "加班", "组",
-                                    "休", "假", "班"]   // 年假、补休、早班这类
+    /// 常见岗位名：即使「班次类型」里没有，也当作岗位（不用单字「班/休/假/组」，避免把姓「班」等真实人名误杀）
+    private static let postWords = [
+        "遥测", "调度", "值班", "交班", "交接", "休息", "调休", "请假", "病假", "事假", "年假",
+        "婚假", "产假", "丧假", "休假", "出差", "加班", "早班", "白班", "中班", "晚班", "夜班",
+        "倒班", "备班", "带班", "替班", "换班", "补班", "补休", "轮休", "公休", "倒休", "无分工", "未排班",
+    ]
+    private static let groupPrefixRegex = try! NSRegularExpression(pattern: #"^组\s*[A-Za-z0-9一二三四五六七八九十]"#)
 
     private static let dayWord = try! NSRegularExpression(
         pattern: #"^(?:(?:周|星期|礼拜)[一二三四五六日天]|今天|明天|昨天|今日)$"#)
@@ -70,12 +74,16 @@ public enum RosterExtractor {
             && !isPost($0, matcher: matcher) }
     }
 
-    /// 像岗位的词：遥测、调度、组A、值班交班前、休息、调休……（人名不算）
+    /// 像岗位的词：遥测、调度、组A、值班交班前、休息、调休……（真实人名不算）
     static func isPost(_ s: String, matcher: ShiftMatcher) -> Bool {
         let t = cleanName(s)
         guard !t.isEmpty, !uiWords.contains(t) else { return false }
-        // 单个字的代码（白、夜、早）是岗位；人名至少两个字，不会被单字关键字误判（王建中）
-        return matcher.isStrictMatch(t) || postWords.contains { t.contains($0) }
+        let r = NSRange(t.startIndex..., in: t)
+        // 单个字的代码（白、夜、早）是岗位；人名至少两个字，不会被单字关键字误判（如姓班、王建中）
+        return matcher.isStrictMatch(t)
+            || postWords.contains { t.contains($0) }
+            || groupPrefixRegex.firstMatch(in: t, range: r) != nil
+            || GroupNotes.isGroup(t)
             || (t.count == 1 && matcher.match(t) != nil)
     }
 
@@ -96,18 +104,18 @@ public enum RosterExtractor {
     }
 
     private static let nameWithNumber = try! NSRegularExpression(
-        pattern: #"([\x{4e00}-\x{9fa5}][\x{4e00}-\x{9fa5}·・•]{1,18})\s*[（(]\s*(\d{1,3})\s*[)）]"#)
+        pattern: #"([\x{4e00}-\x{9fa5}][\x{4e00}-\x{9fa5}·・•]{1,18})\s*[（(]\s*(-?[0-9０-９]{1,3})\s*[)）]"#)
 
-    /// 「张三(5)」括号里的数字：还有几天待休。同一个人出现多次时取第一次（当前这一页）。
+    /// 「张三(5)」「李四(-1)」括号里的数字：还有几天待休。同一个人出现多次时取第一次（当前这一页）。
     public static func restBalances(_ text: String, matcher: ShiftMatcher) -> [String: Int] {
         var result: [String: Int] = [:]
         let ns = text as NSString
         for m in nameWithNumber.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
             let name = ns.substring(with: m.range(at: 1))
-            guard result[name] == nil, looksLikeName(name), !isPost(name, matcher: matcher),
-                  // 全角数字「（５）」也认
-                  let n = Int(ns.substring(with: m.range(at: 2)).applyingTransform(.fullwidthToHalfwidth, reverse: false)
-                              ?? ns.substring(with: m.range(at: 2))) else { continue }
+            guard result[name] == nil, looksLikeName(name), !isPost(name, matcher: matcher) else { continue }
+            let rawNum = ns.substring(with: m.range(at: 2))
+            let half = rawNum.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? rawNum
+            guard let n = Int(half) else { continue }
             result[name] = n
         }
         return result
@@ -284,10 +292,14 @@ public enum RosterExtractor {
     /// 能唯一地拆成这次读到（或以前读到过）的几个人，就拆开；拆不开、又太长不像名字的丢掉（多半是一句话）。
     /// known：另外认识的人（合并时加上以前读到过的）
     public static func splitJoinedNames(_ roster: Roster, known extra: Set<String> = []) -> Roster {
-        // 单个的人：自己拆不成别人的（从短到长看）
+        // 单个的人：自己拆不成别人的（从短到长看）；已在 known 里出现或作为完整名字在 >=3 个独立日期出现的 <=4 字名字直接保护，不拆
         var base = Set<String>()
         for name in Set(roster.keys).union(extra).filter(looksLikeName).sorted(by: { ($0.count, $0) < ($1.count, $1) }) {
-            if segmentations(of: name, using: base) == 0 { base.insert(name) }
+            let protectedKnown = extra.contains(name) && name.count <= 4
+            let protectedMultiDay = name.count <= 4 && (roster[name]?.count ?? 0) >= 3
+            if protectedKnown || protectedMultiDay || segmentations(of: name, using: base) == 0 {
+                base.insert(name)
+            }
         }
         var result = roster
         for (name, days) in roster where !base.contains(name) {
@@ -334,6 +346,20 @@ public enum RosterExtractor {
     }
 }
 
+/// 组别工作内容行级变更（用于对比网页更新前后的差异，高亮新增/修改/删除条）
+public struct GroupNoteDiffLine: Equatable, Hashable, Sendable {
+    public enum Kind: String, Sendable { case unchanged, added, changed, removed }
+    public var kind: Kind
+    public var text: String
+    public var previous: String?
+
+    public init(kind: Kind, text: String, previous: String? = nil) {
+        self.kind = kind
+        self.text = text
+        self.previous = previous
+    }
+}
+
 /// 各组的工作内容（电脑版网页上「组E　●当日应急……」这样的说明）。
 public enum GroupNotes {
     private static let groupName = try! NSRegularExpression(pattern: #"^组\s*[A-Za-z0-9一二三四五六七八九十]{1,2}$"#)
@@ -343,7 +369,9 @@ public enum GroupNotes {
 
     /// 只是一串人名（「何强(4)、郭峰(2)」「组A 何强 郭峰」）：手机版「值班查看」里组别后面跟的是谁，不是这个组干什么
     public static func isNameList(_ text: String, matcher: ShiftMatcher) -> Bool {
+        // 只按真实单人姓名（2–5 字或带间隔号/英文名）匹配，避免把 6 字以上连续中文工作说明（gluedNames）当成人名列表误杀
         let names = RosterExtractor.names(inCell: text, matcher: matcher)
+            .filter { RosterExtractor.looksLikeName($0) }
         guard !names.isEmpty else { return false }
         var rest = text.replacingOccurrences(of: #"[（(]\s*-?\d+\s*[)）]"#, with: "", options: .regularExpression)
         for n in names.sorted(by: { $0.count > $1.count }) { rest = rest.replacingOccurrences(of: n, with: "") }
@@ -359,16 +387,90 @@ public enum GroupNotes {
         return (work, caution.isEmpty ? nil : caution)
     }
 
-    /// 显示用：一条一行。网站上用「●」隔开的拆开（前面加「•」），句号后面、空格后面的「2.」「②」这类编号另起一行；
-    /// 「08/10」「9.5」这种不拆
+    /// 显示用：一条一行。网站上用「●」隔开的拆开（前面加「•」），「上午可做：/下午可做：/晚上可做：」及句号/空格后的「2.」「②」另起一行；
+    /// 清理删除线移除后遗留的行首孤立「/」，「08/10」「9.5」这类日期和小数不拆
     public static func displayLines(_ text: String) -> [String] {
         var t = text.replacingOccurrences(of: #"\s*[●•]+\s*"#, with: "\n• ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"(?<=[^\n])\s*(?=(?:上午|下午|晚上|夜间|当日)(?:可做|工作|重点)?[：:])"#, with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: #"(?<=[。；;！!])\s*(?=\d{1,2}[.．、](?!\d)|[①-⑳])"#, with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: #"[ \t]+(?=\d{1,2}[.．、](?!\d)|[①-⑳])"#, with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: #"(?<=\S)(?=[①-⑳])"#, with: "\n", options: .regularExpression)
         return t.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { raw -> String in
+                var line = raw.trimmingCharacters(in: .whitespaces)
+                // 清理网站删除线去掉旧卫星后残留在行首或「• 」后的孤立「/」「／」
+                if line.hasPrefix("• ") {
+                    let body = String(line.dropFirst(2))
+                        .replacingOccurrences(of: #"^[/／、]+\s*"#, with: "", options: .regularExpression)
+                    line = body.isEmpty ? "" : "• " + body
+                } else {
+                    line = line.replacingOccurrences(of: #"^[/／、]+\s*"#, with: "", options: .regularExpression)
+                }
+                // 清理「：/11星」这种冒号后紧跟的残留斜杠
+                line = line.replacingOccurrences(of: #"([：:])\s*[/／]+\s*"#, with: "$1", options: .regularExpression)
+                // 清理行尾孤立斜杠
+                line = line.replacingOccurrences(of: #"\s*[/／]+$"#, with: "", options: .regularExpression)
+                return line.trimmingCharacters(in: .whitespaces)
+            }
             .filter { !$0.isEmpty && $0 != "•" }
+    }
+
+    /// 对比同一组新旧两条工作内容，返回行级变更列表（没有旧内容时全部标记为 unchanged）
+    public static func diff(old: String?, new: String) -> [GroupNoteDiffLine] {
+        let newLines = displayLines(new)
+        guard let old, !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return newLines.map { GroupNoteDiffLine(kind: .unchanged, text: $0) }
+        }
+        let oldLines = displayLines(old)
+        func norm(_ s: String) -> String {
+            s.replacingOccurrences(of: #"^[•●\s]+"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+        }
+        let oldNorms = oldLines.map(norm)
+        let newNorms = newLines.map(norm)
+        var matchedOld = Set<Int>()
+        var result: [GroupNoteDiffLine] = []
+
+        func similarity(_ a: String, _ b: String) -> Double {
+            guard !a.isEmpty && !b.isEmpty else { return 0 }
+            let sa = Set(a), sb = Set(b)
+            let inter = sa.intersection(sb).count
+            let union = sa.union(sb).count
+            return union == 0 ? 0 : Double(inter) / Double(union)
+        }
+
+        // 先精确匹配相同行，再对未匹配行做相似度配对（识别「修改」）
+        var exactOldForNew: [Int: Int] = [:]
+        for (ni, nn) in newNorms.enumerated() {
+            if let oi = oldNorms.indices.first(where: { !matchedOld.contains($0) && oldNorms[$0] == nn }) {
+                matchedOld.insert(oi)
+                exactOldForNew[ni] = oi
+            }
+        }
+        for (ni, text) in newLines.enumerated() {
+            if exactOldForNew[ni] != nil {
+                result.append(GroupNoteDiffLine(kind: .unchanged, text: text))
+                continue
+            }
+            let nn = newNorms[ni]
+            var bestOld: (index: Int, score: Double)?
+            for oi in oldLines.indices where !matchedOld.contains(oi) {
+                let score = similarity(nn, oldNorms[oi])
+                if score >= 0.42 && (bestOld == nil || score > bestOld!.score) {
+                    bestOld = (oi, score)
+                }
+            }
+            if let best = bestOld {
+                matchedOld.insert(best.index)
+                result.append(GroupNoteDiffLine(kind: .changed, text: text, previous: oldLines[best.index]))
+            } else {
+                result.append(GroupNoteDiffLine(kind: .added, text: text))
+            }
+        }
+        for oi in oldLines.indices where !matchedOld.contains(oi) {
+            result.append(GroupNoteDiffLine(kind: .removed, text: oldLines[oi]))
+        }
+        return result
     }
 
     static func isGroup(_ s: String) -> Bool {
@@ -402,7 +504,7 @@ public enum GroupNotes {
     }
 
     /// 电脑版「值班查看」页面：上方「组A｜要做的事｜注意事项」那一块。
-    /// 保留单元格里的换行，去掉划了删除线的内容（已经不做的星）；
+    /// 保留单元格里的换行，去掉划了删除线的内容（含嵌套子标签）；
     /// 不是表格时，按「组A」单独一行、下面几行是说明来读。
     public static func fromDesktopHTML(_ html: String) -> [String: String] {
         var s = html
@@ -411,15 +513,28 @@ public enum GroupNotes {
         }
         replace(#"<(script|style|noscript|template)\b[^>]*>[\s\S]*?</\1\s*>"#, " ")
         replace(#"<(del|s|strike)\b[^>]*>[\s\S]*?</\1\s*>"#, " ")
-        replace(#"<(span|font|b|i|em|strong)\b[^>]*line-through[^>]*>[^<]*</\1\s*>"#, " ")
+        // 迭代剥除带 line-through 的内联元素（支持内部嵌套 <b>/<span> 等子标签）
+        let strikePattern = #"<(span|font|b|i|em|strong|p|div)\b[^>]*line-through[^>]*>(?:(?!</\1\s*>)[\s\S])*?</\1\s*>"#
+        for _ in 0..<4 {
+            let before = s
+            replace(strikePattern, " ")
+            if s == before { break }
+        }
         replace(#"\s+"#, " ")
         replace(#"<br\s*/?>|</(p|div|li|h[1-6])\s*>"#, "\n")
 
         func clean(_ fragment: String) -> String {
             let text = HTMLText.decodeEntities(fragment.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression))
             return text.components(separatedBy: "\n")
-                .map { $0.replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespaces) }
+                .map { line -> String in
+                    var t = line.replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
+                        .trimmingCharacters(in: .whitespaces)
+                    // 删除线内容去掉后相邻残留的「/ /」或行首孤立「/」
+                    t = t.replacingOccurrences(of: #"([/／]\s*){2,}"#, with: "/", options: .regularExpression)
+                    t = t.replacingOccurrences(of: #"^[/／]+\s*"#, with: "", options: .regularExpression)
+                    t = t.replacingOccurrences(of: #"\s*[/／]+$"#, with: "", options: .regularExpression)
+                    return t.trimmingCharacters(in: .whitespaces)
+                }
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n")
         }
@@ -497,25 +612,28 @@ public enum GroupNotes {
         return notes
     }
 
-    /// 接口数据：某个字段是「组E」，另一个字段是较长的说明文字。
-    public static func fromJSON(_ text: String) -> [String: String] {
+    /// 接口数据：某个字段是「组E」，另一个字段是较长的说明文字（过滤掉纯人名列表）。
+    public static func fromJSON(_ text: String,
+                                matcher: ShiftMatcher = ShiftMatcher(types: ShiftType.defaults)) -> [String: String] {
         guard let first = text.trimmingCharacters(in: .whitespacesAndNewlines).first, first == "{" || first == "[",
               let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { return [:] }
         var notes: [String: String] = [:]
         for rows in JSONScheduleExtractor.tables(in: json) {
-            let keys = Set(rows.flatMap(\.keys))
+            let keys = Set(rows.flatMap(\.keys)).sorted()
             guard let groupKey = keys.first(where: { k in
                 let values = rows.compactMap { $0[k] }
                 return !values.isEmpty && values.filter(isGroup).count * 2 > values.count
             }) else { continue }
-            // 说明字段：平均最长的文字字段
-            let noteKey = keys.subtracting([groupKey]).map { k -> (String, Int) in
-                let values = rows.compactMap { $0[k] }
+            // 说明字段：平均最长的非人名文字字段
+            let noteKey = keys.filter { $0 != groupKey }.map { k -> (String, Int) in
+                let values = rows.compactMap { $0[k] }.filter { !isNameList($0, matcher: matcher) }
                 return (k, values.isEmpty ? 0 : values.map(\.count).reduce(0, +) / values.count)
             }.filter { $0.1 >= minLength }.max { $0.1 < $1.1 }?.0
             guard let noteKey else { continue }
             for row in rows {
-                guard let g = row[groupKey], isGroup(g), let n = row[noteKey], n.count >= minLength else { continue }
+                guard let g = row[groupKey], isGroup(g),
+                      let n = row[noteKey], n.count >= minLength,
+                      !isNameList(n, matcher: matcher) else { continue }
                 notes[normalizeGroup(g)] = n.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }

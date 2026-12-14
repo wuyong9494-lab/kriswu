@@ -2,15 +2,13 @@ import SwiftUI
 
 /// 工作量均衡分析：有组别（组A–E）排班的人，这一周、这一个月谁干得多、谁干得少。
 struct FairnessView: View {
+    var embedded: Bool = false
     @EnvironmentObject private var store: AppStore
     @State private var weekOffset = 0
     @State private var year = DayKey.today.year
     @State private var month = DayKey.today.month
-    /// 只算到今天（关掉则包括已经排好的以后几天）
     @State private var untilToday = true
-    /// 导出的表格（换周、换月、同步后重新生成，不在每次刷新界面时写文件）
     @State private var csvURL: URL?
-    /// 在后台算好的结果（全员几百天，放在界面线程算会卡）
     @State private var weekReport: BalanceReport?
     @State private var monthReport: BalanceReport?
 
@@ -41,8 +39,19 @@ struct FairnessView: View {
             }
             Section {
                 Toggle("只算到今天", isOn: $untilToday)
+                NavigationLink {
+                    DutyBurdenView()
+                } label: {
+                    HStack(spacing: DS.Space.s) {
+                        IconBadge(icon: "waveform.path.ecg", color: .pink, size: 28)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("近 30 天值班负担明细").font(.subheadline.weight(.semibold))
+                            Text("夜班、节假日值班与最长连续值班证据").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             } footer: {
-                ExpandableText(text: "比较的是这段时间有组别（组A–E）排班的人。工作量 = 值班（遥测）+ 日常（各组、调度等岗位）+ 出差，休息、调休、请假、值班交接前一律不算；没排岗位、没写休息的工作日是正常上班，算工作量（调度除外）。关掉「只算到今天」时，网站上已经排好组别、遥测的以后几天也算进去，看排班本身是否均衡；只有提前申请的请假、调休的日子不算。")
+                ExpandableText(text: "比较的是这段时间有组别（组A–E）排班的人。工作量 = 值班（遥测）+ 日常（各组、调度等岗位）+ 出差，休息、调休、请假、值班交接前一律不算；关掉「只算到今天」时，已排好的未来几天也一并评估。")
             }
             Section {
                 switcher(title: "\(weekDays[0].month)/\(weekDays[0].day) – \(weekDays[6].month)/\(weekDays[6].day)",
@@ -51,10 +60,14 @@ struct FairnessView: View {
             } header: {
                 Text("本周工作量")
             } footer: {
-                Text("和平均差 2 天以上算偏多 / 偏少；最多和最少差 1 天以内为均衡，2 天以内为基本均衡。")
+                Text("和平均差 2 天以上算偏多 / 偏少；点任意成员查看其详细排班。")
             }
             if !weekReport.rows.isEmpty {
-                Section { ForEach(weekReport.rows, id: \.name) { RowView(row: $0) } }
+                Section {
+                    ForEach(weekReport.rows, id: \.name) { r in
+                        NavigationLink { MemberScheduleView(name: r.name) } label: { RowView(row: r) }
+                    }
+                }
             }
 
             Section {
@@ -66,7 +79,11 @@ struct FairnessView: View {
                 Text("和平均差 3 天以上算偏多 / 偏少；最多和最少差 1 天以内为均衡，3 天以内为基本均衡。")
             }
             if !monthReport.rows.isEmpty {
-                Section { ForEach(monthReport.rows, id: \.name) { RowView(row: $0) } }
+                Section {
+                    ForEach(monthReport.rows, id: \.name) { r in
+                        NavigationLink { MemberScheduleView(name: r.name) } label: { RowView(row: r) }
+                    }
+                }
             }
         }
         .task(id: "\(weekOffset)-\(year)-\(month)-\(untilToday)-\(store.dataRevision)") {
@@ -75,7 +92,6 @@ struct FairnessView: View {
                 (WorkloadBalance.analyze(roster: roster, days: week, matcher: matcher, tolerance: 2, members: members, calendar: .app),
                  WorkloadBalance.analyze(roster: roster, days: monthKnown, matcher: matcher, tolerance: 3, members: members, calendar: .app))
             }.value
-            // 算的途中换了周、月份：这次的结果已经过时，用后来那次的
             guard !Task.isCancelled else { return }
             self.weekReport = w
             self.monthReport = m
@@ -84,23 +100,24 @@ struct FairnessView: View {
                                        + WorkloadCSV.balance(m, title: "\(year)年\(month)月（\(rangeText(monthKnown) ?? "")）"))
         }
         .appList()
-        .navigationTitle("工作量均衡")
+        .navigationTitle(embedded ? "统计与洞察" : "工作量均衡")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    ShareLink(item: shareText(weekReport, monthReport)) { Label("分享文字", systemImage: "text.alignleft") }
-                    if let csvURL {
-                        ShareLink(item: csvURL) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
+            if !embedded {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        ShareLink(item: shareText(weekReport, monthReport)) { Label("分享文字", systemImage: "text.alignleft") }
+                        if let csvURL {
+                            ShareLink(item: csvURL) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
+                        }
+                    } label: {
+                        Label("分享", systemImage: "square.and.arrow.up")
                     }
-                } label: {
-                    Label("分享", systemImage: "square.and.arrow.up")
                 }
             }
         }
     }
 
-    /// 「统计 10月1日 周四 – 10月25日 周日，共 25 天」
     private func rangeText(_ days: [DayKey]) -> String? {
         guard let first = days.first, let last = days.last else { return nil }
         return "统计 \(first.dateText) – \(last.dateText)，共 \(days.count) 天"
@@ -184,12 +201,13 @@ private struct RowView: View {
                 Avatar(name: row.name, size: 28)
                 Text(row.name).font(DS.Font.headline)
                     .foregroundStyle(store.isMe(row.name) ? Color.accentColor : Color.primary)
-                if let rest = store.settings.restBalance[row.name], rest > 0 {
+                if let rest = store.settings.restBalance[row.name] {
                     Text("待休 \(rest)")
                         .font(.caption)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.green.opacity(0.2), in: Capsule())
+                        .background((rest < 0 ? DS.Palette.danger : DS.Palette.success).opacity(0.18), in: Capsule())
+                        .foregroundStyle(rest < 0 ? DS.Palette.danger : DS.Palette.success)
                 }
                 Spacer()
                 if row.level != .normal {

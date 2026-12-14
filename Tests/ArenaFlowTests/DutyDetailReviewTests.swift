@@ -12,7 +12,7 @@ final class DutyDetailReviewTests: XCTestCase {
         let stats = app.buttons["app.tab.统计"]
         XCTAssertTrue(stats.waitForExistence(timeout: 8))
         stats.tap()
-        let workload = app.navigationBars["工作量统计"]
+        let workload = app.navigationBars["统计与洞察"]
         XCTAssertTrue(workload.waitForExistence(timeout: 8))
         let entry = app.buttons["workload.dutyBurden"]
         scrollToDutyControl(entry, in: app)

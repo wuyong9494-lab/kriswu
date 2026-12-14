@@ -27,6 +27,10 @@ struct WidgetSnapshot: Codable {
     /// 下次遥测（yyyy-MM-dd），和 App 今天页同一个结果；是不是推算的（网站还没排）
     var nextDuty: String? = nil
     var nextDutyPredicted: Bool? = nil
+    /// 前面还有几个人（分线感知）
+    var nextDutyAhead: Int? = nil
+    /// 所在轮转线（如「研发」「生产」）
+    var nextDutyLine: String? = nil
     /// 最后一次同步成功的时间
     var lastSync: Date? = nil
     /// 我还有几天待休
@@ -88,21 +92,35 @@ enum WidgetStore {
 
     /// Remove every internal duty artefact from the App Group container.
     static func clearDutyData() {
-        if let url = fileURL { try? FileManager.default.removeItem(at: url) }
+        if let url = fileURL {
+            var coordError: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &coordError) { target in
+                try? FileManager.default.removeItem(at: target)
+            }
+        }
         PendingTaskToggles.clear()
     }
 
     static func save(_ snapshot: WidgetSnapshot) {
         guard !isExternalRestricted else { return }
         guard let url = fileURL, let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? data.write(to: url, options: .atomic)
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { target in
+            try? data.write(to: target, options: .atomic)
+        }
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     static func load() -> WidgetSnapshot? {
         guard !isExternalRestricted else { return nil }
-        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
+        guard let url = fileURL else { return nil }
+        var loaded: WidgetSnapshot?
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { target in
+            guard let data = try? Data(contentsOf: target) else { return }
+            loaded = try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
+        }
+        return loaded
     }
 
     static func key(for date: Date) -> String {

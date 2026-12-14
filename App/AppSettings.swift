@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum Appearance: String, Codable, CaseIterable, Identifiable {
+enum Appearance: String, Codable, CaseIterable, Identifiable, Sendable {
     case system, light, dark
     var id: String { rawValue }
     var title: String {
@@ -20,7 +20,7 @@ enum Appearance: String, Codable, CaseIterable, Identifiable {
 }
 
 /// 主题色：默认跟随系统（iOS 系统蓝，自动适配浅色 / 深色），也可以选一种喜欢的颜色
-enum AccentTheme: String, Codable, CaseIterable, Identifiable {
+enum AccentTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case system, indigo, blue, teal, green, orange, pink, purple
     var id: String { rawValue }
 
@@ -64,7 +64,7 @@ enum AccentTheme: String, Codable, CaseIterable, Identifiable {
 /// - 同步得到的数据：影响统计、推算的加进 sameData（变了才重算）
 /// - 同步状态、去重标记、不影响提醒的开关：加进 onlyBookkeepingChanged（变了不用重排提醒）
 /// - 设备本地：从备份恢复时保留这台手机上的值（restore）
-struct AppSettings: Codable, Equatable {
+struct AppSettings: Codable, Equatable, Sendable {
     // MARK: 用户偏好（自己在设置里改的）
 
     /// 我的名字（网站上可能有几种写法）
@@ -164,6 +164,8 @@ struct AppSettings: Codable, Equatable {
     var onboardingDone = false
     /// 隐藏值班界面，直接进入全屏纯享 WUMIND 模式（可在 WUMIND 侧边栏随时恢复）
     var wumindStandaloneMode = false
+    /// 冷启动默认进入的工作区：home（双卡工作区首页）/ duty（On Duty 值班）/ wumind（WuMind AI）/ games（游戏）
+    var defaultLaunchWorkspace = "home"
 
     // MARK: 自己记的（个人数据）
 
@@ -175,7 +177,11 @@ struct AppSettings: Codable, Equatable {
     var swapRecords: [SwapRecord] = []
     /// 组别任务清单勾选：「yyyy-MM-dd|组A」→ 做完的事项
     var taskChecks: [String: [String]] = [:]
-    // 清单历史、「排班有更新」、同步记录存在 records.json（RecordsState）；周会问题存在 meeting.json（MeetingState）
+    /// 当天自己追加的本班待办事项：「yyyy-MM-dd」→ 事项列表
+    var personalTasks: [String: [String]] = [:]
+    /// 已读的网站公告指纹（点击「标为已读」后不再高亮红点）
+    var readNoticeKeys: [String] = []
+    // 清单历史、「排班有更新」、同步记录存在 records.json（RecordsState）；部门周工作台缓存存在 weekly-planner.json
 
     // MARK: 管理员规则（只有管理员能改，见 keepingAdminFields）
 
@@ -203,6 +209,10 @@ struct AppSettings: Codable, Equatable {
 
     /// 各组工作内容：电脑版「值班查看」读到的（优先级最高）、其它页面顺带读到的
     var desktopGroupNotes: [String: String] = [:]
+    /// 上一次变动前的电脑版各组工作内容（用于在首页和各组卡片高亮新增/修改/删除行）
+    var previousDesktopGroupNotes: [String: String] = [:]
+    /// 最近一次检测到各组工作内容发生实质变动的时间
+    var desktopNotesChangedAt: Date? = nil
     var autoGroupNotes: [String: String] = [:]
     /// 全员排班的读取规则版本；规则改了以后清掉旧数据重新读
     var rosterVersion = 0
@@ -326,7 +336,7 @@ struct AppSettings: Codable, Equatable {
 }
 
 /// 一次同步的记录（诊断页「最近同步」），用来看后台到底有没有同步
-struct SyncLogEntry: Codable, Hashable {
+struct SyncLogEntry: Codable, Hashable, Sendable {
     var date: Date
     /// 打开 App / 下拉刷新 / 后台刷新 / 快捷指令…
     var source: String
@@ -336,7 +346,7 @@ struct SyncLogEntry: Codable, Hashable {
 }
 
 /// 某天的待休天数
-struct RestPoint: Codable, Hashable {
+struct RestPoint: Codable, Hashable, Sendable {
     var day: DayKey
     var value: Int
     /// false = 从以前几周的表上读的；nil / true = 同步时当场读到的
@@ -347,26 +357,25 @@ struct RestPoint: Codable, Hashable {
     init(_ p: RestBalanceHistory.Point) { self.init(day: p.day, value: p.value, live: p.live ? nil : false) }
 }
 
-struct ChangeLogEntry: Codable, Hashable {
+struct ChangeLogEntry: Codable, Hashable, Sendable {
     var date: Date
     var text: String
 }
 
-/// 备份文件：设置、排班、全员排班、周会、记录。密码、PushPlus token、写回脚本令牌存在钥匙串里，不在备份中。
+/// 备份文件：设置、排班、全员排班、记录。密码、PushPlus token 存在钥匙串里，不在备份中。
 /// 只用来写；读备份时一段一段容错地读（AppStore.restore）
-struct BackupFile: Encodable {
+struct BackupFile: Encodable, Sendable {
     var version = 2
     var created = Date()
     var settings: AppSettings
     var schedule: [String: String]
     var covered: [String]
     var roster: [String: [String: String]]
-    var meeting: MeetingState?
     var records: RecordsState?
 }
 
 /// 上次同步的结果
-enum SyncState: String, Codable {
+enum SyncState: String, Codable, Sendable {
     case ok, failed, needsLogin, anomaly
     var isFailure: Bool { self == .failed || self == .needsLogin }
 }
@@ -464,12 +473,17 @@ extension AppSettings {
         a.todayCardOrder = o.todayCardOrder
         a.hiddenTodayCards = o.hiddenTodayCards
         a.wumindStandaloneMode = o.wumindStandaloneMode
+        a.defaultLaunchWorkspace = o.defaultLaunchWorkspace
         a.dutyHeadsUp = o.dutyHeadsUp
         a.syncState = o.syncState
         a.lastSyncAttempt = o.lastSyncAttempt
         a.syncFailureCount = o.syncFailureCount
-        // 勾清单：小组件、实时活动由勾选的地方自己刷新，提醒不用重排
+        a.previousDesktopGroupNotes = o.previousDesktopGroupNotes
+        a.desktopNotesChangedAt = o.desktopNotesChangedAt
+        a.readNoticeKeys = o.readNoticeKeys
+        // 勾清单、本班自建事项：小组件、实时活动由操作处自己刷新，提醒不用重排
         a.taskChecks = o.taskChecks
+        a.personalTasks = o.personalTasks
         return a == o
     }
 
@@ -526,7 +540,7 @@ extension DayKey: Identifiable {
 }
 
 /// 排班预演猜得对不对（网站排出来以后记下）
-struct PreviewResult: Codable, Equatable {
+struct PreviewResult: Codable, Equatable, Sendable {
     var day: String
     var guess: String
     var actual: String

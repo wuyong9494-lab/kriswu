@@ -9,10 +9,12 @@ struct DutyAttributes: ActivityAttributes {
         var end: Date
         /// 下班后的安排，如「之后调休：10月16日、10月17日」
         var after: String
-        /// 这天的清单：做了几件、一共几件、下一件没做的（没有清单时为空；旧版本开始的实时活动也没有）
+        /// 这天的清单：做了几件、一共几件、下一件没做的及其一键勾选键
         var tasksDone: Int?
         var tasksTotal: Int?
         var nextTask: String?
+        var nextTaskGroup: String? = nil
+        var nextTaskKey: String? = nil
 
         /// 「清单 2/5 · 下一项：巡检机房」「清单 5/5 全部做完」
         var tasksLine: String? {

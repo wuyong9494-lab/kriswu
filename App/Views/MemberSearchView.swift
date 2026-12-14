@@ -1,16 +1,42 @@
 import SwiftUI
 
-/// 搜索成员：输入姓名，列出他的全部排班（数据来自同步时读到的「值班查看」全员排班，只存在手机上）。
+/// 搜索成员 2.0：支持汉字/全拼/拼音首字母模糊搜索、快速筛选胶囊与行内一键收藏；
+/// 个人排班页支持「我 vs 他」14 天双人同屏对照与一键找他换班。
 struct MemberSearchView: View {
     @EnvironmentObject private var store: AppStore
     @State private var query = ""
+    @State private var filter: Filter = .all
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case favorites = "已收藏"
+        case onDutyToday = "今日在班"
+        case telemetry = "遥测线"
+        case dispatch = "调度"
+        var id: String { rawValue }
+    }
 
     private var names: [String] {
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let today = DayKey.today
         return store.roster.keys
-            .filter { q.isEmpty || $0.localizedCaseInsensitiveContains(q) }
+            .filter { name in
+                guard PinyinMatcher.matches(name: name, query: q) else { return false }
+                switch filter {
+                case .all:
+                    return true
+                case .favorites:
+                    return store.isFavorite(name)
+                case .onDutyToday:
+                    guard let raw = store.roster[name]?[today] else { return false }
+                    return !DayRules.posts(raw, matcher: store.matcher).isEmpty
+                case .telemetry:
+                    return store.roster[name]?.values.contains { WorkloadCounter.isDuty(store.matcher.displayName($0)) } ?? false
+                case .dispatch:
+                    return store.roster[name]?.values.contains { store.matcher.displayName($0).contains("调度") } ?? false
+                }
+            }
             .sorted { a, b in
-                // 收藏的同事排在前面
                 let fa = store.isFavorite(a), fb = store.isFavorite(b)
                 if fa != fb { return fa }
                 return a.compare(b, locale: Locale(identifier: "zh_CN")) == .orderedAscending
@@ -20,53 +46,90 @@ struct MemberSearchView: View {
     var body: some View {
         let matches = names
         List {
-            if store.roster.isEmpty {
+            if !store.roster.isEmpty {
                 Section {
-                    AppEmptyStateCard(icon: "person.2", title: "还没有成员排班", message: "同步排班后即可按名字查找。")
-                    SyncNowButton(source: "搜索成员")
-                }
-            } else if matches.isEmpty {
-                AppEmptyStateCard(icon: "magnifyingglass", title: "没有匹配的成员", message: "试试其他名字。")
-            } else {
-                ForEach(matches, id: \.self) { name in
-                    let todayRaw = store.roster[name]?[.today]
-                    let todayDisplay = todayRaw.flatMap { ShiftDisplay(raw: $0, matcher: store.matcher) }
-                    NavigationLink {
-                        MemberScheduleView(name: name)
-                    } label: {
-                        HStack(spacing: DS.Space.s) {
-                            Avatar(name: name, size: 34)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 4) {
-                                    Text(name).font(.subheadline.weight(.semibold))
-                                    if store.isFavorite(name) {
-                                        Image(systemName: "star.fill")
-                                            .foregroundStyle(.yellow)
-                                            .font(.caption2)
-                                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Filter.allCases) { item in
+                                let active = filter == item
+                                Button {
+                                    Haptics.select()
+                                    withAnimation(DS.Motion.snappy) { filter = item }
+                                } label: {
+                                    Text(item.rawValue)
+                                        .font(.caption.weight(active ? .bold : .medium))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
+                                        .foregroundStyle(active ? Color.white : Color.primary)
                                 }
-                                if store.isMe(name) {
-                                    Text("本人排班").font(DS.Font.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer(minLength: 4)
-                            if let todayRaw {
-                                let tint = todayDisplay?.color ?? .secondary
-                                Text(todayDisplay?.name ?? store.matcher.displayName(todayRaw))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(tint)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(tint.opacity(0.14), in: Capsule())
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.vertical, 2)
                     }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                }
+            }
+
+            if store.roster.isEmpty {
+                Section {
+                    AppEmptyStateCard(icon: "person.2", title: "还没有成员排班", message: "同步排班后即可按姓名或拼音查找。")
+                    SyncNowButton(source: "搜索成员")
+                }
+            } else if matches.isEmpty {
+                AppEmptyStateCard(icon: "magnifyingglass", title: "没有匹配的成员", message: "支持输入中文、全拼或拼音首字母（如 wy）。")
+            } else {
+                ForEach(matches, id: \.self) { name in
+                    let todayRaw = store.roster[name]?[.today]
+                    let todayDisplay = todayRaw.flatMap { ShiftDisplay(raw: $0, matcher: store.matcher) }
+                    let fav = store.isFavorite(name)
+                    HStack(spacing: DS.Space.s) {
+                        NavigationLink {
+                            MemberScheduleView(name: name)
+                        } label: {
+                            HStack(spacing: DS.Space.s) {
+                                Avatar(name: name, size: 34)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(name).font(.subheadline.weight(.semibold))
+                                    if store.isMe(name) {
+                                        Text("本人排班").font(DS.Font.caption).foregroundStyle(DS.Palette.accent)
+                                    } else if let rest = store.settings.restBalance[name] {
+                                        Text("待休 \(rest) 天").font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                if let todayRaw {
+                                    let tint = todayDisplay?.color ?? .secondary
+                                    Text(todayDisplay?.name ?? store.matcher.displayName(todayRaw))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(tint)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(tint.opacity(0.14), in: Capsule())
+                                }
+                            }
+                        }
+                        if !store.isMe(name) {
+                            Button {
+                                Haptics.tap()
+                                store.toggleFavorite(name)
+                            } label: {
+                                Image(systemName: fav ? "star.fill" : "star")
+                                    .font(.subheadline)
+                                    .foregroundStyle(fav ? Color.orange : Color.secondary)
+                                    .padding(6)
+                                    .accessibilityLabel(fav ? "取消收藏\(name)" : "收藏\(name)")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
                     .accessibilityIdentifier("duty.member.row")
                 }
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入姓名")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入姓名或拼音首字母")
         .appList()
         .navigationTitle("搜索成员")
         .navigationBarTitleDisplayMode(.inline)
@@ -97,32 +160,40 @@ struct MemberScheduleView: View {
         (store.roster[name] ?? [:]).map { (day: $0.key, post: $0.value) }.sorted { $0.day < $1.day }
     }
 
+    private func isOff(_ person: String, _ day: DayKey, me: String?) -> Bool {
+        guard let raw = store.roster[person]?[day] ?? (person == me ? store.shift(on: day) : nil) else {
+            return !ChinaHolidays.isWorkday(day, calendar: .app)
+        }
+        return DayRules.isOffDay(raw, matcher: store.matcher)
+    }
+
     /// 两个人都不上班的日子（网站已经排了班的）
     private func commonOffDays(from today: DayKey) -> [DayKey] {
         guard let me = store.myRosterName else { return [] }
-        func off(_ person: String, _ day: DayKey) -> Bool {
-            guard let raw = store.roster[person]?[day] ?? (person == me ? store.shift(on: day) : nil) else {
-                return !ChinaHolidays.isWorkday(day, calendar: .app)
-            }
-            return DayRules.isOffDay(raw, matcher: store.matcher)
-        }
         return (0..<30).map { today.adding(days: $0) }
-            .filter { store.publishedDays.contains($0) && off(me, $0) && off(name, $0) }
+            .filter { store.publishedDays.contains($0) && isOff(me, $0, me: me) && isOff(name, $0, me: me) }
     }
 
     var body: some View {
         let today = DayKey.today
         let upcoming = days.filter { $0.day >= today }
         let past = days.filter { $0.day < today }
+        let showCompare = !store.isMe(name) && store.myRosterName != nil
+        let compareDays = (0..<14).map { today.adding(days: $0) }
+        let restBalance = store.settings.restBalance[name]
+
         List {
             Section {
                 HStack(spacing: DS.Space.s) {
-                    Avatar(name: name, size: 44)
+                    Avatar(name: name, size: 46)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(name).font(DS.Font.headline)
                             if store.isFavorite(name) {
                                 Chip(text: "已收藏", color: .orange, icon: "star.fill")
+                            }
+                            if let restBalance {
+                                Chip(text: "待休 \(restBalance) 天", color: DS.Palette.accent)
                             }
                         }
                         Text("已记录 \(days.count) 天排班 · 后续 \(upcoming.count) 天")
@@ -132,7 +203,59 @@ struct MemberScheduleView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 4)
+
+                if showCompare {
+                    NavigationLink {
+                        NextWorkSwapView(today: today)
+                    } label: {
+                        Label("去「找人换班」看看哪天方便互换", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.subheadline.weight(.medium))
+                    }
+                }
             }
+
+            // 我 vs 他 14 天双人同屏对照
+            if showCompare {
+                Section {
+                    ForEach(compareDays, id: \.self) { d in
+                        let myRaw = store.shift(on: d)
+                        let theirRaw = store.roster[name]?[d]
+                        let bothOff = store.publishedDays.contains(d) && isOff(store.myRosterName ?? "", d, me: store.myRosterName) && isOff(name, d, me: store.myRosterName)
+                        let canSwapToThem = myRaw.map { !DayRules.posts($0, matcher: store.matcher).isEmpty } == true
+                            && DayRules.canCover(theirRaw, matcher: store.matcher)
+                        NavigationLink {
+                            if canSwapToThem {
+                                SwapHelperView(day: d)
+                            } else {
+                                DayRosterView(day: d)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(d.month)/\(d.day) \(d.weekdayText)")
+                                        .font(.caption.weight(d == today ? .bold : .medium))
+                                        .foregroundStyle(d == today ? DS.Palette.accent : .secondary)
+                                    if bothOff {
+                                        Text("共同休息").font(.system(size: 9, weight: .bold)).foregroundStyle(DS.Palette.success)
+                                    } else if canSwapToThem {
+                                        Text("可找他替").font(.system(size: 9, weight: .bold)).foregroundStyle(DS.Palette.accent)
+                                    }
+                                }
+                                .frame(width: 68, alignment: .leading)
+
+                                shiftPill(prefix: "我", raw: myRaw, covered: store.isCovered(d))
+                                shiftPill(prefix: String(name.prefix(2)), raw: theirRaw, covered: store.publishedDays.contains(d))
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                } header: {
+                    Text("我 vs \(name) · 未来 14 天对照")
+                } footer: {
+                    Text("标「可找他替」的日子点击直接进入换班助手；标「共同休息」的日子方便相约或调休。")
+                }
+            }
+
             if days.isEmpty {
                 Section {
                     EmptyState(icon: "calendar.badge.exclamationmark", title: "暂无排班记录",
@@ -140,27 +263,24 @@ struct MemberScheduleView: View {
                 }
             }
             if !upcoming.isEmpty {
-                Section("今天及以后") {
+                Section("今天及以后（完整排班）") {
                     ForEach(upcoming, id: \.day) { item in
                         NavigationLink { DayRosterView(day: item.day) } label: { row(item.day, item.post, isToday: item.day == today) }
                             .accessibilityIdentifier("duty.member.day")
                     }
                 }
             }
-            // 和他一起休息的日子（约饭、换班都用得上）
             let together = commonOffDays(from: today)
-            if !store.isMe(name), store.myRosterName != nil, !together.isEmpty {
+            if showCompare, !together.isEmpty {
                 Section {
                     Text(together.map { "\($0.month)/\($0.day) \($0.weekdayText)" }.joined(separator: "、"))
                         .font(.subheadline)
                 } header: {
-                    Text("接下来 30 天你们都休息的日子")
-                } footer: {
-                    Text("只算网站已经排了班的日子：两个人都写了休息、调休、请假，或者都是没排岗位的周末、节假日。")
+                    Text("接下来 30 天你们都休息的日子（\(together.count) 天）")
                 }
             }
             if !past.isEmpty {
-                Section("之前") {
+                Section("历史排班") {
                     ForEach(past.reversed(), id: \.day) { item in
                         NavigationLink { DayRosterView(day: item.day) } label: { row(item.day, item.post, isToday: false) }
                     }
@@ -178,6 +298,23 @@ struct MemberScheduleView: View {
                 }
             }
         }
+    }
+
+    private func shiftPill(prefix: String, raw: String?, covered: Bool) -> some View {
+        let display = ShiftDisplay.resolved(raw: raw, covered: covered, matcher: store.matcher)
+        let color = display?.color ?? Color.secondary
+        return HStack(spacing: 3) {
+            Text(prefix).font(.caption2).foregroundStyle(.secondary)
+            Text(display?.name ?? "—")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(display == nil ? .secondary : color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
+        .background(color.opacity(display == nil ? 0.08 : 0.14), in: Capsule())
     }
 
     private func row(_ day: DayKey, _ post: String, isToday: Bool) -> some View {

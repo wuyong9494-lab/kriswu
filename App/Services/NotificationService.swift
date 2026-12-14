@@ -63,21 +63,50 @@ enum NotificationService {
         }
         // 已经有更新的一次在排队：这次的内容过时了，不要替换
         if Task.isCancelled { return }
-        // 先登记新的（同一个 id 直接替换旧内容），再删掉不再需要的：
-        // 中途被系统挂起时，最多是多一两条旧提醒，不会出现一条提醒都没有
+        // 先删掉不再需要的旧 shift- 提醒，再登记新的：防止旧 + 新合计超过 iOS 64 条待触发通知上限而静默丢弃最后几天的提醒
+        let keep = Set(requests.map(\.identifier))
+        let stale = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) && !keep.contains($0) }
+        if !stale.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+        }
         var registeredAll = true
         for request in requests {
             if Task.isCancelled { return }
             do { try await center.add(request) }
             catch { registeredAll = false }
         }
-        // Do not remove the previous generation (or its speech files) when
-        // notification registration fails halfway through this replacement.
         guard registeredAll, !Task.isCancelled else { return }
-        let keep = Set(requests.map(\.identifier))
-        let stale = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) && !keep.contains($0) }
-        center.removePendingNotificationRequests(withIdentifiers: stale)
         VoiceSound.removeFiles(except: voiceFiles)
+    }
+
+    /// 外部账号边界：彻底清除全部内部值班/周会/数传/同步提醒，绝不向外部访客弹出内部日程
+    static func cancelAllDutyNotifications() async {
+        let requests = await center.pendingNotificationRequests()
+        let ids = requests.map(\.identifier).filter {
+            $0.hasPrefix(prefix)
+                || $0.hasPrefix("pass-plan")
+                || $0 == "meeting-mine"
+                || $0 == "signing-expiry"
+                || $0 == "sync-stale-scheduled"
+                || $0 == "duty-heads-up"
+                || $0.hasPrefix("rest-warning-")
+                || $0 == "rest-balance"
+                || $0 == "rest-ledger"
+                || $0 == "site-notice"
+                || $0.hasPrefix("site-norest-")
+                || $0.hasPrefix("new-week-")
+                || $0.hasPrefix("schedule-changed-")
+                || $0.hasPrefix("favorites-")
+                || $0.hasPrefix("roster-edits-")
+                || $0 == "sync-stale"
+                || $0 == "sync-health"
+                || $0 == "sync-anomaly"
+                || $0 == "login-expired"
+                || $0 == "personal-weekly"
+        }
+        if !ids.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: ids)
+        }
     }
 
     /// 签名到期前 1 天提醒去 SideStore 续签（来不及就提前 2 小时）。
@@ -97,7 +126,9 @@ enum NotificationService {
         content.title = "⚠️ 值班提醒的签名快到期了"
         content.body = "打开 LocalDevVPN 连接，再打开 SideStore 点「Refresh All」续签。过期后 App 打不开（已登记的提醒照常）。"
         content.sound = .default
-        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+        content.userInfo = ["route": "diagnostics"]
+        var c = Calendar.app.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+        c.calendar = Calendar(identifier: .gregorian)
         try? await center.add(UNNotificationRequest(identifier: id, content: content,
                                                     trigger: UNCalendarNotificationTrigger(dateMatching: c, repeats: false)))
     }
@@ -115,48 +146,60 @@ enum NotificationService {
         content.title = "⚠️ 已经两天没同步排班了"
         content.body = "现在的提醒可能不是最新排班。打开值班提醒下拉刷新一下；一直失败的话到「设置 › 诊断」看原因。"
         content.sound = .default
-        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+        content.userInfo = ["route": "diagnostics"]
+        var c = Calendar.app.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+        c.calendar = Calendar(identifier: .gregorian)
         try? await center.add(UNNotificationRequest(identifier: id, content: content,
                                                     trigger: UNCalendarNotificationTrigger(dateMatching: c, repeats: false)))
     }
 
-    /// 周一早上 9 点提醒我负责的、还没解决的周会问题（周会前看一眼进展）。
-    /// 周会问题一变、重排提醒时重新登记；没有就取消。
-    /// 必须是每周重复触发，否则 App 一周没打开就只提醒一次。
-    static func scheduleMeetingReminder(_ issues: [MeetingIssue], route: String = "meetingMine") async {
+    /// 周一早上 9 点提醒我在新版「部门周工作台」里还有哪些待推进事项（周会前看一眼进展）。
+    /// 工作台数据一变、重排提醒时重新登记；没有就取消。每周重复触发，确保 App 一周没打开也照常提醒。
+    static func scheduleMeetingReminder(_ titles: [String]) async {
         let id = "meeting-mine"
-        guard !issues.isEmpty else {
+        guard !titles.isEmpty else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return
         }
         let content = UNMutableNotificationContent()
-        content.title = route == "weeklyPlanner"
-            ? "📋 本周部门周工作台还有 \(issues.count) 项待推进"
-            : "📝 你负责的周会问题还有 \(issues.count) 个没解决"
-        content.body = issues.prefix(3).map { "· " + $0.text }.joined(separator: "\n")
-            + (issues.count > 3 ? "\n· 还有 \(issues.count - 3) 个" : "")
+        content.title = "📋 本周部门周工作台还有 \(titles.count) 项待推进"
+        content.body = titles.prefix(3).map { "· " + $0 }.joined(separator: "\n")
+            + (titles.count > 3 ? "\n· 还有 \(titles.count - 3) 项" : "")
         content.sound = .default
-        content.userInfo = ["route": route]
-        let trigger = UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 9, minute: 0, weekday: 2), repeats: true)
+        content.userInfo = ["route": "weeklyPlanner"]
+        var comps = DateComponents(calendar: Calendar(identifier: .gregorian), timeZone: Calendar.app.timeZone, hour: 9, minute: 0, weekday: 2)
+        comps.calendar = Calendar(identifier: .gregorian)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
         try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
     }
 
-    /// 每天到点提醒发数传计划：登记下一次（今天已经发完就从明天起）
+    /// 每天到点提醒发数传计划：登记未来 7 天滚动提醒（今天已发则跳过今天），避免数天未开 App 漏提醒
     static func schedulePlanReminder(at time: ClockTime?, sentDay: DayKey?) async {
-        let id = "pass-plan"
-        guard let time else {
-            center.removePendingNotificationRequests(withIdentifiers: [id])
-            return
+        let existingIDs = await center.pendingNotificationRequests().map(\.identifier)
+            .filter { $0 == "pass-plan" || $0.hasPrefix("pass-plan-") }
+        if !existingIDs.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: existingIDs)
         }
-        let c = NotificationPlanner.nextPlanReminderComponents(at: time, sentDay: sentDay,
-                                                               now: Date(), calendar: .app)
+        guard let time else { return }
+        let now = Date()
+        let first = NotificationPlanner.nextPlanReminderComponents(at: time, sentDay: sentDay,
+                                                                   now: now, calendar: .app)
+        guard let y = first.year, let m = first.month, let d = first.day else { return }
+        let startDay = DayKey(year: y, month: m, day: d)
         let content = UNMutableNotificationContent()
         content.title = "📡 该发数传计划了"
         content.body = "拍一张计划，按运营商分好发到各家群里。"
         content.sound = .default
         content.userInfo = ["route": "passPlan"]
-        try? await center.add(UNNotificationRequest(identifier: id, content: content,
-                                                    trigger: UNCalendarNotificationTrigger(dateMatching: c, repeats: false)))
+        for offset in 0..<7 {
+            let day = startDay.adding(days: offset)
+            let comps = DateComponents(calendar: Calendar(identifier: .gregorian),
+                                       year: day.year, month: day.month, day: day.day,
+                                       hour: time.hour, minute: time.minute)
+            let reqID = offset == 0 ? "pass-plan" : "pass-plan-\(day.description)"
+            try? await center.add(UNNotificationRequest(identifier: reqID, content: content,
+                                                        trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+        }
     }
 
     /// 下一条要弹的排班提醒。
@@ -171,11 +214,12 @@ enum NotificationService {
     /// 诊断页明确区分排班、数传计划、周会提醒，避免只数 shift- 而漏报。
     static func otherReminderDates() async -> (plan: Date?, meeting: Date?) {
         let requests = await center.pendingNotificationRequests()
-        func next(_ id: String) -> Date? {
-            requests.first(where: { $0.identifier == id })
-                .flatMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
-        }
-        return (plan: next("pass-plan"), meeting: next("meeting-mine"))
+        let nextPlan = requests.filter { $0.identifier == "pass-plan" || $0.identifier.hasPrefix("pass-plan-") }
+            .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
+            .min()
+        let nextMeeting = requests.first(where: { $0.identifier == "meeting-mine" })
+            .flatMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
+        return (plan: nextPlan, meeting: nextMeeting)
     }
 
     static let tasksCategory = "shift-tasks"

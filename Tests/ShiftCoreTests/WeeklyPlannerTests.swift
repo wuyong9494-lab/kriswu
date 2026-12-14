@@ -209,10 +209,5 @@ final class WeeklyPlannerTests: XCTestCase {
         let digest = WeeklyPlannerFormatter.wechatDigest(snapshot: snap, weekKey: wk, todayISO: today)
         XCTAssertTrue(digest.contains("部门周工作台"))
         XCTAssertTrue(digest.contains("计划完成率"))
-
-        let projected = WeeklyPlannerFormatter.projectedMeetingIssues(from: snap, weekKey: wk, todayISO: today)
-        XCTAssertFalse(projected.isEmpty)
-        XCTAssertTrue(projected.contains { $0.status == .open })
-        XCTAssertTrue(projected.contains { $0.status == .resolved })
     }
 }

@@ -410,20 +410,6 @@ public enum SchedulePatterns {
                 let holders = holdersByDay[day] ?? []
                 guard !holders.isEmpty else { continue }
                 var predicted: [String] = []
-                var deferredToday: Set<String> = []
-                for name in ordered(priority(run.state, model, day), day) where predicted.count < holders.count {
-                    if let why = blocked(name, day, run.state, leaveAware: leaveAware) {
-                        if why.leave {
-                            deferredToday.insert(name)
-                            if !deferredYesterday.contains(name) {
-                                run.deferrals.append(Deferral(day: day, name: name, reason: why.reason))
-                            }
-                        }
-                        continue
-                    }
-                    predicted.append(name)
-                }
-                deferredYesterday = deferredToday
                 if model == .weekly {
                     let wk = weekKey(day)
                     if plans[wk] == nil {
@@ -434,6 +420,34 @@ public enum SchedulePatterns {
                         plans[wk] = weekPlan(run.state, need, leaveAware: leaveAware)
                     }
                     predicted = plans[wk]?[day] ?? []
+                    if leaveAware {
+                        var deferredToday: Set<String> = []
+                        for name in ordered(priority(run.state, .recency, day), day) {
+                            if predicted.contains(name) { break }
+                            if let why = blocked(name, day, run.state, leaveAware: true), why.leave {
+                                deferredToday.insert(name)
+                                if !deferredYesterday.contains(name) {
+                                    run.deferrals.append(Deferral(day: day, name: name, reason: why.reason))
+                                }
+                            }
+                        }
+                        deferredYesterday = deferredToday
+                    }
+                } else {
+                    var deferredToday: Set<String> = []
+                    for name in ordered(priority(run.state, model, day), day) where predicted.count < holders.count {
+                        if let why = blocked(name, day, run.state, leaveAware: leaveAware) {
+                            if why.leave {
+                                deferredToday.insert(name)
+                                if !deferredYesterday.contains(name) {
+                                    run.deferrals.append(Deferral(day: day, name: name, reason: why.reason))
+                                }
+                            }
+                            continue
+                        }
+                        predicted.append(name)
+                    }
+                    deferredYesterday = deferredToday
                 }
                 // 网站标了「固定」的日子是手动指定的：照常记下谁值了，但不算猜对猜错
                 if fixedDays.contains(day) {
@@ -840,6 +854,129 @@ extension SchedulePatterns {
             }
         }
         return result.sorted { ($0.day, $0.duty) < ($1.day, $1.duty) }
+    }
+
+    // MARK: - 个人遥测轮次（分线感知、绝不返回过去日期）
+
+    public struct TurnInfo: Equatable, Sendable {
+        public var name: String
+        /// 所在轮转线（如「研发」「生产」；单线时为 nil）
+        public var line: String?
+        /// 下一次遥测日期（已排或推算；必 >= today）
+        public var nextDay: DayKey?
+        /// true = 网站已正式排好；false = 算法推算
+        public var scheduled: Bool
+        /// 排在自己前面的人（同线优先，不含自己）
+        public var aheadInLine: [String]
+        /// 总计排在前面的人数
+        public var peopleAhead: Int
+        /// 模型历史命中率（0...1）
+        public var confidence: Double
+        /// 队列总人数（同线人数或全局人数）
+        public var poolSize: Int
+
+        public init(name: String, line: String? = nil, nextDay: DayKey? = nil, scheduled: Bool = false,
+                    aheadInLine: [String] = [], peopleAhead: Int = 0, confidence: Double = 0, poolSize: Int = 0) {
+            self.name = name
+            self.line = line
+            self.nextDay = nextDay
+            self.scheduled = scheduled
+            self.aheadInLine = aheadInLine
+            self.peopleAhead = peopleAhead
+            self.confidence = confidence
+            self.poolSize = poolSize
+        }
+    }
+
+    /// 针对单个人的分线遥测轮次查询：
+    /// 1) 优先取网站已排好的、日期 >= today 的最早一次遥测（scheduled = true）
+    /// 2) 否则取 rotation.forecast 里日期 >= today 的最早预测日（scheduled = false）
+    /// 3) 按所在轮转线精确给出「前面还有谁」（aheadInLine），避免混算另一条线的人数
+    public static func turnInfo(for name: String, rotation: Rotation?, roster: Roster,
+                                today: DayKey, matcher: ShiftMatcher,
+                                people: [String: SiteAPI.Person] = [:]) -> TurnInfo? {
+        let scheduledDay = roster[name]?
+            .filter { $0.key >= today && isDutyPost($0.value, matcher: matcher) }
+            .keys.min()
+
+        var detectedLine: String?
+        if let rotation, !rotation.lineOrders.isEmpty {
+            detectedLine = rotation.lineOrders.first(where: { !$0.key.isEmpty && $0.value.contains(name) })?.key
+        }
+        if detectedLine == nil, let cat = people[name]?.category {
+            if cat.contains("研") { detectedLine = "研发" }
+            else if cat.contains("生") { detectedLine = "生产" }
+        }
+
+        let activeQueue: [String]
+        if let rotation {
+            if let line = detectedLine, let lineQueue = rotation.lineOrders[line], lineQueue.contains(name) {
+                activeQueue = lineQueue
+            } else {
+                activeQueue = rotation.order
+            }
+        } else {
+            activeQueue = []
+        }
+
+        let nextDay: DayKey?
+        let scheduled: Bool
+        if let scheduledDay {
+            nextDay = scheduledDay
+            scheduled = true
+        } else if let forecastDay = rotation?.forecast.first(where: { $0.day >= today && $0.name == name })?.day {
+            nextDay = forecastDay
+            scheduled = false
+        } else {
+            nextDay = nil
+            scheduled = false
+        }
+
+        guard nextDay != nil || activeQueue.contains(name) else { return nil }
+
+        var ahead: [String] = []
+        if let nextDay, scheduled {
+            let sameLinePool = Set(activeQueue)
+            var d = today
+            var steps = 0
+            while d < nextDay && steps < 45 {
+                steps += 1
+                var dayHolders: [String] = []
+                for (person, history) in roster where person != name && isDutyPost(history[d] ?? "", matcher: matcher) {
+                    if sameLinePool.isEmpty || sameLinePool.contains(person) {
+                        dayHolders.append(person)
+                    }
+                }
+                for p in dayHolders.sorted() where !ahead.contains(p) {
+                    ahead.append(p)
+                }
+                d = d.adding(days: 1, calendar: .dayMath)
+            }
+        } else if let idx = activeQueue.firstIndex(of: name) {
+            ahead = Array(activeQueue.prefix(idx))
+        }
+
+        let confidence: Double
+        if let rotation {
+            if let line = detectedLine, let stat = rotation.perLine[line], stat.count == 2, stat[0] > 0 {
+                confidence = Double(stat[1]) / Double(stat[0])
+            } else {
+                confidence = rotation.rate
+            }
+        } else {
+            confidence = 0
+        }
+
+        return TurnInfo(
+            name: name,
+            line: detectedLine,
+            nextDay: nextDay,
+            scheduled: scheduled,
+            aheadInLine: ahead,
+            peopleAhead: ahead.count,
+            confidence: confidence,
+            poolSize: activeQueue.count
+        )
     }
 }
 

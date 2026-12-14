@@ -13,7 +13,7 @@ enum TodayCard: String, CaseIterable, Identifiable {
         case .dutyInsight: return "下次遥测、排班预警"
         case .tasks: return "今天的清单"
         case .changes: return "最近的排班变动"
-        case .meeting: return "部门周工作台 / 周会"
+        case .meeting: return "部门周工作台"
         case .stats: return "本月数字、常用功能"
         case .games: return "小游戏"
         case .favorites: return "收藏的同事"
@@ -95,9 +95,9 @@ struct TodayLayoutView: View {
                     .padding(.vertical, 2)
                 }
                 .onMove { from, to in
-                    var order = store.settings.todayCards.map(\.rawValue)
-                    order.move(fromOffsets: from, toOffset: to)
-                    store.settings.todayCardOrder = order
+                    var visible = cards.map(\.rawValue)
+                    visible.move(fromOffsets: from, toOffset: to)
+                    store.settings.todayCardOrder = visible + [TodayCard.games.rawValue]
                 }
             } header: {
                 Text("显示的卡片 \(cards.filter { !store.settings.hiddenTodayCards.contains($0.rawValue) }.count)/\(cards.count)")
@@ -135,13 +135,13 @@ struct TodayLayoutView: View {
     }
 
     private func moveCard(_ card: TodayCard, delta: Int) {
-        var order = store.settings.todayCards.map(\.rawValue)
-        guard let i = order.firstIndex(of: card.rawValue) else { return }
+        var visible = cards.map(\.rawValue)
+        guard let i = visible.firstIndex(of: card.rawValue) else { return }
         let target = i + delta
-        guard order.indices.contains(target) else { return }
+        guard visible.indices.contains(target) else { return }
         withAnimation(DS.Motion.snappy) {
-            order.swapAt(i, target)
-            store.settings.todayCardOrder = order
+            visible.swapAt(i, target)
+            store.settings.todayCardOrder = visible + [TodayCard.games.rawValue]
         }
     }
 

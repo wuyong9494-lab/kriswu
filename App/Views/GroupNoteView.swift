@@ -1,40 +1,107 @@
 import SwiftUI
 
 /// 组别说明：要做的事一条一行（网站上用「●」隔开的、「1. 2. 3.」编号的都拆开），
-/// 电脑版表格右边那列的注意事项单独一块；太长时先显示前几条，点「展开全部」看完。
+/// 电脑版表格右边那列的注意事项单独一块；太长时先显示前几条，点「展开全部」看完；
+/// 48 小时内发生实质变动时，支持行级新增/修改/删除高亮并展示「刚更新」徽标。
 struct GroupNoteView: View {
     /// 一天几个组时写上是哪个组
     let group: String?
     let note: String
     /// 注意事项那一块的底色（今天页的彩色卡片上用半透明白色）
     var cautionBackground: Color = Color.secondary.opacity(0.12)
+    /// 上一次变动前的原文（用于行级 diff 高亮）
+    var previousNote: String? = nil
+    /// 最近一次变动时间（48 小时内显示「刚更新」与 diff 标记）
+    var changedAt: Date? = nil
+    /// 在亮色/深色 hero 卡片上时设为 true，让 diff 配色在彩色背景上也清晰
+    var onDarkCard: Bool = false
     @State private var expanded = false
 
     private static let workPreview = 4
     private static let cautionPreview = 2
 
+    init(
+        group: String?,
+        note: String,
+        cautionBackground: Color = Color.secondary.opacity(0.12),
+        previousNote: String? = nil,
+        changedAt: Date? = nil,
+        onDarkCard: Bool = false
+    ) {
+        self.group = group
+        self.note = note
+        self.cautionBackground = cautionBackground
+        self.previousNote = previousNote
+        self.changedAt = changedAt
+        self.onDarkCard = onDarkCard
+    }
+
+    init(text: String, previousText: String? = nil, changedAt: Date? = nil) {
+        self.init(group: nil, note: text, previousNote: previousText, changedAt: changedAt)
+    }
+
+    private var isRecentlyChanged: Bool {
+        guard let previousNote, previousNote != note else { return false }
+        guard let changedAt else { return true }
+        return Date().timeIntervalSince(changedAt) <= 48 * 3600
+    }
+
     var body: some View {
+        let showDiff = isRecentlyChanged
         let parts = GroupNotes.split(note)
-        let work = GroupNotes.displayLines(parts.work)
-        let caution = parts.caution.map(GroupNotes.displayLines) ?? []
-        let long = work.count > Self.workPreview || caution.count > Self.cautionPreview
-        let shownWork = expanded ? work : Array(work.prefix(Self.workPreview))
-        let shownCaution = expanded ? caution : Array(caution.prefix(Self.cautionPreview))
+        let prevParts = showDiff ? previousNote.map(GroupNotes.split) : nil
+
+        let workDiffs: [GroupNoteDiffLine] = {
+            if showDiff, let prevWork = prevParts?.work {
+                return GroupNotes.diff(old: prevWork, new: parts.work)
+            }
+            return GroupNotes.displayLines(parts.work).map { GroupNoteDiffLine(kind: .unchanged, text: $0) }
+        }()
+        let cautionDiffs: [GroupNoteDiffLine] = {
+            let cur = parts.caution ?? ""
+            if cur.isEmpty && (prevParts?.caution ?? "").isEmpty { return [] }
+            if showDiff, let prevC = prevParts?.caution, !prevC.isEmpty || !cur.isEmpty {
+                return GroupNotes.diff(old: prevC, new: cur)
+            }
+            return parts.caution.map(GroupNotes.displayLines)?.map { GroupNoteDiffLine(kind: .unchanged, text: $0) } ?? []
+        }()
+
+        let hasActualDiff = showDiff && (workDiffs.contains { $0.kind != .unchanged } || cautionDiffs.contains { $0.kind != .unchanged })
+        let long = workDiffs.count > Self.workPreview || cautionDiffs.count > Self.cautionPreview
+        let shownWork = expanded ? workDiffs : Array(workDiffs.prefix(Self.workPreview))
+        let shownCaution = expanded ? cautionDiffs : Array(cautionDiffs.prefix(Self.cautionPreview))
+
         VStack(alignment: .leading, spacing: DS.Space.xs) {
-            if let group { Text(group).font(DS.Font.headline) }
-            if !shownWork.isEmpty { lines(shownWork) }
+            if group != nil || hasActualDiff {
+                HStack(spacing: 6) {
+                    if let group {
+                        Text(group).font(DS.Font.headline)
+                    }
+                    if hasActualDiff {
+                        Text("刚更新")
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background((onDarkCard ? Color.white.opacity(0.24) : DS.Palette.success.opacity(0.16)), in: Capsule())
+                            .foregroundStyle(onDarkCard ? Color.white : DS.Palette.success)
+                    }
+                }
+            }
+            if !shownWork.isEmpty {
+                diffLines(shownWork)
+            }
             if !shownCaution.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     Label("注意事项", systemImage: "exclamationmark.triangle.fill")
                         .font(DS.Font.caption.weight(.semibold))
-                    lines(shownCaution)
+                    diffLines(shownCaution)
                 }
                 .padding(DS.Space.xs)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(cautionBackground, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
             }
             if long {
-                Button(expanded ? "收起" : "展开全部（\(work.count + caution.count) 条）") {
+                Button(expanded ? "收起" : "展开全部（\(workDiffs.count + cautionDiffs.count) 条）") {
                     withAnimation(DS.Motion.spring) { expanded.toggle() }
                 }
                 .font(DS.Font.caption.weight(.semibold))
@@ -44,12 +111,65 @@ struct GroupNoteView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func lines(_ items: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, line in
-                Text(line)
-                    .font(DS.Font.body)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func diffLines(_ items: [GroupNoteDiffLine]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                switch item.kind {
+                case .unchanged:
+                    Text(item.text)
+                        .font(DS.Font.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .added:
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text("+")
+                            .font(.caption.weight(.heavy).monospaced())
+                            .foregroundStyle(onDarkCard ? Color.green.opacity(0.95) : DS.Palette.success)
+                        Text(item.text)
+                            .font(DS.Font.body.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((onDarkCard ? Color.green.opacity(0.22) : DS.Palette.success.opacity(0.12)),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                case .changed:
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text("~")
+                                .font(.caption.weight(.heavy).monospaced())
+                                .foregroundStyle(onDarkCard ? Color.yellow : DS.Palette.warning)
+                            Text(item.text)
+                                .font(DS.Font.body.weight(.medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let old = item.previousText, !old.isEmpty {
+                            Text("原：\(old)")
+                                .font(.caption2)
+                                .foregroundStyle(onDarkCard ? Color.white.opacity(0.72) : Color.secondary)
+                                .strikethrough()
+                                .padding(.leading, 14)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((onDarkCard ? Color.orange.opacity(0.24) : DS.Palette.warning.opacity(0.12)),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                case .removed:
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text("-")
+                            .font(.caption.weight(.heavy).monospaced())
+                            .foregroundStyle(onDarkCard ? Color.white.opacity(0.6) : DS.Palette.danger.opacity(0.8))
+                        Text(item.text)
+                            .font(.caption)
+                            .strikethrough()
+                            .foregroundStyle(onDarkCard ? Color.white.opacity(0.62) : Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                }
             }
         }
     }

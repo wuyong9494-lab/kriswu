@@ -155,15 +155,20 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
 
         var html = try await settledHTML(webView)
 
-        // 打开的是登录页：用设置里的账号密码自动登录，再回到排班页面
+        // 打开的是登录页：用设置里的账号密码自动登录，轮询离开登录页后再回到目标排班地址
         if HTMLText.looksLikeLoginPage(html), !username.isEmpty, !password.isEmpty {
             let submitted = (try? await webView.callAsyncJavaScript(
                 Self.autoLoginScript, arguments: ["u": username, "p": password], in: nil, contentWorld: .page)) as? Bool ?? false
             if submitted {
-                try await Task.sleep(nanoseconds: 3_000_000_000)
+                // 轮询等待登录跳转或表单消失（最多 6 秒，比盲等 3 秒更快且更稳）
+                for _ in 0..<15 where !outOfTime && !Task.isCancelled {
+                    try await Task.sleep(nanoseconds: 400_000_000)
+                    let probe = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
+                    if !probe.isEmpty && !HTMLText.looksLikeLoginPage(probe) { break }
+                }
                 _ = try? await webView.callAsyncJavaScript(
-                    "location.assign(target); return true;", arguments: ["target": url.absoluteString], in: nil, contentWorld: .page)
-                try await Task.sleep(nanoseconds: 1_000_000_000)
+                    "if (location.href !== target) location.assign(target); return true;",
+                    arguments: ["target": url.absoluteString], in: nil, contentWorld: .page)
                 html = try await settledHTML(webView)
             }
         }
@@ -194,7 +199,20 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
                 }
             }
         }
-        let allCaptured = extraHTML.isEmpty ? captured : await capturedRequests(webView)
+        // 合并初始页与翻页后的抓包记录（避免翻页冲掉初始抓到的人员表/公告/我的分工接口）
+        let allCaptured: [CapturedRequest]
+        if extraHTML.isEmpty {
+            allCaptured = captured
+        } else {
+            let after = await capturedRequests(webView)
+            var seen = Set<String>()
+            var merged: [CapturedRequest] = []
+            for req in captured + after {
+                let dedupKey = "\(req.method)|\(req.url)|\(req.requestBody ?? "")|\(req.body.count)"
+                if seen.insert(dedupKey).inserted { merged.append(req) }
+            }
+            allCaptured = merged
+        }
         let extraReplies = await send(afterTabs(allCaptured), in: webView).map { $0.reply }
         return Page(html: html, captured: allCaptured, replies: replies, replyRequests: sent.map { $0.request },
                     extraHTML: extraHTML, extraReplies: extraReplies,
@@ -270,7 +288,7 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
     return true;
     """
 
-    /// 在网页最开始注入：包装 fetch 和 XMLHttpRequest，记下返回 JSON 的请求（最多 50 条，存在页面内存里）。
+    /// 在网页最开始注入：包装 fetch 和 XMLHttpRequest，记下返回 JSON 的请求（最多 150 条，存在页面内存里）。
     private static let spyScript = """
     (function () {
       if (window.__shiftSpy) return;
@@ -279,7 +297,7 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
         try {
           if (typeof e.body === 'string' && e.body.length < 500000 && /^\\s*[\\[{]/.test(e.body)) {
             log.push(e);
-            if (log.length > 50) log.shift();
+            if (log.length > 150) log.shift();
           }
         } catch (_) {}
       };

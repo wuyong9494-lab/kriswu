@@ -80,11 +80,14 @@ public struct CapturedRequest: Codable, Hashable, Sendable {
 /// 支持 2026-10-05、2026/10/05、20261005，以及 10 位秒 / 13 位毫秒时间戳。
 public enum DateShifter {
     private static let patterns: [(NSRegularExpression, Kind)] = [
-        (try! NSRegularExpression(pattern: #"(?<!\d)(20\d{2})([-/])(\d{1,2})\2(\d{1,2})(?!\d)"#), .separated),
+        (try! NSRegularExpression(pattern: #"(?<!\d)(20\d{2})(-|/|%2[Ff])(\d{1,2})\2(\d{1,2})(?!\d)"#), .separated),
         (try! NSRegularExpression(pattern: #"(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)"#), .compact),
         (try! NSRegularExpression(pattern: #"(?<!\d)(1[5-9]\d{11})(?!\d)"#), .millis),
         (try! NSRegularExpression(pattern: #"(?<!\d)(1[5-9]\d{8})(?!\d)"#), .seconds),
     ]
+    private static let cacheBusterPrefix = try! NSRegularExpression(
+        pattern: #"(?:[?&]|["'])(?:_|_t|t|ts|timestamp|nocache|cb|v|nonce|reqTime|requestTime)(?:=|["']\s*:\s*["']?)$"#,
+        options: .caseInsensitive)
 
     private enum Kind { case separated, compact, millis, seconds }
 
@@ -99,12 +102,22 @@ public enum DateShifter {
             for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
                 out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
                 let whole = ns.substring(with: m.range)
-                out += replacement(for: m, in: ns, kind: kind, days: days, calendar: calendar) ?? whole
+                if (kind == .millis || kind == .seconds), isCacheBuster(before: m.range.location, in: ns) {
+                    out += whole
+                } else {
+                    out += replacement(for: m, in: ns, kind: kind, days: days, calendar: calendar) ?? whole
+                }
                 last = m.range.location + m.range.length
             }
             s = out + ns.substring(from: last)
         }
         return s
+    }
+
+    private static func isCacheBuster(before location: Int, in ns: NSString) -> Bool {
+        let start = max(0, location - 24)
+        let prefix = ns.substring(with: NSRange(location: start, length: location - start))
+        return cacheBusterPrefix.firstMatch(in: prefix, range: NSRange(prefix.startIndex..., in: prefix)) != nil
     }
 
     private static func replacement(for m: NSTextCheckingResult, in ns: NSString, kind: Kind, days: Int,
@@ -154,7 +167,7 @@ public enum JSONScheduleExtractor {
         return best
     }
 
-    /// JSON 里所有「对象数组」（每个对象拍平成 字段路径 → 文字）。
+    /// JSON 里所有「对象数组」（每个对象拍平成 字段路径 → 文字）。按键名排序遍历保证结果确定性。
     static func tables(in json: Any) -> [[[String: String]]] {
         var result: [[[String: String]]] = []
         func visit(_ value: Any) {
@@ -163,7 +176,9 @@ public enum JSONScheduleExtractor {
                 if !objects.isEmpty { result.append(objects.map { flatten($0) }) }
                 array.forEach(visit)
             } else if let dict = value as? [String: Any] {
-                dict.values.forEach(visit)
+                for key in dict.keys.sorted() {
+                    if let v = dict[key] { visit(v) }
+                }
             }
         }
         visit(json)
@@ -173,7 +188,8 @@ public enum JSONScheduleExtractor {
     /// {"date":"…","duty":{"group":"组A"},"tags":["组A","组E"]} → ["date": "…", "duty.group": "组A", "tags": "组A、组E"]
     static func flatten(_ dict: [String: Any], prefix: String = "") -> [String: String] {
         var out: [String: String] = [:]
-        for (k, v) in dict {
+        for k in dict.keys.sorted() {
+            guard let v = dict[k] else { continue }
             let key = prefix.isEmpty ? k : "\(prefix).\(k)"
             if let d = v as? [String: Any] {
                 out.merge(flatten(d, prefix: key)) { a, _ in a }
@@ -185,7 +201,9 @@ public enum JSONScheduleExtractor {
                 for case let d as [String: Any] in a {
                     for (sk, sv) in flatten(d, prefix: key) { merged[sk, default: []].append(sv) }
                 }
-                for (sk, values) in merged { out[sk] = values.joined(separator: "、") }
+                for sk in merged.keys.sorted() {
+                    if let values = merged[sk] { out[sk] = values.joined(separator: "、") }
+                }
             } else if let s = scalar(v) {
                 out[key] = s
             }

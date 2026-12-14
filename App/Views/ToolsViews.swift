@@ -1,169 +1,476 @@
 import Charts
 import SwiftUI
 
-// MARK: - 换班助手
+// MARK: - 换班助手 2.0
 
-/// 想把某天的班换出去：从全员排班里找那天有空、能替你的人。
+/// 想把某天的班换出去：默认定位到下一个未来班次，支持 30 天内班次快选与任意日期选择，
+/// 实时计算双向互换方案、负荷预警、一键复制/发微信/WuMind润色/记入账本。
 struct SwapHelperView: View {
     @EnvironmentObject private var store: AppStore
-    let day: DayKey
+    @State private var selectedDay: DayKey
+    @State private var fallbackPost: String = ""
+    @State private var selectedReturnDays: [String: DayKey?] = [:]
+    @State private var recordedCandidates: Set<String> = []
+
+    init(day: DayKey) {
+        _selectedDay = State(initialValue: day)
+    }
+
+    private var dateBinding: Binding<Date> {
+        Binding(
+            get: { selectedDay.date(calendar: .app, hour: 12) },
+            set: { newDate in
+                let d = DayKey(date: newDate, calendar: .app)
+                if d != selectedDay {
+                    Haptics.select()
+                    selectedDay = d
+                    selectedReturnDays = [:]
+                    recordedCandidates = []
+                }
+            }
+        )
+    }
+
+    /// 未来 30 天内我已排到实际岗位的日期（不含休息/请假/出差）
+    private var upcomingWorkDays: [(day: DayKey, post: String)] {
+        let today = DayKey.today
+        return (0...30).compactMap { offset in
+            let d = today.adding(days: offset)
+            guard let raw = store.shift(on: d), !DayRules.posts(raw, matcher: store.matcher).isEmpty else { return nil }
+            return (d, store.matcher.displayName(raw))
+        }
+    }
+
+    private var selectableFallbackPosts: [String] {
+        ["组A", "组B", "组C", "组D", "组E", "遥测", "调度"]
+    }
 
     var body: some View {
-        let myPost = store.shift(on: day) ?? ""
-        let list = SwapFinder.candidates(day: day, myPost: myPost, mine: store.mySchedule, roster: store.roster,
-                                         records: store.settings.swapRecords, matcher: store.matcher,
-                                         isMe: store.isMe, calendar: .app)
+        let today = DayKey.today
+        let rawMyPost = store.shift(on: selectedDay) ?? ""
+        let hasAssignedPost = !DayRules.posts(rawMyPost, matcher: store.matcher).isEmpty
+        let effectivePost = hasAssignedPost ? rawMyPost : fallbackPost
+        let postDisplay = store.matcher.displayName(effectivePost)
+        let isToday = selectedDay == today
+        let isPast = selectedDay < today
+        let isUnpublished = !store.publishedDays.isEmpty && !store.publishedDays.contains(selectedDay)
+
+        let candidates: [SwapCandidate] = effectivePost.isEmpty ? [] : SwapFinder.candidates(
+            day: selectedDay,
+            myPost: effectivePost,
+            mine: store.mySchedule,
+            roster: store.roster,
+            records: store.settings.swapRecords,
+            matcher: store.matcher,
+            isMe: store.isMe,
+            calendar: .app,
+            today: today,
+            publishedDays: store.publishedDays,
+            profiles: Array(store.settings.profiles.values),
+            sitePeople: store.settings.sitePeople
+        )
+        let ranked: [DutyIntelligenceEngine.SwapAdvice] = DutyIntelligenceEngine.recommendSwaps(
+            day: selectedDay,
+            myPostDisplay: postDisplay,
+            candidates: candidates,
+            roster: store.roster,
+            matcher: store.matcher,
+            topCount: max(candidates.count, 1)
+        )
+
         List {
+            // 1. 换班日期与班次选择器
             Section {
-                LabeledContent("日期", value: day.dateText)
-                LabeledContent("班次", value: store.matcher.displayName(myPost))
-                LabeledContent("可替班", value: "\(list.count) 人")
-            } footer: {
-                Text("找的是那天没排岗位（没排班、休息）的人；那天调休、请假、出差的，和刚值完遥测还在休息的不算。"
-                     + (WorkloadCounter.isDuty(store.matcher.displayName(myPost)) ? "遥测只找值过遥测、第二天没班的人。" : "")
-                     + "欠你班的、和你换过的、以后有班正好能换回来的排在前面。")
-            }
-            Section {
-                NavigationLink("这些规则从哪来？看规则说明") { RulesExplainView() }
-                    .font(.footnote)
-            }
-            if store.roster.isEmpty {
-                Text("还没有全员排班数据，先同步一次。").foregroundStyle(.secondary)
-                SyncNowButton(source: "找人换班")
-            } else if list.isEmpty {
-                Text("那天没找到合适的人。").foregroundStyle(.secondary)
-            } else {
-                let adviceList = DutyIntelligenceEngine.recommendSwaps(
-                    day: day,
-                    myPostDisplay: store.matcher.displayName(myPost),
-                    candidates: list,
-                    roster: store.roster,
-                    matcher: store.matcher,
-                    topCount: 3
-                )
-                if !adviceList.isEmpty {
-                    Section {
-                        ForEach(adviceList) { advice in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 8) {
-                                    Avatar(name: advice.candidate.name, size: 30)
-                                    Text(advice.candidate.name)
-                                        .font(DS.Font.headline)
-                                    Spacer()
-                                    Text("匹配度 \(advice.matchScore)%")
-                                        .font(.caption2.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(DS.Palette.accent)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(DS.Palette.accentSoft, in: Capsule())
-                                }
-                                Text(advice.summaryReason)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                HStack(spacing: DS.Space.s) {
+                if !upcomingWorkDays.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("快选未来 30 天我的班次")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(upcomingWorkDays, id: \.day) { item in
+                                    let active = item.day == selectedDay
+                                    let isTodayChip = item.day == today
                                     Button {
-                                        UIPasteboard.general.string = advice.messageText
-                                        Haptics.success()
-                                        ToastCenter.shared.show("已复制推荐话术，去微信发给\(advice.candidate.name)", style: .success)
-                                    } label: {
-                                        Label("复制推荐话术", systemImage: "doc.on.doc")
-                                    }
-                                    if !AppAccountManager.shared.isExternalRestricted {
-                                        Button {
-                                            Haptics.tap()
-                                            let prompt = "请帮我将下面这段换班请求润色得更礼貌自然、简明不客套（只输出最终微信消息）：\n\n\(advice.messageText)"
-                                            WuMindStore.shared.handoffDutyDraftToWuMind(prompt)
-                                        } label: {
-                                            Label("WuMind 润色", systemImage: "sparkles")
+                                        Haptics.select()
+                                        withAnimation(DS.Motion.snappy) {
+                                            selectedDay = item.day
+                                            selectedReturnDays = [:]
+                                            recordedCandidates = []
                                         }
-                                        .accessibilityIdentifier("duty.swap.wumind.\(advice.candidate.name)")
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(isTodayChip ? "今天 · \(item.day.month)/\(item.day.day)" : "\(item.day.month)/\(item.day.day) \(item.day.weekdayText)")
+                                                .font(.caption2.weight(.semibold))
+                                            Text(item.post)
+                                                .font(.caption.weight(.bold))
+                                        }
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 7)
+                                        .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken,
+                                                    in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                                        .foregroundStyle(active ? Color.white : Color.primary)
                                     }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("duty.swap.dayChip.\(item.day.description)")
                                 }
-                                .font(.caption)
-                                .buttonStyle(.bordered)
                             }
                             .padding(.vertical, 2)
                         }
-                    } header: {
-                        Text("智能优先推荐（综合欠班 · 互换 · 本月均衡度）")
                     }
-                    .accessibilityIdentifier("duty.swap.recommendations")
+                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                }
+
+                DatePicker(
+                    "选择换班日期",
+                    selection: dateBinding,
+                    in: today.date(calendar: .app, hour: 0)...,
+                    displayedComponents: .date
+                )
+                .environment(\.locale, Locale(identifier: "zh_CN"))
+                .accessibilityIdentifier("duty.swap.datePicker")
+
+                if hasAssignedPost {
+                    LabeledContent("我的班次", value: postDisplay)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("该日暂未分配岗位")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("预选岗位以提前沟通")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(selectableFallbackPosts, id: \.self) { p in
+                                    let active = fallbackPost == p
+                                    Button {
+                                        Haptics.select()
+                                        fallbackPost = p
+                                    } label: {
+                                        Text(p)
+                                            .font(.caption.weight(active ? .bold : .medium))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
+                                            .foregroundStyle(active ? Color.white : Color.primary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                LabeledContent("可替班人选", value: "\(ranked.count) 人")
+            } header: {
+                Text("选择要换出去的班")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if isToday || isPast {
+                        Text("⚠️ 今天可能已开始值班，建议点上方日期条切换到明天或后续班次。")
+                            .foregroundStyle(DS.Palette.warning)
+                    }
+                    if isUnpublished {
+                        Text("ℹ️ 该日官网尚未正式发布排班，以下按近期在岗成员供提前预约沟通。")
+                            .foregroundStyle(DS.Palette.info)
+                    }
+                    Text("自动排除当日在班/调休/请假/出差/未入职/领导及刚值完遥测的休息期；"
+                         + (WorkloadCounter.isDuty(postDisplay) ? "遥测严格校验资历且前后连班无冲突；" : "")
+                         + (postDisplay.contains("调度") ? "调度优先匹配值过调度的同事；" : "")
+                         + "综合欠班、双向互换与近 30 天负荷统一排序。")
                 }
             }
-            if !list.isEmpty {
-                Section("全部可替班人选（\(list.count)）") {
-                    ForEach(list, id: \.name) { c in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Avatar(name: c.name, size: 32)
-                                Text(c.name).font(DS.Font.headline)
-                                Text(c.thatDay).font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Text("本月已上 \(c.recentWork) 天").font(.caption).foregroundStyle(.secondary)
-                            }
-                            if !c.reasons.isEmpty {
-                                Text(c.reasons.joined(separator: " · ")).font(.subheadline)
-                                    .foregroundStyle(c.owesMe > 0 ? Color.green : Color.primary)
-                            }
-                            if !c.returnDays.isEmpty {
-                                Text("可以换回来的日子：" + c.returnDays.map { "\($0.dateText) \(store.roster[c.name]?[$0].map(store.matcher.displayName) ?? "")" }
-                                    .joined(separator: "、"))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            let request = requestText(to: c.name, myPost: myPost, returnDays: c.returnDays)
-                            HStack(spacing: DS.Space.s) {
-                                Button {
-                                    UIPasteboard.general.string = request
-                                    Haptics.success()
-                                    ToastCenter.shared.show("已复制，去微信粘贴发给\(c.name)", style: .success)
-                                } label: { Label("复制请求", systemImage: "doc.on.doc") }
-                                ShareLink(item: request) { Label("发给他", systemImage: "square.and.arrow.up") }
-                            }
-                            .font(.caption)
-                            .buttonStyle(.bordered)
-                            .padding(.top, 2)
-                        }
-                        .padding(.vertical, 2)
+
+            // 2. 统一智能排序候选列表（Top 3 带金色最优推荐徽标，彻底消除双列表重复）
+            if store.roster.isEmpty {
+                Section {
+                    AppEmptyStateCard(
+                        icon: "person.2",
+                        title: "还没有全员排班数据",
+                        message: "同步一次全员排班即可智能推荐可替班同事。"
+                    )
+                    SyncNowButton(source: "找人换班")
+                }
+            } else if effectivePost.isEmpty {
+                Section {
+                    Text("上方选择一个预演岗位（例如「遥测」或「组A」），即可提前筛选可替班同事。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else if ranked.isEmpty {
+                Section {
+                    AppEmptyStateCard(
+                        icon: "person.crop.circle.badge.exclamationmark",
+                        title: "\(selectedDay.dateText) 暂无合适人选",
+                        message: "可能当日大家都有岗位、请假出差或处于遥测休息期，可尝试切换其他日期。"
+                    )
+                }
+            } else {
+                Section {
+                    ForEach(ranked) { advice in
+                        swapCandidateCard(advice: advice, postDisplay: postDisplay)
                     }
+                } header: {
+                    Text("推荐替班人选（共 \(ranked.count) 人 · 综合欠班/互换/30天均衡）")
+                }
+                .accessibilityIdentifier("duty.swap.recommendations")
+            }
+
+            Section {
+                NavigationLink { SwapLedgerView() } label: {
+                    Label("打开换班账本", systemImage: "book.closed")
+                }
+                NavigationLink { RulesExplainView() } label: {
+                    Label("查看换班与休息规则说明", systemImage: "text.book.closed")
                 }
             }
         }
         .appList()
         .navigationTitle("找人换班")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if fallbackPost.isEmpty {
+                fallbackPost = "组A"
+            }
+        }
     }
 
-    /// 发给同事的换班请求：哪天、什么班，能换回来就写上哪天
-    private func requestText(to name: String, myPost: String, returnDays: [DayKey]) -> String {
-        let post = store.matcher.displayName(myPost)
-        let what = "我 \(day.month)月\(day.day)日（\(day.weekdayText)）" + (post.isEmpty ? "有班" : "排了「\(post)」")
-        let back: String
-        if let r = returnDays.first {
-            let theirs = store.roster[name]?[r].map(store.matcher.displayName) ?? ""
-            back = "我可以 \(r.month)月\(r.day)日（\(r.weekdayText)）替你" + (theirs.isEmpty ? "" : "的「\(theirs)」") + "换回来"
-        } else {
-            back = "以后你想换班我来补"
+    @ViewBuilder
+    private func swapCandidateCard(advice: DutyIntelligenceEngine.SwapAdvice, postDisplay: String) -> some View {
+        let c = advice.candidate
+        let chosenReturn: DayKey? = {
+            if let explicit = selectedReturnDays[c.name] { return explicit }
+            return c.returnDays.first
+        }()
+        let returnPost = chosenReturn.flatMap { store.roster[c.name]?[$0].map(store.matcher.displayName) }
+        let message = DutyIntelligenceEngine.buildSwapMessage(
+            day: selectedDay,
+            myPostDisplay: postDisplay,
+            candidateName: c.name,
+            returnDay: chosenReturn,
+            returnPostDisplay: returnPost
+        )
+        let alreadyRecorded = recordedCandidates.contains(c.name)
+
+        VStack(alignment: .leading, spacing: 8) {
+            // 头部：点击头像/名字查看对方排班
+            NavigationLink {
+                MemberScheduleView(name: c.name)
+            } label: {
+                HStack(spacing: 10) {
+                    Avatar(name: c.name, size: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(c.name)
+                                .font(DS.Font.headline)
+                                .foregroundStyle(.primary)
+                            if advice.isTopPick {
+                                Label("最优推荐", systemImage: "star.fill")
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.18), in: Capsule())
+                                    .foregroundStyle(Color.orange)
+                            }
+                            Text(c.thatDay)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("近30天 \(c.recentWork)天班 · \(c.recentDutyCount)次遥测")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Text("\(advice.matchScore)%")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(advice.isTopPick ? DS.Palette.accent : .secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background((advice.isTopPick ? DS.Palette.accentSoft : DS.Palette.surfaceSunken), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+
+            // 推荐理由 & 连班预警
+            HStack(spacing: 6) {
+                Text(advice.summaryReason)
+                    .font(.caption)
+                    .foregroundStyle(c.owesMe > 0 ? DS.Palette.success : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            if let warning = advice.streakWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DS.Palette.warning)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(DS.Palette.warning.opacity(0.14), in: Capsule())
+            }
+
+            // 双向互换日芯片选择器
+            if !c.returnDays.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("选定互换还班日（点选实时更新话术）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            let isOneWay = chosenReturn == nil
+                            Button {
+                                Haptics.select()
+                                selectedReturnDays[c.name] = .some(nil)
+                            } label: {
+                                Text("单向记账")
+                                    .font(.caption2.weight(isOneWay ? .bold : .medium))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(isOneWay ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
+                                    .foregroundStyle(isOneWay ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+
+                            ForEach(c.returnDays, id: \.self) { rDay in
+                                let active = chosenReturn == rDay
+                                let rPost = store.roster[c.name]?[rDay].map(store.matcher.displayName) ?? ""
+                                Button {
+                                    Haptics.select()
+                                    selectedReturnDays[c.name] = .some(rDay)
+                                } label: {
+                                    Text("\(rDay.month)/\(rDay.day) \(rDay.weekdayText)" + (rPost.isEmpty ? "" : " \(rPost)"))
+                                        .font(.caption2.weight(active ? .bold : .medium))
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
+                                        .foregroundStyle(active ? Color.white : Color.primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 话术预览框
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.primary.opacity(0.88))
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
+                .fixedSize(horizontal: false, vertical: true)
+
+            // 统一操作栏
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button {
+                        UIPasteboard.general.string = message
+                        Haptics.success()
+                        ToastCenter.shared.show("已复制换班话术，去微信发给\(c.name)", style: .success)
+                    } label: {
+                        Label("复制话术", systemImage: "doc.on.doc")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    ShareLink(item: message) {
+                        Label("发给同事", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if !AppAccountManager.shared.isExternalRestricted {
+                        Button {
+                            Haptics.tap()
+                            let prompt = "请帮我将下面这段换班请求润色得更礼貌自然、简明不客套（只输出最终微信消息）：\n\n\(message)"
+                            WuMindStore.shared.handoffDutyDraftToWuMind(prompt)
+                        } label: {
+                            Label("WuMind润色", systemImage: "sparkles")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("duty.swap.wumind.\(c.name)")
+                    }
+
+                    Button {
+                        recordSwap(candidate: c.name, postDisplay: postDisplay, returnDay: chosenReturn, returnPost: returnPost)
+                    } label: {
+                        Label(alreadyRecorded ? "已记账" : "记入账本", systemImage: alreadyRecorded ? "checkmark.circle.fill" : "book.closed")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(alreadyRecorded)
+                }
+            }
+            .font(.caption)
         }
-        return "\(name)你好，\(what)，想请你帮忙替一下，\(back)。方便的话回我一下，谢谢！"
+        .padding(.vertical, 4)
+    }
+
+    private func recordSwap(candidate: String, postDisplay: String, returnDay: DayKey?, returnPost: String?) {
+        Haptics.success()
+        var records = store.settings.swapRecords
+        let primary = SwapRecord(
+            day: selectedDay,
+            person: candidate,
+            myOld: postDisplay.isEmpty ? "班" : postDisplay,
+            myNew: "休息",
+            effect: -1,
+            manual: true
+        )
+        var toAdd = [primary]
+        if let returnDay {
+            let theirs = (returnPost?.isEmpty == false) ? returnPost! : "班"
+            toAdd.append(SwapRecord(
+                day: returnDay,
+                person: candidate,
+                myOld: "休息",
+                myNew: theirs,
+                effect: 1,
+                manual: true
+            ))
+        }
+        SwapLedger.merge(toAdd, into: &records)
+        store.settings.swapRecords = records
+        recordedCandidates.insert(candidate)
+        ToastCenter.shared.show(
+            returnDay == nil ? "已记入账本：\(candidate)替我上 \(selectedDay.dateText)" : "已记入双向互换（账本自动两清）",
+            style: .success
+        )
     }
 }
 
-// MARK: - 换班账本
+// MARK: - 换班账本 2.0
 
-/// 谁替我上过班、我替谁上过班：排班变动时自动记下，也可以手动记。
+/// 谁替我上过班、我替谁上过班：支持按「未还清 / 全部」筛选、单条结清/撤回与互换记账。
 struct SwapLedgerView: View {
     @EnvironmentObject private var store: AppStore
     @State private var adding = false
+    @State private var filter: Filter = .unsettled
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case unsettled = "未还清"
+        case all = "全部记录"
+        var id: String { rawValue }
+    }
 
     var body: some View {
         let records = store.settings.swapRecords
         let balances = SwapLedger.balances(records).filter { $0.value != 0 }
             .sorted { (abs($0.value), $1.key) > (abs($1.value), $0.key) }
+        let shownRecords = filter == .all ? records : records.filter { !$0.settled }
+
         List {
             if !records.isEmpty {
                 Section {
                     if balances.isEmpty {
-                        Text("班次已结清").foregroundStyle(.secondary)
+                        Label("所有换班班次已结清", systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(DS.Palette.success)
                     }
                     ForEach(balances, id: \.key) { name, value in
                         HStack {
@@ -171,34 +478,76 @@ struct SwapLedgerView: View {
                             Text(name).font(DS.Font.headline)
                             Spacer()
                             Text(value > 0 ? "欠你 \(value) 天" : "你欠 \(-value) 天")
-                                .foregroundStyle(value > 0 ? Color.green : Color.orange)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(value > 0 ? DS.Palette.success : Color.orange)
                             ConfirmButton(title: "还清", message: "和\(name)之间的换班记录都标成已还清。", role: nil) { settle(name) }
                                 .buttonStyle(.bordered)
+                                .controlSize(.small)
                         }
                     }
                 } header: {
                     Text("待还班次")
                 } footer: {
-                    Text("排班有变动时自动记：你原来的岗位现在是谁在上（他替你，你欠他），你新接的岗位原来是谁的（你替他，他欠你）；当天互换的算两清。不准的记录左滑删掉。")
+                    Text("同步发现变动时自动记录，也可在「找人换班」一键记账；支持左滑删除或右滑单条标为已还清。")
                 }
             }
-            Section("记录") {
-                if records.isEmpty {
-                    AppEmptyStateCard(icon: "book", title: "还没有换班记录", message: "同步发现的换班和手动记录会显示在这里。")
+
+            Section {
+                Picker("记录筛选", selection: $filter) {
+                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
                 }
-                ForEach(records) { r in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(r.day.dateText).font(.subheadline.bold())
-                            if r.manual { Text("手动").font(.caption2).foregroundStyle(.secondary) }
-                            if r.settled { Text("已还清").font(.caption2).foregroundStyle(.secondary) }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+
+                if shownRecords.isEmpty {
+                    AppEmptyStateCard(
+                        icon: "book",
+                        title: records.isEmpty ? "还没有换班记录" : "暂无未还清记录",
+                        message: records.isEmpty ? "同步发现的换班和手动记录会显示在这里。" : "切到「全部记录」可查看历史已还清条目。"
+                    )
+                }
+                ForEach(shownRecords) { r in
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(r.day.dateText).font(.subheadline.bold())
+                                if r.manual { Chip(text: "手动", color: .secondary) }
+                                if r.settled { Chip(text: "已还清", color: DS.Palette.success) }
+                            }
+                            Text(r.summary)
+                                .font(.subheadline)
+                                .foregroundStyle(r.settled ? .secondary : .primary)
                         }
-                        Text(r.summary).font(.subheadline).foregroundStyle(r.settled ? .secondary : .primary)
+                        Spacer(minLength: 4)
+                        Button {
+                            toggleSettled(r.id)
+                        } label: {
+                            Image(systemName: r.settled ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                                .font(.title3)
+                                .foregroundStyle(r.settled ? Color.secondary : DS.Palette.success)
+                                .accessibilityLabel(r.settled ? "标为未还清" : "标为已还清")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            toggleSettled(r.id)
+                        } label: {
+                            Label(r.settled ? "标为未还" : "标为已还", systemImage: r.settled ? "arrow.uturn.backward" : "checkmark")
+                        }
+                        .tint(r.settled ? .orange : .green)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            deleteRecord(r.id)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
                     }
                 }
-                .onDelete { offsets in
-                    store.settings.swapRecords.remove(atOffsets: offsets)
-                }
+            } header: {
+                Text("明细记录（\(shownRecords.count)）")
             }
         }
         .appList()
@@ -217,6 +566,20 @@ struct SwapLedgerView: View {
         var records = store.settings.swapRecords
         for i in records.indices where records[i].person == name { records[i].settled = true }
         store.settings.swapRecords = records
+        Haptics.success()
+    }
+
+    private func toggleSettled(_ id: UUID) {
+        var records = store.settings.swapRecords
+        if let idx = records.firstIndex(where: { $0.id == id }) {
+            records[idx].settled.toggle()
+            store.settings.swapRecords = records
+            Haptics.tap()
+        }
+    }
+
+    private func deleteRecord(_ id: UUID) {
+        store.settings.swapRecords.removeAll { $0.id == id }
     }
 }
 
@@ -225,16 +588,19 @@ private struct AddSwapView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var date = Date()
     @State private var person = ""
-    @State private var iCovered = true
+    @State private var swapMode: Int = 1   // 1 = 我替他, -1 = 他替我, 0 = 当天互换两清
+    @State private var customPost = ""
+
+    private let commonPosts = ["", "遥测", "调度", "组A", "组B", "组C", "组D", "组E"]
 
     var body: some View {
         NavigationStack {
             Form {
                 DatePicker("日期", selection: $date, displayedComponents: .date)
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
                 HStack {
                     TextField("同事名字", text: $person)
                         .accessibilityIdentifier("duty.swap.person")
-                    // 从全员名单里选，名字打错了账就对不上
                     if !store.roster.isEmpty {
                         Menu {
                             ForEach(store.roster.keys.filter { !store.isMe($0) }
@@ -246,9 +612,16 @@ private struct AddSwapView: View {
                         }
                     }
                 }
-                Picker("谁替谁", selection: $iCovered) {
-                    Text("我替他上了班").tag(true)
-                    Text("他替我上了班").tag(false)
+                Picker("岗位", selection: $customPost) {
+                    Text("自动按当日排班").tag("")
+                    ForEach(commonPosts.dropFirst(), id: \.self) { p in
+                        Text(p).tag(p)
+                    }
+                }
+                Picker("换班类型", selection: $swapMode) {
+                    Text("我替他上了班（他欠我 1 天）").tag(1)
+                    Text("他替我上了班（我欠他 1 天）").tag(-1)
+                    Text("当天互换岗位（两清）").tag(0)
                 }
                 .pickerStyle(.inline)
             }
@@ -263,10 +636,17 @@ private struct AddSwapView: View {
                                          accessibilityID: "duty.swap.save") {
                         let day = DayKey(date: date, calendar: .app)
                         let name = person.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let post = store.shift(on: day).map(store.matcher.displayName) ?? "班"
+                        let post = customPost.isEmpty ? (store.shift(on: day).map(store.matcher.displayName) ?? "班") : customPost
                         var records = store.settings.swapRecords
-                        records.append(SwapRecord(day: day, person: name, myOld: post, myNew: post,
-                                                  effect: iCovered ? 1 : -1, manual: true))
+                        records.append(SwapRecord(
+                            day: day,
+                            person: name,
+                            myOld: post,
+                            myNew: post,
+                            effect: swapMode,
+                            settled: swapMode == 0,
+                            manual: true
+                        ))
                         records.sort { ($0.day, $0.detected) > ($1.day, $1.detected) }
                         store.settings.swapRecords = records
                         dismiss()
@@ -350,7 +730,6 @@ struct YearStatsView: View {
         .appList()
         .navigationTitle("全年统计")
         .navigationBarTitleDisplayMode(.inline)
-        // 全年数据量大：换年份或全员排班更新时算一次，不在每次刷新界面时重算
         .task(id: "\(year)-\(store.dataRevision)") {
             let r = await store.workloadInBackground(year: year, month: nil)
             guard !Task.isCancelled else { return }
@@ -360,85 +739,198 @@ struct YearStatsView: View {
     }
 }
 
-// MARK: - 遥测轮转预测
+// MARK: - 遥测轮转雷达（异步计算，分线感知）
 
 struct DutyForecastView: View {
+    var embedded: Bool = false
     @EnvironmentObject private var store: AppStore
+    @State private var forecastList: [DutyForecast]? = nil
+    @State private var myTurn: AppStore.DutyTurn? = nil
 
     var body: some View {
         let today = DayKey.today
-        let list = combined(today: today)
         List {
-            if let turn = store.myDutyTurn() {
+            if let turn = myTurn {
                 Section {
-                    if turn.scheduled, let day = turn.day {
-                        LabeledContent("网站已排", value: day.dateText)
-                    } else {
-                        LabeledContent("前面还有", value: turn.ahead == 0 ? "下一个就是你" : "\(turn.ahead) 人（共 \(turn.total) 人轮）")
-                        if let day = turn.day { LabeledContent("大约", value: day.dateText) }
+                    VStack(alignment: .leading, spacing: DS.Space.s) {
+                        HStack(spacing: DS.Space.s) {
+                            IconBadge(icon: "antenna.radiowaves.left.and.right", color: DS.Palette.vivid[1], size: 42)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(turn.scheduled ? "网站已正式排班" : "遥测轮转雷达推算")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    if let line = turn.line {
+                                        Chip(text: "\(line)线", color: DS.Palette.vivid[1])
+                                    }
+                                    if !turn.scheduled && turn.confidence > 0 {
+                                        Chip(text: "命中率 \(Int((turn.confidence * 100).rounded()))%", color: DS.Palette.success)
+                                    }
+                                }
+                                if turn.scheduled, let day = turn.day {
+                                    Text(day == today ? "今天值遥测" : "\(day.dateText)（\(day.weekdayText)）")
+                                        .font(DS.Font.title)
+                                        .foregroundStyle(DS.Palette.accent)
+                                } else {
+                                    let head = turn.ahead == 0 ? "下一个就轮到你" : "前面还有 \(turn.ahead) 人"
+                                    Text(head + (turn.day.map { " · 约 \($0.month)/\($0.day)" } ?? ""))
+                                        .font(DS.Font.headline)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+
+                        if !turn.scheduled && !turn.aheadNames.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("排在你前面（共 \(turn.total) 人轮）")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(Array(turn.aheadNames.enumerated()), id: \.offset) { idx, person in
+                                            let awayTag = upcomingAwayTag(for: person, from: today)
+                                            NavigationLink {
+                                                MemberScheduleView(name: person)
+                                            } label: {
+                                                HStack(spacing: 6) {
+                                                    Text("\(idx + 1)")
+                                                        .font(.caption2.weight(.bold).monospacedDigit())
+                                                        .foregroundStyle(.secondary)
+                                                    Avatar(name: person, size: 22)
+                                                    Text(person)
+                                                        .font(.caption.weight(.semibold))
+                                                        .foregroundStyle(.primary)
+                                                    if let awayTag {
+                                                        Text(awayTag)
+                                                            .font(.caption2.weight(.semibold))
+                                                            .foregroundStyle(DS.Palette.warning)
+                                                    }
+                                                }
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 6)
+                                                .background(DS.Palette.surfaceSunken, in: Capsule())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    NavigationLink("看完整顺序和规律") { SchedulePatternsView() }
+                    .padding(.vertical, 4)
+
+                    NavigationLink("查看完整轮转顺序与命中率统计") { SchedulePatternsView() }
                 } header: {
-                    Text("按顺序推算（请假出差自动顺延）")
+                    Text("我的遥测雷达")
                 } footer: {
-                    Text("和今天页、小组件是同一个结果：网站排好的优先，没排的按排班规律推出的顺序推算（请假、出差、休息的跳过，回来后优先）。")
+                    Text("与今天页、锁屏小组件完全同步：官网已排优先，未排按分线轮转自动跳过请假、出差与休息日。")
                 }
             }
+
             Section {
-                ForEach(list.filter { !store.isMe($0.name) }, id: \.name) { row($0, today: today) }
+                if let list = forecastList {
+                    if list.isEmpty {
+                        AppEmptyStateCard(icon: "antenna.radiowaves.left.and.right", title: "暂无遥测记录", message: "同步全员排班后即可自动生成轮转顺序。")
+                    } else {
+                        ForEach(list, id: \.name) { item in
+                            NavigationLink {
+                                MemberScheduleView(name: item.name)
+                            } label: {
+                                row(item, today: today)
+                            }
+                        }
+                    }
+                } else {
+                    SkeletonRows(rows: 5)
+                }
             } header: {
-                Text("接下来大概轮到谁")
+                Text("全员轮转队列（按预计日期排序）")
             } footer: {
-                Text("和上面是同一个推算：网站排好的显示排好的日子，没排的按排班规律推出的顺序往下推（请假出差跳过）。只是估计，换班、指定日期都会打乱。")
+                Text("网站排好的直接显示具体日期，未排按当前轮转顺序推算；换班或人工指定会微调顺序。")
             }
         }
         .appList()
-        .navigationTitle("遥测轮转预测")
+        .navigationTitle(embedded ? "统计与洞察" : "遥测轮转雷达")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(store.dataRevision)-\(today)") {
+            await store.warmRotation()
+            let rot = store.dutyRotation(forecastDays: 60)
+            let roster = store.roster
+            let matcher = store.matcher
+            let turn = store.myDutyTurn(computeIfNeeded: true)
+            let computed = await Task.detached(priority: .userInitiated) {
+                var next: [String: DayKey] = [:]
+                for f in rot?.forecast ?? [] where next[f.name] == nil { next[f.name] = f.day }
+                let rawList = DutyForecaster.forecast(roster: roster, today: today, matcher: matcher, calendar: .app)
+                    .map { f -> DutyForecast in
+                        var copy = f
+                        copy.predicted = copy.scheduled ?? next[copy.name]
+                        return copy
+                    }
+                let never = DayKey(year: 9999, month: 12, day: 31)
+                return rawList.sorted { ($0.predicted ?? never, $0.name) < ($1.predicted ?? never, $1.name) }
+            }.value
+            guard !Task.isCancelled else { return }
+            self.myTurn = turn
+            self.forecastList = computed
+        }
     }
 
-    /// 次数、上次值班用历史统计；下一次用和今天页一样的轮转推算（不再用「上次 + 间隔」另一套）
-    private func combined(today: DayKey) -> [DutyForecast] {
-        var next: [String: DayKey] = [:]
-        for f in store.dutyRotation(forecastDays: 60)?.forecast ?? [] where next[f.name] == nil { next[f.name] = f.day }
-        let list = DutyForecaster.forecast(roster: store.roster, today: today, matcher: store.matcher, calendar: .app)
-            .map { f -> DutyForecast in
-                var f = f
-                f.predicted = f.scheduled ?? next[f.name]
-                return f
-            }
-        let never = DayKey(year: 9999, month: 12, day: 31)
-        return list.sorted { ($0.predicted ?? never, $0.name) < ($1.predicted ?? never, $1.name) }
+    private func upcomingAwayTag(for name: String, from today: DayKey) -> String? {
+        guard let history = store.roster[name] else { return nil }
+        for offset in 0...6 {
+            let d = today.adding(days: offset)
+            guard let raw = history[d] else { continue }
+            let parts = DayRules.parts(raw, matcher: store.matcher)
+            if parts.contains(.trip) { return "近期出差" }
+            if parts.contains(.leave) { return "近期请假" }
+        }
+        return nil
     }
 
     private func row(_ f: DutyForecast, today: DayKey) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        let isMe = store.isMe(f.name)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
                 Avatar(name: f.name, size: 28)
-                Text(f.name).font(DS.Font.headline)
+                Text(f.name)
+                    .font(DS.Font.headline)
+                    .foregroundStyle(isMe ? DS.Palette.accent : Color.primary)
+                if isMe {
+                    Chip(text: "我", color: DS.Palette.accent)
+                }
                 Spacer()
                 if let s = f.scheduled {
-                    Text("已排 \(s.dateText)").foregroundStyle(Color.accentColor)
+                    Text(s == today ? "今天已排" : "已排 \(s.dateText)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.Palette.accent)
                 } else if let p = f.predicted {
                     Text("约 \(p.dateText)")
+                        .font(.subheadline)
                 } else {
                     Text("推算不出").foregroundStyle(.secondary)
                 }
             }
-            Text("共 \(f.count) 次" + (f.last.map { " · 上次 \($0.dateText)" } ?? "")
-                 + (f.interval.map { " · 大约每 \($0) 天一次" } ?? ""))
+            Text("历史 \(f.count) 次" + (f.last.map { " · 上次 \($0.dateText)" } ?? "")
+                 + (f.interval.map { " · 约每 \($0) 天一次" } ?? ""))
                 .font(.caption).foregroundStyle(.secondary)
         }
+        .padding(.vertical, 2)
     }
 }
 
-// MARK: - 待休趋势
+// MARK: - 交互式待休账本与对账
 
 struct RestTrendView: View {
+    var embedded: Bool = false
     @EnvironmentObject private var store: AppStore
     @State private var name: String?
+    @State private var scrubbedDate: Date?
 
-    init(name: String? = nil) { _name = State(initialValue: name) }
+    init(name: String? = nil, embedded: Bool = false) {
+        self.embedded = embedded
+        _name = State(initialValue: name)
+    }
 
     var body: some View {
         let zh = Locale(identifier: "zh_CN")
@@ -446,51 +938,100 @@ struct RestTrendView: View {
         let names = store.settings.restBalance.keys.sorted { a, b in
             a == me ? true : (b == me ? false : a.compare(b, locale: zh) == .orderedAscending)
         }
-        // 我的名字后面还没读到待休：先看列表里第一个人（选择框里没有我，不能选中我）
         let mine: String? = me.flatMap { names.contains($0) ? $0 : nil }
         let selected = name ?? mine ?? names.first
         let points = selected.flatMap { store.settings.restHistory[$0] } ?? []
+        let audit = store.restBalanceAudit()
+        let discrepancies = audit?.rows.filter { $0.diff != 0 } ?? []
+
         List {
             if let selected {
+                let currentBalance = store.settings.restBalance[selected]
+                let activePoint: RestPoint? = {
+                    guard let d = scrubbedDate, !points.isEmpty else { return nil }
+                    return points.min { abs($0.day.date(calendar: .app, hour: 12).timeIntervalSince(d)) < abs($1.day.date(calendar: .app, hour: 12).timeIntervalSince(d)) }
+                }()
+
                 Section {
-                    Picker("看谁", selection: Binding(get: { selected }, set: { name = $0 })) {
+                    Picker("看谁", selection: Binding(get: { selected }, set: { name = $0; scrubbedDate = nil })) {
                         ForEach(names, id: \.self) { Text($0).tag($0) }
                     }
-                    LabeledContent("现在待休", value: store.settings.restBalance[selected].map { "\($0) 天" } ?? "—")
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(activePoint != nil ? "所选节点（\(activePoint!.day.dateText)）" : "当前待休余额")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            let shownValue = activePoint?.value ?? currentBalance
+                            Text(shownValue.map { "\($0) 天" } ?? "—")
+                                .font(DS.Font.title.monospacedDigit())
+                                .foregroundStyle((shownValue ?? 0) < 0 ? DS.Palette.danger : DS.Palette.accent)
+                        }
+                        Spacer()
+                        if let activePoint {
+                            Chip(text: activePoint.live == false ? "历史周表" : "实时记录",
+                                 color: activePoint.live == false ? .secondary : DS.Palette.success)
+                        } else if let updated = store.settings.restBalanceUpdated {
+                            Text("更新于 \(updated.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     if points.count >= 2 {
-                        Chart(points, id: \.day) { p in
-                            AreaMark(x: .value("日期", p.day.date(calendar: .app, hour: 12)), y: .value("待休", p.value))
-                                .interpolationMethod(.stepEnd)
-                                .foregroundStyle(LinearGradient(colors: [DS.Palette.accent.opacity(0.28), DS.Palette.accent.opacity(0.02)],
-                                                                startPoint: .top, endPoint: .bottom))
-                            LineMark(x: .value("日期", p.day.date(calendar: .app, hour: 12)), y: .value("待休", p.value))
-                                .interpolationMethod(.stepEnd)
-                                .foregroundStyle(DS.Palette.accent)
-                                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                            PointMark(x: .value("日期", p.day.date(calendar: .app, hour: 12)), y: .value("待休", p.value))
-                                .foregroundStyle(DS.Palette.accent)
-                                .symbolSize(36)
-                        }
-                        .chartYAxis {
-                            AxisMarks(position: .leading) { _ in
-                                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3])).foregroundStyle(DS.Palette.hairline)
-                                AxisValueLabel().font(DS.Font.caption)
-                            }
-                        }
-                        .chartXAxis {
-                            AxisMarks { _ in AxisValueLabel(format: .dateTime.month().day()).font(DS.Font.caption) }
-                        }
-                        .frame(height: 200)
-                        .padding(.vertical, DS.Space.xs)
+                        restChart(points: points, activePoint: activePoint)
                     } else {
                         Text("数字变过两次以上才画得出趋势。App 每次同步读到人名后面的括号数字时记一笔。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                } footer: {
+                    if points.count >= 2 {
+                        Text("按住图表左右滑动可查看任意历史日期的待休天数。")
+                    }
                 }
+
                 RestStepsSection(name: selected)
             } else {
                 Text("还没读到待休天数（人名后面括号里的数字）。").foregroundStyle(.secondary)
             }
+
+            // 全员待休对账异常审计
+            if !discrepancies.isEmpty, let audit {
+                Section {
+                    ForEach(discrepancies, id: \.name) { row in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Avatar(name: row.name, size: 24)
+                                Text(row.name).font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text("实际 \(signed(row.observed)) · 应为 \(signed(row.expected))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(DS.Palette.warning)
+                            }
+                            HStack {
+                                Text("\(row.from.dateText) → \(row.to.dateText)，差 \(signed(row.diff)) 天")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("复制对账") {
+                                    let note = "\(row.name) 待休对账：\(row.from.dateText) 至 \(row.to.dateText)，网站变化 \(signed(row.observed))，按规律（\(audit.rule.text)）应为 \(signed(row.expected))，相差 \(signed(row.diff)) 天，麻烦核对。"
+                                    UIPasteboard.general.string = note
+                                    Haptics.success()
+                                    ToastCenter.shared.show("已复制\(row.name)的对账说明", style: .success)
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Text("全员待休对账提醒（\(discrepancies.count) 人有差异）")
+                } footer: {
+                    Text("基于官网历史变动反推的规则（\(audit.rule.text)），列出与规律不一致的记录供核对。")
+                }
+            }
+
             Section {
                 Stepper(store.settings.restAlertThreshold == 0 ? "不提醒" : "攒到 \(store.settings.restAlertThreshold) 天提醒我",
                         value: $store.settings.restAlertThreshold, in: 0...30)
@@ -499,8 +1040,49 @@ struct RestTrendView: View {
             }
         }
         .appList()
-        .navigationTitle("待休趋势")
+        .navigationTitle(embedded ? "统计与洞察" : "待休账本")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func signed(_ n: Int) -> String { n > 0 ? "+\(n)" : "\(n)" }
+
+    @ViewBuilder
+    private func restChart(points: [RestPoint], activePoint: RestPoint?) -> some View {
+        let baseChart = Chart(points, id: \.day) { p in
+            AreaMark(x: .value("日期", p.day.date(calendar: .app, hour: 12)), y: .value("待休", p.value))
+                .interpolationMethod(.stepEnd)
+                .foregroundStyle(LinearGradient(colors: [DS.Palette.accent.opacity(0.28), DS.Palette.accent.opacity(0.02)],
+                                                startPoint: .top, endPoint: .bottom))
+            LineMark(x: .value("日期", p.day.date(calendar: .app, hour: 12)), y: .value("待休", p.value))
+                .interpolationMethod(.stepEnd)
+                .foregroundStyle(DS.Palette.accent)
+                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+            PointMark(x: .value("日期", p.day.date(calendar: .app, hour: 12)), y: .value("待休", p.value))
+                .foregroundStyle(activePoint?.day == p.day ? Color.orange : DS.Palette.accent)
+                .symbolSize(activePoint?.day == p.day ? 64 : 34)
+            if let activePoint, activePoint.day == p.day {
+                RuleMark(x: .value("选中", p.day.date(calendar: .app, hour: 12)))
+                    .foregroundStyle(Color.orange.opacity(0.5))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3])).foregroundStyle(DS.Palette.hairline)
+                AxisValueLabel().font(DS.Font.caption)
+            }
+        }
+        .chartXAxis {
+            AxisMarks { _ in AxisValueLabel(format: .dateTime.month().day()).font(DS.Font.caption) }
+        }
+        .frame(height: 200)
+        .padding(.vertical, DS.Space.xs)
+
+        if #available(iOS 17.0, *) {
+            baseChart.chartXSelection(value: $scrubbedDate)
+        } else {
+            baseChart
+        }
     }
 }
 

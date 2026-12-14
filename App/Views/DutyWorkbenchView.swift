@@ -236,34 +236,63 @@ struct DutyHandoffView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 AppSaveToolbarButton(isDisabled: !memoReady || memo.normalized == savedMemo,
-                                     accessibilityID: "duty.handoff.save", action: saveMemo)
+                                     accessibilityID: "duty.handoff.save", action: { saveMemo(silent: false) })
             }
         }
         .navigationTitle("交班卡")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(window.day.description)|\(personScope)") { loadMemo() }
+        .task(id: memo) {
+            guard memoReady, memo.normalized != savedMemo else { return }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            saveMemo(silent: true)
+        }
+        .onDisappear {
+            if memoReady && memo.normalized != savedMemo {
+                saveMemo(silent: true)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("duty.handoff")
     }
 
     private var outstanding: some View {
-        Section("未完成") {
-            if let tasks = store.taskRecord(on: window.day) {
-                if tasks.todo.isEmpty {
-                    Text("本机清单没有未勾选项。")
-                } else {
-                    ForEach(tasks.todo.indices, id: \.self) { i in
-                        Label(tasks.todo[i], systemImage: "circle")
+        Section("本班任务清单与未完成") {
+            let entries = store.taskEntries(on: window.day)
+            if !entries.isEmpty {
+                ForEach(entries) { entry in
+                    let done = store.isTaskDone(entry, on: window.day)
+                    Button {
+                        Haptics.tap()
+                        store.toggleTask(entry, on: window.day)
+                    } label: {
+                        HStack(alignment: .top, spacing: DS.Space.xs) {
+                            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(done ? DS.Palette.success : DS.Palette.iconSecondary)
+                            Text(entry.text)
+                                .font(.subheadline)
+                                .strikethrough(done)
+                                .foregroundStyle(done ? Color.secondary : Color.primary)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
-                NavigationLink("打开本班任务清单") { DutyChecklistView(day: window.day) }
+                NavigationLink("展开完整任务清单（含自建事项）") { DutyChecklistView(day: window.day) }
                     .accessibilityIdentifier("duty.handoff.checklist")
             } else {
-                Text("本班无可用任务清单，不能判断是否有未完成事项。")
+                Text("本班暂无组别清单，可在下方直接补记未完成事项或打开任务清单自建。")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
+                NavigationLink("打开本班任务清单") { DutyChecklistView(day: window.day) }
+                    .accessibilityIdentifier("duty.handoff.checklist")
             }
             if !savedMemo.outstanding.isEmpty {
                 Text("本机手录：\(savedMemo.outstanding)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -371,9 +400,7 @@ struct DutyHandoffView: View {
     private func buildInstantWeChatBrief() -> String {
         let activeMemo = memo.normalized
         let tasks = store.taskRecord(on: window.day)
-        let openMeetings = store.myMeetingIssues
-            .filter { $0.status == .open }
-            .map(\.text)
+        let openMeetings = store.myPendingWeeklyWorks().map(\.title)
         let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store)
         let input = DutyIntelligenceEngine.HandoverInput(
             shiftLabel: window.label,
@@ -430,14 +457,14 @@ struct DutyHandoffView: View {
         }
     }
 
-    private func saveMemo() {
+    private func saveMemo(silent: Bool = false) {
         guard memoReady else { return }
         let value = memo.normalized
         do {
             try DutyHandoffMemoStorage.save(value, day: window.day, personScope: personScope)
             savedMemo = value
             memo = value
-            memoStatus = "已在这台设备保存。"
+            memoStatus = silent ? "已自动保存草稿。" : "已在这台设备保存。"
         } catch {
             memoStatus = "未保存：每栏最多 2000 字节，并请确认设备已解锁。"
         }

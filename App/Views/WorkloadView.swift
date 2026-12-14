@@ -2,12 +2,12 @@ import SwiftUI
 
 /// 每个人一个月的工作量：上班天数、各组各几天、休息几天（数据来自同步读到的全员排班）。
 struct WorkloadView: View {
+    var embedded: Bool = false
     @EnvironmentObject private var store: AppStore
     @State private var year = DayKey.today.year
     @State private var month = DayKey.today.month
     @State private var reading = false
     @State private var monthFile: URL?
-    /// 点了工具格子里的第几个
     @State private var toolIndex: Int?
     @State private var sort: Sort = .work
     @State private var query = ""
@@ -18,22 +18,22 @@ struct WorkloadView: View {
         var id: String { rawValue }
     }
 
-    /// 按选的方式排好；搜索时只留名字里有搜索词的；我自己固定在最前面
+    /// 按选的方式排好；搜索时支持中文或拼音；我自己固定在最前面
     private func people(_ report: AppStore.Workload) -> [PersonWorkload] {
         let zh = Locale(identifier: "zh_CN")
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rest = store.settings.restBalance
         func byName(_ a: PersonWorkload, _ b: PersonWorkload) -> Bool { a.name.compare(b.name, locale: zh) == .orderedAscending }
         func value(_ p: PersonWorkload) -> Int {
             switch sort {
             case .work: return p.workDays
             case .present: return p.presentDays
-            case .rest: return rest[p.name] ?? -1
+            case .rest: return rest[p.name] ?? Int.min
             case .holiday: return p.holidayWorkedDays
             case .name: return 0
             }
         }
-        let list = report.people.filter { q.isEmpty || $0.name.contains(q) }
+        let list = report.people.filter { q.isEmpty || PinyinMatcher.matches(name: $0.name, query: q) }
             .sorted { a, b in value(a) != value(b) ? value(a) > value(b) : byName(a, b) }
         return list.filter { store.isMe($0.name) } + list.filter { !store.isMe($0.name) }
     }
@@ -46,13 +46,26 @@ struct WorkloadView: View {
             .init(title: "变动历史", icon: "clock.arrow.circlepath", color: .orange, destination: AnyView(RosterLogView())),
             .init(title: "排班规律", icon: "wand.and.stars", color: .pink, destination: AnyView(SchedulePatternsView())),
             .init(title: "排班预演", icon: "sparkles.rectangle.stack", color: .mint, destination: AnyView(RosterPreviewView())),
-            .init(title: "遥测预测", icon: "antenna.radiowaves.left.and.right", color: .teal, destination: AnyView(DutyForecastView())),
+            .init(title: "遥测雷达", icon: "antenna.radiowaves.left.and.right", color: .teal, destination: AnyView(DutyForecastView())),
             .init(title: "数据核对", icon: "checkmark.shield.fill", color: .green, destination: AnyView(DataCheckView())),
             .init(title: "规则", icon: "slider.horizontal.3", color: .gray, destination: AnyView(WorkloadRulesView())),
             .init(title: "换班记录", icon: "arrow.left.arrow.right", color: .orange, destination: AnyView(TeamChangesView())),
             .init(title: "节假日值班", icon: "flag.fill", color: .red, destination: AnyView(HolidayDutyView())),
-            .init(title: "待休趋势", icon: "chart.line.uptrend.xyaxis", color: .purple, destination: AnyView(RestTrendView())),
+            .init(title: "待休账本", icon: "chart.line.uptrend.xyaxis", color: .purple, destination: AnyView(RestTrendView())),
         ]
+    }
+
+    /// 柱状图条目：确保「我自己」即使排在 12 名之外也置顶展示，便于一眼对照
+    private func chartItems(_ report: AppStore.Workload) -> [WorkloadBarChart.Item] {
+        var top = Array(report.people.prefix(12))
+        if let me = report.people.first(where: { store.isMe($0.name) }) {
+            top.removeAll { $0.name == me.name }
+            top.insert(me, at: 0)
+            if top.count > 12 { top = Array(top.prefix(12)) }
+        }
+        return top.map {
+            .init(name: $0.name, value: $0.workDays, highlight: store.isMe($0.name), present: $0.presentDays)
+        }
     }
 
     var body: some View {
@@ -74,19 +87,17 @@ struct WorkloadView: View {
                     }
                 }
                 if !report.people.isEmpty {
-                    WorkloadBarChart(items: report.people.prefix(12).map {
-                        .init(name: $0.name, value: $0.workDays, highlight: store.isMe($0.name), present: $0.presentDays)
-                    })
-                    Text("深色是工作量，后面浅色是上班天数").font(.caption2).foregroundStyle(.secondary)
-                    .padding(.vertical, DS.Space.xs)
+                    WorkloadBarChart(items: chartItems(report))
+                    Text("深色是工作量，后面浅色是上班天数（本人已置顶）").font(.caption2).foregroundStyle(.secondary)
+                        .padding(.vertical, DS.Space.xs)
                 }
             } footer: {
                 if !report.days.isEmpty {
-                    ExpandableText(text: "只算到今天，网站上能看到的日子才算得进来。「工作量」= 值班（遥测）+ 日常（各组、调度等岗位）+ 出差；假期里值完遥测的第二天休息算上班、算节假日上班，不算工作量。工作日网站上没排岗位、也没写休息的日子：除了调度，不管轮不轮组别都是正常上班，算日常、算工作量。写了休息、调休、请假的不管节假日还是平时都算休息；调度没排班的日子既不算工作量也不算上班。「节假日放假」是法定假日里网站上没排任何岗位的天数；「节假日上班」是法定假日里上了班（值班、各组、调度）的天数，两个数分开算；调休上班的周末算工作日。点开某个人可以看每一天怎么算的。")
+                    ExpandableText(text: "只算到今天，网站上能看到的日子才算得进来。「工作量」= 值班（遥测）+ 日常（各组、调度等岗位）+ 出差；假期里值完遥测的第二天休息算上班、算节假日上班，不算工作量。工作日网站上没排岗位、也没写休息的日子：除了调度，不管轮不轮组别都是正常上班，算日常、算工作量。写了休息、调休、请假的不管节假日还是平时都算休息；调度没排班的日子既不算工作量也不算上班。点开某个人可以看每一天怎么算的。")
                 }
             }
             if report.days.isEmpty {
-                AppEmptyStateCard(icon: "calendar", title: "本月暂无已读取的排班", message: "可切换月份或读取历史排班。")
+                AppEmptyStateCard(icon: "calendar", title: "本月暂无已读取的排班", message: "可切换月份或从右上角菜单补读历史排班。")
                     .listRowBackground(Color.clear)
             }
             GroupAttendanceSection(people: report.people)
@@ -104,7 +115,16 @@ struct WorkloadView: View {
                     .padding(.vertical, 2)
                 }
                 .accessibilityIdentifier("workload.dutyBurden")
-                ToolGrid(items: tools, selection: $toolIndex)
+                if !embedded {
+                    ToolGrid(items: tools, selection: $toolIndex)
+                }
+                NavigationLink { YearStatsView() } label: {
+                    HStack(spacing: DS.Space.s) {
+                        IconBadge(icon: "calendar", color: .blue, size: 30)
+                        Text("全年统计与年度总结").font(.subheadline.weight(.medium))
+                    }
+                    .padding(.vertical, 2)
+                }
                 NavigationLink { SwapLedgerView() } label: {
                     HStack(spacing: DS.Space.s) {
                         IconBadge(icon: "book.closed", color: .orange, size: 30)
@@ -121,8 +141,35 @@ struct WorkloadView: View {
                         .padding(.vertical, 2)
                     }
                 }
+                Menu {
+                    Button("从电脑版补读前两个月") {
+                        reading = true
+                        Task {
+                            await store.readDesktopNotes()
+                            reading = false
+                        }
+                    }
+                    Button("补读 \(store.historyLabel(since: year))（1–2 分钟）") {
+                        reading = true
+                        Task {
+                            _ = await store.readHistory(since: year)
+                            reading = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: DS.Space.s) {
+                        IconBadge(icon: "clock.arrow.trianglehead.counterclockwise.rotate.90", color: .teal, size: 30)
+                        Text("补读电脑版历史排班").font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                        Spacer()
+                        if reading || store.isReadingDesktop { DSSpinner() }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .disabled(reading || store.isReadingDesktop || !store.canSync)
+                if let message = store.settings.desktopRosterMessage, !message.isEmpty {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                }
             }
-            // 统计口径只有管理员能改：普通用户不显示
             if store.canEdit {
                 Section {
                     NavigationLink {
@@ -131,38 +178,8 @@ struct WorkloadView: View {
                         LabeledContent("没排班不算上班的人", value: store.settings.scheduleOnlyMembers.isEmpty ? "调度" : "调度 + \(store.settings.scheduleOnlyMembers.count) 人")
                     }
                 } footer: {
-                    Text("调度（排班表上有名字才算一天）和这里另加的人，工作日网站上没给排岗位不算工作量；其他人（包括轮组别、遥测的人）没排岗位、没写休息的工作日是正常上班，算日常、算工作量；写了休息、调休的算休息。")
+                    Text("调度（排班表上有名字才算一天）和这里另加的人，工作日网站上没给排岗位不算工作量。")
                 }
-            }
-            Section {
-                Button {
-                    reading = true
-                    Task {
-                        await store.readDesktopNotes()
-                        reading = false
-                    }
-                } label: {
-                    HStack {
-                        Text("从电脑版网页读取前两个月")
-                        if reading || store.isReadingDesktop { Spacer(); DSSpinner() }
-                    }
-                }
-                .disabled(reading || store.isReadingDesktop || !store.canSync)
-                Button {
-                    reading = true
-                    Task {
-                        _ = await store.readHistory(since: year)
-                        reading = false
-                    }
-                } label: {
-                    Text("读取 \(store.historyLabel(since: year))（1–2 分钟）")
-                }
-                .disabled(reading || store.isReadingDesktop || !store.canSync)
-                if let message = store.settings.desktopRosterMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                }
-            } footer: {
-                Text("用电脑版打开「值班查看」，点「上一周」往前翻 9 周，把每周的全员排班存下来（约半分钟）。每天第一次打开 App 时也会自动读一次。")
             }
             if !report.people.isEmpty {
                 Section {
@@ -172,7 +189,7 @@ struct WorkloadView: View {
                 }
             }
             if !report.people.isEmpty && matches.isEmpty {
-                AppEmptyStateCard(icon: "magnifyingglass", title: "没有找到匹配的成员", message: "请更换搜索姓名。")
+                AppEmptyStateCard(icon: "magnifyingglass", title: "没有找到匹配的成员", message: "支持姓名或拼音首字母搜索。")
                     .listRowBackground(Color.clear)
             }
             ForEach(matches, id: \.name) { person in
@@ -180,21 +197,22 @@ struct WorkloadView: View {
                     NavigationLink {
                         WorkloadDetailView(name: person.name, days: report.days)
                     } label: {
-                    HStack {
-                        Avatar(name: person.name, size: 30)
-                        Text(person.name)
-                            .font(.headline)
-                            .foregroundStyle(store.isMe(person.name) ? Color.accentColor : Color.primary)
-                        if let rest = store.settings.restBalance[person.name], rest > 0 {
-                            Text("待休 \(rest)")
-                                .font(.caption)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.green.opacity(0.2), in: Capsule())
+                        HStack {
+                            Avatar(name: person.name, size: 30)
+                            Text(person.name)
+                                .font(.headline)
+                                .foregroundStyle(store.isMe(person.name) ? Color.accentColor : Color.primary)
+                            if let rest = store.settings.restBalance[person.name] {
+                                Text("待休 \(rest)")
+                                    .font(.caption)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background((rest < 0 ? DS.Palette.danger : DS.Palette.success).opacity(0.18), in: Capsule())
+                                    .foregroundStyle(rest < 0 ? DS.Palette.danger : DS.Palette.success)
+                            }
+                            Spacer()
+                            WorkPresentPair(work: person.workDays, present: person.presentDays)
                         }
-                        Spacer()
-                        WorkPresentPair(work: person.workDays, present: person.presentDays)
-                    }
                     }
                     Text(summary(person))
                         .font(.subheadline)
@@ -204,23 +222,25 @@ struct WorkloadView: View {
             }
         }
         .task(id: "\(year)-\(month)-\(store.dataRevision)") { monthFile = store.workloadCSVFile(year: year, month: month) }
-        .searchable(text: $query, prompt: "搜名字")
+        .searchable(text: $query, prompt: "搜姓名或拼音")
         .appList()
         .navigationDestination(isPresented: Binding(get: { toolIndex != nil }, set: { if !$0 { toolIndex = nil } })) {
             if let i = toolIndex { tools[i].destination }
         }
-        .navigationTitle("工作量统计")
+        .navigationTitle(embedded ? "统计与洞察" : "工作量统计")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                NavigationLink {
-                    FairnessView()
-                } label: {
-                    Label("均衡分析", systemImage: "scalemass")
+            if !embedded {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        FairnessView()
+                    } label: {
+                        Label("均衡分析", systemImage: "scalemass")
+                    }
                 }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: report.text) { Label("分享", systemImage: "square.and.arrow.up") }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: report.text) { Label("分享", systemImage: "square.and.arrow.up") }
+                }
             }
         }
     }

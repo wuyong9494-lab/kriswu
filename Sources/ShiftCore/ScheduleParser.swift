@@ -431,8 +431,9 @@ public struct ScheduleParser: Sendable {
                 if let day = dates.parse(k), let s = v as? String { Self.add(s, to: day, in: &entries) }
             }
             if !entries.isEmpty { return ParseResult(entries: entries, format: .json) }
-            // {"data": [...]} 之类的外层包装
-            for v in dict.values where v is [Any] || v is [String: Any] {
+            // {"data": [...]} 之类的外层包装（按键名排序遍历保证结果确定）
+            for k in dict.keys.sorted() {
+                guard let v = dict[k], v is [Any] || v is [String: Any] else { continue }
                 if let r = try? parseJSON(v), !r.entries.isEmpty { return r }
             }
             throw ScheduleParseError.noDates

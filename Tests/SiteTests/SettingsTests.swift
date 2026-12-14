@@ -74,44 +74,35 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(p.keepingAdminFields(of: base), p)
     }
 
-    func testMeetingAndRecordsMoveOutOfSettings() throws {
-        // 旧存档：周会、同步记录、清单历史都在设置里
-        let week = DayKey(year: 2026, month: 10, day: 26)
-        var issue = MeetingIssue(id: "x", group: "调度组", text: "接口改造", firstWeek: week, lastWeek: week, status: .open)
-        issue.detail = "本周问题 · 负责人：甲"
-        let legacyMeeting: [String: Any] = [
+    func testRecordsMoveOutOfSettingsAndLegacyMeetingIgnored() throws {
+        // 旧存档：周会、同步记录、清单历史都在设置里；新版只迁移 records，静默忽略旧版周会字段
+        let legacy: [String: Any] = [
             "meetingDocURL": "https://www.kdocs.cn/l/abc",
-            "meetingIssues": try JSONSerialization.jsonObject(with: JSONEncoder().encode([issue])),
             "meetingMessage": "读到 1 个组",
-            "meetingScriptURL": "https://www.kdocs.cn/api/v3/ide/file/1/script/2/sync_task",
             "aliases": ["张三"],
             "taskHistory": ["2026-10-13": ["shift": "组A", "done": ["巡检机房"], "todo": [String]()]],
             "changeLog": [["date": 0, "text": "组B → 组D"]],
         ]
-        let meetingDict = try XCTUnwrap(LegacySettings.extract(LegacySettings.meeting, from: legacyMeeting))
-        let meeting = TolerantCoding.decode(MeetingState.self, from: meetingDict, defaults: MeetingState())
-        XCTAssertEqual(meeting.docURL, "https://www.kdocs.cn/l/abc")
-        XCTAssertEqual(meeting.issues, [issue])
-        XCTAssertEqual(meeting.message, "读到 1 个组")
-        XCTAssertEqual(meeting.scriptURL, "https://www.kdocs.cn/api/v3/ide/file/1/script/2/sync_task")
-        let recordsDict = try XCTUnwrap(LegacySettings.extract(LegacySettings.records, from: legacyMeeting))
+        let recordsDict = try XCTUnwrap(LegacySettings.extract(LegacySettings.records, from: legacy))
         let records = TolerantCoding.decode(RecordsState.self, from: recordsDict, defaults: RecordsState())
         XCTAssertEqual(records.taskHistory["2026-10-13"]?.done, ["巡检机房"])
         XCTAssertEqual(records.changeLog.first?.text, "组B → 组D")
-        // 设置照读，旧字段不影响
-        XCTAssertEqual(AppSettings.load(from: legacyMeeting).aliases, ["张三"])
+        // 设置照读，旧周会字段不影响
+        XCTAssertEqual(AppSettings.load(from: legacy).aliases, ["张三"])
         // 一个都没有：不搬
-        XCTAssertNil(LegacySettings.extract(LegacySettings.meeting, from: ["aliases": ["张三"]]))
+        XCTAssertNil(LegacySettings.extract(LegacySettings.records, from: ["aliases": ["张三"]]))
     }
 
     func testTolerantDecodingKeepsGoodFields() {
         // 一项格式坏了：只有那一项用默认值
-        let stored: [String: Any] = ["docURL": "https://www.kdocs.cn/l/abc", "issues": "坏的", "writeLog": ["✓ 写进去了"]]
-        let m = TolerantCoding.decode(MeetingState.self, from: stored, defaults: MeetingState())
-        XCTAssertEqual(m.docURL, "https://www.kdocs.cn/l/abc")
-        XCTAssertEqual(m.issues, [])
-        XCTAssertEqual(m.writeLog, ["✓ 写进去了"])
+        let stored: [String: Any] = [
+            "changeLog": [["date": 0, "text": "组B → 组D"]],
+            "syncLog": "坏的",
+        ]
+        let r = TolerantCoding.decode(RecordsState.self, from: stored, defaults: RecordsState())
+        XCTAssertEqual(r.changeLog.first?.text, "组B → 组D")
+        XCTAssertEqual(r.syncLog, [])
         // 不是字典：全用默认值
-        XCTAssertEqual(TolerantCoding.decode(MeetingState.self, from: "乱的", defaults: MeetingState()), MeetingState())
+        XCTAssertEqual(TolerantCoding.decode(RecordsState.self, from: "乱的", defaults: RecordsState()), RecordsState())
     }
 }

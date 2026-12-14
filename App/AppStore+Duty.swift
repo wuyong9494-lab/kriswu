@@ -99,37 +99,55 @@ extension AppStore {
 
     // MARK: 排班规律：下次遥测、排班预警
 
-    /// 按「顺序 + 请假出差顺延」推算的下次遥测
+    /// 按「顺序 + 请假出差顺延」推算的下次遥测（分线感知，永不返回过去日期）
     struct DutyTurn {
         /// 网站已经排好的日子，或者按顺序推算的日子（推不出来为 nil）
         var day: DayKey?
-        /// 前面还有几个人
+        /// 前面还有几个人（分线时为同线前面人数）
         var ahead: Int
         /// 是不是网站上已经排好的
         var scheduled: Bool
-        /// 一共几个人轮
+        /// 一共几个人轮（分线时为同线总人数）
         var total: Int
+        /// 所在轮转线（如「研发」「生产」，单线时为 nil）
+        var line: String? = nil
+        /// 排在自己前面的人名列表（按先后顺序）
+        var aheadNames: [String] = []
+        /// 预测可信度（历史命中率 0...1）
+        var confidence: Double = 0
     }
 
     /// computeIfNeeded = false：要推算、后台又还没算好时先返回 nil（今天页用，不在主线程上等推算；算好后页面自己刷新）
     func myDutyTurn(computeIfNeeded: Bool = true) -> DutyTurn? {
-        guard let me = myRosterName else { return nil }
+        guard role != .manager, let me = myRosterName else { return nil }
         let today = DayKey.today
         // 数据一变（排班、设置）版本号就变，不靠人数、天数判断
-        let key = "\(today)-\(me)-\(dataRevision)-\(schedule.count)"
+        let key = "\(today)-\(me)-\(dataRevision)-\(schedule.count)-\(role.rawValue)"
         if let cache = dutyTurnCache, cache.key == key { return cache.value }
+
+        // 把个人 schedule 并入个人视图，避免网站「我的分工」刚排而全员排班未补齐时漏掉
+        var mergedRoster = roster
+        let mineMerged = (roster[me] ?? [:]).merging(schedule) { a, _ in a }
+        if !mineMerged.isEmpty { mergedRoster[me] = mineMerged }
+
+        let hasScheduled = mineMerged.contains { $0.key >= today && SchedulePatterns.isDutyPost($0.value, matcher: matcher) }
+        if !hasScheduled && !computeIfNeeded && !rotationReady { return nil }
+
+        let rot = (computeIfNeeded || rotationReady) ? dutyRotation(forecastDays: 60) : nil
         let value: DutyTurn?
-        let mine = (roster[me] ?? [:]).merging(schedule) { a, _ in a }
-        if let next = mine.filter({ $0.key >= today && matcher.posts($0.value).contains { WorkloadCounter.isDuty(matcher.displayName($0)) } }).keys.min() {
-            value = DutyTurn(day: next, ahead: 0, scheduled: true, total: 0)
+        if let info = SchedulePatterns.turnInfo(for: me, rotation: rot, roster: mergedRoster,
+                                                today: today, matcher: matcher, people: settings.sitePeople) {
+            value = DutyTurn(
+                day: info.nextDay,
+                ahead: info.peopleAhead,
+                scheduled: info.scheduled,
+                total: info.poolSize,
+                line: info.line,
+                aheadNames: info.aheadInLine,
+                confidence: info.confidence
+            )
         } else {
-            guard computeIfNeeded || rotationReady else { return nil }
-            // 和排班规律、排班预演用同一个推算
-            if let r = dutyRotation(forecastDays: 60), let index = r.order.firstIndex(of: me) {
-                value = DutyTurn(day: r.forecast.first { $0.name == me }?.day, ahead: index, scheduled: false, total: r.order.count)
-            } else {
-                value = nil
-            }
+            value = nil
         }
         dutyTurnCache = (key, value)
         return value
@@ -137,31 +155,34 @@ extension AppStore {
 
     /// 网站还没排、推算我 7 天内可能轮到遥测：提前说一声（5 天内只说一次，只是推算）
     func notifyDutyHeadsUp() async {
-        guard !Self.isDemo, settings.dutyHeadsUp,
+        guard !Self.isDemo, role != .manager, settings.dutyHeadsUp,
               let turn = myDutyTurn(), !turn.scheduled, let day = turn.day else { return }
         guard (1...7).contains(where: { DayKey.today.adding(days: $0) == day }),
               Date().timeIntervalSince(settings.dutyHeadsUpSent ?? .distantPast) > 5 * 86_400 else { return }
         settings.dutyHeadsUpSent = Date()
+        let lineTag = turn.line.map { "（\($0)线）" } ?? ""
         let ahead = turn.ahead == 0 ? "下一个就是你" : "前面还有 \(turn.ahead) 个人"
         await NotificationService.notifyNow(id: "duty-heads-up", title: "🛰️ 快轮到你值遥测了（推算）",
-                                            body: "网站还没排。按遥测顺序\(ahead)，推算大约在 \(day.dateText)（\(day.weekdayText)）前后。只是推算，以网站为准。")
+                                            body: "网站还没排。按遥测顺序\(lineTag)\(ahead)，推算大约在 \(day.dateText)（\(day.weekdayText)）前后。只是推算，以网站为准。",
+                                            route: "forecast")
     }
 
     /// 我最近和以后的遥测：按规则该休的日子排了岗位、或者工作日没写休息
     func myRestWarnings() -> [SchedulePatterns.Warning] {
-        guard let me = myRosterName else { return [] }
+        guard role != .manager, let me = myRosterName else { return [] }
         return SchedulePatterns.restWarnings(name: me, roster: roster, published: publishedDays, from: .today,
                                              matcher: matcher, calendar: .app)
     }
 
     /// 同步后：新出现的「该休却排了岗位」提醒一次（没写休息的只在首页显示，不推送）
     func notifyRestWarnings() async {
-        guard !Self.isDemo else { return }
+        guard !Self.isDemo, role != .manager else { return }
         let new = myRestWarnings().filter { $0.kind == .assigned && !settings.warnedRestKeys.contains($0.key) }
         guard !new.isEmpty else { return }
         settings.warnedRestKeys = Array((settings.warnedRestKeys + new.map(\.key)).suffix(100))
         await NotificationService.notifyNow(id: "rest-warning-\(new[0].key)", title: "⚠️ 排班可能和规则不一致",
-                                            body: new.map(\.text).joined(separator: "\n") + "\n去网站上核对一下。")
+                                            body: new.map(\.text).joined(separator: "\n") + "\n去网站上核对一下。",
+                                            route: "day:\(new[0].day)")
     }
 
     /// 待休核对：按待休记录反推加减规则，列出对不上的人
@@ -190,17 +211,19 @@ extension AppStore {
     }
 
     /// 人名后括号里的待休天数：这次读到的人以新数字为准。
-    func updateRestBalance(_ new: [String: Int]) {
+    /// live = false 时只更新当前展示余额与历史点（不打成 live: true 污染历史核对）。
+    func updateRestBalance(_ new: [String: Int], live: Bool = true) {
         guard !new.isEmpty else { return }
         var s = settings
         let today = DayKey.today
         for (name, value) in new {
             let old = (s.restHistory[name] ?? []).filter { $0.day <= today }.map(\.point)
-            s.restHistory[name] = RestBalanceHistory.merge(old, [today: value], live: true).map { RestPoint($0) }
+            s.restHistory[name] = RestBalanceHistory.merge(old, [today: value], live: live).map { RestPoint($0) }
         }
         s.restBalance.merge(new) { _, n in n }
         s.restBalanceUpdated = Date()
         settings = s
+        guard !Self.isDemo, role != .manager else { return }
         Task {
             await notifyRestIfNeeded()
             await reconcileMyRestBalance()
@@ -209,7 +232,7 @@ extension AppStore {
 
     /// 待休对账：我的待休这次变了，按反推的规律算一遍应该变多少，对不上就提醒一次
     func reconcileMyRestBalance() async {
-        guard !Self.isDemo, let me = myRosterName, let audit = restBalanceAudit(),
+        guard !Self.isDemo, role != .manager, let me = myRosterName, let audit = restBalanceAudit(),
               let points = settings.restHistory[me], points.count >= 2 else { return }
         let prev = points[points.count - 2], cur = points[points.count - 1]
         let key = "\(cur.day)|\(cur.value)"
@@ -221,6 +244,7 @@ extension AppStore {
         settings.restLedgerNotified = key
         func signed(_ n: Int) -> String { n > 0 ? "+\(n)" : "\(n)" }
         await NotificationService.notifyNow(id: "rest-ledger", title: "待休对不上",
-                                            body: "网站上你的待休从 \(prev.value) 变成 \(cur.value) 天（\(signed(observed))），按规律（\(audit.rule.text)）应该是 \(signed(expected))。去网站上核对一下。")
+                                            body: "网站上你的待休从 \(prev.value) 变成 \(cur.value) 天（\(signed(observed))），按规律（\(audit.rule.text)）应该是 \(signed(expected))。去网站上核对一下。",
+                                            route: "restTrend")
     }
 }

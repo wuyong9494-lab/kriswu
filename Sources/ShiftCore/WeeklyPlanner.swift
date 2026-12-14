@@ -1125,35 +1125,6 @@ public enum WeeklyPlannerFormatter {
         return lines.joined(separator: "\n")
     }
 
-    /// 将 WorkBuddy 工作项向下投影为 `[MeetingIssue]`，让本地周一提醒与 WuMind 问答零成本联动
-    public static func projectedMeetingIssues(from snapshot: WeeklyPlannerSnapshot,
-                                              weekKey: String, todayISO: String) -> [MeetingIssue] {
-        let relevant = snapshot.works.filter { $0.weekKey == weekKey && $0.status != .stopped }
-        let fallbackDay = WeeklyWeek.mondayDayKey(of: weekKey) ?? DayKey(string: todayISO) ?? DayKey(year: 2026, month: 1, day: 1)
-        return relevant.map { w in
-            let p = snapshot.profile(for: w.ownerID)
-            let groupName = snapshot.groupName(for: w.groupID ?? p?.groupID) ?? "未分组"
-            let owner = w.ownerName ?? p?.displayName
-            var detailParts: [String] = [w.itemType.fullLabel]
-            if let owner, !owner.isEmpty { detailParts.append("负责人：\(owner)") }
-            detailParts.append("进展：\(w.status.label) \(w.progress)%")
-            let issueStatus: MeetingIssue.Status = (w.status == .completed) ? .resolved : .open
-            let weekDay = WeeklyWeek.mondayDayKey(of: w.weekKey) ?? fallbackDay
-            return MeetingIssue(
-                id: "wb-\(w.id)",
-                group: groupName,
-                text: w.title,
-                firstWeek: weekDay,
-                lastWeek: weekDay,
-                status: issueStatus,
-                resolvedWeek: issueStatus == .resolved ? weekDay : nil,
-                manual: false,
-                detail: detailParts.joined(separator: " · "),
-                source: nil
-            )
-        }
-    }
-
     /// 演示模式与预览用内置完整示例数据
     public static func demoSnapshot(now: Date = Date()) -> WeeklyPlannerSnapshot {
         let thisWeek = WeeklyWeek.weekKey(of: now)

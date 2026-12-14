@@ -3,6 +3,7 @@ import SwiftUI
 import UserNotifications
 
 struct SettingsView: View {
+    var onReturnHome: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @StateObject private var wumindBilling = WuMindBillingSliceObserver()
     @StateObject private var wumindRouting = WuMindRoutingSliceObserver()
@@ -36,20 +37,41 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                // 1. 账户
-                Section("账户") {
+                // 1. 排班身份与同步（核心高频入口直达一层）
+                Section("身份与排班同步") {
+                    NavigationLink {
+                        Form {
+                            Section {
+                                DutySecondaryBanner(title: "账号与排班同步",
+                                                    subtitle: "配置值班网站登录状态、我的名字别名及自动同步策略。",
+                                                    icon: "arrow.triangle.2.circlepath",
+                                                    color: DS.Palette.accent,
+                                                    badge: syncSummary)
+                            }
+                            sourceSection
+                            nameSection
+                        }
+                        .appList()
+                        .scrollDismissesKeyboard(.interactively)
+                        .navigationTitle("账号与同步")
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row("账号与同步", icon: "arrow.triangle.2.circlepath", detail: syncSummary)
+                    }
+                    .accessibilityIdentifier("settings.rosterAccount")
+
                     NavigationLink { RoleView() } label: {
                         row("身份", icon: store.role.symbol, detail: store.role.title)
                     }
                     .accessibilityIdentifier("settings.role")
-                    Button {
-                        showingExternalAuth = true
+
+                    NavigationLink {
+                        AutomationGuideView()
                     } label: {
-                        row("外部人员登录", icon: "person.badge.shield.checkmark",
-                            detail: AppAccountManager.shared.accessRole.displayTitle)
+                        row("自动同步向导", icon: "wand.and.stars",
+                            detail: store.automationLooksMissing ? "未设置" : "已在运行")
                     }
-                    .foregroundStyle(.primary)
-                    .accessibilityIdentifier("settings.externalAuth")
+
                     Button {
                         store.settings.onboardingDone = false
                     } label: {
@@ -58,66 +80,8 @@ struct SettingsView: View {
                     .foregroundStyle(.primary)
                 }
 
-                // 2. AI 与模型
-                Section("模型与通道") {
-                    HStack(spacing: DS.Space.s) {
-                        IconBadge(icon: "sparkles.rectangle.stack.fill", color: .indigo, size: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("WuMind 全屏模式")
-                                .font(DS.Font.body)
-                            Text("隐藏值班导航，直接全屏使用 WUMIND")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        Toggle("", isOn: Binding(
-                            get: { store.settings.wumindStandaloneMode },
-                            set: { enabled in
-                                Haptics.tap()
-                                withAnimation(DS.Motion.snappy) {
-                                    store.settings.wumindStandaloneMode = enabled
-                                }
-                                if enabled {
-                                    ToastCenter.shared.show("已隐藏值班界面，在 WUMIND 左上角菜单可随时恢复", style: .info)
-                                }
-                            }
-                        ))
-                        .labelsHidden()
-                        .accessibilityIdentifier("settings.hideDutyMode")
-                    }
-                    .padding(.vertical, 2)
-
-                    Button {
-                        wuMindDestination = .wallet
-                    } label: {
-                        row("WUMIND 账号与钱包", icon: "creditcard",
-                            detail: wumindBilling.managedAccountID.isEmpty ? "登录 / 余额" : wumindBilling.managedAccountID)
-                    }
-                    .foregroundStyle(.primary)
-
-                    Button {
-                        wuMindDestination = .settings
-                    } label: {
-                        row("记忆、模型与推理偏好", icon: "cpu",
-                            detail: wumindRouting.selectedModelID)
-                    }
-                    .foregroundStyle(.primary)
-                    .accessibilityIdentifier("settings.wumindPreferences")
-
-                    // 商业计费管理严格仅对管理员可见
-                    if store.canEdit {
-                        NavigationLink {
-                            WuMindAdminBillingView()
-                        } label: {
-                            row("商业计费管理", icon: "creditcard.and.123",
-                                detail: wumindRouting.hasGatewayURL ? "用户 · 1.50×定价 · 网关" : "管理员专属")
-                        }
-                        .accessibilityIdentifier("settings.wumindAdmin")
-                    }
-                }
-
-                // 3. 通知与外观
-                Section("通知与外观") {
+                // 2. 提醒、推送与外观
+                Section("提醒与外观") {
                     NavigationLink {
                         Form {
                             Section {
@@ -142,8 +106,26 @@ struct SettingsView: View {
                     NavigationLink {
                         Form {
                             Section {
-                                DutySecondaryBanner(title: "外观与主题",
-                                                    subtitle: "调整深浅外观、主题色、首页卡片与班次颜色。",
+                                DutySecondaryBanner(title: "微信定时推送（PushPlus）",
+                                                    subtitle: "将每日班次、排班变动与周报同步推送到微信。",
+                                                    icon: "message.fill",
+                                                    color: DS.Palette.success,
+                                                    badge: store.settings.weChatEnabled ? "已开启" : "未开启")
+                            }
+                            weChatSection
+                        }
+                        .appList()
+                        .navigationTitle("微信推送")
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row("微信推送", icon: "message", detail: store.settings.weChatEnabled ? "已开启" : "未开启")
+                    }
+
+                    NavigationLink {
+                        Form {
+                            Section {
+                                DutySecondaryBanner(title: "外观与启动偏好",
+                                                    subtitle: "调整深浅外观、主题色、启动工作区与首页卡片顺序。",
                                                     icon: "paintpalette.fill",
                                                     color: .purple,
                                                     badge: store.settings.appearance.title)
@@ -159,28 +141,27 @@ struct SettingsView: View {
                                 ? "跟随系统" : "\(store.settings.appearance.title) · \(store.settings.accentTheme.title)")
                     }
                     .accessibilityIdentifier("settings.appearance")
-
-                    NavigationLink {
-                        Form {
-                            Section {
-                                DutySecondaryBanner(title: "微信定时推送（PushPlus）",
-                                                    subtitle: "将每日班次、排班变动与周报同步推送到微信。",
-                                                    icon: "message.fill",
-                                                    color: DS.Palette.success,
-                                                    badge: store.settings.weChatEnabled ? "已开启" : "未开启")
-                            }
-                            weChatSection
-                        }
-                        .appList()
-                        .navigationTitle("微信推送")
-                        .navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        row("微信推送", icon: "message", detail: store.settings.weChatEnabled ? "已开启" : "未开启")
-                    }
                 }
 
-                // 4. 数据与隐私（值班专用配置独立归档在子页，不与 WUMIND 混杂）
-                Section("数据与隐私") {
+                // 3. 值班数据与工具
+                Section("值班数据与工具") {
+                    NavigationLink {
+                        GroupNotesView()
+                    } label: {
+                        row("各组工作内容", icon: "list.bullet.rectangle", detail: groupNotesSummary)
+                    }
+                    NavigationLink {
+                        SiteNoticesView()
+                    } label: {
+                        let unread = store.unreadNewNotices.count
+                        row("网站公告", icon: "pin",
+                            detail: unread > 0 ? "\(unread) 条未读" : (store.settings.siteNotices.isEmpty ? "未读到" : "\(store.settings.siteNotices.count) 条"))
+                    }
+                    NavigationLink {
+                        SwapLedgerView()
+                    } label: {
+                        row("换班账本", icon: "book.closed", detail: ledgerSummary)
+                    }
                     NavigationLink {
                         BackupView()
                     } label: {
@@ -189,13 +170,45 @@ struct SettingsView: View {
                     NavigationLink {
                         dutySpecificSettingsPage
                     } label: {
-                        row("值班专用设置", icon: "calendar.badge.clock", detail: syncSummary)
+                        row("高级与管理员工具", icon: "wrench.and.screwdriver", detail: store.canEdit ? "可编辑" : "只读")
                     }
                     .accessibilityIdentifier("settings.dutySpecific")
                 }
 
-                // 5. 帮助与关于
-                Section("帮助与关于") {
+                // 4. WuMind AI 与账号通道
+                Section("WuMind AI 与账号") {
+                    Button {
+                        wuMindDestination = .settings
+                    } label: {
+                        row("WuMind 设置、模型与钱包", icon: "sparkles",
+                            detail: wumindRouting.selectedModelID)
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("settings.wumindPreferences")
+
+                    Button {
+                        showingExternalAuth = true
+                    } label: {
+                        row("外部人员登录", icon: "person.badge.shield.checkmark",
+                            detail: AppAccountManager.shared.accessRole.displayTitle)
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("settings.externalAuth")
+
+                    // 商业计费管理严格仅对管理员可见
+                    if store.canEdit {
+                        NavigationLink {
+                            WuMindAdminBillingView()
+                        } label: {
+                            row("商业计费管理", icon: "creditcard.and.123",
+                                detail: wumindRouting.hasGatewayURL ? "用户 · 1.50×定价 · 网关" : "管理员专属")
+                        }
+                        .accessibilityIdentifier("settings.wumindAdmin")
+                    }
+                }
+
+                // 5. 帮助与诊断
+                Section("帮助与诊断") {
                     Button { showWhatsNew = true } label: {
                         row("这次更新了什么", icon: "sparkles", detail: WhatsNew.id)
                     }
@@ -216,7 +229,7 @@ struct SettingsView: View {
                     NavigationLink {
                         DiagnosticsView()
                     } label: {
-                        row("自检与诊断", icon: "stethoscope", detail: "连接排查")
+                        row("自检与诊断", icon: "stethoscope", detail: store.settings.syncState?.isFailure == true ? "同步异常" : "连接排查")
                     }
                     .accessibilityIdentifier("settings.diagnostics")
                 }
@@ -224,6 +237,13 @@ struct SettingsView: View {
             .appList()
             .navigationTitle("设置")
             .observeTabRootNavigationDepth(tabID: "settings")
+            .toolbar {
+                if let onReturnHome {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        WorkspaceHomeButton(action: onReturnHome)
+                    }
+                }
+            }
             .onAppear {
                 aliasText = store.settings.aliases.joined(separator: ", ")
                 password = Keychain.get(.sourcePassword) ?? ""
@@ -439,6 +459,13 @@ struct SettingsView: View {
             }
             Toggle("首页卡片显示实时状态", isOn: $showLauncherLiveStatus)
                 .accessibilityIdentifier("settings.launcherLiveStatus")
+            Picker("启动默认工作区", selection: $store.settings.defaultLaunchWorkspace) {
+                Text("工作区首页").tag("home")
+                Text("On Duty 值班").tag("duty")
+                Text("WuMind AI").tag("wumind")
+                Text("Games 游戏").tag("games")
+            }
+            .accessibilityIdentifier("settings.defaultLaunchWorkspace")
             Picker("外观", selection: $store.settings.appearance) {
                 ForEach(Appearance.allCases) { Text($0.title).tag($0) }
             }
@@ -474,7 +501,7 @@ struct SettingsView: View {
             }
             .padding(.vertical, DS.Space.xxs)
         } footer: {
-            Text("外观（浅色 / 深色）和主题色默认都跟随系统：系统切换深色模式时 App 一起变，主题色用系统蓝。也可以固定成喜欢的颜色。\n图标只能在打开 App 时更换，每次更换系统会弹出提示；想不打开 App 也每天更新，用主屏幕小组件「今日班组」。")
+            Text("外观和主题色默认跟随系统，也可以固定为喜欢的颜色。冷启动默认工作区设为「On Duty 值班」可直接进入今天页。")
         }
     }
 
@@ -638,9 +665,7 @@ struct SettingsView: View {
         Section("每周提醒") {
             Toggle("周日晚上预告下周安排", isOn: $store.settings.weeklyPreview)
             Toggle("每周一发一条我的一周小结", isOn: $store.settings.personalWeekly)
-            if !store.meeting.issues.isEmpty {
-                Toggle("周一早上提醒我负责的周会问题", isOn: $store.settings.meetingMineReminder)
-            }
+            Toggle("周一早上提醒部门周工作台待推进事项", isOn: $store.settings.meetingMineReminder)
         }
         Section {
             Toggle("到点语音播报", isOn: $store.settings.voiceEnabled)
@@ -705,9 +730,7 @@ struct SettingsView: View {
                 Toggle("每天的提醒也发到微信", isOn: $store.settings.weChatDaily)
                 Toggle("排班变动也发到微信", isOn: $store.settings.weChatChanges)
                 Toggle("同事的排班变动、网站公告也发到微信", isOn: $store.settings.weChatTeam)
-                if !store.meeting.issues.isEmpty || !store.meeting.docURL.isEmpty {
-                    Toggle("周会文档更新后把各组的问题发到微信", isOn: $store.settings.meetingWeChat)
-                }
+                Toggle("每周自动把部门周工作台摘要发到微信", isOn: $store.settings.meetingWeChat)
                 // 月报、管理摘要里都是同事的名字：跟着上面这个开关
                 if store.settings.weChatTeam {
                     Toggle("每月 1 号发上个月的工作量月报", isOn: $store.settings.monthlyReport)
@@ -925,63 +948,64 @@ struct GroupNotesView: View {
 
     var body: some View {
         Form {
-            Group {
-                Section {
-                    LabeledContent("上次读到", value: store.settings.lastDesktopNotesFetch
-                        .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "还没有")
-                    if let message = store.settings.desktopNotesMessage {
-                        LabeledContent("最近结果", value: message)
-                    }
-                    if let message = store.settings.desktopRosterMessage {
-                        LabeledContent("全员排班", value: message)
-                    }
-                    Button {
-                        reading = true
-                        Task {
-                            await store.readDesktopNotes()
-                            reading = false
-                        }
-                    } label: {
-                        HStack {
-                            Text("现在从电脑版网页读取")
-                            if reading || store.isReadingDesktop { Spacer(); DSSpinner() }
-                        }
-                    }
-                    .disabled(reading || store.isReadingDesktop || !store.canSync)
-                    Button("自己打开电脑版网页读取") { browsing = true }
-                        .disabled(!store.canSync)
-                    DraftTextField(SyncService.desktopDutyURL(from: store.settings.sourceURL)?.absoluteString ?? "电脑版「值班查看」网址",
-                                   value: store.settings.desktopNotesURL) {
-                        store.settings.desktopNotesURL = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.footnote)
-                    if let text = store.desktopPageText {
-                        NavigationLink("查看 App 读到的页面内容") {
-                            ScrollView {
-                                Text(text)
-                                    .font(.footnote.monospaced())
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding()
-                            }
-                            .appList()
-                            .navigationTitle("读到的页面")
-                        }
-                    }
-                } header: {
-                    Text("电脑版网页（优先）")
-                } footer: {
-                    Text("下拉刷新「今天」页会立即从电脑版「值班查看」更新各组工作内容；打开 App 时若距上次读取超过 15 分钟也会自动快刷。网页上没有的组，才用下面自己填写的。\n自动读不到时，点「自己打开电脑版网页读取」，在网页里打开「值班查看」后点「读取本页」，App 会记住这个网址，以后自动从这里读。网址框留空就用同步网址的 #/duty。")
+            Section {
+                LabeledContent("上次读到", value: store.settings.lastDesktopNotesFetch
+                    .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "还没有")
+                if let message = store.settings.desktopNotesMessage {
+                    LabeledContent("最近结果", value: message)
                 }
+                if let message = store.settings.desktopRosterMessage {
+                    LabeledContent("全员排班", value: message)
+                }
+                Button {
+                    reading = true
+                    Task {
+                        await store.readDesktopNotesNow()
+                        reading = false
+                    }
+                } label: {
+                    HStack {
+                        Text("现在从电脑版网页读取")
+                        if reading || store.isReadingDesktop { Spacer(); DSSpinner() }
+                    }
+                }
+                .disabled(reading || store.isReadingDesktop || !store.canSync)
+                Button("自己打开电脑版网页读取") { browsing = true }
+                    .disabled(!store.canSync)
+                if let text = store.desktopPageText {
+                    NavigationLink("查看 App 读到的页面内容") {
+                        ScrollView {
+                            Text(text)
+                                .font(.footnote.monospaced())
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                        }
+                        .appBackground()
+                        .navigationTitle("读到的页面")
+                    }
+                }
+                DraftTextField(SyncService.desktopDutyURL(from: store.settings.sourceURL)?.absoluteString ?? "电脑版「值班查看」网址",
+                               value: store.settings.desktopNotesURL) {
+                    store.settings.desktopNotesURL = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.footnote)
+                    .disabled(!store.canEdit)
+            } header: {
+                Text("电脑版网页（优先）")
+            } footer: {
+                Text("下拉刷新「今天」页或点上方按钮都会立即从电脑版「值班查看」更新各组工作内容；打开 App 间隔超过 15 分钟也会自动快刷。网页上没有的组，才用下面管理员填写的备用内容。")
+            }
+            Group {
                 ForEach(groups, id: \.self) { group in
                     let desktop = store.settings.desktopGroupNotes[group]
+                    let prevDesktop = store.settings.previousDesktopGroupNotes[group]
                     Section {
                         if let desktop {
-                            Text(desktop)
-                                .font(.subheadline)
+                            GroupNoteView(text: desktop, previousText: prevDesktop, changedAt: store.settings.desktopNotesChangedAt)
                                 .textSelection(.enabled)
                         }
                         DraftTextField(desktop == nil ? (store.settings.autoGroupNotes[group] ?? "例如：负责设备巡检和日志记录")
@@ -1005,11 +1029,9 @@ struct GroupNotesView: View {
                     }
                 }
             }
-            // 只读时按钮、输入框不能用，但页面照样能滚动（整个列表 disabled 会连滚动都禁掉）
             .disabled(!store.canEdit)
         }
         .appList()
-        .adminOnly()
         .navigationTitle("各组工作内容")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

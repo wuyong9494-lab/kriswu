@@ -158,7 +158,7 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>周会表格</string>
+			<string>数传计划表格</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>

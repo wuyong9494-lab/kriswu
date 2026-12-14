@@ -6,56 +6,106 @@ struct DutyBurdenView: View {
     @EnvironmentObject private var store: AppStore
     @State private var nameQuery = ""
     @State private var onlyGaps = false
+    @State private var sort: SortMode = .dutyDesc
+    @State private var report: DutyBurdenAnalysis.Report? = nil
 
-    var body: some View {
-        let report = DutyBurdenAnalysis.analyze(roster: store.roster, today: .today, matcher: store.matcher,
-                                                publishedDays: store.publishedDays)
+    enum SortMode: String, CaseIterable, Identifiable {
+        case dutyDesc = "值班最多"
+        case nightDesc = "夜班最多"
+        case streakDesc = "连班最长"
+        case name = "按姓名"
+        var id: String { rawValue }
+    }
+
+    private func sortedMembers(in report: DutyBurdenAnalysis.Report) -> [DutyBurdenAnalysis.Member] {
         let filter = nameQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let members = report.members.filter {
-            (filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)) &&
+        let zh = Locale(identifier: "zh_CN")
+        let filtered = report.members.filter {
+            (filter.isEmpty || PinyinMatcher.matches(name: $0.name, query: filter)) &&
                 (!onlyGaps || !$0.isCoverageComplete || !$0.nightUnknownDates.isEmpty)
         }
-        .sorted { $0.name.compare($1.name, locale: Locale(identifier: "zh_CN")) == .orderedAscending }
+        let sorted = filtered.sorted { a, b in
+            switch sort {
+            case .dutyDesc:
+                if a.dutyDates.count != b.dutyDates.count { return a.dutyDates.count > b.dutyDates.count }
+            case .nightDesc:
+                let na = a.confirmedNightDays ?? -1, nb = b.confirmedNightDays ?? -1
+                if na != nb { return na > nb }
+            case .streakDesc:
+                let sa = a.longestDutyDays ?? -1, sb = b.longestDutyDays ?? -1
+                if sa != sb { return sa > sb }
+            case .name:
+                break
+            }
+            return a.name.compare(b.name, locale: zh) == .orderedAscending
+        }
+        return sorted.filter { store.isMe($0.name) } + sorted.filter { !store.isMe($0.name) }
+    }
 
+    var body: some View {
+        let today = DayKey.today
         List {
-            overview(report)
-            Section {
-                NavigationLink {
-                    DutyBurdenUpcomingView()
-                } label: {
-                    Label("未来 7 天排班复核与岗位变动", systemImage: "calendar.badge.exclamationmark")
-                }
-            }
-            if !report.members.isEmpty {
+            if let report {
+                let members = sortedMembers(in: report)
+                overview(report)
                 Section {
-                    Toggle("只看有数据缺口的人", isOn: $onlyGaps)
-                }
-            }
-            Section {
-                if members.isEmpty {
-                    Text(report.members.isEmpty ? "这 30 天没有可用的人员排班记录。" : "没有符合筛选条件的人员。")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(members, id: \.name) { member in
                     NavigationLink {
-                        DutyBurdenDetailView(member: member, start: report.start, end: report.end,
-                                             records: store.roster[member.name] ?? [:],
-                                             sources: store.rosterSources[member.name] ?? [:])
+                        DutyBurdenUpcomingView()
                     } label: {
-                        memberRow(member)
+                        Label("未来 7 天排班复核与岗位变动", systemImage: "calendar.badge.exclamationmark")
+                    }
+                    NavigationLink {
+                        NextWorkSwapView(today: today)
+                    } label: {
+                        Label("补位参考 · 打开找人换班", systemImage: "arrow.triangle.2.circlepath")
                     }
                 }
-            } header: {
-                Text("人员排班（按姓名排列）")
-            } footer: {
-                Text("人数和记录仅反映本机已有数据。查看个人排班明细可核对日期和原岗位。不会用这些数据评估个人表现。")
+                if !report.members.isEmpty {
+                    Section {
+                        Picker("排序方式", selection: $sort) {
+                            ForEach(SortMode.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Toggle("只看有数据缺口的人", isOn: $onlyGaps)
+                    }
+                }
+                Section {
+                    if members.isEmpty {
+                        Text(report.members.isEmpty ? "这 30 天没有可用的人员排班记录。" : "没有符合筛选条件的人员。")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(members, id: \.name) { member in
+                        NavigationLink {
+                            DutyBurdenDetailView(member: member, start: report.start, end: report.end,
+                                                 records: store.roster[member.name] ?? [:],
+                                                 sources: store.rosterSources[member.name] ?? [:])
+                        } label: {
+                            memberRow(member)
+                        }
+                    }
+                } header: {
+                    Text("人员排班（本人置顶 · \(sort.rawValue)）")
+                } footer: {
+                    Text("人数和记录仅反映本机已有数据。查看个人排班明细可核对日期和原岗位。不会用这些数据评估个人表现。")
+                }
+            } else {
+                Section { SkeletonRows(rows: 6) }
             }
         }
-        .searchable(text: $nameQuery, prompt: "搜索人员")
+        .searchable(text: $nameQuery, prompt: "搜索姓名或拼音")
         .appList()
         .navigationTitle("近 30 天值班负担")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("workload.dutyBurden.overview")
+        .task(id: "\(store.dataRevision)-\(today)") {
+            let roster = store.roster
+            let matcher = store.matcher
+            let published = store.publishedDays
+            let computed = await Task.detached(priority: .userInitiated) {
+                DutyBurdenAnalysis.analyze(roster: roster, today: today, matcher: matcher, publishedDays: published)
+            }.value
+            guard !Task.isCancelled else { return }
+            self.report = computed
+        }
     }
 
     private func overview(_ report: DutyBurdenAnalysis.Report) -> some View {

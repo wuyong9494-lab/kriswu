@@ -65,8 +65,10 @@ public enum WeChatSchedule {
     public static func dailyDue(now: Date, today: DayKey, morning: ClockTime?, evening: ClockTime?,
                                 morningSent: DayKey?, eveningSent: DayKey?, calendar: Calendar) -> Daily? {
         func time(_ t: ClockTime) -> Date { today.date(calendar: calendar, hour: t.hour, minute: t.minute) }
-        // 发晚上那条时早上那条也一起记成已发
-        if let evening, now >= time(evening), eveningSent != today { return .evening }
+        // 过了晚上提醒时间：只看晚上那条，早上那条不再补发（即使晚上已经发过也不回退发早上）
+        if let evening, now >= time(evening) {
+            return eveningSent == today ? nil : .evening
+        }
         if let morning, now >= time(morning), morningSent != today { return .morning }
         return nil
     }

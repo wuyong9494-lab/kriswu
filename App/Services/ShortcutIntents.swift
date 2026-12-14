@@ -33,6 +33,7 @@ struct SyncScheduleIntent: AppIntent {
         let store = AppStore.shared
         guard store.canSync else { return .result(dialog: "还没有设置排班网址") }
         await store.sync(full: false, source: "快捷指令")
+        await store.sendDueWeChatReminders()
         await store.rescheduleNotifications()
         store.autoBackupIfNeeded()
         // 快捷指令跑完 App 可能马上被系统收起：同步结果当场存好，不等延迟保存
@@ -63,6 +64,8 @@ struct SendWeChatReminderIntent: AppIntent {
         } else {
             text = await AppStore.shared.sendWeChatReminder(morning: day == .today)
         }
+        // 发送途中可能顺带同步了最新排班：同步刷新本地提醒与小组件
+        await AppStore.shared.rescheduleNotifications()
         // 「已发」记号当场存好，App 之后运行时不会再补发同一条
         AppStore.shared.flushSave(wait: true)
         return .result(dialog: "\(text)")

@@ -45,7 +45,7 @@ struct WeeklyPlannerHomeCard: View {
                         .font(DS.Font.body)
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
-                    Text("支持双向实时同步 · 原旧版金山周会记录已归档保留")
+                    Text("支持多端双向实时同步 · 看板、个人工作与周例会一体化")
                         .font(DS.Font.caption)
                         .foregroundStyle(.secondary)
                 } else if weekWorks.isEmpty {
@@ -320,7 +320,7 @@ struct WeeklyPlannerView: View {
                     Button {
                         showingConnection = true
                     } label: {
-                        Label("连接设置与旧版金山归档", systemImage: "gearshape")
+                        Label("工作台连接与设置", systemImage: "gearshape")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -426,7 +426,7 @@ struct WeeklyPlannerView: View {
                     Button {
                         showingConnection = true
                     } label: {
-                        Label("更改工作台地址 / 旧版周会", systemImage: "gearshape")
+                        Label("工作台地址与连接设置", systemImage: "gearshape")
                             .font(DS.Font.callout)
                             .frame(maxWidth: .infinity)
                     }

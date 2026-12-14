@@ -137,9 +137,12 @@ public enum SiteAPI {
         }
     }
 
-    /// 公告：有 text / richText 列、内容够长的
+    /// 公告：有 text / richText 列、内容够长、且不是排班/人员/组表行
     static func parseNotices(_ rows: [[String: String]], into result: inout Result) {
+        let nonNoticeKeys: Set<String> = ["date", "telemetry", "duty", "beforehandover", "onduty", "telemetryweekdays", "unrestdays", "groupname", "satelliteid"]
         for row in rows {
+            let lowerKeys = Set(row.keys.map { ($0.split(separator: ".").last.map(String.init) ?? $0).lowercased() })
+            if !lowerKeys.isDisjoint(with: nonNoticeKeys) { continue }
             guard let raw = row["text"] ?? row["richText"].map(HTMLText.toText) else { continue }
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.count >= 12, row["hidden"] != "1", !result.notices.contains(text) { result.notices.append(text) }

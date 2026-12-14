@@ -1,12 +1,28 @@
 import SwiftUI
 
-/// 值班表：某一天所有岗位各是谁，和网页版「值班查看」一样；支持卡片化展示、左右滑动切日与本人高亮。
+/// 值班表（Tab 3 根页面）：某一天所有岗位各是谁，支持按岗位/姓名筛选、GroupNoteView 排版与 diff 高亮、
+/// 一键切换「本周全员矩阵」「搜成员」与「原网站」。
 struct DayRosterView: View {
     @EnvironmentObject private var store: AppStore
     @State private var day: DayKey
+    @State private var query = ""
+    @State private var postFilter: PostFilter = .all
+    var onReturnHome: (() -> Void)? = nil
+    var onOpenSite: (() -> Void)? = nil
 
-    init(day: DayKey = .today) {
+    enum PostFilter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case telemetry = "遥测"
+        case dispatch = "调度"
+        case groups = "各组"
+        case off = "休假"
+        var id: String { rawValue }
+    }
+
+    init(day: DayKey = .today, onReturnHome: (() -> Void)? = nil, onOpenSite: (() -> Void)? = nil) {
         _day = State(initialValue: day)
+        self.onReturnHome = onReturnHome
+        self.onOpenSite = onOpenSite
     }
 
     private var date: Binding<Date> {
@@ -14,9 +30,32 @@ struct DayRosterView: View {
                 set: { day = DayKey(date: $0, calendar: .app) })
     }
 
+    private func matchesFilter(_ post: String) -> Bool {
+        switch postFilter {
+        case .all: return true
+        case .telemetry: return post.contains("遥测")
+        case .dispatch: return post.contains("调度")
+        case .groups: return post.contains("组")
+        case .off: return post.contains("休") || post.contains("假") || post.contains("差")
+        }
+    }
+
     var body: some View {
-        let rows = store.dayRoster(day)
-        let totalPeople = Set(rows.flatMap(\.names)).count
+        let allRows = store.dayRoster(day)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows: [(post: String, names: [String])] = allRows.compactMap { row in
+            guard matchesFilter(row.post) else { return nil }
+            if trimmedQuery.isEmpty { return row }
+            let postMatches = row.post.localizedCaseInsensitiveContains(trimmedQuery)
+            let matchedNames = row.names.filter { name in
+                name.localizedCaseInsensitiveContains(trimmedQuery)
+                    || PinyinMatcher.matches(name: name, query: trimmedQuery)
+            }
+            if postMatches { return row }
+            return matchedNames.isEmpty ? nil : (row.post, matchedNames)
+        }
+        let totalPeople = Set(allRows.flatMap(\.names)).count
+
         ScrollView {
             LazyVStack(spacing: DS.Space.m) {
                 // 顶部日期切换大卡
@@ -24,7 +63,7 @@ struct DayRosterView: View {
                     HStack(spacing: DS.Space.s) {
                         Button {
                             Haptics.tap()
-                            day = day.adding(days: -1)
+                            withAnimation(DS.Motion.snappy) { day = day.adding(days: -1) }
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.subheadline.weight(.bold))
@@ -44,7 +83,7 @@ struct DayRosterView: View {
 
                         Button {
                             Haptics.tap()
-                            day = day.adding(days: 1)
+                            withAnimation(DS.Motion.snappy) { day = day.adding(days: 1) }
                         } label: {
                             Image(systemName: "chevron.right")
                                 .font(.subheadline.weight(.bold))
@@ -61,7 +100,7 @@ struct DayRosterView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(day.dateText)
                                 .font(DS.Font.headline)
-                            Text(rows.isEmpty ? "暂无全员排班" : "\(rows.count) 个岗位 · \(totalPeople) 位值班人员")
+                            Text(allRows.isEmpty ? "暂无全员排班" : "\(allRows.count) 个岗位 · \(totalPeople) 位值班人员")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -69,7 +108,7 @@ struct DayRosterView: View {
                         if day != .today {
                             Button {
                                 Haptics.tap()
-                                day = .today
+                                withAnimation(DS.Motion.snappy) { day = .today }
                             } label: {
                                 Text("回到今天")
                                     .font(.caption.weight(.bold))
@@ -83,22 +122,72 @@ struct DayRosterView: View {
                             Chip(text: "今天", color: DS.Palette.accent, icon: "sun.max.fill")
                         }
                     }
+
+                    // 快捷搜索与岗位筛选条
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        TextField("搜同事姓名、拼音或岗位…", text: $query)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if !query.isEmpty {
+                            Button {
+                                query = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("清空搜索")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(PostFilter.allCases) { item in
+                                let active = postFilter == item
+                                Button {
+                                    Haptics.select()
+                                    withAnimation(DS.Motion.snappy) { postFilter = item }
+                                } label: {
+                                    Text(item.rawValue)
+                                        .font(.caption.weight(active ? .bold : .medium))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
+                                        .foregroundStyle(active ? Color.white : Color.primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
                 .card()
 
                 if rows.isEmpty {
                     AppEmptyStateCard(
                         icon: "tablecells",
-                        title: store.roster.isEmpty ? "暂无全员排班数据" : "这一天暂无排班",
-                        message: store.roster.isEmpty
-                            ? "同步时 App 会读取「值班查看」全员排班；在「今天」页下拉即可刷新。"
-                            : "只能查看值班网站上已发布排班的日期，可左右滑切换其他日期。"
+                        title: allRows.isEmpty
+                            ? (store.roster.isEmpty ? "暂无全员排班数据" : "这一天暂无排班")
+                            : "当前筛选无匹配结果",
+                        message: allRows.isEmpty
+                            ? (store.roster.isEmpty
+                                ? "同步时 App 会读取「值班查看」全员排班；下拉即可刷新。"
+                                : "只能查看值班网站上已发布排班的日期，可左右滑切换其他日期。")
+                            : "清空搜索关键词或切回「全部」岗位查看完整名单。"
                     )
                 } else {
                     ForEach(rows, id: \.post) { row in
                         let display = ShiftDisplay(raw: row.post, matcher: store.matcher)
                         let tint = display?.color ?? DS.Palette.accent
-                        let note = store.groupNotes[row.post.filter { !$0.isWhitespace }.uppercased()]
+                        let groupKey = row.post.filter { !$0.isWhitespace }.uppercased()
+                        let note = store.groupNotes[groupKey]
+                        let prevNote = store.settings.previousDesktopGroupNotes[groupKey]
                         let hasMe = row.names.contains { store.isMe($0) }
 
                         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -115,7 +204,6 @@ struct DayRosterView: View {
                                     .foregroundStyle(.secondary)
                             }
 
-                            // 人员徽章网格（自动多列排布，本人加粗高亮）
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
                                 ForEach(row.names, id: \.self) { person in
                                     let isMe = store.isMe(person)
@@ -142,13 +230,14 @@ struct DayRosterView: View {
                             }
 
                             if let note, !note.isEmpty {
-                                Text(note)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                                GroupNoteView(
+                                    group: nil,
+                                    note: note,
+                                    previousNote: prevNote,
+                                    changedAt: store.settings.desktopNotesChangedAt
+                                )
+                                .padding(10)
+                                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
                             }
                         }
                         .card(tint: hasMe ? DS.Palette.accent : nil)
@@ -161,22 +250,96 @@ struct DayRosterView: View {
             .frame(maxWidth: DS.readableWidth)
             .frame(maxWidth: .infinity)
         }
+        .refreshable {
+            await store.sync(full: false, userInitiated: true, source: "值班表下拉刷新")
+        }
         .appBackground()
         .navigationTitle("值班表")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            if let onReturnHome {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    WorkspaceHomeButton(action: onReturnHome)
+                }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
                 NavigationLink {
-                    WorkloadView()
+                    WeekRosterView()
                 } label: {
-                    Label("工作量", systemImage: "chart.bar")
+                    Image(systemName: "tablecells")
+                        .accessibilityLabel("本周全员周表")
+                }
+                NavigationLink {
+                    MemberSearchView()
+                } label: {
+                    Image(systemName: "person.2.fill")
+                        .accessibilityLabel("搜索全员排班")
+                }
+                if let onOpenSite {
+                    Button {
+                        Haptics.tap()
+                        onOpenSite()
+                    } label: {
+                        Image(systemName: "globe")
+                            .accessibilityLabel("打开原值班网站")
+                    }
+                    .accessibilityIdentifier("roster.toolbar.site")
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dutyTabReselected)) { note in
+            if (note.object as? String) == "roster" {
+                withAnimation(DS.Motion.snappy) {
+                    day = .today
+                    query = ""
+                    postFilter = .all
                 }
             }
         }
         .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
             guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
-            if value.translation.width < -60 { day = day.adding(days: 1) }
-            if value.translation.width > 60 { day = day.adding(days: -1) }
+            withAnimation(DS.Motion.snappy) {
+                if value.translation.width < -60 { day = day.adding(days: 1) }
+                if value.translation.width > 60 { day = day.adding(days: -1) }
+            }
         })
+    }
+}
+
+/// 轻量拼音匹配器：支持中文全拼与首字母缩写搜索（如输入 "wy" 或 "wuyong" 命中「吴庸」）
+enum PinyinMatcher {
+    private static let lock = NSLock()
+    private static var cache: [String: (full: String, initials: String)] = [:]
+
+    static func matches(name: String, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return true }
+        if name.localizedCaseInsensitiveContains(q) { return true }
+        let keys = pinyinKeys(for: name)
+        return keys.full.contains(q) || keys.initials.contains(q)
+    }
+
+    static func pinyinKeys(for text: String) -> (full: String, initials: String) {
+        lock.lock()
+        if let cached = cache[text] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let mutable = NSMutableString(string: text) as CFMutableString
+        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripCombiningMarks, false)
+        let latin = (mutable as String).lowercased()
+        let words = latin.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        let full = words.joined()
+        let initials = words.compactMap(\.first).map(String.init).joined()
+        let result = (full, initials)
+
+        lock.lock()
+        if cache.count > 512 { cache.removeAll(keepingCapacity: true) }
+        cache[text] = result
+        lock.unlock()
+        return result
     }
 }

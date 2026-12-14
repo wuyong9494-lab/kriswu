@@ -7,6 +7,7 @@ struct ShiftApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = AppStore.shared
     @Environment(\.scenePhase) private var scenePhase
+    @State private var foregroundRefreshTask: Task<Void, Never>?
 
     var body: some Scene {
         WindowGroup {
@@ -40,26 +41,29 @@ struct ShiftApp: App {
                 }
                 store.applyPendingTaskToggles()
                 WorkLogStore.shared.reloadIfNeeded()
-                Task {
-                    // 打开就离开也能做完：向系统多要一点后台时间（到时间就停下同步，保存好）
-                    let assertion = BackgroundAssertion()
-                    assertion.begin { store.cancelRunningSync() }
-                    defer { assertion.end() }
-                    // 到点的微信先发（几秒钟），再做费时的同步：和后台刷新一样，同步慢也不耽误微信
-                    await store.sendDueWeChatReminders()
-                    await store.refreshHolidaysIfNeeded()
-                    await store.syncIfStale()
-                    await store.sendDueWeChatReminders()
-                    // 周会文档每周一更新：这周还没读到新的就读一次；部门周工作台如已登录超过 10 分钟静默同步一次
-                    await store.refreshMeetingIfDue()
-                    await store.refreshWeeklyPlannerIfDue()
-                    await store.rescheduleNotifications()
-                    store.autoBackupIfNeeded()
-                    store.flushSave(wait: true)
-                    await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: WuMindStore.shared, silent: true)
-                    await WuMindStore.shared.runDueScheduledTasksIfNeeded()
-                    _ = try? await WuMindStore.shared.pullCloudCronResults()
-                    await WuMindAgentCoordinator.shared.runBackgroundMonitorsIfDue()
+                // 快速切回前台去重：已有刷新流程在进行时不再叠加并发任务
+                if foregroundRefreshTask == nil {
+                    foregroundRefreshTask = Task { @MainActor in
+                        defer { foregroundRefreshTask = nil }
+                        // 打开就离开也能做完：向系统多要一点后台时间（到时间就停下同步，保存好）
+                        let assertion = BackgroundAssertion()
+                        assertion.begin { store.cancelRunningSync() }
+                        defer { assertion.end() }
+                        // 到点的微信先发（几秒钟），再做费时的同步：和后台刷新一样，同步慢也不耽误微信
+                        await store.sendDueWeChatReminders()
+                        await store.refreshHolidaysIfNeeded()
+                        await store.syncIfStale()
+                        await store.sendDueWeChatReminders()
+                        // 部门周工作台如已登录超过 10 分钟静默同步一次
+                        await store.refreshWeeklyPlannerIfDue()
+                        await store.rescheduleNotifications()
+                        store.autoBackupIfNeeded()
+                        store.flushSave(wait: true)
+                        await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: WuMindStore.shared, silent: true)
+                        await WuMindStore.shared.runDueScheduledTasksIfNeeded()
+                        _ = try? await WuMindStore.shared.pullCloudCronResults()
+                        await WuMindAgentCoordinator.shared.runBackgroundMonitorsIfDue()
+                    }
                 }
             case .background:
                 store.flushSave(wait: true)
@@ -203,11 +207,13 @@ extension Notification.Name {
     static let openRoute = Notification.Name("openRoute")
     /// 钥匙串里的账号密码、token 改了
     static let keychainChanged = Notification.Name("keychainChanged")
+    /// 二次点击当前激活的值班底部标签（触发回到顶部/回到今天/重置筛选）
+    static let dutyTabReselected = Notification.Name("dutyTabReselected")
 }
 
 struct RootView: View {
     enum ActiveWorkspace: String, Hashable { case home, duty, wumind, games }
-    enum Tab: String, CaseIterable { case today, calendar, stats, games, site, settings }
+    enum Tab: String, CaseIterable { case today, calendar, roster, stats, settings }
     enum ExternalTab: String, CaseIterable { case wumind, games, profile }
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var account = AppAccountManager.shared
@@ -222,7 +228,7 @@ struct RootView: View {
     /// 点小组件打开某一天
     @State private var openDay: DayKey?
     @State private var tabBarTop: CGFloat = .infinity
-    /// 打开过的页：没打开过的不建（网站页不会一启动就去登录网站，也少画几页）
+    /// 打开过的页：没打开过的不建（按需懒加载，切换后保持各自导航与滚动状态）
     @State private var visited: Set<Tab> = []
     /// 分享过来的数传计划（打开「发数传计划」时带进去）；从快捷指令打开时直接进扫描
     @State private var passPlanReading: PassPlan.Reading?
@@ -231,7 +237,9 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     enum RootSheet: String, Identifiable {
-        case workLog, record, note, rosterLog, teamChanges, whatsNew, notices, meeting, meetingMine, weeklyPlanner, passPlan
+        case workLog, record, note, rosterLog, teamChanges, whatsNew, notices
+        case meeting, meetingMine, weeklyPlanner, passPlan
+        case site, forecast, restTrend, diagnostics
         var id: String { rawValue }
     }
 
@@ -334,17 +342,29 @@ struct RootView: View {
                 _activeWorkspace = State(initialValue: .home)
             }
         } else {
-            // 正常冷启动默认落在双卡工作区选择首页（On Duty / WuMind）
-            _activeWorkspace = State(initialValue: .home)
+            let pref = AppStore.shared.settings.defaultLaunchWorkspace
+            let external = AppAccountManager.shared.isExternalRestricted
+            if pref == "duty", !external {
+                _activeWorkspace = State(initialValue: .duty)
+                _visitedWorkspaces = State(initialValue: [.duty])
+            } else if pref == "wumind" {
+                _activeWorkspace = State(initialValue: .wumind)
+                _visitedWorkspaces = State(initialValue: [.wumind])
+            } else if pref == "games" {
+                _activeWorkspace = State(initialValue: .games)
+                _visitedWorkspaces = State(initialValue: [.games])
+            } else {
+                // 正常冷启动默认落在工作区选择首页（On Duty / WuMind / Games）
+                _activeWorkspace = State(initialValue: .home)
+            }
         }
     }
 
     private let tabs: [FloatingTabBar<Tab>.Item] = [
         .init(tab: .today, title: "今天", icon: "sun.max"),
         .init(tab: .calendar, title: "日历", icon: "calendar"),
+        .init(tab: .roster, title: "值班表", icon: "person.3"),
         .init(tab: .stats, title: "统计", icon: "chart.bar"),
-        .init(tab: .games, title: "游戏", icon: "gamecontroller"),
-        .init(tab: .site, title: "网站", icon: "globe"),
         .init(tab: .settings, title: "设置", icon: "gearshape"),
     ]
 
@@ -383,7 +403,8 @@ struct RootView: View {
                 onSelectDuty: { switchWorkspace(to: .duty) },
                 onSelectWuMind: { switchWorkspace(to: .wumind) },
                 onSelectGames: { switchWorkspace(to: .games) },
-                onReturnHome: returnToLauncherHome
+                onReturnHome: returnToLauncherHome,
+                onOpenSite: { rootSheet = .site }
             ),
             chrome: RootWorkspaceChromeModifier(
                 accentTheme: store.settings.accentTheme,
@@ -450,12 +471,14 @@ struct RootView: View {
             rootSheet: $rootSheet,
             camera: $camera,
             passPlanReading: $passPlanReading,
-            passPlanAutoScan: $passPlanAutoScan
+            passPlanAutoScan: $passPlanAutoScan,
+            onReturnHome: returnToLauncherHome
         ))
     }
 
     // 「用值班提醒打开」的录音（比如备忘录里的通话录音）：存进工作留痕；
-    // shiftreminder://capture/photo|record|note：小组件上的按钮
+    // shiftreminder://capture/photo|record|note|plan|sync：小组件与控制中心快捷动作；
+    // shiftreminder://forecast|rest|diagnostics|site|checklist/<day>|day/<day>：值班深链
     private func handleOpenURL(_ url: URL) {
         if url.isFileURL, url.pathExtension.lowercased() == "arenapack" {
             Task {
@@ -480,13 +503,8 @@ struct RootView: View {
             rootSheet = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { rootSheet = .passPlan }
         } else if url.isFileURL, ["xlsx", "csv", "tsv"].contains(url.pathExtension.lowercased()) {
-            // 金山文档里导出、分享过来的周会表格
             switchWorkspace(to: .duty, considerWhatsNew: false)
-            let result = store.importMeetingFile(url)
-            ToastCenter.shared.show(result, style: AppStore.meetingImportFailed(result) ? .error : .success)
-            tab = .today
-            rootSheet = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { rootSheet = .meeting }
+            ToastCenter.shared.show("未在该表格中识别到数传计划（周会请使用新版部门周工作台）", style: .info)
         } else if url.isFileURL {
             switchWorkspace(to: .duty, considerWhatsNew: false)
             if WorkLogStore.shared.importFile(url) != nil {
@@ -499,6 +517,28 @@ struct RootView: View {
         } else if url.scheme == "shiftreminder", url.host == "capture",
                   let action = CaptureAction(rawValue: url.lastPathComponent) {
             startCapture(action)
+        } else if url.scheme == "shiftreminder", url.host == "forecast" {
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            rootSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { rootSheet = .forecast }
+        } else if url.scheme == "shiftreminder", url.host == "rest" || url.host == "restTrend" {
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            rootSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { rootSheet = .restTrend }
+        } else if url.scheme == "shiftreminder", url.host == "diagnostics" {
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            rootSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { rootSheet = .diagnostics }
+        } else if url.scheme == "shiftreminder", url.host == "site" {
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            rootSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { rootSheet = .site }
+        } else if url.scheme == "shiftreminder", url.host == "checklist" {
+            let day = DayKey(string: url.lastPathComponent) ?? .today
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            tab = .today
+            rootSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { openDay = day }
         } else if url.scheme == "shiftreminder", url.host == "day" || url.host == "managed-calendar",
                   let day = DayKey(string: url.lastPathComponent) {
             // 小组件或本版生成的日历日程：自动切入值班工作区并打开那一天
@@ -540,6 +580,14 @@ struct RootView: View {
         // 先关掉正在显示的，再打开要的
         rootSheet = nil
         camera = false
+        if action == .sync {
+            Task { @MainActor in
+                let ok = await store.sync(full: true, userInitiated: true, source: "控制中心")
+                ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "同步成功" : "同步失败"),
+                                        style: ok ? .success : .error)
+            }
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             switch action {
             case .photo: camera = true
@@ -549,6 +597,8 @@ struct RootView: View {
                 passPlanReading = nil
                 passPlanAutoScan = true
                 rootSheet = .passPlan
+            case .sync:
+                break
             }
         }
     }
@@ -582,6 +632,7 @@ private struct RootWorkspaceLayersView: View {
     let onSelectWuMind: () -> Void
     let onSelectGames: () -> Void
     let onReturnHome: () -> Void
+    let onOpenSite: () -> Void
 
     var body: some View {
         if let screen = customCatalogScreen {
@@ -607,7 +658,8 @@ private struct RootWorkspaceLayersView: View {
                         tab: $tab,
                         visited: $visited,
                         tabBarTop: $tabBarTop,
-                        onReturnHome: onReturnHome
+                        onReturnHome: onReturnHome,
+                        onOpenSite: onOpenSite
                     )
                     .opacity(activeWorkspace == .duty ? 1 : 0)
                     .zIndex(activeWorkspace == .duty ? 2 : 0)
@@ -642,28 +694,49 @@ private struct RootWorkspaceLayersView: View {
     }
 }
 
-/// 内部 On Duty 值班工作区（保持六标签持久化，左上角返回工作区首页）
+/// 内部 On Duty 值班工作区（5 大旗舰底部标签持久化：今天 · 日历 · 值班表 · 统计 · 设置，左上角返回工作区首页，右上角一键进原网站）
 private struct RootDutyWorkspaceView: View {
+    @EnvironmentObject private var store: AppStore
     @ObservedObject private var tabBarVisibility = AppTabBarVisibility.shared
     let tabs: [FloatingTabBar<RootView.Tab>.Item]
     @Binding var tab: RootView.Tab
     @Binding var visited: Set<RootView.Tab>
     @Binding var tabBarTop: CGFloat
     let onReturnHome: () -> Void
+    let onOpenSite: () -> Void
+
+    private var tabBadges: [RootView.Tab: Int] {
+        var b: [RootView.Tab: Int] = [:]
+        let unreadNotices = store.unreadNewNotices.count
+        if unreadNotices > 0 { b[.today] = unreadNotices }
+        if store.settings.syncState?.isFailure == true { b[.settings] = 1 }
+        return b
+    }
 
     var body: some View {
         ZStack {
-            page(.today) { TodayView(onReturnHome: onReturnHome) }
-            page(.calendar) { CalendarView() }
-            page(.stats) { NavigationStack { WorkloadView().observeTabRootNavigationDepth(tabID: "stats") } }
-            page(.games) { NavigationStack { GamesHomeView().observeTabRootNavigationDepth(tabID: "games") } }
-            page(.site) { SiteView(isSelected: tab == .site) }
-            page(.settings) { SettingsView() }
+            page(.today) { TodayView(onReturnHome: onReturnHome, onOpenSite: onOpenSite) }
+            page(.calendar) { CalendarView(onReturnHome: onReturnHome) }
+            page(.roster) {
+                NavigationStack {
+                    DayRosterView(onReturnHome: onReturnHome, onOpenSite: onOpenSite)
+                        .observeTabRootNavigationDepth(tabID: "roster")
+                }
+            }
+            page(.stats) { StatsHubView(onReturnHome: onReturnHome) }
+            page(.settings) { SettingsView(onReturnHome: onReturnHome) }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !tabBarVisibility.shouldHideTabBar(for: tab.rawValue) {
-                FloatingTabBar(items: tabs, selection: $tab)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                FloatingTabBar(
+                    items: tabs,
+                    selection: $tab,
+                    badges: tabBadges,
+                    onReselect: { t in
+                        NotificationCenter.default.post(name: .dutyTabReselected, object: t.rawValue)
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .onPreferenceChange(TabBarTopKey.self) { value in
@@ -851,6 +924,7 @@ private struct RootWorkspacePresentationsModifier: ViewModifier {
     @Binding var camera: Bool
     @Binding var passPlanReading: PassPlan.Reading?
     @Binding var passPlanAutoScan: Bool
+    let onReturnHome: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -868,7 +942,7 @@ private struct RootWorkspacePresentationsModifier: ViewModifier {
                 get: { activeWorkspace == .duty && !AppStore.isDemo && !store.settings.onboardingDone },
                 set: { if !$0 { store.settings.onboardingDone = true } }
             )) {
-                OnboardingView()
+                OnboardingView(onReturnHome: onReturnHome)
             }
             .fullScreenCover(isPresented: $camera) {
                 CameraPicker { image in
@@ -911,12 +985,7 @@ private struct RootSheetContentView: View {
                 passPlanReading = nil
                 passPlanAutoScan = false
             }
-        case .meeting, .meetingMine:
-            NavigationStack {
-                MeetingIssuesView(mineOnly: sheet == .meetingMine)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
-            }
-        case .weeklyPlanner:
+        case .meeting, .meetingMine, .weeklyPlanner:
             NavigationStack {
                 WeeklyPlannerView(initialTab: .mine)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
@@ -927,6 +996,23 @@ private struct RootSheetContentView: View {
                     if sheet == .rosterLog { RosterLogView() } else { TeamChangesView() }
                 }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .site:
+            SiteView(isSelected: true, onClose: onClose)
+        case .forecast:
+            NavigationStack {
+                DutyForecastView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .restTrend:
+            NavigationStack {
+                RestTrendView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .diagnostics:
+            NavigationStack {
+                DiagnosticsView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
             }
         }
     }
@@ -996,12 +1082,10 @@ enum ScreenCatalog {
         case "search": MemberSearchView()
         case "day": DayEditor(day: today)
         case "roster": DayRosterView(day: today)
+        case "site": SiteView(isSelected: true)
+        case "statsHub": StatsHubView()
         case "holidayduty": HolidayDutyView()
-        case "meeting": MeetingIssuesView()
-        case "meetingEdit": MeetingIssuesView(editing: "调度组")
-        case "meetingSource": MeetingSourceView()
-        case "meetingTrend": MeetingTrendView()
-        case "weeklyPlanner": WeeklyPlannerView()
+        case "meeting", "weeklyPlanner": WeeklyPlannerView()
         case "weeklyPlannerHistory": WeeklyHistoryAndLogsView()
         case "weeklyPlannerAdmin": WeeklyAdminView()
         case "todayLayout": TodayLayoutView()
@@ -1010,7 +1094,7 @@ enum ScreenCatalog {
         case "passPlanOperators": PassPlanOperatorsView()
         case "rulesExplain": RulesExplainView()
         case "allFeatures": AllFeaturesView()
-        case "game": GamesHomeView()
+        case "game", "games": GamesHomeView()
         case "fighter": DuelHomeView()
         case "tiles": TileGameHomeView()
         case "gameBoard": TileBoardView(play: TilePlay(level: .normal, seed: 2026, mode: .solo), race: nil)

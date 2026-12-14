@@ -78,13 +78,18 @@ final class AppAccountManager: ObservableObject {
         syncSharedAccessBoundary()
     }
 
-    /// Mirror the account boundary into the App Group so widgets, Live Activities and
-    /// extensions never render internal duty data while an external account is active.
+    /// Mirror the account boundary into the App Group so widgets, Live Activities,
+    /// local notifications, alarms, and Calendar events never leak internal duty data while an external account is active.
     func syncSharedAccessBoundary() {
         let restricted = isExternalRestricted
         WidgetStore.setExternalRestricted(restricted)
         if restricted {
             DutyActivityManager.endAll()
+            CalendarSync.removeRecentManagedEvents()
+            Task {
+                await NotificationService.cancelAllDutyNotifications()
+                if DutyAlarms.isSupported { await DutyAlarms.reschedule([]) }
+            }
         }
     }
 

@@ -3,9 +3,9 @@ import Foundation
 /// 人名后面括号里的待休天数（「张三(5)」）：按日期记下来，并说明每次变化前后排了什么。
 public enum RestBalanceHistory {
     private static let nameWithNumber = try! NSRegularExpression(
-        pattern: #"([\x{4e00}-\x{9fa5}][\x{4e00}-\x{9fa5}·・•]{1,18})\s*[（(]\s*([0-9０-９]{1,3})\s*[)）]"#)
+        pattern: #"([\x{4e00}-\x{9fa5}][\x{4e00}-\x{9fa5}·・•]{1,18})\s*[（(]\s*(-?[0-9０-９]{1,3})\s*[)）]"#)
 
-    /// 电脑版周表的文字（每行一天，格子里「张三(5)」）：人名 → 日期 → 那天表上写的待休天数。
+    /// 电脑版周表的文字（每行一天，格子里「张三(5)」「李四(-1)」）：人名 → 日期 → 那天表上写的待休天数。
     public static func fromTable(_ text: String, reference: DayKey, matcher: ShiftMatcher) -> [String: [DayKey: Int]] {
         let dates = DateTokenParser(reference: reference)
         var result: [String: [DayKey: Int]] = [:]
@@ -29,7 +29,7 @@ public enum RestBalanceHistory {
 
     public typealias Point = (day: DayKey, value: Int, live: Bool)
 
-    /// 合并新旧记录，按日期排好，只留数字变了的点（第一天也留）。
+    /// 合并新旧记录，按日期排好，只留数字变了的点（第一天也留；若后续当场读到相同值则把前一条非当场标记升级为 live）。
     /// live：同步时当场读到的数字（true），还是从以前几周的表上读的（false）。
     /// 表上读的不会覆盖当场读到的：有的网站翻到以前几周显示的也是现在的数字。
     public static func merge(_ old: [Point], _ new: [DayKey: Int], live: Bool, limit: Int = 400) -> [Point] {
@@ -37,8 +37,15 @@ public enum RestBalanceHistory {
         for p in old { all[p.day] = (p.value, p.live) }
         for (day, value) in new where live || all[day]?.live != true { all[day] = (value, live) }
         var result: [Point] = []
-        for day in all.keys.sorted() where result.last?.value != all[day]!.value {
-            result.append((day, all[day]!.value, all[day]!.live))
+        for day in all.keys.sorted() {
+            let entry = all[day]!
+            if let last = result.last, last.value == entry.value {
+                if !last.live && entry.live {
+                    result[result.count - 1] = (day, entry.value, true)
+                }
+                continue
+            }
+            result.append((day, entry.value, entry.live))
         }
         return Array(result.suffix(limit))
     }

@@ -20,10 +20,12 @@ enum DutyActivityManager {
             schedule[day].map { WorkloadCounter.isDuty(matcher.displayName($0)) } ?? false
         }
         let yesterday = today.adding(days: -1, calendar: cal)
+        let todayHandover = today.date(calendar: cal, hour: handover.hour, minute: handover.minute)
         let day: DayKey
-        if isDuty(yesterday), now < today.date(calendar: cal, hour: handover.hour, minute: handover.minute) {
+        if isDuty(yesterday), now < todayHandover {
             day = yesterday
-        } else if isDuty(today) {
+        } else if isDuty(today), now >= todayHandover.addingTimeInterval(-30 * 60) {
+            // 接班前 30 分钟起启动实时活动，避免凌晨 0 点刚过就提前显示「值班中」
             day = today
         } else {
             return nil
@@ -41,12 +43,15 @@ enum DutyActivityManager {
         let after = rest.isEmpty
             ? "次日 \(handover.text) 下班" + (schedule[next].map { "，次日：\(matcher.displayName($0))" } ?? "")
             : "下班后休息：" + rest.map(\.dateText).joined(separator: "、")
-        // 这天的清单（交接前看一眼还差什么）
+        // 这天的清单（交接前看一眼还差什么，并附带锁屏一键勾选键）
         let tasks = AppStore.shared.liveTaskRecord(on: day)
+        let nextEntry = AppStore.shared.nextUndoneTaskEntry(on: day)
         return Target(day: day, post: matcher.displayName(schedule[day] ?? "遥测"),
                       state: .init(start: day.date(calendar: cal, hour: handover.hour, minute: handover.minute),
                                    end: next.date(calendar: cal, hour: handover.hour, minute: handover.minute), after: after,
-                                   tasksDone: tasks?.done.count, tasksTotal: tasks?.total, nextTask: tasks?.todo.first))
+                                   tasksDone: tasks?.done.count, tasksTotal: tasks?.total,
+                                   nextTask: nextEntry?.text ?? tasks?.todo.first,
+                                   nextTaskGroup: nextEntry?.group, nextTaskKey: nextEntry?.key))
     }
 
     /// End every duty Live Activity immediately (external-account boundary / sign-out).

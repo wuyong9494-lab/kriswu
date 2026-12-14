@@ -47,6 +47,11 @@ public enum ChinaHolidays {
     }
     private static let _customWork = Locked<Set<String>>(wrappedValue: [])
 
+    /// 已经下载了节假日数据的年份（这些年份以下载表为准，不再混用硬编码表）
+    public static var downloadedYears: Set<Int> {
+        Set(downloadedOff.union(downloadedWork).compactMap { Int($0.prefix(4)) })
+    }
+
     /// 已经录入节假日安排的年份（App 自带的加上自己录入的）
     public static var knownYears: Set<Int> {
         Set([2025, 2026]).union(customOff.union(customWork).union(downloadedOff).union(downloadedWork).compactMap { Int($0.prefix(4)) })
@@ -58,7 +63,9 @@ public enum ChinaHolidays {
         if customWork.contains(key) { return false }
         if customOff.contains(key) { return true }
         if downloadedWork.contains(key) { return false }
-        return downloadedOff.contains(key) || off.contains(key)
+        if downloadedOff.contains(key) { return true }
+        if downloadedYears.contains(day.year) { return false }
+        return off.contains(key)
     }
 
     /// 是否工作日：调休上班的周末算，法定假日不算，其余按周一到周五。
@@ -75,10 +82,67 @@ public enum ChinaHolidays {
         if customOff.contains(key) { return false }
         if downloadedWork.contains(key) { return true }
         if downloadedOff.contains(key) { return false }
-        if workingWeekends.contains(key) { return true }
-        if off.contains(key) { return false }
+        if !downloadedYears.contains(day.year) {
+            if workingWeekends.contains(key) { return true }
+            if off.contains(key) { return false }
+        }
         let w = calendar.component(.weekday, from: day.date(calendar: calendar, hour: 12))
         // 1 = 周日，7 = 周六
+        return w != 1 && (w != 7 || saturdayIsWorkday)
+    }
+}
+
+/// 不可变值班规则快照：在主线程捕获后传入后台分析任务，避免并发读取全局静态状态产生不一致
+public struct DutyRuleContext: Equatable, Sendable {
+    public var customOff: Set<String>
+    public var customWork: Set<String>
+    public var downloadedOff: Set<String>
+    public var downloadedWork: Set<String>
+    public var downloadedYears: Set<Int>
+    public var saturdayIsWorkday: Bool
+    public var workloadRules: WorkloadRules
+    public var workloadOverrides: [String: [DayKey: String]]
+
+    public init(customOff: Set<String> = ChinaHolidays.customOff,
+                customWork: Set<String> = ChinaHolidays.customWork,
+                downloadedOff: Set<String> = ChinaHolidays.downloadedOff,
+                downloadedWork: Set<String> = ChinaHolidays.downloadedWork,
+                saturdayIsWorkday: Bool = ChinaHolidays.saturdayIsWorkday,
+                workloadRules: WorkloadRules = WorkloadCounter.rules,
+                workloadOverrides: [String: [DayKey: String]] = WorkloadCounter.overrides) {
+        self.customOff = customOff
+        self.customWork = customWork
+        self.downloadedOff = downloadedOff
+        self.downloadedWork = downloadedWork
+        self.downloadedYears = Set(downloadedOff.union(downloadedWork).compactMap { Int($0.prefix(4)) })
+        self.saturdayIsWorkday = saturdayIsWorkday
+        self.workloadRules = workloadRules
+        self.workloadOverrides = workloadOverrides
+    }
+
+    public static func current() -> DutyRuleContext { DutyRuleContext() }
+
+    public func isHoliday(_ day: DayKey) -> Bool {
+        let key = day.description
+        if customWork.contains(key) { return false }
+        if customOff.contains(key) { return true }
+        if downloadedWork.contains(key) { return false }
+        if downloadedOff.contains(key) { return true }
+        if downloadedYears.contains(day.year) { return false }
+        return ChinaHolidays.off.contains(key)
+    }
+
+    public func isWorkday(_ day: DayKey, calendar: Calendar) -> Bool {
+        let key = day.description
+        if customWork.contains(key) { return true }
+        if customOff.contains(key) { return false }
+        if downloadedWork.contains(key) { return true }
+        if downloadedOff.contains(key) { return false }
+        if !downloadedYears.contains(day.year) {
+            if ChinaHolidays.workingWeekends.contains(key) { return true }
+            if ChinaHolidays.off.contains(key) { return false }
+        }
+        let w = calendar.component(.weekday, from: day.date(calendar: calendar, hour: 12))
         return w != 1 && (w != 7 || saturdayIsWorkday)
     }
 }

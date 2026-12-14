@@ -20,7 +20,7 @@ struct DesktopNotesBrowser: View {
                     .frame(maxWidth: .infinity)
                     .background(.thinMaterial)
             }
-            .appList()
+            .appBackground()
             .navigationTitle("电脑版网页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

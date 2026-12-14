@@ -8,6 +8,8 @@ enum CaptureAction: String, Codable {
     case photo, record, note
     /// 拍数传计划：打开「发数传计划」直接进扫描
     case plan
+    /// 立即同步排班（供控制中心按钮打开 App 立即刷新）
+    case sync
 
     var url: URL { URL(string: "shiftreminder://capture/\(rawValue)")! }
 }
@@ -82,9 +84,20 @@ struct CapturePlanIntent: AppIntent {
     }
 }
 
-// MARK: - 小组件上勾选今天的任务
+struct QuickSyncControlIntent: AppIntent {
+    static let title: LocalizedStringResource = "立即同步排班"
+    static let description = IntentDescription("打开值班提醒立即拉取最新排班与各组工作内容。")
+    static let openAppWhenRun = true
 
-/// 小组件上勾的任务先记在 App Group 里（小组件马上显示勾上），App 打开时合并进任务清单。
+    func perform() async throws -> some IntentResult {
+        PendingCapture.set(.sync)
+        return .result()
+    }
+}
+
+// MARK: - 小组件与锁屏实时活动勾选今天的任务（NSFileCoordinator 跨进程安全）
+
+/// 小组件/锁屏上勾的任务先记在 App Group 里（小组件马上显示勾上），App 打开时原子取出并合并进任务清单。
 enum PendingTaskToggles {
     struct Item: Codable, Hashable {
         var day: String
@@ -99,20 +112,51 @@ enum PendingTaskToggles {
     }
 
     static func load() -> [Item] {
-        guard let url, let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([Item].self, from: data)) ?? []
+        guard let url else { return [] }
+        var result: [Item] = []
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { target in
+            guard let data = try? Data(contentsOf: target) else { return }
+            result = (try? JSONDecoder().decode([Item].self, from: data)) ?? []
+        }
+        return result
+    }
+
+    /// 原子读出并清空队列（防止扩展与主 App 并发写入丢失勾选）
+    static func takeAll() -> [Item] {
+        guard let url else { return [] }
+        var result: [Item] = []
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { target in
+            if let data = try? Data(contentsOf: target),
+               let items = try? JSONDecoder().decode([Item].self, from: data) {
+                result = items
+            }
+            try? FileManager.default.removeItem(at: target)
+        }
+        return result
     }
 
     static func append(_ item: Item) {
         guard let url else { return }
-        var list = load().filter { !($0.day == item.day && $0.group == item.group && $0.key == item.key) }
-        list.append(item)
-        if let data = try? JSONEncoder().encode(list) { try? data.write(to: url, options: .atomic) }
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { target in
+            let current: [Item] = (try? Data(contentsOf: target))
+                .flatMap { try? JSONDecoder().decode([Item].self, from: $0) } ?? []
+            var list = current.filter { !($0.day == item.day && $0.group == item.group && $0.key == item.key) }
+            list.append(item)
+            if let data = try? JSONEncoder().encode(list) {
+                try? data.write(to: target, options: .atomic)
+            }
+        }
     }
 
     static func clear() {
         guard let url else { return }
-        try? FileManager.default.removeItem(at: url)
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &coordError) { target in
+            try? FileManager.default.removeItem(at: target)
+        }
     }
 }
 
@@ -134,7 +178,8 @@ struct ToggleWidgetTaskIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        guard var snapshot = WidgetStore.load(), var tasks = snapshot.tasks,
+        guard !WidgetStore.isExternalRestricted,
+              var snapshot = WidgetStore.load(), var tasks = snapshot.tasks,
               let i = tasks.firstIndex(where: { $0.day == day && $0.group == group && $0.key == key }) else { return .result() }
         tasks[i].done.toggle()
         snapshot.tasks = tasks

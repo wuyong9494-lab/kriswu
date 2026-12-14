@@ -71,6 +71,8 @@ struct WebLoginView: View {
                         }
                         Task {
                             await model.shareCookies()
+                            store.settings.loginExpiredNotified = false
+                            store.settings.syncFailureCount = 0
                             dismiss()
                         }
                     }
@@ -87,6 +89,8 @@ struct WebLoginView: View {
                             if let url = model.webView.url?.absoluteString {
                                 store.settings.sourceURL = url
                                 store.settings.syncViaWeb = true
+                                store.settings.loginExpiredNotified = false
+                                store.settings.syncFailureCount = 0
                                 toast = "已设为自动同步地址，正在同步…"
                                 let ok = await store.sync(userInitiated: true)
                                 toast = store.settings.lastSyncMessage ?? (ok ? "同步成功" : "同步失败")

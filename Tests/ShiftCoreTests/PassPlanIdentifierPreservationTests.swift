@@ -29,7 +29,7 @@ final class PassPlanIdentifierPreservationTests: XCTestCase {
 
     func testCSVPreservesLeadingDigitsAndDistinctLetterOAndZeroThroughExport() {
         let csv = ([headers] + values).map { $0.joined(separator: ",") }.joined(separator: "\n")
-        let reading = PassPlan.readTable(MeetingTable.rows(csv, separator: ","))
+        let reading = PassPlan.readTable(TabularTextParser.rows(csv, separator: ","))
         assertPreserved(reading)
     }
 

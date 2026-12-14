@@ -57,10 +57,7 @@ struct AllFeaturesView: View {
                 feature("排班规律", "网站怎么排遥测、推算准不准", "wand.and.stars", keywords: "规律 推法", access: .manager) { SchedulePatternsView() },
             ]),
             FeatureGroup(title: "工作", features: [
-                feature("部门周工作台", "WorkBuddy 周报看板、我的工作、部门总览与周例会", "rectangle.3.group.bubble", keywords: "周报 周工作台 workbuddy 计划 看板 例会 部门") { WeeklyPlannerView() },
-                feature("周会问题", "各组提的问题解决了没有", "doc.text.magnifyingglass", keywords: "周会 金山文档 会议 问题") { MeetingIssuesView() },
-                feature("我负责的周会问题", "负责人里有我的、还没解决的", "person.crop.circle", keywords: "周会 我的 负责人") { MeetingIssuesView(mineOnly: true) },
-                feature("周会各组趋势", "每周各组还挂着几个、解决得快不快", "chart.xyaxis.line", keywords: "周会 趋势 统计 图表") { MeetingTrendView() },
+                feature("部门周工作台", "WorkBuddy 周报看板、我的工作、部门总览与周例会", "rectangle.3.group.bubble", keywords: "周会 周报 周工作台 workbuddy 计划 看板 例会 部门") { WeeklyPlannerView() },
                 feature("发数传计划", "原相机拍计划，支持手动改错与按顺序依次发送", "paperplane", keywords: "数传 计划 运营商 微信 拍照 原相机 顺序 地面站") { PassPlanView() },
                 feature("工作留痕", "拍照、录音、记一笔，按天存", "camera", keywords: "照片 录音 笔记 记录") { WorkLogView() },
                 feature("各组工作内容", "组A–组E 各干什么", "list.bullet.rectangle", keywords: "组别 说明 分工") { GroupNotesView() },
@@ -71,7 +68,7 @@ struct AllFeaturesView: View {
                         keywords: "游戏 乱斗 射击 团战 抢星星 大乱斗 占点 星了个星 叠叠消 星轨 试炼 消除 三消 是兄弟就来啃我 裂隙对决 对战 多人 挑战 今日挑战 Game Center") { GamesHomeView() },
             ]),
             FeatureGroup(title: "设置和帮助", features: [
-                feature("规则说明", "工作量、换班、周会都是怎么算的", "text.book.closed", keywords: "规则 怎么算 口径") { RulesExplainView() },
+                feature("规则说明", "工作量、换班与轮转都是怎么算的", "text.book.closed", keywords: "规则 怎么算 口径") { RulesExplainView() },
                 feature("自检与诊断", "哪条连接不通，出问题先看这里", "stethoscope", keywords: "诊断 故障 同步失败 不通") { DiagnosticsView() },
                 feature("自动同步设置向导", "让 App 在后台自己同步", "arrow.triangle.2.circlepath", keywords: "后台 快捷指令 自动化") { AutomationGuideView() },
                 feature("身份", "普通用户、管理者、管理员", "person.badge.key", keywords: "角色 管理员 权限") { RoleView() },

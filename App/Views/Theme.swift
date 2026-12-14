@@ -777,18 +777,46 @@ extension View {
     func staggered(_ index: Int) -> some View { modifier(StaggeredAppear(index: index)) }
 }
 
-/// 数字从 0 跳到目标值（Count Up）
+/// 数字从 0 跳到目标值（Count Up，列表滚动复用时不再归零重播）
 struct CountUpText: View {
     let value: Int
     var font: Font = DS.Font.number
     @State private var shown = 0
+    @State private var hasAnimated = false
 
     var body: some View {
         Text("\(shown)")
             .font(font)
             .contentTransition(.numericText())
-            .onAppear { withAnimation(.spring(response: 0.9, dampingFraction: 0.85)) { shown = value } }
+            .onAppear {
+                if !hasAnimated {
+                    hasAnimated = true
+                    withAnimation(.spring(response: 0.75, dampingFraction: 0.86)) { shown = value }
+                } else if shown != value {
+                    shown = value
+                }
+            }
             .onChange(of: value) { v in withAnimation(DS.Motion.spring) { shown = v } }
+    }
+}
+
+/// 顶部导航栏统一的「返回工作区首页」按钮
+struct WorkspaceHomeButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("返回工作区首页")
+        .accessibilityIdentifier("duty.nav.returnHome")
     }
 }
 
@@ -842,6 +870,8 @@ struct FloatingTabBar<Tab: Hashable>: View {
 
     let items: [Item]
     @Binding var selection: Tab
+    var badges: [Tab: Int] = [:]
+    var onReselect: ((Tab) -> Void)? = nil
     @Namespace private var pill
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -888,17 +918,31 @@ struct FloatingTabBar<Tab: Hashable>: View {
 
     private func tabButton(_ item: Item, accessibilitySized: Bool) -> some View {
         let selected = item.tab == selection
+        let badgeCount = badges[item.tab] ?? 0
         return Button {
-            guard !selected else { return }
+            if selected {
+                Haptics.tap()
+                onReselect?(item.tab)
+                return
+            }
             Haptics.select()
             withAnimation(.spring(response: 0.36, dampingFraction: 0.80)) { selection = item.tab }
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: item.icon)
-                    .font(accessibilitySized ? .headline : .system(size: 18, weight: selected ? .semibold : .regular))
-                    .symbolRenderingMode(.hierarchical)
-                    .scaleEffect(selected ? 1.05 : 1)
-                    .accessibilityHidden(true)
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: item.icon)
+                        .font(accessibilitySized ? .headline : .system(size: 18, weight: selected ? .semibold : .regular))
+                        .symbolRenderingMode(.hierarchical)
+                        .scaleEffect(selected ? 1.05 : 1)
+                        .accessibilityHidden(true)
+                    if badgeCount > 0 {
+                        Circle()
+                            .fill(DS.Palette.danger)
+                            .frame(width: 7, height: 7)
+                            .offset(x: 5, y: -2)
+                            .accessibilityHidden(true)
+                    }
+                }
                 Text(item.title)
                     .font(accessibilitySized
                           ? .caption2.weight(selected ? .bold : .medium)
@@ -921,6 +965,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
         }
         .buttonStyle(PressableStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(badgeCount > 0 ? "\(badgeCount) 条提醒" : "")
         .accessibilityIdentifier("app.tab.\(item.title)")
     }
 }

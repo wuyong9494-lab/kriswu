@@ -74,15 +74,10 @@ final class DuelOriginalMinimalFlowTests: XCTestCase {
         }
         app.launch()
 
-        let onDutyCard = app.buttons["workspace.home.onDuty"]
-        if onDutyCard.waitForExistence(timeout: 6), onDutyCard.isHittable {
-            onDutyCard.tap()
-        }
-
-        let gamesTab = app.buttons["app.tab.游戏"]
-        XCTAssertTrue(gamesTab.waitForExistence(timeout: 15), "底部导航栏找不到游戏标签")
-        XCTAssertTrue(gamesTab.isHittable, "底部游戏标签不可点击")
-        gamesTab.tap()
+        let gamesCard = app.buttons["workspace.home.games"]
+        XCTAssertTrue(gamesCard.waitForExistence(timeout: 15), "工作区首页找不到 Games 入口卡片")
+        XCTAssertTrue(gamesCard.isHittable, "Games 入口卡片不可点击")
+        gamesCard.tap()
 
         let duel = app.buttons["duel.enter"]
         XCTAssertTrue(reveal(duel, containers: [app.collectionViews.firstMatch, app.tables.firstMatch], timeout: 15),
@@ -351,14 +346,9 @@ final class DuelOriginalMinimalFlowTests: XCTestCase {
         }
         app.launch()
 
-        let onDutyCard = app.buttons["workspace.home.onDuty"]
-        if onDutyCard.waitForExistence(timeout: 6), onDutyCard.isHittable {
-            onDutyCard.tap()
-        }
-
-        let gamesTab = app.buttons["app.tab.游戏"]
-        XCTAssertTrue(gamesTab.waitForExistence(timeout: 15), "底部导航栏找不到游戏标签")
-        gamesTab.tap()
+        let gamesCard = app.buttons["workspace.home.games"]
+        XCTAssertTrue(gamesCard.waitForExistence(timeout: 15), "工作区首页找不到 Games 入口卡片")
+        gamesCard.tap()
 
         let duel = app.buttons["duel.enter"]
         XCTAssertTrue(reveal(duel, containers: [app.collectionViews.firstMatch, app.tables.firstMatch], timeout: 15))

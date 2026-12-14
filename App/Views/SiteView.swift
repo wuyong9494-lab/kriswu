@@ -1,13 +1,16 @@
 import SwiftUI
 import WebKit
 
-/// 「网站」标签页：直接显示值班网站的手机版，用保存的账号自动登录。网页上有的内容在这里都能看到。
+/// 原始值班网站浏览器：支持一键直达手机版/电脑版、自动登录与「同步本页」即时写回各组工作内容与排班。
 struct SiteView: View {
-    let isSelected: Bool
+    var isSelected: Bool = true
+    var onClose: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @StateObject private var model = WebModel()
     @State private var lastOpenedAddress: String?
     @State private var showingWebLogin = false
+    @State private var isDesktopMode = false
+    @State private var syncingPage = false
 
     var body: some View {
         NavigationStack {
@@ -22,7 +25,7 @@ struct SiteView: View {
                     .frame(maxWidth: DS.readableWidth)
                 } else if model.navigationFailed {
                     AppErrorBannerCard(message: "值班网站加载失败。请检查网络连接后重试。", retryTitle: "重新加载") {
-                        model.load(store.settings.sourceURL)
+                        loadTargetURL(force: true)
                     }
                     .padding(DS.Space.m)
                     .frame(maxWidth: DS.readableWidth)
@@ -34,33 +37,59 @@ struct SiteView: View {
                 if model.isLoading { ProgressView("正在加载值班网站").padding(DS.Space.s) }
             }
             .appBackground()
-            .navigationTitle("值班网站")
+            .navigationTitle(isDesktopMode ? "值班网站 · 电脑版" : "值班网站")
             .observeTabRootNavigationDepth(tabID: "site")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItemGroup(placement: .navigationBarLeading) {
+                    if let onClose {
+                        Button("关闭") {
+                            triggerBackgroundNotesRefreshIfNeeded()
+                            onClose()
+                        }
+                    }
                     Button { model.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
                         .disabled(!model.canGoBack)
+                    Button { model.webView.goForward() } label: { Image(systemName: "chevron.right").accessibilityLabel("前进") }
+                        .disabled(!model.webView.canGoForward)
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button { model.load(store.settings.sourceURL) } label: { Image(systemName: "house").accessibilityLabel("回到排班页") }
-                        .disabled(store.settings.sourceURL.isEmpty)
+                    Button {
+                        toggleDesktopMode()
+                    } label: {
+                        Image(systemName: isDesktopMode ? "iphone" : "desktopcomputer")
+                            .accessibilityLabel(isDesktopMode ? "切回手机版" : "切到电脑版")
+                    }
+                    .disabled(store.settings.sourceURL.isEmpty)
+
+                    Button {
+                        Task { await syncCurrentPage() }
+                    } label: {
+                        if syncingPage {
+                            DSSpinner(size: 14)
+                        } else {
+                            Image(systemName: "arrow.down.doc")
+                                .accessibilityLabel("同步本页内容")
+                        }
+                    }
+                    .disabled(!model.hasLoadedPage || syncingPage)
+
                     Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
                         .disabled(!model.hasLoadedPage)
                 }
             }
             .onAppear {
-                // 每次进来都取最新的账号密码（可能刚在设置里改过）
                 model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
                 openConfiguredSiteIfNeeded()
+            }
+            .onDisappear {
+                triggerBackgroundNotesRefreshIfNeeded()
             }
             .onChange(of: isSelected) { selected in
                 if selected {
                     openConfiguredSiteIfNeeded()
-                } else if model.hasLoadedPage, store.canSync, store.settings.syncViaWeb,
-                          Date().timeIntervalSince(store.settings.lastDesktopNotesAttempt ?? .distantPast) > 60 {
-                    // 刚在「网站」页看过最新内容后切回「今天」：顺手快刷一遍最新各组工作内容
-                    Task { await store.readDesktopNotes(mayLogin: true, weeksBack: 0) }
+                } else {
+                    triggerBackgroundNotesRefreshIfNeeded()
                 }
             }
             .onChange(of: store.settings.sourceURL) { _ in openConfiguredSiteIfNeeded() }
@@ -68,17 +97,76 @@ struct SiteView: View {
             .onChange(of: store.settings.sourceUsername) { user in
                 model.credentials = (user, Keychain.get(.sourcePassword) ?? "")
             }
-            // 这一页切走后也一直留着（onAppear 不会再来）：设置里改了密码马上换上
             .onReceive(NotificationCenter.default.publisher(for: .keychainChanged)) { _ in
                 model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
             }
         }
     }
 
+    private func toggleDesktopMode() {
+        Haptics.tap()
+        isDesktopMode.toggle()
+        model.webView.customUserAgent = isDesktopMode ? WebPageLoader.desktopUserAgent : nil
+        loadTargetURL(force: true)
+    }
+
+    private func targetAddress() -> String {
+        if isDesktopMode {
+            let custom = store.settings.desktopNotesURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !custom.isEmpty { return custom }
+            if let desktop = SyncService.desktopDutyURL(from: store.settings.sourceURL) {
+                return desktop.absoluteString
+            }
+        }
+        return store.settings.sourceURL
+    }
+
+    private func loadTargetURL(force: Bool) {
+        let address = targetAddress()
+        guard !address.isEmpty else { return }
+        if force || address != lastOpenedAddress {
+            lastOpenedAddress = address
+            model.load(address)
+        }
+    }
+
     private func openConfiguredSiteIfNeeded() {
-        let address = store.settings.sourceURL
-        guard isSelected, address != lastOpenedAddress else { return }
-        lastOpenedAddress = address
-        if !address.isEmpty { model.load(address) }
+        guard isSelected else { return }
+        loadTargetURL(force: false)
+    }
+
+    private func syncCurrentPage() async {
+        syncingPage = true
+        defer { syncingPage = false }
+        guard let html = await model.html() else {
+            ToastCenter.shared.show("未能读取当前页面", style: .warning)
+            return
+        }
+        let weekRoster = RosterExtractor.fromDesktopHTML(html, reference: .today, matcher: store.matcher)
+        if !weekRoster.isEmpty {
+            store.mergeRoster(weekRoster, source: "desktop", authoritativeLeave: false)
+        }
+        let balances = RosterExtractor.restBalances(HTMLText.toText(html), matcher: store.matcher)
+        if !balances.isEmpty {
+            store.updateRestBalance(balances, live: true)
+        }
+        let notes = SyncService.groupNotes(fromHTML: html, reference: .today)
+        if !notes.isEmpty {
+            await store.applyDesktopNotes(notes)
+            ToastCenter.shared.show("已同步本页 \(notes.count) 个组的工作内容", style: .success)
+        } else if !weekRoster.isEmpty {
+            ToastCenter.shared.show("已同步本页 \(weekRoster.count) 人排班", style: .success)
+        } else if store.canSync {
+            await store.readDesktopNotesNow()
+            ToastCenter.shared.show(store.settings.desktopNotesMessage ?? "已从电脑版同步", style: .info)
+        } else {
+            ToastCenter.shared.show("当前页面未识别到排班或各组工作内容", style: .warning)
+        }
+    }
+
+    private func triggerBackgroundNotesRefreshIfNeeded() {
+        guard model.hasLoadedPage, store.canSync, store.settings.syncViaWeb,
+              Date().timeIntervalSince(store.settings.lastDesktopNotesAttempt ?? .distantPast) > 60 else { return }
+        Task { await store.readDesktopNotes(mayLogin: true, weeksBack: 0) }
     }
 }

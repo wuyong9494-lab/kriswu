@@ -10,7 +10,7 @@ final class DutyPageReviewTests: XCTestCase {
         let duty = app.buttons["workspace.home.onDuty"]
         XCTAssertTrue(duty.waitForExistence(timeout: 12))
         duty.tap()
-        let site = app.buttons["app.tab.网站"]
+        let site = app.buttons["today.toolbar.site"]
         XCTAssertTrue(site.waitForExistence(timeout: 10))
         site.tap()
         let open = app.buttons["打开网页登录"]
@@ -43,8 +43,11 @@ final class DutyPageReviewTests: XCTestCase {
             !login.exists && open.isHittable
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 10), .completed)
+        let closeSite = app.navigationBars.buttons["关闭"].firstMatch
+        XCTAssertTrue(closeSite.waitForExistence(timeout: 6))
+        closeSite.tap()
         let today = app.buttons["app.tab.今天"]
-        XCTAssertTrue(today.isHittable)
+        XCTAssertTrue(today.waitForExistence(timeout: 8) && today.isHittable)
         today.tap()
         XCTAssertTrue(app.buttons["today.toolbar.memberSearch"].waitForExistence(timeout: 8))
     }
@@ -62,9 +65,9 @@ final class DutyPageReviewTests: XCTestCase {
     func testSchedulePagesFromSettingsDirectory() {
         review([
             ("本周全员", "本周全员"), ("按日查看", "值班表"), ("搜索成员", "搜索成员"),
-            ("下次遥测", "遥测轮转预测"), ("节假日值班", "节假日值班"), ("排班预览", "排班预演"),
+            ("下次遥测", "遥测轮转雷达"), ("节假日值班", "节假日值班"), ("排班预览", "排班预演"),
             ("排班变动记录", "排班变动历史"), ("换班记录", "全员换班记录"), ("换班账本", "换班账本"),
-            ("请假规划", "请假规划"), ("待休变化", "待休趋势")
+            ("请假规划", "请假规划"), ("待休变化", "待休账本")
         ])
     }
 
@@ -73,7 +76,6 @@ final class DutyPageReviewTests: XCTestCase {
             ("工作量", "工作量统计"), ("全年统计", "全年统计"), ("年度总结", "年度总结"),
             ("历年统计", "历年统计"), ("均衡分析", "工作量均衡"), ("数据核对", "数据核对"),
             ("部门周工作台", "部门周工作台"),
-            ("周会问题", "周会问题"), ("我负责的周会问题", "周会问题"), ("周会各组趋势", "各组趋势"),
             ("发数传计划", "发数传计划"), ("工作留痕", "工作留痕"), ("各组工作内容", "各组工作内容"), ("网站公告", "网站公告")
         ])
     }

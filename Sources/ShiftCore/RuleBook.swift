@@ -10,8 +10,6 @@ public enum RuleBook {
         case part
         /// 找人换班时这天能不能找他
         case cover
-        /// 周会「完成情况」里这句话算不算解决
-        case note
         /// 工作量：工作日、周末、法定节假日写了这个（空的写「」）
         case workday, weekend, holiday
     }
@@ -92,19 +90,9 @@ public enum RuleBook {
                      ex("", "能找", .cover, label: "那天什么都没写"), ex("休息", "能找", .cover),
                      ex("调休", "不找", .cover), ex("出差", "不找", .cover), ex("值班交接前", "不找", .cover)),
                 rule("刚值完遥测、还在休息的不找。"),
-                rule("我值遥测要换出去：第二天有岗位的不找（会连着上）。"),
-                rule("遥测找值过遥测的人，组别找轮过组别的人。"),
-                rule("排在前面的：欠我班的、和我换过的、以后正好能换回来的、这个月上班少的。"),
-            ]),
-            Section(title: "周会问题", rules: [
-                rule("「完成情况」写了完成、上线、已解决、闭环这类：解决了；写了进行中、待、计划、再讨论、跟进这类：没解决。",
-                     ex("上线", "解决了", .note), ex("已解决", "解决了", .note),
-                     ex("进行中", "没解决", .note), ex("计划完成", "没解决", .note)),
-                rule("「完成情况」只写了别的（比如一个问句）：看这一行「计划完成时间」写没写「已完成」。",
-                     ex("部署更新？", "看计划完成时间", .note)),
-                rule("上周还在提、这周文档里没再提的：标成待确认，你点「已解决」或「还没解决」。"),
-                rule("挂了两周起标橙色，四周起标红色。"),
-                rule("负责人里有你在「账号与同步」里填的名字（任一种写法），就算你负责的（「陈晨（组A）」也算）；只有一个字的名字要一模一样才算。"),
+                rule("我值遥测要换出去：随后 2–3 天强制休息期内有班或出差的不找。"),
+                rule("遥测找值过遥测的人，调度找排过调度的人，组别找轮过组别的人。"),
+                rule("双向互换同时检索换班前与换班后 14 天，综合欠班、互换匹配度与近 30 天负荷均衡排序。"),
             ]),
         ]
     }
@@ -117,9 +105,6 @@ public enum RuleBook {
             return DayRules.part(e.input, matcher: matcher).rawValue
         case .cover:
             return DayRules.canCover(raw, matcher: matcher) ? "能找" : "不找"
-        case .note:
-            if MeetingTable.isDoneNote(e.input) { return "解决了" }
-            return MeetingTable.isNotDoneNote(e.input) ? "没解决" : "看计划完成时间"
         case .workday, .weekend, .holiday:
             let x = WorkloadCounter.explain(raw, workday: e.check == .workday, holiday: e.check == .holiday,
                                             rotating: false, groupMember: false, rules: rules, matcher: matcher)

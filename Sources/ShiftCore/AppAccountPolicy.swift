@@ -61,10 +61,11 @@ public enum AppAccessBoundary {
     public static func canOpenDeepLinkRoute(_ route: String, role: AppUserAccessRole) -> Bool {
         guard role == .externalUser else { return true }
         let lower = route.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower.hasPrefix("day:") || lower.hasPrefix("managed-calendar") { return false }
+        if lower.hasPrefix("day:") || lower.hasPrefix("managed-calendar") || lower.hasPrefix("checklist") { return false }
         let internalOnly: Set<String> = [
             "worklog", "record", "note", "rosterlog", "teamchanges",
-            "notices", "meeting", "meetingmine", "weeklyplanner", "passplan"
+            "notices", "meeting", "meetingmine", "weeklyplanner", "passplan",
+            "forecast", "resttrend", "diagnostics", "site"
         ]
         return !internalOnly.contains(lower)
     }

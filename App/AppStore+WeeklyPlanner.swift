@@ -48,20 +48,14 @@ extension AppStore {
         }
     }
 
-    /// 供周一本地提醒使用的我的 WorkBuddy 待办投影
-    func myWeeklyPlannerReminderIssues(weekKey: String, todayISO: String) -> [MeetingIssue] {
-        let snap = weeklyPlanner.snapshot
-        let projected = WeeklyPlannerFormatter.projectedMeetingIssues(from: snap, weekKey: weekKey, todayISO: todayISO)
-        guard !projected.isEmpty else { return [] }
-        let openProjected = projected.filter { $0.status == .open }
-        if let me = snap.currentProfile {
-            let myIDs = Set(snap.works.filter { $0.weekKey == weekKey && $0.ownerID == me.userID }.map { "wb-\($0.id)" })
-            return openProjected.filter { myIDs.contains($0.id) }
+    /// 周一早上提醒我在「部门周工作台」本周待推进事项（没开、演示模式或暂无待办时取消）
+    func scheduleMeetingReminder() async {
+        guard settings.meetingMineReminder, !Self.isDemo else {
+            await NotificationService.scheduleMeetingReminder([])
+            return
         }
-        if !settings.aliases.isEmpty {
-            return MeetingInsights.mine(openProjected, names: settings.aliases)
-        }
-        return []
+        let titles = myPendingWeeklyWorks().map(\.title)
+        await NotificationService.scheduleMeetingReminder(titles)
     }
 
     // MARK: - 会话与链接配置

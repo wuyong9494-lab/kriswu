@@ -6,8 +6,6 @@ enum Keychain {
     enum Key: String {
         case sourcePassword
         case pushPlusToken
-        /// 金山文档的脚本令牌（周会问题写回金山文档用）
-        case kdocsScriptToken
         /// 数传识图私钥，只在本机解锁时使用，不同步或迁移。
         case deepSeekPlanAPIKey
         case openAIChatAPIKey, geminiChatAPIKey, claudeChatAPIKey, grokChatAPIKey

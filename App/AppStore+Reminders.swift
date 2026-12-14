@@ -20,56 +20,68 @@ extension AppStore {
         return p
     }
 
-    /// 提醒用的排班：已经取到数据、但没给我排班的日子补上「无分工」，这样每天都会提醒。
+    /// 提醒用的排班：已经取到数据或网站已排班、但没给我排班的日子补上「无分工」，这样每天都会提醒。
     var reminderSchedule: [DayKey: String] {
+        guard role != .manager else { return [:] }
         var s = mySchedule
         let today = DayKey.today
-        // 网站还没排到的日子不提醒「无分工」
+        // 网站还没排到的日子不提醒「无分工」；已发布的日子即使不在 covered 里也补上
         if settings.remindUnassigned {
-            for day in covered where day >= today && s[day] == nil && isCovered(day) { s[day] = "无分工" }
+            for day in covered.union(publishedDays) where day >= today && s[day] == nil && isCovered(day) {
+                s[day] = "无分工"
+            }
         }
         return s
     }
 
-    /// 发数传计划的提醒（没开就取消）
+    /// 发数传计划的提醒（没开或管理者模式就取消）
     func schedulePlanReminder() async {
-        await NotificationService.schedulePlanReminder(at: settings.passPlanReminder && !Self.isDemo ? settings.passPlanReminderTime : nil,
-                                                       sentDay: settings.passPlanSentDay)
+        let time = (settings.passPlanReminder && !Self.isDemo && role != .manager) ? settings.passPlanReminderTime : nil
+        await NotificationService.schedulePlanReminder(at: time, sentDay: settings.passPlanSentDay)
     }
 
     func performReschedule() async {
+        guard !persistenceBlocked else { return }
         // 小组件、日历要用「下次遥测」：先在后台算好，下面直接取
         await warmRotation()
-        // 手机上的通知带上组别工作内容；微信那份不带（只发自己的分工）
-        var local = planner
-        local.notes = groupNotes
-        await NotificationService.reschedule(local.plan(schedule: reminderSchedule, now: Date()), voice: settings.voiceEnabled)
-        updateWidget()
-        let mine = mySchedule
-        DutyActivityManager.update(schedule: mine, matcher: matcher, enabled: settings.liveActivity)
-        if settings.calendarSync {
-            var predicted: [DayKey: String] = [:]
-            if let turn = myDutyTurn(), !turn.scheduled, let day = turn.day, mine[day] == nil { predicted[day] = "遥测（预测）" }
-            CalendarSync.sync(mine, matcher: matcher, predicted: predicted)
-        }
-        // 值遥测那天早上的闹钟（iOS 26 起；关着就全部取消）
-        if DutyAlarms.isSupported {
-            var alarms: [(date: Date, title: String)] = []
-            if settings.dutyAlarm {
-                let today = DayKey.today
-                for offset in 0..<14 {
-                    let day = today.adding(days: offset)
-                    guard DayRules.parts(mine[day], matcher: matcher).contains(.duty) else { continue }
-                    let t = settings.dutyAlarmTime
-                    alarms.append((day.date(calendar: .app, hour: t.hour, minute: t.minute),
-                                   "今天值遥测，\(settings.dutyStart.text) 接班"))
-                }
+        if role == .manager {
+            // 管理者身份没有个人值班：清掉个人排班通知、实时活动与闹钟，保留周工作台/过期同步等管理级提醒
+            await NotificationService.reschedule([], voice: false)
+            DutyActivityManager.endAll()
+            if DutyAlarms.isSupported { await DutyAlarms.reschedule([]) }
+        } else {
+            // 手机上的通知带上组别工作内容；微信那份不带（只发自己的分工）
+            var local = planner
+            local.notes = groupNotes
+            await NotificationService.reschedule(local.plan(schedule: reminderSchedule, now: Date()), voice: settings.voiceEnabled)
+            let mine = mySchedule
+            DutyActivityManager.update(schedule: mine, matcher: matcher, enabled: settings.liveActivity)
+            if settings.calendarSync {
+                var predicted: [DayKey: String] = [:]
+                if let turn = myDutyTurn(), !turn.scheduled, let day = turn.day, mine[day] == nil { predicted[day] = "遥测（预测）" }
+                CalendarSync.sync(mine, matcher: matcher, predicted: predicted)
             }
-            await DutyAlarms.reschedule(alarms)
+            // 值遥测那天早上的闹钟（iOS 26 起；关着就全部取消）
+            if DutyAlarms.isSupported {
+                var alarms: [(date: Date, title: String)] = []
+                if settings.dutyAlarm {
+                    let today = DayKey.today
+                    for offset in 0..<14 {
+                        let day = today.adding(days: offset)
+                        guard DayRules.parts(mine[day], matcher: matcher).contains(.duty) else { continue }
+                        let t = settings.dutyAlarmTime
+                        alarms.append((day.date(calendar: .app, hour: t.hour, minute: t.minute),
+                                       "今天值遥测，\(settings.dutyStart.text) 接班"))
+                    }
+                }
+                await DutyAlarms.reschedule(alarms)
+            }
         }
+        updateWidget()
         await scheduleMeetingReminder()
         await schedulePlanReminder()
-        await NotificationService.scheduleSigningReminder(expiry: SigningInfo.expirationDate)
+        // TestFlight 版不需要 SideStore 续签提醒
+        await NotificationService.scheduleSigningReminder(expiry: SigningInfo.isTestFlight ? nil : SigningInfo.expirationDate)
         // App 一直没机会运行（后台刷新被系统停掉）时，到点由系统弹出提醒
         await NotificationService.scheduleStaleReminder(after: canSync ? settings.lastSync : nil)
     }
@@ -163,6 +175,7 @@ extension AppStore {
         WidgetStore.save(WidgetSnapshot(days: days, updated: Date(),
                                         tasks: widgetTasks(for: today) + widgetTasks(for: today.adding(days: 1)),
                                         nextDuty: turn?.day?.description, nextDutyPredicted: turn.map { !$0.scheduled },
+                                        nextDutyAhead: turn?.ahead, nextDutyLine: turn?.line,
                                         lastSync: settings.lastSync,
                                         restBalance: myRosterName.flatMap { settings.restBalance[$0] },
                                         teamDuty: teamDutyForWidget(from: today)))
@@ -179,27 +192,23 @@ extension AppStore {
         return result
     }
 
-    /// 今天组别的任务清单（和首页「今天要做」一样）
+    /// 今天组别的任务清单（和首页「今天要做」一样，含内容稳定键与本班自建事项）
     func widgetTasks(for day: DayKey) -> [WidgetTask] {
-        notes(for: shift(on: day)).flatMap { g -> [WidgetTask] in
-            let items = TaskList.items(from: g.note)
-            guard items.count > 1 else { return [] }
-            return items.enumerated().map { i, item in
-                let key = TaskChecklistCard.key(i, item)
-                return WidgetTask(day: day.description, group: g.group, key: key, title: item,
-                                  done: isTaskDone(day, g.group, key))
-            }
+        taskEntries(on: day).map { entry in
+            WidgetTask(
+                day: day.description,
+                group: entry.group,
+                key: entry.key,
+                title: entry.text,
+                done: isTaskDone(day, entry.group, entry.key, legacyKey: entry.legacyKey)
+            )
         }
     }
 
-    /// 小组件上勾过的任务合并进来
+    /// 小组件上勾过的任务批量合并进来（单次存盘、单次刷新小组件）
     func applyPendingTaskToggles() {
-        let pending = PendingTaskToggles.load()
+        let pending = PendingTaskToggles.takeAll()
         guard !pending.isEmpty else { return }
-        PendingTaskToggles.clear()
-        for item in pending {
-            guard let day = DayKey(string: item.day), isTaskDone(day, item.group, item.key) != item.done else { continue }
-            toggleTask(day, item.group, item.key)
-        }
+        applyPendingTaskTogglesBatch(pending)
     }
 }

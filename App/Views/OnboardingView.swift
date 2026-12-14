@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 第一次打开的设置向导：连接值班网站 → 选我是谁 → 打开提醒 → 完成，三分钟就能用。
 struct OnboardingView: View {
+    var onReturnHome: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @State private var step = 0
     @State private var password = Keychain.get(.sourcePassword) ?? ""
@@ -28,6 +29,20 @@ struct OnboardingView: View {
             .animation(DS.Motion.spring, value: step)
             .padding(.top, DS.Space.l)
             .frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) {
+                if let onReturnHome {
+                    Button {
+                        Haptics.tap()
+                        onReturnHome()
+                    } label: {
+                        Label("工作区", systemImage: "square.grid.2x2")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.top, DS.Space.l)
+                    .padding(.leading, DS.Space.l)
+                    .accessibilityIdentifier("onboarding.returnHome")
+                }
+            }
             .overlay(alignment: .trailing) {
                 // 以前设置好过、又从设置里重新打开的：随时可以关掉
                 if reopened {

@@ -29,17 +29,25 @@ struct ShiftProvider: TimelineProvider {
         completion(context.isPreview ? sample : entry(for: Date(), snapshot: WidgetStore.load()))
     }
 
-    /// 准备今天和接下来 7 天每个 0 点的内容，过了 0 点自动换成新的一天，不需要打开 App。
+    /// 准备今天和接下来 7 天每个 0 点的内容，以及「最后同步 + 24h」的精确过期节点，保证不打开 App 也能及时灰显提醒。
     func getTimeline(in context: Context, completion: @escaping (Timeline<ShiftEntry>) -> Void) {
         let snapshot = WidgetStore.load()
         let calendar = Calendar(identifier: .gregorian)
-        let start = calendar.startOfDay(for: Date())
-        var entries = [entry(for: Date(), snapshot: snapshot)]
+        let now = Date()
+        let start = calendar.startOfDay(for: now)
+        var dates = [now]
         for offset in 1...7 {
             if let day = calendar.date(byAdding: .day, value: offset, to: start) {
-                entries.append(entry(for: day, snapshot: snapshot))
+                dates.append(day)
             }
         }
+        if let lastSync = snapshot?.lastSync {
+            let staleAt = lastSync.addingTimeInterval(24 * 3600 + 60)
+            if staleAt > now, let end = dates.last, staleAt < end {
+                dates.append(staleAt)
+            }
+        }
+        let entries = dates.sorted().map { entry(for: $0, snapshot: snapshot) }
         completion(Timeline(entries: entries, policy: .atEnd))
     }
 
@@ -96,8 +104,8 @@ struct ShiftWidgetView: View {
         case .systemMedium:
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
-                    dayBlock(label: "今天", title: todayTitle, big: true)
-                    Divider().overlay(Color.white.opacity(0.5))
+                    dayBlock(label: "今天 · \(weekday)", title: todayTitle, big: true)
+                    Divider().overlay(Color.white.opacity(0.45))
                     dayBlock(label: "明天", title: tomorrowTitle, big: false)
                 }
                 syncFooter
@@ -137,18 +145,18 @@ struct ShiftWidgetView: View {
             Text(staleText).font(.caption2.weight(.semibold)).foregroundStyle(.white)
         } else if let last = entry.lastSync {
             (Text("同步于 ") + Text(last, style: .relative) + Text("前"))
-                .font(.caption2).foregroundColor(.white.opacity(0.8)).lineLimit(1)
+                .font(.caption2).foregroundColor(.white.opacity(0.82)).lineLimit(1)
         }
     }
 
     private func dayBlock(label: String, title: String, big: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption.weight(.semibold)).opacity(0.9)
+            Text(label).font(.caption.weight(.semibold)).opacity(0.9).lineLimit(1)
             Spacer(minLength: 0)
             Text(title)
-                .font(.system(big ? .largeTitle : .title, design: .rounded, weight: .bold))
+                .font(.system(big ? .title : .title2, design: .rounded, weight: .bold))
                 .lineLimit(2)
-                .minimumScaleFactor(0.74)
+                .minimumScaleFactor(0.72)
             Spacer(minLength: 0)
         }
         .foregroundStyle(.white)
@@ -207,69 +215,142 @@ struct ShiftWidgetBundle: WidgetBundle {
         if #available(iOSApplicationExtension 18.0, *) {
             RecordControl()
             PhotoControl()
+            SyncControl()
         }
     }
 }
 
-/// 值遥测时锁屏和灵动岛上的倒计时
+/// 值遥测时锁屏和灵动岛上的倒计时 2.0：SF Symbol 徽章、进度条、灵动岛 isStale 态、iOS 17+ 锁屏一键勾清单
 struct DutyLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DutyAttributes.self) { context in
-            HStack(spacing: 12) {
-                Text("📡").font(.largeTitle)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(context.attributes.post)值班中").font(.headline)
-                    Text(context.state.after).font(.caption).foregroundStyle(.secondary)
-                    if let tasks = context.state.tasksLine {
-                        Text(tasks).font(.caption).lineLimit(1)
+            let range = context.state.start...max(context.state.start, context.state.end)
+            let accent = Color(hex: "#17A2B8")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(accent.opacity(0.24))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: context.isStale ? "checkmark.seal.fill" : "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(context.isStale ? "\(context.attributes.post) · 已下班" : "\(context.attributes.post)值班中")
+                            .font(.headline)
+                        Text(context.state.after)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if context.isStale {
+                            Text("已交班").font(.subheadline.weight(.bold)).foregroundStyle(accent)
+                        } else {
+                            Text("离下班").font(.caption2).foregroundStyle(.secondary)
+                            Text(timerInterval: range, countsDown: true)
+                                .font(.title3.monospacedDigit().bold())
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: 104, alignment: .trailing)
+                        }
                     }
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    if context.isStale {
-                        Text("已下班").font(.title3.bold())
-                    } else {
-                        Text("离下班").font(.caption2).foregroundStyle(.secondary)
-                        Text(timerInterval: context.state.start...max(context.state.start, context.state.end), countsDown: true)
-                            .font(.title2.monospacedDigit().bold())
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: 110, alignment: .trailing)
+                if !context.isStale {
+                    ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                        .tint(accent)
+                }
+                if let tasks = context.state.tasksLine {
+                    HStack(spacing: 8) {
+                        Text(tasks)
+                            .font(.caption)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if #available(iOSApplicationExtension 17.0, *),
+                           !context.isStale,
+                           let group = context.state.nextTaskGroup,
+                           let key = context.state.nextTaskKey {
+                            Button(intent: ToggleWidgetTaskIntent(day: context.attributes.day, group: group, key: key)) {
+                                Label("完成此项", systemImage: "checkmark.circle.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(accent.opacity(0.22), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
             .padding()
-            .activityBackgroundTint(Color(hex: "#17A2B8").opacity(0.25))
-            // 点一下打开值班那天（清单在那里勾）
-            .widgetURL(URL(string: "shiftreminder://day/\(context.attributes.day)"))
+            .activityBackgroundTint(accent.opacity(0.22))
+            .widgetURL(URL(string: "shiftreminder://checklist/\(context.attributes.day)"))
         } dynamicIsland: { context in
-            DynamicIsland {
+            let range = context.state.start...max(context.state.start, context.state.end)
+            let accent = Color(hex: "#17A2B8")
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Text("📡 \(context.attributes.post)").font(.headline)
+                    Label(context.attributes.post, systemImage: context.isStale ? "checkmark.seal.fill" : "antenna.radiowaves.left.and.right")
+                        .font(.headline)
+                        .foregroundStyle(accent)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(timerInterval: context.state.start...max(context.state.start, context.state.end), countsDown: true)
-                        .font(.headline.monospacedDigit())
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 90, alignment: .trailing)
+                    if context.isStale {
+                        Text("已下班")
+                            .font(.headline)
+                            .foregroundStyle(accent)
+                    } else {
+                        Text(timerInterval: range, countsDown: true)
+                            .font(.headline.monospacedDigit())
+                            .multilineTextAlignment(.trailing)
+                            .frame(maxWidth: 90, alignment: .trailing)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(context.state.after).font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 5) {
+                        if !context.isStale {
+                            ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                                .tint(accent)
+                        }
+                        Text(context.state.after).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         if let tasks = context.state.tasksLine {
-                            Text(tasks).font(.caption).lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text(tasks).font(.caption).lineLimit(1)
+                                Spacer(minLength: 4)
+                                if #available(iOSApplicationExtension 17.0, *),
+                                   !context.isStale,
+                                   let group = context.state.nextTaskGroup,
+                                   let key = context.state.nextTaskKey {
+                                    Button(intent: ToggleWidgetTaskIntent(day: context.attributes.day, group: group, key: key)) {
+                                        Label("勾选", systemImage: "checkmark.circle.fill")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(accent.opacity(0.25), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
                         }
                     }
                 }
             } compactLeading: {
-                Text("📡")
+                Image(systemName: context.isStale ? "checkmark.seal.fill" : "antenna.radiowaves.left.and.right")
+                    .foregroundStyle(accent)
             } compactTrailing: {
-                Text(timerInterval: context.state.start...max(context.state.start, context.state.end), countsDown: true)
-                    .monospacedDigit()
-                    .frame(maxWidth: 56)
+                if context.isStale {
+                    Text("下班").font(.caption2.weight(.semibold)).foregroundStyle(accent)
+                } else {
+                    Text(timerInterval: range, countsDown: true)
+                        .monospacedDigit()
+                        .frame(maxWidth: 56)
+                }
             } minimal: {
-                Text("📡")
+                Image(systemName: context.isStale ? "checkmark.seal.fill" : "antenna.radiowaves.left.and.right")
+                    .foregroundStyle(accent)
             }
-            .widgetURL(URL(string: "shiftreminder://day/\(context.attributes.day)"))
+            .widgetURL(URL(string: "shiftreminder://checklist/\(context.attributes.day)"))
         }
     }
 }
@@ -404,7 +485,7 @@ struct WuMindJobLiveActivity: Widget {
 
 struct WeekEntry: TimelineEntry {
     let date: Date
-    let days: [(key: String, label: String, day: WidgetDay?)]
+    let days: [(key: String, label: String, dayNumber: Int, isToday: Bool, day: WidgetDay?)]
 }
 
 struct WeekProvider: TimelineProvider {
@@ -418,7 +499,7 @@ struct WeekProvider: TimelineProvider {
         let snapshot = WidgetStore.load()
         let calendar = Calendar(identifier: .gregorian)
         let start = calendar.startOfDay(for: Date())
-        let entries = [entry(for: Date(), snapshot: snapshot)] + (1...3).compactMap {
+        let entries = [entry(for: Date(), snapshot: snapshot)] + (1...7).compactMap {
             calendar.date(byAdding: .day, value: $0, to: start).map { entry(for: $0, snapshot: snapshot) }
         }
         completion(Timeline(entries: entries, policy: .atEnd))
@@ -429,11 +510,12 @@ struct WeekProvider: TimelineProvider {
         let calendar = Calendar(identifier: .gregorian)
         let byDate = Dictionary((snapshot?.days ?? []).map { ($0.date, $0) }, uniquingKeysWith: { a, _ in a })
         let names = ["日", "一", "二", "三", "四", "五", "六"]
-        let days = (0..<7).compactMap { offset -> (key: String, label: String, day: WidgetDay?)? in
+        let days = (0..<7).compactMap { offset -> (key: String, label: String, dayNumber: Int, isToday: Bool, day: WidgetDay?)? in
             guard let d = calendar.date(byAdding: .day, value: offset, to: date) else { return nil }
             let key = WidgetStore.key(for: d)
             let label = offset == 0 ? "今" : names[calendar.component(.weekday, from: d) - 1]
-            return (key, label, byDate[key])
+            let num = calendar.component(.day, from: d)
+            return (key, label, num, offset == 0, byDate[key])
         }
         return WeekEntry(date: date, days: days)
     }
@@ -444,28 +526,40 @@ struct WeekWidget: Widget {
         StaticConfiguration(kind: "WeekWidget", provider: WeekProvider()) { entry in
             HStack(spacing: 4) {
                 ForEach(entry.days, id: \.key) { d in
-                    VStack(spacing: 4) {
-                        Text(d.label).font(.caption2.bold()).foregroundStyle(.secondary)
-                        Text(d.day?.emoji ?? "").font(.caption)
-                        Text(d.day?.title ?? "—")
-                            .font(.caption2.bold())
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.5)
-                            .multilineTextAlignment(.center)
+                    Link(destination: URL(string: "shiftreminder://day/\(d.key)")!) {
+                        VStack(spacing: 3) {
+                            Text(d.label)
+                                .font(.caption2.bold())
+                                .foregroundStyle(d.isToday ? Color.accentColor : .secondary)
+                            Text("\(d.dayNumber)")
+                                .font(.system(size: 10, weight: d.isToday ? .bold : .medium, design: .rounded))
+                                .foregroundStyle(d.isToday ? Color.accentColor : .secondary)
+                            Text(d.day?.emoji ?? "").font(.caption2)
+                            Text(d.day?.title ?? "—")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.5)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.vertical, 6)
+                        .background((d.day.map { Color(hex: $0.colorHex) } ?? .gray).opacity(d.isToday ? 0.30 : 0.18),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(d.isToday ? Color.accentColor.opacity(0.65) : .clear, lineWidth: 1.2)
+                        )
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.vertical, 6)
-                    .background((d.day.map { Color(hex: $0.colorHex) } ?? .gray).opacity(0.22),
-                                in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("\(d.label)，\(d.day?.title ?? "暂无排班数据")"))
+                    .accessibilityLabel(Text("\(d.dayNumber)日 \(d.label)，\(d.day?.title ?? "暂无排班数据")"))
                 }
             }
             .widgetPadding(10)
             .widgetBackground(Color(.systemBackground))
         }
         .configurationDisplayName("本周排班")
-        .description("从今天起 7 天的分工。")
+        .description("从今天起 7 天的分工，点击任意一天直达详情。")
         .supportedFamilies([.systemMedium])
     }
 }
@@ -478,12 +572,16 @@ struct NextDutyEntry: TimelineEntry {
     let next: (key: String, days: Int)?
     /// 网站还没排，是按顺序推算的
     var predicted = false
+    /// 前面还有几个人（分线感知）
+    var ahead: Int? = nil
+    /// 所在轮转线
+    var line: String? = nil
     /// 待休天数
     var rest: Int? = nil
 }
 
 struct NextDutyProvider: TimelineProvider {
-    func placeholder(in context: Context) -> NextDutyEntry { NextDutyEntry(date: Date(), next: ("", 3)) }
+    func placeholder(in context: Context) -> NextDutyEntry { NextDutyEntry(date: Date(), next: ("", 3), ahead: 2) }
 
     func getSnapshot(in context: Context, completion: @escaping (NextDutyEntry) -> Void) {
         completion(entry(for: Date(), snapshot: WidgetStore.load()))
@@ -506,14 +604,22 @@ struct NextDutyProvider: TimelineProvider {
         if let key = snapshot?.nextDuty, key >= today, let nextDate = DateFormatterCache.day.date(from: key) {
             let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: nextDate)).day ?? 0
             return NextDutyEntry(date: date, next: (key, days), predicted: snapshot?.nextDutyPredicted == true,
+                                 ahead: snapshot?.nextDutyAhead, line: snapshot?.nextDutyLine,
                                  rest: snapshot?.restBalance)
         }
-        let next = (snapshot?.days ?? []).filter { $0.date >= today && ($0.title.contains("遥测") || ($0.title.contains("值班") && !$0.title.contains("交班") && !$0.title.contains("交接"))) }.map(\.date).min()
+        // 兜底匹配：严格排除「值班调休」「值班休息」「值班请假」「值班交接前」
+        let next = (snapshot?.days ?? []).filter { day in
+            guard day.date >= today else { return false }
+            let t = day.title
+            if t.contains("遥测") { return true }
+            return t.contains("值班") && !t.contains("交班") && !t.contains("交接")
+                && !t.contains("调休") && !t.contains("休息") && !t.contains("请假")
+        }.map(\.date).min()
         guard let next, let nextDate = DateFormatterCache.day.date(from: next) else {
-            return NextDutyEntry(date: date, next: nil, rest: snapshot?.restBalance)
+            return NextDutyEntry(date: date, next: nil, ahead: snapshot?.nextDutyAhead, line: snapshot?.nextDutyLine, rest: snapshot?.restBalance)
         }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: nextDate)).day ?? 0
-        return NextDutyEntry(date: date, next: (next, days), rest: snapshot?.restBalance)
+        return NextDutyEntry(date: date, next: (next, days), ahead: snapshot?.nextDutyAhead, line: snapshot?.nextDutyLine, rest: snapshot?.restBalance)
     }
 }
 
@@ -531,9 +637,10 @@ struct NextDutyWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NextDutyWidget", provider: NextDutyProvider()) { entry in
             NextDutyView(entry: entry)
+                .widgetURL(URL(string: "shiftreminder://forecast"))
         }
         .configurationDisplayName("下次遥测")
-        .description("距离下一次遥测还有几天。")
+        .description("距离下一次遥测还有几天、前面排了几人。")
         .supportedFamilies([.systemSmall, .accessoryCircular, .accessoryRectangular])
     }
 }
@@ -551,6 +658,11 @@ struct NextDutyView: View {
         return (entry.predicted ? "约 " : "") + "\(Int(key.dropFirst(5).prefix(2)) ?? 0)月\(Int(key.suffix(2)) ?? 0)日"
             + (entry.predicted ? "（推算）" : "")
     }
+    private var queueBadge: String? {
+        guard let ahead = entry.ahead else { return nil }
+        let prefix = entry.line.map { "\($0) · " } ?? ""
+        return ahead == 0 ? "\(prefix)下一个轮到你" : "\(prefix)前面 \(ahead) 人"
+    }
 
     var body: some View {
         switch family {
@@ -558,7 +670,7 @@ struct NextDutyView: View {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: 0) {
-                    Text("📡").font(.caption2)
+                    Image(systemName: "antenna.radiowaves.left.and.right").font(.caption2)
                     Text(big).font(.system(size: 18, weight: .bold)).minimumScaleFactor(0.5)
                 }
             }
@@ -567,12 +679,12 @@ struct NextDutyView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("📡 下次遥测").font(.caption2)
                 Text(entry.next.map { $0.days == 0 ? "今天" : "\($0.days) 天后" } ?? "—").font(.headline)
-                Text(dateText).font(.caption2)
+                Text(queueBadge ?? dateText).font(.caption2).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .widgetBackground(Color.clear)
         default:
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text("📡 下次遥测").font(.caption.weight(.semibold))
                 Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -581,7 +693,9 @@ struct NextDutyView: View {
                 }
                 Spacer(minLength: 0)
                 Text(dateText).font(.caption).lineLimit(1).minimumScaleFactor(0.7)
-                if let rest = entry.rest, rest > 0 {
+                if let q = queueBadge {
+                    Text(q).font(.caption2.weight(.semibold)).opacity(0.9).lineLimit(1)
+                } else if let rest = entry.rest, rest > 0 {
                     Text("待休 \(rest) 天").font(.caption2.weight(.semibold)).opacity(0.85)
                 }
             }
@@ -603,26 +717,30 @@ struct CaptureEntry: TimelineEntry {
 
 struct CaptureProvider: TimelineProvider {
     static let sample = [
-        WidgetTask(day: "", group: "组A", key: "0.巡检机房", title: "巡检机房", done: true),
-        WidgetTask(day: "", group: "组A", key: "1.填写日志", title: "填写日志", done: false),
-        WidgetTask(day: "", group: "组A", key: "2.交接班", title: "交接班", done: false),
+        WidgetTask(day: "", group: "组A", key: "组A|巡检机房", title: "巡检机房", done: true),
+        WidgetTask(day: "", group: "组A", key: "组A|填写日志", title: "填写日志", done: false),
+        WidgetTask(day: "", group: "组A", key: "组A|交接班", title: "交接班", done: false),
     ]
 
     func placeholder(in context: Context) -> CaptureEntry { CaptureEntry(date: Date(), tasks: Self.sample) }
 
     func getSnapshot(in context: Context, completion: @escaping (CaptureEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : entry())
+        completion(context.isPreview ? placeholder(in: context) : entry(for: Date(), snapshot: WidgetStore.load()))
     }
 
+    /// 预埋今天和明天 0 点的条目：跨过零点即使 App 没打开也能自动切到明天的清单
     func getTimeline(in context: Context, completion: @escaping (Timeline<CaptureEntry>) -> Void) {
+        let snapshot = WidgetStore.load()
         let calendar = Calendar(identifier: .gregorian)
-        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date())) ?? Date().addingTimeInterval(3600)
-        completion(Timeline(entries: [entry()], policy: .after(midnight)))
+        let now = Date()
+        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(3600)
+        let entries = [entry(for: now, snapshot: snapshot), entry(for: midnight, snapshot: snapshot)]
+        completion(Timeline(entries: entries, policy: .atEnd))
     }
 
-    private func entry() -> CaptureEntry {
-        let today = WidgetStore.key(for: Date())
-        return CaptureEntry(date: Date(), tasks: (WidgetStore.load()?.tasks ?? []).filter { $0.day == today })
+    private func entry(for date: Date, snapshot: WidgetSnapshot?) -> CaptureEntry {
+        let dayKey = WidgetStore.key(for: date)
+        return CaptureEntry(date: date, tasks: (snapshot?.tasks ?? []).filter { $0.day == dayKey })
     }
 }
 
@@ -631,14 +749,18 @@ struct CaptureWidgetView: View {
     let entry: CaptureEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        let visibleLimit = family == .systemLarge ? 8 : 2
+        let visibleTasks = Array(entry.tasks.prefix(visibleLimit))
+        let overflowCount = max(0, entry.tasks.count - visibleTasks.count)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
                 captureButton(.photo, "camera.fill", "拍照")
                 captureButton(.record, "mic.fill", "录音")
                 captureButton(.note, "square.and.pencil", "记一笔")
+                captureButton(.plan, "antenna.radiowaves.left.and.right", "数传")
             }
             if entry.tasks.isEmpty {
-                Text("今天没有任务清单").font(.caption).foregroundStyle(.secondary)
+                Text("今天没有待办清单").font(.caption).foregroundStyle(.secondary)
             } else {
                 let done = entry.tasks.filter(\.done).count
                 HStack {
@@ -646,8 +768,13 @@ struct CaptureWidgetView: View {
                     Spacer()
                     Text("\(done)/\(entry.tasks.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                ForEach(entry.tasks.prefix(family == .systemLarge ? 9 : 2), id: \.key) { task in
+                ForEach(visibleTasks, id: \.uniqueWidgetID) { task in
                     taskRow(task)
+                }
+                if overflowCount > 0 {
+                    Text("还有 +\(overflowCount) 项 · 点开查看全部")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
@@ -659,14 +786,14 @@ struct CaptureWidgetView: View {
 
     private func captureButton(_ action: CaptureAction, _ icon: String, _ title: String) -> some View {
         Link(destination: action.url) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 18, weight: .semibold))
-                Text(title).font(.caption2.weight(.semibold))
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 16, weight: .semibold))
+                Text(title).font(.caption2.weight(.semibold)).lineLimit(1)
             }
             .foregroundStyle(Color.accentColor)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.vertical, 7)
+            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .accessibilityLabel(title)
     }
@@ -692,13 +819,17 @@ struct CaptureWidgetView: View {
     }
 }
 
+private extension WidgetTask {
+    var uniqueWidgetID: String { "\(day)|\(group)|\(key)" }
+}
+
 struct CaptureWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "CaptureWidget", provider: CaptureProvider()) { entry in
             CaptureWidgetView(entry: entry)
         }
-        .configurationDisplayName("工作留痕")
-        .description("一点就拍照、录音、记一笔；今天的任务直接在这里勾。")
+        .configurationDisplayName("工作留痕与清单")
+        .description("一点就拍照、录音、记一笔、拍数传；今天的任务直接在这里勾。")
         .supportedFamilies([.systemMedium, .systemLarge])
     }
 }
@@ -728,6 +859,19 @@ struct PhotoControl: ControlWidget {
         }
         .displayName("拍照留痕")
         .description("打开值班提醒的相机，拍完存进工作留痕。")
+    }
+}
+
+@available(iOSApplicationExtension 18.0, *)
+struct SyncControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.kriswu.shiftreminder.sync") {
+            ControlWidgetButton(action: QuickSyncControlIntent()) {
+                Label("立即同步排班", systemImage: "arrow.triangle.2.circlepath")
+            }
+        }
+        .displayName("立即同步排班")
+        .description("一键打开值班提醒并拉取最新排班与各组工作内容。")
     }
 }
 

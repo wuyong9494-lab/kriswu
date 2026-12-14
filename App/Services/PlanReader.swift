@@ -624,8 +624,8 @@ enum PlanReader {
         let table: [[String]]
         switch url.pathExtension.lowercased() {
         case "xlsx": table = XLSXReader.rows(data) ?? []
-        case "csv": table = MeetingTable.rows(String(decoding: data, as: UTF8.self), separator: ",")
-        default: table = MeetingTable.rows(String(decoding: data, as: UTF8.self), separator: "\t")
+        case "csv": table = TabularTextParser.rows(String(decoding: data, as: UTF8.self), separator: ",")
+        default: table = TabularTextParser.rows(String(decoding: data, as: UTF8.self), separator: "\t")
         }
         let reading = PassPlan.readTable(table)
         guard !reading.rows.isEmpty else { throw Failure.noTable }
@@ -638,10 +638,10 @@ enum PlanReader {
         let board = UIPasteboard.general
         var tables: [[[String]]] = []
         if let data = board.data(forPasteboardType: UTType.html.identifier) {
-            tables.append(MeetingTable.htmlRows(String(decoding: data, as: UTF8.self)))
+            tables.append(TabularTextParser.htmlRows(String(decoding: data, as: UTF8.self)))
         }
         if let text = board.string {
-            tables.append(MeetingTable.rows(text, separator: "\t"))
+            tables.append(TabularTextParser.rows(text, separator: "\t"))
         }
         guard let reading = tables.lazy.map(PassPlan.readTable).first(where: { !$0.rows.isEmpty }) else { throw Failure.noTable }
         return reading
