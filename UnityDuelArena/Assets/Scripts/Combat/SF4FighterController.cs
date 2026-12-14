@@ -1385,9 +1385,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             if (elapsedSec <= targetApexSec)
             {
-                // Plan C 3-phase S-curve: 0.78x coiled anticipation -> ~2.35x whip-snap -> lands EXACTLY on the same apex sample
+                // GOTY Sprint 1 — 3-Stage Weapon-Weight Hit-Acceleration Curve:
+                // Heavy Greatsword (0.66x) / Katana & Heavy (0.72x) / Agile (0.76x) coiled anticipation -> explosive snap landing EXACTLY on apex!
                 float u = Mathf.Clamp01(elapsedSec / Mathf.Max(1e-4f, targetApexSec));
-                float f = SCurveWindup(u);
+                float coilSlope = Hero == HeroId.XuXiao ? 0.66f
+                    : ((data.move == MoveId.Heavy || data.move == MoveId.Finisher || isBigSpecial) ? 0.70f
+                        : (Hero == HeroId.WuYong ? 0.72f : 0.76f));
+                float f = SCurveWindup(u, coilSlope);
                 return Mathf.Clamp(leadInSec + f * targetApexSec * windupRate, 0f, naturalSec);
             }
 
@@ -1396,19 +1400,51 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float tailSimSec = Mathf.Max(0.18f, moveSec - targetApexSec);
             float maxTailRate = isBigSpecial ? 2.25f : (data.hitCount > 1 ? 2.10f : 1.95f);
             float tailRate = Mathf.Clamp(tailClipSec / tailSimSec, 0.90f, maxTailRate);
-            return Mathf.Clamp(apexSample + (elapsedSec - targetApexSec) * tailRate, 0f, naturalSec);
+            // Stage 3 — Decelerated Penetration Follow-Through: blade lingers through target weight before smooth stance return!
+            float tailU = Mathf.Clamp01((elapsedSec - targetApexSec) / tailSimSec);
+            float followSlope = Hero == HeroId.XuXiao ? 0.70f
+                : ((data.move == MoveId.Heavy || data.move == MoveId.Finisher || isBigSpecial) ? 0.74f : 0.78f);
+            float remappedTail = SCurveFollowThrough(tailU, followSlope) * tailSimSec;
+            return Mathf.Clamp(apexSample + remappedTail * tailRate, 0f, naturalSec);
         }
 
         /// <summary>
-        /// Plan C windup remap u∈[0,1] -> f∈[0,1]. Slope 0.78 through 72% (coiled anticipation), then a C1-continuous
-        /// quadratic whip that ends at slope ≈2.35 exactly on f(1)=1 (apex sample unchanged -> hitbox sync preserved).
+        /// GOTY Sprint 1 Stage 1->2 windup remap u∈[0,1] -> f∈[0,1]. Holds coiled anticipation at `coilSlope` (0.66..0.78)
+        /// through 72% of startup, then C1-continuous quadratic whip-snap landing EXACTLY on f(1)=1 (hitbox sync preserved).
         /// </summary>
-        public static float SCurveWindup(float u)
+        public static float SCurveWindup(float u, float coilSlope = 0.78f)
         {
             u = Mathf.Clamp01(u);
-            if (u <= 0.72f) return 0.78f * u;
-            float v = (u - 0.72f) / 0.28f;
-            return 0.5616f + 0.4384f * (0.4982f * v + 0.5018f * v * v);
+            float s = Mathf.Clamp(coilSlope, 0.60f, 0.85f);
+            const float split = 0.72f;
+            if (u <= split) return s * u;
+            float baseVal = s * split;
+            float remVal = 1f - baseVal;
+            float remU = 1f - split;
+            float v = (u - split) / remU;
+            // C1 continuous match: slope at v=0 is s*remU/remVal; ends at f(1)=1
+            float linearTerm = (s * remU) / Mathf.Max(1e-4f, remVal);
+            float quadTerm = 1f - linearTerm;
+            return baseVal + remVal * (linearTerm * v + quadTerm * v * v);
+        }
+
+        /// <summary>
+        /// GOTY Sprint 1 Stage 3 penetration follow-through curve u∈[0,1] -> f∈[0,1]. Decelerates to `penetrationSlope`
+        /// across the initial 45% post-apex cleave so weapon weight visibly bites through impact, then settles cleanly to f(1)=1.
+        /// </summary>
+        public static float SCurveFollowThrough(float u, float penetrationSlope = 0.76f)
+        {
+            u = Mathf.Clamp01(u);
+            float s = Mathf.Clamp(penetrationSlope, 0.62f, 0.92f);
+            const float split = 0.45f;
+            if (u <= split) return s * u;
+            float baseVal = s * split;
+            float remVal = 1f - baseVal;
+            float remU = 1f - split;
+            float v = (u - split) / remU;
+            float linearTerm = (s * remU) / Mathf.Max(1e-4f, remVal);
+            float quadTerm = 1f - linearTerm;
+            return baseVal + remVal * (linearTerm * v + quadTerm * v * v);
         }
 
         /// <summary>Plan C overshoot settle angle (deg) for N ticks after active onset: forward over-rotation that rings back (≈8 ticks).</summary>
@@ -2304,15 +2340,25 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             if (hitStopFrozen)
             {
-                tremorPhase += dt * 168f;
-                // Plan C directional micro-jitter: biased ALONG the hit (body shoved & quivering), exp-decaying envelope
+                tremorPhase += dt * 188.5f; // Crisp 60Hz alternating vibro-jitter!
+                bool isVictimHit = StunTicks > 0 || DizzyTicks > 0 || KnockdownTicks > 0 || IsDefeatedNow;
+                // GOTY Sprint 1 HitStop 60Hz Vibro-Jitter: crisp decaying ±1.5cm alternating bone recoil during freeze frames!
                 if (hitJitterAmp > 0.0005f)
                 {
                     hitJitterTime += dt;
                     float env = Mathf.Exp(-hitJitterTime * 6.5f);
-                    float jx = hitJitterDir * hitJitterAmp * env * (0.55f + 0.45f * Mathf.Sin(tremorPhase));
-                    float jy = hitJitterAmp * 0.32f * env * Mathf.Sin(tremorPhase * 1.73f + 0.6f);
-                    CurrentJitterOffset = new Vector3(jx, jy, 0f);
+                    float alt = Mathf.Sin(tremorPhase);
+                    float jx = hitJitterDir * hitJitterAmp * env * (0.45f + 0.55f * alt);
+                    float jy = hitJitterAmp * 0.30f * env * Mathf.Sin(tremorPhase * 1.73f + 0.6f);
+                    float jz = isVictimHit ? (0.015f * env * alt) : 0f;
+                    CurrentJitterOffset = new Vector3(jx, jy, jz);
+                }
+                else if (isVictimHit)
+                {
+                    hitJitterTime += dt;
+                    float env = Mathf.Exp(-hitJitterTime * 7.2f);
+                    float alt = Mathf.Sin(tremorPhase);
+                    CurrentJitterOffset = new Vector3(alt * 0.015f * env, 0f, -alt * 0.012f * env);
                 }
                 else
                 {
@@ -2323,6 +2369,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 tremorPhase = 0f;
                 if (hitJitterAmp > 0f) hitJitterAmp = Mathf.MoveTowards(hitJitterAmp, 0f, dt * 0.6f);
+                hitJitterTime = 0f;
                 CurrentJitterOffset = Vector3.zero;
                 // Contact burn fades fast once hitstop releases (~0.16s)
                 if (impactContactW > 0f) impactContactW = Mathf.MoveTowards(impactContactW, 0f, dt * 6.2f);
@@ -3081,15 +3128,17 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 }
             }
 
-            // 6. Grapple/Impale Overhead Flip Orientation, Airborne Juggle Tumble & TRUE World-X Hit-Stop Tremor!
-            // Fighter root is rotated +/-90 deg Y, so modelRoot local +Z aligns with World X (screen-plane left/right)!
-            bool victimTremor = StunTicks > 0 || KnockdownTicks > 0 || IsDefeatedNow;
+            // 6. Grapple/Impale Overhead Flip Orientation, Airborne Juggle Tumble & TRUE World-X/Z 60Hz Hit-Stop Vibro-Jitter!
+            // Fighter root is rotated +/-90 deg Y, so modelRoot local +Z aligns with World X and local X aligns with World Z!
+            bool victimTremor = StunTicks > 0 || DizzyTicks > 0 || KnockdownTicks > 0 || IsDefeatedNow;
             float tremorWorldX;
             float jitterY = 0f;
+            float jitterLocalX = 0f;
             if (hitStopFrozenNow && CurrentJitterOffset.sqrMagnitude > 1e-8f)
             {
                 tremorWorldX = CurrentJitterOffset.x;
                 jitterY = CurrentJitterOffset.y;
+                jitterLocalX = CurrentJitterOffset.z;
             }
             else
             {
@@ -3097,7 +3146,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
             float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
             float landDrop = (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim) ? physicsRig.LandingPelvisDropY : 0f;
-            Vector3 mPos = new Vector3(0f, groundModelBaseY - lowHipDipY + landDrop + jitterY, tremorLocalZ);
+            Vector3 mPos = new Vector3(jitterLocalX, groundModelBaseY - lowHipDipY + landDrop + jitterY, tremorLocalZ);
             modelRoot.localPosition = mPos;
 
             if (IsGrappleVictim)

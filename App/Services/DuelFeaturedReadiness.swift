@@ -36,6 +36,23 @@ enum DuelColorblindPalette: String, CaseIterable, Sendable, Codable {
         default: return Color(red: 0.86, green: 0.54, blue: 0.98)
         }
     }
+
+    func telegraphColor(kind: String) -> Color {
+        switch (self, kind) {
+        case (.protanopia, "danger"), (.deuteranopia, "danger"):
+            return Color(red: 0.98, green: 0.68, blue: 0.14)
+        case (.tritanopia, "danger"):
+            return Color(red: 0.96, green: 0.24, blue: 0.54)
+        case (_, "danger"):
+            return Color(red: 0.98, green: 0.28, blue: 0.22)
+        case (.protanopia, "counter"), (.deuteranopia, "counter"):
+            return Color(red: 0.22, green: 0.78, blue: 1.0)
+        case (_, "counter"):
+            return Color(red: 0.36, green: 0.94, blue: 0.78)
+        default:
+            return Color(red: 0.98, green: 0.84, blue: 0.36)
+        }
+    }
     #endif
 }
 
@@ -53,10 +70,10 @@ enum DuelAchievementId: String, CaseIterable, Sendable {
 }
 
 @MainActor
-final class DuelFeaturedCoordinator {
+final class DuelFeaturedCoordinator: ObservableObject {
     static let shared = DuelFeaturedCoordinator()
 
-    var colorblindPalette: DuelColorblindPalette {
+    @Published var colorblindPalette: DuelColorblindPalette {
         didSet {
             UserDefaults.standard.set(colorblindPalette.rawValue, forKey: "bladerift.colorblindPalette")
         }

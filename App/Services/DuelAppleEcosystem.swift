@@ -24,6 +24,8 @@ final class DuelGameCenterService: ObservableObject {
         case dojoHeroMaster = "com.kriswu.bladerift.ach.dojo_hero_master"
         case heroMasteryLevel5 = "com.kriswu.bladerift.ach.mastery_lv5"
         case flawlessVictory = "com.kriswu.bladerift.ach.flawless_round"
+        case firstRiftExecution = "com.kriswu.bladerift.ach.first_deathblow"
+        case standoffMaster = "com.kriswu.bladerift.ach.standoff_master"
     }
 
     static let shared = DuelGameCenterService()

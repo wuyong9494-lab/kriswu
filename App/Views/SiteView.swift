@@ -6,11 +6,15 @@ struct SiteView: View {
     var isSelected: Bool = true
     var onClose: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
-    @StateObject private var model = WebModel()
-    @State private var lastOpenedAddress: String?
+    @StateObject private var mobileModel = WebModel()
+    @StateObject private var desktopModel = WebModel(userAgent: WebPageLoader.desktopUserAgent)
+    @State private var lastMobileAddress: String?
+    @State private var lastDesktopAddress: String?
     @State private var showingWebLogin = false
     @State private var isDesktopMode = false
     @State private var syncingPage = false
+
+    private var activeModel: WebModel { isDesktopMode ? desktopModel : mobileModel }
 
     var body: some View {
         NavigationStack {
@@ -23,18 +27,22 @@ struct SiteView: View {
                     )
                     .padding(DS.Space.m)
                     .frame(maxWidth: DS.readableWidth)
-                } else if model.navigationFailed {
+                } else if activeModel.navigationFailed {
                     AppErrorBannerCard(message: "值班网站加载失败。请检查网络连接后重试。", retryTitle: "重新加载") {
                         loadTargetURL(force: true)
                     }
                     .padding(DS.Space.m)
                     .frame(maxWidth: DS.readableWidth)
                 } else {
-                    WebView(webView: model.webView)
+                    WebView(webView: activeModel.webView)
+                        .id(isDesktopMode ? "site.desktop" : "site.mobile")
                 }
             }
             .overlay(alignment: .top) {
-                if model.isLoading { ProgressView("正在加载值班网站").padding(DS.Space.s) }
+                if activeModel.isLoading {
+                    ProgressView(isDesktopMode ? "正在加载电脑版值班网站" : "正在加载值班网站")
+                        .padding(DS.Space.s)
+                }
             }
             .appBackground()
             .navigationTitle(isDesktopMode ? "值班网站 · 电脑版" : "值班网站")
@@ -48,10 +56,10 @@ struct SiteView: View {
                             onClose()
                         }
                     }
-                    Button { model.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
-                        .disabled(!model.canGoBack)
-                    Button { model.webView.goForward() } label: { Image(systemName: "chevron.right").accessibilityLabel("前进") }
-                        .disabled(!model.webView.canGoForward)
+                    Button { activeModel.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
+                        .disabled(!activeModel.canGoBack)
+                    Button { activeModel.webView.goForward() } label: { Image(systemName: "chevron.right").accessibilityLabel("前进") }
+                        .disabled(!activeModel.canGoForward)
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     Button {
@@ -72,14 +80,14 @@ struct SiteView: View {
                                 .accessibilityLabel("同步本页内容")
                         }
                     }
-                    .disabled(!model.hasLoadedPage || syncingPage)
+                    .disabled(!activeModel.hasLoadedPage || syncingPage)
 
-                    Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
-                        .disabled(!model.hasLoadedPage)
+                    Button { activeModel.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
+                        .disabled(!activeModel.hasLoadedPage)
                 }
             }
             .onAppear {
-                model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
+                syncCredentials()
                 openConfiguredSiteIfNeeded()
             }
             .onDisappear {
@@ -94,20 +102,26 @@ struct SiteView: View {
             }
             .onChange(of: store.settings.sourceURL) { _ in openConfiguredSiteIfNeeded() }
             .fullScreenCover(isPresented: $showingWebLogin) { WebLoginView() }
-            .onChange(of: store.settings.sourceUsername) { user in
-                model.credentials = (user, Keychain.get(.sourcePassword) ?? "")
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .keychainChanged)) { _ in
-                model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
-            }
+            .onChange(of: store.settings.sourceUsername) { _ in syncCredentials() }
+            .onReceive(NotificationCenter.default.publisher(for: .keychainChanged)) { _ in syncCredentials() }
         }
+    }
+
+    private func syncCredentials() {
+        let creds = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
+        mobileModel.credentials = creds
+        desktopModel.credentials = creds
     }
 
     private func toggleDesktopMode() {
         Haptics.tap()
+        let previous = activeModel
         isDesktopMode.toggle()
-        model.webView.customUserAgent = isDesktopMode ? WebPageLoader.desktopUserAgent : nil
-        loadTargetURL(force: true)
+        syncCredentials()
+        Task {
+            await previous.shareCookies()
+            loadTargetURL(force: true)
+        }
     }
 
     private func targetAddress() -> String {
@@ -124,9 +138,16 @@ struct SiteView: View {
     private func loadTargetURL(force: Bool) {
         let address = targetAddress()
         guard !address.isEmpty else { return }
-        if force || address != lastOpenedAddress {
-            lastOpenedAddress = address
-            model.load(address)
+        if isDesktopMode {
+            if force || address != lastDesktopAddress {
+                lastDesktopAddress = address
+                desktopModel.load(address)
+            }
+        } else {
+            if force || address != lastMobileAddress {
+                lastMobileAddress = address
+                mobileModel.load(address)
+            }
         }
     }
 
@@ -138,7 +159,7 @@ struct SiteView: View {
     private func syncCurrentPage() async {
         syncingPage = true
         defer { syncingPage = false }
-        guard let html = await model.html() else {
+        guard let html = await activeModel.html() else {
             ToastCenter.shared.show("未能读取当前页面", style: .warning)
             return
         }
@@ -165,8 +186,11 @@ struct SiteView: View {
     }
 
     private func triggerBackgroundNotesRefreshIfNeeded() {
-        guard model.hasLoadedPage, store.canSync, store.settings.syncViaWeb,
+        guard activeModel.hasLoadedPage, store.canSync, store.settings.syncViaWeb,
               Date().timeIntervalSince(store.settings.lastDesktopNotesAttempt ?? .distantPast) > 60 else { return }
-        Task { await store.readDesktopNotes(mayLogin: true, weeksBack: 0) }
+        Task {
+            await activeModel.shareCookies()
+            await store.readDesktopNotes(mayLogin: true, weeksBack: 0)
+        }
     }
 }

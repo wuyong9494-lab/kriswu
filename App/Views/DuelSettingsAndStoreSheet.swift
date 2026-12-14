@@ -18,6 +18,7 @@ struct DuelSettingsAndStoreSheet: View {
     @ObservedObject private var storeKit = DuelStoreKitService.shared
     @ObservedObject private var recorder = DuelHighlightRecorder.shared
     @ObservedObject private var gameCenter = DuelGameCenterService.shared
+    @ObservedObject private var featured = DuelFeaturedCoordinator.shared
 
     @State private var selectedTab: Tab
     @State private var preferUnityRenderer: Bool = DuelUnityRuntime.shared.preferUnityRendererWhenBundled
@@ -218,6 +219,49 @@ struct DuelSettingsAndStoreSheet: View {
                     .foregroundStyle(.white)
                     .tint(Color(red: 0.90, green: 0.72, blue: 0.36))
                     .accessibilityIdentifier("duel.settings.haptics")
+
+                Divider().overlay(Color.white.opacity(0.12))
+
+                Toggle(isOn: $prefs.oneFingerMode) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("一指武道（单指智能连招）").font(.subheadline.bold()).foregroundStyle(.white)
+                        Text("无障碍简化：轻点连斩、长按蓄刃/对峙、左右划步、下滑防反")
+                            .font(.caption2).foregroundStyle(.white.opacity(0.70))
+                    }
+                }
+                .tint(Color(red: 0.90, green: 0.72, blue: 0.36))
+                .accessibilityIdentifier("duel.settings.oneFingerMode")
+
+                Divider().overlay(Color.white.opacity(0.12))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("高对比色盲模式（同步叠加 ◆/▲/⬢ 几何战斗轮廓）")
+                        .font(.caption.bold())
+                        .foregroundStyle(.white.opacity(0.88))
+                    HStack(spacing: 6) {
+                        ForEach(DuelColorblindPalette.allCases, id: \.self) { palette in
+                            let selected = featured.colorblindPalette == palette
+                            Button {
+                                featured.colorblindPalette = palette
+                                DuelHapticsEngine.shared.play(.uiTick)
+                            } label: {
+                                Text(palette.displayNameZh)
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(selected ? Color.black : Color.white.opacity(0.86))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 5)
+                                    .frame(maxWidth: .infinity)
+                                    .background(
+                                        selected ? Color(red: 0.94, green: 0.78, blue: 0.42) : Color.white.opacity(0.08),
+                                        in: RoundedRectangle(cornerRadius: 7)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("高对比色盲模式：\(palette.displayNameZh)")
+                            .accessibilityIdentifier("duel.settings.colorblind.\(palette.rawValue)")
+                        }
+                    }
+                }
             }
 
             sectionCard(title: "东方战乐与兵刃声场") {

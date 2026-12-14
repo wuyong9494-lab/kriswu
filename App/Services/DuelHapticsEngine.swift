@@ -140,6 +140,11 @@ final class DuelHapticsEngine {
         case koFinishSlam
         case riftExecution
         case tipSweetspot
+        case katanaSharp
+        case greatswordDoubleThump
+        case staffElasticBounce
+        case beastTripleRake
+        case deathblowCleave
     }
 
     static let shared = DuelHapticsEngine()
@@ -188,10 +193,10 @@ final class DuelHapticsEngine {
 
     private static func priority(for pattern: Pattern) -> Int {
         switch pattern {
-        case .koFinishSlam, .riftExecution: return 5
+        case .koFinishSlam, .riftExecution, .deathblowCleave: return 5
         case .perfectParry, .guardBreakShatter: return 4
-        case .critClashDoublePulse, .shadowSurge, .tipSweetspot: return 3
-        case .heavyImpact, .perfectEvade, .chargeLock: return 2
+        case .critClashDoublePulse, .shadowSurge, .tipSweetspot, .greatswordDoubleThump: return 3
+        case .heavyImpact, .perfectEvade, .chargeLock, .katanaSharp, .staffElasticBounce, .beastTripleRake: return 2
         case .blockParry, .enemyBlocked, .groundBounce: return 1
         case .lightTap, .uiTick: return 0
         }
@@ -624,6 +629,170 @@ final class DuelHapticsEngine {
                     duration: 0.085
                 ),
             ]
+        case .katanaSharp:
+            // Wu Yong Odachi / Katana: ultra-crisp 45ms high-sharpness steel cleave (0.92 sharpness)
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.92)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.92),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.36)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.88),
+                    ],
+                    relativeTime: 0.008,
+                    duration: 0.045
+                ),
+            ]
+        case .greatswordDoubleThump:
+            // Xu Xiao Greatsword: iron hammer low-end impact + 120ms seismic follow-through shock
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.35),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.72)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.22),
+                    ],
+                    relativeTime: 0.016,
+                    duration: 0.120
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.82)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.28),
+                    ],
+                    relativeTime: 0.072
+                ),
+            ]
+            parameterCurves = [
+                CHHapticParameterCurve(
+                    parameterID: .hapticIntensityControl,
+                    controlPoints: [
+                        .init(relativeTime: 0.016, value: 1.0),
+                        .init(relativeTime: 0.136, value: 0.06),
+                    ],
+                    relativeTime: 0
+                )
+            ]
+        case .staffElasticBounce:
+            // Sun Deng Golden Staff: 3-tap decaying elastic wooden-gold rebound (sharpness 0.55)
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.90)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.55),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.62)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.58),
+                    ],
+                    relativeTime: 0.038
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.36)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.62),
+                    ],
+                    relativeTime: 0.072
+                ),
+            ]
+        case .beastTripleRake:
+            // Liu Quanwei Abyssal Claws: 3x22ms staggered razor-sharp raking pulses
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.84)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.88),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.92)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.90),
+                    ],
+                    relativeTime: 0.022
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.98)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.84),
+                    ],
+                    relativeTime: 0.044
+                ),
+            ]
+        case .deathblowCleave:
+            // GOTY Sprint 1 Cinematic Posture-Break Deathblow: razor sheath snap -> breath -> thunderous sub-bass cleave
+            events = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 1.0),
+                    ],
+                    relativeTime: 0
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.92),
+                    ],
+                    relativeTime: 0.046
+                ),
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(1.0)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.24),
+                    ],
+                    relativeTime: 0.110
+                ),
+                CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: level(0.88)),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.18),
+                    ],
+                    relativeTime: 0.118,
+                    duration: 0.28
+                ),
+            ]
+            parameterCurves = [
+                CHHapticParameterCurve(
+                    parameterID: .hapticIntensityControl,
+                    controlPoints: [
+                        .init(relativeTime: 0.118, value: 1.0),
+                        .init(relativeTime: 0.260, value: 0.45),
+                        .init(relativeTime: 0.398, value: 0.03),
+                    ],
+                    relativeTime: 0
+                )
+            ]
         }
         do {
             let hapticPattern = try CHHapticPattern(events: events, parameterCurves: parameterCurves)
@@ -672,6 +841,18 @@ final class DuelHapticsEngine {
             fallbackHeavy.impactOccurred(intensity: 1.0 * s)
         case .tipSweetspot:
             fallbackRigid.impactOccurred(intensity: 0.92 * s)
+        case .katanaSharp:
+            fallbackRigid.impactOccurred(intensity: 0.90 * s)
+        case .greatswordDoubleThump:
+            fallbackHeavy.impactOccurred(intensity: 1.0 * s)
+        case .staffElasticBounce:
+            fallbackMedium.impactOccurred(intensity: 0.84 * s)
+        case .beastTripleRake:
+            fallbackRigid.impactOccurred(intensity: 0.88 * s)
+        case .deathblowCleave:
+            fallbackRigid.impactOccurred(intensity: 1.0 * s)
+            fallbackHeavy.impactOccurred(intensity: 1.0 * s)
+            fallbackNotify.notificationOccurred(.error)
         }
     }
 }

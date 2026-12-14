@@ -45,6 +45,7 @@ var localPlayerSeat: Int = 0
     var forgeChimeIdx: Int = 0
     var masterTrialStage: Int = 0
     var proMotion120: Bool = true
+    var standoffEnabled: Bool = false
     
     init(
         setup: DuelSetup,
@@ -65,7 +66,8 @@ var localPlayerSeat: Int = 0
         forgeTrailIdx: Int = 0,
         forgeChimeIdx: Int = 0,
         masterTrialStage: Int = 0,
-        proMotion120: Bool = true
+        proMotion120: Bool = true,
+        standoffEnabled: Bool? = nil
     ) {
         self.playerHero = Self.unityHeroIndex(setup.hero)
         self.opponentHero = Self.unityHeroIndex(setup.opponentHero)
@@ -102,6 +104,7 @@ var localPlayerSeat: Int = 0
         self.forgeChimeIdx = forgeChimeIdx
         self.masterTrialStage = masterTrialStage
         self.proMotion120 = proMotion120
+        self.standoffEnabled = standoffEnabled ?? (setup.towerFloor?.isBoss ?? false)
     }
 
     private static func computeRiftModifierMask(setup: DuelSetup) -> Int {
@@ -325,6 +328,11 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     var whiffPunishes: Int = 0
     var sweetspotHits: Int = 0
     var tutorialBeat: Int = 0
+    var cinematicLetterbox: Bool = false
+    var p1PostureBroken: Bool = false
+    var p2PostureBroken: Bool = false
+    var standoffActive: Bool = false
+    var standoffPhase: Int = 0
     init(
         p1Hp: Int,
         p1MaxHp: Int,
@@ -453,6 +461,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case p1FrameRibbon, p2FrameRibbon
         case masterTrialStage, masterTrialProgress, masterTrialTarget, masterTrialClearedMask
         case weatherAct, riftExecutions, whiffPunishes, sweetspotHits, tutorialBeat
+        case cinematicLetterbox, p1PostureBroken, p2PostureBroken, standoffActive, standoffPhase
     }
 
     init(from decoder: Decoder) throws {
@@ -537,6 +546,11 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         whiffPunishes = try c.decodeIfPresent(Int.self, forKey: .whiffPunishes) ?? 0
         sweetspotHits = try c.decodeIfPresent(Int.self, forKey: .sweetspotHits) ?? 0
         tutorialBeat = try c.decodeIfPresent(Int.self, forKey: .tutorialBeat) ?? 0
+        cinematicLetterbox = try c.decodeIfPresent(Bool.self, forKey: .cinematicLetterbox) ?? false
+        p1PostureBroken = try c.decodeIfPresent(Bool.self, forKey: .p1PostureBroken) ?? false
+        p2PostureBroken = try c.decodeIfPresent(Bool.self, forKey: .p2PostureBroken) ?? false
+        standoffActive = try c.decodeIfPresent(Bool.self, forKey: .standoffActive) ?? false
+        standoffPhase = try c.decodeIfPresent(Int.self, forKey: .standoffPhase) ?? 0
     }
 }
 
@@ -1168,6 +1182,11 @@ final class DuelUnityRuntime: ObservableObject {
         case 11: pattern = .perfectEvade
         case 12: pattern = .riftExecution
         case 13: pattern = .tipSweetspot
+        case 14: pattern = .katanaSharp
+        case 15: pattern = .greatswordDoubleThump
+        case 16: pattern = .staffElasticBounce
+        case 17: pattern = .beastTripleRake
+        case 18: pattern = .deathblowCleave
         default: pattern = .heavyImpact
         }
         // Unified single off-main-thread CoreHaptics engine (no dual CHHapticEngine contention)
@@ -1262,6 +1281,16 @@ final class DuelUnityRuntime: ObservableObject {
         }
         if parries >= 1 {
             DuelGameCenterService.shared.unlockAchievement(.firstPerfectParry)
+            DuelFeaturedCoordinator.shared.reportAchievement(.firstFixedParry)
+        }
+        if (hud?.riftExecutions ?? 0) >= 1 {
+            DuelGameCenterService.shared.unlockAchievement(.firstRiftExecution)
+        }
+        if (hud?.standoffPhase ?? 0) == 3 {
+            DuelGameCenterService.shared.unlockAchievement(.standoffMaster)
+        }
+        if won && (hud?.p1Hp ?? 0) >= (hud?.p1MaxHp ?? 8100) {
+            DuelGameCenterService.shared.unlockAchievement(.flawlessVictory)
         }
     }
 }
@@ -1419,6 +1448,7 @@ private struct UnityFighterGaugeView: View, Equatable {
     let shadowActive: Bool
     let beastForm: Bool
     let reviveReady: Bool
+    let postureBroken: Bool
     let trailing: Bool
 
     private let brushedGold = Color(red: 0.92, green: 0.78, blue: 0.44)
@@ -1427,7 +1457,7 @@ private struct UnityFighterGaugeView: View, Equatable {
     var body: some View {
         let energyRatio = min(1.0, max(0.0, Double(energy) / 100.0))
         let guardRatio = min(1.0, max(0.0, Double(guardMeter) / 1000.0))
-        let guardDanger = guardMeter < 260
+        let guardDanger = postureBroken || guardMeter < 260
         let hpCritical = hpRatio < 0.28 && hpRatio > 0.0
         let shadowSkillReady = energy >= 50
         let anchor: UnitPoint = trailing ? .trailing : .leading
@@ -1493,21 +1523,24 @@ private struct UnityFighterGaugeView: View, Equatable {
 
     private func guardBarView(anchor: UnitPoint, guardRatio: Double, guardDanger: Bool) -> some View {
         let shape = TsushimaBladeBarShape(trailing: trailing)
-        let fillColor: Color = guardDanger
-            ? Color(red: 1.0, green: 0.28, blue: 0.18)
-            : Color(red: 0.88, green: 0.82, blue: 0.66)
+        let fillColors: [Color] = postureBroken
+            ? [Color(red: 1.0, green: 0.22, blue: 0.14), Color(red: 1.0, green: 0.72, blue: 0.24)]
+            : (guardDanger
+                ? [Color(red: 0.98, green: 0.36, blue: 0.16), Color(red: 1.0, green: 0.62, blue: 0.22)]
+                : [Color(red: 0.82, green: 0.70, blue: 0.42), Color(red: 0.96, green: 0.88, blue: 0.64)])
         let strokeColor: Color = guardDanger
-            ? Color(red: 1.0, green: 0.36, blue: 0.22).opacity(0.85)
-            : brushedGold.opacity(0.32)
+            ? Color(red: 1.0, green: 0.44, blue: 0.22).opacity(0.95)
+            : brushedGold.opacity(0.50)
         return ZStack {
-            shape.fill(Color.black.opacity(0.62))
+            shape.fill(Color.black.opacity(0.72))
             Rectangle()
-                .fill(fillColor)
+                .fill(LinearGradient(colors: fillColors, startPoint: .leading, endPoint: .trailing))
                 .scaleEffect(x: max(0.0001, guardRatio), y: 1, anchor: anchor)
         }
         .clipShape(shape)
-        .overlay(shape.stroke(strokeColor, lineWidth: 0.65))
-        .frame(height: 4.0)
+        .overlay(shape.stroke(strokeColor, lineWidth: postureBroken ? 1.2 : 0.75))
+        .shadow(color: postureBroken ? Color.red.opacity(0.75) : .clear, radius: 4)
+        .frame(height: 5.5)
     }
 
     private func energyBarView(anchor: UnitPoint, energyRatio: Double, shadowSkillReady: Bool) -> some View {
@@ -1549,7 +1582,15 @@ private struct UnityFighterGaugeView: View, Equatable {
 
     @ViewBuilder
     private var statusChips: some View {
-        if beastForm {
+        if postureBroken {
+            Text("⬢ 架势崩解")
+                .font(.system(size: 9, weight: .black, design: .serif))
+                .foregroundStyle(Color(red: 1.0, green: 0.94, blue: 0.84))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(Color(red: 0.68, green: 0.10, blue: 0.08).opacity(0.95), in: RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(red: 1.0, green: 0.78, blue: 0.34), lineWidth: 0.9))
+        } else if beastForm {
             Text("暗影兽")
                 .font(.system(size: 9, weight: .black, design: .serif))
                 .foregroundStyle(Color(red: 0.94, green: 0.72, blue: 1.0))
@@ -1698,6 +1739,8 @@ struct DuelUnityHudOverlay: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var unity = DuelUnityRuntime.shared
     @ObservedObject private var towerStore = DuelRiftTowerStore.shared
+    @ObservedObject private var prefs = DuelControlPreferences.shared
+    @ObservedObject private var featured = DuelFeaturedCoordinator.shared
     @StateObject private var gamepad = DuelGamepadMenuMonitor()
     @State private var p1DrainRatio: Double = 1.0
     @State private var p2DrainRatio: Double = 1.0
@@ -1732,6 +1775,8 @@ struct DuelUnityHudOverlay: View {
     @State private var tutorialStartExecutions: Int = 0
     @State private var tutorialRewarded = false
     @State private var loadingTimedOut = false
+    @State private var oneFingerHolding = false
+    @State private var standoffTouchHolding = false
 
     init(
         session: DuelSession,
@@ -1866,6 +1911,9 @@ struct DuelUnityHudOverlay: View {
                 .allowsHitTesting(false)
             }
 
+            // GOTY Sprint 2: 2.35:1 Cinematic Letterbox Black Bars during Deathblow / Ultimate / Standoff (0.18s silky slide!)
+            cinematicLetterboxBars
+
             // Full-screen normalized viewport coordinate space matching Unity's camera projection 1:1
             GeometryReader { geo in
                 ForEach(damagePopups) { item in
@@ -1879,12 +1927,14 @@ struct DuelUnityHudOverlay: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            // Top HUD bar + independent non-overlapping callout banner (top-center) and P1/P2 combo counters (edges)
+            // Top HUD bar + independent non-overlapping callout banner (auto-fades cleanly during 2.35:1 cinematics!)
             VStack(spacing: 4) {
                 topHudBar
                 p1TacticalPillsRow
                 Spacer()
             }
+            .opacity(snap.cinematicLetterbox ? 0.08 : 1.0)
+            .animation(.easeInOut(duration: 0.18), value: snap.cinematicLetterbox)
 
             // Callout banner: lock intro & combat banners strictly to upper sky lane so letters NEVER obscure faces or warhorses!
             if !snap.banner.isEmpty {
@@ -1895,6 +1945,35 @@ struct DuelUnityHudOverlay: View {
                     Spacer()
                 }
                 .allowsHitTesting(false)
+            }
+
+            // GOTY Sprints 1-4: High-Contrast Geometric Combat Telegraphs (Posture Break Deathblow / Shadow Burst Escape / Standoff Duel)
+            if !isMatchOver && !isPauseModalVisible {
+                combatTelegraphAndStandoffOverlay
+            }
+
+            // GOTY Sprint 4: Dynamic PlayStation / Xbox / MFi Controller Glyph Hint Strip (only when gamepad connected!)
+            if !isMatchOver && !isPauseModalVisible && !snap.cinematicLetterbox {
+                let family = DuelPeripheralInput.activeGamepadGlyphFamily
+                if family != .none {
+                    VStack {
+                        Spacer()
+                        Text(family.quickHintLine)
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.96, green: 0.91, blue: 0.78).opacity(0.86))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3.5)
+                            .background(Color.black.opacity(0.62), in: Capsule())
+                            .overlay(Capsule().stroke(Color(red: 0.92, green: 0.78, blue: 0.44).opacity(0.42), lineWidth: 0.7))
+                            .padding(.bottom, 6)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+
+            // GOTY Sprint 4: Apple Design Awards 「一指武道 (One-Finger Smart Combo)」 Accessibility Gesture Pad
+            if prefs.oneFingerMode && !isMatchOver && !isPauseModalVisible && !snap.standoffActive {
+                oneFingerMartialOverlay
             }
 
             // Interactive thumb-accessible Clash Bind 3-way slow-mo prompt (active during 48f slow-mo blade clash!)
@@ -1946,6 +2025,8 @@ struct DuelUnityHudOverlay: View {
                 .padding(.top, 92)
                 Spacer()
             }
+            .opacity(snap.cinematicLetterbox ? 0.08 : 1.0)
+            .animation(.easeInOut(duration: 0.18), value: snap.cinematicLetterbox)
             .allowsHitTesting(false)
 
             // Clean loading scrim while Unity prewarms Metal PSOs & emits its first HUD snapshot
@@ -1970,6 +2051,248 @@ struct DuelUnityHudOverlay: View {
                 UnityMoveListQuickOverlay(hero: setup.hero) {
                     showingMoveList = false
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var cinematicLetterboxBars: some View {
+        VStack(spacing: 0) {
+            Color.black
+                .frame(height: snap.cinematicLetterbox ? 44 : 0)
+            Spacer()
+            Color.black
+                .frame(height: snap.cinematicLetterbox ? 44 : 0)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.18), value: snap.cinematicLetterbox)
+    }
+
+    @ViewBuilder
+    private var combatTelegraphAndStandoffOverlay: some View {
+        let palette = featured.colorblindPalette
+        let dangerCol = palette.telegraphColor(kind: "danger")
+        let counterCol = palette.telegraphColor(kind: "counter")
+
+        if snap.standoffActive {
+            VStack {
+                Spacer()
+                let isFlash = snap.standoffPhase == 2
+                VStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text(isFlash ? "◆" : "▲")
+                            .font(.system(size: 16, weight: .black))
+                            .foregroundStyle(isFlash ? dangerCol : Color(red: 0.96, green: 0.82, blue: 0.44))
+                        Text(isFlash ? "就是此刻 · 松手一闪！" : "对峙一闪 · 长按下方蓄刃，待敌真斩松手")
+                            .font(.system(size: 14, weight: .black, design: .serif))
+                            .tracking(1.6)
+                            .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.86))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.78), in: Capsule())
+                    .overlay(Capsule().stroke(isFlash ? dangerCol : Color(red: 0.92, green: 0.78, blue: 0.44).opacity(0.72), lineWidth: isFlash ? 2.0 : 1.0))
+
+                    Text(standoffTouchHolding ? "蓄刃待发…（敌真斩闪光时松手）" : "按住此处蓄刃")
+                        .font(.system(size: 13, weight: .heavy, design: .serif))
+                        .foregroundStyle(standoffTouchHolding ? .black : Color(red: 0.98, green: 0.92, blue: 0.78))
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .background(
+                            standoffTouchHolding
+                                ? (isFlash ? dangerCol : Color(red: 0.95, green: 0.80, blue: 0.42))
+                                : Color(red: 0.12, green: 0.11, blue: 0.10).opacity(0.88),
+                            in: Capsule()
+                        )
+                        .overlay(Capsule().stroke(Color(red: 0.95, green: 0.80, blue: 0.42), lineWidth: 1.2))
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    if !standoffTouchHolding {
+                                        standoffTouchHolding = true
+                                        unity.pushInput(DuelUnityInputPayload(
+                                            moveX: 0, vertical: 0, weapon: true, weaponHeld: true,
+                                            heavy: false, kick: false, ranged: false, shadow: false, guardHeld: false
+                                        ))
+                                    }
+                                }
+                                .onEnded { _ in
+                                    standoffTouchHolding = false
+                                    unity.pushInput(DuelUnityInputPayload(
+                                        moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
+                                        heavy: false, kick: false, ranged: false, shadow: false, guardHeld: false
+                                    ))
+                                }
+                        )
+                        .accessibilityLabel("对峙蓄刃按钮，长按蓄刃，敌真斩时松手一闪")
+                        .accessibilityIdentifier("duel.unity.standoffHold")
+                }
+                .padding(.bottom, 58)
+            }
+        } else if snap.p2PostureBroken {
+            VStack {
+                Spacer()
+                Button {
+                    unity.pushInput(DuelUnityInputPayload(
+                        moveX: 0, vertical: 0, weapon: true, weaponHeld: false,
+                        heavy: true, kick: false, ranged: false, shadow: false, guardHeld: false
+                    ))
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("⬢")
+                            .font(.system(size: 14, weight: .black))
+                        Text("敌架势崩解 · 重击一闪处决！")
+                            .font(.system(size: 13.5, weight: .black, design: .serif))
+                            .tracking(1.4)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(dangerCol.opacity(0.92), in: Capsule())
+                    .overlay(Capsule().stroke(Color(red: 1.0, green: 0.86, blue: 0.48), lineWidth: 1.4))
+                    .shadow(color: dangerCol.opacity(0.65), radius: 10)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("敌架势崩解，点击触发重击一闪处决")
+                .accessibilityIdentifier("duel.unity.deathblowPrompt")
+                .padding(.bottom, 118)
+            }
+        } else if snap.p1PostureBroken && snap.p1Energy >= 60 {
+            VStack {
+                Spacer()
+                Button {
+                    unity.pushInput(DuelUnityInputPayload(
+                        moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
+                        heavy: false, kick: false, ranged: false, shadow: true, guardHeld: true
+                    ))
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("◆")
+                            .font(.system(size: 14, weight: .black))
+                        Text("危 · 点击影爆解围（消耗60影能）")
+                            .font(.system(size: 13, weight: .black, design: .serif))
+                            .tracking(1.2)
+                    }
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 8)
+                    .background(counterCol.opacity(0.94), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.85), lineWidth: 1.2))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("我方架势崩解，点击消耗60影能影爆解围")
+                .accessibilityIdentifier("duel.unity.shadowBurstEscape")
+                .padding(.bottom, 118)
+            }
+        }
+    }
+
+    private var oneFingerMartialOverlay: some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                VStack(spacing: 8) {
+                    if snap.p1Energy >= 50 || snap.p1UltReady {
+                        Button {
+                            DuelHapticsEngine.shared.play(.uiTick)
+                            unity.pushInput(DuelUnityInputPayload(
+                                moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
+                                heavy: false, kick: false, ranged: false,
+                                shadow: !snap.p1UltReady, guardHeld: false,
+                                ultimate: snap.p1UltReady
+                            ))
+                        } label: {
+                            Text(snap.p1UltReady ? "◆ 奥义爆发" : "▲ 暗影武技")
+                                .font(.system(size: 12, weight: .black, design: .serif))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Color(red: 0.96, green: 0.80, blue: 0.38), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(snap.p1UltReady ? "一指奥义爆发" : "一指暗影武技")
+                        .accessibilityIdentifier("duel.unity.oneFinger.shadow")
+                    }
+
+                    VStack(spacing: 2) {
+                        Text("一指武道")
+                            .font(.system(size: 12.5, weight: .black, design: .serif))
+                            .foregroundStyle(Color(red: 0.98, green: 0.90, blue: 0.66))
+                        Text("点斩 · 长按重斩 · 划步 · 下滑防反")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.76))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(oneFingerHolding ? Color(red: 0.92, green: 0.72, blue: 0.30).opacity(0.32) : Color.black.opacity(0.68))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(0.78), lineWidth: 1.2)
+                    )
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                let dx = value.translation.width
+                                let dy = value.translation.height
+                                if !oneFingerHolding {
+                                    oneFingerHolding = true
+                                }
+                                if dy > 28 {
+                                    unity.pushInput(DuelUnityInputPayload(
+                                        moveX: dx > 16 ? 1 : (dx < -16 ? -1 : 0), vertical: 0,
+                                        weapon: false, weaponHeld: false, heavy: false, kick: false,
+                                        ranged: false, shadow: false, guardHeld: true
+                                    ))
+                                } else if abs(dx) > 26 {
+                                    unity.pushInput(DuelUnityInputPayload(
+                                        moveX: dx > 0 ? 1 : -1, vertical: 0,
+                                        weapon: false, weaponHeld: false, heavy: false, kick: false,
+                                        ranged: false, shadow: false, guardHeld: false
+                                    ))
+                                } else if dy < -28 {
+                                    unity.pushInput(DuelUnityInputPayload(
+                                        moveX: 0, vertical: 1,
+                                        weapon: true, weaponHeld: false, heavy: false, kick: false,
+                                        ranged: false, shadow: false, guardHeld: false
+                                    ))
+                                } else {
+                                    unity.pushInput(DuelUnityInputPayload(
+                                        moveX: 0, vertical: 0,
+                                        weapon: true, weaponHeld: true, heavy: false, kick: false,
+                                        ranged: false, shadow: false, guardHeld: false,
+                                        assistHeld: true
+                                    ))
+                                }
+                            }
+                            .onEnded { value in
+                                oneFingerHolding = false
+                                let dist = hypot(value.translation.width, value.translation.height)
+                                if dist < 18 {
+                                    unity.pushInput(DuelUnityInputPayload(
+                                        moveX: 0, vertical: 0,
+                                        weapon: true, weaponHeld: false, heavy: false, kick: false,
+                                        ranged: false, shadow: false, guardHeld: false,
+                                        assistHeld: true
+                                    ))
+                                } else {
+                                    unity.pushInput(DuelUnityInputPayload(
+                                        moveX: 0, vertical: 0,
+                                        weapon: false, weaponHeld: false, heavy: false, kick: false,
+                                        ranged: false, shadow: false, guardHeld: false
+                                    ))
+                                }
+                            }
+                    )
+                    .accessibilityLabel("一指武道智能连招触控板")
+                    .accessibilityIdentifier("duel.unity.oneFinger.pad")
+                }
+                .padding(.trailing, 18)
+                .padding(.bottom, 22)
             }
         }
     }
@@ -2279,6 +2602,7 @@ struct DuelUnityHudOverlay: View {
                 shadowActive: snap.p1ShadowActive,
                 beastForm: snap.p1BeastForm,
                 reviveReady: snap.p1ReviveReady,
+                postureBroken: snap.p1PostureBroken,
                 trailing: false
             )
             .equatable()
@@ -2352,6 +2676,7 @@ struct DuelUnityHudOverlay: View {
                 shadowActive: snap.p2ShadowActive,
                 beastForm: snap.p2BeastForm,
                 reviveReady: snap.p2ReviveReady,
+                postureBroken: snap.p2PostureBroken,
                 trailing: true
             )
             .equatable()
@@ -3444,6 +3769,15 @@ struct DuelUnityHudOverlay: View {
             }
 
             if isMatchOver && towerFloor != nil {
+                if !hasDraftRelics {
+                    tsushimaModalButton(title: "3秒回放接管演练", systemImage: "gobackward.5", style: .steelAccent) {
+                        session.resume()
+                        unity.setMatchPaused(false)
+                        unity.sendNextGen20Command("TAKEOVER_3S")
+                    }
+                    .accessibilityLabel("3秒回放接管演练")
+                    .accessibilityIdentifier("duel.unity.takeover3s")
+                }
                 if !hasDraftRelics, let onTowerRestart {
                     tsushimaModalButton(title: towerButtonLabel, style: .crimsonGold) {
                         onTowerRestart()
@@ -3453,13 +3787,13 @@ struct DuelUnityHudOverlay: View {
                 }
             } else {
                 if isMatchOver && setup.mode == .versus {
-                    tsushimaModalButton(title: "回到10秒前重打", systemImage: "gobackward.10", style: .steelAccent) {
+                    tsushimaModalButton(title: "3秒回放接管演练", systemImage: "gobackward.5", style: .steelAccent) {
                         session.resume()
                         unity.setMatchPaused(false)
-                        unity.sendNextGen20Command("TAKEOVER_10S")
+                        unity.sendNextGen20Command("TAKEOVER_3S")
                     }
-                    .accessibilityLabel("回到10秒前重打")
-                    .accessibilityIdentifier("duel.unity.takeover10s")
+                    .accessibilityLabel("3秒回放接管演练")
+                    .accessibilityIdentifier("duel.unity.takeover3s")
                 }
                 tsushimaModalButton(
                     title: "再来一局",
@@ -3524,7 +3858,7 @@ struct DuelUnityHudOverlay: View {
 
     private var pauseUtilityRow: some View {
         let isModern = DuelControlPreferences.shared.controlStyle == .modern
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             tsushimaUtilityButton(
                 title: isModern ? "现代一键" : "经典搓招",
                 systemImage: "gamecontroller.fill"
@@ -3533,12 +3867,21 @@ struct DuelUnityHudOverlay: View {
                 unity.syncControlModeToUnity()
                 DuelHapticsEngine.shared.play(.uiTick)
             }
+            .accessibilityLabel("切换现代或经典操控模式")
 
-            tsushimaUtilityButton(title: "10s复盘", systemImage: "gobackward.10") {
+            tsushimaUtilityButton(title: "对峙一闪", systemImage: "bolt.horizontal.fill") {
                 session.resume()
                 unity.setMatchPaused(false)
-                unity.sendNextGen20Command("TAKEOVER_10S")
+                unity.sendNextGen20Command("START_STANDOFF")
             }
+            .accessibilityLabel("开启对峙一闪开局")
+
+            tsushimaUtilityButton(title: "3秒复盘", systemImage: "gobackward.5") {
+                session.resume()
+                unity.setMatchPaused(false)
+                unity.sendNextGen20Command("TAKEOVER_3S")
+            }
+            .accessibilityLabel("3秒回放接管演练")
 
             tsushimaUtilityButton(title: "出招表", systemImage: "list.bullet.rectangle") {
                 showingMoveList = true

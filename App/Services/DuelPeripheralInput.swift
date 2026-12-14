@@ -21,6 +21,36 @@ final class DuelPeripheralInput {
         extrasBySource[source] ?? ExtendedGamepadExtras()
     }
 
+    enum GamepadGlyphFamily: Equatable, Sendable {
+        case none
+        case playStation
+        case xbox
+        case mfi
+
+        var quickHintLine: String {
+            switch self {
+            case .none: return ""
+            case .playStation: return "手柄已连 · □斩 △影 ○暗器 ✕踢 L1防/识破 R1投技 L2+R2奥义"
+            case .xbox: return "手柄已连 · X斩 Y影 B暗器 A踢 LB防/识破 RB投技 LT+RT奥义"
+            case .mfi: return "MFi手柄已连 · X斩 Y影 B暗器 A踢 L1防/识破 R1投技"
+            }
+        }
+    }
+
+    static var activeGamepadGlyphFamily: GamepadGlyphFamily {
+        guard let pad = GCController.controllers().first(where: { $0.extendedGamepad != nil }) else {
+            return .none
+        }
+        let desc = ((pad.vendorName ?? "") + " " + pad.productCategory).lowercased()
+        if desc.contains("dualshock") || desc.contains("dualsense") || desc.contains("playstation") || desc.contains("sony") {
+            return .playStation
+        }
+        if desc.contains("xbox") || desc.contains("microsoft") || desc.contains("backbone") {
+            return .xbox
+        }
+        return .mfi
+    }
+
     var connectedGamepadCount: Int {
         GCController.controllers().filter { $0.extendedGamepad != nil }.count
     }

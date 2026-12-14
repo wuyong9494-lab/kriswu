@@ -68,24 +68,28 @@ namespace BladeRift.SF4
             Application.targetFrameRate = target;
         }
 
+        private bool currentMatchTvCast60Mode;
+
         private void HandleThermalTargetFpsChanged(int capFps)
         {
             thermalTargetFpsCap = capFps >= 90 ? 120 : 60;
             ApplyTargetFrameRate(currentMatchAllowsProMotion120);
+            UpdateRenderScaleForScreen(currentMatchTvCast60Mode, thermalThrottled: thermalTargetFpsCap <= 60);
         }
 
-        private static void UpdateRenderScaleForScreen(bool tvCast60Mode)
+        private void UpdateRenderScaleForScreen(bool tvCast60Mode, bool thermalThrottled = false)
         {
+            currentMatchTvCast60Mode = tvCast60Mode;
 #if !UNITY_EDITOR && UNITY_IOS
-            // Balanced ~840p HDR render target on 3x Retina iPhones (~31% less fillrate & thermal load vs 1008p -> locked 60/120fps during heavy VFX!)
+            // GOTY Sprint 4 Thermal-Adaptive Metal RenderScale: ~864p nominal (120Hz ProMotion) -> smoothly steps to ~740p under thermal load!
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
             {
                 int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
-                float targetH = tvCast60Mode ? 960f : 840f;
+                float targetH = tvCast60Mode ? 960f : (thermalThrottled ? 740f : 864f);
                 urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.65f, 1.00f);
             }
 #else
-            _ = tvCast60Mode;
+            _ = (tvCast60Mode, thermalThrottled);
 #endif
         }
 

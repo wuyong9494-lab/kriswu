@@ -43,7 +43,8 @@ namespace BladeRift.SF4.Editor
             UltimatesClawAndLightning,
             GuardBreakKickAndArmor,
             KnockdownAndImpaleSlam,
-            WuYongIaidoCharge
+            WuYongIaidoCharge,
+            CinematicDeathblowLetterbox
         }
 
         [MenuItem("BladeRift SF4/3. Capture In-Game Visual Self-Check Screenshots")]
@@ -411,13 +412,36 @@ namespace BladeRift.SF4.Editor
                 maxBlownOutPct: 0.10f
             );
 
+            // Shot 16 (GOTY Sprints 1-4): Cinematic Posture-Break Deathblow + Blade Wind Leaf Swirl + Persistent Scar + Dynamic Battle Damage!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "16_cinematic_deathblow_letterbox.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.XuXiao,
+                assetRoot: assetRoot,
+                camPos: new Vector3(1.15f, 0.88f, -2.95f),
+                camLookAt: new Vector3(0.10f, 1.04f, 0f),
+                fov: 31.8f,
+                p1Clip: "heavy", p1ClipTime: 0.42f,
+                p2Clip: "hit", p2ClipTime: 0.25f,
+                showSlashVfx: true,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.18f,
+                failures: failures,
+                fighterHalfSep: 1.08f,
+                special: ScenarioSpecial.CinematicDeathblowLetterbox,
+                maxMeanLuma: 0.56f,
+                maxBlownOutPct: 0.12f
+            );
+
             // Restore clean main scene afterwards
             EditorSceneManager.OpenScene("Assets/Scenes/SF4Arena.unity", OpenSceneMode.Single);
             if (failures.Count > 0)
             {
                 throw new Exception("[SF4VisualSelfCheck] Visual quality gate failed:\n" + string.Join("\n", failures));
             }
-            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 15 IN-GAME SCREENSHOTS PASSED at {outDir}");
+            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 16 IN-GAME SCREENSHOTS PASSED at {outDir}");
         }
 
         // =====================================================================
@@ -430,13 +454,14 @@ namespace BladeRift.SF4.Editor
             public readonly Camera Cam;
             public readonly SF4HitFeelDirector HitFeel;
             public readonly SF4VFXPool Vfx;
+            public readonly SF4StageAtmosphere Atmo;
             public readonly SF4HeroPropsDirector Props;
             public readonly SF4CombatEngine Engine;
             public readonly SF4FighterController P1;
             public readonly SF4FighterController P2;
             private readonly List<GltfImport> disposables = new();
 
-            public TestHarness(HeroId p1Hero, HeroId p2Hero, string assetRoot, int prewarmFrames = 0)
+            public TestHarness(HeroId p1Hero, HeroId p2Hero, string assetRoot, int prewarmFrames = 0, int playerRelicMask = 0, bool withAtmosphere = false)
             {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 Root = new GameObject("SF4_AutoTestRoot");
@@ -454,6 +479,14 @@ namespace BladeRift.SF4.Editor
                 Vfx = new GameObject("SF4_TestVFX").AddComponent<SF4VFXPool>();
                 Vfx.transform.SetParent(Root.transform, false);
                 Vfx.Initialize();
+
+                if (withAtmosphere)
+                {
+                    Atmo = new GameObject("SF4_TestAtmo").AddComponent<SF4StageAtmosphere>();
+                    Atmo.transform.SetParent(Root.transform, false);
+                    Atmo.ConfigureForStage(StageThemeId.Sanctuary, assetRoot);
+                    Atmo.SimulateParticlesForCapture(1.2f);
+                }
 
                 Props = new GameObject("SF4_TestProps").AddComponent<SF4HeroPropsDirector>();
                 Props.transform.SetParent(Root.transform, false);
@@ -476,9 +509,10 @@ namespace BladeRift.SF4.Editor
                     stageTheme = StageThemeId.Sanctuary,
                     aiDifficulty = 1,
                     tvCast60Mode = false,
-                    glbRootPath = assetRoot
+                    glbRootPath = assetRoot,
+                    playerRelicMask = playerRelicMask
                 };
-                Engine.BeginMatch(cfg, P1, P2, HitFeel, Vfx, null, Props, prewarmFrames: prewarmFrames);
+                Engine.BeginMatch(cfg, P1, P2, HitFeel, Vfx, Atmo, Props, prewarmFrames: prewarmFrames);
             }
 
             private void AttachTestProps(int side, HeroId hero, string assetRoot)
@@ -3835,6 +3869,188 @@ namespace BladeRift.SF4.Editor
                     Debug.Log($"[SF4AutoTest] 45. WuYong Iaido Leg-Twist Immunity & Step-Cancel verified: maxIaido={maxIaidoTicks}, minDotL={minDotL:F3}, minDotR={minDotR:F3}, maxSoleY={maxSoleY:F3}m, stepCancel={stepCancelledIntoDash}");
                 }
             }
+
+            // -----------------------------------------------------------------
+            // 46. GOTY Sprint 1: 3-Stage Weapon-Weight Curve, HitStop 60Hz Vibro-Jitter & 4-Weapon Haptics
+            // -----------------------------------------------------------------
+            {
+                float heavyWind = SF4FighterController.SCurveWindup(0.50f, 0.66f);
+                float lightWind = SF4FighterController.SCurveWindup(0.50f, 0.76f);
+                float apexWind = SF4FighterController.SCurveWindup(1.0f, 0.66f);
+                float followMid = SF4FighterController.SCurveFollowThrough(0.30f, 0.70f);
+                float followEnd = SF4FighterController.SCurveFollowThrough(1.0f, 0.70f);
+                bool curveOk = heavyWind < lightWind && Mathf.Abs(apexWind - 1f) < 0.001f && followMid < 0.25f && Mathf.Abs(followEnd - 1f) < 0.001f;
+
+                float maxPerpJitter = 0f;
+                int katanaHaptic = -1;
+                using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot))
+                {
+                    h.PrepareCleanBout(1.22f);
+                    h.P2.GuardLockoutTicks = 30;
+                    for (int t = 0; t < 35; t++)
+                    {
+                        var inp = t == 1 ? new FighterInputState { weaponPressed = true } : default;
+                        h.Engine.StepDeterministicFixedTick(inp, default);
+                        h.P2.UpdateVisuals(1f / 60f, 0f, h.Engine.IsHitStopActive, 1f);
+                        if (h.Engine.IsHitStopActive)
+                        {
+                            maxPerpJitter = Mathf.Max(maxPerpJitter, Mathf.Abs(h.P2.CurrentJitterOffset.z));
+                        }
+                        if (h.Engine.LastWeaponHapticStyle > 0) katanaHaptic = h.Engine.LastWeaponHapticStyle;
+                    }
+                }
+                if (!curveOk || maxPerpJitter < 0.003f || (katanaHaptic != 14 && katanaHaptic != 6))
+                {
+                    errors.Add($"Test 46 HitAccelVibroHaptics FAILED: curveOk={curveOk}, maxPerpJitter={maxPerpJitter:F4}, katanaHaptic={katanaHaptic}");
+                }
+                Debug.Log($"[SF4AutoTest] 46. 3-Stage Curve, HitStop 60Hz Vibro-Jitter & Weapon Haptics verified: curveOk={curveOk}, maxPerpJitter={maxPerpJitter:F4}m, katanaHaptic={katanaHaptic}");
+            }
+
+            // -----------------------------------------------------------------
+            // 47. GOTY Sprints 1-2: Posture Break (1.1s) -> 1.2s 3-Cut Deathblow + Letterbox + Shadow Burst Counterplay
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot, withAtmosphere: true))
+            {
+                // 47A: Posture break sets 66-tick Stagger Breakdown, then Heavy triggers 1.2s 3-cut Deathblow + style 18 + letterbox!
+                h.PrepareCleanBout(1.24f);
+                h.P2.GuardMeter = 80;
+                bool sawPostureBreak66 = false;
+                bool sawDeathblowLetterbox = false;
+                int deathblowHaptic = -1;
+                for (int t = 0; t < 40; t++)
+                {
+                    var p1In = t == 1 ? new FighterInputState { weaponPressed = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, new FighterInputState { guardHeld = true });
+                    if (h.P2.DizzyTicks >= 60) { sawPostureBreak66 = true; break; }
+                }
+                h.P1.CurrentMove = MoveId.None;
+                h.P1.MoveAge = 0;
+                h.P2.DizzyTicks = 66;
+                h.P2.StunTicks = 66;
+                h.P2.GuardLockoutTicks = 66;
+                for (int t = 0; t < 48; t++)
+                {
+                    var p1In = t == 1 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                    h.Engine.StepDeterministicFixedTick(p1In, default);
+                    if (h.Engine.RiftExecutionsP1 >= 1 && h.HitFeel.IsCinematicLetterboxActive && h.Engine.LastHudSnapshot.cinematicLetterbox)
+                    {
+                        sawDeathblowLetterbox = true;
+                        deathblowHaptic = h.Engine.LastWeaponHapticStyle;
+                        break;
+                    }
+                }
+
+                // 47B: Shadow Burst Counterplay escapes Posture Break (DizzyTicks -> 0, spends 60 energy)!
+                h.PrepareCleanBout(1.30f, p2Energy: 80);
+                h.P2.DizzyTicks = 50;
+                h.P2.StunTicks = 50;
+                h.P2.ShadowBurstUsed = false;
+                h.Engine.StepDeterministicFixedTick(default, new FighterInputState { guardHeld = true, shadowPressed = true });
+                bool burstEscaped = h.P2.DizzyTicks == 0 && h.P2.Energy <= 25 && h.P2.ShadowBurstUsed;
+
+                if (!sawPostureBreak66 || !sawDeathblowLetterbox || deathblowHaptic != 18 || !burstEscaped)
+                {
+                    errors.Add($"Test 47 PostureDeathblowBurst FAILED: break66={sawPostureBreak66}, deathblowLetterbox={sawDeathblowLetterbox}, haptic={deathblowHaptic}, burstEscaped={burstEscaped}");
+                }
+                Debug.Log($"[SF4AutoTest] 47. Posture Break -> Deathblow (style {deathblowHaptic}) + Letterbox + Shadow Burst Escape verified!");
+            }
+
+            // -----------------------------------------------------------------
+            // 48. GOTY Sprints 2-3: Blade Wind Impulse + 12-Slot Persistent Scars + Move-Transforming Relics
+            // -----------------------------------------------------------------
+            {
+                // 48A: Wu Yong RelicWindStep (1<<5) Iaido Step-Cancel spawns 0.45s delayed Phantom Slash + Blade Wind!
+                bool phantomHit = false;
+                int windCount = 0;
+                using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot, playerRelicMask: (1 << 5), withAtmosphere: true))
+                {
+                    h.PrepareCleanBout(1.50f);
+                    int hp0 = h.P2.Health;
+                    for (int t = 0; t < 52; t++)
+                    {
+                        FighterInputState inp = default;
+                        if (t == 1) inp = new FighterInputState { weaponHeld = true, weaponHeldHeavy = true };
+                        else if (t >= 2 && t <= 7) inp = new FighterInputState { weaponHeld = true };
+                        else if (t == 8) inp = new FighterInputState { weaponHeld = true, moveX = 1 };
+                        else if (t == 9) inp = new FighterInputState { weaponHeld = true, moveX = 0 };
+                        else if (t == 10) inp = new FighterInputState { weaponHeld = true, moveX = 1 };
+                        h.Engine.StepDeterministicFixedTick(inp, default);
+                    }
+                    phantomHit = h.Engine.RelicSpecialTriggersP1 >= 1 && h.P2.Health < hp0;
+                    windCount = h.Atmo != null ? h.Atmo.BladeWindImpulseCount : 0;
+                }
+
+                // 48B: Xu Xiao RelicTitanImpact (1<<10) Heavy spawns 3-segment magma fissure wave + persistent battle scars!
+                bool magmaTriggered = false;
+                int scarsActive = 0;
+                using (var h = new TestHarness(HeroId.XuXiao, HeroId.SunDeng, assetRoot, playerRelicMask: (1 << 10), withAtmosphere: true))
+                {
+                    h.PrepareCleanBout(1.32f);
+                    h.P2.GuardLockoutTicks = 40;
+                    for (int t = 0; t < 42; t++)
+                    {
+                        var inp = t == 1 ? new FighterInputState { weaponHeldHeavy = true } : default;
+                        h.Engine.StepDeterministicFixedTick(inp, default);
+                    }
+                    magmaTriggered = h.Engine.RelicSpecialTriggersP1 >= 1;
+                    scarsActive = h.Vfx.ActivePersistentScarCount;
+                }
+
+                if (!phantomHit || windCount < 1 || !magmaTriggered || scarsActive < 3)
+                {
+                    errors.Add($"Test 48 BladeWindScarsRelics FAILED: phantomHit={phantomHit}, windCount={windCount}, magmaTriggered={magmaTriggered}, scarsActive={scarsActive}");
+                }
+                Debug.Log($"[SF4AutoTest] 48. Blade Wind Impulse ({windCount}), Persistent Scars ({scarsActive}) & Move-Transforming Relics verified!");
+            }
+
+            // -----------------------------------------------------------------
+            // 49. GOTY Sprint 3: Opening Standoff Duel ("对峙一闪") Feint/True-Lunge + 3-Second Replay Takeover
+            // -----------------------------------------------------------------
+            using (var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot, withAtmosphere: true))
+            {
+                // 49A: Hold past 1 visual feint, release cleanly inside 15-tick Phase-2 true-lunge flash -> Standoff Win!
+                h.PrepareCleanBout(2.84f);
+                h.Engine.BeginStandoffDuel(targetFeints: 1);
+                bool sawPhase2 = false;
+                bool releasedInFlash = false;
+                int p2Hp0 = h.P2.Health;
+                for (int t = 0; t < 160; t++)
+                {
+                    bool hold = !sawPhase2;
+                    h.Engine.StepDeterministicFixedTick(new FighterInputState { weaponHeld = hold }, default);
+                    if (h.Engine.StandoffPhase == 2 && !sawPhase2)
+                    {
+                        sawPhase2 = true;
+                        releasedInFlash = true;
+                    }
+                    if (!h.Engine.IsStandoffActive && releasedInFlash) break;
+                }
+                bool standoffWinOk = sawPhase2 && h.Engine.StandoffOutcome == 1 && h.P2.Health < p2Hp0 && h.P2.GuardMeter <= 700;
+
+                // 49B: Early release during Phase 1 feint -> punished!
+                h.PrepareCleanBout(2.84f);
+                h.Engine.BeginStandoffDuel(targetFeints: 1);
+                h.Engine.StepDeterministicFixedTick(new FighterInputState { weaponHeld = true }, default);
+                h.Engine.StepDeterministicFixedTick(new FighterInputState { weaponHeld = true }, default);
+                h.Engine.StepDeterministicFixedTick(new FighterInputState { weaponHeld = false }, default);
+                bool feintPunishOk = !h.Engine.IsStandoffActive && h.Engine.StandoffOutcome == -1;
+
+                // 49C: 3-Second Replay Takeover (180-tick rewind restores pre-damage HP cleanly!)
+                h.PrepareCleanBout(1.30f);
+                int startP1Hp = h.P1.Health;
+                for (int t = 0; t < 200; t++)
+                {
+                    if (t == 185) h.P1.Health = Mathf.Max(500, startP1Hp - 2800);
+                    h.Engine.StepDeterministicFixedTick(default, default);
+                }
+                bool takeoverOk = h.Engine.TryTriggerReplayTakeover(180) && h.P1.Health >= startP1Hp - 100 && !h.Engine.IsMatchOver;
+
+                if (!standoffWinOk || !feintPunishOk || !takeoverOk)
+                {
+                    errors.Add($"Test 49 StandoffAnd3sTakeover FAILED: standoffWin={standoffWinOk}, feintPunish={feintPunishOk}, takeover3s={takeoverOk}");
+                }
+                Debug.Log($"[SF4AutoTest] 49. Opening Standoff Duel (win={standoffWinOk}, feintPunish={feintPunishOk}) & 3-Second Replay Takeover ({takeoverOk}) verified!");
+            }
         }
 
         // =====================================================================
@@ -4174,6 +4390,27 @@ namespace BladeRift.SF4.Editor
                 vfx?.SpawnUnblockableGlint(tipPt);
                 vfx?.SpawnRisingMotes(tipPt, gold, 6, 0.24f, 0.80f);
                 vfx?.SpawnFootworkDust(new Vector3(p1.transform.position.x, 0.02f, 0f), -p1.Facing, 0.65f);
+            }
+            else if (special == ScenarioSpecial.CinematicDeathblowLetterbox)
+            {
+                // Shot 16: Showcase Posture-Break Cinematic Deathblow (crimson ink cleave + Blade Wind maple swirl + persistent battle scars + dynamic battle damage!)
+                p1.Health = Mathf.RoundToInt(p1.MaxHealth * 0.45f);
+                p2.Health = Mathf.RoundToInt(p2.MaxHealth * 0.25f);
+                p2.DizzyTicks = 40;
+                p2.StunTicks = 40;
+                p1.UpdateVisuals(1f / 60f, 0f, false, 1f);
+                p2.UpdateVisuals(1f / 60f, 0f, true, 1f);
+                p1.ApplyPostAnimationPoseImmediate();
+                p2.ApplyPostAnimationPoseImmediate();
+                Vector3 contact = (p1.transform.position + p2.transform.position) * 0.5f + Vector3.up * 1.15f;
+                atmo.TriggerBladeWindImpulse(contact, 1f, 1.90f);
+                atmo.SimulateParticlesForCapture(0.14f);
+                atmo.TriggerImpactLight(contact, new Color(3.4f, 0.48f, 0.24f, 1f), 9.5f, 0.26f);
+                vfx?.SpawnParryBurst(contact);
+                vfx?.SpawnInkCleaveBurst(contact, -24f, 2.15f, new Color(0.96f, 0.18f, 0.14f, 1f));
+                vfx?.SpawnStateRing(contact, new Color(3.2f, 0.45f, 0.22f, 1f), 0.24f, 2.05f, 0.36f);
+                vfx?.SpawnPersistentBattleScar(p2.transform.position, 1f, isFrostStage: false, scale: 1.05f);
+                vfx?.SpawnStoneDebris(new Vector3(p2.transform.position.x, 0.04f, 0f), 1f, 10, 0.95f);
             }
 
             // Step 14 frames of real 3D Verlet SpringBone + 2D XPBD Mesh Cloth + 15-bone Cape wind so every screenshot captures live flowing fabric!

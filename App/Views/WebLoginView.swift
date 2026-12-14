@@ -148,13 +148,15 @@ private struct CapturedPage: Identifiable {
 @MainActor
 final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
     let webView: WKWebView
+    let isDesktopMode: Bool
     @Published var isLoading = false
     @Published private(set) var navigationFailed = false
     @Published private(set) var hasLoadedPage = false
     private(set) var didVisitWebsite = false
     @Published var currentURL: String?
-    /// 单页网站（#/mine → #/duty）换页不会触发加载回调，用 KVO 跟踪能不能后退、当前地址
+    /// 单页网站（#/mine → #/duty）换页不会触发加载回调，用 KVO 跟踪能不能前进后退、当前地址
     @Published var canGoBack = false
+    @Published var canGoForward = false
     private var observers: [NSKeyValueObservation] = []
     /// 设置里的账号密码；打开登录页时自动填好并点「登录」
     var credentials: (user: String, password: String)? {
@@ -168,10 +170,12 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
 
     /// userAgent：传入电脑浏览器标识时，网站显示电脑版页面
     init(userAgent: String? = nil) {
+        let desktop = userAgent != nil
+        self.isDesktopMode = desktop
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        if userAgent != nil { WebPageLoader.applyDesktopMode(to: config) }
-        webView = WKWebView(frame: .zero, configuration: config)
+        if desktop { WebPageLoader.applyDesktopMode(to: config) }
+        webView = WKWebView(frame: desktop ? CGRect(x: 0, y: 0, width: 1440, height: 900) : .zero, configuration: config)
         webView.customUserAgent = userAgent
         super.init()
         webView.navigationDelegate = self
@@ -180,6 +184,10 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
             webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] _, change in
                 let value = change.newValue ?? false
                 Task { @MainActor in self?.canGoBack = value }
+            },
+            webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] _, change in
+                let value = change.newValue ?? false
+                Task { @MainActor in self?.canGoForward = value }
             },
             webView.observe(\.url, options: [.new]) { [weak self] _, change in
                 guard let url = change.newValue ?? nil,
@@ -220,6 +228,14 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
     func shareCookies() async {
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
         for cookie in cookies { HTTPCookieStorage.shared.setCookie(cookie) }
+    }
+
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        preferences.preferredContentMode = isDesktopMode ? .desktop : .mobile
+        decisionHandler(.allow, preferences)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

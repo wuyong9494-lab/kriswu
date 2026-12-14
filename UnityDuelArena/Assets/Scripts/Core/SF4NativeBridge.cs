@@ -141,6 +141,12 @@ namespace BladeRift.SF4
             public int whiffPunishes;
             public int sweetspotHits;
             public int tutorialBeat;           // 0..3 for 4-beat interactive bamboo-rain prologue
+            // GOTY Sprints 1-4 additions (Swift uses decodeIfPresent -> 100% backward compatible)
+            public bool cinematicLetterbox;    // 2.35:1 black bars during Deathblow / Ultimate / Standoff
+            public bool p1PostureBroken;       // P1 in 1.1s Stagger Breakdown (shadow burst escape prompt)
+            public bool p2PostureBroken;       // P2 in 1.1s Stagger Breakdown (heavy deathblow prompt)
+            public bool standoffActive;        // Opening Standoff Duel ("对峙一闪") active
+            public int standoffPhase;          // 0=off, 1=holdReady/feinting, 2=trueLungeFlash, 3=win, 4=fail
         }
 
         // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──

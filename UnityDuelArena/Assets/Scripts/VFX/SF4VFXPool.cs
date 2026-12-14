@@ -267,8 +267,8 @@ namespace BladeRift.SF4
             AllocatePool(lightningPool, "LightningBolt3D", lightningBoltMeshes[0], lightningBoltMat, 10, isLightning: true, freezeOnHitStop: false, slowOnUltFreeze: true);
             AllocatePool(cloudPool, "CloudFlipbook", quadMesh, cloudFlipbookMat, 12, freezeOnHitStop: false, slowOnUltFreeze: true);
             AllocatePool(beamPool, "SkyBeam3D", skyBeamMesh, beamMat, 4, freezeOnHitStop: false, slowOnUltFreeze: true);
-            AllocatePool(fissurePool, "GroundFissure3D", fissureMesh, fissureMat, 6, freezeOnHitStop: false, slowOnUltFreeze: false);
-            AllocatePool(groundDecalPool, "GroundCraterDecal", quadMesh, groundCraterMat, 8, freezeOnHitStop: false, slowOnUltFreeze: false);
+            AllocatePool(fissurePool, "GroundFissure3D", fissureMesh, fissureMat, 12, freezeOnHitStop: false, slowOnUltFreeze: false);
+            AllocatePool(groundDecalPool, "GroundCraterDecal", quadMesh, groundCraterMat, 12, freezeOnHitStop: false, slowOnUltFreeze: false);
             AllocateDebrisPool(24);
             AllocateShieldShardPool(12);
             AllocateAfterimagePool(6, slashNoise);
@@ -1224,7 +1224,27 @@ namespace BladeRift.SF4
             }
         }
 
-        public void SpawnGroundFissure(Vector3 groundPos, float facing, Color hdrGlow, float scale = 1.25f, float duration = 1.75f)
+        public int ActivePersistentScarCount
+        {
+            get
+            {
+                int total = 0;
+                for (int i = 0; i < fissurePool.Count; i++) if (fissurePool[i].active) total++;
+                for (int i = 0; i < groundDecalPool.Count; i++) if (groundDecalPool[i].active) total++;
+                return total;
+            }
+        }
+
+        public void SpawnPersistentBattleScar(Vector3 groundPos, float facing, bool isFrostStage, float scale = 0.72f)
+        {
+            Color tint = isFrostStage
+                ? new Color(0.70f, 0.92f, 1.25f, 1f)
+                : new Color(1.35f, 0.78f, 0.34f, 1f);
+            SpawnGroundCraterDecal(new Vector3(groundPos.x, 0.02f, groundPos.z), scale * 1.12f, 9.5f);
+            SpawnGroundFissure(new Vector3(groundPos.x, 0.02f, groundPos.z), facing, tint, scale * 0.78f, 9.5f);
+        }
+
+        public void SpawnGroundFissure(Vector3 groundPos, float facing, Color hdrGlow, float scale = 1.25f, float duration = 9.5f)
         {
             var inst = Acquire(fissurePool);
             if (inst == null) return;

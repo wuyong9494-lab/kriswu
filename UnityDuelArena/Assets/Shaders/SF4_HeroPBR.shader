@@ -290,12 +290,20 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Deepen dark hair slightly for rich obsidian sheen under MSAA
                 albedo = lerp(albedo, albedo * half3(0.76h, 0.74h, 0.72h), isHairMask * 0.55h);
 
-                // Plan C progressive battle damage: UV-locked soot scuffs on gear + faint bruise flush on skin (heroes only)
+                // GOTY Sprint 2: Progressive combat sweat sheen on skin + exposed bright steel scratches on damaged armor (zero extra textures!)
                 half dmgAmt = (half)saturate(_BattleDamage) * (1.0h - step(0.5h, (half)_IsStage));
                 float gn = sin(IN.uv.x * 41.3 + sin(IN.uv.y * 23.1) * 2.1) * sin(IN.uv.y * 37.7 + sin(IN.uv.x * 19.3) * 1.7);
                 half grime = (half)smoothstep(0.30, 0.92, gn * 0.5 + 0.5);
-                albedo *= 1.0h - dmgAmt * 0.30h * grime * (1.0h - pureSkinMask * 0.55h);
-                albedo = lerp(albedo, albedo * half3(1.0h, 0.70h, 0.66h), dmgAmt * 0.28h * grime * pureSkinMask);
+                half slashScratch = (half)smoothstep(0.84, 0.98, abs(sin((IN.uv.x * 29.0 + IN.uv.y * 17.5) * 3.14159)));
+                half armorScratch = dmgAmt * slashScratch * (1.0h - isSkinMask) * (0.35h + 0.65h * metalMask);
+                albedo *= 1.0h - dmgAmt * 0.28h * grime * (1.0h - pureSkinMask * 0.55h);
+                albedo = lerp(albedo, albedo * half3(1.0h, 0.72h, 0.68h), dmgAmt * 0.24h * grime * pureSkinMask);
+                albedo += armorScratch * half3(0.18h, 0.19h, 0.22h);
+                smoothness = saturate(smoothness + dmgAmt * 0.14h * pureSkinMask + armorScratch * 0.22h);
+
+                // Neck-to-collar soft AO grounding blend on photogrammetry heads (eliminates bright pasted-head seam!)
+                half neckUnderAO = pureSkinMask * smoothstep(-0.08h, -0.58h, geoN.y);
+                half effHeroAO = ao * lerp(1.0h, 0.76h, neckUnderAO);
 
                 // Dramatic SF4 Shadow-World plunge on stage geometry (deep twilight indigo while keeping arena architecture clearly legible!)
                 half stageShadowDim = saturate((half)_SF4GlobalShadowWorld) * step(0.5h, (half)_IsStage);
@@ -320,9 +328,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 SurfaceData surf = (SurfaceData)0;
                 surf.albedo = albedo;
-                surf.metallic = metallic;
+                surf.metallic = saturate(metallic + armorScratch * 0.35h);
                 surf.smoothness = smoothness;
-                surf.occlusion = lerp(ao, ao * 0.45h, isHairMask);
+                surf.occlusion = lerp(effHeroAO, effHeroAO * 0.45h, isHairMask);
                 surf.emission = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, IN.uv).rgb * (half3)_EmissionColor.rgb;
                 surf.alpha = 1.0h;
 
@@ -340,24 +348,29 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half fillNdl = saturate(dot(N, fillDir));
                 half backRimNdl = saturate(dot(N, backRimDir));
                 half3 coolSkyFill = lerp(half3(0.22h, 0.27h, 0.36h), (half3)unity_AmbientSky.rgb * 1.10h, 0.65h);
-                half3 fillBounce = (albedo + half3(0.014h, 0.016h, 0.020h) * (1.0h - pureSkinMask)) * (1.0h - metallic * 0.55h) * coolSkyFill * fillNdl * 0.34h * ao * isHeroMask;
+                half3 fillBounce = (albedo + half3(0.014h, 0.016h, 0.020h) * (1.0h - pureSkinMask)) * (1.0h - metallic * 0.55h) * coolSkyFill * fillNdl * 0.34h * effHeroAO * isHeroMask;
                 half3 kickerCol = lerp((half3)mainLight.color, (half3)unity_AmbientSky.rgb * 1.65h, 0.25h);
-                half3 backKicker = albedo * (1.0h - metallic * 0.40h) * kickerCol * backRimNdl * 0.22h * ao * isHeroMask * (1.0h - isHairMask * 0.70h);
+                half3 backKicker = albedo * (1.0h - metallic * 0.40h) * kickerCol * backRimNdl * 0.22h * effHeroAO * isHeroMask * (1.0h - isHairMask * 0.70h);
                 lit.rgb += (fillBounce + backKicker) * lerp(1.0h, 0.42h, saturate((half)_SF4GlobalShadowWorld));
 
                 // Sculpted Ghost of Tsushima Skin SSS: warm reddish subsurface glow right along the light-shadow terminator!
                 half wrap = saturate((ndl + max(skinWrap, 0.001h)) / (1.0h + max(skinWrap, 0.001h)));
                 half terminatorGlow = exp(-abs(ndl) * 4.2h) * shadowAtten * pureSkinMask * 0.22h;
                 half subScatter = saturate(wrap - max(0.0h, ndl)) * skinWrap * 0.50h * shadowAtten * pureSkinMask;
-                lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.42h, 0.24h) * (subScatter + terminatorGlow) * ao;
+                lit.rgb += albedo * (half3)mainLight.color * half3(1.0h, 0.42h, 0.24h) * (subScatter + terminatorGlow) * effHeroAO;
 
-                // Subtle directional camera-side eye/cheek readability WITHOUT erasing jawline/nose shadows!
+                // Subtle directional camera-side eye/cheek readability + crisp corneal specular catchlight WITHOUT washing out shadows!
                 half3 portraitDir = (half3)SafeNormalize((float3)V * 0.75 + float3(0.0, 0.30, 0.0));
                 half portraitNdl = saturate((dot(N, portraitDir) + 0.25h) / 1.25h);
                 half shadowDeficit = saturate(1.0h - max(0.0h, ndl * shadowAtten));
                 half3 portraitBounceCol = lerp(half3(0.86h, 0.76h, 0.68h), half3(0.55h, 0.74h, 0.96h), saturate((half)_SF4GlobalShadowWorld) * 0.60h);
                 half portraitStrength = pureSkinMask * portraitNdl * (0.04h + 0.14h * shadowDeficit) * lerp(1.0h, 0.65h, saturate((half)_SF4GlobalShadowWorld));
-                lit.rgb += albedo * portraitBounceCol * portraitStrength * ao;
+                lit.rgb += albedo * portraitBounceCol * portraitStrength * effHeroAO;
+                // Corneal / brow micro-catchlight on high-contrast dark eye regions of portrait skin
+                half3 eyeHalf = (half3)SafeNormalize((half3)mainLight.direction * 0.55h + V * 0.85h);
+                half eyeRegionMask = isSkinMask * smoothstep(0.32h, 0.12h, rawSkinLuma) * smoothstep(-0.10h, 0.35h, geoN.y);
+                half eyeCatch = pow(max(1e-4h, saturate(dot(N, eyeHalf))), 42.0h) * eyeRegionMask * (0.35h + 0.65h * shadowAtten);
+                lit.rgb += min((half3)mainLight.color, half3(1.4h, 1.4h, 1.4h)) * eyeCatch * 0.26h;
 
                 // Physical highlight headroom roll-off on skin, sunlit white-gold armor, and alpine snow/stone BEFORE emissives/VFX
                 half nonEmissiveMask = 1.0h - saturate(max(surf.emission.r, max(surf.emission.g, surf.emission.b)));

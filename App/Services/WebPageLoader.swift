@@ -57,8 +57,8 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
     static let desktopUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
-    /// 让网页以为是在电脑上打开：屏幕 1440 宽、没有触摸屏，并把页面的 viewport 改成 1440 宽。
-    /// 很多网站按屏幕宽度（而不是浏览器标识）决定显示手机版还是电脑版，只改标识不够。
+    /// 让网页以为是在电脑上打开：屏幕与视口 1440 宽、没有触摸屏、覆盖 mediaQuery，并把页面 viewport 锁定 1440 宽可缩放。
+    /// 很多网站按 window.innerWidth / clientWidth / @media（而不是浏览器标识）决定显示手机版还是电脑版。
     static let desktopScript = """
     (function () {
       if (window.__desktopMode) return;
@@ -67,6 +67,30 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
       function def(o, k, v) { try { Object.defineProperty(o, k, { get: function () { return v; }, configurable: true }); } catch (e) {} }
       def(screen, 'width', W); def(screen, 'availWidth', W); def(screen, 'height', H); def(screen, 'availHeight', H);
       def(window, 'outerWidth', W); def(window, 'outerHeight', H);
+      var origInnerW = Object.getOwnPropertyDescriptor(window, 'innerWidth') || Object.getOwnPropertyDescriptor(Window.prototype, 'innerWidth');
+      var origInnerH = Object.getOwnPropertyDescriptor(window, 'innerHeight') || Object.getOwnPropertyDescriptor(Window.prototype, 'innerHeight');
+      try {
+        Object.defineProperty(window, 'innerWidth', {
+          get: function () { var r = origInnerW && origInnerW.get ? origInnerW.get.call(window) : 0; return Math.max(r || 0, W); },
+          configurable: true
+        });
+        Object.defineProperty(window, 'innerHeight', {
+          get: function () { var r = origInnerH && origInnerH.get ? origInnerH.get.call(window) : 0; return Math.max(r || 0, H); },
+          configurable: true
+        });
+      } catch (e) {}
+      var origClientW = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
+      if (origClientW && origClientW.get) {
+        try {
+          Object.defineProperty(Element.prototype, 'clientWidth', {
+            get: function () {
+              var v = origClientW.get.call(this);
+              return (this === document.documentElement || this === document.body) ? Math.max(v || 0, W) : v;
+            },
+            configurable: true
+          });
+        } catch (e) {}
+      }
       def(navigator, 'maxTouchPoints', 0); def(navigator, 'platform', 'MacIntel');
       function noTouch() {
         ['ontouchstart', 'ontouchend', 'ontouchmove', 'ontouchcancel'].forEach(function (k) {
@@ -79,16 +103,20 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
       try { delete window.orientation; } catch (e) {}
       var mm = window.matchMedia;
       if (mm) {
+        function fakeMQL(q, matches) {
+          return { matches: matches, media: q, onchange: null, addListener: function () {}, removeListener: function () {},
+                   addEventListener: function () {}, removeEventListener: function () {}, dispatchEvent: function () { return false; } };
+        }
         window.matchMedia = function (q) {
-          var r = mm.call(window, q);
-          if (/pointer\\s*:\\s*coarse|hover\\s*:\\s*none/i.test(q)) {
-            return { matches: false, media: q, onchange: null, addListener: function () {}, removeListener: function () {},
-                     addEventListener: function () {}, removeEventListener: function () {}, dispatchEvent: function () { return false; } };
-          }
-          return r;
+          if (/pointer\\s*:\\s*coarse|hover\\s*:\\s*none/i.test(q)) return fakeMQL(q, false);
+          var maxM = q.match(/max-width\\s*:\\s*(\\d+(?:\\.\\d+)?)px/i);
+          if (maxM) return fakeMQL(q, parseFloat(maxM[1]) >= W);
+          var minM = q.match(/min-width\\s*:\\s*(\\d+(?:\\.\\d+)?)px/i);
+          if (minM) return fakeMQL(q, parseFloat(minM[1]) <= W);
+          return mm.call(window, q);
         };
       }
-      var content = 'width=' + W;
+      var content = 'width=' + W + ', initial-scale=0.28, minimum-scale=0.2, maximum-scale=3.0, user-scalable=yes';
       function fix(m) { if (m && m.name && m.name.toLowerCase() === 'viewport' && m.content !== content) m.content = content; }
       function ensure() {
         var list = document.querySelectorAll('meta[name=viewport]');
@@ -107,7 +135,7 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
       }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['content', 'name'] });
       document.addEventListener('DOMContentLoaded', function () { ensure(); noTouch(); });
       // 页面脚本最早在 <head> 里就会判断，在第一个元素出现时再清一次
-      new MutationObserver(function (r, o) { if (document.head) { noTouch(); o.disconnect(); } })
+      new MutationObserver(function (r, o) { if (document.head) { noTouch(); ensure(); o.disconnect(); } })
         .observe(document, { childList: true, subtree: true });
     })();
     """

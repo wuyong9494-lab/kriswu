@@ -111,6 +111,7 @@ namespace BladeRift.SF4
         public int forgeChimeIdx;       // 0=古琴泛音, 1=龙泉剑鸣, 2=玄铁洪钟
         public int masterTrialStage;    // 0 = off, 1..12 = SF4MasterTrialDojo stage
         public bool proMotion120;       // true = unlock 120Hz ProMotion on >=90Hz screens
+        public bool standoffEnabled;    // GOTY Sprint 3: Opening Standoff Duel ("对峙一闪") prologue
         public int EffectiveEnemyHealthBps => enemyHealthBps <= 0 ? 10000 : Mathf.Clamp(enemyHealthBps, 2000, 40000);
         public int EffectiveEnemyDamageBps => enemyDamageBps <= 0 ? 10000 : Mathf.Clamp(enemyDamageBps, 2000, 40000);
         public int EffectiveRoundsToWin => roundsToWin <= 0 ? 2 : Mathf.Clamp(roundsToWin, 1, 3);

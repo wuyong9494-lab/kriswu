@@ -47,6 +47,11 @@ final class DuelBladeHapticsEngine {
         case 11: pattern = .perfectEvade
         case 12: pattern = .riftExecution
         case 13: pattern = .tipSweetspot
+        case 14: pattern = .katanaSharp
+        case 15: pattern = .greatswordDoubleThump
+        case 16: pattern = .staffElasticBounce
+        case 17: pattern = .beastTripleRake
+        case 18: pattern = .deathblowCleave
         default: pattern = .heavyImpact
         }
         DuelHapticsEngine.shared.play(pattern, intensity: intensity)

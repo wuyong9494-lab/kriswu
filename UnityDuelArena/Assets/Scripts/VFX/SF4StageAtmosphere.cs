@@ -245,6 +245,58 @@ namespace BladeRift.SF4
             }
         }
 
+        private readonly ParticleSystem.Particle[] bladeWindBuf = new ParticleSystem.Particle[128];
+        public int BladeWindImpulseCount { get; private set; }
+
+        /// <summary>
+        /// GOTY Sprint 2 Blade Wind Impulse (0-GC): radially sweeps live maple leaves, bamboo fireflies,
+        /// crimson embers, and frost snowflakes along the slash vector on heavy/Iaido/counter/ultimate strikes!
+        /// </summary>
+        public void TriggerBladeWindImpulse(Vector3 worldPos, float facing, float strength = 1.0f)
+        {
+            if (prewarmShadowLightActive) return;
+            float clamped = Mathf.Clamp(strength, 0.25f, 2.2f);
+            float dirX = facing >= 0f ? 1f : -1f;
+            BladeWindImpulseCount++;
+            gustDuration = Mathf.Max(gustDuration, 0.40f);
+            gustTimer = gustDuration;
+            gustDirX = dirX;
+            gustStrength = Mathf.Max(gustStrength, Mathf.Clamp01(clamped * 0.72f));
+            ApplyAmbientGust(gustStrength);
+
+            ApplyRadialParticleImpulse(ambientParticles, worldPos, dirX, clamped);
+            ApplyRadialParticleImpulse(mapleLeafParticles, worldPos, dirX, clamped * 1.25f);
+        }
+
+        private void ApplyRadialParticleImpulse(ParticleSystem ps, Vector3 origin, float dirX, float strength)
+        {
+            if (ps == null || !ps.gameObject.activeInHierarchy) return;
+            int count = ps.GetParticles(bladeWindBuf, bladeWindBuf.Length);
+            if (count <= 0) return;
+            float radiusSq = 28.0f;
+            bool modified = false;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 delta = bladeWindBuf[i].position - origin;
+                float dSq = delta.sqrMagnitude;
+                if (dSq > radiusSq) continue;
+                float falloff = 1f - Mathf.Clamp01(dSq / radiusSq);
+                Vector3 radial = dSq > 0.001f ? (delta / Mathf.Sqrt(dSq)) : new Vector3(dirX, 0.45f, 0f);
+                Vector3 impulse = new Vector3(
+                    dirX * 3.8f + radial.x * 2.2f,
+                    1.35f + Mathf.Abs(radial.y) * 1.1f,
+                    radial.z * 1.4f
+                ) * (falloff * strength);
+                bladeWindBuf[i].velocity += impulse;
+                bladeWindBuf[i].angularVelocity += dirX * 140f * falloff * strength;
+                modified = true;
+            }
+            if (modified)
+            {
+                ps.SetParticles(bladeWindBuf, count);
+            }
+        }
+
         /// <summary>
         /// Fires a localized dynamic specular impact flash using the single URP Additional Point Light
         /// (0 extra lights / 0 extra draw calls!) so hits, parries, clashes & ultimates gleam across armor and stone!
@@ -269,7 +321,7 @@ namespace BladeRift.SF4
                 Mathf.Clamp01(hdrColor.b / maxC),
                 1f
             );
-            impactLightPeakIntensity = Mathf.Clamp(intensity, 2.5f, 11.0f);
+            impactLightPeakIntensity = Mathf.Clamp(intensity, 2.5f, 11.5f);
             impactLightDuration = Mathf.Max(0.06f, durationSec);
             impactLightTimer = impactLightDuration;
         }
@@ -316,7 +368,7 @@ namespace BladeRift.SF4
                 float u = impactLightTimer / Mathf.Max(0.01f, impactLightDuration);
                 float env = u * u;
                 shadowAccentLight.transform.position = impactLightPos;
-                shadowAccentLight.range = 6.2f;
+                shadowAccentLight.range = 7.4f;
                 shadowAccentLight.color = impactLightColor;
                 shadowAccentLight.intensity = impactLightPeakIntensity * env;
                 if (!shadowAccentLight.enabled) shadowAccentLight.enabled = true;

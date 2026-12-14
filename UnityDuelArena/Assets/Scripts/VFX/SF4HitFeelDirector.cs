@@ -68,6 +68,17 @@ namespace BladeRift.SF4
         private float ultimateOrbitDuration = 1.68f;
         private int ultimateCasterIdx;
         private float ultimateDir = 1f;
+        // GOTY Sprint 2 — 1.20s 3-Cut Cinematic Deathblow Camera & Standoff Letterbox Framing
+        private bool executionCinematicActive;
+        private float executionCinematicElapsed;
+        private float executionCinematicDuration = 1.20f;
+        private Vector3 executionFocusPt;
+        private float executionDir = 1f;
+        private bool standoffCameraActive;
+        private float standoffTension01;
+        public bool IsExecutionCinematicActive => executionCinematicActive;
+        public bool IsStandoffCameraActive => standoffCameraActive;
+        public bool IsCinematicLetterboxActive => ultimateOrbitActive || executionCinematicActive || standoffCameraActive;
         private float slowMoRemaining;
         private float slowMoScale = 0.22f;
 
@@ -257,6 +268,10 @@ namespace BladeRift.SF4
             koExitBlendRemaining = 0f;
             ultimateOrbitActive = false;
             ultimateFreezeRemaining = 0f;
+            executionCinematicActive = false;
+            executionCinematicElapsed = 0f;
+            standoffCameraActive = false;
+            standoffTension01 = 0f;
             slowMoRemaining = 0f;
             slowMoScale = 0.22f;
             smoothedLethalTension = 0f;
@@ -433,29 +448,41 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Ghost of Tsushima Rift Execution ("裂隙一闪 · 破绽处决"):
-        /// 150ms Kurosawa Stark Ink-Wash freeze + 26° low-angle orbital cut + 1.45m push-in + 5.8° Dutch roll + 0.22x slow-mo!
+        /// GOTY Sprints 1-2 Ghost of Tsushima Rift Deathblow ("架势崩解 · 一闪处决"):
+        /// 1.20s 3-Cut 2.35:1 Cinematic Camera (Cut 1 low-angle close-up -> Cut 2 sweeping low wide impact -> Cut 3 sheath settle)
+        /// + 150ms Kurosawa Stark Ink-Wash freeze + 5.8° Dutch roll + 0.22x slow-mo!
         /// </summary>
         public void TriggerRiftExecution(Vector3 focusPt, float dirSign)
         {
             RiftExecutionCount++;
-            starkDuration = 0.15f;
-            starkRemaining = 0.15f;
-            dutchRoll = (dirSign >= 0f ? 1f : -1f) * 5.8f;
-            shakeDir = new Vector2(dirSign >= 0f ? 1f : -1f, 0.25f).normalized;
+            executionCinematicActive = true;
+            executionCinematicElapsed = 0f;
+            executionCinematicDuration = 1.20f;
+            executionFocusPt = focusPt;
+            executionDir = dirSign >= 0f ? 1f : -1f;
+            starkDuration = 0.16f;
+            starkRemaining = 0.16f;
+            dutchRoll = executionDir * 5.8f;
+            shakeDir = new Vector2(executionDir, 0.25f).normalized;
             shakeAmp = 0.26f;
             shakeAge = 0f;
             fovPunch = Mathf.Max(fovPunch, 4.4f);
             TriggerDramaticFocus(
                 focusPt,
-                zoomDurationSec: 0.56f,
+                zoomDurationSec: 0.72f,
                 pullMeters: 0.96f,
                 fovExtraDeg: 4.2f,
-                slowDurationSec: 0.30f,
+                slowDurationSec: 0.42f,
                 targetSlowScale: 0.22f,
                 edgeTint: new Color(1.0f, 0.22f, 0.14f, 1f),
                 flashStrength: 0.96f,
-                orbitalYawDeg: (dirSign >= 0f ? 1f : -1f) * 26f);
+                orbitalYawDeg: executionDir * 26f);
+        }
+
+        public void SetStandoffCameraActive(bool active, float tension01 = 0f)
+        {
+            standoffCameraActive = active;
+            standoffTension01 = active ? Mathf.Clamp01(tension01) : 0f;
         }
 
         public void TriggerKoFinish(int winnerIdx, int loserIdx, float durationSec = 0.95f, bool isMatchFinish = false)
@@ -664,6 +691,15 @@ namespace BladeRift.SF4
                 }
             }
 
+            if (executionCinematicActive)
+            {
+                executionCinematicElapsed += unscaledDt;
+                if (executionCinematicElapsed >= executionCinematicDuration)
+                {
+                    executionCinematicActive = false;
+                }
+            }
+
             if (focusDuration > 0f)
             {
                 focusElapsed += hitStopActive ? (unscaledDt * 0.25f) : unscaledDt;
@@ -730,7 +766,7 @@ namespace BladeRift.SF4
             float nextBloomI = 0.36f + impactPulse * 0.62f + shadowWorldBlend * 0.34f + koBoost * 0.90f;
             float nextBloomT = Mathf.Lerp(1.28f, 0.92f, Mathf.Max(impactPulse, shadowWorldBlend * 0.60f));
             float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse);
-            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.16f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f), 0.14f, 0.56f);
+            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.16f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f) + (standoffCameraActive ? 0.08f : 0f), 0.14f, 0.56f);
             Color baseVigCol = hbPulse > 0.02f ? Color.Lerp(Color.black, new Color(0.68f, 0.06f, 0.08f, 1f), hbPulse * 0.58f) : Color.black;
             Color nextVigCol = Color.Lerp(baseVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
             float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -84f, starkW);
@@ -755,7 +791,7 @@ namespace BladeRift.SF4
                 if (Mathf.Abs(nextExp - lastExposure) > 0.003f) { lastExposure = nextExp; colorAdjust.postExposure.Override(nextExp); }
             }
 
-            // 4. Camera Framing (Battle + Dramatic Focus Pull / 2-Stage KO / Dual-Spotlight Intro / 3-Phase Ultimate Orbit)
+            // 4. Camera Framing (Battle + 3-Cut Deathblow / Standoff / Focus Pull / 2-Stage KO / Intro / Ultimate)
             UpdateCamera(unscaledDt, p1Pos, p1Facing, p1Hero, p2Pos, p2Facing, p2Hero);
         }
 
@@ -780,8 +816,54 @@ namespace BladeRift.SF4
             Vector3 lookAt = smoothedFocus;
             float fov = BaseFov - fovPunch;
 
-            // Dramatic Focus Pull + Orbital Yaw Swing during live combat (Parry / Rift Execution / Crit / Counter / Guard Break / Throw!)
-            if (focusDuration > 0f && !koCinematicActive && !ultimateOrbitActive && !introActive)
+            // GOTY Sprint 2: 1.20s 3-Cut Cinematic Deathblow Choreography (Cut 1 close-up -> Cut 2 sweeping low wide -> Cut 3 sheath settle)
+            if (executionCinematicActive && !koCinematicActive && !ultimateOrbitActive && !introActive)
+            {
+                float t = executionCinematicElapsed;
+                Vector3 center = new Vector3(executionFocusPt.x, Mathf.Clamp(executionFocusPt.y, 0.84f, 1.38f), 0f);
+                if (t < 0.32f)
+                {
+                    float e = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / 0.32f), 3f);
+                    float ang = executionDir * 0.46f * e;
+                    float rad = Mathf.Lerp(smoothedCamZ, 2.38f, e);
+                    lookAt = Vector3.Lerp(battleLook, center + Vector3.up * 0.14f, e);
+                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(battlePos.y, 0.82f, e), -Mathf.Cos(ang) * rad);
+                    fov = BaseFov - 5.6f * e - fovPunch * 0.35f;
+                }
+                else if (t < 0.82f)
+                {
+                    float u = Mathf.Clamp01((t - 0.32f) / 0.50f);
+                    float e = u * u * (3f - 2f * u);
+                    float ang = executionDir * Mathf.Lerp(0.46f, -0.36f, e);
+                    float rad = Mathf.Lerp(2.38f, Mathf.Max(3.55f, sep * 0.72f), e);
+                    lookAt = Vector3.Lerp(center + Vector3.up * 0.14f, battleLook, 0.40f * e);
+                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(0.82f, 0.90f, e), -Mathf.Cos(ang) * rad);
+                    fov = BaseFov - Mathf.Lerp(5.6f, 2.6f, e);
+                }
+                else
+                {
+                    float u = Mathf.Clamp01((t - 0.82f) / Mathf.Max(0.08f, executionCinematicDuration - 0.82f));
+                    float e = u * u * (3f - 2f * u);
+                    float ang = -executionDir * 0.36f;
+                    float endRad = Mathf.Max(3.55f, sep * 0.72f);
+                    Vector3 fromLook = Vector3.Lerp(center + Vector3.up * 0.14f, battleLook, 0.40f);
+                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(ang) * endRad, 0.90f, -Mathf.Cos(ang) * endRad);
+                    lookAt = Vector3.Lerp(fromLook, battleLook, e);
+                    camPos = Vector3.Lerp(fromPos, battlePos, e);
+                    fov = BaseFov - 2.6f * (1f - e);
+                }
+            }
+            // GOTY Sprint 3: Kurosawa Opening Standoff Duel low-angle silhouette framing!
+            else if (standoffCameraActive && !koCinematicActive && !ultimateOrbitActive && !introActive)
+            {
+                float rad = Mathf.Lerp(4.45f, 3.65f, standoffTension01);
+                float ang = Mathf.Lerp(0.24f, 0.12f, standoffTension01);
+                lookAt = new Vector3((p1.x + p2.x) * 0.5f, 1.06f, 0f);
+                camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, 0.78f, -Mathf.Cos(ang) * rad);
+                fov = BaseFov - Mathf.Lerp(2.4f, 5.2f, standoffTension01);
+            }
+            // Dramatic Focus Pull + Orbital Yaw Swing during live combat (Parry / Crit / Counter / Guard Break / Throw!)
+            else if (focusDuration > 0f && !koCinematicActive && !ultimateOrbitActive && !introActive)
             {
                 float u = Mathf.Clamp01(focusElapsed / focusDuration);
                 float env = Mathf.Min(1f, u * 4.8f) * Mathf.Sin((1f - u) * Mathf.PI * 0.5f);

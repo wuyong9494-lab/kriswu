@@ -188,14 +188,24 @@ struct TodayView: View {
     }
 }
 
-/// 顶部日期：问候小字 → 超大日号 → 月份和星期
+/// 顶部日期：问候小字（带姓名，如「下午好，吴庸」）→ 超大日号 → 月份和星期
 private struct DateHeader: View {
+    @EnvironmentObject private var store: AppStore
     let date: Date
+
+    private var greetingLine: String {
+        let base = Theme.greeting(date)
+        let candidate = store.myRosterName
+            ?? store.settings.aliases.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+            ?? (store.role == .manager ? "管理员" : nil)
+        let clean = candidate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return clean.isEmpty ? base : "\(base)，\(clean)"
+    }
 
     var body: some View {
         let day = DayKey(date: date, calendar: .app)
         VStack(alignment: .leading, spacing: 0) {
-            Text(Theme.greeting(date))
+            Text(greetingLine)
                 .font(DS.Font.overline)
                 .kerning(1.2)
                 .foregroundStyle(.secondary)

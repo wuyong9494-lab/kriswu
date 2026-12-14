@@ -103,6 +103,7 @@ final class DuelControlPreferences: ObservableObject {
         static let gamepadThrow = "com.kriswu.bladerift.pref.gp.throw"
         static let tvProjectionBoost = "com.kriswu.bladerift.pref.tvProjectionBoost"
         static let hideTouchOnGamepad = "com.kriswu.bladerift.pref.hideTouchOnGamepad"
+        static let oneFingerMode = "com.kriswu.bladerift.pref.oneFingerMode"
     }
 
     @Published var floatingJoystick: Bool {
@@ -162,6 +163,10 @@ final class DuelControlPreferences: ObservableObject {
     @Published var hideTouchControlsOnGamepad: Bool {
         didSet { persist() }
     }
+    /// Apple Design Awards 包容性无障碍：「一指武道」单指智能手势连招模式
+    @Published var oneFingerMode: Bool {
+        didSet { persist() }
+    }
 
     private let defaults: UserDefaults
     private var suppressPersist = false
@@ -191,6 +196,7 @@ final class DuelControlPreferences: ObservableObject {
         let hasTVBoost = defaults.object(forKey: Keys.tvProjectionBoost) != nil
         self.tvProjectionBoost = hasTVBoost ? defaults.bool(forKey: Keys.tvProjectionBoost) : true
         self.hideTouchControlsOnGamepad = defaults.bool(forKey: Keys.hideTouchOnGamepad)
+        self.oneFingerMode = defaults.bool(forKey: Keys.oneFingerMode)
     }
 
     func applyGamepadPreset(_ preset: GamepadPreset) {
@@ -241,6 +247,7 @@ final class DuelControlPreferences: ObservableObject {
         gamepadThrowButton = .rightShoulder
         tvProjectionBoost = true
         hideTouchControlsOnGamepad = false
+        oneFingerMode = false
         suppressPersist = false
         persist()
         DuelPerformanceGovernor.shared.refresh()
@@ -275,6 +282,7 @@ final class DuelControlPreferences: ObservableObject {
         defaults.set(gamepadThrowButton.rawValue, forKey: Keys.gamepadThrow)
         defaults.set(tvProjectionBoost, forKey: Keys.tvProjectionBoost)
         defaults.set(hideTouchControlsOnGamepad, forKey: Keys.hideTouchOnGamepad)
+        defaults.set(oneFingerMode, forKey: Keys.oneFingerMode)
         DuelCloudSyncStore.shared.pushControlPreferences(
             floatingJoystick: floatingJoystick,
             controlStyleRaw: controlStyle.rawValue,

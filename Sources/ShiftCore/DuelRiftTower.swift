@@ -46,18 +46,18 @@ public enum DuelRiftRelic: String, CaseIterable, Codable, Hashable, Identifiable
 
     public var summary: String {
         switch self {
-        case .thunderParry: return "完美弹反召唤落雷反伤 220，并延长对手破绽 +10 帧"
-        case .crimsonEdge: return "每次击中防御额外削减 50% 架势槽，极速触发破防崩解"
-        case .bloodMoon: return "破招（Counter）或暴击命中回复 8% 最大生命"
-        case .shadowSurge: return "攻击与防御获取的暗影/形态能量 +35%"
-        case .ironWill: return "生命低于 35% 时伤害 +22%，且非格挡架势恢复翻倍"
-        case .windStep: return "翻滚、疾退与闪避获得额外 +4 帧无敌时间"
-        case .executionBlade: return "对生命低于 25% 的敌人造成 +30% 斩杀伤害"
-        case .steelBastion: return "最大生命 +450，且每层过关额外回复 15% 生命"
-        case .lightningCombo: return "3 连击起每段命中附加 +14% 雷电追击伤害"
+        case .thunderParry: return "完美弹反与立柱下砸召落追踪天雷，延长对手破绽 +10 帧"
+        case .crimsonEdge: return "每次击中防御额外削减 50% 架势槽，极速触发崩解一闪"
+        case .bloodMoon: return "破招或暴击回复 8% 最大生命；兽化重爪触发深渊三连残影穿刺"
+        case .shadowSurge: return "能量获取 +35%；吴庸居合步取消原地留下 0.45s 延迟拔刀残影"
+        case .ironWill: return "生命低于 35% 时伤害 +22%，且架势恢复翻倍"
+        case .windStep: return "翻滚/疾退 +4 帧无敌；居合步取消自动生成斩击幻影夹击"
+        case .executionBlade: return "对生命低于 25% 的敌人 +30% 斩杀伤害，崩解处决额外破甲"
+        case .steelBastion: return "最大生命 +450，格挡免削血，每层过关额外回复 15% 生命"
+        case .lightningCombo: return "3 连击与天柱下砸召唤苍雷追踪追击，附加 +14% 雷电伤害"
         case .vampiricGuard: return "成功格挡立刻回复 45 点生命并额外获得 +6 暗影能量"
-        case .titanImpact: return "重击与蓄力重击伤害 +18% 且强制附带高额击退"
-        case .phoenixAsh: return "每层限一次：承受致命伤时锁 1 血震退对手并回复 25% 生命"
+        case .titanImpact: return "重击与蓄力斩释放 3 段赤霄熔岩地裂波，伤害 +18% 并强力震退"
+        case .phoenixAsh: return "每层限一次：致命伤锁 1 血震退并自动开启 3 秒暗影领域回血 25%"
         }
     }
 
