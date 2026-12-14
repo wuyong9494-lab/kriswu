@@ -70,6 +70,7 @@ extension AppStore {
             tasksChanged()
         } else if !Self.isDemo {
             DutyActivityManager.update(schedule: mySchedule, matcher: matcher, enabled: settings.liveActivity && role != .manager)
+            Task { await scheduleTaskDeadlineReminder() }
         }
     }
 
@@ -197,11 +198,12 @@ extension AppStore {
         records.taskHistory = history
     }
 
-    /// 勾选变了：提醒不用重排，只刷新小组件和锁屏上的值班倒计时
+    /// 勾选变了：刷新小组件、锁屏倒计时，并即时更新/撤销当天 17:20 未完成任务提醒（全部勾完即不再提醒）
     private func tasksChanged() {
         guard !Self.isDemo else { return }
         updateWidget()
         DutyActivityManager.update(schedule: mySchedule, matcher: matcher, enabled: settings.liveActivity && role != .manager)
+        Task { await scheduleTaskDeadlineReminder() }
     }
 
     /// 通知上或卡片上点了「清单全部做完」

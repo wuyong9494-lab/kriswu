@@ -45,8 +45,8 @@ public struct NotificationPlanner: Sendable {
     public var dutyStart = ClockTime(hour: 8, minute: 30)
     public var dutyLeadMinutes = 0
 
-    /// iOS 最多保留 64 条待发通知；需为 7 条过境计划滚动提醒 + 周会/签名到期/同步滞后/即时通知留出充足配额，避免超出 64 条被系统静默丢弃。
-    public static let maxPending = 48
+    /// iOS 最多保留 64 条待发通知；需为 7 条过境计划滚动提醒 + 7 条每日未完成任务提醒 + 周会/签名到期/同步滞后/即时通知留足配额，避免超出 64 条被系统静默丢弃。
+    public static let maxPending = 42
 
     public init(morning: ClockTime?, evening: ClockTime?, notifyWhenEmpty: Bool,
                 matcher: ShiftMatcher, calendar: Calendar = .current) {
@@ -80,6 +80,42 @@ public struct NotificationPlanner: Sendable {
         return DateComponents(calendar: gregorian, timeZone: gregorian.timeZone,
                               year: day.year, month: day.month, day: day.day,
                               hour: time.hour, minute: time.minute)
+    }
+
+    /// 每日未完成任务清单提醒（默认 17:20）：
+    /// 为未来 `days` 天中「有待办且尚未全部勾选完成」的日期生成提醒；
+    /// 当天全部勾选完成（pending 为空）或已过提醒时刻时自动跳过。
+    public static func planTaskDeadlineReminders(
+        at time: ClockTime,
+        pendingByDay: [DayKey: [String]],
+        now: Date,
+        days: Int = 7,
+        calendar: Calendar
+    ) -> [PlannedNotification] {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let today = DayKey(date: now, calendar: gregorian)
+        var result: [PlannedNotification] = []
+        for offset in 0..<max(0, days) {
+            let day = today.adding(days: offset, calendar: gregorian)
+            let pending = (pendingByDay[day] ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard !pending.isEmpty else { continue }
+            let fire = day.date(calendar: gregorian, hour: time.hour, minute: time.minute)
+            guard fire > now else { continue }
+            let preview = pending.prefix(3).map { "· \($0)" }.joined(separator: "\n")
+                + (pending.count > 3 ? "\n· 还有 \(pending.count - 3) 项" : "")
+            result.append(PlannedNotification(
+                id: "task-deadline-\(day.description)",
+                day: day,
+                time: time,
+                title: "⏰ 今日任务尚未完成（还差 \(pending.count) 项）",
+                body: "请记得点击完成任务：\n\(preview)",
+                speech: "今日任务还有\(pending.count)项未完成，请记得点击完成任务"
+            ))
+        }
+        return result
     }
 
     public func plan(schedule: [DayKey: String], now: Date, days: Int = 40) -> [PlannedNotification] {

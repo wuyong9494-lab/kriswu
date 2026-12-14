@@ -196,6 +196,21 @@ final class WeeklyPlannerTests: XCTestCase {
         XCTAssertFalse(WeeklyPermissions.canManageSettings(me: leader))
         XCTAssertTrue(WeeklyPermissions.canRemoveMember(me: chief))
         XCTAssertFalse(WeeklyPermissions.canRemoveMember(me: directorScoped))
+
+        // 吴庸本人（即便云端角色为员工）在客户端始终拥有全员内容修改与组织管理权限
+        let wuYongMember = WeeklyProfile(id: 99, userID: "u-wuyong", displayName: "吴庸", role: .member, groupID: "1")
+        XCTAssertTrue(WeeklyPermissions.isPrivilegedOwner(wuYongMember))
+        XCTAssertTrue(WeeklyPermissions.canEditWork(me: wuYongMember, work: workG2))
+        XCTAssertTrue(WeeklyPermissions.canEditWork(me: wuYongMember, work: workG3))
+        XCTAssertTrue(WeeklyPermissions.canAddForOthers(me: wuYongMember))
+        XCTAssertTrue(WeeklyPermissions.canManageSettings(me: wuYongMember))
+        XCTAssertTrue(WeeklyPermissions.canRemoveMember(me: wuYongMember))
+
+        // 其他普通员工依然不可修改他人工作或管理组织
+        let regularOther = WeeklyProfile(id: 100, userID: "u-zhang", displayName: "张三", role: .member, groupID: "1")
+        XCTAssertFalse(WeeklyPermissions.isPrivilegedOwner(regularOther))
+        XCTAssertFalse(WeeklyPermissions.canEditWork(me: regularOther, work: workG2))
+        XCTAssertFalse(WeeklyPermissions.canManageSettings(me: regularOther))
     }
 
     func testCSVExportDigestAndProjection() {

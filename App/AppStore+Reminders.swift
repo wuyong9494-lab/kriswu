@@ -40,6 +40,33 @@ extension AppStore {
         await NotificationService.schedulePlanReminder(at: time, sentDay: settings.passPlanSentDay)
     }
 
+    /// 每日未完成任务清单自动提醒（默认 17:20）：只为有待办且尚未全部勾选完成的日期登记，勾完即自动撤销。
+    func scheduleTaskDeadlineReminder() async {
+        guard settings.taskDeadlineReminder, !Self.isDemo, role != .manager else {
+            await NotificationService.scheduleTaskDeadlineReminders([])
+            return
+        }
+        let today = DayKey.today
+        var pendingByDay: [DayKey: [String]] = [:]
+        for offset in 0..<7 {
+            let day = today.adding(days: offset)
+            let pending = taskEntries(on: day)
+                .filter { !isTaskDone($0, on: day) }
+                .map(\.text)
+            if !pending.isEmpty {
+                pendingByDay[day] = pending
+            }
+        }
+        let planned = NotificationPlanner.planTaskDeadlineReminders(
+            at: settings.taskDeadlineReminderTime,
+            pendingByDay: pendingByDay,
+            now: Date(),
+            days: 7,
+            calendar: .app
+        )
+        await NotificationService.scheduleTaskDeadlineReminders(planned, timeSensitive: settings.dutyTimeSensitive)
+    }
+
     func performReschedule() async {
         guard !persistenceBlocked else { return }
         // 小组件、日历要用「下次遥测」：先在后台算好，下面直接取
@@ -80,6 +107,7 @@ extension AppStore {
         updateWidget()
         await scheduleMeetingReminder()
         await schedulePlanReminder()
+        await scheduleTaskDeadlineReminder()
         // TestFlight 版不需要 SideStore 续签提醒
         await NotificationService.scheduleSigningReminder(expiry: SigningInfo.isTestFlight ? nil : SigningInfo.expirationDate)
         // App 一直没机会运行（后台刷新被系统停掉）时，到点由系统弹出提醒

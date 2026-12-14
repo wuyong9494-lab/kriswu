@@ -138,6 +138,12 @@ struct TaskChecklistCard: View {
                             }
                         }
                     }
+                    if day == .today, !allDone, store.settings.taskDeadlineReminder, store.role != .manager {
+                        Label("未全部勾选将在每日 \(store.settings.taskDeadlineReminderTime.text) 自动提醒点击完成任务", systemImage: "bell.badge")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                    }
                 }
             }
             .card(tint: allDone ? DS.Palette.success : nil)

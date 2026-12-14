@@ -525,14 +525,15 @@ actor WorkBuddyPlannerClient {
     /// PostgREST 在 RLS 拒绝写权限时仍可能返回 HTTP 200 + `[]`；显式校验至少更新了一行并返回权威记录。
     private func verifyPatchedWorkResponse(_ data: Data) throws -> WeeklyWork? {
         guard !data.isEmpty else { return nil }
+        let rlsHint = "云端未更新该记录：若您的云端角色仍为「员工」，WorkBuddy 服务端行级权限（RLS）会拦截修改他人内容；请管理员在网页端将您的云端角色设为「管理员 / 主任」后即可同步修改全员内容。"
         if let rows = try? JSONDecoder().decode([WeeklyWork].self, from: data) {
             if rows.isEmpty {
-                throw WorkBuddyPlannerError.serverError(403, "云端未更新该记录（请确认您有编辑权限或重新登录）")
+                throw WorkBuddyPlannerError.serverError(403, rlsHint)
             }
             return rows.first
         }
         if let rawArray = try? JSONSerialization.jsonObject(with: data) as? [Any], rawArray.isEmpty {
-            throw WorkBuddyPlannerError.serverError(403, "云端未更新该记录（请确认您有编辑权限或重新登录）")
+            throw WorkBuddyPlannerError.serverError(403, rlsHint)
         }
         return nil
     }

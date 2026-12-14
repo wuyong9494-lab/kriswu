@@ -835,9 +835,32 @@ struct WeeklyPlannerView: View {
                 }
             )
         case .history:
-            WeeklyHistoryAndLogsView(embedded: true)
+            WeeklyHistoryAndLogsView(
+                embedded: true,
+                onEditWork: { work in
+                    editorContext = WorkEditorContext(editing: work, itemType: work.itemType, ownerID: work.ownerID)
+                }
+            )
         case .organization:
-            WeeklyAdminView(embedded: true)
+            WeeklyAdminView(
+                embedded: true,
+                onOpenGroupWorks: { group in
+                    deptGroupFilter = group.idString
+                    deptOwnerFilter = ""
+                    activeTab = .department
+                },
+                onOpenMemberWorks: { member in
+                    deptGroupFilter = ""
+                    deptOwnerFilter = member.userID
+                    activeTab = .department
+                },
+                onAddWorkForMember: { member in
+                    editorContext = WorkEditorContext(editing: nil, itemType: .work, ownerID: member.userID)
+                },
+                onEditWork: { work in
+                    editorContext = WorkEditorContext(editing: work, itemType: work.itemType, ownerID: work.ownerID)
+                }
+            )
         }
     }
 
@@ -1990,7 +2013,7 @@ private struct WeeklyMeetingTab: View {
     }
 
     private var hostCandidates: [WeeklyProfile] {
-        snap.profiles.filter { !$0.deleted && $0.approved && $0.role.canHostMeeting }
+        snap.profiles.filter { !$0.deleted && $0.approved && ($0.role.canHostMeeting || WeeklyPermissions.isPrivilegedOwner($0)) }
             .sorted { $0.role.sortRank < $1.role.sortRank }
     }
 

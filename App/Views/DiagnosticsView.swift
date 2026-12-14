@@ -381,6 +381,9 @@ struct DiagnosticsView: View {
             Row(label: "数传计划提醒", value: s.passPlanReminder
                 ? (otherReminders.plan.map(fmt) ?? "已开启，但系统未登记") : "关",
                 ok: s.passPlanReminder ? otherReminders.plan != nil : nil),
+            Row(label: "未完成任务提醒", value: s.taskDeadlineReminder
+                ? (otherReminders.taskDeadline.map(fmt) ?? "开（每日 \(s.taskDeadlineReminderTime.text)，有未完待办自动登记）") : "关",
+                ok: s.taskDeadlineReminder && otherReminders.taskDeadline != nil ? true : nil),
             Row(label: "部门周工作台提醒", value: s.meetingMineReminder && hasPendingWeekly
                 ? (otherReminders.meeting.map(fmt) ?? "已开启，但系统未登记") : "关或暂无待办",
                 ok: s.meetingMineReminder && hasPendingWeekly

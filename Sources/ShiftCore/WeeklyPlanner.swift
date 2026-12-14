@@ -608,8 +608,18 @@ public enum WeeklyWeek {
 // MARK: - 角色权限判定（与 WorkBuddy data.ts / Admin.tsx 完全一致）
 
 public enum WeeklyPermissions {
+    /// 本应用拥有者（吴庸）在客户端始终拥有对全员工作内容与组织架构的完整修改权。
+    public static func isPrivilegedOwner(_ me: WeeklyProfile?) -> Bool {
+        guard let me, !me.deleted else { return false }
+        let normalized = me.displayName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "")
+        return normalized == "吴庸"
+    }
+
     public static func canEditWork(me: WeeklyProfile?, work: WeeklyWork) -> Bool {
         guard let me, !me.deleted else { return false }
+        if isPrivilegedOwner(me) { return true }
         if me.userID == work.ownerID { return true }
         if me.role == .admin || me.role == .chief { return true }
         if me.role == .director {
@@ -625,16 +635,19 @@ public enum WeeklyPermissions {
 
     public static func canManageSettings(me: WeeklyProfile?) -> Bool {
         guard let me, !me.deleted else { return false }
+        if isPrivilegedOwner(me) { return true }
         return me.role == .admin || me.role == .chief || me.role == .director
     }
 
     public static func canAddForOthers(me: WeeklyProfile?) -> Bool {
         guard let me, !me.deleted else { return false }
+        if isPrivilegedOwner(me) { return true }
         return me.role == .admin || me.role == .chief || me.role == .director || me.role == .leader
     }
 
     public static func canRemoveMember(me: WeeklyProfile?) -> Bool {
         guard let me, !me.deleted else { return false }
+        if isPrivilegedOwner(me) { return true }
         return me.role == .admin || me.role == .chief
     }
 

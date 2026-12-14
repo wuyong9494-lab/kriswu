@@ -271,7 +271,7 @@ struct SettingsView: View {
 
     private var reminderStatusKey: String {
         let s = store.settings
-        return "\(scenePhase)-\(s.morningEnabled)-\(s.morning.hour):\(s.morning.minute)-\(s.eveningEnabled)-\(s.evening.hour):\(s.evening.minute)-\(s.remindUnassigned)-\(s.weeklyPreview)-\(s.dutyLeadMinutes)-\(s.meetingMineReminder)-\(store.dataRevision)"
+        return "\(scenePhase)-\(s.morningEnabled)-\(s.morning.hour):\(s.morning.minute)-\(s.eveningEnabled)-\(s.evening.hour):\(s.evening.minute)-\(s.taskDeadlineReminder)-\(s.taskDeadlineReminderTime.hour):\(s.taskDeadlineReminderTime.minute)-\(s.remindUnassigned)-\(s.weeklyPreview)-\(s.dutyLeadMinutes)-\(s.meetingMineReminder)-\(store.dataRevision)"
     }
 
     private func openWuMindSheet(_ destination: WuMindDestination) {
@@ -397,7 +397,11 @@ struct SettingsView: View {
 
     private var reminderSummary: String {
         let s = store.settings
-        let times = [s.morningEnabled ? s.morning.text : nil, s.eveningEnabled ? s.evening.text : nil].compactMap { $0 }
+        let times = [
+            s.morningEnabled ? s.morning.text : nil,
+            s.taskDeadlineReminder ? s.taskDeadlineReminderTime.text : nil,
+            s.eveningEnabled ? s.evening.text : nil
+        ].compactMap { $0 }
         return times.isEmpty ? "已关闭" : times.joined(separator: " / ")
     }
 
@@ -598,6 +602,10 @@ struct SettingsView: View {
             Toggle("晚上提醒明天的班", isOn: $store.settings.eveningEnabled)
             if store.settings.eveningEnabled {
                 DatePicker("晚上提醒时间", selection: time(\.evening), displayedComponents: .hourAndMinute)
+            }
+            Toggle("每日未完成任务自动提醒", isOn: $store.settings.taskDeadlineReminder)
+            if store.settings.taskDeadlineReminder {
+                DatePicker("未完成任务提醒时间", selection: time(\.taskDeadlineReminderTime), displayedComponents: .hourAndMinute)
             }
             Toggle("网站排了班但没给我排的日子也提醒", isOn: $store.settings.remindUnassigned)
         }

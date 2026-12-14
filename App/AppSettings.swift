@@ -74,6 +74,9 @@ struct AppSettings: Codable, Equatable, Sendable {
     var morning = ClockTime(hour: 7, minute: 30)
     var eveningEnabled = true
     var evening = ClockTime(hour: 20, minute: 30)
+    /// 每日未完成任务自动提醒（默认 17:20）：当天有待办未全部勾选完成时自动提醒点击完成任务
+    var taskDeadlineReminder = true
+    var taskDeadlineReminderTime = ClockTime(hour: 17, minute: 20)
     var notifyWhenEmpty = false
     /// 网站排了班、但没给我排的日子也提醒（显示「未排班」）
     var remindUnassigned = true

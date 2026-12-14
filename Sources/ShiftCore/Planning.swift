@@ -219,32 +219,54 @@ public enum TaskList {
     private static let numbering = try! NSRegularExpression(pattern: #"^\s*(?:[•●]\s*)?(?:\d+|[一二三四五六七八九十]+)\s*[、.．)）:：]\s*"#)
 
     public static func items(from note: String) -> [String] {
-        // 注意事项不是要做的事，不进清单；先复用 GroupNotes.displayLines 拆开「●」与「新星规划：」等分组小标题，再按「；」「。」细分
+        // 注意事项不是要做的事，不进清单。
+        // 与「组内工作内容」保持同样条数：
+        // - 有分组小标题（如「下午可做：」「新星规划：」「上午可做：」）时，每个小标题与其下所有「•」子项合并为 1 条任务，
+        //   组内工作内容有 2 段时今日清单即严格为 2 条，不再把子项或句内「。」「；」拆成 3 条以上；
+        // - 无小标题时，保持 displayLines 的一行一条（带编号的「1、…；2、…」已在 displayLines 中拆行）。
         let lines = GroupNotes.displayLines(GroupNotes.split(note).work)
         var out: [String] = []
         var activeSection: String?
+        var sectionBodies: [String] = []
+
+        func cleanPiece(_ raw: String) -> String {
+            let ns = raw as NSString
+            let stripped = numbering.stringByReplacingMatches(
+                in: raw,
+                range: NSRange(location: 0, length: ns.length),
+                withTemplate: ""
+            )
+            return stripped
+                .replacingOccurrences(of: #"^[•●/／]+\s*"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "，,；;。")))
+        }
+
+        func flushSection() {
+            guard let sec = activeSection else { return }
+            if !sectionBodies.isEmpty {
+                out.append("\(sec)：\(sectionBodies.joined(separator: "、"))")
+            }
+            activeSection = nil
+            sectionBodies = []
+        }
+
         for line in lines {
             if GroupNotes.isSectionHeader(line) {
+                flushSection()
                 let header = String(line.trimmingCharacters(in: .whitespaces).dropLast())
                     .trimmingCharacters(in: .whitespaces)
                 activeSection = header.isEmpty ? nil : header
                 continue
             }
-            let pieces = line.split(whereSeparator: { "；;。".contains($0) }).map(String.init)
-            for raw in pieces {
-                let ns = raw as NSString
-                let stripped = numbering.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: ns.length), withTemplate: "")
-                let t = stripped
-                    .replacingOccurrences(of: #"^[•●/／]+\s*"#, with: "", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "，,")))
-                guard !t.isEmpty else { continue }
-                if let sec = activeSection {
-                    out.append("\(sec) · \(t)")
-                } else {
-                    out.append(t)
-                }
+            let cleaned = cleanPiece(line)
+            guard !cleaned.isEmpty else { continue }
+            if activeSection != nil {
+                sectionBodies.append(cleaned)
+            } else {
+                out.append(cleaned)
             }
         }
+        flushSection()
         return out
     }
 

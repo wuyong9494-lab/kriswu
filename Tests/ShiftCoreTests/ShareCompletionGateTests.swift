@@ -51,4 +51,37 @@ final class ShareCompletionGateTests: XCTestCase {
         var retry = ShareCompletionGate()
         XCTAssertEqual(retry.finish(activity: .externalOrUnknown, completed: true, hasError: false), true)
     }
+
+    func testWeChatExternalAppSwitchMarksDispatchedEvenWhenExtensionReportsNotCompleted() {
+        var gate = ShareCompletionGate()
+        // 微信等三方扩展跳进主客户端时，系统常在切换瞬间返回 completed=false 或取消错误
+        XCTAssertEqual(
+            gate.resolve(activity: .externalOrUnknown, completed: false, hasError: true, handedOffToExternalApp: true),
+            .dispatched
+        )
+        // 同一次分享面板绝不重复触发推进下一家
+        XCTAssertNil(
+            gate.resolve(activity: .externalOrUnknown, completed: true, hasError: false, handedOffToExternalApp: true)
+        )
+    }
+
+    func testInSheetExternalFailureReturnsUnconfirmedWhileLocalOrNoneStaysCancelled() {
+        var inSheet = ShareCompletionGate()
+        XCTAssertEqual(
+            inSheet.resolve(activity: .externalOrUnknown, completed: false, hasError: false, handedOffToExternalApp: false),
+            .unconfirmedExternal
+        )
+
+        var localCopy = ShareCompletionGate()
+        XCTAssertEqual(
+            localCopy.resolve(activity: .local, completed: true, hasError: false, handedOffToExternalApp: true),
+            .cancelled
+        )
+
+        var dismissed = ShareCompletionGate()
+        XCTAssertEqual(
+            dismissed.resolve(activity: .none, completed: false, hasError: false, handedOffToExternalApp: false),
+            .cancelled
+        )
+    }
 }

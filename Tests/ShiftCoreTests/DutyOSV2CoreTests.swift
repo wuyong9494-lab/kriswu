@@ -170,9 +170,20 @@ final class DutyOSV2CoreTests: XCTestCase {
             "• JLGF07F01/02",
         ])
         XCTAssertEqual(TaskList.items(from: rawGroupD), [
-            "下午可做 · JLGF07D01/D02/D03/D04",
-            "下午可做 · E01/E02/E03/E04",
-            "新星规划 · JLGF07F01/02/03/04/05/06/07/08",
+            "下午可做：JLGF07D01/D02/D03/D04、E01/E02/E03/E04",
+            "新星规划：JLGF07F01/02/03/04/05/06/07/08",
+        ])
+
+        // 5. 组内工作内容是 2 条时，即使句内带「。」「；」或多颗「●」，今日计划也保持 2 条不拆成 3 条或更多
+        let twoSections = "上午可做：●(保证每日指令发送与遥测)（周六两天）●/平台02A02/平台02A03星（周六两天） 下午可做：●GF03A（无任务时发两圈假令遥测）"
+        XCTAssertEqual(TaskList.items(from: twoSections), [
+            "上午可做：(保证每日指令发送与遥测)（周六两天）、平台02A02/平台02A03星（周六两天）",
+            "下午可做：GF03A（无任务时发两圈假令遥测）",
+        ])
+        let twoPlainLinesWithPunctuation = "核对高分02星轨迹。注意检查电源状态。\n确认下传任务；填写当日值班日志。"
+        XCTAssertEqual(TaskList.items(from: twoPlainLinesWithPunctuation), [
+            "核对高分02星轨迹。注意检查电源状态",
+            "确认下传任务；填写当日值班日志",
         ])
     }
 
@@ -450,5 +461,54 @@ final class DutyOSV2CoreTests: XCTestCase {
         let (invalidMD, isTodayInvalidMD) = WuMindDutyQueryEngine.resolveBusinessDate(in: "2月30日谁值班", now: now, calendar: cal)
         XCTAssertEqual(invalidMD, dec28, "非法日期 2月30日 应被忽略并回退到今日")
         XCTAssertTrue(isTodayInvalidMD)
+    }
+
+    func testTaskDeadlineReminderPlansOnlyUncheckedFutureDays() {
+        let day1 = d(2026, 12, 14)
+        let day2 = d(2026, 12, 15)
+        let day3 = d(2026, 12, 16)
+        let deadline = ClockTime(hour: 17, minute: 20)
+
+        // 1. 16:00 时尚未完成 2 项 → 今天 17:20 自动提醒，明天全完不提醒，后天未完提醒
+        let beforeDeadline = day1.date(calendar: cal, hour: 16, minute: 0)
+        let planned = NotificationPlanner.planTaskDeadlineReminders(
+            at: deadline,
+            pendingByDay: [
+                day1: ["下午可做：JLGF07D01", "新星规划：JLGF07F01"],
+                day2: [],
+                day3: ["核对数传计划"],
+            ],
+            now: beforeDeadline,
+            days: 7,
+            calendar: cal
+        )
+        XCTAssertEqual(planned.map(\.id), ["task-deadline-2026-12-14", "task-deadline-2026-12-16"])
+        XCTAssertEqual(planned[0].time, deadline)
+        XCTAssertTrue(planned[0].title.contains("还差 2 项"))
+        XCTAssertTrue(planned[0].body.contains("点击完成任务"))
+
+        // 2. 今天任务已全部点击完成（pending 为空）→ 今天不再提醒，仅保留后天
+        let afterDone = NotificationPlanner.planTaskDeadlineReminders(
+            at: deadline,
+            pendingByDay: [day1: [], day3: ["核对数传计划"]],
+            now: beforeDeadline,
+            days: 7,
+            calendar: cal
+        )
+        XCTAssertEqual(afterDone.map(\.id), ["task-deadline-2026-12-16"])
+
+        // 3. 已过今天 17:20（17:25）→ 跳过今天，保留未来日期
+        let afterDeadline = day1.date(calendar: cal, hour: 17, minute: 25)
+        let skippedToday = NotificationPlanner.planTaskDeadlineReminders(
+            at: deadline,
+            pendingByDay: [day1: ["未勾任务"], day3: ["核对数传计划"]],
+            now: afterDeadline,
+            days: 7,
+            calendar: cal
+        )
+        XCTAssertEqual(skippedToday.map(\.id), ["task-deadline-2026-12-16"])
+
+        // 4. 校验 64 条系统通知红线（42 主提醒 + 7 过境 + 7 任务截止 + 3 系统提醒 = 59 <= 64）
+        XCTAssertLessThanOrEqual(NotificationPlanner.maxPending + 7 + 7 + 3, 64)
     }
 }

@@ -80,6 +80,7 @@ enum NotificationService {
         let ids = requests.map(\.identifier).filter {
             $0.hasPrefix(prefix)
                 || $0.hasPrefix("pass-plan")
+                || $0.hasPrefix("task-deadline-")
                 || $0 == "meeting-mine"
                 || $0 == "signing-expiry"
                 || $0 == "sync-stale-scheduled"
@@ -207,6 +208,33 @@ enum NotificationService {
         }
     }
 
+    /// 每天到点（默认 17:20）检查未完成任务并自动提醒点击完成；全部勾选完成则自动撤销当天提醒。
+    static func scheduleTaskDeadlineReminders(_ plan: [PlannedNotification], timeSensitive: Bool = false) async {
+        let keep = Set(plan.map(\.id))
+        let stale = await center.pendingNotificationRequests().map(\.identifier)
+            .filter { $0.hasPrefix("task-deadline-") && !keep.contains($0) }
+        if !stale.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+        }
+        for n in plan {
+            let content = UNMutableNotificationContent()
+            content.title = n.title
+            content.body = n.body
+            content.sound = .default
+            content.threadIdentifier = "task-deadline"
+            content.categoryIdentifier = Self.tasksCategory
+            content.userInfo = ["route": "day:\(n.day)"]
+            if timeSensitive {
+                content.interruptionLevel = .timeSensitive
+            }
+            let comps = DateComponents(calendar: Calendar(identifier: .gregorian),
+                                       year: n.day.year, month: n.day.month, day: n.day.day,
+                                       hour: n.time.hour, minute: n.time.minute)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+            try? await center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger))
+        }
+    }
+
     /// 下一条要弹的排班提醒。
     static func nextReminder() async -> (date: Date, title: String)? {
         await center.pendingNotificationRequests()
@@ -216,15 +244,18 @@ enum NotificationService {
             .map { (date: $0.0, title: $0.1) }
     }
 
-    /// 诊断页明确区分排班、数传计划、周会提醒，避免只数 shift- 而漏报。
-    static func otherReminderDates() async -> (plan: Date?, meeting: Date?) {
+    /// 诊断页明确区分排班、数传计划、周会与每日任务提醒，避免只数 shift- 而漏报。
+    static func otherReminderDates() async -> (plan: Date?, meeting: Date?, taskDeadline: Date?) {
         let requests = await center.pendingNotificationRequests()
         let nextPlan = requests.filter { $0.identifier == "pass-plan" || $0.identifier.hasPrefix("pass-plan-") }
             .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
             .min()
         let nextMeeting = requests.first(where: { $0.identifier == "meeting-mine" })
             .flatMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
-        return (plan: nextPlan, meeting: nextMeeting)
+        let nextTaskDeadline = requests.filter { $0.identifier.hasPrefix("task-deadline-") }
+            .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
+            .min()
+        return (plan: nextPlan, meeting: nextMeeting, taskDeadline: nextTaskDeadline)
     }
 
     static let tasksCategory = "shift-tasks"

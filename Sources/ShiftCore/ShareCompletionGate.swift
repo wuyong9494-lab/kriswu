@@ -7,18 +7,52 @@ public struct ShareCompletionGate: Sendable {
         case none
     }
 
+    public enum Outcome: Equatable, Sendable {
+        /// 明确完成外部 App 分享，或选择了外部 App 且已切离本 App 完成跳转交接（例如微信 Share Extension 跳进微信客户端）。
+        case dispatched
+        /// 用户在分享面板里点选了外部 App（如微信），但未离开本 App 且扩展回报未完成/中断；需由界面快速确认是否已发。
+        case unconfirmedExternal
+        /// 用户直接关闭面板，或仅执行了复制/保存相册等本机操作。
+        case cancelled
+    }
+
     private var didComplete = false
 
     public init() {}
 
     /// nil 表示这个面板已经完成过，调用方不应再次更新状态或推进队列。
-    public mutating func finish(activity: Activity, completed: Bool, hasError: Bool) -> Bool? {
+    public mutating func resolve(
+        activity: Activity,
+        completed: Bool,
+        hasError: Bool,
+        handedOffToExternalApp: Bool = false
+    ) -> Outcome? {
         guard !didComplete else { return nil }
         didComplete = true
-        guard completed, !hasError else { return false }
         switch activity {
-        case .externalOrUnknown: return true
-        case .local, .none: return false
+        case .local, .none:
+            return .cancelled
+        case .externalOrUnknown:
+            if (completed && !hasError) || handedOffToExternalApp {
+                return .dispatched
+            }
+            return .unconfirmedExternal
         }
+    }
+
+    /// 兼容既有布尔接口：仅 `.dispatched` 返回 true，同一次面板最多回调一次。
+    public mutating func finish(
+        activity: Activity,
+        completed: Bool,
+        hasError: Bool,
+        handedOffToExternalApp: Bool = false
+    ) -> Bool? {
+        guard let outcome = resolve(
+            activity: activity,
+            completed: completed,
+            hasError: hasError,
+            handedOffToExternalApp: handedOffToExternalApp
+        ) else { return nil }
+        return outcome == .dispatched
     }
 }
