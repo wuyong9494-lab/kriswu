@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 enum CalendarSync {
     private static let store = EKEventStore()
-    private static let calendarTitle = "值班提醒"
+    private nonisolated static let calendarTitle = "值班提醒"
     // 独立于旧版 calendarSync.calendarID：旧版可能只是按同名认领，不能当作所有权凭据。
     private static let ownershipKey = "calendarSync.managed.v2"
 

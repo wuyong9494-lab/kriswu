@@ -197,7 +197,7 @@ private struct SiteWebContent: View {
                 .padding(DS.Space.m)
                 .frame(maxWidth: DS.readableWidth)
             } else if model.navigationFailed {
-                AppErrorBannerCard(message: "值班网站加载失败。请检查网络连接后重试。", retryTitle: "重新加载", action: onReloadTarget)
+                AppErrorBannerCard(message: "值班网站加载失败。请检查网络连接后重试。", retryTitle: "重新加载", onRetry: onReloadTarget)
                     .padding(DS.Space.m)
                     .frame(maxWidth: DS.readableWidth)
             } else {

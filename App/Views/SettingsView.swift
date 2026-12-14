@@ -985,7 +985,7 @@ struct GroupNotesView: View {
                 let diffCtx = store.desktopNoteDiffContext(for: group)
                 Section {
                     if let desktop {
-                        GroupNoteView(text: desktop, previousText: diffCtx.previousText, changedAt: diffCtx.changedAt)
+                        GroupNoteView(text: desktop, previousText: diffCtx.previous, changedAt: diffCtx.changedAt)
                             .textSelection(.enabled)
                     }
                     DraftTextField(desktop == nil ? (store.settings.autoGroupNotes[group] ?? "例如：负责设备巡检和日志记录")
