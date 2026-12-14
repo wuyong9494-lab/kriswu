@@ -37,6 +37,7 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       TARGET_BUILD: ${{ inputs.publish_only_build }}
     steps:
+      - uses: actions/checkout@v4
       - name: Check App Store Connect status, write Chinese What's New notes & link external testers
         run: |
           set -euo pipefail
@@ -200,12 +201,23 @@ jobs:
                   "• 彻底解决模型与动作僵硬——真物理引擎落地：15 节点 XPBD 关节布娃娃倒地/受击/起身、主动布娃娃关节弹簧、刘全威真 2D 网格布料披风 + 徐骁 15 骨 2D 披风 + 3D 世界空间垂带物理、动量步法与重心脚锁地、全五角色去僵硬重制动画。\n"
                   "• 修复值班前台「各组工作内容」不跟网站同步问题：下拉刷新「今天」页 2–4 秒立刻同步电脑版最新各组工作内容，打开 App 超过 15 分钟自动快刷，从「网站」页切回自动刷新。"
               )
-          locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
-          zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)
-          if zh:
-              asc("PATCH", f"/v1/betaBuildLocalizations/{zh['id']}", {"data": {"type": "betaBuildLocalizations", "id": zh["id"], "attributes": {"whatsNew": notes}}})
-          else:
-              asc("POST", "/v1/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "zh-Hans", "whatsNew": notes}, "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
+          for loc_attempt in range(3):
+              locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
+              zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)
+              try:
+                  if zh:
+                      asc("PATCH", f"/v1/betaBuildLocalizations/{zh['id']}", {"data": {"type": "betaBuildLocalizations", "id": zh["id"], "attributes": {"whatsNew": notes}}})
+                  else:
+                      asc("POST", "/v1/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "zh-Hans", "whatsNew": notes}, "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
+                  print(f"Updated zh-Hans betaBuildLocalization (attempt {loc_attempt+1}).")
+                  break
+              except urllib.error.HTTPError as e:
+                  detail = e.read().decode("utf-8", "replace")[:400]
+                  print(f"betaBuildLocalization attempt {loc_attempt+1}: HTTP {e.code} {detail}")
+                  if loc_attempt == 2:
+                      print("Continuing external publish despite betaBuildLocalization warning.")
+                  else:
+                      time.sleep(8)
           if not beta_detail.get("autoNotifyEnabled", True):
               try:
                   asc("PATCH", f"/v1/buildBetaDetails/{build_id}", {"data": {"type": "buildBetaDetails", "id": build_id, "attributes": {"autoNotifyEnabled": True}}})
@@ -813,12 +825,23 @@ jobs:
                   "• 彻底解决模型与动作僵硬——真物理引擎落地：15 节点 XPBD 关节布娃娃倒地/受击/起身、主动布娃娃关节弹簧、刘全威真 2D 网格布料披风 + 徐骁 15 骨 2D 披风 + 3D 世界空间垂带物理、动量步法与重心脚锁地、全五角色去僵硬重制动画。\n"
                   "• 修复值班前台「各组工作内容」不跟网站同步问题：下拉刷新「今天」页 2–4 秒立刻同步电脑版最新各组工作内容，打开 App 超过 15 分钟自动快刷，从「网站」页切回自动刷新。"
               )
-          locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
-          zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)
-          if zh:
-              asc("PATCH", f"/v1/betaBuildLocalizations/{zh['id']}", {"data": {"type": "betaBuildLocalizations", "id": zh["id"], "attributes": {"whatsNew": notes}}})
-          else:
-              asc("POST", "/v1/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "zh-Hans", "whatsNew": notes}, "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
+          for loc_attempt in range(3):
+              locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
+              zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)
+              try:
+                  if zh:
+                      asc("PATCH", f"/v1/betaBuildLocalizations/{zh['id']}", {"data": {"type": "betaBuildLocalizations", "id": zh["id"], "attributes": {"whatsNew": notes}}})
+                  else:
+                      asc("POST", "/v1/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "zh-Hans", "whatsNew": notes}, "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
+                  print(f"Updated zh-Hans betaBuildLocalization (attempt {loc_attempt+1}).")
+                  break
+              except urllib.error.HTTPError as e:
+                  detail = e.read().decode("utf-8", "replace")[:400]
+                  print(f"betaBuildLocalization attempt {loc_attempt+1}: HTTP {e.code} {detail}")
+                  if loc_attempt == 2:
+                      print("Continuing external publish despite betaBuildLocalization warning.")
+                  else:
+                      time.sleep(8)
           if not beta_detail.get("autoNotifyEnabled", True):
               try:
                   asc("PATCH", f"/v1/buildBetaDetails/{build_id}", {"data": {"type": "buildBetaDetails", "id": build_id, "attributes": {"autoNotifyEnabled": True}}})
