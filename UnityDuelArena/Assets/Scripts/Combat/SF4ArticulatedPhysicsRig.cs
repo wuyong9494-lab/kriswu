@@ -87,12 +87,12 @@ namespace BladeRift.SF4
             0.07f, // forearmL
             0.085f,// armR
             0.075f,// forearmR
-            0.10f, // thighL
-            0.08f, // calfL
-            0.055f,// footL
-            0.10f, // thighR
-            0.08f, // calfR
-            0.055f // footR
+            0.12f, // thighL
+            0.135f,// calfL
+            0.155f,// footL
+            0.12f, // thighR
+            0.135f,// calfR
+            0.155f // footR
         };
 
         private readonly Transform[] bones = new Transform[NodeCount];

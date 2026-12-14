@@ -3622,12 +3622,12 @@ namespace BladeRift.SF4.Editor
                     float vxStop18 = h.Engine.GetGroundWalkVelocityX(0);
                     bool momentumOk = vx1 > 0.10f && vx1 < vx10 * 0.85f && vxStop2 > 0.20f && vxStop2 < vx10 && Mathf.Abs(vxStop18) < 0.05f;
 
-                    // 43B: Landing knee & pelvis compression
+                    // 43B: Landing knee & pelvis compression (hold vertical=1 for 3 ticks to clear 2-tick upChordGrace!)
                     h.PrepareCleanBout(2.40f);
                     float minLandDrop = 0f;
-                    for (int t = 0; t < 44; t++)
+                    for (int t = 0; t < 48; t++)
                     {
-                        h.Engine.StepDeterministicFixedTick(t == 1 ? new FighterInputState { vertical = 1 } : default, default);
+                        h.Engine.StepDeterministicFixedTick((t >= 1 && t <= 3) ? new FighterInputState { vertical = 1 } : default, default);
                         minLandDrop = Mathf.Min(minLandDrop, h.P1.PhysicsRig.LandingPelvisDropY);
                     }
 

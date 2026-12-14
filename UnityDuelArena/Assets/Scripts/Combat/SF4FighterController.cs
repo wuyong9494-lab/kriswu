@@ -3140,90 +3140,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 bladeTrail.StepAndRebuild(lastVisualDt);
             }
 
-            // Smooth ground-clamp blend across Y = 0.02..0.22m (eliminates 42cm knockdown-bounce teleport pop!)
-            float gWeight = IsMonkeyPerched ? 0f : Mathf.Clamp01(1f - Mathf.InverseLerp(0.02f, 0.22f, transform.position.y));
-            if (gWeight > 0.001f)
-            {
-                if (isDownOrDefeated)
-                {
-                    // REAL GROUNDED KNOCKDOWN / KO PRONE:
-                    // Settle prone bodies flush to the courtyard stone while keeping boots/ankles above Y = -0.05m!
-                    bool flatPronePhase = (IsDefeatedNow && koFallProgress >= 0.55f)
-                        || (KnockdownTicks > 20 && (KnockdownInitialTicks - KnockdownTicks) >= 14);
-                    float kdSoleY = GetLowestSoleWorldY();
-                    if (flatPronePhase && pelvisBone != null && pelvisBone.position.y > 0.34f)
-                    {
-                        float maxSafeDrop = Mathf.Max(0f, kdSoleY + 0.05f);
-                        float drop = Mathf.Min(maxSafeDrop, Mathf.Min(0.42f, pelvisBone.position.y - 0.24f)) * gWeight;
-                        if (drop > 0f)
-                        {
-                            mPos.y -= drop;
-                            modelRoot.localPosition = mPos;
-                            kdSoleY -= drop;
-                        }
-                    }
-                    if (!flatPronePhase && kdSoleY < -0.02f)
-                    {
-                        // During initial fall & final getup, feet are still planted/tilting — never allow underground sink!
-                        mPos.y += Mathf.Min(0.80f, -0.02f - kdSoleY) * gWeight;
-                        modelRoot.localPosition = mPos;
-                    }
-                    else if (flatPronePhase && kdSoleY < -0.055f)
-                    {
-                        // Keep boots/ankles flush with the stone (never sinking underground!)
-                        float lift = Mathf.Min(0.65f, -0.055f - kdSoleY) * gWeight;
-                        mPos.y += lift;
-                        modelRoot.localPosition = mPos;
-                    }
-                    if (pelvisBone != null && pelvisBone.position.y < 0.09f)
-                    {
-                        mPos.y += Mathf.Min(0.65f, 0.09f - pelvisBone.position.y) * gWeight;
-                        modelRoot.localPosition = mPos;
-                    }
-                    if (headBone != null && headBone.position.y < 0.12f)
-                    {
-                        mPos.y += Mathf.Min(0.65f, 0.12f - headBone.position.y) * gWeight;
-                        modelRoot.localPosition = mPos;
-                    }
-                }
-                else
-                {
-                    float lowSoleY = GetLowestSoleWorldY();
-                    bool isLeaping = CurrentMove == MoveId.RollForward || CurrentMove == MoveId.RollBack
-                        || CurrentMove == MoveId.ThrowForward || CurrentMove == MoveId.ThrowBack
-                        || CurrentMove == MoveId.KickUp || CurrentMove == MoveId.MonkeyAscensionPlunge
-                        || CurrentMove == MoveId.MonkeyHeavenlyPillar || CurrentMove == MoveId.EmperorBeastJump
-                        || (Hero == HeroId.SunDeng && (CurrentMove == MoveId.Heavy || CurrentMove == MoveId.WeaponBack || CurrentMove == MoveId.Phase2Ultimate))
-                        || (IsBeastForm && (CurrentMove == MoveId.KickForward || CurrentMove == MoveId.WeaponUp || CurrentMove == MoveId.Phase2Ultimate));
-
-                    if (!isLeaping && !introPoseActive)
-                    {
-                        float rawDelta = Mathf.Clamp(0.002f - lowSoleY, -0.22f, 0.55f);
-                        float downWeight = Mathf.Clamp01(1f - Mathf.InverseLerp(0.02f, 0.06f, transform.position.y));
-                        float deltaY = rawDelta * (rawDelta < 0f ? downWeight : gWeight);
-                        mPos.y += deltaY;
-                        modelRoot.localPosition = mPos;
-                    }
-                    else if (lowSoleY < 0.002f)
-                    {
-                        mPos.y += Mathf.Min(0.85f, 0.002f - lowSoleY) * gWeight;
-                        modelRoot.localPosition = mPos;
-                    }
-
-                    if (pelvisBone != null && pelvisBone.position.y < 0.14f)
-                    {
-                        mPos.y += Mathf.Min(0.65f, 0.14f - pelvisBone.position.y) * gWeight;
-                        modelRoot.localPosition = mPos;
-                    }
-                    if (headBone != null && headBone.position.y < 0.16f)
-                    {
-                        mPos.y += Mathf.Min(0.65f, 0.16f - headBone.position.y) * gWeight;
-                        modelRoot.localPosition = mPos;
-                    }
-                }
-            }
-
-            // 6a-2. 755 15-Node XPBD Articulated Ragdoll during Knockdown / KO Collapse (replaces bowling-pin fall, blends cleanly into getup!)
+            // 6a-2. 755 15-Node XPBD Articulated Ragdoll during Knockdown / KO Collapse (runs BEFORE floor clamp so boots NEVER sink underground!)
             if (isDownOrDefeated && !introPoseActive && !IsGrappleVictim)
             {
                 bool isGetupNow = KnockdownTicks > 0 && KnockdownTicks <= 22 && !IsDefeatedNow;
@@ -3252,6 +3169,88 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                         facingSign: Facing,
                         hitStopFrozen: hitStopFrozenNow);
                 }
+            }
+
+            // Smooth ground-clamp blend across Y = 0.02..0.22m (eliminates 42cm knockdown-bounce teleport pop!)
+            float gWeight = IsMonkeyPerched ? 0f : Mathf.Clamp01(1f - Mathf.InverseLerp(0.02f, 0.22f, transform.position.y));
+            if (isDownOrDefeated && !IsMonkeyPerched)
+            {
+                // REAL GROUNDED KNOCKDOWN / KO PRONE:
+                // Settle prone bodies flush to the courtyard stone while strictly guaranteeing boots/ankles NEVER penetrate below Y = -0.045m!
+                bool flatPronePhase = (IsDefeatedNow && koFallProgress >= 0.55f)
+                    || (KnockdownTicks > 20 && (KnockdownInitialTicks - KnockdownTicks) >= 14);
+                float kdSoleY = GetLowestSoleWorldY();
+                if (gWeight > 0.001f && flatPronePhase && pelvisBone != null && pelvisBone.position.y > 0.34f)
+                {
+                    float maxSafeDrop = Mathf.Max(0f, kdSoleY + 0.04f);
+                    float drop = Mathf.Min(maxSafeDrop, Mathf.Min(0.42f, pelvisBone.position.y - 0.24f)) * gWeight;
+                    if (drop > 0f)
+                    {
+                        mPos.y -= drop;
+                        modelRoot.localPosition = mPos;
+                        kdSoleY -= drop;
+                    }
+                }
+                float minAllowedKdSole = flatPronePhase ? -0.042f : -0.015f;
+                if (kdSoleY < minAllowedKdSole)
+                {
+                    // Unconditional anti-underground safety lift (protects boots even during mid-air ragdoll tumble/bounce!)
+                    float lift = Mathf.Min(1.25f, minAllowedKdSole - kdSoleY);
+                    mPos.y += lift;
+                    modelRoot.localPosition = mPos;
+                }
+                if (gWeight > 0.001f)
+                {
+                    if (pelvisBone != null && pelvisBone.position.y < 0.09f)
+                    {
+                        mPos.y += Mathf.Min(0.65f, 0.09f - pelvisBone.position.y) * gWeight;
+                        modelRoot.localPosition = mPos;
+                    }
+                    if (headBone != null && headBone.position.y < 0.12f)
+                    {
+                        mPos.y += Mathf.Min(0.65f, 0.12f - headBone.position.y) * gWeight;
+                        modelRoot.localPosition = mPos;
+                    }
+                }
+            }
+            else if (gWeight > 0.001f)
+            {
+                float lowSoleY = GetLowestSoleWorldY();
+                bool isLeaping = CurrentMove == MoveId.RollForward || CurrentMove == MoveId.RollBack
+                    || CurrentMove == MoveId.ThrowForward || CurrentMove == MoveId.ThrowBack
+                    || CurrentMove == MoveId.KickUp || CurrentMove == MoveId.MonkeyAscensionPlunge
+                    || CurrentMove == MoveId.MonkeyHeavenlyPillar || CurrentMove == MoveId.EmperorBeastJump
+                    || (Hero == HeroId.SunDeng && (CurrentMove == MoveId.Heavy || CurrentMove == MoveId.WeaponBack || CurrentMove == MoveId.Phase2Ultimate))
+                    || (IsBeastForm && (CurrentMove == MoveId.KickForward || CurrentMove == MoveId.WeaponUp || CurrentMove == MoveId.Phase2Ultimate));
+
+                if (!isLeaping && !introPoseActive)
+                {
+                    float rawDelta = Mathf.Clamp(0.002f - lowSoleY, -0.22f, 0.55f);
+                    float downWeight = Mathf.Clamp01(1f - Mathf.InverseLerp(0.02f, 0.06f, transform.position.y));
+                    float deltaY = rawDelta * (rawDelta < 0f ? downWeight : gWeight);
+                    mPos.y += deltaY;
+                    modelRoot.localPosition = mPos;
+                }
+                else if (lowSoleY < 0.002f)
+                {
+                    mPos.y += Mathf.Min(0.85f, 0.002f - lowSoleY) * gWeight;
+                    modelRoot.localPosition = mPos;
+                }
+
+                if (pelvisBone != null && pelvisBone.position.y < 0.14f)
+                {
+                    mPos.y += Mathf.Min(0.65f, 0.14f - pelvisBone.position.y) * gWeight;
+                    modelRoot.localPosition = mPos;
+                }
+                if (headBone != null && headBone.position.y < 0.16f)
+                {
+                    mPos.y += Mathf.Min(0.65f, 0.16f - headBone.position.y) * gWeight;
+                    modelRoot.localPosition = mPos;
+                }
+            }
+
+            if (!isDownOrDefeated && !introPoseActive && !IsGrappleVictim)
+            {
                 // 6a-3. Bipedal Two-Bone Leg Grounding & Stance-Foot World-X Lock IK
                 ApplyBipedalFootGroundingIK(isDownOrDefeated);
                 // Capture kinematic bone velocities for seamless zero-pop ragdoll handoff on future impacts!
@@ -3327,7 +3326,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 {
                     int idx = r * CapeCols + c;
                     float sx = c - 1; // -1, 0, +1
-                    var bGo = new GameObject($"SF4_XuXiao_Cape_{r}_{c}");
+                    string boneName = (r == 0 && c == 1) ? "SF4_XuXiao_Cape_0" : $"SF4_XuXiao_Cape_{r}_{c}";
+                    var bGo = new GameObject(boneName);
                     bGo.transform.SetParent(paladinCapeGo.transform, false);
                     bGo.transform.localPosition = new Vector3(sx * halfW * 0.82f, -r * segLen, -r * 0.045f);
                     bGo.transform.localRotation = Quaternion.identity;
