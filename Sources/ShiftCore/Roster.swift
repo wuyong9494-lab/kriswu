@@ -387,11 +387,33 @@ public enum GroupNotes {
         return (work, caution.isEmpty ? nil : caution)
     }
 
-    /// 显示用：一条一行。网站上用「●」隔开的拆开（前面加「•」），「上午可做：/下午可做：/晚上可做：」及句号/空格后的「2.」「②」另起一行；
+    /// 判断一行是否为分组小标题（如「下午可做：」「新星规划：」「常规工作：」），不带项目符号且以冒号结尾
+    public static func isSectionHeader(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, !t.hasPrefix("•"), !t.hasPrefix("●"),
+              t.hasSuffix("：") || t.hasSuffix(":") else { return false }
+        let title = String(t.dropLast()).trimmingCharacters(in: .whitespaces)
+        guard title.count >= 2 && title.count <= 14 else { return false }
+        return title.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+    }
+
+    /// 显示用：一条一行。网站上用「●」隔开的拆开（前面加「•」），
+    /// 「上午可做：/下午可做：/新星规划：」等分组小标题及句号/空格后的「2.」「②」另起一行；
     /// 清理删除线移除后遗留的行首孤立「/」，「08/10」「9.5」这类日期和小数不拆
     public static func displayLines(_ text: String) -> [String] {
         var t = text.replacingOccurrences(of: #"\s*[●•]+\s*"#, with: "\n• ", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"(?<=[^\n])\s*(?=(?:上午|下午|晚上|夜间|当日)(?:可做|工作|重点)?[：:])"#, with: "\n", options: .regularExpression)
+        // 1. 常见中文分组小标题（无论前文有无空格、后文有无项目符号，如「下午可做：」「新星规划：」「专项任务：」）一律另起一行
+        t = t.replacingOccurrences(
+            of: #"(?<=[^\n•●\s])[ \t]*(?=(?:(?:上午|下午|晚上|夜间|当日|今日|明日|本周)(?:可做|工作|重点|任务|事项|安排)?|(?:新星|老星|常规|专项|应急|日常|长期|临时|测控|数传|轨道|任务|重点|测试|值守|巡检|监控|保障|其他|其余|补充|后续)(?:规划|工作|任务|事项|重点|保障|测试|安排|内容|说明|要求|可做))[：:])"#,
+            with: "\n",
+            options: .regularExpression
+        )
+        // 2. 任意挂在行尾、紧跟在下一条换行前的中文小标题（如「• E01/E02/E03/E04 XX规划：\n• ...」）独立成行
+        t = t.replacingOccurrences(
+            of: #"(?<=[^\n•●])[ \t]+(?=\p{Han}[\p{Han}A-Za-z0-9（）()]{1,11}[：:][ \t]*(?:\n|$))"#,
+            with: "\n",
+            options: .regularExpression
+        )
         t = t.replacingOccurrences(of: #"(?<=[。；;！!])\s*(?=\d{1,2}[.．、](?!\d)|[①-⑳])"#, with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: #"[ \t]+(?=\d{1,2}[.．、](?!\d)|[①-⑳])"#, with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: #"(?<=\S)(?=[①-⑳])"#, with: "\n", options: .regularExpression)

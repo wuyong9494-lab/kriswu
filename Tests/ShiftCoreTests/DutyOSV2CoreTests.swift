@@ -152,6 +152,28 @@ final class DutyOSV2CoreTests: XCTestCase {
         XCTAssertTrue(diff.contains(where: { $0.kind == .changed && $0.text.contains("03") && ($0.previous?.contains("02") ?? false) }))
         XCTAssertTrue(diff.contains(where: { $0.kind == .added && $0.text.contains("09星") }))
         XCTAssertTrue(diff.contains(where: { $0.kind == .removed && $0.text.contains("老报表") }))
+
+        // 4. 分组小标题（如「新星规划：」「常规规划：」）绝不粘连在上一条卫星列表行尾，必须独立成行且同步拆分待办清单
+        let rawGroupD = "下午可做：●JLGF07D01/D02/D03/D04●E01/E02/E03/E04 新星规划：●JLGF07F01/02/03/04/05/06/07/08"
+        XCTAssertEqual(GroupNotes.displayLines(rawGroupD), [
+            "下午可做：",
+            "• JLGF07D01/D02/D03/D04",
+            "• E01/E02/E03/E04",
+            "新星规划：",
+            "• JLGF07F01/02/03/04/05/06/07/08",
+        ])
+        let gluedNoSpace = "下午可做：●E01/E02/E03/E04新星规划：●JLGF07F01/02"
+        XCTAssertEqual(GroupNotes.displayLines(gluedNoSpace), [
+            "下午可做：",
+            "• E01/E02/E03/E04",
+            "新星规划：",
+            "• JLGF07F01/02",
+        ])
+        XCTAssertEqual(TaskList.items(from: rawGroupD), [
+            "下午可做 · JLGF07D01/D02/D03/D04",
+            "下午可做 · E01/E02/E03/E04",
+            "新星规划 · JLGF07F01/02/03/04/05/06/07/08",
+        ])
     }
 
     func testProvenanceMergeAndNextHotMinInterval() {

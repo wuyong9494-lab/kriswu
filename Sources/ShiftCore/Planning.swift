@@ -217,17 +217,33 @@ public enum TaskList {
     private static let numbering = try! NSRegularExpression(pattern: #"^\s*(?:[•●]\s*)?(?:\d+|[一二三四五六七八九十]+)\s*[、.．)）:：]\s*"#)
 
     public static func items(from note: String) -> [String] {
-        // 注意事项不是要做的事，不进清单；先按行，行里再按「；」「。」分
-        let pieces = GroupNotes.split(note).work.components(separatedBy: CharacterSet.newlines)
-            .flatMap { $0.split(whereSeparator: { "；;。".contains($0) }).map(String.init) }
-        return pieces.compactMap { raw in
-            let ns = raw as NSString
-            let stripped = numbering.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: ns.length), withTemplate: "")
-            let t = stripped
-                .replacingOccurrences(of: #"^[•●/／]+\s*"#, with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "，,")))
-            return t.isEmpty ? nil : t
+        // 注意事项不是要做的事，不进清单；先复用 GroupNotes.displayLines 拆开「●」与「新星规划：」等分组小标题，再按「；」「。」细分
+        let lines = GroupNotes.displayLines(GroupNotes.split(note).work)
+        var out: [String] = []
+        var activeSection: String?
+        for line in lines {
+            if GroupNotes.isSectionHeader(line) {
+                let header = String(line.trimmingCharacters(in: .whitespaces).dropLast())
+                    .trimmingCharacters(in: .whitespaces)
+                activeSection = header.isEmpty ? nil : header
+                continue
+            }
+            let pieces = line.split(whereSeparator: { "；;。".contains($0) }).map(String.init)
+            for raw in pieces {
+                let ns = raw as NSString
+                let stripped = numbering.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+                let t = stripped
+                    .replacingOccurrences(of: #"^[•●/／]+\s*"#, with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "，,")))
+                guard !t.isEmpty else { continue }
+                if let sec = activeSection {
+                    out.append("\(sec) · \(t)")
+                } else {
+                    out.append(t)
+                }
+            }
         }
+        return out
     }
 
     /// 内容稳定键：避免网站在顶部插入一条或调整顺序导致已勾选事项错位。

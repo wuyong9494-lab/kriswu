@@ -17,7 +17,7 @@ struct GroupNoteView: View {
     var onDarkCard: Bool = false
     @State private var expanded = false
 
-    private static let workPreview = 4
+    private static let workPreview = 6
     private static let cautionPreview = 2
 
     init(
@@ -67,8 +67,16 @@ struct GroupNoteView: View {
         }()
 
         let hasActualDiff = showDiff && (workDiffs.contains { $0.kind != .unchanged } || cautionDiffs.contains { $0.kind != .unchanged })
-        let long = workDiffs.count > Self.workPreview || cautionDiffs.count > Self.cautionPreview
-        let shownWork = expanded ? workDiffs : Array(workDiffs.prefix(Self.workPreview))
+        let workPreviewCount: Int = {
+            let base = min(workDiffs.count, Self.workPreview)
+            // 避免预览刚好截在「新星规划：」这种分组标题行，顺带多展示下面 1 条或收掉孤立标题
+            if base > 0, base < workDiffs.count, GroupNotes.isSectionHeader(workDiffs[base - 1].text) {
+                return min(workDiffs.count, base + 1)
+            }
+            return base
+        }()
+        let long = workDiffs.count > workPreviewCount || cautionDiffs.count > Self.cautionPreview
+        let shownWork = expanded ? workDiffs : Array(workDiffs.prefix(workPreviewCount))
         let shownCaution = expanded ? cautionDiffs : Array(cautionDiffs.prefix(Self.cautionPreview))
 
         VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -113,11 +121,13 @@ struct GroupNoteView: View {
 
     private func diffLines(_ items: [GroupNoteDiffLine]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+            ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                let isHeader = GroupNotes.isSectionHeader(item.text)
                 switch item.kind {
                 case .unchanged:
                     Text(item.text)
-                        .font(DS.Font.body)
+                        .font(isHeader ? DS.Font.body.weight(.semibold) : DS.Font.body)
+                        .padding(.top, isHeader && idx > 0 ? 4 : 0)
                         .fixedSize(horizontal: false, vertical: true)
                 case .added:
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
