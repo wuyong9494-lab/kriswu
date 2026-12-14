@@ -194,7 +194,7 @@ namespace BladeRift.SF4
                     liftGammaGain.gain.Override(new Vector4(0.98f, 1.01f, 1.03f, 0.000f));
                     break;
                 case StageThemeId.CrimsonCliff:
-                    stageBaseExposure = -0.08f;
+                    stageBaseExposure = -0.02f;
                     splitToning.shadows.Override(new Color(0.36f, 0.34f, 0.48f, 1f));
                     splitToning.highlights.Override(new Color(0.92f, 0.68f, 0.44f, 1f));
                     splitToning.balance.Override(2f);
@@ -687,8 +687,8 @@ namespace BladeRift.SF4
             }
             if (keySunLight != null)
             {
-                // Crisp 34% sun floor in Shadow World: moody dramatic indigo stage where glowing steel & heroes pop cleanly!
-                float targetSun = Mathf.Lerp(baseKeySunIntensity, baseKeySunIntensity * 0.34f, shadowWorldBlend);
+                // Crisp 38% sun floor in Shadow World: moody dramatic indigo stage where glowing steel & heroes pop cleanly!
+                float targetSun = Mathf.Lerp(baseKeySunIntensity, baseKeySunIntensity * 0.38f, shadowWorldBlend);
                 if (Mathf.Abs(targetSun - lastKeySunIntensity) > 0.005f)
                 {
                     lastKeySunIntensity = targetSun;
@@ -735,7 +735,7 @@ namespace BladeRift.SF4
             Color nextVigCol = Color.Lerp(baseVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
             float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -84f, starkW);
             float nextCon = 14f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 42f;
-            float nextExp = stageBaseExposure - shadowWorldBlend * 0.16f + impactPulse * 0.12f;
+            float nextExp = stageBaseExposure - shadowWorldBlend * 0.12f + impactPulse * 0.12f;
 
             if (bloom != null)
             {

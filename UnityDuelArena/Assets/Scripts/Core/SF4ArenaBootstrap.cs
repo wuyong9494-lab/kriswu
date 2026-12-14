@@ -320,19 +320,19 @@ namespace BladeRift.SF4
                     RenderSettings.fogDensity = 0.012f;
                     break;
                 case StageThemeId.CrimsonCliff:
-                    // Balanced Tsushima Sunset Cliff: rich golden-amber front-3/4 key + twilight-indigo shadows without highlight clipping!
+                    // Balanced Tsushima Sunset Cliff: rich golden-amber front-3/4 key + luminous plum-twilight shadows (zero crush, zero clip!)
                     if (sun != null)
                     {
                         sun.transform.rotation = Quaternion.Euler(30f, 38f, 0f);
                         sun.color = new Color(1.00f, 0.78f, 0.52f);
-                        sun.intensity = 1.75f;
-                        sun.shadowStrength = 0.74f;
+                        sun.intensity = 1.88f;
+                        sun.shadowStrength = 0.72f;
                     }
-                    RenderSettings.ambientSkyColor = new Color(0.21f, 0.17f, 0.26f);
-                    RenderSettings.ambientEquatorColor = new Color(0.20f, 0.14f, 0.12f);
-                    RenderSettings.ambientGroundColor = new Color(0.10f, 0.07f, 0.065f);
-                    if (cam != null) cam.backgroundColor = new Color(0.12f, 0.05f, 0.05f, 1f);
-                    RenderSettings.fogColor = new Color(0.24f, 0.11f, 0.09f, 1f);
+                    RenderSettings.ambientSkyColor = new Color(0.26f, 0.21f, 0.31f);
+                    RenderSettings.ambientEquatorColor = new Color(0.24f, 0.17f, 0.15f);
+                    RenderSettings.ambientGroundColor = new Color(0.12f, 0.09f, 0.08f);
+                    if (cam != null) cam.backgroundColor = new Color(0.14f, 0.06f, 0.06f, 1f);
+                    RenderSettings.fogColor = new Color(0.28f, 0.14f, 0.11f, 1f);
                     RenderSettings.fogDensity = 0.010f;
                     break;
                 case StageThemeId.FrostBridge:
@@ -341,7 +341,7 @@ namespace BladeRift.SF4
                     {
                         sun.transform.rotation = Quaternion.Euler(38f, -32f, 0f);
                         sun.color = new Color(0.94f, 0.97f, 1.00f);
-                        sun.intensity = 1.55f;
+                        sun.intensity = 1.48f;
                         sun.shadowStrength = 0.72f;
                     }
                     RenderSettings.ambientSkyColor = new Color(0.16f, 0.23f, 0.33f);
