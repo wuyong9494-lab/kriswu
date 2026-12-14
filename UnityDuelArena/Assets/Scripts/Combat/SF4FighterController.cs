@@ -2340,14 +2340,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             if (hitStopFrozen)
             {
-                tremorPhase += dt * 188.5f; // Crisp 60Hz alternating vibro-jitter!
+                tremorPhase += dt * 188.49556f; // Exact pi rad/frame at 60Hz -> Cos(k*pi) alternates -1/+1 cleanly!
                 bool isVictimHit = StunTicks > 0 || DizzyTicks > 0 || KnockdownTicks > 0 || IsDefeatedNow;
                 // GOTY Sprint 1 HitStop 60Hz Vibro-Jitter: crisp decaying ±1.5cm alternating bone recoil during freeze frames!
                 if (hitJitterAmp > 0.0005f)
                 {
                     hitJitterTime += dt;
                     float env = Mathf.Exp(-hitJitterTime * 6.5f);
-                    float alt = Mathf.Sin(tremorPhase);
+                    float alt = Mathf.Cos(tremorPhase);
                     float jx = hitJitterDir * hitJitterAmp * env * (0.45f + 0.55f * alt);
                     float jy = hitJitterAmp * 0.30f * env * Mathf.Sin(tremorPhase * 1.73f + 0.6f);
                     float jz = isVictimHit ? (0.015f * env * alt) : 0f;
@@ -2357,7 +2357,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 {
                     hitJitterTime += dt;
                     float env = Mathf.Exp(-hitJitterTime * 7.2f);
-                    float alt = Mathf.Sin(tremorPhase);
+                    float alt = Mathf.Cos(tremorPhase);
                     CurrentJitterOffset = new Vector3(alt * 0.015f * env, 0f, -alt * 0.012f * env);
                 }
                 else
@@ -3142,7 +3142,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
             else
             {
-                tremorWorldX = hitStopFrozenNow ? Mathf.Sin(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
+                tremorWorldX = hitStopFrozenNow ? Mathf.Cos(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
             }
             float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
             float landDrop = (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim) ? physicsRig.LandingPelvisDropY : 0f;

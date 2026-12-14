@@ -3273,6 +3273,7 @@ p2Burnout = burnoutTicks[1] > 0,
             }
             else if (f.StunTicks > 0 || f.DizzyTicks > 0)
             {
+                if (f.DizzyTicks > 0) f.IsGuarding = false;
                 // Plan C + GOTY Sprint 1: 影爆解围 (Shadow Burst — Guard + Shadow while in hitstun OR Posture Break, costs 60 energy!)
                 if (!f.IsGuarding && !f.ShadowBurstUsed && input.guardHeld && input.shadowPressed
                     && f.Energy >= ShadowBurstCost && !AnyChoreographyActive)
@@ -5869,7 +5870,7 @@ return false;
 bool cornerWallSplat = riftImpactArmed[atkIdx] && Mathf.Abs(def.transform.position.x) >= ArenaHalfWidth - 0.92f;
 if (cornerWallSplat) breaksBlockNow = true;
             // Standard Block / Chip Damage / Guard Break check!
-            if (!breaksBlockNow && def.IsGuarding && !passiveBroken && !lowBeatsStandingGuard && !airOverheadBeatsCrouch)
+            if (!breaksBlockNow && def.IsGuarding && def.DizzyTicks == 0 && !passiveBroken && !lowBeatsStandingGuard && !airOverheadBeatsCrouch)
             {
                 moveBlockedLast[atkIdx] = true;
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
