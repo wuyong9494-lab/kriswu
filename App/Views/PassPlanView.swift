@@ -59,7 +59,8 @@ struct PassPlanView: View {
     @State private var problem: String?
     @State private var scanning = false
     @State private var showingCamera = false
-    @State private var pickedPhoto: PhotosPickerItem?
+    @State private var showingBurstCamera = false
+    @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var lastCloudImage: UIImage?
     @State private var capturedPages: [UIImage] = []
     @State private var pendingPhoto: PendingPhoto?
@@ -109,8 +110,15 @@ struct PassPlanView: View {
     }
 
     private enum PendingPhoto {
-        case album(PhotosPickerItem)
+        case album([PhotosPickerItem])
         case capture([UIImage])
+
+        var count: Int {
+            switch self {
+            case .album(let items): return items.count
+            case .capture(let images): return images.count
+            }
+        }
     }
 
     private struct RenderInput: Equatable {
@@ -277,7 +285,7 @@ struct PassPlanView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("数传计划识别")
                         .font(DS.Font.headline)
-                    Text(usingCloud ? "当前：DeepSeek AI 识别（复杂表格更准）" : "当前：本机离线识别（无需 API Key）")
+                    Text(usingCloud ? "当前：DeepSeek 高精 OCR + AI 校验" : "当前：本机离线识别（无需 API Key）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -306,7 +314,7 @@ struct PassPlanView: View {
                 .disabled(reading)
             }
 
-            // 两大核心主按钮：原相机拍照 + 从相册选图
+            // 两大核心主按钮：系统原相机拍照 + 从相册单选/连选多张
             let captureLayout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: DS.Space.s)) : AnyLayout(HStackLayout(spacing: DS.Space.s))
             captureLayout {
                 Button {
@@ -325,7 +333,7 @@ struct PassPlanView: View {
                         }
                         Text("原相机拍照")
                             .font(.headline.weight(.bold))
-                        Text("直接调用系统相机拍摄")
+                        Text("调用 iOS 原生相机 · 自动微距")
                             .font(.caption)
                             .opacity(0.88)
                             .lineLimit(1)
@@ -344,7 +352,7 @@ struct PassPlanView: View {
                 .disabled(reading)
                 .accessibilityIdentifier("passplan.capture.camera")
 
-                PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                PhotosPicker(selection: $pickedPhotos, maxSelectionCount: 12, matching: .images) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Image(systemName: "photo.on.rectangle.angled")
@@ -355,7 +363,7 @@ struct PassPlanView: View {
                         Text("从相册选图")
                             .font(.headline.weight(.bold))
                             .foregroundStyle(.primary)
-                        Text("选取已拍照片或截图")
+                        Text("支持单张或按顺序连选多张")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -374,9 +382,15 @@ struct PassPlanView: View {
                 .accessibilityIdentifier("passplan.capture.album")
             }
 
-            // 辅助功能 2×2 轻量网格（文档扫描可选，不再强制）
+            // 辅助功能轻量网格（保留连续快拍、文档扫描、Excel、粘贴表格与地面站配置）
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: DS.Space.xs), count: typeSize.isAccessibilitySize ? 1 : 2),
                       spacing: DS.Space.xs) {
+                secondaryActionPill(title: "多张连拍", icon: "camera.on.rectangle.fill", tint: DS.Palette.accent) {
+                    startBurstCapture()
+                }
+                .disabled(reading)
+                .accessibilityIdentifier("passplan.capture.burst")
+
                 secondaryActionPill(title: "文档扫描", icon: "doc.viewfinder", tint: DS.Palette.info) {
                     startCapture(useDocumentScanner: true)
                 }
@@ -1319,20 +1333,34 @@ struct PassPlanView: View {
                     .ignoresSafeArea()
             }
             .fullScreenCover(isPresented: $showingCamera, onDismiss: handleCapturedPhotoDismiss) {
+                CameraPicker { image in capturedPages.append(image) }
+                    .ignoresSafeArea()
+            }
+            .fullScreenCover(isPresented: $showingBurstCamera, onDismiss: handleCapturedPhotoDismiss) {
                 PassPlanBurstCameraView { pages in acceptCapturedPages(pages) }
             }
-            .onChange(of: pickedPhoto) { item in
-                guard let item else { return }
-                pickedPhoto = nil
+            .onChange(of: pickedPhotos) { items in
+                guard !items.isEmpty else { return }
+                pickedPhotos = []
                 guard !reading else { return }
-                handleSelectedAlbumItem(item)
+                handleSelectedAlbumItems(items)
             }
-            .confirmationDialog("选择这批照片的识别方式", isPresented: $confirmingCloudPhoto, titleVisibility: .visible) {
-                Button("用 DeepSeek AI 按顺序批量识别") { processCloudPhoto() }
+            .confirmationDialog(
+                "已准备 \(pendingPhoto?.count ?? 0) 张照片，选择识别方式",
+                isPresented: $confirmingCloudPhoto,
+                titleVisibility: .visible
+            ) {
+                Button("用 DeepSeek 高精 OCR + AI 识别（\(pendingPhoto?.count ?? 0) 张）") { processCloudPhoto() }
+                if case .capture = pendingPhoto {
+                    Button("继续用原相机拍下一张（已拍 \(pendingPhoto?.count ?? 0) 张）") { continueNativeCameraCapture() }
+                }
                 Button("改用本机离线识别（不联网）") { processLocalPendingPhoto() }
-                Button("取消", role: .cancel) { pendingPhoto = nil }
+                Button("取消", role: .cancel) {
+                    pendingPhoto = nil
+                    capturedPages = []
+                }
             } message: {
-                Text("选择 DeepSeek AI 会按拍摄顺序逐张识别并沿用首张表头与智能去重；也可直接用本机离线识别，识别后都支持逐条核对。")
+                Text("DeepSeek 模式先调用官方高精 OCR 逐字读取全分辨率中文与表格，再结合原图和地面站词表复核应急角标与黄色警告；长表格也可继续用原相机拍下一页。")
             }
     }
 
@@ -1415,7 +1443,7 @@ struct PassPlanView: View {
         }
     }
 
-    // MARK: - 拍照与选图流程（默认原相机，不强制扫描，无 Key 也可离线识别）
+    // MARK: - 拍照与选图流程（默认 iOS 系统原相机，不强制扫描，支持多页与相册连选）
 
     private func startCapture(useDocumentScanner: Bool = false) {
         guard !reading else { return }
@@ -1424,6 +1452,24 @@ struct PassPlanView: View {
         if useDocumentScanner && DocumentScanner.isSupported {
             scanning = true
         } else {
+            showingCamera = true
+        }
+    }
+
+    private func startBurstCapture() {
+        guard !reading else { return }
+        capturedPages = []
+        problem = nil
+        showingBurstCamera = true
+    }
+
+    private func continueNativeCameraCapture() {
+        if case .capture(let existing) = pendingPhoto {
+            capturedPages = existing
+        }
+        pendingPhoto = nil
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 120_000_000)
             showingCamera = true
         }
     }
@@ -1446,13 +1492,14 @@ struct PassPlanView: View {
         }
     }
 
-    private func handleSelectedAlbumItem(_ item: PhotosPickerItem) {
+    private func handleSelectedAlbumItems(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
         loadCloudKeyStatus()
         if preferCloudRecognition && cloudKeyConfigured {
-            pendingPhoto = .album(item)
+            pendingPhoto = .album(items)
             confirmingCloudPhoto = true
         } else {
-            processLocalAlbumItem(item)
+            processLocalAlbumItems(items)
         }
     }
 
@@ -1464,24 +1511,44 @@ struct PassPlanView: View {
         }
     }
 
+    private static func stationGlossary(from rules: [PassPlan.OperatorRule]) -> [String] {
+        var seen = Set<String>()
+        var list: [String] = []
+        for rule in rules {
+            for candidate in [rule.name] + rule.prefixes + (rule.exactStations ?? []) {
+                let clean = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty, seen.insert(clean).inserted {
+                    list.append(clean)
+                }
+            }
+        }
+        return list
+    }
+
     private func processCloudPhoto() {
         guard let item = pendingPhoto else { return }
         pendingPhoto = nil
+        capturedPages = []
         guard let key = Keychain.get(.deepSeekPlanAPIKey), !key.isEmpty else {
             showingCloudKey = true
             problem = "请先设置 DeepSeek API Key，或切换到「本机离线」直接识别。"
             return
         }
+        let stationHints = Self.stationGlossary(from: rules)
         readBatch(fromDeepSeek: true) {
             let images: [UIImage]
             do {
                 switch item {
-                case .album(let selected):
-                    guard let bytes = try await selected.loadTransferable(type: Data.self),
-                          let selectedImage = UIImage(data: bytes) else {
-                        throw DeepSeekPlanPhoto.Failure.unreadable
+                case .album(let selectedItems):
+                    var loaded: [UIImage] = []
+                    for selected in selectedItems {
+                        if let bytes = try await selected.loadTransferable(type: Data.self),
+                           let selectedImage = UIImage(data: bytes) {
+                            loaded.append(selectedImage)
+                        }
                     }
-                    images = [selectedImage]
+                    guard !loaded.isEmpty else { throw DeepSeekPlanPhoto.Failure.unreadable }
+                    images = loaded
                 case .capture(let captured):
                     guard !captured.isEmpty else { throw DeepSeekPlanPhoto.Failure.unreadable }
                     images = captured
@@ -1500,13 +1567,23 @@ struct PassPlanView: View {
             }
             try Task.checkCancellation()
             readingStage = jpegs.count > 1
-                ? "正在按拍摄顺序批量识别 \(jpegs.count) 张（沿用首张表头 + 智能去重）…"
-                : "正在用 DeepSeek AI 识别…"
+                ? "正在用 DeepSeek 高精 OCR + AI 逐字识别 \(jpegs.count) 张（沿用表头 + 去重）…"
+                : "正在用 DeepSeek 高精 OCR + AI 逐字识别表格…"
             let readingResult: PassPlan.Reading
             if jpegs.count == 1 {
-                readingResult = try await DeepSeekPlanReader.read(imageData: jpegs[0], apiKey: key)
+                readingResult = try await DeepSeekPlanReader.read(
+                    imageData: jpegs[0],
+                    apiKey: key,
+                    knownStations: stationHints,
+                    useOCR: true
+                )
             } else {
-                readingResult = try await DeepSeekPlanReader.readBurst(imagesData: jpegs, apiKey: key)
+                readingResult = try await DeepSeekPlanReader.readBurst(
+                    imagesData: jpegs,
+                    apiKey: key,
+                    knownStations: stationHints,
+                    useOCR: true
+                )
             }
             lastCloudImage = nil
             return (readingResult, jpegs.first)
@@ -1516,24 +1593,34 @@ struct PassPlanView: View {
     private func processLocalPendingPhoto() {
         guard let item = pendingPhoto else { return }
         pendingPhoto = nil
+        capturedPages = []
         switch item {
-        case .album(let selected):
-            processLocalAlbumItem(selected)
+        case .album(let selectedItems):
+            processLocalAlbumItems(selectedItems)
         case .capture(let captured):
             processLocalPhotos(captured)
         }
     }
 
-    private func processLocalAlbumItem(_ item: PhotosPickerItem) {
+    private func processLocalAlbumItems(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
         readBatch(fromDeepSeek: false) {
             readingStage = "正在载入图片…"
-            guard let bytes = try await item.loadTransferable(type: Data.self),
-                  let image = UIImage(data: bytes) else {
+            var loaded: [UIImage] = []
+            for item in items {
+                if let bytes = try await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: bytes) {
+                    loaded.append(image)
+                }
+            }
+            guard !loaded.isEmpty else {
                 throw DeepSeekPlanPhoto.Failure.unreadable
             }
-            let pageData = DeepSeekPlanPhoto.jpegWithoutMetadata(image)
-            readingStage = "正在用本机离线视觉识别表格…"
-            let found = try await PlanReader.read(pages: [image], rules: rules)
+            let pageData = loaded.first.flatMap(DeepSeekPlanPhoto.jpegWithoutMetadata)
+            readingStage = loaded.count > 1
+                ? "正在按顺序离线识别 \(loaded.count) 张照片（沿用首张表头 + 智能去重）…"
+                : "正在用本机离线视觉识别表格…"
+            let found = try await PlanReader.read(pages: loaded, rules: rules)
             lastCloudImage = nil
             return (found, pageData)
         }

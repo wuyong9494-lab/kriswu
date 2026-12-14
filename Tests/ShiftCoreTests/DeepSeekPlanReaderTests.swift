@@ -169,12 +169,91 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         }
     }
 
+    func testOCRPlusVisionFusionUsesOfficialOCREndpointAndKnownStations() async throws {
+        final class Counter: @unchecked Sendable { var calls = 0 }
+        let counter = Counter()
+        let ocrJSON = """
+        \n\n{"id":"ocr-1","object":"ocr.result","created":1762790000,"purpose":"rich_layout_recognition","page_count":1,"pages":[{"index":0,"text":"<｜ref｜>table<｜/ref｜><｜box｜>[[10,20,980,900]]<｜/box｜>| 圈号 | 卫星ID | 卫星名称 | 地面站 | 数传开始时间 | 数传结束时间 |\\n| 201 | 0BO1 | 试验一号 | 航天驭星-喀什01 | 2026-11-23 09:06:12 | 2026-11-23 09:07:18 |","finish_reason":"stop"}]}
+        """
+        let chatTable = """
+        {"complete":true,"row_count":1,
+        "headers":["圈号","卫星ID","卫星名称","地面站","数传开始时间","数传结束时间"],
+        "rows":[{"cells":["201","0BO1","试验一号","航天驭星-喀什01","2026-11-23 09:06:12","2026-11-23 09:07:18"],
+        "uncertain":false,"emergency_badge":false,"warnings":[]}]}
+        """
+        let chatResponse = try Self.body(chatTable)
+        let result = try await DeepSeekPlanReader.read(
+            imageData: Self.jpeg,
+            apiKey: Self.key,
+            knownStations: ["航天驭星", "喀什", "密云"],
+            useOCR: true
+        ) { request in
+            counter.calls += 1
+            if counter.calls == 1 {
+                XCTAssertEqual(request.url?.absoluteString, "https://api.deepseek.com/v1/tools/ocr")
+                XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+                let bodyString = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+                let purposeRange = try XCTUnwrap(bodyString.range(of: "name=\"purpose\""))
+                let fileRange = try XCTUnwrap(bodyString.range(of: "name=\"file\""))
+                XCTAssertLessThan(purposeRange.lowerBound, fileRange.lowerBound, "purpose field must precede file field")
+                XCTAssertTrue(bodyString.contains("rich_layout_recognition"))
+                return (Data(ocrJSON.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+            } else {
+                XCTAssertEqual(request.url?.absoluteString, "https://api.deepseek.com/chat/completions")
+                let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+                XCTAssertEqual((payload?["thinking"] as? [String: String])?["type"], "enabled")
+                XCTAssertEqual(payload?["reasoning_effort"] as? String, "low")
+                let messages = payload?["messages"] as? [[String: Any]]
+                let content = messages?.first?["content"] as? [[String: Any]]
+                let prompt = content?.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String ?? ""
+                XCTAssertTrue(prompt.contains("航天驭星-喀什01"), "Cleaned OCR table text must be passed into chat prompt")
+                XCTAssertFalse(prompt.contains("<｜box｜>"), "OCR coordinate markers must be stripped")
+                XCTAssertTrue(prompt.contains("航天驭星、喀什、密云"), "Known station glossary must be passed for reference")
+                return (chatResponse, Self.http(200))
+            }
+        }
+        XCTAssertEqual(counter.calls, 2)
+        XCTAssertEqual(result.rows.count, 1)
+        XCTAssertEqual(result.rows.first?.station, "航天驭星-喀什01")
+    }
+
+    func testOCRFailureGracefullyFallsBackToVisionAndRetriesBlankJSON() async throws {
+        final class Counter: @unchecked Sendable { var calls = 0 }
+        let counter = Counter()
+        let blankResponse = try Self.body("   ")
+        let validResponse = try Self.body(Self.table)
+
+        let result = try await DeepSeekPlanReader.read(
+            imageData: Self.jpeg,
+            apiKey: Self.key,
+            useOCR: true
+        ) { request in
+            counter.calls += 1
+            if counter.calls == 1 {
+                // Simulate OCR gateway timeout JSON on HTTP 200
+                let err = #"{"error":{"message":"OCR did not finish in time","code":"gateway_timeout_error"}}"#
+                return (Data(err.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+            } else if counter.calls == 2 {
+                // Simulate DeepSeek JSON-mode blank-space response on thinking attempt
+                return (blankResponse, Self.http(200))
+            } else {
+                // Retry attempt must disable thinking and set temperature = 0
+                let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+                XCTAssertEqual((payload?["thinking"] as? [String: String])?["type"], "disabled")
+                XCTAssertEqual(payload?["temperature"] as? Double, 0.0)
+                return (validResponse, Self.http(200))
+            }
+        }
+        XCTAssertEqual(counter.calls, 3)
+        XCTAssertEqual(result.rows.count, 1)
+    }
+
     private static func body(_ content: String, finish: String = "stop") throws -> Data {
         try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": ["content": content]]]])
     }
 
-    private static func http(_ code: Int) -> HTTPURLResponse {
-        HTTPURLResponse(url: URL(string: "https://api.deepseek.com/chat/completions")!,
+    private static func http(_ code: Int, url: String = "https://api.deepseek.com/chat/completions") -> HTTPURLResponse {
+        HTTPURLResponse(url: URL(string: url)!,
                         statusCode: code, httpVersion: nil, headerFields: nil)!
     }
 }

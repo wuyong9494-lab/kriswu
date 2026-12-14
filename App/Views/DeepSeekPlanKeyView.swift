@@ -167,13 +167,14 @@ enum DeepSeekPlanPhoto {
     }
 
     /// Draw into a new buffer to apply EXIF orientation and exclude source metadata,
-    /// including GPS coordinates. Keep readable photo dimensions with a memory ceiling.
+    /// including GPS coordinates. Keep razor-sharp table text (up to 4096px long edge)
+    /// while staying well within DeepSeek OCR/Vision upload size caps on 48MP photos.
     @MainActor
     static func jpegWithoutMetadata(_ image: UIImage) -> Data? {
         let width = image.size.width * image.scale
         let height = image.size.height * image.scale
         guard width.isFinite, height.isFinite, width >= 1, height >= 1 else { return nil }
-        let factor = min(1, 8_000 / max(width, height), sqrt(24_000_000 / (width * height)))
+        let factor = min(1, 4_096 / max(width, height), sqrt(16_000_000 / (width * height)))
         let size = CGSize(width: max(1, (width * factor).rounded(.down)),
                           height: max(1, (height * factor).rounded(.down)))
         let format = UIGraphicsImageRendererFormat()
@@ -181,10 +182,18 @@ enum DeepSeekPlanPhoto {
         format.opaque = true
         format.preferredRange = .standard
         let rectangle = CGRect(origin: .zero, size: size)
-        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.96) {
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let render: (UIGraphicsImageRendererContext) -> Void = {
             $0.cgContext.setFillColor(UIColor.white.cgColor)
             $0.cgContext.fill(rectangle)
             image.draw(in: rectangle)
         }
+        for quality in [CGFloat(0.92), CGFloat(0.84), CGFloat(0.75)] {
+            let data = renderer.jpegData(withCompressionQuality: quality, actions: render)
+            if data.count <= 14 * 1024 * 1024 {
+                return data
+            }
+        }
+        return renderer.jpegData(withCompressionQuality: 0.68, actions: render)
     }
 }
