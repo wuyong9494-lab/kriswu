@@ -204,23 +204,26 @@ enum SyncService {
     }
 
     /// 用电脑版打开「值班查看」：读上面各组的工作内容，再点「上一周」往前翻 weeksBack 周读全员排班。
+    /// weeksBack == 0 时只读当前页的各组工作内容（2–4 秒完成），供下拉刷新与前台快刷使用。
     /// 网页背后的数据接口带日期参数时，也直接用接口取前几周，翻页失败也能拿到。
     @MainActor
     static func fetchDesktopGroupNotes(urlString: String, overrideURL: String, username: String, password: String,
-                                       reference: DayKey, matcher: ShiftMatcher, weeksBack: Int = 9) async -> DesktopNotes {
+                                       reference: DayKey, matcher: ShiftMatcher, weeksBack: Int = 9,
+                                       timeBudget: TimeInterval? = nil) async -> DesktopNotes {
         let custom = overrideURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let dutyURL = custom.isEmpty ? desktopDutyURL(from: urlString) : webURL(custom) else {
             return DesktopNotes(notes: [:], url: custom, reason: "网址不正确", pageText: "")
         }
         let history: ([CapturedRequest]) -> [CapturedRequest] = { captured in
-            historyRequests(in: captured, reference: reference, matcher: matcher, weeksBack: weeksBack)
+            weeksBack > 0 ? historyRequests(in: captured, reference: reference, matcher: matcher, weeksBack: weeksBack) : []
         }
         let page: WebPageLoader.Page
         do {
-            // 空标签 = 在打开的页面上直接翻页
+            // weeksBack == 0 时仅加载当前页（不翻页、不补抓历史周），几秒内即可拿回最新各组工作内容
             page = try await WebPageLoader.load(url: dutyURL, username: username, password: password,
-                                                extraTabs: [""], pager: weeksBack > 0 ? [(label: "上一周", steps: weeksBack)] : [],
-                                                afterTabs: history, desktop: true, replay: { _ in [] })
+                                                extraTabs: weeksBack > 0 ? [""] : [],
+                                                pager: weeksBack > 0 ? [(label: "上一周", steps: weeksBack)] : [],
+                                                afterTabs: history, desktop: true, timeBudget: timeBudget, replay: { _ in [] })
         } catch {
             return DesktopNotes(notes: [:], url: dutyURL.absoluteString, reason: "打不开：\(error.localizedDescription)", pageText: "")
         }
@@ -229,15 +232,26 @@ enum SyncService {
         var rest: [String: Int] = [:]
         var restByDay: [String: [DayKey: Int]] = [:]
         for html in [page.html] + page.extraHTML {
-            rest.merge(RosterExtractor.restBalances(HTMLText.toText(html), matcher: matcher)) { first, _ in first }
-            for (name, days) in RestBalanceHistory.fromTable(HTMLText.tablesOnly(html), reference: reference, matcher: matcher) {
-                restByDay[name, default: [:]].merge(days) { first, _ in first }
+            if weeksBack > 0 {
+                rest.merge(RosterExtractor.restBalances(HTMLText.toText(html), matcher: matcher)) { first, _ in first }
+                for (name, days) in RestBalanceHistory.fromTable(HTMLText.tablesOnly(html), reference: reference, matcher: matcher) {
+                    restByDay[name, default: [:]].merge(days) { first, _ in first }
+                }
+                RosterExtractor.merge(RosterExtractor.fromDesktopHTML(html, reference: reference, matcher: matcher), into: &roster)
             }
-            RosterExtractor.merge(RosterExtractor.fromDesktopHTML(html, reference: reference, matcher: matcher), into: &roster)
             if notes.isEmpty { notes = groupNotes(fromHTML: html, reference: reference) }
         }
-        for body in page.captured.map(\.body) + page.extraReplies {
-            RosterExtractor.merge(RosterExtractor.fromJSON(body, reference: reference, matcher: matcher), into: &roster)
+        let capturedBodies = page.captured.map(\.body) + page.extraReplies
+        if weeksBack > 0 {
+            for body in capturedBodies {
+                RosterExtractor.merge(RosterExtractor.fromJSON(body, reference: reference, matcher: matcher), into: &roster)
+            }
+        }
+        if notes.isEmpty {
+            for body in capturedBodies {
+                let jsonNotes = GroupNotes.fromJSON(body)
+                if !jsonNotes.isEmpty { notes.merge(jsonNotes) { _, n in n } }
+            }
         }
         // 周表每天一行，人名后的数字是那天的：现在的待休取今天及以前最近一天的，
         // 不取页面上第一个出现的（那是周一的旧数字，会把同步刚读到的新数字盖掉）

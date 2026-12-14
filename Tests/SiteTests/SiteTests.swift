@@ -142,4 +142,14 @@ final class SiteTests: XCTestCase {
         let everyone = Set(try await expected(.today).roster.keys)
         XCTAssertEqual(Set(result.roster.keys), everyone)
     }
+
+    func testDesktopNotesFastPathSkipsHistoryPager() async throws {
+        let result = await SyncService.fetchDesktopGroupNotes(
+            urlString: base + "#/mine", overrideURL: "", username: "zhangsan", password: "pw123",
+            reference: .today, matcher: matcher, weeksBack: 0, timeBudget: 15)
+        XCTAssertNil(result.reason, result.pageText)
+        XCTAssertEqual(Set(result.notes.keys), ["组A", "组B", "组C", "组D", "组E"])
+        XCTAssertTrue(result.roster.isEmpty, "weeksBack == 0 快刷不应翻页读全员排班")
+        XCTAssertTrue((result.notes["组A"] ?? "").contains("1.所有星做备份数传"))
+    }
 }

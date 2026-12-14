@@ -54,7 +54,15 @@ struct SiteView: View {
                 model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
                 openConfiguredSiteIfNeeded()
             }
-            .onChange(of: isSelected) { _ in openConfiguredSiteIfNeeded() }
+            .onChange(of: isSelected) { selected in
+                if selected {
+                    openConfiguredSiteIfNeeded()
+                } else if model.hasLoadedPage, store.canSync, store.settings.syncViaWeb,
+                          Date().timeIntervalSince(store.settings.lastDesktopNotesAttempt ?? .distantPast) > 60 {
+                    // 刚在「网站」页看过最新内容后切回「今天」：顺手快刷一遍最新各组工作内容
+                    Task { await store.readDesktopNotes(mayLogin: true, weeksBack: 0) }
+                }
+            }
             .onChange(of: store.settings.sourceURL) { _ in openConfiguredSiteIfNeeded() }
             .fullScreenCover(isPresented: $showingWebLogin) { WebLoginView() }
             .onChange(of: store.settings.sourceUsername) { user in

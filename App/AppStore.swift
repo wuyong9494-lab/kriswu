@@ -868,6 +868,11 @@ final class AppStore: ObservableObject {
             let ok = await self.performSync(full: full, userInitiated: userInitiated, input: input)
             // 被系统中途收回或已换了输入的不记，不把旧任务的消息记到新的账号或恢复的数据里。
             guard self.canContinueSync(input) else { return false }
+            if userInitiated && ok && full && input.syncViaWeb {
+                // 手动下拉刷新时顺带快刷一次电脑版当前页的各组工作内容（不翻历史周，约 2–4 秒），让前台卡片立刻同步网站最新改动
+                _ = await self.readDesktopNotes(mayLogin: true, weeksBack: 0)
+                guard self.canContinueSync(input) else { return false }
+            }
             let entry = SyncLogEntry(date: start, source: source, ok: ok,
                                      message: self.settings.lastSyncMessage ?? "", seconds: Int(Date().timeIntervalSince(start)))
             self.records.syncLog = Array(([entry] + self.records.syncLog).prefix(30))
@@ -1172,14 +1177,23 @@ final class AppStore: ObservableObject {
                     }
                 }
             }
-            // 手机版没有各组工作内容：打开 App 时每天用电脑版页面读一次（读不到不影响同步结果，过 1 小时再试）
+            // 手机版没有各组工作内容：
+            // 1) 手动下拉刷新时由 sync() 紧接着快刷一次当前页（weeksBack: 0，约 2–4 秒）；
+            // 2) 自动打开 App 同步时：每 20 小时翻一次 9 周历史排班 + 各组工作内容，其余时间超过 15 分钟自动快刷各组工作内容。
             let now = Date()
-            if full, settings.syncViaWeb,
-               now.timeIntervalSince(settings.lastDesktopNotesFetch ?? .distantPast) > 20 * 3600,
-               now.timeIntervalSince(settings.lastDesktopNotesAttempt ?? .distantPast) > 3600 {
-                // 同步结束后再单独读（约半分钟），不拖慢同步、不让快捷指令等它
-                settings.lastDesktopNotesAttempt = now
-                Task { [weak self] in await self?.readDesktopNotes(mayLogin: mayLogin) }
+            if !userInitiated, full, settings.syncViaWeb {
+                let lastHistory = settings.lastDesktopHistoryFetch ?? settings.lastDesktopNotesFetch ?? .distantPast
+                let lastAttempt = settings.lastDesktopNotesAttempt ?? .distantPast
+                if now.timeIntervalSince(lastHistory) > 20 * 3600,
+                   now.timeIntervalSince(lastAttempt) > 3600 {
+                    // 同步结束后再单独读（约半分钟），不拖慢同步、不让快捷指令等它
+                    settings.lastDesktopNotesAttempt = now
+                    Task { [weak self] in await self?.readDesktopNotes(mayLogin: mayLogin, weeksBack: 9) }
+                } else if now.timeIntervalSince(settings.lastDesktopNotesFetch ?? .distantPast) > 15 * 60,
+                          now.timeIntervalSince(lastAttempt) > 180 {
+                    settings.lastDesktopNotesAttempt = now
+                    Task { [weak self] in await self?.readDesktopNotes(mayLogin: mayLogin, weeksBack: 0) }
+                }
             }
             return true
         } catch {
@@ -1252,7 +1266,8 @@ final class AppStore: ObservableObject {
                                                      username: settings.sourceUsername,
                                                      password: mayLogin ? (Keychain.get(.sourcePassword) ?? "") : "",
                                                      reference: .today,
-                                                     matcher: matcher, weeksBack: weeksBack)
+                                                     matcher: matcher, weeksBack: weeksBack,
+                                                     timeBudget: weeksBack == 0 ? 15 : nil)
         }
         desktopFetch = { fetch.cancel() }
         let result = await fetch.value
@@ -1265,34 +1280,37 @@ final class AppStore: ObservableObject {
         desktopPageText = "网址：\(result.url)\n\n" + (result.pageText.isEmpty ? "（没有内容）" : result.pageText)
         // 读的这半分钟里如果开始了同步，等它做完再合并
         while isSyncing { try? await Task.sleep(nanoseconds: 500_000_000) }
-        var healthy = true
-        // 页面打不开、没登录上（不是改版）不比；翻的周数不同读到的天数也不同，分开比
-        if !(result.roster.isEmpty && result.reason != nil) {
-            healthy = await checkSyncHealth(result.roster, source: "desktop-\(weeksBack)", title: "电脑版页面")
-        }
-        if healthy {
-            let rosterBefore = roster
-            let publishedBefore = publishedDays
-            // 之前还没有哪种读取带过休息列（刚装、刚重置、刚恢复后第一次读电脑版）：读到的请假、休息都会像「新变动」，不提醒
-            let baseline = settings.nextSyncIsBaseline || rosterBefore.isEmpty || settings.leaveSources.isEmpty
-            // 读的途中同步过：电脑版数据比同步的旧，只合并不提醒（变动由同步提醒过了）
-            let stale = (settings.lastSync ?? .distantPast) > readStarted
-            let edits = mergeRoster(result.roster, source: "desktop")
-            if !baseline && !stale {
-                await notifyRosterEdits(edits, published: publishedBefore)
-                let days = Set(result.roster.values.flatMap(\.keys))
-                await recordTeamChanges(before: rosterBefore, days: days.intersection(publishedBefore))
+        if weeksBack > 0 {
+            var healthy = true
+            // 页面打不开、没登录上（不是改版）不比；翻的周数不同读到的天数也不同，分开比
+            if !(result.roster.isEmpty && result.reason != nil) {
+                healthy = await checkSyncHealth(result.roster, source: "desktop-\(weeksBack)", title: "电脑版页面")
             }
-        }
-        mergeRestHistory(result.restByDay)
-        await notifyRestWarnings()
-        await notifyDutyHeadsUp()
-        updateRestBalance(result.restBalance)
-        let days = Set(result.roster.values.flatMap(\.keys))
-        if let lo = days.min(), let hi = days.max() {
-            settings.desktopRosterMessage = "读到 \(result.roster.count) 人、\(days.count) 天（\(lo.dateText) – \(hi.dateText)）"
-        } else {
-            settings.desktopRosterMessage = "没读到全员排班（\(Date().formatted(date: .omitted, time: .shortened))）"
+            if healthy {
+                let rosterBefore = roster
+                let publishedBefore = publishedDays
+                // 之前还没有哪种读取带过休息列（刚装、刚重置、刚恢复后第一次读电脑版）：读到的请假、休息都会像「新变动」，不提醒
+                let baseline = settings.nextSyncIsBaseline || rosterBefore.isEmpty || settings.leaveSources.isEmpty
+                // 读的途中同步过：电脑版数据比同步的旧，只合并不提醒（变动由同步提醒过了）
+                let stale = (settings.lastSync ?? .distantPast) > readStarted
+                let edits = mergeRoster(result.roster, source: "desktop")
+                if !baseline && !stale {
+                    await notifyRosterEdits(edits, published: publishedBefore)
+                    let days = Set(result.roster.values.flatMap(\.keys))
+                    await recordTeamChanges(before: rosterBefore, days: days.intersection(publishedBefore))
+                }
+            }
+            mergeRestHistory(result.restByDay)
+            await notifyRestWarnings()
+            await notifyDutyHeadsUp()
+            updateRestBalance(result.restBalance)
+            let days = Set(result.roster.values.flatMap(\.keys))
+            if let lo = days.min(), let hi = days.max() {
+                settings.desktopRosterMessage = "读到 \(result.roster.count) 人、\(days.count) 天（\(lo.dateText) – \(hi.dateText)）"
+                settings.lastDesktopHistoryFetch = Date()
+            } else {
+                settings.desktopRosterMessage = "没读到全员排班（\(Date().formatted(date: .omitted, time: .shortened))）"
+            }
         }
         if result.notes.isEmpty {
             settings.desktopNotesMessage = "没读到（\(Date().formatted(date: .omitted, time: .shortened))）：\(result.reason ?? "没找到说明")"
@@ -1525,9 +1543,13 @@ final class AppStore: ObservableObject {
 
     /// 保存从电脑版页面读到的各组说明。
     func applyDesktopNotes(_ notes: [String: String]) async {
-        settings.desktopGroupNotes = notes
-        settings.lastDesktopNotesFetch = Date()
-        settings.desktopNotesMessage = "读到 \(notes.count) 个组：" + notes.keys.sorted().joined(separator: "、")
+        let changed = settings.desktopGroupNotes != notes
+        var updated = settings
+        updated.desktopGroupNotes = notes
+        updated.lastDesktopNotesFetch = Date()
+        updated.desktopNotesMessage = "读到 \(notes.count) 个组：" + notes.keys.sorted().joined(separator: "、")
+        settings = updated
+        if changed { dataRevision &+= 1 }
         await rescheduleNotifications()
     }
 
@@ -1564,13 +1586,22 @@ final class AppStore: ObservableObject {
                                matcher: matcher, isMe: isMe)
     }
 
-    /// 打开 App 时，距离上次同步超过 3 分钟就自动同步一次。
+    /// 打开 App 时，距离上次同步超过 3 分钟就自动同步一次；即使排班刚同步过，若各组工作内容超过 15 分钟未刷新也自动快刷一次。
     func syncIfStale() async {
         guard canSync else { return }
+        let now = Date()
         // 3 分钟内成功过不再同步；连续失败时隔得越来越久（2、4、8 分钟……最多 2 小时）；手动下拉不受影响
-        guard SyncPolicy.shouldAutoSync(now: Date(), lastSync: settings.lastSync, lastAttempt: settings.lastSyncAttempt,
-                                        failures: settings.syncFailureCount) else { return }
-        await sync(full: true)
+        if SyncPolicy.shouldAutoSync(now: now, lastSync: settings.lastSync, lastAttempt: settings.lastSyncAttempt,
+                                     failures: settings.syncFailureCount) {
+            await sync(full: true)
+            return
+        }
+        if settings.syncViaWeb,
+           now.timeIntervalSince(settings.lastDesktopNotesFetch ?? .distantPast) > 15 * 60,
+           now.timeIntervalSince(settings.lastDesktopNotesAttempt ?? .distantPast) > 180 {
+            let mayLogin = !settings.loginExpiredNotified
+            await readDesktopNotes(mayLogin: mayLogin, weeksBack: 0)
+        }
     }
 
     /// 系统在后台唤醒 App 时调用（时间由 iOS 决定，不保证准时）。

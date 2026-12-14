@@ -56,6 +56,7 @@ final class SettingsTests: XCTestCase {
         var s = base
         s.taskChecks = ["2026-10-13|组A": ["0.巡检机房"]]
         s.lastBackgroundWake = Date()
+        s.lastDesktopHistoryFetch = Date()
         XCTAssertTrue(s.onlyBookkeepingChanged(from: base))
         XCTAssertTrue(s.sameData(as: base))
         // 改提醒时间：要重排提醒

@@ -258,8 +258,10 @@ struct AppSettings: Codable, Equatable {
     var syncHealth: [String: [SyncHealth.Metrics]] = [:]
     var syncHealthWarning: String?
     var syncHealthWarnedDay: DayKey?
-    /// 上次从电脑版页面读各组工作内容的时间（一天读一次）、读的结果
+    /// 上次从电脑版页面读各组工作内容的时间（下拉刷新立即更新，打开 App 间隔超过 15 分钟自动更新）、读的结果
     var lastDesktopNotesFetch: Date?
+    /// 上次从电脑版页面翻 9 周历史排班的时间（一天一次，与各组工作内容快刷分离）
+    var lastDesktopHistoryFetch: Date?
     var lastDesktopNotesAttempt: Date?
     var desktopNotesMessage: String?
     var desktopRosterMessage: String?
@@ -398,6 +400,7 @@ extension AppSettings {
         a.pendingWeChatChange = o.pendingWeChatChange
         a.lastDesktopNotesAttempt = o.lastDesktopNotesAttempt
         a.lastDesktopNotesFetch = o.lastDesktopNotesFetch
+        a.lastDesktopHistoryFetch = o.lastDesktopHistoryFetch
         a.desktopNotesMessage = o.desktopNotesMessage
         a.desktopRosterMessage = o.desktopRosterMessage
         a.lastSyncMessage = o.lastSyncMessage
