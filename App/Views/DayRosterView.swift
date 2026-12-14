@@ -307,8 +307,8 @@ struct DayRosterView: View {
 }
 
 /// 轻量拼音匹配器：支持中文全拼与首字母缩写搜索（如输入 "wy" 或 "wuyong" 命中「吴庸」）
+@MainActor
 enum PinyinMatcher {
-    private static let lock = NSLock()
     private static var cache: [String: (full: String, initials: String)] = [:]
 
     static func matches(name: String, query: String) -> Bool {
@@ -320,12 +320,7 @@ enum PinyinMatcher {
     }
 
     static func pinyinKeys(for text: String) -> (full: String, initials: String) {
-        lock.lock()
-        if let cached = cache[text] {
-            lock.unlock()
-            return cached
-        }
-        lock.unlock()
+        if let cached = cache[text] { return cached }
 
         let mutable = NSMutableString(string: text) as CFMutableString
         CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
@@ -336,10 +331,8 @@ enum PinyinMatcher {
         let initials = words.compactMap(\.first).map(String.init).joined()
         let result = (full, initials)
 
-        lock.lock()
         if cache.count > 512 { cache.removeAll(keepingCapacity: true) }
         cache[text] = result
-        lock.unlock()
         return result
     }
 }

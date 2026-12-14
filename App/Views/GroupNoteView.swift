@@ -143,7 +143,7 @@ struct GroupNoteView: View {
                                 .font(DS.Font.body.weight(.medium))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if let old = item.previousText, !old.isEmpty {
+                        if let old = item.previous, !old.isEmpty {
                             Text("原：\(old)")
                                 .font(.caption2)
                                 .foregroundStyle(onDarkCard ? Color.white.opacity(0.72) : Color.secondary)

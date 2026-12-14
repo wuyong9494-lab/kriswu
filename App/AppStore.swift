@@ -1319,7 +1319,13 @@ final class AppStore: ObservableObject {
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
         guard !Task.isCancelled, canSync else { return false }
-        return await readDesktopNotesNow(mayLogin: mayLogin, weeksBack: weeksBack)
+        return await performDesktopNotesFetch(mayLogin: mayLogin, weeksBack: weeksBack)
+    }
+
+    /// 快捷刷新最新电脑版「各组工作内容」（仅扫当前页，2–4 秒完成；受 isReadingDesktop/isSyncing 互斥保护）
+    @discardableResult
+    func readDesktopNotesNow(mayLogin: Bool = true) async -> Bool {
+        await readDesktopNotes(mayLogin: mayLogin, weeksBack: 0)
     }
 
     /// 「读取以前的全员排班」最早能读到哪天：最多往前 60 周，全员排班也只留 400 天
@@ -1343,7 +1349,7 @@ final class AppStore: ObservableObject {
     private var desktopFetch: (() -> Void)?
 
     @discardableResult
-    private func readDesktopNotesNow(mayLogin: Bool, weeksBack: Int = 9) async -> Bool {
+    private func performDesktopNotesFetch(mayLogin: Bool, weeksBack: Int = 9) async -> Bool {
         guard canSync, !Self.isDemo else { return false }
         let readStarted = Date()
         settings.lastDesktopNotesAttempt = readStarted
@@ -1537,39 +1543,38 @@ final class AppStore: ObservableObject {
         )
         let folderName = settings.backupFolderName
         let todayStamp = DayKey.today.description
-        Task.detached(priority: .utility) { [weak self] in
-            var stale = false
-            guard let folder = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale) else {
-                await MainActor.run { self?.settings.autoBackupMessage = "找不到备份文件夹了，请重新选一次" }
-                return
-            }
-            let scoped = folder.startAccessingSecurityScopedResource()
-            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
-            do {
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                encoder.dateEncodingStrategy = .iso8601
-                let data = try encoder.encode(payload)
-                let file = folder.appendingPathComponent("值班提醒备份-\(todayStamp).json")
-                try data.write(to: file, options: .atomic)
-                let fm = FileManager.default
-                let old = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-                for url in old.filter({ $0.lastPathComponent.hasPrefix("值班提醒备份-") && $0.pathExtension == "json" })
-                    .sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).dropFirst(8) {
-                    try? fm.removeItem(at: url)
+        Task { @MainActor [weak self] in
+            let outcome: (message: String, succeeded: Bool, refreshedBookmark: Data?) = await Task.detached(priority: .utility) {
+                var stale = false
+                guard let folder = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale) else {
+                    return ("找不到备份文件夹了，请重新选一次", false, nil)
                 }
-                let refreshedBookmark = stale ? (try? folder.bookmarkData()) : nil
-                let displayName = folderName ?? folder.lastPathComponent
-                await MainActor.run {
-                    guard let self else { return }
-                    if let refreshedBookmark { self.settings.backupFolderBookmark = refreshedBookmark }
-                    self.settings.lastAutoBackup = Date()
-                    self.settings.autoBackupMessage = "已备份到「\(displayName)」"
+                let scoped = folder.startAccessingSecurityScopedResource()
+                defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+                do {
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    encoder.dateEncodingStrategy = .iso8601
+                    let data = try encoder.encode(payload)
+                    let file = folder.appendingPathComponent("值班提醒备份-\(todayStamp).json")
+                    try data.write(to: file, options: .atomic)
+                    let fm = FileManager.default
+                    let old = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+                    for url in old.filter({ $0.lastPathComponent.hasPrefix("值班提醒备份-") && $0.pathExtension == "json" })
+                        .sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).dropFirst(8) {
+                        try? fm.removeItem(at: url)
+                    }
+                    let refreshedBookmark = stale ? (try? folder.bookmarkData()) : nil
+                    let displayName = folderName ?? folder.lastPathComponent
+                    return ("已备份到「\(displayName)」", true, refreshedBookmark)
+                } catch {
+                    return ("自动备份失败：\(error.localizedDescription)", false, nil)
                 }
-            } catch {
-                let msg = "自动备份失败：\(error.localizedDescription)"
-                await MainActor.run { self?.settings.autoBackupMessage = msg }
-            }
+            }.value
+            guard let self else { return }
+            if let refreshed = outcome.refreshedBookmark { self.settings.backupFolderBookmark = refreshed }
+            if outcome.succeeded { self.settings.lastAutoBackup = Date() }
+            self.settings.autoBackupMessage = outcome.message
         }
     }
 

@@ -345,10 +345,11 @@ struct WeeklyPlannerView: View {
         .sheet(isPresented: $showingWebFallback) {
             WorkBuddyAuthSheet(
                 urlString: store.weeklyPlanner.plannerURL,
-                captureAndDismiss: false
-            ) { creds in
-                await store.completeWeeklyPlannerSignIn(creds)
-            }
+                captureAndDismiss: false,
+                onSignedIn: { creds in
+                    await store.completeWeeklyPlannerSignIn(creds)
+                }
+            )
         }
         .sheet(isPresented: $showingConnection) {
             WeeklyPlannerConnectionSheet(

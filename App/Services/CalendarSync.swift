@@ -102,6 +102,7 @@ enum CalendarSync {
             }
             d = d.adding(days: 1)
         }
+        let wantedSnapshot = wantedByDay
         ioQueue.async {
             let bgStore = EKEventStore()
             guard let cal = bgStore.calendar(withIdentifier: calID) else {
@@ -126,7 +127,7 @@ enum CalendarSync {
 
                 var day = first
                 while day <= last {
-                    let wanted = wantedByDay[day]
+                    let wanted = wantedSnapshot[day]
                     switch (wanted, existing[day]) {
                     case (nil, let event?):
                         try bgStore.remove(event, span: .thisEvent, commit: false)

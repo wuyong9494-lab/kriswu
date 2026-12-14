@@ -68,6 +68,17 @@ public enum ChinaHolidays {
         return off.contains(key)
     }
 
+    /// 法定调休补班的周末（在日历上标「班」）
+    public static func isWorkingWeekend(_ day: DayKey) -> Bool {
+        let key = day.description
+        if customOff.contains(key) { return false }
+        if customWork.contains(key) { return true }
+        if downloadedOff.contains(key) { return false }
+        if downloadedWork.contains(key) { return true }
+        if downloadedYears.contains(day.year) { return false }
+        return workingWeekends.contains(key)
+    }
+
     /// 是否工作日：调休上班的周末算，法定假日不算，其余按周一到周五。
     /// 周六是不是正常工作日（法定节假日除外）。App 按设置写进来，默认（单元测试里）周六休息
     public static var saturdayIsWorkday: Bool {

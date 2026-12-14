@@ -185,12 +185,56 @@ public enum SwapFinder {
             return false
         }
 
-        // 我的历史岗位资质（用于校验双向互换日我能否顶对方的班）
+        // 把目标日换出去后，我自己剩余的排班（用于检验我能否接对方的还班日，不再被自己即将换出的遥测误伤）
+        var myAfterSwap = mine
+        myAfterSwap.removeValue(forKey: day)
+
+        // 我的历史岗位资质（用于校验双向互换日我能否顶对方的班：遥测/调度需同资质，遥测人员可兼顶常规组别）
         let myAllPosts = Array(mine.values)
         let myHasHistory = !myAllPosts.isEmpty
         let iCanDoDuty = !myHasHistory || myAllPosts.contains(where: isDutyDay) || wantDuty
         let iCanDoDispatch = !myHasHistory || myAllPosts.contains(where: isDispatchDay) || wantDispatch
-        let iCanDoGroup = !myHasHistory || myAllPosts.contains(where: isGroupDay) || wantGroup
+        let iCanDoGroup = !myHasHistory || myAllPosts.contains(where: isGroupDay) || myAllPosts.contains(where: isDutyDay) || wantGroup || wantDuty
+
+        func iCanCover(_ theirRaw: String, on r: DayKey) -> Bool {
+            guard works(theirRaw), free(myAfterSwap[r]) else { return false }
+            guard !inMandatoryRest(on: r, in: myAfterSwap) else { return false }
+            let theirDuty = isDutyDay(theirRaw)
+            let theirDispatch = isDispatchDay(theirRaw)
+            let theirGroup = isGroupDay(theirRaw)
+            if theirDuty && (!iCanDoDuty || hasForwardDutyConflict(takingDutyOn: r, in: myAfterSwap)) { return false }
+            if theirDispatch && !iCanDoDispatch { return false }
+            if theirGroup && !iCanDoGroup { return false }
+            return true
+        }
+
+        // 校验同事替我值遥测后的 2–3 天强制休息冲突：
+        // - 次日（day+1）尚未交班，任何岗位/出差/请假/调休均为硬冲突；
+        // - day+2/day+3 若对方是常规班且我正好有空且有资质可双向互换接走，则互换后对方仍可完整休息，不判硬冲突。
+        func hasUnresolvableDutyRestConflict(for history: [DayKey: String]) -> Bool {
+            let restWindow = SchedulePatterns.expectedRest(after: day, calendar: calendar)
+            let nextDay = day.adding(days: 1, calendar: calendar)
+            if let rawNext = history[nextDay] {
+                let parts = DayRules.parts(rawNext, matcher: matcher)
+                if parts.contains(.duty) || parts.contains(.post) || parts.contains(.trip)
+                    || parts.contains(.leave) || parts.contains(.compLeave) {
+                    return true
+                }
+            }
+            for restDay in restWindow where restDay != nextDay {
+                guard let rawRest = history[restDay], busyOrTrip(rawRest) else { continue }
+                let parts = DayRules.parts(rawRest, matcher: matcher)
+                // 出差、请假、调休或另一天遥测无法通过普通互换消解
+                if parts.contains(.trip) || parts.contains(.leave) || parts.contains(.compLeave) || parts.contains(.duty) {
+                    return true
+                }
+                // 常规岗位只有在「我能接手做双向互换」时才不算冲突
+                if !iCanCover(rawRest, on: restDay) {
+                    return true
+                }
+            }
+            return false
+        }
 
         // 滚动 30 天窗口：消除每月 1–3 号全员 0 天的断崖
         let loadEnd = min(day, anchor)
@@ -219,8 +263,8 @@ public enum SwapFinder {
             if wantDispatch && !allRaw.contains(where: isDispatchDay) { continue }
             if wantGroup && !allRaw.contains(where: isGroupDay) { continue }
 
-            // 我值遥测换给他：完整校验随后 2–3 天强制休息期与次日出差/请假冲突
-            if wantDuty && hasForwardDutyConflict(takingDutyOn: day, in: history) { continue }
+            // 我值遥测换给他：完整校验随后 2–3 天强制休息期与次日出差/请假冲突（支持 day+2/day+3 双向互换消解）
+            if wantDuty && hasUnresolvableDutyRestConflict(for: history) { continue }
 
             // 计算替班后产生的连续上班天数
             var streak = 1
@@ -244,16 +288,8 @@ public enum SwapFinder {
             let beforeCandidates = (-14 ... -1).map { day.adding(days: $0, calendar: calendar) }.filter { $0 >= minReturn }
             let afterCandidates = (1...14).map { day.adding(days: $0, calendar: calendar) }
             let returnPool = (beforeCandidates + afterCandidates).filter { r in
-                guard let theirRaw = history[r], works(theirRaw) else { return false }
-                guard free(mine[r]) else { return false }
-                guard !inMandatoryRest(on: r, in: mine) else { return false }
-                let theirDuty = isDutyDay(theirRaw)
-                let theirDispatch = isDispatchDay(theirRaw)
-                let theirGroup = isGroupDay(theirRaw)
-                if theirDuty && (!iCanDoDuty || hasForwardDutyConflict(takingDutyOn: r, in: mine)) { return false }
-                if theirDispatch && !iCanDoDispatch { return false }
-                if theirGroup && !iCanDoGroup { return false }
-                return true
+                guard let theirRaw = history[r] else { return false }
+                return iCanCover(theirRaw, on: r)
             }
             // 同级别岗位互换优先（遥测↔遥测、调度↔调度、组↔组），其次距离目标日更近的日期
             let sortedBack = returnPool.sorted { a, b in
