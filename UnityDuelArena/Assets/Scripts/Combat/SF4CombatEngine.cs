@@ -3332,7 +3332,6 @@ p2Burnout = burnoutTicks[1] > 0,
                 }
 
                 if (f.StunTicks > 0) f.StunTicks--;
-                if (f.DizzyTicks > 0) f.DizzyTicks--;
                 if (f.StunTicks == 0 && f.DizzyTicks == 0)
                 {
                     // Preserve guard across stun -> neutral transition (eliminates 1-frame unblockable gap!) + throw invuln > 6t throw buffer!
