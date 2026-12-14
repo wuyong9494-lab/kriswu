@@ -176,6 +176,7 @@ if (modernSpTTL > 0) modernSpTTL--;
         private readonly FighterActionBuffer[] actionBuffers = new FighterActionBuffer[2];
         private readonly int[] latestMoveX = new int[2];
         private readonly int[] prevMoveX = new int[2];
+        private readonly float[] groundWalkVelX = new float[2];
         private readonly int[] lastTapDir = new int[2];
         private readonly int[] lastTapTick = new int[2];
         private readonly int[] prevBackHeld = new int[2];
@@ -187,6 +188,17 @@ if (modernSpTTL > 0) modernSpTTL--;
         private readonly bool[] moveBlockedLast = new bool[2];
         private readonly bool[] evadeAwardedThisMove = new bool[2];
         private readonly float[] shunGokuStartSide = new float[2];
+
+        public float GetGroundWalkVelocityX(int idx) => (idx >= 0 && idx < 2) ? groundWalkVelX[idx] : 0f;
+
+        private void BroadcastClothShockwave(Vector3 worldOrigin, float strength)
+        {
+            if (fighters == null) return;
+            for (int i = 0; i < fighters.Length; i++)
+            {
+                fighters[i]?.ApplyClothShockwave(worldOrigin, strength);
+            }
+        }
         private int aiUltReactRoll = -1; // -1 = undecided for the current incoming player ultimate
         // Meter pacing: rounds are ~1.5x longer (HP x1.5), so per-hit gain is scaled down to keep ultimates rare & meaningful.
         private const float EnergyGainScale = 0.65f;
@@ -1249,6 +1261,7 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 f.SyncLocomotionAnimation(0, false, false);
                 latestMoveX[i] = 0;
                 prevMoveX[i] = 0;
+                groundWalkVelX[i] = 0f;
                 lastTapDir[i] = 0;
                 lastTapTick[i] = -100;
                 prevBackHeld[i] = 0;
@@ -1401,6 +1414,7 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 fighters[i].SyncLocomotionAnimation(latestMoveX[i], isWinner, isLoser, 0f, 1f);
                 fighters[i].UpdateVisuals(FixedDt, 0f, frozenForFighter, 1f);
                 fighters[i].ApplyPostAnimationPoseImmediate();
+                fighters[i].StepSecondaryClothImmediate(frozenForFighter ? 0f : FixedDt);
             }
             SF4NativeBridge.Instance?.TickScheduler(FixedDt);
             vfxPool?.StepCombatVFX(FixedDt, hitFeel != null ? hitFeel.MainCamera : null, hitStopTicks > 0, hitFeel != null && hitFeel.IsTimeFrozen);
@@ -2395,8 +2409,10 @@ p2Burnout = burnoutTicks[1] > 0,
                 def.KnockdownBouncePending = true;
                 def.Velocity = new Vector3(-dir * 4.4f, 3.35f, 0f);
                 def.TriggerHitRecoil(-dir, heavy: true, highHit: false, lowHit: false);
+                def.TriggerRagdollKnockdown(def.Velocity, -dir, lowSweep: false, heavySlam: true);
 
                 Vector3 slamPt = new Vector3(impaleChoreo.targetLandX, 0.25f, 0f);
+                BroadcastClothShockwave(slamPt, 12.5f);
                 if (impaleChoreo.isFierceShadow)
                 {
                     int heal = Mathf.RoundToInt(slamDmg * 0.25f);
@@ -2568,6 +2584,7 @@ p2Burnout = burnoutTicks[1] > 0,
             def.KnockdownBouncePending = true;
             def.Velocity = new Vector3(slamDir * 4.5f, 3.45f, 0f);
             def.TriggerHitRecoil(slamDir, heavy: true);
+            def.TriggerRagdollKnockdown(def.Velocity, slamDir, lowSweep: false, heavySlam: true);
 
             atk.Energy = Mathf.Min(100, atk.Energy + 18);
             def.Energy = Mathf.Min(100, def.Energy + 14);
@@ -2577,6 +2594,7 @@ p2Burnout = burnoutTicks[1] > 0,
 
             Color slamCol = new Color(2.4f, 1.55f, 0.42f, 1f);
             Vector3 slamPt = new Vector3(throwChoreo.targetLandX, 0.22f, 0f);
+            BroadcastClothShockwave(slamPt, 11.5f);
             hitStopTicks = 9;
             hitFeel?.TriggerImpact(new Vector2(slamDir, -0.55f), true, false, edgeTint: slamCol);
             hitFeel?.TriggerDramaticFocus(slamPt, 0.34f, 0.34f, 1.5f, 0.14f, 0.50f, slamCol, 0.72f);
@@ -2676,6 +2694,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 def.KnockdownBouncePending = true;
                 def.Velocity = new Vector3(dir * 3.8f, 3.25f, 0f);
                 def.TriggerHitRecoil(dir, heavy: true);
+                def.TriggerRagdollKnockdown(def.Velocity, dir, lowSweep: false, heavySlam: true);
 
                 comboCount[chainChoreo.atkIdx]++;
                 comboDamage[chainChoreo.atkIdx] += slamDmg;
@@ -2683,6 +2702,7 @@ p2Burnout = burnoutTicks[1] > 0,
 
                 Color emberGold = new Color(2.25f, 0.85f, 0.22f, 1f);
                 Vector3 slamPt = new Vector3(chainChoreo.targetLandX, 0.20f, 0f);
+                BroadcastClothShockwave(slamPt, 11.0f);
                 hitStopTicks = 9;
                 hitFeel?.TriggerImpact(new Vector2(dir, -0.50f), true, false, edgeTint: emberGold);
                 hitFeel?.TriggerDramaticFocus(slamPt, 0.32f, 0.30f, 1.4f, 0.12f, 0.54f, emberGold, 0.70f);
@@ -2708,6 +2728,10 @@ p2Burnout = burnoutTicks[1] > 0,
         {
             var f = fighters[idx];
                 if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.KnockdownTicks > 0) { fixedCounterArmed[idx] = false; }
+                if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.KnockdownTicks > 0 || f.IsMonkeyPerched || f.transform.position.y > 0.04f)
+                {
+                    groundWalkVelX[idx] = 0f;
+                }
                 if (f.CurrentMove == MoveId.None || f.StunTicks > 0 || f.KnockdownTicks > 0) { modernMoveScale[idx] = 1f; riftImpactArmed[idx] = false; riftArmorCharges[idx] = 0; wuJustFrameConsumed[idx] = false; }
                 var opp = fighters[1 - idx];
             float pan = Mathf.Clamp(f.transform.position.x / 4.0f, -0.7f, 0.7f);
@@ -4213,13 +4237,28 @@ return;
                 upChordGrace[idx] = 0;
             }
 
-            // Priority 8: Grounded Footwork
+            // Priority 8: Grounded Footwork (Real Momentum Acceleration, Turn-Skid Dust & Stop-Brake Deceleration!)
+            float walk = SF4HeroCatalog.WalkSpeed(f.Hero, f.IsBeastForm);
+            float targetWalkVx = 0f;
             if (input.moveX != 0 && !f.IsCrouching)
             {
-                float walk = SF4HeroCatalog.WalkSpeed(f.Hero, f.IsBeastForm);
                 float speed = input.moveX == (int)f.Facing ? walk : walk * 0.78f;
-                f.transform.position += new Vector3(input.moveX * speed * FixedDt, 0f, 0f);
-                if ((simTickCount % 18) == 0)
+                targetWalkVx = input.moveX * speed;
+            }
+            float curWalkVx = groundWalkVelX[idx];
+            bool reversingDir = targetWalkVx != 0f && curWalkVx != 0f && Mathf.Sign(targetWalkVx) != Mathf.Sign(curWalkVx);
+            if (reversingDir && Mathf.Abs(curWalkVx) > 1.65f)
+            {
+                vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.02f, 0f), Mathf.Sign(curWalkVx), 0.58f);
+            }
+            float accelRate = targetWalkVx == 0f ? 30.0f : (reversingDir ? 46.0f : 36.0f);
+            curWalkVx = Mathf.MoveTowards(curWalkVx, targetWalkVx, accelRate * FixedDt);
+            if (Mathf.Abs(curWalkVx) < 0.02f && targetWalkVx == 0f) curWalkVx = 0f;
+            groundWalkVelX[idx] = curWalkVx;
+            if (Mathf.Abs(curWalkVx) > 0.001f)
+            {
+                f.transform.position += new Vector3(curWalkVx * FixedDt, 0f, 0f);
+                if (input.moveX != 0 && !f.IsCrouching && (simTickCount % 18) == 0)
                 {
                     SF4NativeBridge.Instance?.EmitSound("footstepStone", 0.42f, pan);
                 }
@@ -4305,6 +4344,8 @@ return;
                     f.StunTicks = 0;
                     f.StunInitialTicks = 0;
                     f.KnockdownBouncePending = true;
+                    float fallDir = Mathf.Abs(v.x) > 0.2f ? Mathf.Sign(v.x) : -f.Facing;
+                    f.TriggerRagdollKnockdown(new Vector3(v.x, Mathf.Max(1.6f, -impactVy * 0.35f), 0f), fallDir, lowSweep: false, heavySlam: impactVy < -7.5f);
                 }
 
                 // Plan C True Ground Bounce: heavy slams (impactVy < -7.5) bounce high (4.45 m/s) for follow-up juggles; normal knockdowns bounce 2.65 m/s!
@@ -4313,6 +4354,7 @@ return;
                     f.KnockdownBouncePending = false;
                     bool heavyBounce = impactVy < -7.5f;
                     v.y = heavyBounce ? 4.45f : 2.65f;
+                    BroadcastClothShockwave(new Vector3(p.x, 0.22f, 0f), heavyBounce ? 11.5f : 7.0f);
                     vfxPool?.SpawnGroundImpactDust(new Vector3(p.x, 0.04f, 0f), new Color(0.88f, 0.80f, 0.68f, 1f), heavyBounce ? 1.55f : 1.15f, spawnCrater: heavyBounce);
                     vfxPool?.SpawnStoneDebris(new Vector3(p.x, 0.04f, 0f), Mathf.Sign(v.x), heavyBounce ? 12 : 7, heavyBounce ? 0.96f : 0.72f);
                     if (heavyBounce)
@@ -4325,10 +4367,16 @@ return;
                 }
                 else
                 {
-                    if (wasAirborne && impactVy < -4.8f)
+                    if (wasAirborne && impactVy < -2.2f)
                     {
-                        vfxPool?.SpawnFootworkDust(new Vector3(p.x, 0.02f, 0f), 0f, 0.90f);
-                        SF4NativeBridge.Instance?.EmitSound("footstepStone", 0.74f, pan);
+                        // Real Active-Ragdoll spring-damper knee & pelvis compression on landing!
+                        f.InjectLandingImpact(impactVy);
+                        if (impactVy < -4.8f)
+                        {
+                            BroadcastClothShockwave(new Vector3(p.x, 0.16f, 0f), 4.6f);
+                            vfxPool?.SpawnFootworkDust(new Vector3(p.x, 0.02f, 0f), 0f, 0.90f);
+                            SF4NativeBridge.Instance?.EmitSound("footstepStone", 0.74f, pan);
+                        }
                     }
                     if (v.y < 0f) v.y = 0f;
                 }
@@ -4985,6 +5033,9 @@ return;
             a.Velocity = Vector3.zero;
             b.Velocity = Vector3.zero;
             a.TriggerGuardImpactFlash(); b.TriggerGuardImpactFlash();
+            a.InjectWeaponDeflection(1.25f, -a.Facing);
+            b.InjectWeaponDeflection(1.25f, -b.Facing);
+            BroadcastClothShockwave(clashPt, 12.0f);
             // Plan C: 0.35s Blade Clash Standoff (`拼刀拉锯` — 21 ticks of rapid weapon/kick mashing!)
             clashStandoffTicks = ClashStandoffDuration;
             clashStandoffPoint = clashPt;
@@ -5006,6 +5057,7 @@ return;
 
         private void StartMove(int idx, SF4FighterController f, MoveId move, int chargeTicks = 0)
         {
+            groundWalkVelX[idx] = 0f;
             if (idx == 0)
             {
                 if (move == lastPlayerMove) playerRepeatCount++;
@@ -5394,6 +5446,9 @@ return;
                 def.Energy = Mathf.Min(100, def.Energy + Mathf.RoundToInt((wasFixedCounter ? (isSkillOrHeavyStrike ? 30 : 22) : 16) * parryEnMult));
                 def.TriggerGuardImpactFlash();
                 def.SetImpactContact(contactPt, 0.62f);
+                atk.InjectWeaponDeflection(wasFixedCounter ? 1.40f : 1.15f, -atk.Facing);
+                def.InjectWeaponDeflection(0.55f, -def.Facing);
+                BroadcastClothShockwave(contactPt, wasFixedCounter ? 12.5f : 10.5f);
                 atk.CurrentMove = MoveId.None; riftImpactArmed[atkIdx] = false; riftArmorCharges[atkIdx] = 0; modernMoveScale[atkIdx] = 1f;
                 int baseParryStun = wasFixedCounter ? (isSkillOrHeavyStrike ? 36 : 30) : 24;
                 int parryStun = (defIdx == 0 && HasPlayerRelic(RelicThunderParry)) ? baseParryStun + 8 : baseParryStun;
@@ -5470,6 +5525,9 @@ if (cornerWallSplat) breaksBlockNow = true;
                 def.TriggerGuardImpactFlash();
                 def.BlockSlideTicks = 12;
                 def.SetImpactContact(contactPt, 0.50f);
+                atk.InjectWeaponDeflection(heavy ? 1.05f : 0.68f, -atk.Facing);
+                def.InjectWeaponDeflection(heavy ? 0.48f : 0.28f, -def.Facing);
+                BroadcastClothShockwave(contactPt, heavy ? 7.8f : 4.2f);
 
                 // Authentic SF4 Block Chip Damage (10% normal weapon / 22% shadow empowered / 0% crouch-low-block or Rift chip-immune, NEVER kills!)
                 bool chipImmune = defIdx == 0 && ((config.riftModifierMask & 4) != 0 || HasPlayerRelic(RelicSteelBastion) || HasPlayerRelic(RelicVampiricGuard));
@@ -5881,6 +5939,11 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 {
                     def.Velocity = new Vector3(atk.Facing * kbScalar, launchY, 0f);
                     def.TriggerHitRecoil(atk.Facing, heavy || counterHit || isCrit, hitZone == HitZone.High, hitZone == HitZone.Low);
+                    BroadcastClothShockwave(contactPt, (heavy || counterHit || isCrit || data.isPhase2Ultimate) ? 10.5f : 5.5f);
+                    if (causesKnockdown)
+                    {
+                        def.TriggerRagdollKnockdown(def.Velocity, atk.Facing, hitZone == HitZone.Low, heavy || counterHit || isCrit);
+                    }
                 }
 
                 // Plan C P2: Record P1 Frame Advantage & Practice Combo Trial progress
@@ -6372,8 +6435,10 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
             def.KnockdownBouncePending = true;
             def.Velocity = new Vector3(atk.Facing * 7.8f, 4.2f, 0f);
             def.TriggerHitRecoil(atk.Facing, heavy: true, highHit: false);
+            def.TriggerRagdollKnockdown(def.Velocity, atk.Facing, lowSweep: false, heavySlam: true);
             hitFeel?.TriggerKoFinish(atkIdx, defIdx, koDur, isMatchFinish: isMatchFinish);
             Vector3 koPt = def.transform.position + Vector3.up * 1.05f;
+            BroadcastClothShockwave(koPt, 14.5f);
             stageAtmosphere?.TriggerImpactLight(koPt, SF4HeroCatalog.SignatureHdrColor(atk.Hero) * 2.4f, 12.0f, 0.40f);
             vfxPool?.SpawnKoFinisherBurst(koPt, def.transform.position, atk.Facing, atk.Hero);
             SF4NativeBridge.Instance?.EmitSound("koFinishBoom", 0.98f, pan);
@@ -6420,9 +6485,11 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                     d.KnockdownBouncePending = true;
                     d.Velocity = new Vector3(away * 3.4f, 1.45f, 0f);
                     d.TriggerHitRecoil(away, heavy: true, highHit: false);
+                    d.TriggerRagdollKnockdown(d.Velocity, away, lowSweep: false, heavySlam: true);
                 }
                 hitFeel?.TriggerKoFinish(0, 1, 0.92f);
                 Vector3 mid = (fighters[0].transform.position + fighters[1].transform.position) * 0.5f;
+                BroadcastClothShockwave(mid + Vector3.up * 1.05f, 14.0f);
                 vfxPool?.SpawnKoFinisherBurst(mid + Vector3.up * 1.05f, mid, 1f, fighters[0].Hero);
                 SF4NativeBridge.Instance?.EmitSound("koFinishBoom", 0.98f, 0f);
                 SF4NativeBridge.Instance?.EmitHaptic(2, 1.0f);

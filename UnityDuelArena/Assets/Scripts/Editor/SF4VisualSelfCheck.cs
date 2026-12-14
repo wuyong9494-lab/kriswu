@@ -90,7 +90,7 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.14f,
+                minMeanLuma: 0.34f,
                 failures: failures,
                 logStageDiagnostics: true
             );
@@ -109,7 +109,7 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.14f,
+                minMeanLuma: 0.30f,
                 failures: failures,
                 fighterHalfSep: 1.08f
             );
@@ -128,7 +128,7 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: true,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.12f,
+                minMeanLuma: 0.30f,
                 failures: failures,
                 fighterHalfSep: 1.54f
             );
@@ -148,7 +148,7 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: true,
                 shadowWorld: true,
                 spawnRetainer: true,
-                minMeanLuma: 0.045f,
+                minMeanLuma: 0.14f,
                 failures: failures,
                 fighterHalfSep: 1.32f
             );
@@ -167,7 +167,7 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.095f,
+                minMeanLuma: 0.30f,
                 failures: failures
             );
 
@@ -185,7 +185,7 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.085f,
+                minMeanLuma: 0.22f,
                 failures: failures,
                 p2BeastForm: true,
                 spawnMonkeyPillar: true
@@ -205,7 +205,7 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.13f,
+                minMeanLuma: 0.30f,
                 failures: failures,
                 p2BeastForm: true
             );
@@ -225,7 +225,7 @@ namespace BladeRift.SF4.Editor
                 showSlashVfx: false,
                 shadowWorld: false,
                 spawnRetainer: false,
-                minMeanLuma: 0.090f,
+                minMeanLuma: 0.26f,
                 failures: failures,
                 fighterHalfSep: 1.60f,
                 special: ScenarioSpecial.XuXiaoWarhorseRiding
@@ -3509,6 +3509,193 @@ namespace BladeRift.SF4.Editor
                 }
                 Debug.Log("[SF4AutoTest] 39. Ghost of Tsushima Generational Leap (48-tick Clash Bind, Neutral Just-Deflect, MapleLeaf/InkCleave VFX) verified!");
             }
+
+            // -----------------------------------------------------------------
+            // 41. 15-Node XPBD Articulated Ragdoll Knockdown & Clean Getup Recovery Gate (Build 755)
+            // -----------------------------------------------------------------
+            {
+                using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot, prewarmFrames: 0))
+                {
+                    h.PrepareCleanBout(1.30f);
+                    h.P2.StunTicks = 0;
+                    h.P2.KnockdownTicks = 58;
+                    h.P2.KnockdownInitialTicks = 58;
+                    h.P2.KnockdownBouncePending = true;
+                    h.P2.Velocity = new Vector3(5.6f, 3.8f, 0f);
+                    h.P2.TriggerRagdollKnockdown(h.P2.Velocity, 1f, lowSweep: false, heavySlam: true);
+
+                    bool sawRagdollActive = false;
+                    float maxKneeFlex = 0f;
+                    float maxForearmFlex = 0f;
+                    float minPelvisY = 99f;
+                    float maxPronePelvisY = 0f;
+                    for (int t = 0; t < 34; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(default, default);
+                        if (h.P2.PhysicsRig.IsRagdollActive) sawRagdollActive = true;
+                        maxKneeFlex = Mathf.Max(maxKneeFlex, h.P2.PhysicsRig.LastSolvedKneeFlexDeg);
+                        maxForearmFlex = Mathf.Max(maxForearmFlex, h.P2.PhysicsRig.LastSolvedForearmFlexDeg);
+                        if (t >= 16 && t <= 30 && h.P2.PelvisTransform != null)
+                        {
+                            float py = h.P2.PelvisTransform.position.y;
+                            minPelvisY = Mathf.Min(minPelvisY, py);
+                            maxPronePelvisY = Mathf.Max(maxPronePelvisY, py);
+                        }
+                    }
+                    // Step through getup recovery to confirm clean return to standing combat!
+                    for (int t = 0; t < 44; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(default, default);
+                    }
+                    bool cleanGetup = h.P2.KnockdownTicks == 0 && h.P2.PhysicsRig.RagdollBlend <= 0.08f;
+                    if (!sawRagdollActive || maxKneeFlex < 12f || maxForearmFlex < 8f || minPelvisY < 0.02f || !cleanGetup)
+                    {
+                        errors.Add($"Test 41 ArticulatedRagdoll FAILED: active={sawRagdollActive}, maxKneeFlex={maxKneeFlex:F1}deg, maxForearmFlex={maxForearmFlex:F1}deg, minPelvisY={minPelvisY:F3}m, maxPronePelvisY={maxPronePelvisY:F3}m, getupBlend={h.P2.PhysicsRig.RagdollBlend:F2}, kdRem={h.P2.KnockdownTicks}");
+                    }
+                    Debug.Log($"[SF4AutoTest] 41. 15-Node XPBD Articulated Ragdoll verified: maxKneeFlex={maxKneeFlex:F1}deg, maxForearmFlex={maxForearmFlex:F1}deg, pronePelvisY=[{minPelvisY:F3},{maxPronePelvisY:F3}]m, cleanGetup={cleanGetup}");
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // 42. 3D Verlet SpringBone, Liu Quanwei 2D XPBD Tethered Mesh Cloth & Xu Xiao 2D 15-Bone Cape Gate (Build 755)
+            // -----------------------------------------------------------------
+            {
+                using (var h = new TestHarness(HeroId.XuXiao, HeroId.LiuQuanwei, assetRoot, prewarmFrames: 0))
+                {
+                    h.PrepareCleanBout(1.65f);
+                    // Let cloth initialize & settle for 4 ticks
+                    for (int t = 0; t < 4; t++) h.Engine.StepDeterministicFixedTick(default, default);
+
+                    int liuMeshClothCount = h.P2.MeshCloth != null ? h.P2.MeshCloth.BoundClothMeshCount : 0;
+                    // Trigger in-place strike + combat shockwave wind blast on both fighters!
+                    h.P1.ApplyClothShockwave(h.P1.transform.position + Vector3.up * 1.10f, 11.5f);
+                    h.P2.ApplyClothShockwave(h.P2.transform.position + Vector3.up * 1.10f, 11.5f);
+                    float maxLiuClothDisp = 0f;
+                    float maxSpringDeflect = 0f;
+                    float maxCapeSpread = 0f;
+                    for (int t = 0; t < 24; t++)
+                    {
+                        var p2In = t == 1 ? new FighterInputState { weaponPressed = true } : default;
+                        var p1In = t == 1 ? new FighterInputState { moveX = 1 } : default;
+                        h.Engine.StepDeterministicFixedTick(p1In, p2In);
+                        if (h.P2.MeshCloth != null) maxLiuClothDisp = Mathf.Max(maxLiuClothDisp, h.P2.MeshCloth.LastMeanDynamicDisplacement);
+                        if (h.P1.SpringBone != null) maxSpringDeflect = Mathf.Max(maxSpringDeflect, h.P1.SpringBone.LastMaxDeflectionDeg);
+                        if (h.P2.SpringBone != null) maxSpringDeflect = Mathf.Max(maxSpringDeflect, h.P2.SpringBone.LastMaxDeflectionDeg);
+                        maxCapeSpread = Mathf.Max(maxCapeSpread, h.P1.PaladinCapeMaxCornerSpread);
+                    }
+                    // Also check Wu Yong 3D Verlet SpringBone sash deflection on in-place heavy slash!
+                    using (var hWu = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot, prewarmFrames: 0))
+                    {
+                        hWu.PrepareCleanBout(2.40f);
+                        for (int t = 0; t < 4; t++) hWu.Engine.StepDeterministicFixedTick(default, default);
+                        hWu.P1.ApplyClothShockwave(hWu.P1.transform.position + Vector3.up * 1.0f, 10.5f);
+                        for (int t = 0; t < 18; t++)
+                        {
+                            hWu.Engine.StepDeterministicFixedTick(t == 1 ? new FighterInputState { weaponPressed = true } : default, default);
+                            if (hWu.P1.SpringBone != null) maxSpringDeflect = Mathf.Max(maxSpringDeflect, hWu.P1.SpringBone.LastMaxDeflectionDeg);
+                        }
+                    }
+                    if (liuMeshClothCount < 1 || maxLiuClothDisp < 0.004f || maxCapeSpread < 0.28f || maxSpringDeflect < 2.0f)
+                    {
+                        errors.Add($"Test 42 RealClothPhysics FAILED: liuMeshCount={liuMeshClothCount}, maxLiuDisp={maxLiuClothDisp:F4}m, xuCape2DSpread={maxCapeSpread:F3}m, maxSpringDeg={maxSpringDeflect:F2}deg");
+                    }
+                    Debug.Log($"[SF4AutoTest] 42. Real 2D/3D Cloth Physics verified: liuClothMeshes={liuMeshClothCount}, maxLiuDisp={maxLiuClothDisp:F4}m, xuCape2DSpread={maxCapeSpread:F3}m, maxSpringDeg={maxSpringDeflect:F2}deg");
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // 43. Momentum Locomotion, Landing Compression, Weapon Deflection & Coupled Hit-Whip Gate (Build 755)
+            // -----------------------------------------------------------------
+            {
+                using (var h = new TestHarness(HeroId.WuYong, HeroId.SunDeng, assetRoot, prewarmFrames: 0))
+                {
+                    // 43A: Real momentum acceleration & stop-skid deceleration
+                    h.PrepareCleanBout(2.80f);
+                    h.Engine.StepDeterministicFixedTick(new FighterInputState { moveX = 1 }, default);
+                    float vx1 = h.Engine.GetGroundWalkVelocityX(0);
+                    for (int t = 0; t < 9; t++) h.Engine.StepDeterministicFixedTick(new FighterInputState { moveX = 1 }, default);
+                    float vx10 = h.Engine.GetGroundWalkVelocityX(0);
+                    h.Engine.StepDeterministicFixedTick(default, default);
+                    h.Engine.StepDeterministicFixedTick(default, default);
+                    float vxStop2 = h.Engine.GetGroundWalkVelocityX(0);
+                    for (int t = 0; t < 16; t++) h.Engine.StepDeterministicFixedTick(default, default);
+                    float vxStop18 = h.Engine.GetGroundWalkVelocityX(0);
+                    bool momentumOk = vx1 > 0.10f && vx1 < vx10 * 0.85f && vxStop2 > 0.20f && vxStop2 < vx10 && Mathf.Abs(vxStop18) < 0.05f;
+
+                    // 43B: Landing knee & pelvis compression
+                    h.PrepareCleanBout(2.40f);
+                    float minLandDrop = 0f;
+                    for (int t = 0; t < 44; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(t == 1 ? new FighterInputState { vertical = 1 } : default, default);
+                        minLandDrop = Mathf.Min(minLandDrop, h.P1.PhysicsRig.LandingPelvisDropY);
+                    }
+
+                    // 43C: Weapon deflection rebound on guard hit
+                    h.PrepareCleanBout(1.30f);
+                    h.P2.GuardLockoutTicks = 0;
+                    h.P2.ParryCooldownTicks = 20; // force standard block rather than parry
+                    float maxDeflectDeg = 0f;
+                    for (int t = 0; t < 30; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(
+                            t == 2 ? new FighterInputState { weaponPressed = true } : default,
+                            new FighterInputState { guardHeld = true });
+                        maxDeflectDeg = Mathf.Max(maxDeflectDeg, h.P1.PhysicsRig.ActiveWeaponDeflectDeg);
+                    }
+
+                    // 43D: Coupled 4-stage pelvis->spine->chest->head whip on clean hit
+                    h.PrepareCleanBout(1.30f);
+                    h.P2.GuardLockoutTicks = 30;
+                    float maxHeadWhipDeg = 0f;
+                    for (int t = 0; t < 28; t++)
+                    {
+                        h.Engine.StepDeterministicFixedTick(t == 2 ? new FighterInputState { weaponPressed = true } : default, default);
+                        maxHeadWhipDeg = Mathf.Max(maxHeadWhipDeg, h.P2.PhysicsRig.ActiveHeadWhipDeg);
+                    }
+
+                    if (!momentumOk || minLandDrop > -0.012f || maxDeflectDeg < 3.5f || maxHeadWhipDeg < 3.5f)
+                    {
+                        errors.Add($"Test 43 ActiveRagdollPhysics FAILED: momentumOk={momentumOk} (vx1={vx1:F2}, vx10={vx10:F2}, stop2={vxStop2:F2}, stop18={vxStop18:F2}), minLandDrop={minLandDrop:F4}m, maxDeflect={maxDeflectDeg:F1}deg, maxHeadWhip={maxHeadWhipDeg:F1}deg");
+                    }
+                    Debug.Log($"[SF4AutoTest] 43. Active-Ragdoll Physics verified: vx1={vx1:F2}->{vx10:F2}->{vxStop2:F2}->{vxStop18:F2}, landDrop={minLandDrop:F3}m, weaponDeflect={maxDeflectDeg:F1}deg, headWhip={maxHeadWhipDeg:F1}deg");
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // 44. All-Hero Non-Stiff Manual Guard Stability & Secondary Physics Audit (Build 755)
+            // -----------------------------------------------------------------
+            {
+                HeroId[] allHeroes = { HeroId.WuYong, HeroId.XuXiao, HeroId.SunDeng, HeroId.LiuQuanwei };
+                for (int hi = 0; hi < allHeroes.Length; hi++)
+                {
+                    HeroId hero = allHeroes[hi];
+                    using (var h = new TestHarness(hero, HeroId.WuYong, assetRoot, prewarmFrames: 0))
+                    {
+                        h.PrepareCleanBout(2.40f);
+                        float minKneeX = 999f, maxKneeX = -999f;
+                        for (int t = 0; t < 24; t++)
+                        {
+                            h.Engine.StepDeterministicFixedTick(new FighterInputState { guardHeld = true }, default);
+                            if (t >= 6 && h.P1.KneeLeftTransform != null)
+                            {
+                                float kx = h.P1.KneeLeftTransform.position.x - h.P1.transform.position.x;
+                                minKneeX = Mathf.Min(minKneeX, kx);
+                                maxKneeX = Mathf.Max(maxKneeX, kx);
+                            }
+                        }
+                        float guardKneeSwing = maxKneeX - minKneeX;
+                        bool hasClothOrSpring = (h.P1.SpringBone != null && h.P1.SpringBone.ActiveJointCount > 0)
+                            || (h.P1.MeshCloth != null && h.P1.MeshCloth.BoundClothMeshCount > 0)
+                            || h.P1.PaladinCapeObject != null;
+                        if (guardKneeSwing > 0.24f || !hasClothOrSpring)
+                        {
+                            errors.Add($"Test 44 GuardStability/{hero} FAILED: guardKneeSwing={guardKneeSwing:F3}m (expected <= 0.24m), hasClothOrSpring={hasClothOrSpring}");
+                        }
+                    }
+                }
+                Debug.Log("[SF4AutoTest] 44. All-Hero Non-Stiff Guard Stability & Secondary Physics verified across WuYong/XuXiao/SunDeng/LiuQuanwei!");
+            }
         }
 
         // =====================================================================
@@ -3603,7 +3790,8 @@ namespace BladeRift.SF4.Editor
             {
                 string rn = r.name.ToLowerInvariant();
                 bool isSkyOrGlow = rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern") || rn.Contains("flame") || rn.Contains("ground") || rn.Contains("floor") || rn.Contains("deck");
-                bool isArchitectural = !isSkyOrGlow && (rn.Contains("pillar") || rn.Contains("column") || rn.Contains("arch") || rn.Contains("torii") || rn.Contains("gate") || rn.Contains("bamboo") || rn.Contains("banner") || rn.Contains("post") || rn.Contains("railing") || rn.Contains("pylon") || rn.Contains("wall") || rn.Contains("shrine"));
+                bool isOverheadBlocker = rn.Contains("arch") || rn.Contains("roof") || rn.Contains("beam") || rn.Contains("canopy") || rn.Contains("foliage") || rn.Contains("leaf") || rn.Contains("maple") || rn.Contains("torii") || rn.Contains("gate") || rn.Contains("bamboo") || rn.Contains("tree") || rn.Contains("wall") || rn.Contains("shrine") || rn.Contains("ruin");
+                bool isArchitectural = !isSkyOrGlow && !isOverheadBlocker && (rn.Contains("pillar") || rn.Contains("column") || rn.Contains("banner") || rn.Contains("post") || rn.Contains("railing") || rn.Contains("pylon") || rn.Contains("brazier"));
                 r.shadowCastingMode = isArchitectural ? ShadowCastingMode.On : ShadowCastingMode.Off;
                 if (rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern"))
                 {
@@ -3804,22 +3992,42 @@ namespace BladeRift.SF4.Editor
             }
             else if (special == ScenarioSpecial.KnockdownAndImpaleSlam)
             {
-                // Shot 14: Drive REAL runtime KnockdownTicks prone dwell on P2 so P2 lies FLAT on the flagstones!
+                // Shot 14: Drive REAL runtime 15-node XPBD Articulated Ragdoll knockdown settle on P2!
                 p2.KnockdownInitialTicks = 58;
-                p2.KnockdownTicks = 34; // Middle of flat prone dwell (knockdown 0.94)
-                p2.SyncLocomotionAnimation(0, false, false, 0f);
-                p2.UpdateVisuals(0.016f, 0f, false, 1f);
-                p2.ApplyPostAnimationPoseImmediate();
-                float kdPelvisY = p2.PelvisTransform != null ? p2.PelvisTransform.position.y : 0f;
-                Debug.Log($"[SF4VisualSelfCheck] Shot 14 Knockdown prone pelvisY={kdPelvisY:F3}m");
-                if (kdPelvisY > 0.46f)
+                p2.KnockdownTicks = 56;
+                p2.Velocity = new Vector3(4.6f, 2.2f, 0f);
+                p2.TriggerRagdollKnockdown(p2.Velocity, 1f, lowSweep: false, heavySlam: true);
+                for (int k = 0; k < 22; k++)
                 {
-                    failures.Add($"Shot 14 Knockdown FAILED: Knocked-down fighter pelvis hovered at {kdPelvisY:F3}m (expected <= 0.46m)!");
+                    p2.KnockdownTicks = Mathf.Max(22, 56 - k);
+                    p2.SyncLocomotionAnimation(0, false, false, 0f);
+                    p2.UpdateVisuals(1f / 60f, 0f, false, 1f);
+                    p2.ApplyPostAnimationPoseImmediate();
+                    p2.StepSecondaryClothImmediate(1f / 60f);
+                }
+                float kdPelvisY = p2.PelvisTransform != null ? p2.PelvisTransform.position.y : 0f;
+                Debug.Log($"[SF4VisualSelfCheck] Shot 14 Articulated Ragdoll prone pelvisY={kdPelvisY:F3}m, kneeFlex={p2.PhysicsRig.LastSolvedKneeFlexDeg:F1}deg, forearmFlex={p2.PhysicsRig.LastSolvedForearmFlexDeg:F1}deg");
+                if (kdPelvisY > 0.56f)
+                {
+                    failures.Add($"Shot 14 Knockdown FAILED: Knocked-down fighter pelvis hovered at {kdPelvisY:F3}m (expected <= 0.56m)!");
                 }
                 Color wSig = SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong);
                 vfx?.SpawnGroundFissure(p2.transform.position, 1f, wSig, 1.32f, 1.85f);
                 vfx?.SpawnGroundImpactDust(p2.transform.position + Vector3.up * 0.05f, wSig, 1.25f, spawnCrater: true);
                 vfx?.SpawnStoneDebris(p2.transform.position + Vector3.up * 0.06f, 1f, 12, 1.0f);
+            }
+
+            // Step 14 frames of real 3D Verlet SpringBone + 2D XPBD Mesh Cloth + 15-bone Cape wind so every screenshot captures live flowing fabric!
+            if (showSlashVfx || special != ScenarioSpecial.None)
+            {
+                Vector3 shockCenter = (p1.transform.position + p2.transform.position) * 0.5f + Vector3.up * 1.10f;
+                p1.ApplyClothShockwave(shockCenter, 8.5f);
+                p2.ApplyClothShockwave(shockCenter, 8.5f);
+            }
+            for (int cStep = 0; cStep < 14; cStep++)
+            {
+                p1.StepSecondaryClothImmediate(1f / 60f);
+                p2.StepSecondaryClothImmediate(1f / 60f);
             }
 
             if (vfx != null)
@@ -4404,6 +4612,7 @@ namespace BladeRift.SF4.Editor
             int topCount = 0;
             int botCount = 0;
             int nonBlack = 0;
+            int pitchBlack = 0;
             int magenta = 0;
 
             for (int y = 0; y < h; y++)
@@ -4417,6 +4626,7 @@ namespace BladeRift.SF4.Editor
                     float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
                     sumLuma += luma;
                     if (luma > 0.04f) nonBlack++;
+                    if (luma < (30f / 255f)) pitchBlack++;
                     if (r > 0.85f && b > 0.85f && g < 0.15f) magenta++;
                     if (y >= h * 2 / 3) { topLuma += luma; topCount++; }
                     if (y < h / 4) { botLuma += luma; botCount++; }
@@ -4425,19 +4635,22 @@ namespace BladeRift.SF4.Editor
 
             float meanLuma = (float)(sumLuma / total);
             float nonBlackPct = (float)nonBlack / total;
+            float pitchBlackPct = (float)pitchBlack / total;
             float magentaPct = (float)magenta / total;
             float skyLuma = (float)(topLuma / Mathf.Max(1, topCount));
             float floorLuma = (float)(botLuma / Mathf.Max(1, botCount));
 
-            Debug.Log($"[SF4VisualSelfCheck] {fileName}: meanLuma={meanLuma:F3}, skyTop={skyLuma:F3}, floorBot={floorLuma:F3}, nonBlack={nonBlackPct * 100f:F1}%, magenta={magentaPct * 100f:F2}%");
+            Debug.Log($"[SF4VisualSelfCheck] {fileName}: meanLuma={meanLuma:F3} ({meanLuma * 255f:F1}/255), skyTop={skyLuma:F3}, floorBot={floorLuma:F3}, pitchBlack(<30)={pitchBlackPct * 100f:F1}%, nonBlack={nonBlackPct * 100f:F1}%, magenta={magentaPct * 100f:F2}%");
 
             if (magentaPct > 0.01f)
             {
                 failures.Add($"{fileName}: Detected {magentaPct * 100f:F2}% pink/magenta pixels (broken shader)!");
             }
-            if (meanLuma < minMeanLuma || nonBlackPct < minNonBlackPct || floorLuma < minFloorLuma)
+            bool isShadowShot = fileName.Contains("shadow_world");
+            float maxPitchBlack = isShadowShot ? 0.56f : 0.28f;
+            if (meanLuma < minMeanLuma || nonBlackPct < minNonBlackPct || floorLuma < minFloorLuma || pitchBlackPct > maxPitchBlack)
             {
-                failures.Add($"{fileName}: Too dark! meanLuma={meanLuma:F3} (min {minMeanLuma:F3}), floorBot={floorLuma:F3} (min {minFloorLuma:F3}), nonBlack={nonBlackPct * 100f:F1}%");
+                failures.Add($"{fileName}: Too dark! meanLuma={meanLuma:F3} (min {minMeanLuma:F3}), pitchBlack={pitchBlackPct * 100f:F1}% (max {maxPitchBlack * 100f:F0}%), floorBot={floorLuma:F3} (min {minFloorLuma:F3}), nonBlack={nonBlackPct * 100f:F1}%");
             }
         }
     }

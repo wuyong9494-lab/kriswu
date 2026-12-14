@@ -149,6 +149,7 @@ namespace BladeRift.SF4
                 || (lower.StartsWith("material.") && metallic <= 0.05f && hasNoNormalTex)
             );
             bool isBeast = isHero && lower.Contains("beast");
+            bool isShogunDarkLacquer = isHero && (lower.Contains("shogun_body") || lower.Contains("shogun_tie") || lower.Contains("shogun_hat"));
             bool isMonkeyPillar = lower.Contains("monkey_pillar") || lower.Contains("pillar");
             bool isXuXiaoPlate = isHero && lower.Contains("legion_king_arm");
             bool isXuXiaoSurcoat = isHero && lower.Contains("legion_king_cloak");
@@ -190,22 +191,44 @@ namespace BladeRift.SF4
             }
             else if (isBeast)
             {
-                // Authentic SF4 Shadow Beast: deep obsidian-indigo shadow body with sleek dark chitin specular!
-                baseColor = new Color(baseColor.r * 0.58f, baseColor.g * 0.62f, baseColor.b * 0.72f, baseColor.a);
-                roughness = Mathf.Clamp(roughness * 0.68f, 0.22f, 0.58f);
+                // Luminous obsidian-indigo Shadow Beast: sculpted anatomy & glossy chitin specular (zero Vantablack crush!)
+                baseColor = new Color(
+                    Mathf.Clamp(baseColor.r * 1.28f + 0.08f, 0.14f, 1.0f),
+                    Mathf.Clamp(baseColor.g * 1.38f + 0.10f, 0.16f, 1.0f),
+                    Mathf.Clamp(baseColor.b * 1.62f + 0.14f, 0.22f, 1.0f),
+                    baseColor.a
+                );
+                roughness = Mathf.Clamp(roughness * 0.66f, 0.22f, 0.52f);
+            }
+            else if (isShogunDarkLacquer)
+            {
+                // Lift Wu Yong's dark samurai lacquer plates out of 0.02 linear black so armor plates & gold trim carve cleanly!
+                baseColor = new Color(
+                    Mathf.Clamp(baseColor.r * 1.36f + 0.06f, 0.14f, 1.0f),
+                    Mathf.Clamp(baseColor.g * 1.36f + 0.06f, 0.14f, 1.0f),
+                    Mathf.Clamp(baseColor.b * 1.40f + 0.07f, 0.16f, 1.0f),
+                    baseColor.a
+                );
+                roughness = Mathf.Clamp(roughness, 0.26f, 0.54f);
             }
             else if (isMonkeyPillar)
             {
                 // Rich antiqued bronze-gold relief on the Monkey King Pillar
-                baseColor = new Color(baseColor.r * 0.92f, baseColor.g * 0.80f, baseColor.b * 0.55f, baseColor.a);
+                baseColor = new Color(baseColor.r * 0.96f, baseColor.g * 0.84f, baseColor.b * 0.58f, baseColor.a);
                 metallic = Mathf.Max(metallic, 0.78f);
                 roughness = Mathf.Clamp(roughness * 0.65f, 0.28f, 0.55f);
             }
             else if (isWarhorseHideOrLeather)
             {
-                // Organic horse hide/velvet/leather MUST be pure dielectric (fixes waxy metallic=0.18 plastic sheen!)
+                // Organic horse hide/velvet/leather: dielectric with readable chestnut/bay muscle shading!
+                baseColor = new Color(
+                    Mathf.Clamp(baseColor.r * 1.34f + 0.06f, 0.16f, 1.0f),
+                    Mathf.Clamp(baseColor.g * 1.28f + 0.05f, 0.14f, 1.0f),
+                    Mathf.Clamp(baseColor.b * 1.24f + 0.05f, 0.13f, 1.0f),
+                    baseColor.a
+                );
                 metallic = 0.0f;
-                roughness = Mathf.Clamp(roughness, 0.58f, 0.82f);
+                roughness = Mathf.Clamp(roughness, 0.48f, 0.70f);
             }
 
             mat.SetColor(BaseColorId, baseColor);

@@ -190,6 +190,9 @@ namespace BladeRift.SF4
             public Transform[] poseBlendBones;
             public Quaternion[] poseSnapRots;
             public Quaternion[] poseCleanAnimRots;
+            public Quaternion[] posePrevCleanRots;
+            public Vector3[] poseVelAxes;
+            public float[] poseVelDegPerSec;
             public Transform pelvisBone;
             public Vector3 pelvisRestLocalPos;
             public Transform scapularLeftBone;
@@ -377,17 +380,21 @@ namespace BladeRift.SF4
         private static readonly int ImpactLocalPosProp = Shader.PropertyToID("_ImpactLocalPos");
         private static readonly int BattleDamageProp = Shader.PropertyToID("_BattleDamage");
 
-        // Layer-A/B 3A Anti-Stiffness: 0-GC Skeletal Pose Inertialization (Rotations + Pelvis Pos) + Kinetic Weight Lean + Weapon Settle + Live Facial Rig
+        // Layer-A/B/755 3A True Physics: Velocity-Continuous Inertialization + 15-Node XPBD Articulated Ragdoll + Active-Ragdoll Springs + 2D Cloth
         private Transform[] poseBlendBones;
         private Quaternion[] poseSnapRots;
         private Quaternion[] poseCleanAnimRots;
+        private Quaternion[] posePrevCleanRots;
+        private Vector3[] poseVelAxes;
+        private float[] poseVelDegPerSec;
         private Vector3 poseSnapPelvisPos;
         private Vector3 poseCleanPelvisPos;
         private bool hasSnapPelvisPos;
         private bool hasCleanPelvisPos;
+        private bool hasPrevCleanRots;
         private bool poseBlendActive;
         private float poseBlendElapsed;
-        private float poseBlendDuration = 0.072f;
+        private float poseBlendDuration = 0.082f;
         private bool hasRenderedAnyPose;
         private bool hasCleanAnimRots;
         private bool lastClipWasDriven;
@@ -397,15 +404,33 @@ namespace BladeRift.SF4
         private float weaponSettleVel;
         private int lastWeaponImpulseMoveAge = -1;
         private readonly SF4FacialRig20 facialRig = new();
+        private readonly SF4ArticulatedPhysicsRig physicsRig = new();
+        private SF4MeshClothDriver meshCloth;
+        private bool ragdollArmedForFall;
+        private Vector3 pendingCapeShockwaveOrigin;
+        private float pendingCapeShockwaveStrength;
+
+        // Stance-Foot World-X Ground Locking (Anti-Ice-Skating IK)
+        private bool footLockLActive;
+        private bool footLockRActive;
+        private float footLockWorldXL;
+        private float footLockWorldXR;
 
         public bool IsPoseInertializing => poseBlendActive;
         public int PoseBlendBoneCount => poseBlendBones != null ? poseBlendBones.Length : 0;
         public int BoundFacialJointCount => facialRig.BoundFacialJointCount;
         public SF4FacialRig20 FacialRig => facialRig;
+        public SF4ArticulatedPhysicsRig PhysicsRig => physicsRig;
+        public SF4MeshClothDriver MeshCloth => meshCloth;
+        public SF4SpringBone SpringBone => springBone;
         public Transform KneeLeftTransform => kneeLeftBone;
         public Transform KneeRightTransform => kneeRightBone;
+        public float PaladinCapeMaxCornerSpread { get; private set; }
 
-        // Xu Xiao Royal White Paladin 5-Bone World-Space Gravity-Draped Flowing Cape
+        // Xu Xiao Royal White Paladin 2D 3x5 (15-Bone) Multi-Column World-Space Verlet Cloth Sheet
+        private const int CapeCols = 3;
+        private const int CapeRows = 5;
+        private const int CapeNodeCount = CapeCols * CapeRows;
         private GameObject paladinCapeGo;
         private Transform[] paladinCapeBones;
         private Vector3[] paladinCapeNodePos;
@@ -485,6 +510,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             springBone = gameObject.GetComponent<SF4SpringBone>() ?? gameObject.AddComponent<SF4SpringBone>();
             baseRigCache.springJoints = SF4SpringBone.BuildJointList(modelRoot);
             springBone.UseCachedJoints(baseRigCache.springJoints);
+            meshCloth = gameObject.GetComponent<SF4MeshClothDriver>() ?? gameObject.AddComponent<SF4MeshClothDriver>();
             facialRig.Bind(modelRoot, sideIndex);
 
             PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
@@ -523,6 +549,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     if (Hero == HeroId.XuXiao && paladinCapeGo == null)
                     {
                         BuildXuXiaoPaladinCape();
+                    }
+                    if (meshCloth != null && meshCloth.BoundClothMeshCount == 0)
+                    {
+                        meshCloth.BindFromModel(baseModelGo.transform, baseRigCache?.renderers);
+                        meshCloth.SetBodyColliders(pelvisBone, chestBone, thighLeftBone, thighRightBone);
+                        meshCloth.SetFacing(Facing);
                     }
                 }
                 if (!IsBeastForm) groundModelBaseY = baseGroundModelY;
@@ -692,8 +724,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             hasSimPos = true;
             renderInterpolatedThisFrame = false;
             paladinCapeHasPrevPos = false;
+            footLockLActive = false;
+            footLockRActive = false;
             ClearPoseInertialization(clearRenderedFlag: false);
+            physicsRig.ResetState();
+            ragdollArmedForFall = false;
             springBone?.ResetState();
+            meshCloth?.ResetState();
         }
 
         public void CapturePrevSimPosition()
@@ -762,10 +799,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             attackerChoreoMode = 0;
             attackerChoreoProgress = 0f;
             paladinCapeHasPrevPos = false;
+            pendingCapeShockwaveStrength = 0f;
+            footLockLActive = false;
+            footLockRActive = false;
+            ragdollArmedForFall = false;
             ClearPoseInertialization(clearRenderedFlag: true);
+            physicsRig.ResetState();
             facialRig.ResetState(SideIndex);
             if (telegraphGlintGo != null) telegraphGlintGo.SetActive(false);
             springBone?.ResetState();
+            meshCloth?.ResetState();
             ClearGrappleVictimPose();
             SetIntroWeaponTrail(null);
             ResetBladeSample();
@@ -915,6 +958,45 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             PlayNormalizedClip("idle", fade: 0.08f, forceRestart: false, loop: true);
         }
 
+        /// <summary>Injects real vertical landing shock into pelvis/knees/torso/weapon & cloth.</summary>
+        public void InjectLandingImpact(float impactVy)
+        {
+            physicsRig.InjectLandingImpact(impactVy);
+            float mag = Mathf.Clamp(Mathf.Abs(impactVy) * 0.7f, 1.5f, 9f);
+            ApplyClothShockwave(transform.position + Vector3.up * 0.1f, mag);
+        }
+
+        /// <summary>Injects physical blade-rebound recoil into attacker/defender weapon arm on guard/parry/clash.</summary>
+        public void InjectWeaponDeflection(float strength01, float dirSign = 1f)
+        {
+            physicsRig.InjectWeaponDeflection(strength01, dirSign);
+        }
+
+        /// <summary>Activates the 15-node XPBD articulated ragdoll on knockdown/slam/KO with live strike velocity.</summary>
+        public void TriggerRagdollKnockdown(Vector3 launchVel, float strikeDirSign, bool lowSweep, bool heavySlam)
+        {
+            ragdollArmedForFall = true;
+            physicsRig.ActivateRagdoll(launchVel, strikeDirSign, lowSweep, heavySlam, floorY: 0f);
+        }
+
+        /// <summary>Blasts all 3D Verlet spring chains, mesh cloth cloaks, and Xu Xiao's 2D cape radially outward from combat impacts!</summary>
+        public void ApplyClothShockwave(Vector3 worldOrigin, float strength)
+        {
+            springBone?.ApplyWindImpulse(worldOrigin, strength);
+            meshCloth?.ApplyShockwave(worldOrigin, strength);
+            if (strength > pendingCapeShockwaveStrength)
+            {
+                pendingCapeShockwaveOrigin = worldOrigin;
+                pendingCapeShockwaveStrength = Mathf.Clamp(strength, 0f, 18f);
+            }
+        }
+
+        public void StepSecondaryClothImmediate(float dt)
+        {
+            springBone?.StepImmediate(dt);
+            meshCloth?.StepImmediate(dt);
+        }
+
         public void TriggerHitRecoil(float directionSign, bool heavy, bool highHit = false, bool lowHit = false, bool armorAbsorbed = false)
         {
             impactFlashColor = armorAbsorbed
@@ -933,6 +1015,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 recoilZone = 6;
                 recoilPos = Mathf.Clamp(recoilPos + 0.35f, 0f, 0.8f);
                 recoilVel = 22f;
+                physicsRig.InjectPhysicalHitImpulse(6, heavy ? 1.15f : 0.75f, hitJitterDir);
                 return;
             }
 
@@ -943,11 +1026,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 recoilPos = 0f;
                 recoilVel = 0f;
+                TriggerRagdollKnockdown(Velocity, hitJitterDir, lowHit, heavy);
                 PlayNormalizedClip("knockdown", fade: 0.04f, forceRestart: true, loop: false);
                 return;
             }
 
-            // Seed underdamped 2nd-order impulse spring (k=504, c=21.6 -> zeta=0.48, matches Pre-Unity anatomical punch!)
+            // Seed underdamped 2nd-order impulse spring + coupled multi-body kinetic chain propagation!
             bool airborneNow = transform.position.y > 0.14f || Velocity.y > 1.5f;
             if (highHit) recoilZone = 0;                 // HIGH: directional head snap + yaw
             else if (lowHit) recoilZone = 2;             // LOW: sweep-trip, thigh kicked out
@@ -958,6 +1042,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float w = heavy ? 1.24f : 0.82f;
             recoilPos = Mathf.Clamp(recoilPos + 0.54f * w, 0f, 1.42f);
             recoilVel = 40.8f * w;
+            physicsRig.InjectPhysicalHitImpulse(recoilZone, w, hitJitterDir);
 
             if (highHit)
             {
@@ -990,6 +1075,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             recoilVel = 28.5f;
             hitJitterAmp = Mathf.Max(hitJitterAmp, 0.010f);
             hitJitterTime = 0f;
+            physicsRig.InjectPhysicalHitImpulse(3, 0.95f, -Facing);
         }
 
         public void PlayMoveAnimation(MoveId move)
@@ -1148,11 +1234,30 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 return;
             }
 
-            string restClip = (IsGuarding && IsManualGuarding && GuardLockoutTicks == 0) ? "guard" : "idle";
-            if (!string.Equals(desiredLocomotionClip, restClip, StringComparison.Ordinal))
+            bool manualGuardActive = IsGuarding && IsManualGuarding && GuardLockoutTicks == 0;
+            if (manualGuardActive)
             {
-                desiredLocomotionClip = restClip;
-                PlayNormalizedClip(restClip, fade: 0.13f, forceRestart: false, loop: true, fallback: "idle");
+                desiredLocomotionClip = "guard";
+                if (!IsBeastForm && (Hero == HeroId.SunDeng || Hero == HeroId.LiuQuanwei))
+                {
+                    if (!string.Equals(activeClipName, ResolveClipName("guard", "idle"), StringComparison.Ordinal))
+                    {
+                        PlayNormalizedClip("guard", fade: 0.11f, forceRestart: false, loop: true, fallback: "idle");
+                    }
+                }
+                else
+                {
+                    // WuYong / XuXiao / Beast `guard` clips contain a 75° block-stagger tail; hold crisp braced guard stance with living breathing!
+                    float bracePhase = 0.055f + 0.022f * Mathf.Sin(statePulseTime * 3.2f);
+                    DriveClipNormalized("guard", bracePhase, "idle");
+                }
+                return;
+            }
+
+            if (!string.Equals(desiredLocomotionClip, "idle", StringComparison.Ordinal))
+            {
+                desiredLocomotionClip = "idle";
+                PlayNormalizedClip("idle", fade: 0.13f, forceRestart: false, loop: true, fallback: "idle");
             }
         }
 
@@ -1871,6 +1976,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         if (legGroundIkBlend <= 0.002f)
         {
             walkSoleFloorPrimed = false;
+            footLockLActive = false;
+            footLockRActive = false;
             return;
         }
 
@@ -1881,9 +1988,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         float desiredLY;
         float desiredRY;
+        float lockDeltaXL = 0f;
+        float lockDeltaXR = 0f;
         if (!isWalking)
         {
             walkSoleFloorPrimed = false;
+            footLockLActive = false;
+            footLockRActive = false;
             desiredLY = 0.002f;
             desiredRY = 0.002f;
         }
@@ -1904,8 +2015,45 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float liftL = Mathf.Clamp(soleLY - walkSoleFloorL, 0f, 0.054f);
             float liftR = Mathf.Clamp(soleRY - walkSoleFloorR, 0f, 0.054f);
             float stanceBias = Mathf.Min(liftL, liftR);
-            desiredLY = 0.002f + Mathf.Max(0f, liftL - stanceBias);
-            desiredRY = 0.002f + Mathf.Max(0f, liftR - stanceBias);
+            float relLiftL = Mathf.Max(0f, liftL - stanceBias);
+            float relLiftR = Mathf.Max(0f, liftR - stanceBias);
+            desiredLY = 0.002f + relLiftL;
+            desiredRY = 0.002f + relLiftR;
+
+            // True Stance-Foot World-X Ground Locking: pin the grounded stance boot to stone within anatomical stride reach (kills ice-skating!)
+            bool plantL = relLiftL < 0.012f;
+            bool plantR = relLiftR < 0.012f;
+            if (plantL)
+            {
+                if (!footLockLActive)
+                {
+                    footLockWorldXL = soleLeftMarker.position.x;
+                    footLockLActive = true;
+                }
+                float rawDx = footLockWorldXL - soleLeftMarker.position.x;
+                lockDeltaXL = Mathf.Clamp(rawDx, -0.14f, 0.14f) * 0.72f;
+                if (Mathf.Abs(rawDx) > 0.16f) footLockWorldXL = soleLeftMarker.position.x + Mathf.Sign(rawDx) * 0.14f;
+            }
+            else
+            {
+                footLockLActive = false;
+            }
+
+            if (plantR)
+            {
+                if (!footLockRActive)
+                {
+                    footLockWorldXR = soleRightMarker.position.x;
+                    footLockRActive = true;
+                }
+                float rawDx = footLockWorldXR - soleRightMarker.position.x;
+                lockDeltaXR = Mathf.Clamp(rawDx, -0.14f, 0.14f) * 0.72f;
+                if (Mathf.Abs(rawDx) > 0.16f) footLockWorldXR = soleRightMarker.position.x + Mathf.Sign(rawDx) * 0.14f;
+            }
+            else
+            {
+                footLockRActive = false;
+            }
         }
 
         float ankleDropL = Mathf.Max(0.02f, footLeftBone.position.y - soleLeftMarker.position.y);
@@ -1926,19 +2074,20 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         }
 
         Vector3 forwardHint = new Vector3(Facing >= 0f ? 1f : -1f, 0f, 0f);
-        SolveTwoBoneVerticalLegIK(thighLeftBone, kneeLeftBone, footLeftBone, soleLeftMarker, desiredLY, legGroundIkBlend, forwardHint);
-        SolveTwoBoneVerticalLegIK(thighRightBone, kneeRightBone, footRightBone, soleRightMarker, desiredRY, legGroundIkBlend, forwardHint);
+        SolveTwoBoneLegIK(thighLeftBone, kneeLeftBone, footLeftBone, soleLeftMarker, lockDeltaXL, desiredLY, legGroundIkBlend, forwardHint);
+        SolveTwoBoneLegIK(thighRightBone, kneeRightBone, footRightBone, soleRightMarker, lockDeltaXR, desiredRY, legGroundIkBlend, forwardHint);
     }
 
-    private static void SolveTwoBoneVerticalLegIK(
+    private static void SolveTwoBoneLegIK(
         Transform thigh, Transform knee, Transform foot, Transform sole,
-        float targetSoleY, float weight, Vector3 forwardKneeFallback)
+        float deltaX, float targetSoleY, float weight, Vector3 forwardKneeFallback)
     {
         Vector3 hipPos = thigh.position;
         Vector3 kneePos = knee.position;
         Vector3 anklePos = foot.position;
         float deltaY = (targetSoleY - sole.position.y) * weight;
-        if (Mathf.Abs(deltaY) < 0.0015f) return;
+        float dx = deltaX * weight;
+        if (Mathf.Abs(deltaY) < 0.0015f && Mathf.Abs(dx) < 0.002f) return;
 
         float lenUpper = Vector3.Distance(hipPos, kneePos);
         float lenLower = Vector3.Distance(kneePos, anklePos);
@@ -1949,7 +2098,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         float curDist = curChain.magnitude;
         if (curDist < 0.05f) return;
 
-        Vector3 targetAnkle = anklePos + new Vector3(0f, deltaY, 0f);
+        Vector3 targetAnkle = anklePos + new Vector3(dx, deltaY, 0f);
         Vector3 tgtChain = targetAnkle - hipPos;
         float minReach = Mathf.Abs(lenUpper - lenLower) + 0.025f;
         float maxReach = (lenUpper + lenLower) * 0.994f;
@@ -2019,6 +2168,20 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float clampedScale = Mathf.Clamp(animTimeScale, 0.05f, 1.35f);
             lastScaledDt = hitStopFrozen ? 0f : dt * clampedScale;
             if (springBone != null) springBone.ExternalTimeScale = hitStopFrozen ? 0f : clampedScale;
+            if (meshCloth != null)
+            {
+                meshCloth.ExternalTimeScale = hitStopFrozen ? 0f : clampedScale;
+                meshCloth.SetFacing(Facing);
+            }
+            bool groundedNeutralNow = !introPoseActive && !IsDefeatedNow && CurrentMove == MoveId.None
+                && StunTicks == 0 && KnockdownTicks == 0 && transform.position.y < 0.08f && !IsCrouching;
+            physicsRig.StepActiveSprings(
+                dt * clampedScale,
+                ComputeEffectiveWorldVelX(),
+                Facing,
+                groundedNeutralNow,
+                hitStopFrozen,
+                KnockdownTicks > 0 || IsDefeatedNow);
             statePulseTime += dt;
             float baseYaw = Facing >= 0f ? 90f : -90f;
             transform.rotation = Quaternion.Euler(0f, baseYaw + facingYawOffsetDeg + (IsGrappleVictim ? grappleYawOffset : 0f), 0f);
@@ -2493,6 +2656,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 hasRenderedAnyPose = false;
                 hasCleanAnimRots = false;
+                hasPrevCleanRots = false;
                 hasCleanPelvisPos = false;
                 lastClipWasDriven = false;
             }
@@ -2517,6 +2681,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (poseBlendBones == null || poseSnapRots == null || poseBlendBones.Length == 0) return;
             int n = Mathf.Min(poseBlendBones.Length, poseSnapRots.Length);
             bool useClean = hasCleanAnimRots && poseCleanAnimRots != null && poseCleanAnimRots.Length >= n;
+            bool hasVel = useClean && hasPrevCleanRots && posePrevCleanRots != null && posePrevCleanRots.Length >= n
+                && poseVelAxes != null && poseVelDegPerSec != null && poseVelAxes.Length >= n;
+            float invDt = 1f / Mathf.Clamp(lastVisualDt > 0.001f ? lastVisualDt : (1f / 60f), 0.004f, 0.035f);
+
             for (int i = 0; i < n; i++)
             {
                 Transform b = poseBlendBones[i];
@@ -2524,6 +2692,32 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 Quaternion r = useClean ? poseCleanAnimRots[i] : b.localRotation;
                 float sq = r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w;
                 poseSnapRots[i] = sq > 0.25f ? r : Quaternion.identity;
+
+                if (hasVel)
+                {
+                    Quaternion prev = posePrevCleanRots[i];
+                    if (Quaternion.Dot(prev, poseSnapRots[i]) < 0f)
+                    {
+                        prev = new Quaternion(-prev.x, -prev.y, -prev.z, -prev.w);
+                    }
+                    Quaternion delta = poseSnapRots[i] * Quaternion.Inverse(prev);
+                    delta.ToAngleAxis(out float angDeg, out Vector3 ax);
+                    if (angDeg > 180f) angDeg -= 360f;
+                    if (Mathf.Abs(angDeg) > 0.08f && ax.sqrMagnitude > 0.5f && !float.IsNaN(ax.x))
+                    {
+                        poseVelAxes[i] = ax.normalized;
+                        poseVelDegPerSec[i] = Mathf.Clamp(angDeg * invDt, -420f, 420f);
+                    }
+                    else
+                    {
+                        poseVelAxes[i] = Vector3.up;
+                        poseVelDegPerSec[i] = 0f;
+                    }
+                }
+                else if (poseVelDegPerSec != null && i < poseVelDegPerSec.Length)
+                {
+                    poseVelDegPerSec[i] = 0f;
+                }
             }
             if (pelvisBone != null)
             {
@@ -2535,7 +2729,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 hasSnapPelvisPos = false;
             }
             poseBlendElapsed = 0f;
-            poseBlendDuration = Mathf.Clamp(durationSec, 0.045f, 0.16f);
+            poseBlendDuration = Mathf.Clamp(durationSec, 0.048f, 0.165f);
             poseBlendActive = true;
         }
 
@@ -2561,9 +2755,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 return;
             }
 
-            // Critically damped spring residual weight: organic velocity-continuous ease into target with zero 1-frame snap!
+            // Velocity-continuous critically-damped spring decay: preserves angular momentum into the new clip with zero velocity stall!
             float rem = 1f - Mathf.Clamp01(u);
-            float snapWeight = rem * rem * Mathf.Exp(-1.6f * u);
+            float snapWeight = rem * rem * (1f + 2.0f * u) * Mathf.Exp(-1.35f * u);
+            float velCarrySec = poseBlendElapsed * rem * rem * Mathf.Exp(-2.2f * u) * 0.55f;
             if (snapWeight <= 0.002f)
             {
                 poseBlendActive = false;
@@ -2571,11 +2766,18 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
 
             int n = Mathf.Min(poseBlendBones.Length, poseSnapRots.Length);
+            bool useVel = poseVelAxes != null && poseVelDegPerSec != null && poseVelAxes.Length >= n && velCarrySec > 0.0001f;
             for (int i = 0; i < n; i++)
             {
                 Transform b = poseBlendBones[i];
                 if (b == null) continue;
-                b.localRotation = Quaternion.Slerp(b.localRotation, poseSnapRots[i], snapWeight);
+                Quaternion carrySnap = poseSnapRots[i];
+                if (useVel && Mathf.Abs(poseVelDegPerSec[i]) > 2.0f)
+                {
+                    float carryDeg = Mathf.Clamp(poseVelDegPerSec[i] * velCarrySec, -18f, 18f);
+                    carrySnap = Quaternion.AngleAxis(carryDeg, poseVelAxes[i]) * carrySnap;
+                }
+                b.localRotation = Quaternion.Slerp(b.localRotation, carrySnap, snapWeight);
             }
             if (hasSnapPelvisPos && pelvisBone != null)
             {
@@ -2591,12 +2793,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         {
             if (poseBlendBones == null || poseCleanAnimRots == null) return;
             int n = Mathf.Min(poseBlendBones.Length, poseCleanAnimRots.Length);
+            bool copyPrev = hasCleanAnimRots && posePrevCleanRots != null && posePrevCleanRots.Length >= n;
             for (int i = 0; i < n; i++)
             {
                 Transform b = poseBlendBones[i];
                 if (b == null) continue;
+                if (copyPrev) posePrevCleanRots[i] = poseCleanAnimRots[i];
                 poseCleanAnimRots[i] = b.localRotation;
             }
+            hasPrevCleanRots = copyPrev && n > 0;
             hasCleanAnimRots = n > 0;
             if (pelvisBone != null)
             {
@@ -2803,8 +3008,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 }
             }
 
-            // 5b. Plan C Living Layer: strike overshoot settle, 气绝 dizzy wobble, Look-At, low-HP breathing, weapon inertia, staff stretch
+            // 5b. Plan C Living Layer + 755 Continuous Active-Ragdoll Joint Springs (accel lean, landing compression, weapon rebound, coupled hit-whip!)
             ApplyPlanCLivingLayer(isDownOrDefeated);
+            physicsRig.ApplyActiveSpringsToSkeleton(Facing, Hero == HeroId.WuYong, isDownOrDefeated, introPoseActive, IsGrappleVictim);
 
             // 5a. Attacker Additive Bone Choreography (Wu Yong Impale Hoist/Fling & Xu Xiao Chain Overhead Whip!)
             if (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim && attackerChoreoMode != 0)
@@ -2854,7 +3060,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 tremorWorldX = hitStopFrozenNow ? Mathf.Sin(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
             }
             float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
-            Vector3 mPos = new Vector3(0f, groundModelBaseY - lowHipDipY + jitterY, tremorLocalZ);
+            float landDrop = (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim) ? physicsRig.LandingPelvisDropY : 0f;
+            Vector3 mPos = new Vector3(0f, groundModelBaseY - lowHipDipY + landDrop + jitterY, tremorLocalZ);
             modelRoot.localPosition = mPos;
 
             if (IsGrappleVictim)
@@ -3016,8 +3223,40 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 }
             }
 
-        // 6a-2. Bipedal Two-Bone Leg Grounding IK: fixes Sun Deng single-foot floating walk & asymmetric hip-tilt!
-        ApplyBipedalFootGroundingIK(isDownOrDefeated);
+            // 6a-2. 755 15-Node XPBD Articulated Ragdoll during Knockdown / KO Collapse (replaces bowling-pin fall, blends cleanly into getup!)
+            if (isDownOrDefeated && !introPoseActive && !IsGrappleVictim)
+            {
+                bool isGetupNow = KnockdownTicks > 0 && KnockdownTicks <= 22 && !IsDefeatedNow;
+                if (!ragdollArmedForFall && !isGetupNow)
+                {
+                    TriggerRagdollKnockdown(Velocity, -Facing, LastHitWasLow, IsDefeatedNow);
+                }
+                physicsRig.StepAndApplyRagdoll(
+                    lastScaledDt > 0.0001f ? lastScaledDt : (1f / 60f),
+                    wantRagdoll: true,
+                    isGetupBlend: isGetupNow,
+                    fighterRootWorldPos: transform.position,
+                    facingSign: Facing,
+                    hitStopFrozen: hitStopFrozenNow);
+            }
+            else
+            {
+                ragdollArmedForFall = false;
+                if (physicsRig.IsRagdollActive)
+                {
+                    physicsRig.StepAndApplyRagdoll(
+                        lastScaledDt > 0.0001f ? lastScaledDt : (1f / 60f),
+                        wantRagdoll: false,
+                        isGetupBlend: true,
+                        fighterRootWorldPos: transform.position,
+                        facingSign: Facing,
+                        hitStopFrozen: hitStopFrozenNow);
+                }
+                // 6a-3. Bipedal Two-Bone Leg Grounding & Stance-Foot World-X Lock IK
+                ApplyBipedalFootGroundingIK(isDownOrDefeated);
+                // Capture kinematic bone velocities for seamless zero-pop ragdoll handoff on future impacts!
+                physicsRig.CaptureKinematicPose();
+            }
 
             // 6b. Post-pose combat 3D Weapon Blade Ribbon Trail (exact world-space blade tip after ground-clamp & recoil!)
             if (pendingCombatTrailStep && bladeTrail != null && !(introPoseActive && introTrailEnabled))
@@ -3039,15 +3278,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 pendingCombatTrailEmit = false;
             }
 
-            // 7. Animate Xu Xiao's 5-bone flowing Royal White Paladin Cape!
+            // 7. Animate Xu Xiao's 2D 3x5 (15-bone) Multi-Column Verlet Royal White Paladin Cape!
             UpdatePaladinCapePhysics();
             hasRenderedAnyPose = true;
         }
 
         /// <summary>
-        /// Builds Xu Xiao's sculpted 5-bone skinned Royal White Paladin Cape with antique burnished-gold border,
-        /// shoulder clasp medallions, and rich royal crimson inner velvet lining — decoupled from `chestBone`
-        /// animation twists and simulated as a world-space gravity-draped Verlet cloth chain!
+        /// Builds Xu Xiao's sculpted 2D 3x5 (15-bone) skinned Royal White Paladin Cape with antique burnished-gold border,
+        /// shoulder clasp medallions, and rich royal crimson inner velvet lining — simulated as a true 2D world-space
+        /// multi-column Verlet cloth sheet with structural, horizontal, and shear springs + body collision + combat shockwaves!
         /// </summary>
         private void BuildXuXiaoPaladinCape()
         {
@@ -3069,33 +3308,38 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             paladinCapeGo.transform.rotation = worldAlign;
             paladinCapeGo.transform.SetParent(transform, worldPositionStays: true);
 
-            const int boneCount = 5;
             const int cols = 8;
-            const int rows = 6;
+            const int rows = 8;
             const float capeLen = 1.24f;
-            float segLen = capeLen / (boneCount - 1);
+            float segLen = capeLen / (CapeRows - 1);
 
-            paladinCapeBones = new Transform[boneCount];
-            paladinCapeNodePos = new Vector3[boneCount];
-            paladinCapeNodePrevPos = new Vector3[boneCount];
-            var bindPoses = new Matrix4x4[boneCount];
+            paladinCapeBones = new Transform[CapeNodeCount];
+            paladinCapeNodePos = new Vector3[CapeNodeCount];
+            paladinCapeNodePrevPos = new Vector3[CapeNodeCount];
+            var bindPoses = new Matrix4x4[CapeNodeCount];
 
-            // Flat bone hierarchy under paladinCapeGo so world-space Verlet poses apply cleanly with ZERO inherited twist!
-            for (int b = 0; b < boneCount; b++)
+            // Flat 3x5 bone grid (cols: -1 left, 0 center, +1 right; rows: 0 collar .. 4 hem)
+            for (int r = 0; r < CapeRows; r++)
             {
-                var bGo = new GameObject($"SF4_XuXiao_Cape_{b}");
-                bGo.transform.SetParent(paladinCapeGo.transform, false);
-                bGo.transform.localPosition = new Vector3(0f, -b * segLen, -b * 0.045f);
-                bGo.transform.localRotation = Quaternion.identity;
-                paladinCapeBones[b] = bGo.transform;
-                paladinCapeNodePos[b] = bGo.transform.position;
-                paladinCapeNodePrevPos[b] = bGo.transform.position;
-                bindPoses[b] = bGo.transform.worldToLocalMatrix * paladinCapeGo.transform.localToWorldMatrix;
+                float v = (float)r / (CapeRows - 1);
+                float halfW = Mathf.Lerp(0.24f, 0.48f, Mathf.Pow(v, 0.85f));
+                for (int c = 0; c < CapeCols; c++)
+                {
+                    int idx = r * CapeCols + c;
+                    float sx = c - 1; // -1, 0, +1
+                    var bGo = new GameObject($"SF4_XuXiao_Cape_{r}_{c}");
+                    bGo.transform.SetParent(paladinCapeGo.transform, false);
+                    bGo.transform.localPosition = new Vector3(sx * halfW * 0.82f, -r * segLen, -r * 0.045f);
+                    bGo.transform.localRotation = Quaternion.identity;
+                    paladinCapeBones[idx] = bGo.transform;
+                    paladinCapeNodePos[idx] = bGo.transform.position;
+                    paladinCapeNodePrevPos[idx] = bGo.transform.position;
+                    bindPoses[idx] = bGo.transform.worldToLocalMatrix * paladinCapeGo.transform.localToWorldMatrix;
+                }
             }
             paladinCapeHasPrevPos = true;
 
-            // Build double-sided pleated cape mesh (Submesh 0: Royal Ivory-White & Antique Gold exterior;
-            // Submesh 1: Deep Royal Crimson Velvet inner lining!)
+            // Build double-sided pleated cape mesh with bilinear 4-bone skinning across our 3x5 cloth bone sheet!
             int gridVerts = (cols + 1) * (rows + 1);
             var verts = new Vector3[gridVerts * 2];
             var norms = new Vector3[gridVerts * 2];
@@ -3110,22 +3354,19 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 float halfW = Mathf.Lerp(0.24f, 0.48f, Mathf.Pow(v, 0.85f));
                 float baseBackZ = -v * 0.18f;
 
-                // Smooth linear blend between adjacent vertical cape bones
-                float bf = v * (boneCount - 1);
-                int b0 = Mathf.Clamp(Mathf.FloorToInt(bf), 0, boneCount - 1);
-                int b1 = Mathf.Clamp(b0 + 1, 0, boneCount - 1);
-                float w1 = b0 == b1 ? 0f : (bf - b0);
-                float w0 = 1f - w1;
+                float rf = v * (CapeRows - 1);
+                int r0 = Mathf.Clamp(Mathf.FloorToInt(rf), 0, CapeRows - 1);
+                int r1 = Mathf.Clamp(r0 + 1, 0, CapeRows - 1);
+                float wr1 = r0 == r1 ? 0f : (rf - r0);
+                float wr0 = 1f - wr1;
 
                 for (int c = 0; c <= cols; c++)
                 {
                     float u = (float)c / cols; // 0..1 across width
                     float sx = (u * 2f - 1f);
                     float x = sx * halfW;
-                    // Sculpted swallowtail/curved medieval hem taper (longer royal center, natural drape lift at sides)
                     float hemCurve = 1.0f - 0.11f * (sx * sx) * v;
                     float y = -v * capeLen * hemCurve;
-                    // Curve outer shoulders forward to hug pauldrons; deep 5-fold sculptural vertical cloth pleats below
                     float shoulderWrap = (1f - v) * (sx * sx) * 0.088f;
                     float edgeCurl = v * (sx * sx) * 0.045f;
                     float pleats = Mathf.Sin(u * Mathf.PI * 5.0f) * 0.048f * Mathf.SmoothStep(0f, 1f, v);
@@ -3143,7 +3384,19 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     norms[idxIn] = new Vector3(-sx * 0.18f - foldSlope, -0.06f, 1f).normalized;
                     uvs[idxIn] = new Vector2(u, 1f - v);
 
-                    var bw = new BoneWeight { boneIndex0 = b0, weight0 = w0, boneIndex1 = b1, weight1 = w1 };
+                    float cf = u * (CapeCols - 1);
+                    int c0 = Mathf.Clamp(Mathf.FloorToInt(cf), 0, CapeCols - 1);
+                    int c1 = Mathf.Clamp(c0 + 1, 0, CapeCols - 1);
+                    float wc1 = c0 == c1 ? 0f : (cf - c0);
+                    float wc0 = 1f - wc1;
+
+                    var bw = new BoneWeight
+                    {
+                        boneIndex0 = r0 * CapeCols + c0, weight0 = wr0 * wc0,
+                        boneIndex1 = r0 * CapeCols + c1, weight1 = wr0 * wc1,
+                        boneIndex2 = r1 * CapeCols + c0, weight2 = wr1 * wc0,
+                        boneIndex3 = r1 * CapeCols + c1, weight3 = wr1 * wc1
+                    };
                     weights[idxOut] = bw;
                     weights[idxIn] = bw;
                 }
@@ -3158,10 +3411,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     int b = a + 1;
                     int d = a + (cols + 1);
                     int e = d + 1;
-                    // Outer faces look toward -Z (behind Xu Xiao)
                     outerTris[ti] = a; outerTris[ti + 1] = b; outerTris[ti + 2] = d;
                     outerTris[ti + 3] = b; outerTris[ti + 4] = e; outerTris[ti + 5] = d;
-                    // Inner crimson lining faces look toward +Z (reversed winding)
                     int ia = gridVerts + a, ib = gridVerts + b, id = gridVerts + d, ie = gridVerts + e;
                     innerTris[ti] = ia; innerTris[ti + 1] = id; innerTris[ti + 2] = ib;
                     innerTris[ti + 3] = ib; innerTris[ti + 4] = id; innerTris[ti + 5] = ie;
@@ -3191,27 +3442,27 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             outerMat.SetFloat("_Roughness", 0.74f);
             outerMat.SetVector("_RimColor", new Vector4(0.96f, 0.84f, 0.56f, 1f));
             outerMat.SetFloat("_RimIntensity", 0.14f);
-            outerMat.SetFloat("_Cull", 2f); // CullMode.Back: outer/inner are distinct outward-wound shells (prevents 8mm Z-fighting!)
+            outerMat.SetFloat("_Cull", 2f);
             paladinCapeOwnedAssets.Add(outerMat);
 
             var innerMat = new Material(pbr) { name = "SF4_XuXiao_PaladinCapeInnerMat" };
-            innerMat.SetColor("_BaseColor", new Color(0.50f, 0.06f, 0.06f, 1f));
+            innerMat.SetColor("_BaseColor", new Color(0.56f, 0.09f, 0.09f, 1f));
             innerMat.SetFloat("_Metallic", 0.04f);
-            innerMat.SetFloat("_Roughness", 0.76f);
+            innerMat.SetFloat("_Roughness", 0.74f);
             innerMat.SetVector("_RimColor", new Vector4(0.92f, 0.28f, 0.14f, 1f));
             innerMat.SetFloat("_RimIntensity", 0.15f);
-            innerMat.SetFloat("_Cull", 2f); // CullMode.Back
+            innerMat.SetFloat("_Cull", 2f);
             paladinCapeOwnedAssets.Add(innerMat);
 
             var smr = paladinCapeGo.AddComponent<SkinnedMeshRenderer>();
             smr.sharedMesh = mesh;
             smr.bones = paladinCapeBones;
-            smr.rootBone = paladinCapeBones[0];
+            smr.rootBone = paladinCapeBones[1];
             smr.sharedMaterials = new[] { outerMat, innerMat };
             smr.shadowCastingMode = ShadowCastingMode.Off;
             smr.receiveShadows = true;
             smr.updateWhenOffscreen = false;
-            smr.localBounds = new Bounds(new Vector3(0f, -0.62f, -0.35f), new Vector3(2.2f, 2.4f, 2.2f));
+            smr.localBounds = new Bounds(new Vector3(0f, -0.62f, -0.35f), new Vector3(2.6f, 2.6f, 2.6f));
             baseRigCache?.renderers.Add(smr);
             if (baseRigCache != null)
             {
@@ -3245,7 +3496,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 clasp.name = side < 0 ? "SF4_CapeClasp_L" : "SF4_CapeClasp_R";
                 if (Application.isPlaying) Destroy(clasp.GetComponent<Collider>());
                 else DestroyImmediate(clasp.GetComponent<Collider>());
-                clasp.transform.SetParent(paladinCapeBones[0], false);
+                clasp.transform.SetParent(paladinCapeBones[1], false);
                 clasp.transform.localPosition = new Vector3(side * 0.22f, 0.00f, 0.04f);
                 clasp.transform.localScale = new Vector3(0.082f, 0.082f, 0.044f);
                 var cmr = clasp.GetComponent<MeshRenderer>();
@@ -3323,7 +3574,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         private void UpdatePaladinCapePhysics()
         {
             if (SF4CombatEngine.IsGloballyPaused
-                || paladinCapeBones == null || paladinCapeBones.Length < 2
+                || paladinCapeBones == null || paladinCapeBones.Length < CapeNodeCount
                 || paladinCapeNodePos == null || paladinCapeNodePrevPos == null
                 || paladinCapeGo == null || !paladinCapeGo.activeInHierarchy)
             {
@@ -3341,22 +3592,34 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             paladinCapeGo.transform.position = anchorPos;
             paladinCapeGo.transform.rotation = Quaternion.LookRotation(fwdWorld, Vector3.up);
+            Vector3 rightAxis = paladinCapeGo.transform.right;
 
-            const int boneCount = 5;
             const float capeLen = 1.24f;
-            float segLen = capeLen / (boneCount - 1);
+            float segLen = capeLen / (CapeRows - 1);
+            const float collarHalfW = 0.20f;
 
-            bool needReset = !paladinCapeHasPrevPos || Vector3.SqrMagnitude(anchorPos - paladinCapeNodePos[0]) > 0.14f;
+            Vector3 col0Anchor = anchorPos - rightAxis * collarHalfW;
+            Vector3 col1Anchor = anchorPos;
+            Vector3 col2Anchor = anchorPos + rightAxis * collarHalfW;
+
+            bool needReset = !paladinCapeHasPrevPos || Vector3.SqrMagnitude(col1Anchor - paladinCapeNodePos[1]) > 0.20f;
             if (needReset)
             {
-                for (int b = 0; b < boneCount; b++)
+                for (int r = 0; r < CapeRows; r++)
                 {
-                    float backStep = proneNow ? (b * 0.08f) : (b * (introPoseActive && introRiderWeight > 0.1f ? 0.19f : 0.075f));
-                    float downStep = proneNow ? (b * 0.04f) : (b * segLen * (introPoseActive && introRiderWeight > 0.1f ? 0.78f : 0.96f));
-                    Vector3 restPos = anchorPos + new Vector3(-fwdWorld.x * backStep, -downStep, 0f);
-                    restPos.y = Mathf.Max(proneNow ? 0.035f : 0.06f, restPos.y);
-                    paladinCapeNodePos[b] = restPos;
-                    paladinCapeNodePrevPos[b] = restPos;
+                    float v = (float)r / (CapeRows - 1);
+                    float halfW = Mathf.Lerp(collarHalfW, 0.39f, Mathf.Pow(v, 0.85f));
+                    float backStep = proneNow ? (r * 0.08f) : (r * (introPoseActive && introRiderWeight > 0.1f ? 0.20f : 0.085f));
+                    float downStep = proneNow ? (r * 0.04f) : (r * segLen * (introPoseActive && introRiderWeight > 0.1f ? 0.76f : 0.95f));
+                    for (int c = 0; c < CapeCols; c++)
+                    {
+                        int idx = r * CapeCols + c;
+                        float sx = c - 1;
+                        Vector3 restPos = anchorPos + rightAxis * (sx * halfW) + new Vector3(-fwdWorld.x * backStep, -downStep, 0f);
+                        restPos.y = Mathf.Max(proneNow ? 0.035f : 0.06f, restPos.y);
+                        paladinCapeNodePos[idx] = restPos;
+                        paladinCapeNodePrevPos[idx] = restPos;
+                    }
                 }
                 paladinCapeHasPrevPos = true;
             }
@@ -3364,102 +3627,189 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float dt = Mathf.Clamp(lastScaledDt, 0f, 0.033f);
             if (dt > 0.0001f)
             {
-                Vector3 anchorVel = (anchorPos - paladinCapeNodePos[0]) / dt;
-                float fwdSpeed = proneNow ? 0f : Mathf.Clamp(Vector3.Dot(anchorVel, fwdWorld), 0f, 7.5f);
-                float gallopWind = (!proneNow && introPoseActive && introRiderWeight > 0.1f) ? 6.8f : 0f;
-                float actionWind = (!proneNow && CurrentMove != MoveId.None) ? 2.8f : 0f;
-                float airWind = (!proneNow && transform.position.y > 0.12f) ? 3.5f : 0f;
-                float backPushAccel = proneNow ? 0.0f : (2.2f + fwdSpeed * 1.9f + gallopWind + actionWind + airWind);
+                Vector3 anchorVel = (col1Anchor - paladinCapeNodePos[1]) / dt;
+                float fwdSpeed = proneNow ? 0f : Mathf.Clamp(Vector3.Dot(anchorVel, fwdWorld), -3.5f, 8.5f);
+                float gallopWind = (!proneNow && introPoseActive && introRiderWeight > 0.1f) ? 8.2f : 0f;
+                float actionWind = (!proneNow && CurrentMove != MoveId.None) ? 4.4f : 0f;
+                float airWind = (!proneNow && transform.position.y > 0.12f) ? 4.8f : 0f;
+                float backPushAccel = proneNow ? 0.0f : (3.0f + Mathf.Max(0f, fwdSpeed) * 2.4f + gallopWind + actionWind + airWind);
 
-                paladinCapeNodePos[0] = anchorPos;
-                paladinCapeNodePrevPos[0] = anchorPos;
+                // Pin top collar row (r == 0) onto shoulders
+                paladinCapeNodePos[0] = col0Anchor; paladinCapeNodePrevPos[0] = col0Anchor;
+                paladinCapeNodePos[1] = col1Anchor; paladinCapeNodePrevPos[1] = col1Anchor;
+                paladinCapeNodePos[2] = col2Anchor; paladinCapeNodePrevPos[2] = col2Anchor;
 
                 float dtSq = dt * dt;
-                for (int b = 1; b < boneCount; b++)
+                for (int r = 1; r < CapeRows; r++)
                 {
-                    Vector3 cur = paladinCapeNodePos[b];
-                    Vector3 prev = paladinCapeNodePrevPos[b];
-                    Vector3 vel = Vector3.ClampMagnitude((cur - prev) * 0.82f, 0.085f);
-                    float sway = proneNow ? 0f : Mathf.Sin(statePulseTime * 4.2f - b * 0.90f) * (1.10f + b * 0.45f);
-                    Vector3 accel = new Vector3(
-                        -fwdWorld.x * (backPushAccel + sway),
-                        proneNow ? -28.0f : -18.5f,
-                        Mathf.Cos(statePulseTime * 3.1f - b * 0.7f) * (proneNow ? 0f : 0.35f));
-
-                    paladinCapeNodePrevPos[b] = cur;
-                    paladinCapeNodePos[b] = cur + vel + accel * dtSq;
-                }
-
-                // 3-iteration distance, gravity droop, back-body clearance, and courtyard floor-plane constraints
-                float floorClamp = proneNow ? 0.035f : 0.06f;
-                for (int iter = 0; iter < 3; iter++)
-                {
-                    paladinCapeNodePos[0] = anchorPos;
-                    for (int b = 1; b < boneCount; b++)
+                    for (int c = 0; c < CapeCols; c++)
                     {
-                        Vector3 delta = paladinCapeNodePos[b] - paladinCapeNodePos[b - 1];
-                        float dist = delta.magnitude;
-                        if (dist > 1e-4f)
-                        {
-                            paladinCapeNodePos[b] = paladinCapeNodePos[b - 1] + delta * (segLen / dist);
-                        }
-                        else
-                        {
-                            paladinCapeNodePos[b] = paladinCapeNodePos[b - 1] + new Vector3(-fwdWorld.x * 0.05f, -segLen, 0f);
-                        }
+                        int idx = r * CapeCols + c;
+                        float sx = c - 1;
+                        Vector3 cur = paladinCapeNodePos[idx];
+                        Vector3 prev = paladinCapeNodePrevPos[idx];
+                        Vector3 vel = Vector3.ClampMagnitude((cur - prev) * 0.90f, 0.14f);
 
-                        // Heavy velvet cloak streams heroically diagonally behind shoulders — NEVER rockets vertically skyward!
-                        if (!proneNow)
+                        // Independent column phase offset gives organic 3D ripples & corner flutter!
+                        float colPhase = c * 1.18f;
+                        float sway = proneNow ? 0f : Mathf.Sin(statePulseTime * 4.5f - r * 0.85f + colPhase) * (1.8f + r * 0.72f);
+                        float latWave = proneNow ? 0f : Mathf.Cos(statePulseTime * 3.4f - r * 0.75f + colPhase) * (0.95f + r * 0.45f) + sx * (actionWind * 0.35f);
+                        Vector3 accel = -fwdWorld * (backPushAccel + sway) + Vector3.up * (proneNow ? -26.0f : -16.8f) + rightAxis * latWave;
+
+                        if (pendingCapeShockwaveStrength > 0.05f)
                         {
-                            float maxNodeY = paladinCapeNodePos[b - 1].y - segLen * 0.28f;
-                            if (paladinCapeNodePos[b].y > maxNodeY)
+                            Vector3 fromOrg = cur - pendingCapeShockwaveOrigin;
+                            float d2 = fromOrg.sqrMagnitude + 0.25f;
+                            if (d2 < 16f)
                             {
-                                paladinCapeNodePos[b].y = maxNodeY;
-                            }
-                            float minBack = b * 0.055f;
-                            float backDist = Vector3.Dot(paladinCapeNodePos[b] - anchorPos, -fwdWorld);
-                            if (backDist < minBack)
-                            {
-                                paladinCapeNodePos[b] += (-fwdWorld) * (minBack - backDist);
+                                accel += fromOrg.normalized * (pendingCapeShockwaveStrength * 16f / d2);
                             }
                         }
 
-                        // Never penetrate the stone floor!
-                        if (paladinCapeNodePos[b].y < floorClamp)
+                        paladinCapeNodePrevPos[idx] = cur;
+                        paladinCapeNodePos[idx] = cur + vel + accel * dtSq;
+                    }
+                }
+                pendingCapeShockwaveStrength = 0f;
+
+                Vector3 pelvisPos = pelvisBone != null ? pelvisBone.position : (transform.position + Vector3.up * 0.92f);
+                float floorClamp = proneNow ? 0.035f : 0.06f;
+
+                // 4 XPBD iterations: vertical structural, horizontal width, diagonal shear, torso/pelvis clearance & floor!
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    paladinCapeNodePos[0] = col0Anchor;
+                    paladinCapeNodePos[1] = col1Anchor;
+                    paladinCapeNodePos[2] = col2Anchor;
+
+                    // Vertical structural springs
+                    for (int r = 1; r < CapeRows; r++)
+                    {
+                        for (int c = 0; c < CapeCols; c++)
                         {
-                            paladinCapeNodePos[b].y = floorClamp;
+                            int idx = r * CapeCols + c;
+                            int upIdx = (r - 1) * CapeCols + c;
+                            Vector3 d = paladinCapeNodePos[idx] - paladinCapeNodePos[upIdx];
+                            float dist = d.magnitude;
+                            if (dist > 1e-4f)
+                            {
+                                if (r == 1)
+                                {
+                                    paladinCapeNodePos[idx] = paladinCapeNodePos[upIdx] + d * (segLen / dist);
+                                }
+                                else
+                                {
+                                    Vector3 corr = d * ((dist - segLen) / dist * 0.5f);
+                                    paladinCapeNodePos[upIdx] += corr;
+                                    paladinCapeNodePos[idx] -= corr;
+                                }
+                            }
+                        }
+                    }
+
+                    // Horizontal width + diagonal shear springs
+                    for (int r = 1; r < CapeRows; r++)
+                    {
+                        float v = (float)r / (CapeRows - 1);
+                        float colGap = Mathf.Lerp(collarHalfW, 0.39f, Mathf.Pow(v, 0.85f));
+                        float diagLen = Mathf.Sqrt(segLen * segLen + colGap * colGap);
+                        for (int c = 0; c < CapeCols - 1; c++)
+                        {
+                            SolveCapeConstraint(r * CapeCols + c, r * CapeCols + c + 1, colGap, pinA: false);
+                            // Shear diagonals prevent cloth ribbon from collapsing horizontally
+                            SolveCapeConstraint((r - 1) * CapeCols + c, r * CapeCols + c + 1, diagLen, pinA: r == 1);
+                            SolveCapeConstraint((r - 1) * CapeCols + c + 1, r * CapeCols + c, diagLen, pinA: r == 1);
+                        }
+                    }
+
+                    // Body capsule clearance & stone floor clamp
+                    for (int r = 1; r < CapeRows; r++)
+                    {
+                        for (int c = 0; c < CapeCols; c++)
+                        {
+                            int idx = r * CapeCols + c;
+                            Vector3 pt = paladinCapeNodePos[idx];
+                            if (!proneNow)
+                            {
+                                // Keep heavy cloak draping naturally behind body & pelvis
+                                float minBack = r * 0.048f;
+                                float backDist = Vector3.Dot(pt - anchorPos, -fwdWorld);
+                                if (backDist < minBack) pt += (-fwdWorld) * (minBack - backDist);
+                                Vector3 fromPel = pt - pelvisPos;
+                                float pelSq = fromPel.sqrMagnitude;
+                                if (pelSq < 0.24f * 0.24f && pelSq > 1e-5f)
+                                {
+                                    pt = pelvisPos + fromPel * (0.24f / Mathf.Sqrt(pelSq));
+                                }
+                                float maxNodeY = paladinCapeNodePos[(r - 1) * CapeCols + c].y + segLen * 0.15f;
+                                if (pt.y > maxNodeY) pt.y = maxNodeY;
+                            }
+                            if (pt.y < floorClamp) pt.y = floorClamp;
+                            paladinCapeNodePos[idx] = pt;
                         }
                     }
                 }
             }
             else
             {
-                // During hit-stop freeze, keep node 0 welded to anchorPos while preserving frozen drape shape!
-                Vector3 shift = anchorPos - paladinCapeNodePos[0];
-                for (int b = 0; b < boneCount; b++)
+                Vector3 shift = col1Anchor - paladinCapeNodePos[1];
+                for (int i = 0; i < CapeNodeCount; i++)
                 {
-                    paladinCapeNodePos[b] += shift;
-                    paladinCapeNodePrevPos[b] += shift;
+                    paladinCapeNodePos[i] += shift;
+                    paladinCapeNodePrevPos[i] += shift;
                 }
             }
 
-            // Apply world-space node positions & stable gravity-aligned rotations to the 5 skinned cape bones
-            Vector3 rightAxis = paladinCapeGo.transform.right;
-            for (int b = 0; b < boneCount; b++)
+            // Apply world-space node positions & locally twisted 2D sheet orientations to all 15 skinned bones!
+            for (int r = 0; r < CapeRows; r++)
             {
-                if (paladinCapeBones[b] == null) continue;
-                paladinCapeBones[b].position = paladinCapeNodePos[b];
-                Vector3 dirDown = b < boneCount - 1
-                    ? (paladinCapeNodePos[b + 1] - paladinCapeNodePos[b])
-                    : (paladinCapeNodePos[b] - paladinCapeNodePos[b - 1]);
-                if (dirDown.sqrMagnitude < 1e-5f) dirDown = Vector3.down;
-                else dirDown.Normalize();
+                for (int c = 0; c < CapeCols; c++)
+                {
+                    int idx = r * CapeCols + c;
+                    if (paladinCapeBones[idx] == null) continue;
+                    paladinCapeBones[idx].position = paladinCapeNodePos[idx];
 
-                Vector3 upAxis = -dirDown;
-                Vector3 fwdAxis = Vector3.Cross(rightAxis, upAxis);
-                if (fwdAxis.sqrMagnitude < 1e-4f) fwdAxis = fwdWorld;
-                else fwdAxis.Normalize();
-                paladinCapeBones[b].rotation = Quaternion.LookRotation(fwdAxis, upAxis);
+                    Vector3 dirDown = r < CapeRows - 1
+                        ? (paladinCapeNodePos[(r + 1) * CapeCols + c] - paladinCapeNodePos[idx])
+                        : (paladinCapeNodePos[idx] - paladinCapeNodePos[(r - 1) * CapeCols + c]);
+                    if (dirDown.sqrMagnitude < 1e-5f) dirDown = Vector3.down;
+                    else dirDown.Normalize();
+
+                    Vector3 localRight = c < CapeCols - 1
+                        ? (paladinCapeNodePos[r * CapeCols + c + 1] - paladinCapeNodePos[idx])
+                        : (paladinCapeNodePos[idx] - paladinCapeNodePos[r * CapeCols + c - 1]);
+                    if (localRight.sqrMagnitude < 1e-5f) localRight = rightAxis;
+                    else localRight.Normalize();
+
+                    Vector3 upAxis = -dirDown;
+                    Vector3 fwdAxis = Vector3.Cross(localRight, upAxis);
+                    if (fwdAxis.sqrMagnitude < 1e-4f) fwdAxis = fwdWorld;
+                    else fwdAxis.Normalize();
+                    paladinCapeBones[idx].rotation = Quaternion.LookRotation(fwdAxis, upAxis);
+                }
+            }
+
+            // Track live hem-corner 3D spread for automated 2D cloth telemetry
+            int hemL = (CapeRows - 1) * CapeCols;
+            int hemR = hemL + (CapeCols - 1);
+            PaladinCapeMaxCornerSpread = Vector3.Distance(paladinCapeNodePos[hemL], paladinCapeNodePos[hemR]);
+        }
+
+        private void SolveCapeConstraint(int idxA, int idxB, float targetLen, bool pinA)
+        {
+            Vector3 d = paladinCapeNodePos[idxB] - paladinCapeNodePos[idxA];
+            float dist = d.magnitude;
+            if (dist < 1e-4f) return;
+            float err = (dist - targetLen) / dist;
+            if (pinA)
+            {
+                paladinCapeNodePos[idxB] -= d * (err * 0.85f);
+            }
+            else
+            {
+                Vector3 half = d * (err * 0.42f);
+                paladinCapeNodePos[idxA] += half;
+                paladinCapeNodePos[idxB] -= half;
             }
         }
 
@@ -3677,12 +4027,19 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             TryAddBone(cache.footRightBone, modelRoot, uniqueBones, orderedBones);
 
             cache.poseBlendBones = orderedBones.ToArray();
-            cache.poseSnapRots = new Quaternion[cache.poseBlendBones.Length];
-            cache.poseCleanAnimRots = new Quaternion[cache.poseBlendBones.Length];
-            for (int i = 0; i < cache.poseSnapRots.Length; i++)
+            int len = cache.poseBlendBones.Length;
+            cache.poseSnapRots = new Quaternion[len];
+            cache.poseCleanAnimRots = new Quaternion[len];
+            cache.posePrevCleanRots = new Quaternion[len];
+            cache.poseVelAxes = new Vector3[len];
+            cache.poseVelDegPerSec = new float[len];
+            for (int i = 0; i < len; i++)
             {
                 cache.poseSnapRots[i] = Quaternion.identity;
                 cache.poseCleanAnimRots[i] = Quaternion.identity;
+                cache.posePrevCleanRots[i] = Quaternion.identity;
+                cache.poseVelAxes[i] = Vector3.up;
+                cache.poseVelDegPerSec[i] = 0f;
             }
         }
 
@@ -3705,7 +4062,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             poseBlendBones = cache.poseBlendBones;
             poseSnapRots = cache.poseSnapRots;
             poseCleanAnimRots = cache.poseCleanAnimRots;
+            posePrevCleanRots = cache.posePrevCleanRots;
+            poseVelAxes = cache.poseVelAxes;
+            poseVelDegPerSec = cache.poseVelDegPerSec;
             hasCleanAnimRots = false;
+            hasPrevCleanRots = false;
             ClearPoseInertialization(clearRenderedFlag: false);
 
             pelvisBone = cache.pelvisBone;
@@ -3743,6 +4104,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             footLeftBone = cache.footLeftBone;
             soleLeftMarker = cache.soleLeftMarker;
             soleRightMarker = cache.soleRightMarker;
+
+            physicsRig.Bind(
+                pelvisBone, spineBone, chestBone, neckBone, headBone,
+                upperArmLeftBone, forearmLeftBone, upperArmRightBone, forearmRightBone,
+                thighLeftBone, kneeLeftBone, footLeftBone,
+                thighRightBone, kneeRightBone, footRightBone);
+            springBone?.SetPelvisCollider(pelvisBone);
+            meshCloth?.SetBodyColliders(pelvisBone, chestBone, thighLeftBone, thighRightBone);
         }
 
         private void CaptureRestPoseAndSoleMarkers(Transform root, FormRigCache cache)

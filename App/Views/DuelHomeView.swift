@@ -569,10 +569,10 @@ private struct DuelLobbyViewportView: View {
     let onStartRemoteInvite: () -> Void
 
     private var lobbyEdgeScrim: LinearGradient {
-        let leftAlpha: Double = usesOriginalWeapons ? 0.58 : 0.30
-        let rightAlpha: Double = usesOriginalWeapons ? 0.58 : 0.34
-        let leftClear: CGFloat = usesOriginalWeapons ? 0.32 : 0.15
-        let rightClear: CGFloat = usesOriginalWeapons ? 0.64 : 0.82
+        let leftAlpha: Double = usesOriginalWeapons ? 0.32 : 0.16
+        let rightAlpha: Double = usesOriginalWeapons ? 0.34 : 0.18
+        let leftClear: CGFloat = usesOriginalWeapons ? 0.28 : 0.14
+        let rightClear: CGFloat = usesOriginalWeapons ? 0.68 : 0.84
         return LinearGradient(
             stops: [
                 .init(color: Color.black.opacity(leftAlpha), location: 0),

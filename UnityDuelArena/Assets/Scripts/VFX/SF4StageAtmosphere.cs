@@ -787,7 +787,7 @@ namespace BladeRift.SF4
             {
                 RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
                 RenderSettings.customReflectionTexture = activeCubemap;
-                RenderSettings.reflectionIntensity = 1.25f;
+                RenderSettings.reflectionIntensity = 1.60f;
                 return;
             }
             SafeDestroy(activeCubemap);
@@ -801,32 +801,32 @@ namespace BladeRift.SF4
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    zenith = new Color(0.06f, 0.12f, 0.24f);
-                    horizon = new Color(0.22f, 0.38f, 0.50f);
-                    ground = new Color(0.05f, 0.08f, 0.10f);
-                    sunCol = new Color(1.85f, 2.20f, 2.65f);
-                    sunDir = new Vector3(0.70f, 0.58f, 0.42f).normalized;
+                    zenith = new Color(0.18f, 0.30f, 0.46f);
+                    horizon = new Color(0.42f, 0.62f, 0.76f);
+                    ground = new Color(0.14f, 0.20f, 0.24f);
+                    sunCol = new Color(2.20f, 2.55f, 2.95f);
+                    sunDir = new Vector3(0.56f, 0.58f, -0.58f).normalized;
                     break;
                 case StageThemeId.CrimsonCliff:
-                    zenith = new Color(0.16f, 0.05f, 0.04f);
-                    horizon = new Color(0.76f, 0.28f, 0.12f);
-                    ground = new Color(0.12f, 0.04f, 0.03f);
-                    sunCol = new Color(3.20f, 1.40f, 0.48f);
-                    sunDir = new Vector3(-0.74f, 0.48f, 0.46f).normalized;
+                    zenith = new Color(0.32f, 0.16f, 0.20f);
+                    horizon = new Color(0.96f, 0.48f, 0.26f);
+                    ground = new Color(0.24f, 0.12f, 0.10f);
+                    sunCol = new Color(3.40f, 1.75f, 0.72f);
+                    sunDir = new Vector3(-0.58f, 0.50f, -0.64f).normalized;
                     break;
                 case StageThemeId.FrostBridge:
-                    zenith = new Color(0.14f, 0.26f, 0.44f);
-                    horizon = new Color(0.58f, 0.74f, 0.90f);
-                    ground = new Color(0.14f, 0.20f, 0.28f);
-                    sunCol = new Color(2.10f, 2.35f, 2.70f);
-                    sunDir = new Vector3(0.68f, 0.62f, 0.38f).normalized;
+                    zenith = new Color(0.30f, 0.44f, 0.64f);
+                    horizon = new Color(0.76f, 0.88f, 1.00f);
+                    ground = new Color(0.26f, 0.34f, 0.44f);
+                    sunCol = new Color(2.40f, 2.65f, 2.95f);
+                    sunDir = new Vector3(0.52f, 0.62f, -0.58f).normalized;
                     break;
                 default: // Sanctuary
-                    zenith = new Color(0.18f, 0.26f, 0.40f);
-                    horizon = new Color(0.84f, 0.60f, 0.34f);
-                    ground = new Color(0.12f, 0.10f, 0.09f);
-                    sunCol = new Color(3.10f, 2.25f, 1.35f);
-                    sunDir = new Vector3(-0.72f, 0.54f, 0.42f).normalized;
+                    zenith = new Color(0.36f, 0.46f, 0.62f);
+                    horizon = new Color(1.04f, 0.78f, 0.48f);
+                    ground = new Color(0.24f, 0.20f, 0.18f);
+                    sunCol = new Color(3.35f, 2.55f, 1.65f);
+                    sunDir = new Vector3(-0.54f, 0.56f, -0.62f).normalized;
                     break;
             }
 
@@ -857,22 +857,24 @@ namespace BladeRift.SF4
                         float u = ((x + 0.5f) / size) * 2f - 1f;
                         Vector3 dir = FaceUVToDir(face, u, -v).normalized;
                         Color c;
+                        float up = dir.y;
+                        Color skyGrad = up >= 0f
+                            ? Color.Lerp(horizon, zenith, Mathf.Pow(up, 0.65f))
+                            : Color.Lerp(horizon * 0.65f, ground, Mathf.Pow(-up, 0.55f));
                         if (hasHdr)
                         {
                             float eqU = Mathf.Repeat(Mathf.Atan2(dir.z, dir.x) / (2f * Mathf.PI) + 0.5f, 1f);
                             float eqV = Mathf.Clamp01(Mathf.Acos(Mathf.Clamp(dir.y, -1f, 1f)) / Mathf.PI);
                             int px = Mathf.Clamp((int)(eqU * (hdrW - 1)), 0, hdrW - 1);
                             int py = Mathf.Clamp((int)(eqV * (hdrH - 1)), 0, hdrH - 1);
-                            c = hdrPixels[py * hdrW + px] * 1.18f;
+                            // Brighten dim equirectangular HDRIs and add physical sky-bounce floor so steel/lacquer gleam!
+                            c = hdrPixels[py * hdrW + px] * 2.15f + skyGrad * 0.42f;
                         }
                         else
                         {
-                            float up = dir.y;
-                            c = up >= 0f
-                                ? Color.Lerp(horizon, zenith, Mathf.Pow(up, 0.65f))
-                                : Color.Lerp(horizon * 0.60f, ground, Mathf.Pow(-up, 0.55f));
+                            c = skyGrad;
                             float sunDot = Mathf.Max(0f, Vector3.Dot(dir, sunDir));
-                            c += sunCol * (Mathf.Pow(sunDot, 46f) * 1.35f + Mathf.Pow(sunDot, 6f) * 0.24f);
+                            c += sunCol * (Mathf.Pow(sunDot, 42f) * 1.45f + Mathf.Pow(sunDot, 6f) * 0.28f);
                         }
                         c.a = 1f;
                         pixels[y * size + x] = c;
@@ -884,7 +886,7 @@ namespace BladeRift.SF4
 
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.customReflectionTexture = activeCubemap;
-            RenderSettings.reflectionIntensity = 1.25f;
+            RenderSettings.reflectionIntensity = 1.60f;
         }
 
         private static Vector3 FaceUVToDir(CubemapFace face, float u, float v) => face switch
