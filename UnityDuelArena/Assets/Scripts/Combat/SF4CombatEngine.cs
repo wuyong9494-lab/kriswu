@@ -49,6 +49,7 @@ namespace BladeRift.SF4
         public int RiftExecutionsP1 => riftExecutionsP1;
         public int WhiffPunishesP1 => whiffPunishesP1;
         public int SweetspotHitsP1 => sweetspotHitsP1;
+        public bool IsHitStopActive => hitStopTicks > 0;
 
         public static int ComputeStyleGrade20(int pts)
         {
