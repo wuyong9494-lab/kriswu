@@ -299,13 +299,13 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 // Dramatic SF4 Shadow-World plunge on stage geometry (deep twilight indigo while keeping arena architecture clearly legible!)
                 half stageShadowDim = saturate((half)_SF4GlobalShadowWorld) * step(0.5h, (half)_IsStage);
-                albedo = lerp(albedo, albedo * half3(0.38h, 0.46h, 0.62h), stageShadowDim * 0.78h);
+                albedo = lerp(albedo, albedo * half3(0.28h, 0.36h, 0.52h), stageShadowDim * 0.84h);
 
                 // True Trilight Hemisphere GI (luminous sky-lit shadows for Ghost of Tsushima golden-hour clarity!)
                 half3 hemiAmbient = (N.y >= 0.0h)
                     ? lerp((half3)unity_AmbientEquator.rgb, (half3)unity_AmbientSky.rgb, saturate(N.y))
                     : lerp((half3)unity_AmbientEquator.rgb, (half3)unity_AmbientGround.rgb, saturate(-N.y));
-                half3 gi = max(SampleSH(N), hemiAmbient * 0.96h) * lerp(1.0h, 0.48h, stageShadowDim);
+                half3 gi = max(SampleSH(N), hemiAmbient * 0.92h) * lerp(1.0h, 0.36h, stageShadowDim);
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = IN.positionWS;
@@ -333,17 +333,17 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half shadowAtten = mainLight.shadowAttenuation;
                 half ndl = dot(N, (half3)mainLight.direction);
 
-                // Airy Tsushima cool-sky opposite fill + golden rim kicker (rich 3D modeling without pitch-black shadow crush!)
+                // Balanced Tsushima cool-sky opposite fill + golden rim kicker (rich 3D cheekbones & armor modeling without highlight clip!)
                 half isHeroMask = 1.0h - step(0.5h, (half)_IsStage);
                 half3 fillDir = (half3)SafeNormalize(float3(-mainLight.direction.x, 0.35, -0.55));
                 half3 backRimDir = (half3)SafeNormalize(float3(mainLight.direction.x * 0.6, 0.42, 0.85));
                 half fillNdl = saturate(dot(N, fillDir));
                 half backRimNdl = saturate(dot(N, backRimDir));
-                half3 coolSkyFill = lerp(half3(0.28h, 0.33h, 0.42h), (half3)unity_AmbientSky.rgb * 1.25h, 0.65h);
-                half3 fillBounce = (albedo + half3(0.025h, 0.028h, 0.034h)) * (1.0h - metallic * 0.55h) * coolSkyFill * fillNdl * 0.74h * ao * isHeroMask;
+                half3 coolSkyFill = lerp(half3(0.24h, 0.29h, 0.38h), (half3)unity_AmbientSky.rgb * 1.20h, 0.65h);
+                half3 fillBounce = (albedo + half3(0.018h, 0.020h, 0.025h) * (1.0h - pureSkinMask)) * (1.0h - metallic * 0.55h) * coolSkyFill * fillNdl * 0.58h * ao * isHeroMask;
                 half3 kickerCol = lerp((half3)mainLight.color, (half3)unity_AmbientSky.rgb * 1.85h, 0.25h);
-                half3 backKicker = albedo * (1.0h - metallic * 0.40h) * kickerCol * backRimNdl * 0.42h * ao * isHeroMask * (1.0h - isHairMask * 0.70h);
-                lit.rgb += (fillBounce + backKicker) * lerp(1.0h, 0.52h, saturate((half)_SF4GlobalShadowWorld));
+                half3 backKicker = albedo * (1.0h - metallic * 0.40h) * kickerCol * backRimNdl * 0.34h * ao * isHeroMask * (1.0h - isHairMask * 0.70h);
+                lit.rgb += (fillBounce + backKicker) * lerp(1.0h, 0.42h, saturate((half)_SF4GlobalShadowWorld));
 
                 // Sculpted Ghost of Tsushima Skin SSS: warm reddish subsurface glow right along the light-shadow terminator!
                 half wrap = saturate((ndl + max(skinWrap, 0.001h)) / (1.0h + max(skinWrap, 0.001h)));

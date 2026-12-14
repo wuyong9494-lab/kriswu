@@ -111,8 +111,8 @@ namespace BladeRift.SF4
         private float lastKeySunIntensity = -1f;
 
         private Light keySunLight;
-        private float baseKeySunIntensity = 3.10f;
-        private float stageBaseExposure = 0.38f;
+        private float baseKeySunIntensity = 2.48f;
+        private float stageBaseExposure = 0.08f;
 
         public void Initialize(Camera cam)
         {
@@ -139,9 +139,9 @@ namespace BladeRift.SF4
             tonemapping.mode.Override(TonemappingMode.ACES);
 
             bloom = profile.Add<Bloom>(true);
-            bloom.threshold.Override(0.98f);
-            bloom.intensity.Override(0.56f);
-            bloom.scatter.Override(0.70f);
+            bloom.threshold.Override(1.02f);
+            bloom.intensity.Override(0.50f);
+            bloom.scatter.Override(0.68f);
             bloom.highQualityFiltering.Override(true);
             bloom.maxIterations.Override(6);
 
@@ -156,24 +156,24 @@ namespace BladeRift.SF4
             chroma.intensity.Override(0f);
 
             vignette = profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.10f);
-            vignette.smoothness.Override(0.54f);
+            vignette.intensity.Override(0.14f);
+            vignette.smoothness.Override(0.52f);
             vignette.color.Override(Color.black);
 
             splitToning = profile.Add<SplitToning>(true);
-            splitToning.shadows.Override(new Color(0.46f, 0.54f, 0.68f, 1f));
-            splitToning.highlights.Override(new Color(0.84f, 0.70f, 0.50f, 1f));
+            splitToning.shadows.Override(new Color(0.42f, 0.50f, 0.66f, 1f));
+            splitToning.highlights.Override(new Color(0.86f, 0.70f, 0.48f, 1f));
             splitToning.balance.Override(-4f);
 
             liftGammaGain = profile.Add<LiftGammaGain>(true);
-            liftGammaGain.lift.Override(new Vector4(1.00f, 1.00f, 1.02f, 0.040f));
-            liftGammaGain.gamma.Override(new Vector4(1.01f, 1.01f, 1.00f, 0.044f));
-            liftGammaGain.gain.Override(new Vector4(1.04f, 1.01f, 0.97f, 0.03f));
+            liftGammaGain.lift.Override(new Vector4(0.99f, 1.00f, 1.02f, 0.000f));
+            liftGammaGain.gamma.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.012f));
+            liftGammaGain.gain.Override(new Vector4(1.03f, 1.01f, 0.97f, 0.015f));
 
             colorAdjust = profile.Add<ColorAdjustments>(true);
             colorAdjust.postExposure.Override(stageBaseExposure);
-            colorAdjust.contrast.Override(6f);
-            colorAdjust.saturation.Override(8f);
+            colorAdjust.contrast.Override(11f);
+            colorAdjust.saturation.Override(12f);
 
             postVolume.sharedProfile = profile;
         }
@@ -184,40 +184,40 @@ namespace BladeRift.SF4
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    stageBaseExposure = 0.42f;
-                    splitToning.shadows.Override(new Color(0.36f, 0.48f, 0.64f, 1f));
-                    splitToning.highlights.Override(new Color(0.82f, 0.78f, 0.66f, 1f));
-                    splitToning.balance.Override(-10f);
-                    liftGammaGain.lift.Override(new Vector4(0.98f, 1.01f, 1.04f, 0.046f));
-                    liftGammaGain.gamma.Override(new Vector4(1.00f, 1.01f, 1.02f, 0.048f));
-                    liftGammaGain.gain.Override(new Vector4(0.98f, 1.02f, 1.05f, 0.03f));
+                    stageBaseExposure = -0.02f;
+                    splitToning.shadows.Override(new Color(0.28f, 0.42f, 0.60f, 1f));
+                    splitToning.highlights.Override(new Color(0.80f, 0.76f, 0.62f, 1f));
+                    splitToning.balance.Override(-12f);
+                    liftGammaGain.lift.Override(new Vector4(0.97f, 1.00f, 1.04f, 0.000f));
+                    liftGammaGain.gamma.Override(new Vector4(0.99f, 1.01f, 1.02f, 0.010f));
+                    liftGammaGain.gain.Override(new Vector4(0.98f, 1.01f, 1.04f, 0.010f));
                     break;
                 case StageThemeId.CrimsonCliff:
-                    stageBaseExposure = 0.46f;
-                    splitToning.shadows.Override(new Color(0.42f, 0.38f, 0.52f, 1f));
-                    splitToning.highlights.Override(new Color(0.94f, 0.72f, 0.48f, 1f));
+                    stageBaseExposure = 0.14f;
+                    splitToning.shadows.Override(new Color(0.36f, 0.34f, 0.48f, 1f));
+                    splitToning.highlights.Override(new Color(0.94f, 0.68f, 0.42f, 1f));
                     splitToning.balance.Override(4f);
-                    liftGammaGain.lift.Override(new Vector4(1.01f, 1.00f, 1.02f, 0.044f));
-                    liftGammaGain.gamma.Override(new Vector4(1.02f, 1.00f, 0.99f, 0.046f));
-                    liftGammaGain.gain.Override(new Vector4(1.05f, 1.01f, 0.96f, 0.03f));
+                    liftGammaGain.lift.Override(new Vector4(1.00f, 0.99f, 1.02f, 0.000f));
+                    liftGammaGain.gamma.Override(new Vector4(1.01f, 1.00f, 0.99f, 0.014f));
+                    liftGammaGain.gain.Override(new Vector4(1.04f, 1.00f, 0.95f, 0.015f));
                     break;
                 case StageThemeId.FrostBridge:
-                    stageBaseExposure = 0.24f;
-                    splitToning.shadows.Override(new Color(0.40f, 0.50f, 0.66f, 1f));
-                    splitToning.highlights.Override(new Color(0.82f, 0.86f, 0.92f, 1f));
-                    splitToning.balance.Override(-10f);
-                    liftGammaGain.lift.Override(new Vector4(0.99f, 1.01f, 1.04f, 0.036f));
-                    liftGammaGain.gamma.Override(new Vector4(1.00f, 1.01f, 1.02f, 0.036f));
-                    liftGammaGain.gain.Override(new Vector4(1.00f, 1.02f, 1.05f, 0.02f));
+                    stageBaseExposure = -0.18f;
+                    splitToning.shadows.Override(new Color(0.32f, 0.44f, 0.62f, 1f));
+                    splitToning.highlights.Override(new Color(0.80f, 0.85f, 0.92f, 1f));
+                    splitToning.balance.Override(-12f);
+                    liftGammaGain.lift.Override(new Vector4(0.98f, 1.00f, 1.04f, 0.000f));
+                    liftGammaGain.gamma.Override(new Vector4(0.99f, 1.00f, 1.02f, 0.008f));
+                    liftGammaGain.gain.Override(new Vector4(0.99f, 1.01f, 1.04f, 0.010f));
                     break;
-                default: // Sanctuary autumn golden hour (luminous Ghost of Tsushima maple sanctuary)
-                    stageBaseExposure = 0.38f;
-                    splitToning.shadows.Override(new Color(0.46f, 0.54f, 0.68f, 1f));
-                    splitToning.highlights.Override(new Color(0.88f, 0.72f, 0.50f, 1f));
+                default: // Sanctuary autumn golden hour (crisp, luminous Ghost of Tsushima maple sanctuary)
+                    stageBaseExposure = 0.08f;
+                    splitToning.shadows.Override(new Color(0.42f, 0.50f, 0.66f, 1f));
+                    splitToning.highlights.Override(new Color(0.88f, 0.70f, 0.46f, 1f));
                     splitToning.balance.Override(-4f);
-                    liftGammaGain.lift.Override(new Vector4(1.00f, 1.00f, 1.02f, 0.040f));
-                    liftGammaGain.gamma.Override(new Vector4(1.01f, 1.01f, 1.00f, 0.044f));
-                    liftGammaGain.gain.Override(new Vector4(1.05f, 1.01f, 0.96f, 0.03f));
+                    liftGammaGain.lift.Override(new Vector4(0.99f, 1.00f, 1.02f, 0.000f));
+                    liftGammaGain.gamma.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.012f));
+                    liftGammaGain.gain.Override(new Vector4(1.04f, 1.01f, 0.96f, 0.015f));
                     break;
             }
             if (colorAdjust != null)
@@ -287,10 +287,10 @@ namespace BladeRift.SF4
             smoothedCamZ = 5.15f;
             smoothedFocus = new Vector3(0f, 1.04f, 0f);
             ActiveBanner = "";
-            if (bloom != null) { lastBloomIntensity = 0.56f; bloom.intensity.Override(0.56f); lastBloomThreshold = 0.98f; bloom.threshold.Override(0.98f); }
+            if (bloom != null) { lastBloomIntensity = 0.50f; bloom.intensity.Override(0.50f); lastBloomThreshold = 1.02f; bloom.threshold.Override(1.02f); }
             if (chroma != null) { lastChroma = 0f; chroma.intensity.Override(0f); }
-            if (vignette != null) { lastVignette = 0.10f; vignette.intensity.Override(0.10f); lastVignetteColor = Color.black; vignette.color.Override(Color.black); }
-            if (colorAdjust != null) { lastSaturation = 8f; colorAdjust.saturation.Override(8f); lastContrast = 6f; colorAdjust.contrast.Override(6f); lastExposure = stageBaseExposure; colorAdjust.postExposure.Override(stageBaseExposure); }
+            if (vignette != null) { lastVignette = 0.14f; vignette.intensity.Override(0.14f); lastVignetteColor = Color.black; vignette.color.Override(Color.black); }
+            if (colorAdjust != null) { lastSaturation = 12f; colorAdjust.saturation.Override(12f); lastContrast = 11f; colorAdjust.contrast.Override(11f); lastExposure = stageBaseExposure; colorAdjust.postExposure.Override(stageBaseExposure); }
             lastDofStart = -1f;
             SetDepthOfFieldForCameraDistance(smoothedCamZ);
         }
@@ -682,8 +682,8 @@ namespace BladeRift.SF4
             }
             if (keySunLight != null)
             {
-                // Keep 44% sun illumination in Shadow World so indigo mood stays dramatic while warriors & stage remain clearly legible!
-                float targetSun = Mathf.Lerp(baseKeySunIntensity, baseKeySunIntensity * 0.44f, shadowWorldBlend);
+                // Crisp 34% sun floor in Shadow World: moody dramatic indigo stage where glowing steel & heroes pop cleanly!
+                float targetSun = Mathf.Lerp(baseKeySunIntensity, baseKeySunIntensity * 0.34f, shadowWorldBlend);
                 if (Mathf.Abs(targetSun - lastKeySunIntensity) > 0.005f)
                 {
                     lastKeySunIntensity = targetSun;
@@ -722,15 +722,15 @@ namespace BladeRift.SF4
                 float dub = 0.72f * Mathf.Exp(-Mathf.Pow((frac - 0.30f) / 0.065f, 2f));
                 hbPulse = Mathf.Clamp01(lub + dub) * Mathf.Clamp01(lowHpHeartbeatWeight);
             }
-            float nextBloomI = 0.56f + impactPulse * 0.72f + shadowWorldBlend * 0.38f + koBoost * 1.05f;
-            float nextBloomT = Mathf.Lerp(0.98f, 0.76f, Mathf.Max(impactPulse, shadowWorldBlend * 0.60f));
+            float nextBloomI = 0.50f + impactPulse * 0.70f + shadowWorldBlend * 0.36f + koBoost * 1.00f;
+            float nextBloomT = Mathf.Lerp(1.02f, 0.78f, Mathf.Max(impactPulse, shadowWorldBlend * 0.60f));
             float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse);
-            float nextVig = Mathf.Clamp(0.10f + shadowWorldBlend * 0.14f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + koBoost + hbPulse * 0.065f + (introSlowMoRemaining > 0f ? 0.04f : 0f), 0.08f, 0.52f);
+            float nextVig = Mathf.Clamp(0.14f + shadowWorldBlend * 0.16f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + koBoost + hbPulse * 0.065f + (introSlowMoRemaining > 0f ? 0.04f : 0f), 0.12f, 0.56f);
             Color baseVigCol = hbPulse > 0.02f ? Color.Lerp(Color.black, new Color(0.68f, 0.06f, 0.08f, 1f), hbPulse * 0.58f) : Color.black;
             Color nextVigCol = Color.Lerp(baseVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
-            float nextSat = Mathf.Lerp(Mathf.Lerp(8f, -26f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -84f, starkW);
-            float nextCon = 6f + shadowWorldBlend * 8f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + starkW * 42f;
-            float nextExp = stageBaseExposure - shadowWorldBlend * 0.04f + impactPulse * 0.18f;
+            float nextSat = Mathf.Lerp(Mathf.Lerp(12f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -84f, starkW);
+            float nextCon = 11f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + starkW * 42f;
+            float nextExp = stageBaseExposure - shadowWorldBlend * 0.18f + impactPulse * 0.16f;
 
             if (bloom != null)
             {

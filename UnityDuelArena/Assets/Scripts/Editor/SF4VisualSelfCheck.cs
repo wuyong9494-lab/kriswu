@@ -3752,7 +3752,7 @@ namespace BladeRift.SF4.Editor
             if (shadowWorld)
             {
                 atmo.UpdateShadowLight(new Vector3(-fighterHalfSep * 0.35f, 1.0f, 0f), SF4HeroCatalog.SignatureHdrColor(p1Hero), 1.0f);
-                keySun.intensity *= 0.44f;
+                keySun.intensity *= 0.34f;
             }
 
             var hitFeel = new GameObject("SF4_HitFeelDirector").AddComponent<SF4HitFeelDirector>();

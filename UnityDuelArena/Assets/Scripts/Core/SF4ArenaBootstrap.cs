@@ -304,66 +304,66 @@ namespace BladeRift.SF4
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
-                    // Luminous Moonlit Ghost of Tsushima Shrine: crisp front-3/4 silver moonlight + airy jade-blue sky bounce!
+                    // Luminous Moonlit Ghost of Tsushima Shrine: rich silver-blue moonlight + emerald sky bounce (zero washout!)
                     if (sun != null)
                     {
                         sun.transform.rotation = Quaternion.Euler(36f, -36f, 0f);
-                        sun.color = new Color(0.84f, 0.94f, 1.00f);
-                        sun.intensity = 2.95f;
-                        sun.shadowStrength = 0.56f;
+                        sun.color = new Color(0.80f, 0.92f, 1.00f);
+                        sun.intensity = 2.25f;
+                        sun.shadowStrength = 0.68f;
                     }
-                    RenderSettings.ambientSkyColor = new Color(0.34f, 0.48f, 0.64f);
-                    RenderSettings.ambientEquatorColor = new Color(0.28f, 0.39f, 0.48f);
-                    RenderSettings.ambientGroundColor = new Color(0.17f, 0.24f, 0.29f);
-                    if (cam != null) cam.backgroundColor = new Color(0.10f, 0.16f, 0.24f, 1f);
-                    RenderSettings.fogColor = new Color(0.18f, 0.30f, 0.40f, 1f);
+                    RenderSettings.ambientSkyColor = new Color(0.20f, 0.32f, 0.44f);
+                    RenderSettings.ambientEquatorColor = new Color(0.16f, 0.25f, 0.32f);
+                    RenderSettings.ambientGroundColor = new Color(0.10f, 0.15f, 0.19f);
+                    if (cam != null) cam.backgroundColor = new Color(0.06f, 0.11f, 0.17f, 1f);
+                    RenderSettings.fogColor = new Color(0.12f, 0.22f, 0.31f, 1f);
                     RenderSettings.fogDensity = 0.013f;
                     break;
                 case StageThemeId.CrimsonCliff:
-                    // Radiant Tsushima Sunset Cliff: luminous front-3/4 golden-amber sun + warm twilight-rose sky bounce!
+                    // Radiant Tsushima Sunset Cliff: golden-amber front-3/4 key + warm twilight-rose sky bounce!
                     if (sun != null)
                     {
                         sun.transform.rotation = Quaternion.Euler(30f, 38f, 0f);
-                        sun.color = new Color(1.00f, 0.80f, 0.54f);
-                        sun.intensity = 3.20f;
-                        sun.shadowStrength = 0.56f;
+                        sun.color = new Color(1.00f, 0.78f, 0.52f);
+                        sun.intensity = 2.60f;
+                        sun.shadowStrength = 0.66f;
                     }
-                    RenderSettings.ambientSkyColor = new Color(0.48f, 0.40f, 0.52f);
-                    RenderSettings.ambientEquatorColor = new Color(0.46f, 0.32f, 0.28f);
-                    RenderSettings.ambientGroundColor = new Color(0.24f, 0.17f, 0.15f);
-                    if (cam != null) cam.backgroundColor = new Color(0.22f, 0.10f, 0.10f, 1f);
-                    RenderSettings.fogColor = new Color(0.42f, 0.22f, 0.18f, 1f);
+                    RenderSettings.ambientSkyColor = new Color(0.35f, 0.29f, 0.40f);
+                    RenderSettings.ambientEquatorColor = new Color(0.33f, 0.23f, 0.20f);
+                    RenderSettings.ambientGroundColor = new Color(0.17f, 0.12f, 0.11f);
+                    if (cam != null) cam.backgroundColor = new Color(0.16f, 0.07f, 0.07f, 1f);
+                    RenderSettings.fogColor = new Color(0.34f, 0.17f, 0.13f, 1f);
                     RenderSettings.fogDensity = 0.010f;
                     break;
                 case StageThemeId.FrostBridge:
-                    // Crisp Alpine Sunlit Snow Bridge: bright front-3/4 winter sunlight + glacial sky bounce!
+                    // Crisp Alpine Sunlit Snow Bridge: clean winter sunlight without blowing out snow planks or white armor!
                     if (sun != null)
                     {
                         sun.transform.rotation = Quaternion.Euler(38f, -32f, 0f);
-                        sun.color = new Color(0.96f, 0.97f, 1.00f);
-                        sun.intensity = 2.90f;
-                        sun.shadowStrength = 0.54f;
+                        sun.color = new Color(0.95f, 0.97f, 1.00f);
+                        sun.intensity = 2.15f;
+                        sun.shadowStrength = 0.64f;
                     }
-                    RenderSettings.ambientSkyColor = new Color(0.40f, 0.51f, 0.65f);
-                    RenderSettings.ambientEquatorColor = new Color(0.35f, 0.43f, 0.53f);
-                    RenderSettings.ambientGroundColor = new Color(0.24f, 0.30f, 0.38f);
-                    if (cam != null) cam.backgroundColor = new Color(0.16f, 0.24f, 0.34f, 1f);
-                    RenderSettings.fogColor = new Color(0.32f, 0.42f, 0.54f, 1f);
+                    RenderSettings.ambientSkyColor = new Color(0.24f, 0.33f, 0.44f);
+                    RenderSettings.ambientEquatorColor = new Color(0.21f, 0.28f, 0.36f);
+                    RenderSettings.ambientGroundColor = new Color(0.14f, 0.19f, 0.25f);
+                    if (cam != null) cam.backgroundColor = new Color(0.11f, 0.17f, 0.25f, 1f);
+                    RenderSettings.fogColor = new Color(0.24f, 0.33f, 0.44f, 1f);
                     RenderSettings.fogDensity = 0.012f;
                     break;
                 default: // Sanctuary: Iconic luminous Ghost of Tsushima golden-hour autumn maple sanctuary!
                     if (sun != null)
                     {
                         sun.transform.rotation = Quaternion.Euler(34f, 34f, 0f);
-                        sun.color = new Color(1.00f, 0.87f, 0.64f);
-                        sun.intensity = 3.10f;
-                        sun.shadowStrength = 0.55f;
+                        sun.color = new Color(1.00f, 0.86f, 0.62f);
+                        sun.intensity = 2.48f;
+                        sun.shadowStrength = 0.66f;
                     }
-                    RenderSettings.ambientSkyColor = new Color(0.46f, 0.53f, 0.64f);
-                    RenderSettings.ambientEquatorColor = new Color(0.44f, 0.39f, 0.34f);
-                    RenderSettings.ambientGroundColor = new Color(0.24f, 0.21f, 0.18f);
-                    if (cam != null) cam.backgroundColor = new Color(0.20f, 0.18f, 0.16f, 1f);
-                    RenderSettings.fogColor = new Color(0.44f, 0.35f, 0.27f, 1f);
+                    RenderSettings.ambientSkyColor = new Color(0.32f, 0.38f, 0.48f);
+                    RenderSettings.ambientEquatorColor = new Color(0.30f, 0.27f, 0.24f);
+                    RenderSettings.ambientGroundColor = new Color(0.16f, 0.14f, 0.12f);
+                    if (cam != null) cam.backgroundColor = new Color(0.14f, 0.13f, 0.12f, 1f);
+                    RenderSettings.fogColor = new Color(0.34f, 0.27f, 0.21f, 1f);
                     RenderSettings.fogDensity = 0.011f;
                     break;
             }
