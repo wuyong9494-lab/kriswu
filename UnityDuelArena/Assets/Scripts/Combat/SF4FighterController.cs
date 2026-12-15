@@ -554,6 +554,57 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         }
 
         private bool pendingHeadgearWorn = true;
+        private GameObject pendingCc0HeadgearGo;
+        private GameObject pendingCc0WeaponGo;
+
+        /// <summary>
+        /// Attaches preloaded CC0 1.0 PBR GLB headgear and hero signature weapon (Xu Xiao Heavy Shield,
+        /// Liu Quanwei Shadow Greataxe) onto the normalized human rig. Safe to call before or after CaptureGroundedBaseline.
+        /// </summary>
+        public void AttachPreloadedCc0Gear(GameObject cc0HeadgearGo, GameObject cc0SignatureWeaponGo)
+        {
+            pendingCc0HeadgearGo = cc0HeadgearGo;
+            pendingCc0WeaponGo = cc0SignatureWeaponGo;
+            if (headgearRig != null && baseModelGo != null)
+            {
+                BindHeadgearAndSignatureWeaponNow();
+            }
+        }
+
+        private void BindHeadgearAndSignatureWeaponNow()
+        {
+            if (baseModelGo == null) return;
+            headgearRig = gameObject.GetComponent<SF4HeadgearRig>() ?? gameObject.AddComponent<SF4HeadgearRig>();
+            GameObject hg = pendingCc0HeadgearGo;
+            GameObject wp = pendingCc0WeaponGo;
+            pendingCc0HeadgearGo = null;
+            pendingCc0WeaponGo = null;
+
+            headgearRig.Bind(Hero, baseModelGo.transform, headBone, initiallyWorn: pendingHeadgearWorn, preloadedCc0Headgear: hg);
+
+            if (wp != null)
+            {
+                Transform handR = null;
+                foreach (Transform t in baseModelGo.transform.GetComponentsInChildren<Transform>(true))
+                {
+                    string n = t.name.ToLowerInvariant();
+                    if (n == "hand_r" || n == "hand.r" || n == "righthand" || n == "mixamorig:righthand")
+                    {
+                        handR = t;
+                        break;
+                    }
+                }
+                headgearRig.MountSignatureWeapon(
+                    Hero,
+                    baseModelGo.transform,
+                    chestBone,
+                    forearmLeftBone,
+                    handLeftBone,
+                    handR,
+                    weaponBaseBone,
+                    wp);
+            }
+        }
 
         public void CaptureGroundedBaseline(bool isAlternate = false)
         {
@@ -583,12 +634,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                         meshCloth.SetBodyColliders(pelvisBone, chestBone, thighLeftBone, thighRightBone);
                         meshCloth.SetFacing(Facing);
                     }
-                    // Bind modular toggleable headgear AFTER height normalization & grounding so tall hats/plumes
+                    // Bind modular toggleable headgear AFTER height normalization & grounding so tall hats/crests/weapons
                     // never distort body height scaling and head bounds match exact final scaled skull geometry.
                     if (headgearRig == null)
                     {
-                        headgearRig = gameObject.GetComponent<SF4HeadgearRig>() ?? gameObject.AddComponent<SF4HeadgearRig>();
-                        headgearRig.Bind(Hero, baseModelGo.transform, headBone, initiallyWorn: pendingHeadgearWorn);
+                        BindHeadgearAndSignatureWeaponNow();
                     }
                 }
                 if (!IsBeastForm) groundModelBaseY = baseGroundModelY;

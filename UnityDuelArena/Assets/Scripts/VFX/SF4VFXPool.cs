@@ -1451,6 +1451,63 @@ namespace BladeRift.SF4
                 minSize: 0.022f, maxSize: 0.042f, minLife: 0.24f, maxLife: 0.42f);
         }
 
+        // ── 四极武道 · 四角色专属高品级打击与招式特效 ──────────────────────────────
+        public void SpawnIaidoSakuraFlash(Vector3 hiltPos, Vector3 slashPt, float facing)
+        {
+            Color silverWhite = new Color(2.90f, 2.75f, 2.55f, 1f);
+            Color crimsonInk = new Color(2.60f, 0.22f, 0.16f, 1f);
+            SpawnUnblockableGlint(hiltPos);
+            SpawnInkCleaveBurst(slashPt, facing >= 0f ? -18f : 198f, scale: 1.72f, accentTint: new Color(0.88f, 0.16f, 0.14f, 1f));
+            SpawnSlashGash(slashPt, facing >= 0f ? -16f : 196f, silverWhite, length: 1.75f, width: 0.20f, duration: 0.24f);
+            EmitDirectionalSparks(slashPt, new Vector3(facing, 0.22f, 0f), radial: false, count: 24,
+                minSpeed: 4.5f, maxSpeed: 10.5f, colA: new Color(1.0f, 0.82f, 0.86f, 1f), colB: NormalizeToUnitColor(crimsonInk),
+                minSize: 0.026f, maxSize: 0.062f, minLife: 0.26f, maxLife: 0.56f);
+        }
+
+        public void SpawnShieldBashBurst(Vector3 shieldPos, float facing, bool guardImpactOnly = false)
+        {
+            Color ironGold = new Color(2.75f, 1.85f, 0.52f, 1f);
+            SpawnStateRing(shieldPos, ironGold, startScale: 0.20f, endScale: guardImpactOnly ? 0.92f : 1.38f, duration: guardImpactOnly ? 0.18f : 0.28f);
+            SpawnShockwaveDistortion(shieldPos, ironGold, maxScale: guardImpactOnly ? 0.78f : 1.28f, strength: guardImpactOnly ? 0.028f : 0.044f, duration: 0.22f);
+            EmitDirectionalSparks(shieldPos, new Vector3(facing, 0.18f, 0f), radial: guardImpactOnly, count: guardImpactOnly ? 16 : 34,
+                minSpeed: 4.0f, maxSpeed: guardImpactOnly ? 8.5f : 13.0f,
+                colA: new Color(1.0f, 0.92f, 0.62f, 1f), colB: new Color(0.95f, 0.44f, 0.16f, 1f),
+                minSize: 0.024f, maxSize: 0.058f, minLife: 0.20f, maxLife: 0.44f);
+            if (!guardImpactOnly)
+            {
+                Vector3 groundPos = new Vector3(shieldPos.x, 0f, 0f);
+                SpawnGroundImpactDust(groundPos, new Color(0.95f, 0.68f, 0.28f, 1f), scale: 1.15f, spawnCrater: false);
+            }
+        }
+
+        public void SpawnQigongPalmBurst(Vector3 strikePos, float facing, bool heavy = false)
+        {
+            Color goldenEmber = new Color(2.85f, 1.65f, 0.32f, 1f);
+            Color crimsonCore = new Color(2.55f, 0.48f, 0.18f, 1f);
+            SpawnStateRing(strikePos, goldenEmber, startScale: 0.16f, endScale: heavy ? 1.48f : 0.96f, duration: heavy ? 0.28f : 0.20f);
+            SpawnShockwaveDistortion(strikePos, crimsonCore, maxScale: heavy ? 1.35f : 0.88f, strength: heavy ? 0.042f : 0.028f, duration: 0.22f);
+            SpawnRisingMotes(strikePos, goldenEmber, count: heavy ? 14 : 7, spreadRadius: 0.44f, sizeScale: heavy ? 1.18f : 0.90f);
+            EmitDirectionalSparks(strikePos, new Vector3(facing, 0.25f, 0f), radial: false, count: heavy ? 30 : 14,
+                minSpeed: 4.5f, maxSpeed: heavy ? 12.2f : 8.2f,
+                colA: new Color(1.0f, 0.92f, 0.48f, 1f), colB: new Color(0.95f, 0.28f, 0.12f, 1f),
+                minSize: 0.022f, maxSize: 0.052f, minLife: 0.18f, maxLife: 0.42f);
+        }
+
+        public void SpawnMudraSealBurst(Vector3 pos, float facing, bool detonation)
+        {
+            Color shadowViolet = new Color(1.85f, 0.45f, 2.85f, 1f);
+            Color talismanGold = new Color(2.70f, 1.98f, 0.56f, 1f);
+            SpawnStateRing(pos, talismanGold, startScale: 0.22f, endScale: detonation ? 1.68f : 1.05f, duration: detonation ? 0.34f : 0.26f);
+            SpawnStateRing(pos + new Vector3(facing * 0.08f, 0.04f, -0.08f), shadowViolet, startScale: 0.30f, endScale: detonation ? 1.92f : 1.18f, duration: detonation ? 0.38f : 0.28f);
+            SpawnShockwaveDistortion(pos, shadowViolet, maxScale: detonation ? 1.55f : 0.90f, strength: detonation ? 0.048f : 0.026f, duration: 0.28f);
+            SpawnRisingMotes(pos, talismanGold, count: detonation ? 16 : 8, spreadRadius: 0.52f, sizeScale: detonation ? 1.25f : 0.92f);
+            if (detonation)
+            {
+                SpawnInkCleaveBurst(pos, facing >= 0f ? -32f : 212f, scale: 1.85f, accentTint: new Color(0.56f, 0.22f, 0.95f, 1f));
+                SpawnShadowSmokePlume(pos, shadowViolet, smokeCount: 8, emberCount: 14, spreadRadius: 0.68f);
+            }
+        }
+
         private void EmitDirectionalSparks(
             Vector3 pos, Vector3 biasDir, bool radial, int count,
             float minSpeed, float maxSpeed, Color colA, Color colB,

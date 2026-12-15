@@ -1342,6 +1342,7 @@ private bool IsModernControls(int idx) => idx == 0 ? config.p1ModernControls : c
             practiceIdleHealTicks = 0;
 burnoutTicks[0] = burnoutTicks[1] = 0;
 venomGreyHp[0] = venomGreyHp[1] = 0;
+mudraSealTicks[0] = mudraSealTicks[1] = 0;
 wuTianluMarks[0] = wuTianluMarks[1] = 0;
 riftImpactArmed[0] = riftImpactArmed[1] = false;
 modernMoveScale[0] = modernMoveScale[1] = 1f;
@@ -4424,6 +4425,7 @@ modernMoveScale[idx] = 1f;
                     ShowCallout("架势恢复！", 0.55f);
                 }
             }
+            if (mudraSealTicks[idx] > 0) mudraSealTicks[idx]--;
             if (venomGreyHp[idx] > 0 && f.Health > 1 && !IsTrainingSandbox)
             {
                 int drain = Mathf.Min(2, Mathf.Min(venomGreyHp[idx], f.Health - 1));
@@ -5134,6 +5136,10 @@ return;
                 else if (f.Hero == HeroId.LiuQuanwei)
                 {
                     propsDirector?.SpawnLiuShadowDart(idx, f, vfxPool);
+                    Vector3 mudraPt = f.LeftHandTransform != null
+                        ? f.LeftHandTransform.position + new Vector3(f.Facing * 0.20f, 0f, 0f)
+                        : f.transform.position + new Vector3(f.Facing * 0.48f, 1.24f, 0f);
+                    vfxPool?.SpawnMudraSealBurst(mudraPt, f.Facing, detonation: false);
                 }
                 return;
             }
@@ -6034,6 +6040,25 @@ if (cornerWallSplat) breaksBlockNow = true;
                     vfxPool?.SpawnStateRing(contactPt, new Color(3.2f, 0.72f, 0.16f, 1f), 0.25f, 1.95f, 0.30f);
                 }
                 if (atkMods20.postureShredMult > 1.01f) drain = Mathf.RoundToInt(drain * atkMods20.postureShredMult);
+                // 四极武道 · 徐骁「镇狱重盾」：举盾防反架势损耗 -28% + 盾牌金铁震波；前重/前踢「镇狱盾冲」破防 +35%！
+                if (def.Hero == HeroId.XuXiao)
+                {
+                    drain = Mathf.Max(20, Mathf.RoundToInt(drain * 0.72f));
+                    Vector3 shieldPt = def.HeadgearRig != null && def.HeadgearRig.SignatureWeaponTransform != null
+                        ? def.HeadgearRig.SignatureWeaponTransform.position
+                        : contactPt;
+                    vfxPool?.SpawnShieldBashBurst(shieldPt, def.Facing, guardImpactOnly: true);
+                }
+                if (atk.Hero == HeroId.XuXiao && (data.move == MoveId.WeaponForward || data.move == MoveId.KickForward))
+                {
+                    drain = Mathf.RoundToInt(drain * 1.35f);
+                    vfxPool?.SpawnShieldBashBurst(contactPt, atk.Facing, guardImpactOnly: false);
+                }
+                else if (atk.Hero == HeroId.SunDeng && data.IsKick)
+                {
+                    drain = Mathf.RoundToInt(drain * 1.12f);
+                    vfxPool?.SpawnQigongPalmBurst(contactPt, atk.Facing, heavy: false);
+                }
                 def.GuardMeter = Mathf.Max(0, def.GuardMeter - drain);
                 def.TriggerGuardImpactFlash();
                 def.BlockSlideTicks = 12;
@@ -6210,6 +6235,37 @@ if (cornerWallSplat) breaksBlockNow = true;
             if (!armorAbsorbed && atk.Hero == HeroId.LiuQuanwei && !data.isPhase2Ultimate)
             {
                 venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * mult), 0, Mathf.Max(0, def.Health - 1));
+                bool isHeavyAxeCleave = !atk.IsBeastForm && (data.move == MoveId.Heavy || data.move == MoveId.Finisher);
+                if (isHeavyAxeCleave && mudraSealTicks[defIdx] > 0)
+                {
+                    // 四极武道 · 刘泉纬「幽冥咒印 · 断魂引爆」：重斧劈碎已结印目标触发高爆暗影斩！
+                    mudraSealTicks[defIdx] = 0;
+                    mult *= 1.18f;
+                    if (!deferKo) hitStopTicks = Mathf.Max(hitStopTicks, data.hitStop + 3);
+                    vfxPool?.SpawnMudraSealBurst(contactPt, atk.Facing, detonation: true);
+                    ShowCallout("幽冥咒印 · 断魂引爆！", 0.90f);
+                }
+                else if (data.move == MoveId.Ranged || data.move == MoveId.Light1 || data.move == MoveId.Light2 || data.isShadowSkill)
+                {
+                    mudraSealTicks[defIdx] = 300;
+                    vfxPool?.SpawnMudraSealBurst(contactPt, atk.Facing, detonation: false);
+                }
+            }
+            if (!armorAbsorbed && !data.IsThrow)
+            {
+                if (atk.Hero == HeroId.WuYong && (data.move == MoveId.Heavy || data.move == MoveId.WeaponForward || data.move == MoveId.Finisher || atk.RiposteArmed))
+                {
+                    Vector3 hiltPt = atk.RightWeaponTransform != null ? atk.RightWeaponTransform.position : contactPt;
+                    vfxPool?.SpawnIaidoSakuraFlash(hiltPt, contactPt, atk.Facing);
+                }
+                else if (atk.Hero == HeroId.XuXiao && (data.move == MoveId.WeaponForward || data.move == MoveId.KickForward))
+                {
+                    vfxPool?.SpawnShieldBashBurst(contactPt, atk.Facing, guardImpactOnly: false);
+                }
+                else if (atk.Hero == HeroId.SunDeng && (data.IsKick || data.move == MoveId.Heavy || data.move == MoveId.Finisher))
+                {
+                    vfxPool?.SpawnQigongPalmBurst(contactPt, atk.Facing, heavy: heavy || data.move == MoveId.Finisher);
+                }
             }
             // GOTY Sprints 1-2 Posture-Break / Riposte Cinematic Deathblow (all 4 heroes including Xuanyuan WeaponUp riposte!)
             bool triggerRiftExecution = !armorAbsorbed && !data.IsThrow && !data.isPhase2Ultimate
@@ -7346,6 +7402,7 @@ if (cornerWallSplat) breaksBlockNow = true;
     private int tutorialSkillToggle = 0;
     private readonly int[] burnoutTicks = new int[2];
     private readonly int[] venomGreyHp = new int[2];
+    private readonly int[] mudraSealTicks = new int[2];
     private readonly int[] wuTianluMarks = new int[2];
     private readonly bool[] wuJustFrameConsumed = new bool[2];
     private readonly int[] prevJustFrameGuard = new int[2];

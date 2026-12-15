@@ -1003,6 +1003,26 @@ enum DuelEnvironmentAssetCache {
         return loaded
     }
 
+    private static var cc0PropModels: [String: GLTFModel] = [:]
+    private static var cc0TextureCache: [String: UIImage] = [:]
+
+    static func cachedCc0Prop(named resourceName: String) -> GLTFModel? {
+        if let existing = cc0PropModels[resourceName] { return existing }
+        guard let url = bundledResourceURL(name: resourceName, ext: "glb"),
+              let loaded = try? GLTFModel(url: url, maxTexture: 1024, physicallyBased: true) else { return nil }
+        cc0PropModels[resourceName] = loaded
+        return loaded
+    }
+
+    static func cachedZeroDollarImage(named resourceName: String) -> UIImage? {
+        if let existing = cc0TextureCache[resourceName] { return existing }
+        guard let url = bundledResourceURL(name: resourceName, ext: "jpg")
+            ?? bundledResourceURL(name: resourceName, ext: "png"),
+              let img = UIImage(contentsOfFile: url.path) else { return nil }
+        cc0TextureCache[resourceName] = img
+        return img
+    }
+
     static func loadSpiritWolfAsync() async -> GLTFModel? {
         if let spiritWolfModel { return spiritWolfModel }
         if let spiritWolfTask { return await spiritWolfTask.value }
@@ -1888,9 +1908,79 @@ final class DuelCascadeurCharacterInstance {
             self.headgearPivotNode = pivot
             self.headgearBaseScale = pivot.scale
         }
+        Self.attachLobbyCc0SignatureWeapon(nodes: instance.nodes, in: modelContainer, hero: asset.hero, baseScale: baseScale)
         if let altInst = alternateInstance, let altHIdx = asset.alternateHeadNodeIndex,
            altInst.nodes.indices.contains(altHIdx) {
             attachHeadShadowProxy(altInst.nodes[altHIdx], in: modelContainer, scale: alternateBaseScale)
+        }
+    }
+
+    private static func attachLobbyCc0SignatureWeapon(
+        nodes: [SCNNode],
+        in container: SCNNode,
+        hero: DuelGame.Hero,
+        baseScale: Float
+    ) {
+        let safeScale = max(0.25, baseScale)
+        if hero == .gale {
+            let forearmL = nodes.first { ($0.name ?? "").lowercased() == "forearm_l" }
+            let handL = nodes.first { ($0.name ?? "").lowercased() == "hand_l" }
+            let chest = nodes.first {
+                let n = ($0.name ?? "").lowercased()
+                return n == "chest" || n == "spine_02" || n == "spine2"
+            }
+            guard let anchor = forearmL ?? handL else { return }
+            let anchorPos = anchor.simdConvertPosition(.zero, to: container)
+            let handPos = handL?.simdConvertPosition(.zero, to: container)
+            let rawArm = (forearmL != nil && handPos != nil) ? (handPos! - anchorPos) : SIMD3<Float>(0, 1, 0)
+            let armDir = simd_length_squared(rawArm) > 0.002 ? simd_normalize(rawArm) : SIMD3<Float>(0, 1, 0)
+            let torsoPos = chest?.simdConvertPosition(.zero, to: container) ?? SIMD3<Float>(0, 1.25, 0)
+            let toArm = anchorPos - torsoPos
+            var outward = toArm - armDir * simd_dot(toArm, armDir)
+            if simd_length_squared(outward) < 0.002 { outward = SIMD3<Float>(-1, 0, 0) }
+            outward = simd_normalize(outward)
+            let rightAxis = simd_normalize(simd_cross(armDir, outward))
+            let orthoUp = simd_normalize(simd_cross(outward, rightAxis))
+            let mountPos = (forearmL != nil && handPos != nil)
+                ? (anchorPos + (handPos! - anchorPos) * 0.48 + outward * 0.088)
+                : (anchorPos + outward * 0.088)
+
+            let basisInContainer = simd_float4x4(
+                SIMD4<Float>(rightAxis.x, rightAxis.y, rightAxis.z, 0),
+                SIMD4<Float>(orthoUp.x, orthoUp.y, orthoUp.z, 0),
+                SIMD4<Float>(outward.x, outward.y, outward.z, 0),
+                SIMD4<Float>(mountPos.x, mountPos.y, mountPos.z, 1)
+            )
+            let localXf = anchor.simdConvertTransform(basisInContainer, from: container)
+            let holder = SCNNode()
+            holder.name = "duel.cc0.holder.XuXiaoShield"
+            if localXf.columns.3.x.isFinite && localXf.columns.3.y.isFinite && localXf.columns.3.z.isFinite {
+                holder.simdTransform = localXf
+            }
+            anchor.addChildNode(holder)
+            let scale: Float = (0.56 / 1.904)
+            _ = instantiateLobbyCc0Prop(
+                named: "DuelProp_Weapon_XuXiao_Shield",
+                parent: holder,
+                position: .zero,
+                eulerDeg: .zero,
+                scale: scale,
+                tint: UIColor(red: 0.56, green: 0.42, blue: 0.36, alpha: 1)
+            )
+        } else if hero == .liu {
+            guard let handR = nodes.first(where: { ($0.name ?? "").lowercased() == "hand_r" }) else { return }
+            let scale: Float = (1.14 / 1.908) / safeScale
+            if instantiateLobbyCc0Prop(
+                named: "DuelProp_Weapon_Liu_Greataxe",
+                parent: handR,
+                position: SIMD3<Float>(0.22 / safeScale, 0.055 / safeScale, 0.015 / safeScale),
+                eulerDeg: SIMD3<Float>(6, 0, -90),
+                scale: scale
+            ) != nil {
+                for n in nodes where (n.name ?? "").lowercased().contains("emperor_wpn_base") {
+                    n.isHidden = true
+                }
+            }
         }
     }
 
@@ -1934,10 +2024,9 @@ final class DuelCascadeurCharacterInstance {
         in container: SCNNode,
         hero: DuelGame.Hero
     ) -> SCNNode {
-        // Compute upright head-center transform in modelContainer meters so the ~18° head bone tilt
-        // and hero scale normalization cancel automatically across all 4 heroes.
+        // Compute upright head-center transform in modelContainer meters matching exact measured skull center (1.77m).
         let headInContainer = headBone.simdConvertPosition(.zero, to: container)
-        let centerInContainer = SIMD3<Float>(headInContainer.x, headInContainer.y + 0.068, headInContainer.z + 0.008)
+        let centerInContainer = SIMD3<Float>(headInContainer.x, headInContainer.y + 0.045, headInContainer.z + 0.012)
         var uprightInContainer = matrix_identity_float4x4
         uprightInContainer.columns.3 = SIMD4<Float>(centerInContainer.x, centerInContainer.y, centerInContainer.z, 1.0)
         let localTransform = headBone.simdConvertTransform(uprightInContainer, from: container)
@@ -1947,13 +2036,13 @@ final class DuelCascadeurCharacterInstance {
         if localTransform.columns.3.x.isFinite, localTransform.columns.3.y.isFinite, localTransform.columns.3.z.isFinite {
             pivot.simdTransform = localTransform
         } else {
-            pivot.simdPosition = SIMD3<Float>(0, 0.068, 0.008)
+            pivot.simdPosition = SIMD3<Float>(0, 0.045, 0.012)
         }
 
-        let r: Float = 0.092
-        let topH: Float = 0.112
-        let chinH: Float = 0.105
-        let noseZ: Float = 0.104
+        let r: Float = 0.093
+        let topH: Float = 0.130
+        let chinH: Float = 0.128
+        let noseZ: Float = 0.106
 
         switch hero {
         case .wuYong:
@@ -2007,6 +2096,7 @@ final class DuelCascadeurCharacterInstance {
 
     private static func makeGeometryFromMesh(
         positions: [SIMD3<Float>],
+        texcoords: [SIMD2<Float>],
         indices: [Int32]
     ) -> SCNGeometry {
         var normals = [SIMD3<Float>](repeating: .zero, count: positions.count)
@@ -2027,8 +2117,10 @@ final class DuelCascadeurCharacterInstance {
         }
         let vData = positions.withUnsafeBufferPointer { Data(buffer: $0) }
         let nData = normals.withUnsafeBufferPointer { Data(buffer: $0) }
+        let tData = texcoords.withUnsafeBufferPointer { Data(buffer: $0) }
         let iData = indices.withUnsafeBufferPointer { Data(buffer: $0) }
-        let stride = MemoryLayout<SIMD3<Float>>.stride
+        let stride3 = MemoryLayout<SIMD3<Float>>.stride
+        let stride2 = MemoryLayout<SIMD2<Float>>.stride
         let vSource = SCNGeometrySource(
             data: vData,
             semantic: .vertex,
@@ -2037,7 +2129,7 @@ final class DuelCascadeurCharacterInstance {
             componentsPerVector: 3,
             bytesPerComponent: MemoryLayout<Float>.size,
             dataOffset: 0,
-            dataStride: stride
+            dataStride: stride3
         )
         let nSource = SCNGeometrySource(
             data: nData,
@@ -2047,7 +2139,17 @@ final class DuelCascadeurCharacterInstance {
             componentsPerVector: 3,
             bytesPerComponent: MemoryLayout<Float>.size,
             dataOffset: 0,
-            dataStride: stride
+            dataStride: stride3
+        )
+        let tSource = SCNGeometrySource(
+            data: tData,
+            semantic: .texcoord,
+            vectorCount: texcoords.count,
+            usesFloatComponents: true,
+            componentsPerVector: 2,
+            bytesPerComponent: MemoryLayout<Float>.size,
+            dataOffset: 0,
+            dataStride: stride2
         )
         let element = SCNGeometryElement(
             data: iData,
@@ -2055,18 +2157,23 @@ final class DuelCascadeurCharacterInstance {
             primitiveCount: indices.count / 3,
             bytesPerIndex: MemoryLayout<Int32>.size
         )
-        return SCNGeometry(sources: [vSource, nSource], elements: [element])
+        return SCNGeometry(sources: [vSource, nSource, tSource], elements: [element])
     }
 
     private static func buildLatheGeometry(profile: [(r: Float, y: Float)], radialSegs: Int) -> SCNGeometry {
         let rings = profile.count
         let vertsPerRing = radialSegs + 1
         var positions: [SIMD3<Float>] = []
+        var texcoords: [SIMD2<Float>] = []
         positions.reserveCapacity(rings * vertsPerRing)
-        for ring in profile {
+        texcoords.reserveCapacity(rings * vertsPerRing)
+        for (ri, ring) in profile.enumerated() {
+            let v = Float(ri) / Float(max(1, rings - 1))
             for s in 0...radialSegs {
-                let ang = Float(s) / Float(radialSegs) * Float.pi * 2.0
+                let u = Float(s) / Float(radialSegs)
+                let ang = u * Float.pi * 2.0
                 positions.append(SIMD3<Float>(sin(ang) * ring.r, ring.y, cos(ang) * ring.r))
+                texcoords.append(SIMD2<Float>(u, v))
             }
         }
         var indices: [Int32] = []
@@ -2082,7 +2189,7 @@ final class DuelCascadeurCharacterInstance {
                 indices.append(contentsOf: [i0, i2, i1, i1, i2, i3])
             }
         }
-        return makeGeometryFromMesh(positions: positions, indices: indices)
+        return makeGeometryFromMesh(positions: positions, texcoords: texcoords, indices: indices)
     }
 
     private static func buildContouredMaskGeometry(
@@ -2098,11 +2205,14 @@ final class DuelCascadeurCharacterInstance {
         let segV = 8
         let arcRad = arcHalfDeg * Float.pi / 180.0
         var positions: [SIMD3<Float>] = []
+        var texcoords: [SIMD2<Float>] = []
         positions.reserveCapacity((segU + 1) * (segV + 1))
+        texcoords.reserveCapacity((segU + 1) * (segV + 1))
         for iv in 0...segV {
             let v = Float(iv) / Float(segV)
             let y = yBottom + (yTop - yBottom) * v
-            let taper = 1.0 - 0.18 * pow(1.0 - v, 1.8) - 0.08 * pow(v, 2.2)
+            let taper = 1.0 - 0.16 * pow(1.0 - v, 1.8) - 0.06 * pow(v, 2.2)
+            let pleat = sin(v * Float.pi * 5.0) * (radiusX * 0.032)
             for iu in 0...segU {
                 let u = Float(iu) / Float(segU)
                 let ang = -arcRad + (2.0 * arcRad) * u
@@ -2111,8 +2221,9 @@ final class DuelCascadeurCharacterInstance {
                 let ridge = noseRidgeOut * centerBell * sin(v * Float.pi)
                 let chin = chinPointOut * centerBell * (1.0 - v)
                 let x = sin(ang) * radiusX * taper
-                let z = cos(ang) * radiusZ * taper + ridge + chin
+                let z = cos(ang) * radiusZ * taper + ridge + chin + pleat
                 positions.append(SIMD3<Float>(x, y, z))
+                texcoords.append(SIMD2<Float>(u, v))
             }
         }
         let stride = segU + 1
@@ -2127,7 +2238,7 @@ final class DuelCascadeurCharacterInstance {
                 indices.append(contentsOf: [i0, i1, i2, i1, i3, i2])
             }
         }
-        return makeGeometryFromMesh(positions: positions, indices: indices)
+        return makeGeometryFromMesh(positions: positions, texcoords: texcoords, indices: indices)
     }
 
     private static func buildTaperedStripGeometry(
@@ -2137,7 +2248,9 @@ final class DuelCascadeurCharacterInstance {
         segs: Int
     ) -> SCNGeometry {
         var positions: [SIMD3<Float>] = []
+        var texcoords: [SIMD2<Float>] = []
         positions.reserveCapacity((segs + 1) * 2)
+        texcoords.reserveCapacity((segs + 1) * 2)
         for i in 0...segs {
             let t = Float(i) / Float(segs)
             let hw = (widthStart + (widthEnd - widthStart) * t) * 0.5
@@ -2145,6 +2258,8 @@ final class DuelCascadeurCharacterInstance {
             let z = -sin(t * Float.pi) * abs(lengthDown) * 0.08
             positions.append(SIMD3<Float>(-hw, y, z))
             positions.append(SIMD3<Float>(hw, y, z))
+            texcoords.append(SIMD2<Float>(0, t))
+            texcoords.append(SIMD2<Float>(1, t))
         }
         var indices: [Int32] = []
         indices.reserveCapacity(segs * 6)
@@ -2155,7 +2270,7 @@ final class DuelCascadeurCharacterInstance {
             let i3 = i0 + 3
             indices.append(contentsOf: [i0, i2, i1, i1, i2, i3])
         }
-        return makeGeometryFromMesh(positions: positions, indices: indices)
+        return makeGeometryFromMesh(positions: positions, texcoords: texcoords, indices: indices)
     }
 
     private static func addLobbySwayAction(to node: SCNNode, phaseOffset: Double) {
@@ -2166,144 +2281,171 @@ final class DuelCascadeurCharacterInstance {
         node.runAction(.repeatForever(.sequence([up, down])))
     }
 
+    private static func instantiateLobbyCc0Prop(
+        named resourceName: String,
+        parent: SCNNode,
+        position: SIMD3<Float>,
+        eulerDeg: SIMD3<Float>,
+        scale: Float,
+        tint: UIColor? = nil
+    ) -> SCNNode? {
+        guard let model = DuelEnvironmentAssetCache.cachedCc0Prop(named: resourceName) else { return nil }
+        let inst = model.instantiate(pruneUnusedSkinJoints: true)
+        inst.root.name = "duel.cc0.\(resourceName)"
+        inst.root.simdPosition = position
+        let k = Float.pi / 180.0
+        inst.root.eulerAngles = SCNVector3(eulerDeg.x * k, eulerDeg.y * k, eulerDeg.z * k)
+        inst.root.scale = SCNVector3(scale, scale, scale)
+        inst.root.enumerateHierarchy { node, _ in
+            if node.geometry != nil {
+                node.castsShadow = true
+                node.categoryBitMask = DuelLightingCategory.world
+                for mat in node.geometry?.materials ?? [] {
+                    mat.isDoubleSided = true
+                    if let tint {
+                        mat.multiply.contents = tint
+                    }
+                }
+            }
+        }
+        parent.addChildNode(inst.root)
+        return inst.root
+    }
+
+    private static func makeTexturedHeadgearMaterial(
+        prefix: String,
+        fallbackColor: UIColor,
+        metalness: Float,
+        roughness: Float,
+        uvScale: (Float, Float)
+    ) -> SCNMaterial {
+        let mat = makeHeadgearPBRMaterial(color: fallbackColor, metalness: metalness, roughness: roughness)
+        if let albedo = DuelEnvironmentAssetCache.cachedZeroDollarImage(named: "\(prefix)_albedo") {
+            mat.diffuse.contents = albedo
+            mat.diffuse.wrapS = .repeat
+            mat.diffuse.wrapT = .repeat
+            mat.diffuse.contentsTransform = SCNMatrix4MakeScale(uvScale.0, uvScale.1, 1)
+            mat.multiply.contents = fallbackColor
+        }
+        if let normal = DuelEnvironmentAssetCache.cachedZeroDollarImage(named: "\(prefix)_normal") {
+            mat.normal.contents = normal
+            mat.normal.wrapS = .repeat
+            mat.normal.wrapT = .repeat
+            mat.normal.contentsTransform = SCNMatrix4MakeScale(uvScale.0, uvScale.1, 1)
+            mat.normal.intensity = 1.1
+        }
+        if let roughImg = DuelEnvironmentAssetCache.cachedZeroDollarImage(named: "\(prefix)_roughness") {
+            mat.roughness.contents = roughImg
+            mat.roughness.wrapS = .repeat
+            mat.roughness.wrapT = .repeat
+            mat.roughness.contentsTransform = SCNMatrix4MakeScale(uvScale.0, uvScale.1, 1)
+        }
+        return mat
+    }
+
     private static func buildWuYongLobbyHeadgear(parent: SCNNode, r: Float, topH: Float, chinH: Float, noseZ: Float) {
-        let matBamboo = makeHeadgearPBRMaterial(color: UIColor(red: 0.34, green: 0.25, blue: 0.14, alpha: 1), metalness: 0.05, roughness: 0.72)
+        let matBamboo = makeTexturedHeadgearMaterial(prefix: "kasa_bamboo", fallbackColor: UIColor(red: 0.72, green: 0.58, blue: 0.40, alpha: 1), metalness: 0.04, roughness: 0.76, uvScale: (6, 3))
         let matLacquer = makeHeadgearPBRMaterial(color: UIColor(red: 0.08, green: 0.085, blue: 0.10, alpha: 1), metalness: 0.58, roughness: 0.28)
         let matCrimson = makeHeadgearPBRMaterial(color: UIColor(red: 0.70, green: 0.12, blue: 0.09, alpha: 1), metalness: 0.08, roughness: 0.55)
-        let matGold = makeHeadgearPBRMaterial(color: UIColor(red: 0.80, green: 0.62, blue: 0.28, alpha: 1), metalness: 0.88, roughness: 0.25)
+        let matGold = makeHeadgearPBRMaterial(color: UIColor(red: 0.82, green: 0.64, blue: 0.28, alpha: 1), metalness: 0.90, roughness: 0.24)
 
         let hat = SCNNode()
         hat.name = "KasaHat"
-        hat.simdPosition = SIMD3<Float>(0, topH * 0.48, -r * 0.04)
-        hat.eulerAngles = SCNVector3(7.5 * Float.pi / 180.0, 0, 0)
+        hat.simdPosition = SIMD3<Float>(0, topH * 0.44, -r * 0.02)
+        hat.eulerAngles = SCNVector3(9.5 * Float.pi / 180.0, 0, 0)
         parent.addChildNode(hat)
 
         let kasaProfile: [(Float, Float)] = [
-            (0.004, r * 1.42), (r * 0.32, r * 1.24), (r * 0.88, r * 0.96),
-            (r * 1.62, r * 0.60), (r * 2.38, r * 0.26), (r * 2.98, r * 0.02),
-            (r * 3.12, -r * 0.05), (r * 3.04, -r * 0.10), (r * 2.35, r * 0.18),
-            (r * 1.20, r * 0.64), (r * 0.88, r * 0.35)
+            (0.004, r * 1.56), (r * 0.36, r * 1.36), (r * 0.96, r * 1.04),
+            (r * 1.78, r * 0.62), (r * 2.58, r * 0.24), (r * 3.18, -r * 0.04),
+            (r * 3.34, -r * 0.12), (r * 3.24, -r * 0.18), (r * 2.48, r * 0.16),
+            (r * 1.28, r * 0.68), (r * 0.95, r * 0.36)
         ]
-        addHeadgearPart(to: hat, name: "KasaDome", geometry: buildLatheGeometry(profile: kasaProfile, radialSegs: 36), material: matBamboo)
+        addHeadgearPart(to: hat, name: "KasaDome", geometry: buildLatheGeometry(profile: kasaProfile, radialSegs: 40), material: matBamboo)
 
         let rimProfile: [(Float, Float)] = [
-            (r * 2.94, r * 0.05), (r * 3.16, -r * 0.04), (r * 3.10, -r * 0.13),
-            (r * 2.88, -r * 0.04), (r * 2.94, r * 0.05)
+            (r * 3.12, -r * 0.01), (r * 3.38, -r * 0.11), (r * 3.31, -r * 0.21),
+            (r * 3.06, -r * 0.10), (r * 3.12, -r * 0.01)
         ]
-        addHeadgearPart(to: hat, name: "KasaRim", geometry: buildLatheGeometry(profile: rimProfile, radialSegs: 36), material: matLacquer)
+        addHeadgearPart(to: hat, name: "KasaRim", geometry: buildLatheGeometry(profile: rimProfile, radialSegs: 40), material: matLacquer)
 
         let capProfile: [(Float, Float)] = [
-            (0.002, r * 1.50), (r * 0.24, r * 1.44), (r * 0.36, r * 1.26), (r * 0.28, r * 1.22)
+            (0.002, r * 1.66), (r * 0.25, r * 1.58), (r * 0.40, r * 1.36), (r * 0.30, r * 1.32)
         ]
-        addHeadgearPart(to: hat, name: "KasaFinial", geometry: buildLatheGeometry(profile: capProfile, radialSegs: 20), material: matGold)
+        addHeadgearPart(to: hat, name: "KasaFinial", geometry: buildLatheGeometry(profile: capProfile, radialSegs: 24), material: matGold)
 
         let tassel = SCNNode()
-        tassel.simdPosition = SIMD3<Float>(-r * 1.22, r * 0.30, r * 0.18)
+        tassel.simdPosition = SIMD3<Float>(-r * 1.32, r * 0.28, r * 0.18)
         hat.addChildNode(tassel)
-        addHeadgearPart(to: tassel, name: "TasselCord", geometry: buildTaperedStripGeometry(widthStart: r * 0.14, widthEnd: r * 0.22, lengthDown: r * 1.45, segs: 6), material: matCrimson)
+        addHeadgearPart(to: tassel, name: "TasselCord", geometry: buildTaperedStripGeometry(widthStart: r * 0.14, widthEnd: r * 0.22, lengthDown: r * 1.55, segs: 6), material: matCrimson)
         addLobbySwayAction(to: tassel, phaseOffset: 0.0)
 
-        let maskGeo = buildContouredMaskGeometry(radiusX: r * 1.07, radiusZ: noseZ * 1.08, yBottom: -chinH * 0.94, yTop: r * 0.10, arcHalfDeg: 82, noseRidgeOut: r * 0.16, chinPointOut: r * 0.10)
-        addHeadgearPart(to: parent, name: "OniHalfMask", geometry: maskGeo, material: matLacquer)
-
-        let trimGeo = buildContouredMaskGeometry(radiusX: r * 1.10, radiusZ: noseZ * 1.12, yBottom: -chinH * 0.56, yTop: -chinH * 0.36, arcHalfDeg: 64, noseRidgeOut: r * 0.14, chinPointOut: r * 0.06)
-        addHeadgearPart(to: parent, name: "OniMaskGoldTrim", geometry: trimGeo, material: matGold)
+        if instantiateLobbyCc0Prop(
+            named: "DuelProp_Headgear_WuYong_OniMask",
+            parent: parent,
+            position: SIMD3<Float>(0, -topH * 0.06, noseZ * 0.48),
+            eulerDeg: SIMD3<Float>(4, 0, 0),
+            scale: (r * 2.08) / 1.267
+        ) == nil {
+            let maskGeo = buildContouredMaskGeometry(radiusX: r * 1.07, radiusZ: noseZ * 1.08, yBottom: -chinH * 0.94, yTop: -r * 0.14, arcHalfDeg: 78, noseRidgeOut: r * 0.16, chinPointOut: r * 0.10)
+            addHeadgearPart(to: parent, name: "OniHalfMaskFallback", geometry: maskGeo, material: matLacquer)
+        }
     }
 
     private static func buildXuXiaoLobbyHeadgear(parent: SCNNode, r: Float, topH: Float, chinH: Float, noseZ: Float) {
-        let matIron = makeHeadgearPBRMaterial(color: UIColor(red: 0.16, green: 0.17, blue: 0.20, alpha: 1), metalness: 0.86, roughness: 0.26)
-        let matGold = makeHeadgearPBRMaterial(color: UIColor(red: 0.86, green: 0.68, blue: 0.30, alpha: 1), metalness: 0.92, roughness: 0.22)
-        let matCrimson = makeHeadgearPBRMaterial(color: UIColor(red: 0.78, green: 0.12, blue: 0.10, alpha: 1), metalness: 0.06, roughness: 0.56)
-
-        let domeProfile: [(Float, Float)] = [
-            (0.004, topH * 1.24), (r * 0.42, topH * 1.18), (r * 0.88, topH * 0.96),
-            (r * 1.16, topH * 0.52), (r * 1.22, r * 0.22), (r * 1.28, r * 0.12), (r * 1.16, r * 0.12)
-        ]
-        addHeadgearPart(to: parent, name: "MingguangDome", geometry: buildLatheGeometry(profile: domeProfile, radialSegs: 32), material: matIron)
-
-        let browProfile: [(Float, Float)] = [
-            (r * 1.20, r * 0.32), (r * 1.29, r * 0.22), (r * 1.29, r * 0.12), (r * 1.20, r * 0.12)
-        ]
-        addHeadgearPart(to: parent, name: "HelmBrowBand", geometry: buildLatheGeometry(profile: browProfile, radialSegs: 32), material: matGold)
-
-        for side in [-1.0 as Float, 1.0 as Float] {
-            let horn = SCNNode()
-            horn.simdPosition = SIMD3<Float>(side * r * 0.18, topH * 0.62, noseZ * 1.05)
-            horn.eulerAngles = SCNVector3(-22 * Float.pi / 180, side * 18 * Float.pi / 180, side * -38 * Float.pi / 180)
-            parent.addChildNode(horn)
-            addHeadgearPart(to: horn, name: side < 0 ? "HelmCrestL" : "HelmCrestR", geometry: buildTaperedStripGeometry(widthStart: r * 0.26, widthEnd: r * 0.04, lengthDown: -r * 1.15, segs: 5), material: matGold)
+        if instantiateLobbyCc0Prop(
+            named: "DuelProp_Headgear_XuXiao_Kabuto",
+            parent: parent,
+            position: SIMD3<Float>(0, topH * 0.36, -r * 0.10),
+            eulerDeg: SIMD3<Float>(-4, 0, 0),
+            scale: (r * 3.10) / 1.523
+        ) != nil {
+            return
         }
-
-        let neckGeo = buildContouredMaskGeometry(radiusX: r * 1.32, radiusZ: r * 1.32, yBottom: -chinH * 0.72, yTop: r * 0.26, arcHalfDeg: 118, noseRidgeOut: r * 0.14, chinPointOut: r * 0.20)
-        let ngNode = addHeadgearPart(to: parent, name: "HelmNeckGuard", geometry: neckGeo, material: matIron)
-        ngNode.eulerAngles = SCNVector3(0, Float.pi, 0)
-
-        let visorGeo = buildContouredMaskGeometry(radiusX: r * 1.10, radiusZ: noseZ * 1.12, yBottom: -chinH * 0.96, yTop: r * 0.14, arcHalfDeg: 86, noseRidgeOut: r * 0.18, chinPointOut: r * 0.12)
-        addHeadgearPart(to: parent, name: "IronBattleVisor", geometry: visorGeo, material: matIron)
-
-        let plume = SCNNode()
-        plume.simdPosition = SIMD3<Float>(0, topH * 1.24, -r * 0.08)
-        plume.eulerAngles = SCNVector3(36 * Float.pi / 180, 0, 0)
-        parent.addChildNode(plume)
-        addHeadgearPart(to: plume, name: "PlumeTail", geometry: buildTaperedStripGeometry(widthStart: r * 0.24, widthEnd: r * 0.42, lengthDown: r * 1.75, segs: 8), material: matCrimson)
-        addLobbySwayAction(to: plume, phaseOffset: 0.4)
+        let matIron = makeHeadgearPBRMaterial(color: UIColor(red: 0.14, green: 0.15, blue: 0.18, alpha: 1), metalness: 0.86, roughness: 0.28)
+        let matGold = makeHeadgearPBRMaterial(color: UIColor(red: 0.86, green: 0.68, blue: 0.30, alpha: 1), metalness: 0.92, roughness: 0.22)
+        let domeProfile: [(Float, Float)] = [
+            (0.004, topH * 1.18), (r * 0.44, topH * 1.12), (r * 0.92, topH * 0.88),
+            (r * 1.18, topH * 0.45), (r * 1.24, topH * 0.22)
+        ]
+        addHeadgearPart(to: parent, name: "MingguangDomeFallback", geometry: buildLatheGeometry(profile: domeProfile, radialSegs: 32), material: matIron)
+        let browProfile: [(Float, Float)] = [(r * 1.20, topH * 0.32), (r * 1.29, topH * 0.24), (r * 1.20, topH * 0.16)]
+        addHeadgearPart(to: parent, name: "HelmBrowFallback", geometry: buildLatheGeometry(profile: browProfile, radialSegs: 32), material: matGold)
     }
 
     private static func buildSunDengLobbyHeadgear(parent: SCNNode, r: Float, topH: Float, chinH: Float, noseZ: Float) {
-        let matCrimson = makeHeadgearPBRMaterial(color: UIColor(red: 0.76, green: 0.14, blue: 0.10, alpha: 1), metalness: 0.08, roughness: 0.55)
-        let matGold = makeHeadgearPBRMaterial(color: UIColor(red: 0.88, green: 0.70, blue: 0.30, alpha: 1), metalness: 0.90, roughness: 0.24)
-        let matCharcoal = makeHeadgearPBRMaterial(color: UIColor(red: 0.11, green: 0.115, blue: 0.13, alpha: 1), metalness: 0.05, roughness: 0.82)
+        let matVeil = makeTexturedHeadgearMaterial(prefix: "cloth_veil", fallbackColor: UIColor(red: 0.18, green: 0.19, blue: 0.22, alpha: 1), metalness: 0.04, roughness: 0.86, uvScale: (3.5, 2.2))
 
-        let bandProfile: [(Float, Float)] = [
-            (r * 1.07, topH * 0.62), (r * 1.15, topH * 0.54), (r * 1.15, topH * 0.32), (r * 1.07, topH * 0.26)
-        ]
-        addHeadgearPart(to: parent, name: "MartialHeadband", geometry: buildLatheGeometry(profile: bandProfile, radialSegs: 32), material: matCrimson)
-
-        let crestGeo = buildContouredMaskGeometry(radiusX: r * 1.18, radiusZ: noseZ * 1.14, yBottom: topH * 0.30, yTop: topH * 0.60, arcHalfDeg: 26, noseRidgeOut: r * 0.06, chinPointOut: 0)
-        addHeadgearPart(to: parent, name: "HeadbandMedallion", geometry: crestGeo, material: matGold)
-
-        for side in [-1.0 as Float, 1.0 as Float] {
-            let tail = SCNNode()
-            tail.simdPosition = SIMD3<Float>(side * r * 0.20, topH * 0.36, -r * 1.12)
-            tail.eulerAngles = SCNVector3(22 * Float.pi / 180, side * 14 * Float.pi / 180, side * -12 * Float.pi / 180)
-            parent.addChildNode(tail)
-            addHeadgearPart(to: tail, name: side < 0 ? "HeadbandTailL" : "HeadbandTailR", geometry: buildTaperedStripGeometry(widthStart: r * 0.22, widthEnd: r * 0.34, lengthDown: r * (side < 0 ? 2.25 : 1.85), segs: 8), material: matCrimson)
-            addLobbySwayAction(to: tail, phaseOffset: side < 0 ? 0.2 : 0.8)
+        if instantiateLobbyCc0Prop(
+            named: "DuelProp_Headgear_SunDeng_Bandana",
+            parent: parent,
+            position: SIMD3<Float>(0, -topH * 0.22, -r * 0.08),
+            eulerDeg: SIMD3<Float>(-6, 180, 0),
+            scale: (r * 2.18) / 1.082
+        ) == nil {
+            let matCrimson = makeHeadgearPBRMaterial(color: UIColor(red: 0.76, green: 0.14, blue: 0.10, alpha: 1), metalness: 0.06, roughness: 0.56)
+            let bandProfile: [(Float, Float)] = [(r * 1.07, topH * 0.56), (r * 1.15, topH * 0.48), (r * 1.15, topH * 0.28), (r * 1.07, topH * 0.22)]
+            addHeadgearPart(to: parent, name: "MartialHeadbandFallback", geometry: buildLatheGeometry(profile: bandProfile, radialSegs: 32), material: matCrimson)
         }
 
-        let veilGeo = buildContouredMaskGeometry(radiusX: r * 1.08, radiusZ: noseZ * 1.08, yBottom: -chinH * 0.95, yTop: r * 0.08, arcHalfDeg: 92, noseRidgeOut: r * 0.14, chinPointOut: r * 0.08)
-        addHeadgearPart(to: parent, name: "MartialFaceVeil", geometry: veilGeo, material: matCharcoal)
+        // Strictly below-eyes lower-face cloth shinobi veil so Sun Deng's fierce eyes stay 100% unobstructed!
+        let veilGeo = buildContouredMaskGeometry(radiusX: r * 1.06, radiusZ: noseZ * 1.05, yBottom: -chinH * 0.96, yTop: -r * 0.14, arcHalfDeg: 86, noseRidgeOut: r * 0.14, chinPointOut: r * 0.06)
+        addHeadgearPart(to: parent, name: "MartialFaceVeil", geometry: veilGeo, material: matVeil)
     }
 
     private static func buildLiuQuanweiLobbyHeadgear(parent: SCNNode, r: Float, topH: Float, chinH: Float, noseZ: Float) {
-        let matHood = makeHeadgearPBRMaterial(color: UIColor(red: 0.085, green: 0.08, blue: 0.11, alpha: 1), metalness: 0.10, roughness: 0.78)
-        let matMask = makeHeadgearPBRMaterial(color: UIColor(red: 0.12, green: 0.115, blue: 0.145, alpha: 1), metalness: 0.65, roughness: 0.25)
-        let matGoldGlow = makeHeadgearPBRMaterial(color: UIColor(red: 0.88, green: 0.68, blue: 0.28, alpha: 1), metalness: 0.90, roughness: 0.22, emission: UIColor(red: 0.42, green: 0.22, blue: 0.05, alpha: 1))
-
-        let cowlGeo = buildContouredMaskGeometry(radiusX: r * 1.30, radiusZ: r * 1.38, yBottom: -chinH * 0.88, yTop: topH * 1.28, arcHalfDeg: 138, noseRidgeOut: r * 0.26, chinPointOut: r * 0.18)
-        let cowlNode = addHeadgearPart(to: parent, name: "ReaverHoodCowl", geometry: cowlGeo, material: matHood)
-        cowlNode.eulerAngles = SCNVector3(0, Float.pi, 0)
-
-        let hoodCap: [(Float, Float)] = [
-            (0.005, topH * 1.32), (r * 0.58, topH * 1.24), (r * 1.12, topH * 0.94),
-            (r * 1.32, topH * 0.42), (r * 1.24, topH * 0.36)
-        ]
-        addHeadgearPart(to: parent, name: "ReaverHoodCrown", geometry: buildLatheGeometry(profile: hoodCap, radialSegs: 28), material: matHood)
-
-        let spiritGeo = buildContouredMaskGeometry(radiusX: r * 1.08, radiusZ: noseZ * 1.11, yBottom: -chinH * 0.92, yTop: topH * 0.72, arcHalfDeg: 78, noseRidgeOut: r * 0.20, chinPointOut: r * 0.14)
-        addHeadgearPart(to: parent, name: "ObsidianSpiritMask", geometry: spiritGeo, material: matMask)
-
-        let ridgeGeo = buildContouredMaskGeometry(radiusX: r * 1.11, radiusZ: noseZ * 1.15, yBottom: r * 0.10, yTop: r * 0.26, arcHalfDeg: 58, noseRidgeOut: r * 0.22, chinPointOut: r * 0.06)
-        addHeadgearPart(to: parent, name: "MaskKintsugiGold", geometry: ridgeGeo, material: matGoldGlow)
-
-        for side in [-1.0 as Float, 1.0 as Float] {
-            let tail = SCNNode()
-            tail.simdPosition = SIMD3<Float>(side * r * 0.45, -chinH * 0.35, -r * 1.18)
-            tail.eulerAngles = SCNVector3(14 * Float.pi / 180, side * 12 * Float.pi / 180, side * -8 * Float.pi / 180)
-            parent.addChildNode(tail)
-            addHeadgearPart(to: tail, name: side < 0 ? "ReaverRibbonL" : "ReaverRibbonR", geometry: buildTaperedStripGeometry(widthStart: r * 0.28, widthEnd: r * 0.08, lengthDown: r * 2.15, segs: 7), material: matHood)
-            addLobbySwayAction(to: tail, phaseOffset: side < 0 ? 0.3 : 0.9)
+        if instantiateLobbyCc0Prop(
+            named: "DuelProp_Headgear_Liu_KitsuneMask",
+            parent: parent,
+            position: SIMD3<Float>(0, topH * 0.36, noseZ * 0.56),
+            eulerDeg: SIMD3<Float>(4, 0, 0),
+            scale: (r * 2.15) / 1.06
+        ) != nil {
+            return
         }
+        let matMask = makeHeadgearPBRMaterial(color: UIColor(red: 0.12, green: 0.115, blue: 0.145, alpha: 1), metalness: 0.65, roughness: 0.25)
+        let spiritGeo = buildContouredMaskGeometry(radiusX: r * 1.07, radiusZ: noseZ * 1.08, yBottom: -chinH * 0.92, yTop: -r * 0.12, arcHalfDeg: 78, noseRidgeOut: r * 0.18, chinPointOut: r * 0.12)
+        addHeadgearPart(to: parent, name: "SpiritMaskFallback", geometry: spiritGeo, material: matMask)
     }
 
     /// Places a sole marker at the exact physical bottom of the boot beneath `foot` in bind pose,

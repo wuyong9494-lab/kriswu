@@ -660,6 +660,25 @@ namespace BladeRift.SF4
             NormalizeHeroHeightAndGround(modelHolder.transform, targetHeight);
             ctrl.CaptureGroundedBaseline(isAlternate: false);
 
+            // Load and mount CC0 1.0 sculpted headgear (Oni Mask, Kabuto, Bandana, Kitsune) & signature gear (Xu Xiao Shield, Liu Greataxe).
+            GameObject cc0HeadgearGo = await TryInstantiateCc0PropAsync(SF4HeadgearRig.HeadgearGlbFileName(hero), assetRoot, gen);
+            if (IsLoadStale(gen) || rootGo == null || ctrl == null)
+            {
+                if (cc0HeadgearGo != null) Destroy(cc0HeadgearGo);
+                return null;
+            }
+            GameObject cc0WeaponGo = await TryInstantiateCc0PropAsync(SF4HeadgearRig.SignatureWeaponGlbFileName(hero), assetRoot, gen);
+            if (IsLoadStale(gen) || rootGo == null || ctrl == null)
+            {
+                if (cc0HeadgearGo != null) Destroy(cc0HeadgearGo);
+                if (cc0WeaponGo != null) Destroy(cc0WeaponGo);
+                return null;
+            }
+            if (cc0HeadgearGo != null || cc0WeaponGo != null)
+            {
+                ctrl.AttachPreloadedCc0Gear(cc0HeadgearGo, cc0WeaponGo);
+            }
+
             // Preload Liu Quanwei's 3D Shadow Beast alternate form at match start (zero hitch mid-fight!)
             if (hero == HeroId.LiuQuanwei)
             {
@@ -785,6 +804,49 @@ namespace BladeRift.SF4
                 else gltf.Dispose();
             }
             else gltf.Dispose();
+        }
+
+        private async Task<GameObject> TryInstantiateCc0PropAsync(string fileName, string assetRoot, int gen)
+        {
+            if (IsLoadStale(gen) || string.IsNullOrEmpty(fileName)) return null;
+            string fullPath = FindGlbPath(assetRoot, fileName);
+            if (string.IsNullOrEmpty(fullPath)) return null;
+
+            bool reusedCached = matchGltfCache.TryGetValue(fullPath, out GltfImport gltf) && gltf != null;
+            if (!reusedCached)
+            {
+                var matGen = new SF4GltfMaterialGenerator(isHero: true);
+                gltf = new GltfImport(materialGenerator: matGen);
+                var settings = new ImportSettings
+                {
+                    AnimationMethod = AnimationMethod.None,
+                    GenerateMipMaps = true,
+                    AnisotropicFilterLevel = 4
+                };
+                if (!await LoadGlbFromDiskAsync(gltf, fullPath, settings))
+                {
+                    gltf.Dispose();
+                    return null;
+                }
+                if (IsLoadStale(gen))
+                {
+                    gltf.Dispose();
+                    return null;
+                }
+                activeGltfImports.Add(gltf);
+                matchGltfCache[fullPath] = gltf;
+            }
+
+            var holder = new GameObject($"CC0_{Path.GetFileNameWithoutExtension(fileName)}");
+            var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = false };
+            var instantiator = new GameObjectInstantiator(gltf, holder.transform, null, instSettings);
+            bool ok = await gltf.InstantiateMainSceneAsync(instantiator);
+            if (!ok || IsLoadStale(gen))
+            {
+                if (holder != null) Destroy(holder);
+                return null;
+            }
+            return holder;
         }
 
         private static void NormalizeHeroHeightAndGround(Transform modelRoot, float targetHeight)

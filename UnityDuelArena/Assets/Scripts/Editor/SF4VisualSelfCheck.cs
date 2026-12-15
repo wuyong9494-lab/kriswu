@@ -4832,6 +4832,16 @@ namespace BladeRift.SF4.Editor
             NormalizeHeight(modelHolder.transform, targetH);
             ctrl.CaptureGroundedBaseline(isAlternate: false);
 
+            if (!useBeastForm)
+            {
+                GameObject cc0Hg = LoadOptionalCc0PropSync(SF4HeadgearRig.HeadgearGlbFileName(hero), assetRoot, disposables);
+                GameObject cc0Wpn = LoadOptionalCc0PropSync(SF4HeadgearRig.SignatureWeaponGlbFileName(hero), assetRoot, disposables);
+                if (cc0Hg != null || cc0Wpn != null)
+                {
+                    ctrl.AttachPreloadedCc0Gear(cc0Hg, cc0Wpn);
+                }
+            }
+
             if (anim != null && clips != null)
             {
                 AnimationClip chosen = null;
@@ -4865,6 +4875,23 @@ namespace BladeRift.SF4.Editor
                 ctrl.ApplyPostAnimationPoseImmediate();
             }
             return ctrl;
+        }
+
+        private static GameObject LoadOptionalCc0PropSync(string fileName, string assetRoot, List<GltfImport> disposables)
+        {
+            if (string.IsNullOrEmpty(fileName) || string.IsNullOrEmpty(assetRoot)) return null;
+            string fullPath = Path.Combine(assetRoot, fileName);
+            if (!File.Exists(fullPath)) return null;
+
+            var holder = new GameObject($"CC0_{Path.GetFileNameWithoutExtension(fileName)}");
+            var gltf = LoadGlbInto(fullPath, holder.transform, isHero: true, legacyAnim: false, out _, out _);
+            if (gltf == null)
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
+                return null;
+            }
+            disposables.Add(gltf);
+            return holder;
         }
 
         private static void AttachWeapon(

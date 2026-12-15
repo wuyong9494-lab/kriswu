@@ -16,10 +16,33 @@ namespace BladeRift.SF4.Editor
         {
             if (string.IsNullOrEmpty(assetPath)) return;
             string p = assetPath.Replace('\\', '/');
-            if (!p.Contains("/Resources/VFX/Textures/")) return;
-
             var ti = (TextureImporter)assetImporter;
             if (ti == null) return;
+
+            if (p.Contains("/Resources/ZeroDollarPBR/"))
+            {
+                ti.wrapMode = TextureWrapMode.Repeat;
+                ti.mipmapEnabled = true;
+                ti.anisoLevel = 4;
+                if (p.EndsWith("_normal.jpg", System.StringComparison.OrdinalIgnoreCase)
+                    || p.EndsWith("_normal.png", System.StringComparison.OrdinalIgnoreCase)
+                    || p.EndsWith("_roughness.jpg", System.StringComparison.OrdinalIgnoreCase)
+                    || p.EndsWith("_roughness.png", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    // SF4_HeroPBR unpacks _BumpMap directly as raw glTF RGB (rgb * 2 - 1), NOT Unity DXT5nm!
+                    ti.textureType = TextureImporterType.Default;
+                    ti.sRGBTexture = false;
+                }
+                else
+                {
+                    ti.textureType = TextureImporterType.Default;
+                    ti.sRGBTexture = true;
+                }
+                ApplyIosAstc4x4(ti, 512);
+                return;
+            }
+
+            if (!p.Contains("/Resources/VFX/Textures/")) return;
 
             if (p.EndsWith("T_VFX_SlashNoiseFlow.png", System.StringComparison.OrdinalIgnoreCase))
             {
