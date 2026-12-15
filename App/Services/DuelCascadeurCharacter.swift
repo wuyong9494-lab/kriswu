@@ -1968,21 +1968,19 @@ final class DuelCascadeurCharacterInstance {
                 tint: UIColor(red: 0.58, green: 0.44, blue: 0.37, alpha: 1)
             )
         } else if hero == .liu {
-            // Mount Liu Quanwei's Obsidian Double-Bladed Shadow Greataxe in his forward lead strike hand (hand_l) along +Z (upward guard!).
+            // Mount Liu Quanwei's Obsidian Double-Bladed Shadow Greataxe in his forward lead strike hand (hand_l) along +Z;
+            // keep `mesh_emperor_wpn_base` visible since it contains his armored forearms & gloved fists!
             guard let handL = nodes.first(where: { ($0.name ?? "").lowercased() == "hand_l" })
                 ?? nodes.first(where: { ($0.name ?? "").lowercased() == "hand_r" }) else { return }
-            let scale: Float = (1.18 / 1.908) / safeScale
-            if instantiateLobbyCc0Prop(
+            let scale: Float = (1.04 / 1.908) / safeScale
+            _ = instantiateLobbyCc0Prop(
                 named: "DuelProp_Weapon_Liu_Greataxe",
                 parent: handL,
-                position: SIMD3<Float>(0, 0.085 / safeScale, 0.24 / safeScale),
+                position: SIMD3<Float>(0, 0.06 / safeScale, 0.14 / safeScale),
                 eulerDeg: SIMD3<Float>(90, 0, 0),
-                scale: scale
-            ) != nil {
-                for n in nodes where (n.name ?? "").lowercased().contains("emperor_wpn_base") {
-                    n.isHidden = true
-                }
-            }
+                scale: scale,
+                tint: UIColor(red: 0.28, green: 0.26, blue: 0.30, alpha: 1)
+            )
         }
     }
 
@@ -2354,7 +2352,7 @@ final class DuelCascadeurCharacterInstance {
 
         let hat = SCNNode()
         hat.name = "KasaHat"
-        hat.simdPosition = SIMD3<Float>(0, topH * 0.22, -r * 0.02)
+        hat.simdPosition = SIMD3<Float>(0, topH * 0.36, -r * 0.02)
         hat.eulerAngles = SCNVector3(8.5 * Float.pi / 180.0, 0, 0)
         parent.addChildNode(hat)
 
@@ -2386,9 +2384,9 @@ final class DuelCascadeurCharacterInstance {
         if instantiateLobbyCc0Prop(
             named: "DuelProp_Headgear_WuYong_OniMask",
             parent: parent,
-            position: SIMD3<Float>(0, topH * 0.02, noseZ * 0.90),
+            position: SIMD3<Float>(0, -topH * 0.08, noseZ * 0.86),
             eulerDeg: SIMD3<Float>(3, 0, 0),
-            scale: (r * 2.28) / 1.267
+            scale: (r * 2.18) / 1.267
         ) == nil {
             let maskGeo = buildContouredMaskGeometry(radiusX: r * 1.07, radiusZ: noseZ * 1.08, yBottom: -chinH * 0.94, yTop: -r * 0.14, arcHalfDeg: 78, noseRidgeOut: r * 0.16, chinPointOut: r * 0.10)
             addHeadgearPart(to: parent, name: "OniHalfMaskFallback", geometry: maskGeo, material: matLacquer)

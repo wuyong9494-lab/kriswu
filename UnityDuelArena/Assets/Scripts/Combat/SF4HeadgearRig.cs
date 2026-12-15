@@ -168,40 +168,32 @@ namespace BladeRift.SF4
             else if (heroId == HeroId.LiuQuanwei)
             {
                 // On DuelChar_liuQuanwei.glb, hand_l is the primary forward lead hand (z=+0.51 in idle, +1.48 in heavy, +1.31 in finisher),
-                // whereas hand_r is tucked behind his cape in idle. hand_l +Z points straight UP (+0.88 Y) and +Y points forward toward opponent!
+                // and `mesh_emperor_wpn_base` contains his armored forearms & gloved fists — NEVER hide it!
                 Transform anchor = handLeftBone != null ? handLeftBone : (handRightBone != null ? handRightBone : weaponRightBone);
                 if (anchor == null) { DestroySafe(preloadedWeaponGlb); return; }
-
-                // Hide the legacy bare wrist-bracer claw mesh so the Double-Bladed Shadow Greataxe stands out cleanly.
-                foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
-                {
-                    if (r != null && r.name.IndexOf("emperor_wpn_base", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        r.enabled = false;
-                    }
-                }
 
                 var holder = new GameObject("SF4_ZeroDollarGear_LiuGreataxe");
                 holder.transform.SetParent(anchor, false);
                 // Euler(+90, 0, 0) maps Greataxe +Y haft -> hand_l +Z (straight UP in guard!) and twin ±Z blades -> hand_l ∓Y (forward/back slash plane!).
-                holder.transform.localPosition = new Vector3(0.0f, 0.085f, 0.24f);
+                holder.transform.localPosition = new Vector3(0.0f, 0.06f, 0.14f);
                 holder.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
 
                 float lossy = Mathf.Max(0.25f, holder.transform.lossyScale.y);
-                // CC0 double-bladed-war-axe height is 1.908 units -> 1.18m imposing Shadow Greataxe!
-                float s = (1.18f / 1.908f) / lossy;
+                // CC0 double-bladed-war-axe height is 1.908 units -> 1.04m lethal dark-obsidian Shadow Greataxe gripped snugly in hand_l!
+                float s = (1.04f / 1.908f) / lossy;
                 preloadedWeaponGlb.transform.SetParent(holder.transform, false);
                 preloadedWeaponGlb.transform.localPosition = Vector3.zero;
                 preloadedWeaponGlb.transform.localRotation = Quaternion.identity;
                 preloadedWeaponGlb.transform.localScale = Vector3.one * s;
 
+                // Deep forged obsidian-steel tint (zero flat pink emission wash!) + crisp dark-violet edge rim!
                 UpgradeGlbMaterialsToHeroPbr(
                     preloadedWeaponGlb,
-                    tint: new Color(0.96f, 0.90f, 0.98f, 1f),
-                    rimColor: new Color(0.76f, 0.38f, 0.98f, 1f),
-                    metallicBoost: 0.28f,
+                    tint: new Color(0.28f, 0.26f, 0.30f, 1f),
+                    rimColor: new Color(0.68f, 0.28f, 0.92f, 1f),
+                    metallicBoost: 0.45f,
                     edgeWear: 0.65f,
-                    emissionColor: new Color(0.28f, 0.05f, 0.10f, 1f));
+                    emissionColor: null);
 
                 mountedSignatureWeaponGo = holder;
                 if (hiddenByAlternateForm) mountedSignatureWeaponGo.SetActive(false);
@@ -446,10 +438,10 @@ namespace BladeRift.SF4
             Material matCrimson = CreatePbrMaterial("SF4_HG_CrimsonSilk", new Color(0.70f, 0.12f, 0.09f, 1f), metallic: 0.06f, roughness: 0.56f);
             Material matGold = CreatePbrMaterial("SF4_HG_AntiqueGold", new Color(0.82f, 0.64f, 0.28f, 1f), metallic: 0.90f, roughness: 0.24f, edgeWear: 0.35f);
 
-            // Low-seated wide Ghost-of-Tsushima Ronin Kasa tilted forward over the brow with zero floating gap!
+            // Low-seated wide Ghost-of-Tsushima Ronin Kasa tilted forward over the brow, cleanly clearing Oni horns!
             var hatHolder = new GameObject("KasaHat").transform;
             hatHolder.SetParent(parent, false);
-            hatHolder.localPosition = new Vector3(0f, topH * 0.22f, -r * 0.02f);
+            hatHolder.localPosition = new Vector3(0f, topH * 0.36f, -r * 0.02f);
             hatHolder.localRotation = Quaternion.Euler(8.5f, 0f, 0f);
 
             var kasaProfile = new Vector2[]
@@ -495,12 +487,11 @@ namespace BladeRift.SF4
 
             if (cc0OniMask != null)
             {
-                // Shot 17 audit fix: seat 19,740-tri CC0 Japanese Oni Mask forward (noseZ * 0.90) & wider (2.28 * r)
-                // so sculpted crimson cheeks, fangs & brow completely envelop the face with ZERO skin poking through!
-                float s = (r * 2.28f) / 1.267f;
+                // Shot 17 v3 audit: seat Oni Mask forward (noseZ * 0.86) and tuck horn tips cleanly underneath the bamboo Kasa dome!
+                float s = (r * 2.18f) / 1.267f;
                 cc0OniMask.name = "CC0_WuYong_OniMask";
                 cc0OniMask.transform.SetParent(parent, false);
-                cc0OniMask.transform.localPosition = new Vector3(0f, topH * 0.02f, noseZ * 0.90f);
+                cc0OniMask.transform.localPosition = new Vector3(0f, -topH * 0.08f, noseZ * 0.86f);
                 cc0OniMask.transform.localRotation = Quaternion.Euler(3f, 0f, 0f);
                 cc0OniMask.transform.localScale = Vector3.one * s;
                 UpgradeGlbMaterialsToHeroPbr(
