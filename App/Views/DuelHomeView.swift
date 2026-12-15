@@ -861,12 +861,14 @@ private struct DuelLobbyStageView: View {
     let stageLoadFailed: Bool
     @Binding var catalogIdentity: DuelLobbyIdentitySnapshot?
     @Binding var displayedHero: DuelGame.Hero?
+    @ObservedObject private var controlPrefs = DuelControlPreferences.shared
 
     var body: some View {
         ZStack {
             Color(red: 0.07, green: 0.075, blue: 0.09)
             if (!usesOriginalWeapons || (verifiedIndex != nil && preparedLobbyStage != nil)) && hasShowroom && isLobbyActive {
                 DuelLobbyPreview(hero: hero, stageTheme: previewStageTheme,
+                    headgearWorn: controlPrefs.isHeadgearWorn(for: hero),
                     requiresIntendedCharacter: usesOriginalWeapons,
                     verifiedIndex: verifiedIndex, preparedAutumnLobby: preparedLobbyStage, visibleRegion: visibleRegion,
                     onCatalogIdentity: { catalogIdentity = $0 },
@@ -1619,6 +1621,7 @@ private struct DuelLobbyBottomRailView: View {
     let onStart: (DuelGame.Mode) -> Void
 
     @ObservedObject private var eco = DuelEsportsEcosystemStore.shared
+    @ObservedObject private var controlPrefs = DuelControlPreferences.shared
     private let ricePaper = Color(red: 0.98, green: 0.95, blue: 0.88)
 
     private var difficultyShort: String {
@@ -1687,6 +1690,7 @@ private struct DuelLobbyBottomRailView: View {
     private var floatingHeroSignaturePlate: some View {
         let pair = stancePair
         let isStanceB = (eco.selectedP1WarriorId % 2) == 1
+        let headgearWorn = controlPrefs.isHeadgearWorn(for: hero)
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(hero.name)
@@ -1706,8 +1710,38 @@ private struct DuelLobbyBottomRailView: View {
             HStack(spacing: 5) {
                 inlineStanceChip(option: pair.0, prefix: "壹式", active: !isStanceB)
                 inlineStanceChip(option: pair.1, prefix: "贰式", active: isStanceB)
+                inlineHeadgearChip(worn: headgearWorn)
             }
         }
+    }
+
+    private func inlineHeadgearChip(worn: Bool) -> some View {
+        let title = DuelHeroHeadgear.title(for: hero)
+        return Button {
+            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.78)
+            controlPrefs.toggleHeadgear(for: hero)
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: worn ? "theatermasks.fill" : "person.crop.circle")
+                    .font(.system(size: 9.5, weight: .bold))
+                Text(DuelHeroHeadgear.shortActionLabel(for: hero, worn: worn))
+                    .font(.system(size: 10, weight: .bold, design: .serif))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(worn ? ricePaper : bronze)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 3.5)
+            .background(
+                worn ? Color(red: 0.22, green: 0.14, blue: 0.08).opacity(0.84) : Color.black.opacity(0.62),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(worn ? bronze.opacity(0.82) : bronze.opacity(0.45), lineWidth: 0.9)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("duel.lobby.headgearToggle")
+        .accessibilityLabel("\(worn ? "摘下" : "戴上")\(hero.name)的\(title)")
     }
 
     private func inlineStanceChip(option: DuelWarriorVariantOption, prefix: String, active: Bool) -> some View {

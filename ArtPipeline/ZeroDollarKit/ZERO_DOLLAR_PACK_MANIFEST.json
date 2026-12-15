@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 1,
+  "title": "止战之殇 — 四极武道 $0 商业安全逆向顶配素材包配置",
+  "stagingRoot": "CommercialPacks/ZeroDollar",
+  "unityRuntimeOutputRoot": "UnityDuelArena/Assets/Resources/ZeroDollarPacks",
+  "licensePolicy": "COMMERCIAL_SAFE_ZERO_DOLLAR_ONLY",
+  "forbiddenLicenses": [
+    "CC-BY-NC",
+    "Non-Commercial",
+    "Academic-Only",
+    "CMU-NonCommercial",
+    "Ripped-ThirdParty"
+  ],
+  "heroes": [
+    {
+      "id": "WuYong",
+      "displayNameZh": "吴庸",
+      "archetypeZh": "断刃浪客 · 双手太刀居合见切",
+      "headgearZh": "苍竹斗笠 + 漆黑修罗半面",
+      "toggleableHeadgear": true,
+      "folders": {
+        "animations": "CommercialPacks/ZeroDollar/Animations/WuYong_Katana",
+        "character": "CommercialPacks/ZeroDollar/Characters/WuYong",
+        "weapons": "CommercialPacks/ZeroDollar/Weapons/WuYong"
+      },
+      "recommendedFreePacks": [
+        {
+          "name": "MoCap Online — Free T.C. Sword Animation Pack",
+          "url": "https://mocaponline.com/pages/free-mocap-animations",
+          "license": "MoCap Online Standard Commercial License ($0, no revenue cap)",
+          "format": "FBX (Unity Humanoid)"
+        },
+        {
+          "name": "Adobe Mixamo — Pro Great Sword Pack + Sword And Shield Slashes",
+          "url": "https://www.mixamo.com/",
+          "license": "Adobe Mixamo Royalty-Free Commercial ($0)",
+          "format": "FBX for Unity (.fbx, Without Skin for clips / With Skin for body)"
+        },
+        {
+          "name": "Unity Asset Store — Qi Gong animations (Motion Cast - FREE02)",
+          "url": "https://assetstore.unity.com/packages/3d/animations/qi-gong-animations-motion-cast-free02-330183",
+          "license": "Standard Unity Asset Store EULA ($0)",
+          "format": "UnityPackage / FBX"
+        },
+        {
+          "name": "Unity Asset Store — High Res PBR Sword and Sheath",
+          "url": "https://assetstore.unity.com/packages/3d/props/weapons/high-res-pbr-sword-and-sheath-215752",
+          "license": "Standard Unity Asset Store EULA ($0)",
+          "format": "FBX + PBR PNG"
+        }
+      ]
+    },
+    {
+      "id": "XuXiao",
+      "displayNameZh": "徐骁",
+      "archetypeZh": "镇狱铁帅 · 战剑重盾霸体破阵",
+      "headgearZh": "玄铁明光重盔 + 朱漆战面甲",
+      "toggleableHeadgear": true,
+      "folders": {
+        "animations": "CommercialPacks/ZeroDollar/Animations/XuXiao_SwordShield",
+        "character": "CommercialPacks/ZeroDollar/Characters/XuXiao",
+        "weapons": "CommercialPacks/ZeroDollar/Weapons/XuXiao"
+      },
+      "recommendedFreePacks": [
+        {
+          "name": "Adobe Mixamo — Pro Sword and Shield Pack (55+ optical mocap clips) + Paladin WProp J Nordstrom",
+          "url": "https://www.mixamo.com/",
+          "license": "Adobe Mixamo Royalty-Free Commercial ($0)",
+          "format": "FBX for Unity (.fbx)"
+        },
+        {
+          "name": "Unity Asset Store — RPG Character Mecanim Animation Pack FREE",
+          "url": "https://assetstore.unity.com/packages/3d/animations/rpg-character-mecanim-animation-pack-free-65284",
+          "license": "Standard Unity Asset Store EULA ($0)",
+          "format": "UnityPackage / FBX"
+        },
+        {
+          "name": "Unity Asset Store — Warrior Pack Bundle 2 FREE",
+          "url": "https://assetstore.unity.com/packages/3d/animations/warrior-pack-bundle-2-free-42454",
+          "license": "Standard Unity Asset Store EULA ($0)",
+          "format": "UnityPackage / FBX"
+        }
+      ]
+    },
+    {
+      "id": "SunDeng",
+      "displayNameZh": "孙登",
+      "archetypeZh": "赤拳宗师 · 截拳八极极速连打浮空",
+      "headgearZh": "赤金武僧战纹头箍 + 暗墨蒙面巾",
+      "toggleableHeadgear": true,
+      "folders": {
+        "animations": "CommercialPacks/ZeroDollar/Animations/SunDeng_MartialArts",
+        "character": "CommercialPacks/ZeroDollar/Characters/SunDeng",
+        "weapons": "CommercialPacks/ZeroDollar/Weapons/SunDeng"
+      },
+      "recommendedFreePacks": [
+        {
+          "name": "Adobe Mixamo — MMA / Muay Thai / Boxing / Capoeira Combos (120+ clips)",
+          "url": "https://www.mixamo.com/",
+          "license": "Adobe Mixamo Royalty-Free Commercial ($0)",
+          "format": "FBX for Unity (.fbx)"
+        },
+        {
+          "name": "Unity Asset Store — Fighter Pack Bundle FREE",
+          "url": "https://assetstore.unity.com/packages/3d/animations/fighter-pack-bundle-free-36286",
+          "license": "Standard Unity Asset Store EULA ($0)",
+          "format": "UnityPackage / FBX"
+        },
+        {
+          "name": "Unity Asset Store — Martial Art Animations - Sample (SainDeveloper)",
+          "url": "https://assetstore.unity.com/packages/3d/animations/martial-art-animations-sample-299378",
+          "license": "Standard Unity Asset Store EULA ($0)",
+          "format": "UnityPackage / FBX"
+        }
+      ]
+    },
+    {
+      "id": "LiuQuanwei",
+      "displayNameZh": "刘泉纬",
+      "archetypeZh": "幽冥断魂 · 暗影重斧巨刃 + 东方结印咒术",
+      "headgearZh": "幽冥玄兜帽 + 暗金裂纹鬼面",
+      "toggleableHeadgear": true,
+      "folders": {
+        "animations": "CommercialPacks/ZeroDollar/Animations/LiuQuanwei_ShadowReaver",
+        "character": "CommercialPacks/ZeroDollar/Characters/LiuQuanwei",
+        "weapons": "CommercialPacks/ZeroDollar/Weapons/LiuQuanwei"
+      },
+      "recommendedFreePacks": [
+        {
+          "name": "Adobe Mixamo — Pro Melee Axe Pack + Pro Magic Pack + Nightshade",
+          "url": "https://www.mixamo.com/",
+          "license": "Adobe Mixamo Royalty-Free Commercial ($0)",
+          "format": "FBX for Unity (.fbx)"
+        },
+        {
+          "name": "Unity Asset Store — FREE Mudra Mocap Samples (Eastern hand seals)",
+          "url": "https://assetstore.unity.com/search#q=FREE%20Mudra%20Mocap%20Samples",
+          "license": "Standard Unity Asset Store EULA ($0)",
+          "format": "UnityPackage / FBX"
+        },
+        {
+          "name": "Unity Asset Store — Axe Realistic PBR free",
+          "url": "https://assetstore.unity.com/packages/3d/props/weapons/axe-realistic-pbr-free-268300",
+          "license": "Standard Unity Asset Store EULA ($0)",
+          "format": "FBX + PBR PNG"
+        }
+      ]
+    }
+  ],
+  "sharedFreeUpgrades": [
+    {
+      "category": "VFX",
+      "folder": "CommercialPacks/ZeroDollar/VFX",
+      "packs": [
+        "Unity Asset Store — Cartoon FX Remaster Free (#109565)",
+        "Unity Asset Store — Simple Stylized Slash Pack 2 (#248665)",
+        "Unity Asset Store — Free Fire VFX - URP (#266226)"
+      ]
+    },
+    {
+      "category": "Audio",
+      "folder": "CommercialPacks/ZeroDollar/Audio/SonnissGDC",
+      "packs": [
+        "Sonniss #GameAudioGDC Bundle (2020-2024 Free Commercial Royalty-Free WAVs)"
+      ]
+    },
+    {
+      "category": "Materials & HDRI",
+      "folder": "CommercialPacks/ZeroDollar/Textures",
+      "packs": [
+        "Poly Haven CC0 2K HDRI + PBR Materials",
+        "AmbientCG CC0 PBR Steel / Wood / Stone"
+      ]
+    }
+  ]
+}

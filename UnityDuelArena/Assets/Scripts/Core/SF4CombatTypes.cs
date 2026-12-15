@@ -117,6 +117,9 @@ namespace BladeRift.SF4
         public int p1GhostProfilePacked;// Pillar D: Player's own trained 30-bit Sword-Soul DNA for Auto-Invasion
         public int p1MetaDamageBps;     // Pillar A: Permanent Dojo Forge Blade Temper bonus bps (0 => 10000)
         public int p1MetaGuardBps;      // Pillar A: Permanent Dojo Posture Mastery bonus bps (0 => 10000)
+        // Toggleable Eastern Headgear (default false => worn; true => removed to inspect bare likeness head)
+        public bool p1HideHeadgear;
+        public bool p2HideHeadgear;
         public int EffectiveEnemyHealthBps => enemyHealthBps <= 0 ? 10000 : Mathf.Clamp(enemyHealthBps, 2000, 40000);
         public int EffectiveEnemyDamageBps => enemyDamageBps <= 0 ? 10000 : Mathf.Clamp(enemyDamageBps, 2000, 40000);
         public int EffectivePlayerMetaDamageBps => p1MetaDamageBps <= 0 ? 10000 : Mathf.Clamp(p1MetaDamageBps, 10000, 15000);

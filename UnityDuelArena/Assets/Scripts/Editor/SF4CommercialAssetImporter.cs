@@ -130,36 +130,45 @@ namespace BladeRift.SF4.Editor
 
         private Material OnAssignMaterialModel(Material material, Renderer renderer)
         {
-            if (!IsCommercialAsset(out string _)) return null;
+            if (!IsCommercialAsset(out string path)) return null;
             if (material == null || material.shader == null) return null;
 
             string shaderName = material.shader.name ?? string.Empty;
+            bool isZeroDollarHero = path.IndexOf("/ZeroDollar/Characters/", StringComparison.OrdinalIgnoreCase) >= 0
+                                 || path.IndexOf("/ZeroDollar/Weapons/", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isLegacyBuiltin = shaderName == "Standard"
                                 || shaderName == "Standard (Specular setup)"
-                                || shaderName.StartsWith("Legacy Shaders/", StringComparison.Ordinal);
+                                || shaderName.StartsWith("Legacy Shaders/", StringComparison.Ordinal)
+                                || (isZeroDollarHero && shaderName == "Universal Render Pipeline/Lit");
             if (!isLegacyBuiltin) return null;
 
-            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
-            if (urpLit == null) return null;
+            Shader targetShader = isZeroDollarHero
+                ? (Shader.Find("BladeRift/URP/SF4_HeroPBR") ?? Shader.Find("Universal Render Pipeline/Lit"))
+                : Shader.Find("Universal Render Pipeline/Lit");
+            if (targetShader == null) return null;
 
-            Texture mainTex = material.HasProperty("_MainTex") ? material.GetTexture("_MainTex") : null;
-            Color mainColor = material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white;
+            Texture mainTex = material.HasProperty("_BaseMap") ? material.GetTexture("_BaseMap")
+                : (material.HasProperty("_MainTex") ? material.GetTexture("_MainTex") : null);
+            Color mainColor = material.HasProperty("_BaseColor") ? material.GetColor("_BaseColor")
+                : (material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white);
             Texture bumpMap = material.HasProperty("_BumpMap") ? material.GetTexture("_BumpMap") : null;
             float bumpScale = material.HasProperty("_BumpScale") ? material.GetFloat("_BumpScale") : 1f;
             Texture metalMap = material.HasProperty("_MetallicGlossMap") ? material.GetTexture("_MetallicGlossMap") : null;
             float metallic = material.HasProperty("_Metallic") ? material.GetFloat("_Metallic") : 0f;
-            float smoothness = material.HasProperty("_Glossiness") ? material.GetFloat("_Glossiness") : 0.45f;
+            float smoothness = material.HasProperty("_Smoothness") ? material.GetFloat("_Smoothness")
+                : (material.HasProperty("_Glossiness") ? material.GetFloat("_Glossiness") : 0.45f);
             Texture occMap = material.HasProperty("_OcclusionMap") ? material.GetTexture("_OcclusionMap") : null;
             Texture emiMap = material.HasProperty("_EmissionMap") ? material.GetTexture("_EmissionMap") : null;
             Color emiColor = material.HasProperty("_EmissionColor") ? material.GetColor("_EmissionColor") : Color.black;
 
-            material.shader = urpLit;
+            material.shader = targetShader;
             if (mainTex != null && material.HasProperty("_BaseMap")) material.SetTexture("_BaseMap", mainTex);
             if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", mainColor);
             if (bumpMap != null && material.HasProperty("_BumpMap"))
             {
                 material.SetTexture("_BumpMap", bumpMap);
                 material.EnableKeyword("_NORMALMAP");
+                if (material.HasProperty("_HasNormalMap")) material.SetFloat("_HasNormalMap", 1f);
             }
             if (material.HasProperty("_BumpScale")) material.SetFloat("_BumpScale", bumpScale);
             if (metalMap != null && material.HasProperty("_MetallicGlossMap"))
@@ -169,6 +178,7 @@ namespace BladeRift.SF4.Editor
             }
             if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", metallic);
             if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", smoothness);
+            if (material.HasProperty("_Roughness")) material.SetFloat("_Roughness", Mathf.Clamp01(1f - smoothness));
             if (occMap != null && material.HasProperty("_OcclusionMap")) material.SetTexture("_OcclusionMap", occMap);
             if (emiMap != null && material.HasProperty("_EmissionMap"))
             {

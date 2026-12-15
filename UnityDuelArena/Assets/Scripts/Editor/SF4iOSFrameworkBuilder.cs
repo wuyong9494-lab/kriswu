@@ -162,6 +162,7 @@ namespace BladeRift.SF4.Editor
         public static void BuildiOSLibrary()
         {
             SetupURPAndMainScene();
+            SF4ZeroDollarPackBuilder.BuildIfPresent();
 
             // GameCI passes -customBuildPath (inside container workspace); support -sf4OutputPath too
             string outputDir = GetCommandLineArg("-customBuildPath")

@@ -75,6 +75,7 @@ struct DuelLobbyIdentitySnapshot: Equatable, Sendable {
 struct DuelLobbyPreview: UIViewRepresentable {
     let hero: DuelGame.Hero
     var stageTheme: DuelStageTheme = .sanctuary
+    var headgearWorn: Bool = true
     var requiresIntendedCharacter = true
     var verifiedIndex: DuelWeaponAssetIndex? = nil
     var preparedAutumnLobby: DuelStageAsset.PreparedAutumnLobby? = nil
@@ -86,6 +87,7 @@ struct DuelLobbyPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> DuelLobbySceneView {
         let view = DuelLobbySceneView(hero: hero, stageTheme: stageTheme, requiresIntendedCharacter: requiresIntendedCharacter,
                                      verifiedIndex: verifiedIndex, preparedAutumnLobby: preparedAutumnLobby)
+        view.setHeadgearWorn(headgearWorn, animated: false)
         view.isHidden = requiresIntendedCharacter && view.selectedHero != hero
         context.coordinator.update(view.catalogIdentity, onChange: onCatalogIdentity)
         context.coordinator.updateSelection(view.selectedHero, onChange: onSelectedHero)
@@ -95,6 +97,7 @@ struct DuelLobbyPreview: UIViewRepresentable {
         view.setVisibleRegion(visibleRegion)
         view.setStageTheme(stageTheme)
         view.select(hero)
+        view.setHeadgearWorn(headgearWorn, animated: true)
         view.isHidden = requiresIntendedCharacter && view.selectedHero != hero
         context.coordinator.update(view.catalogIdentity, onChange: onCatalogIdentity)
         context.coordinator.updateSelection(view.selectedHero, onChange: onSelectedHero)
@@ -197,6 +200,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
     private var weaponAssets: DuelWeaponAssets?
     private var equippedActor: DuelWeaponCharacterInstance?
     private var equippedIdle: DuelWeaponClip?
+    private var desiredHeadgearWorn = true
     private var idleDriver: CADisplayLink?
     private var idleTick = 0
     private var flourishRemainingTicks = 0
@@ -762,6 +766,13 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    func setHeadgearWorn(_ worn: Bool, animated: Bool = true) {
+        if desiredHeadgearWorn == worn && animated { return }
+        desiredHeadgearWorn = worn
+        cascadeurCharacter?.setHeadgearVisible(worn, animated: animated)
+        setNeedsDisplay()
+    }
+
     func select(_ hero: DuelGame.Hero) {
         guard let scene, hero != lastRequestedHero else { return }
         lastRequestedHero = hero
@@ -833,6 +844,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                 DuelProceduralVFXAssets.startPrewarm()
                 let actor = DuelCascadeurCharacterInstance(cached)
                 actor.applyShowroomIdle(progress: 0)
+                actor.setHeadgearVisible(desiredHeadgearWorn, animated: false)
                 actor.root.position = SCNVector3(4.7, 0.015, -0.35)
                 actor.root.eulerAngles.y = initialYaw
                 actor.clampShowroomGround(targetY: 0)
@@ -846,6 +858,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                           let liveScene = self.scene else { return }
                     let actor = DuelCascadeurCharacterInstance(asset)
                     actor.applyShowroomIdle(progress: 0)
+                    actor.setHeadgearVisible(self.desiredHeadgearWorn, animated: false)
                     actor.root.position = SCNVector3(4.7, 0.015, -0.35)
                     actor.root.eulerAngles.y = initialYaw
                     actor.root.name = "duel.lobby.character.\(hero.rawValue)"

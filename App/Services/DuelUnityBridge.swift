@@ -50,6 +50,8 @@ var localPlayerSeat: Int = 0
     var p1GhostProfilePacked: Int = 0
     var p1MetaDamageBps: Int = 10000
     var p1MetaGuardBps: Int = 10000
+    var p1HideHeadgear: Bool = false
+    var p2HideHeadgear: Bool = false
     
     init(
         setup: DuelSetup,
@@ -76,7 +78,9 @@ var localPlayerSeat: Int = 0
         p1GhostProfilePacked: Int = 0,
         p1MetaDamageBps: Int = 10000,
         p1MetaGuardBps: Int = 10000,
-        extraRiftModifierMask: Int = 0
+        extraRiftModifierMask: Int = 0,
+        p1HideHeadgear: Bool = false,
+        p2HideHeadgear: Bool = false
     ) {
         self.playerHero = Self.unityHeroIndex(setup.hero)
         self.opponentHero = Self.unityHeroIndex(setup.opponentHero)
@@ -118,6 +122,8 @@ var localPlayerSeat: Int = 0
         self.p1GhostProfilePacked = p1GhostProfilePacked
         self.p1MetaDamageBps = p1MetaDamageBps
         self.p1MetaGuardBps = p1MetaGuardBps
+        self.p1HideHeadgear = p1HideHeadgear
+        self.p2HideHeadgear = p2HideHeadgear
     }
 
     private static func computeRiftModifierMask(setup: DuelSetup) -> Int {
@@ -921,7 +927,9 @@ final class DuelUnityRuntime: ObservableObject {
             p1GhostProfilePacked: eco.playerGhostPackedCode,
             p1MetaDamageBps: isTowerRun ? meta.playerMetaDamageBps : 10000,
             p1MetaGuardBps: isTowerRun ? meta.playerMetaGuardBps : 10000,
-            extraRiftModifierMask: dailyModMask
+            extraRiftModifierMask: dailyModMask,
+            p1HideHeadgear: !DuelControlPreferences.shared.isHeadgearWorn(for: setup.hero),
+            p2HideHeadgear: !DuelControlPreferences.shared.isHeadgearWorn(for: setup.opponentHero)
         )
         matchEpoch &+= 1
         let epoch = matchEpoch
@@ -1084,6 +1092,11 @@ final class DuelUnityRuntime: ObservableObject {
     func setP1AutoPilot(_ enabled: Bool) {
         guard isArenaMounted else { return }
         sendMessage(object: "SF4NativeBridge", method: "SetP1AutoPilot", message: enabled ? "1" : "0")
+    }
+
+    func setHeadgearWorn(_ worn: Bool, side: Int = 0) {
+        guard isArenaMounted else { return }
+        sendMessage(object: "SF4NativeBridge", method: "SetHeadgearJson", message: "\(side),\(worn ? 1 : 0)")
     }
 
     func pushRemoteSyncAnchor(_ anchor: String) {
@@ -4169,41 +4182,59 @@ struct DuelUnityHudOverlay: View {
     }
 
     private var pauseUtilityRow: some View {
-        let isModern = DuelControlPreferences.shared.controlStyle == .modern
-        return HStack(spacing: 6) {
-            tsushimaUtilityButton(
-                title: isModern ? "现代一键" : "经典搓招",
-                systemImage: "gamecontroller.fill"
-            ) {
-                DuelControlPreferences.shared.controlStyle = isModern ? .classic : .modern
-                unity.syncControlModeToUnity()
-                DuelHapticsEngine.shared.play(.uiTick)
-            }
-            .accessibilityLabel("切换现代或经典操控模式")
+        let isModern = prefs.controlStyle == .modern
+        let headgearWorn = prefs.isHeadgearWorn(for: setup.hero)
+        let headgearTitle = DuelHeroHeadgear.title(for: setup.hero)
+        return VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                tsushimaUtilityButton(
+                    title: DuelHeroHeadgear.pauseButtonLabel(for: setup.hero, worn: headgearWorn),
+                    systemImage: headgearWorn ? "theatermasks.fill" : "person.crop.circle"
+                ) {
+                    prefs.toggleHeadgear(for: setup.hero)
+                    let nowWorn = prefs.isHeadgearWorn(for: setup.hero)
+                    unity.setHeadgearWorn(nowWorn, side: 0)
+                    DuelHapticsEngine.shared.play(.uiTick, intensity: 0.80)
+                }
+                .accessibilityIdentifier("duel.unity.headgearToggle")
+                .accessibilityLabel("\(headgearWorn ? "摘下" : "戴上")\(setup.hero.name)的\(headgearTitle)")
 
-            tsushimaUtilityButton(title: "对峙一闪", systemImage: "bolt.horizontal.fill") {
-                session.resume()
-                unity.setMatchPaused(false)
-                unity.sendNextGen20Command("START_STANDOFF")
-            }
-            .accessibilityLabel("开启对峙一闪开局")
+                tsushimaUtilityButton(
+                    title: isModern ? "现代一键" : "经典搓招",
+                    systemImage: "gamecontroller.fill"
+                ) {
+                    prefs.controlStyle = isModern ? .classic : .modern
+                    unity.syncControlModeToUnity()
+                    DuelHapticsEngine.shared.play(.uiTick)
+                }
+                .accessibilityLabel("切换现代或经典操控模式")
 
-            tsushimaUtilityButton(title: "3秒复盘", systemImage: "gobackward.5") {
-                session.resume()
-                unity.setMatchPaused(false)
-                unity.sendNextGen20Command("TAKEOVER_3S")
+                tsushimaUtilityButton(title: "对峙一闪", systemImage: "bolt.horizontal.fill") {
+                    session.resume()
+                    unity.setMatchPaused(false)
+                    unity.sendNextGen20Command("START_STANDOFF")
+                }
+                .accessibilityLabel("开启对峙一闪开局")
             }
-            .accessibilityLabel("3秒回放接管演练")
 
-            tsushimaUtilityButton(title: "出招表", systemImage: "list.bullet.rectangle") {
-                showingMoveList = true
-            }
-            .accessibilityLabel("查看出招表")
+            HStack(spacing: 6) {
+                tsushimaUtilityButton(title: "3秒复盘", systemImage: "gobackward.5") {
+                    session.resume()
+                    unity.setMatchPaused(false)
+                    unity.sendNextGen20Command("TAKEOVER_3S")
+                }
+                .accessibilityLabel("3秒回放接管演练")
 
-            tsushimaUtilityButton(title: "操控与画质", systemImage: "slider.horizontal.3") {
-                showingSettingsSheet = true
+                tsushimaUtilityButton(title: "出招表", systemImage: "list.bullet.rectangle") {
+                    showingMoveList = true
+                }
+                .accessibilityLabel("查看出招表")
+
+                tsushimaUtilityButton(title: "操控与画质", systemImage: "slider.horizontal.3") {
+                    showingSettingsSheet = true
+                }
+                .accessibilityLabel("操控与画质设置")
             }
-            .accessibilityLabel("操控与画质设置")
         }
     }
 

@@ -117,7 +117,9 @@ namespace BladeRift.SF4.Editor
                 failures: failures,
                 fighterHalfSep: 1.08f,
                 maxMeanLuma: 0.54f,
-                maxBlownOutPct: 0.08f
+                maxBlownOutPct: 0.08f,
+                p1HeadgearWorn: false,
+                p2HeadgearWorn: false
             );
 
             RenderScenario(
@@ -435,13 +437,61 @@ namespace BladeRift.SF4.Editor
                 maxBlownOutPct: 0.12f
             );
 
+            // Shot 17 ($0 Headgear Showcase 1): Wu Yong (苍竹斗笠 + 修罗鬼面) vs Xu Xiao (玄铁明光重盔 + 战面甲) close-up!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "17_headgear_wuyong_xuxiao_worn.png"),
+                stage: StageThemeId.Sanctuary,
+                p1Hero: HeroId.WuYong,
+                p2Hero: HeroId.XuXiao,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.46f, -3.12f),
+                camLookAt: new Vector3(0f, 1.42f, 0f),
+                fov: 31.0f,
+                p1Clip: "idle", p1ClipTime: 0.15f,
+                p2Clip: "idle", p2ClipTime: 0.15f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.20f,
+                failures: failures,
+                fighterHalfSep: 1.06f,
+                maxMeanLuma: 0.56f,
+                maxBlownOutPct: 0.10f,
+                p1HeadgearWorn: true,
+                p2HeadgearWorn: true
+            );
+
+            // Shot 18 ($0 Headgear Showcase 2): Sun Deng (赤金战纹头箍 + 暗墨蒙面巾) vs Liu Quanwei (幽冥玄兜帽 + 暗金裂纹鬼面) close-up!
+            RenderScenario(
+                outPath: Path.Combine(outDir, "18_headgear_sundeng_liu_worn.png"),
+                stage: StageThemeId.BambooShrine,
+                p1Hero: HeroId.SunDeng,
+                p2Hero: HeroId.LiuQuanwei,
+                assetRoot: assetRoot,
+                camPos: new Vector3(0f, 1.46f, -3.12f),
+                camLookAt: new Vector3(0f, 1.42f, 0f),
+                fov: 31.0f,
+                p1Clip: "idle", p1ClipTime: 0.15f,
+                p2Clip: "idle", p2ClipTime: 0.15f,
+                showSlashVfx: false,
+                shadowWorld: false,
+                spawnRetainer: false,
+                minMeanLuma: 0.18f,
+                failures: failures,
+                fighterHalfSep: 1.06f,
+                maxMeanLuma: 0.56f,
+                maxBlownOutPct: 0.10f,
+                p1HeadgearWorn: true,
+                p2HeadgearWorn: true
+            );
+
             // Restore clean main scene afterwards
             EditorSceneManager.OpenScene("Assets/Scenes/SF4Arena.unity", OpenSceneMode.Single);
             if (failures.Count > 0)
             {
                 throw new Exception("[SF4VisualSelfCheck] Visual quality gate failed:\n" + string.Join("\n", failures));
             }
-            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 16 IN-GAME SCREENSHOTS PASSED at {outDir}");
+            Debug.Log($"[SF4VisualSelfCheck] ALL AUTOMATED GAMEPLAY TESTS + ALL 18 IN-GAME SCREENSHOTS PASSED at {outDir}");
         }
 
         // =====================================================================
@@ -1116,6 +1166,44 @@ namespace BladeRift.SF4.Editor
                     t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = -1 } : default, MoveId.EmperorBeastJump, errors, extraTicks: 80);
                 VerifyAttackLands(h, tag, "Phase2Ultimate(Beast)", 1.65f, 100, true, defenderGuarding: true,
                     t => t == 0 ? new FighterInputState { shadowPressed = true, vertical = 1 } : default, MoveId.Phase2Ultimate, errors, extraTicks: 95);
+            }
+
+            // 8. Modular Toggleable Headgear Verification (all 4 heroes + Shadow Beast auto-hide):
+            if (!beastMode)
+            {
+                var rig = h.P1.GetComponentInChildren<SF4HeadgearRig>(true);
+                if (rig == null)
+                {
+                    errors.Add($"{tag}: SF4HeadgearRig missing after CaptureGroundedBaseline!");
+                }
+                else
+                {
+                    if (!h.P1.IsHeadgearWorn || !rig.IsWorn)
+                        errors.Add($"{tag}: Headgear should default to worn=true on spawn!");
+                    var hgRenderers = rig.PivotRoot != null
+                        ? rig.PivotRoot.GetComponentsInChildren<MeshRenderer>(true)
+                        : Array.Empty<MeshRenderer>();
+                    if (hgRenderers.Length == 0)
+                        errors.Add($"{tag}: SF4HeadgearRig built zero headgear MeshRenderers!");
+
+                    h.P1.SetHeadgearVisible(false, instant: true);
+                    if (h.P1.IsHeadgearWorn || rig.IsEffectivelyVisible)
+                        errors.Add($"{tag}: SetHeadgearVisible(false) failed to unequip headgear!");
+                    foreach (var mr in hgRenderers)
+                    {
+                        if (mr != null && mr.gameObject.activeInHierarchy)
+                        {
+                            errors.Add($"{tag}: Headgear renderer '{mr.name}' remained active after unequip!");
+                            break;
+                        }
+                    }
+
+                    h.P1.SetHeadgearVisible(true, instant: true);
+                    if (!h.P1.IsHeadgearWorn)
+                        errors.Add($"{tag}: SetHeadgearVisible(true) failed to restore headgear!");
+                    if (hero == HeroId.LiuQuanwei && h.P1.IsBeastForm && rig.IsEffectivelyVisible)
+                        errors.Add($"{tag}: Headgear remained visible during LiuQuanwei Shadow Beast form!");
+                }
             }
 
             Debug.Log($"[SF4AutoTest] Hero suite completed: {tag} (accumulated errors={errors.Count})");
@@ -4084,7 +4172,9 @@ namespace BladeRift.SF4.Editor
             bool spawnMonkeyPillar = false,
             ScenarioSpecial special = ScenarioSpecial.None,
             float maxMeanLuma = 0.62f,
-            float maxBlownOutPct = 0.16f)
+            float maxBlownOutPct = 0.16f,
+            bool p1HeadgearWorn = true,
+            bool p2HeadgearWorn = true)
         {
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             _ = scene;
@@ -4168,6 +4258,8 @@ namespace BladeRift.SF4.Editor
 
             SF4FighterController p1 = SpawnPreviewFighter(p1Hero, 0, -fighterHalfSep, assetRoot, fightersRoot.transform, p1Clip, p1ClipTime, shadowWorld ? 1.0f : 0f, false, disposables);
             SF4FighterController p2 = SpawnPreviewFighter(p2Hero, 1, fighterHalfSep, assetRoot, fightersRoot.transform, p2Clip, p2ClipTime, shadowWorld ? 0.55f : (p2BeastForm ? 0.28f : 0f), p2BeastForm, disposables);
+            p1.SetHeadgearVisible(p1HeadgearWorn, instant: true);
+            p2.SetHeadgearVisible(p2HeadgearWorn, instant: true);
 
             SF4ShogunCompanion retainerComp = null;
             SF4LegionWarhorse previewHorse = null;
@@ -4503,11 +4595,11 @@ namespace BladeRift.SF4.Editor
                 float minNonBlack = shadowWorld ? 0.28f : 0.65f;
                 AnalyzeAndAssertShot(shotName, readTex, shadowWorld, stage, minMeanLuma, maxMeanLuma, maxBlownOutPct, minFloor, minNonBlack, failures);
 
-                // Automatic Sun Deng Face ROI Luminance Check on Portrait (Shot 02) & Bamboo Shrine (Shot 06) — catches black-face regression!
+                // Automatic Sun Deng Face ROI Luminance Check on bare-face Portrait (Shot 02) & Bamboo Shrine — catches black-face regression!
                 if (!shadowWorld && (shotName.StartsWith("02_") || shotName.StartsWith("06_")))
                 {
                     SF4FighterController sun = p1Hero == HeroId.SunDeng ? p1 : (p2Hero == HeroId.SunDeng ? p2 : null);
-                    if (sun != null && sun.HeadTransform != null)
+                    if (sun != null && sun.HeadTransform != null && !sun.IsHeadgearWorn)
                     {
                         Vector3 faceCenter = sun.HeadTransform.position + Vector3.up * 0.055f + new Vector3(sun.Facing * 0.045f, 0f, -0.02f);
                         Vector3 vp = cam.WorldToViewportPoint(faceCenter);
@@ -4893,6 +4985,7 @@ namespace BladeRift.SF4.Editor
                 foreach (var r in renderers)
                 {
                     if (r == null || !r.enabled) continue;
+                    if (SF4HeadgearRig.IsHeadgearRenderer(r)) continue;
                     if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
                     {
                         if (tempBake == null) tempBake = new Mesh();

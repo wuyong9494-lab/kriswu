@@ -31,6 +31,8 @@ namespace BladeRift.SF4
         private SF4StageAtmosphere stageAtmosphere;
         private SF4HeroPropsDirector propsDirector;
         private SF4CombatEngine combatEngine;
+        private SF4FighterController activeP1;
+        private SF4FighterController activeP2;
         private GameObject stageContainer;
         private GameObject fighterContainer;
         private Light keySunLight;
@@ -62,6 +64,16 @@ namespace BladeRift.SF4
             SF4NativeBridge.Instance.OnUnloadRequested += HandleUnloadRequested;
             SF4NativeBridge.Instance.OnThermalTargetFpsChanged += HandleThermalTargetFpsChanged;
             SF4NativeBridge.Instance.OnGraphicsTierChanged += HandleGraphicsTierChanged;
+            SF4NativeBridge.Instance.OnHeadgearChanged += HandleHeadgearChanged;
+        }
+
+        private void HandleHeadgearChanged(int sideIndex, bool worn)
+        {
+            SF4FighterController target = sideIndex == 0 ? activeP1 : activeP2;
+            if (target != null)
+            {
+                target.SetHeadgearVisible(worn, instant: false);
+            }
         }
 
         private void ApplyTargetFrameRate(bool allowProMotion120)
@@ -148,6 +160,7 @@ namespace BladeRift.SF4
                 SF4NativeBridge.Instance.OnUnloadRequested -= HandleUnloadRequested;
                 SF4NativeBridge.Instance.OnThermalTargetFpsChanged -= HandleThermalTargetFpsChanged;
                 SF4NativeBridge.Instance.OnGraphicsTierChanged -= HandleGraphicsTierChanged;
+                SF4NativeBridge.Instance.OnHeadgearChanged -= HandleHeadgearChanged;
             }
             stageAtmosphere?.ResetWeatherGlobals();
             DisposeActiveGltfs();
@@ -173,6 +186,8 @@ namespace BladeRift.SF4
             // Invalidate any in-flight async GLB load and release ~150-300MB of stage/hero/beast/prop textures cleanly!
             loadGeneration++;
             queuedLaunchConfig = null;
+            activeP1 = null;
+            activeP2 = null;
             combatEngine?.ResetBeforeReload();
             vfxPool?.ClearAll();
             hitFeel?.ResetAllTransientState();
@@ -303,6 +318,11 @@ namespace BladeRift.SF4
                 if (IsLoadStale(gen) || fighterContainer == null || p1 == null) return;
                 var p2 = await SpawnFighterAsync(cfg.opponentHero, 1, assetRoot, fighterContainer.transform, gen);
                 if (IsLoadStale(gen) || p1 == null || p2 == null) return;
+
+                activeP1 = p1;
+                activeP2 = p2;
+                p1.SetHeadgearVisible(!cfg.p1HideHeadgear, instant: true);
+                p2.SetHeadgearVisible(!cfg.p2HideHeadgear, instant: true);
 
                 await propsDirector.PreloadForFightersAsync(
                     p1,
@@ -540,7 +560,17 @@ namespace BladeRift.SF4
             AnimationClip[] clips = null;
             bool loaded = false;
 
-            if (!string.IsNullOrEmpty(heroPath))
+            // 0. Prefer Zero-Dollar ($0) assembled Humanoid optical-mocap prefab when staged under Resources/ZeroDollarPacks/
+            string zdResourcePath = $"ZeroDollarPacks/{hero}/{hero}_HumanoidHero";
+            GameObject zdPrefab = Resources.Load<GameObject>(zdResourcePath);
+            if (zdPrefab != null)
+            {
+                GameObject zdInstance = Instantiate(zdPrefab, modelHolder.transform, false);
+                zdInstance.name = $"{hero}_HumanoidRig";
+                loaded = true;
+            }
+
+            if (!loaded && !string.IsNullOrEmpty(heroPath))
             {
                 string metaPath = Path.ChangeExtension(heroPath, ".json");
                 if (File.Exists(metaPath))
@@ -789,6 +819,7 @@ namespace BladeRift.SF4
                 foreach (var r in renderers)
                 {
                     if (r == null || !r.enabled) continue;
+                    if (SF4HeadgearRig.IsHeadgearRenderer(r)) continue;
                     if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
                     {
                         if (tempBake == null) tempBake = new Mesh();

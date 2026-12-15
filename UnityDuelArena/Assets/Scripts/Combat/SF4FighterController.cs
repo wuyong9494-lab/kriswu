@@ -288,6 +288,8 @@ namespace BladeRift.SF4
         private Camera cachedTelegraphCam;
         private Material telegraphGlintMat;
         private SF4SpringBone springBone;
+        private SF4HeadgearRig headgearRig;
+        private SF4HumanoidMocapDriver humanoidDriver;
         private HeroRigMetadata savedRigMeta;
 
         private readonly List<Renderer> heroRenderers = new();
@@ -462,6 +464,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         public GameObject PaladinCapeObject => paladinCapeGo;
         public float BaseGroundModelY => groundModelBaseY;
         public SF4BladeRibbonTrail ActiveBladeTrail => bladeTrail;
+        public bool IsHeadgearWorn => headgearRig != null ? headgearRig.IsWorn : pendingHeadgearWorn;
+        public SF4HeadgearRig HeadgearRig => headgearRig;
+        public SF4HumanoidMocapDriver HumanoidMocapDriver => humanoidDriver;
+
+        public void SetHeadgearVisible(bool worn, bool instant = false)
+        {
+            pendingHeadgearWorn = worn;
+            headgearRig?.SetWorn(worn, instant);
+        }
 
         public void Initialize(
             HeroId hero,
@@ -519,6 +530,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             meshCloth = gameObject.GetComponent<SF4MeshClothDriver>() ?? gameObject.AddComponent<SF4MeshClothDriver>();
             facialRig.Bind(modelRoot, sideIndex);
 
+            // Auto-bind Unity Humanoid optical mocap driver if a Zero-Dollar Humanoid pack prefab is loaded.
+            Animator humanAnim = loadedModel.GetComponentInChildren<Animator>(true);
+            if (humanAnim != null && humanAnim.isHuman && humanAnim.runtimeAnimatorController != null)
+            {
+                humanoidDriver = gameObject.GetComponent<SF4HumanoidMocapDriver>() ?? gameObject.AddComponent<SF4HumanoidMocapDriver>();
+                humanoidDriver.Bind(humanAnim, hero, sideIndex, floorY: 0f);
+            }
+
             PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
             if (legacyAnim != null)
             {
@@ -533,6 +552,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             CaptureRestPoseAndSoleMarkers(loadedModel.transform, baseRigCache);
             ApplyFormRigCache(baseRigCache);
         }
+
+        private bool pendingHeadgearWorn = true;
 
         public void CaptureGroundedBaseline(bool isAlternate = false)
         {
@@ -561,6 +582,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                         meshCloth.BindFromModel(baseModelGo.transform, baseRigCache?.renderers);
                         meshCloth.SetBodyColliders(pelvisBone, chestBone, thighLeftBone, thighRightBone);
                         meshCloth.SetFacing(Facing);
+                    }
+                    // Bind modular toggleable headgear AFTER height normalization & grounding so tall hats/plumes
+                    // never distort body height scaling and head bounds match exact final scaled skull geometry.
+                    if (headgearRig == null)
+                    {
+                        headgearRig = gameObject.GetComponent<SF4HeadgearRig>() ?? gameObject.AddComponent<SF4HeadgearRig>();
+                        headgearRig.Bind(Hero, baseModelGo.transform, headBone, initiallyWorn: pendingHeadgearWorn);
                     }
                 }
                 if (!IsBeastForm) groundModelBaseY = baseGroundModelY;
@@ -687,6 +715,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 springBone?.UseCachedJoints(beastRigCache.springJoints);
             }
             facialRig.Bind(modelRoot, SideIndex);
+            headgearRig?.SetHiddenForAlternateForm(true);
             ResetBladeSample();
             PlayNormalizedClip("emperor_transition", fade: 0f, forceRestart: true, loop: false, fallback: "skill2");
             return true;
@@ -717,6 +746,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 springBone?.UseCachedJoints(baseRigCache.springJoints);
             }
             facialRig.Bind(modelRoot, SideIndex);
+            headgearRig?.SetHiddenForAlternateForm(false);
             ResetBladeSample();
             PlayNormalizedClip("idle", fade: 0f, forceRestart: true, loop: true);
             if (legacyAnim != null) legacyAnim.Sample();
@@ -4519,6 +4549,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         private void PlayNormalizedClip(string key, float fade, bool forceRestart, bool loop, string fallback = null)
         {
+            if (humanoidDriver != null && humanoidDriver.IsBound && !IsBeastForm)
+            {
+                humanoidDriver.PlayCombatState(key, fadeSec: fade > 0.001f ? fade : 0.08f, forceRestart: forceRestart, fallbackKey: fallback ?? "idle");
+                activeClipName = key ?? "idle";
+                lastClipWasDriven = !loop;
+                return;
+            }
             if (legacyAnim == null || clipLookup.Count == 0) return;
             string resolved = ResolveClipName(key, fallback);
             if (string.IsNullOrEmpty(resolved)) return;

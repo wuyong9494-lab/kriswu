@@ -104,6 +104,7 @@ final class DuelControlPreferences: ObservableObject {
         static let tvProjectionBoost = "com.kriswu.bladerift.pref.tvProjectionBoost"
         static let hideTouchOnGamepad = "com.kriswu.bladerift.pref.hideTouchOnGamepad"
         static let oneFingerMode = "com.kriswu.bladerift.pref.oneFingerMode"
+        static let headgearHiddenMask = "com.kriswu.bladerift.pref.headgearHiddenMask"
     }
 
     @Published var floatingJoystick: Bool {
@@ -167,6 +168,24 @@ final class DuelControlPreferences: ObservableObject {
     @Published var oneFingerMode: Bool {
         didSet { persist() }
     }
+    /// 四将头饰（斗笠/面具/重盔/战带）手动摘戴位掩码：0 = 默认全员佩戴，对应位为 1 表示摘下显露完整头部
+    @Published var headgearHiddenMask: Int {
+        didSet { persist() }
+    }
+
+    func isHeadgearWorn(for hero: DuelGame.Hero) -> Bool {
+        DuelHeroHeadgear.isWorn(for: hero, hiddenMask: headgearHiddenMask)
+    }
+
+    func setHeadgearWorn(_ worn: Bool, for hero: DuelGame.Hero) {
+        headgearHiddenMask = DuelHeroHeadgear.setting(worn: worn, for: hero, in: headgearHiddenMask)
+    }
+
+    @discardableResult
+    func toggleHeadgear(for hero: DuelGame.Hero) -> Bool {
+        headgearHiddenMask = DuelHeroHeadgear.toggling(for: hero, in: headgearHiddenMask)
+        return isHeadgearWorn(for: hero)
+    }
 
     private let defaults: UserDefaults
     private var suppressPersist = false
@@ -197,6 +216,7 @@ final class DuelControlPreferences: ObservableObject {
         self.tvProjectionBoost = hasTVBoost ? defaults.bool(forKey: Keys.tvProjectionBoost) : true
         self.hideTouchControlsOnGamepad = defaults.bool(forKey: Keys.hideTouchOnGamepad)
         self.oneFingerMode = defaults.bool(forKey: Keys.oneFingerMode)
+        self.headgearHiddenMask = defaults.integer(forKey: Keys.headgearHiddenMask)
     }
 
     func applyGamepadPreset(_ preset: GamepadPreset) {
@@ -248,6 +268,7 @@ final class DuelControlPreferences: ObservableObject {
         tvProjectionBoost = true
         hideTouchControlsOnGamepad = false
         oneFingerMode = false
+        headgearHiddenMask = 0
         suppressPersist = false
         persist()
         DuelPerformanceGovernor.shared.refresh()
@@ -283,6 +304,7 @@ final class DuelControlPreferences: ObservableObject {
         defaults.set(tvProjectionBoost, forKey: Keys.tvProjectionBoost)
         defaults.set(hideTouchControlsOnGamepad, forKey: Keys.hideTouchOnGamepad)
         defaults.set(oneFingerMode, forKey: Keys.oneFingerMode)
+        defaults.set(headgearHiddenMask, forKey: Keys.headgearHiddenMask)
         DuelCloudSyncStore.shared.pushControlPreferences(
             floatingJoystick: floatingJoystick,
             controlStyleRaw: controlStyle.rawValue,

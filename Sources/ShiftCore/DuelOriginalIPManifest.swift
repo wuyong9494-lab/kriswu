@@ -104,3 +104,49 @@ public enum DuelOriginalIPManifest {
         launchChampions.first(where: { $0.hero == hero }) ?? launchChampions[0]
     }
 }
+
+/// Pure-Swift per-hero toggleable Eastern headgear contract shared between Lobby 3D preview,
+/// persisted user preferences, Unity launch payload, and live in-match headgear toggling.
+public enum DuelHeroHeadgear {
+    public static func bitIndex(for hero: DuelGame.Hero) -> Int {
+        switch hero {
+        case .wuYong: return 0
+        case .gale: return 1
+        case .ember: return 2
+        case .liu: return 3
+        }
+    }
+
+    /// Signature headgear display title for each warrior (removable to reveal full personal head).
+    public static func title(for hero: DuelGame.Hero) -> String {
+        switch hero {
+        case .wuYong: return "斗笠鬼面"
+        case .gale: return "玄铁重盔"
+        case .ember: return "蒙面战带"
+        case .liu: return "幽冥鬼面"
+        }
+    }
+
+    public static func shortActionLabel(for hero: DuelGame.Hero, worn: Bool) -> String {
+        worn ? "已戴·\(title(for: hero))" : "已摘·显露真容"
+    }
+
+    public static func pauseButtonLabel(for hero: DuelGame.Hero, worn: Bool) -> String {
+        worn ? "摘下\(title(for: hero))" : "戴上\(title(for: hero))"
+    }
+
+    /// Default hiddenMask = 0 means all 4 heroes wear headgear by default.
+    public static func isWorn(for hero: DuelGame.Hero, hiddenMask: Int) -> Bool {
+        (hiddenMask & (1 << bitIndex(for: hero))) == 0
+    }
+
+    public static func setting(worn: Bool, for hero: DuelGame.Hero, in hiddenMask: Int) -> Int {
+        let bit = 1 << bitIndex(for: hero)
+        return worn ? (hiddenMask & ~bit) : (hiddenMask | bit)
+    }
+
+    public static func toggling(for hero: DuelGame.Hero, in hiddenMask: Int) -> Int {
+        hiddenMask ^ (1 << bitIndex(for: hero))
+    }
+}
+

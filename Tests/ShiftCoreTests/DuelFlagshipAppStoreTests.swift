@@ -368,6 +368,37 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
         XCTAssertTrue(run.pendingDraftChoices.isEmpty)
         XCTAssertFalse(picked.school.shortTag.isEmpty)
     }
+
+    func testToggleableHeadgearBitmaskAndLabelsForAllFourHeroes() {
+        var mask = 0
+        for hero in DuelGame.Hero.allCases {
+            XCTAssertTrue(DuelHeroHeadgear.isWorn(for: hero, hiddenMask: mask), "All heroes should wear headgear by default")
+            XCTAssertFalse(DuelHeroHeadgear.title(for: hero).isEmpty)
+            XCTAssertTrue(DuelHeroHeadgear.shortActionLabel(for: hero, worn: true).contains("已戴"))
+            XCTAssertTrue(DuelHeroHeadgear.shortActionLabel(for: hero, worn: false).contains("已摘"))
+            XCTAssertTrue(DuelHeroHeadgear.pauseButtonLabel(for: hero, worn: true).hasPrefix("摘下"))
+            XCTAssertTrue(DuelHeroHeadgear.pauseButtonLabel(for: hero, worn: false).hasPrefix("戴上"))
+        }
+
+        // Removing Wu Yong's Kasa + Oni mask must not hide any other hero's headgear.
+        mask = DuelHeroHeadgear.toggling(for: .wuYong, in: mask)
+        XCTAssertFalse(DuelHeroHeadgear.isWorn(for: .wuYong, hiddenMask: mask))
+        XCTAssertTrue(DuelHeroHeadgear.isWorn(for: .gale, hiddenMask: mask))
+        XCTAssertTrue(DuelHeroHeadgear.isWorn(for: .ember, hiddenMask: mask))
+        XCTAssertTrue(DuelHeroHeadgear.isWorn(for: .liu, hiddenMask: mask))
+
+        // Removing Xu Xiao's War Helm keeps Wu Yong hidden and leaves Sun Deng & Liu worn.
+        mask = DuelHeroHeadgear.setting(worn: false, for: .gale, in: mask)
+        XCTAssertFalse(DuelHeroHeadgear.isWorn(for: .wuYong, hiddenMask: mask))
+        XCTAssertFalse(DuelHeroHeadgear.isWorn(for: .gale, hiddenMask: mask))
+        XCTAssertTrue(DuelHeroHeadgear.isWorn(for: .ember, hiddenMask: mask))
+        XCTAssertTrue(DuelHeroHeadgear.isWorn(for: .liu, hiddenMask: mask))
+
+        // Putting Wu Yong's headgear back on clears only Wu Yong's bit.
+        mask = DuelHeroHeadgear.setting(worn: true, for: .wuYong, in: mask)
+        XCTAssertTrue(DuelHeroHeadgear.isWorn(for: .wuYong, hiddenMask: mask))
+        XCTAssertFalse(DuelHeroHeadgear.isWorn(for: .gale, hiddenMask: mask))
+    }
 }
 
 

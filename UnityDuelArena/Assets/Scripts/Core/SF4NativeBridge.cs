@@ -27,6 +27,7 @@ namespace BladeRift.SF4
         public event Action<int> OnThermalTargetFpsChanged;
         public event Action<int> OnGraphicsTierChanged;
         public event Action<bool> OnP1AutoPilotChanged;
+        public event Action<int, bool> OnHeadgearChanged;
 
         [Serializable]
         private struct PracticeOptionsPacket
@@ -473,6 +474,19 @@ namespace BladeRift.SF4
             bool enable = string.Equals(enabledStr, "1", StringComparison.Ordinal)
                 || string.Equals(enabledStr, "true", StringComparison.OrdinalIgnoreCase);
             OnP1AutoPilotChanged?.Invoke(enable);
+        }
+
+        /// <summary>Live manual toggle for wearing/removing headgear mid-match ("0,1" = P1 wear, "0,0" = P1 remove).</summary>
+        public void SetHeadgearJson(string payload)
+        {
+            if (string.IsNullOrEmpty(payload)) return;
+            int comma = payload.IndexOf(',');
+            if (comma <= 0 || comma + 1 >= payload.Length) return;
+            if (!int.TryParse(payload.Substring(0, comma), out int side)) return;
+            string wornStr = payload.Substring(comma + 1).Trim();
+            bool worn = string.Equals(wornStr, "1", StringComparison.Ordinal)
+                || string.Equals(wornStr, "true", StringComparison.OrdinalIgnoreCase);
+            OnHeadgearChanged?.Invoke(Mathf.Clamp(side, 0, 1), worn);
         }
 
         public void HandleMemoryWarning(string _)
