@@ -148,18 +148,29 @@ jobs:
               print(f"Verified existing Bundle ID {bundle_id} (id={bid_obj['id']}).")
 
           if bid_obj:
-              existing_caps = asc("GET", f"/v1/bundleIds/{bid_obj['id']}/bundleIdCapabilities?limit=50").get("data", [])
-              cap_types = {c["attributes"].get("capabilityType") for c in existing_caps}
+              cap_types = set()
+              try:
+                  existing_caps = asc("GET", f"/v1/bundleIds/{bid_obj['id']}/bundleIdCapabilities").get("data", [])
+                  cap_types = {c["attributes"].get("capabilityType") for c in existing_caps}
+                  print(f"Existing capabilities on {bundle_id}: {sorted(cap_types)}")
+              except urllib.error.HTTPError as e:
+                  print(f"Note reading bundleIdCapabilities: HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
               for cap in ("GAME_CENTER", "ICLOUD"):
                   if cap not in cap_types:
                       try:
-                          asc("POST", "/v1/bundleIdCapabilities", {
+                          payload = {
                               "data": {
                                   "type": "bundleIdCapabilities",
                                   "attributes": {"capabilityType": cap},
                                   "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid_obj["id"]}}}
                               }
-                          })
+                          }
+                          if cap == "ICLOUD":
+                              payload["data"]["attributes"]["settings"] = [{
+                                  "key": "ICLOUD_VERSION",
+                                  "options": [{"key": "XCODE_6", "enabled": True}]
+                              }]
+                          asc("POST", "/v1/bundleIdCapabilities", payload)
                           print(f"Enabled {cap} capability on {bundle_id}.")
                       except urllib.error.HTTPError as e:
                           print(f"Capability {cap} enable note: HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
