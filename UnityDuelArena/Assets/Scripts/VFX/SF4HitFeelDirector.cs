@@ -748,8 +748,8 @@ namespace BladeRift.SF4
             }
             if (keySunLight != null)
             {
-                // Crisp 38% sun floor in Shadow World: moody dramatic indigo stage where glowing steel & heroes pop cleanly!
-                float targetSun = Mathf.Lerp(baseKeySunIntensity, baseKeySunIntensity * 0.38f, shadowWorldBlend);
+                // Crisp 48% sun floor in Shadow World: moody dramatic indigo stage where glowing steel & heroes pop cleanly without crushed blacks!
+                float targetSun = Mathf.Lerp(baseKeySunIntensity, baseKeySunIntensity * 0.48f, shadowWorldBlend);
                 if (Mathf.Abs(targetSun - lastKeySunIntensity) > 0.005f)
                 {
                     lastKeySunIntensity = targetSun;
@@ -797,13 +797,13 @@ namespace BladeRift.SF4
             float nextBloomI = 0.36f + impactPulse * 0.62f + shadowWorldBlend * 0.34f + koBoost * 0.90f + inkFlashW * 0.32f;
             float nextBloomT = Mathf.Lerp(1.28f, 0.92f, Mathf.Max(impactPulse, Mathf.Max(shadowWorldBlend * 0.60f, inkFlashW * 0.70f)));
             float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse + inkFlashW * 0.24f);
-            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.16f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + inkFlashW * 0.18f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f) + (standoffCameraActive ? 0.08f : 0f), 0.14f, 0.58f);
+            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.12f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + inkFlashW * 0.18f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f) + (standoffCameraActive ? 0.08f : 0f), 0.14f, 0.58f);
             Color baseVigCol = hbPulse > 0.02f ? Color.Lerp(Color.black, new Color(0.68f, 0.06f, 0.08f, 1f), hbPulse * 0.58f) : Color.black;
             Color inkVigCol = Color.Lerp(baseVigCol, new Color(0.76f, 0.08f, 0.06f, 1f), inkFlashW * 0.72f);
             Color nextVigCol = Color.Lerp(inkVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
             float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -92f, starkW);
             float nextCon = 14f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 50f;
-            float nextExp = stageBaseExposure - shadowWorldBlend * 0.12f + impactPulse * 0.12f + inkFlashW * 0.06f;
+            float nextExp = stageBaseExposure - shadowWorldBlend * 0.04f + impactPulse * 0.12f + inkFlashW * 0.06f;
 
             if (bloom != null)
             {
