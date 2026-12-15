@@ -7661,6 +7661,32 @@ if (cornerWallSplat) breaksBlockNow = true;
                 aiUltReactRoll = -1;
             }
 
+            // Heavy overhead / unblockable threat counterplay (genuine >= 10f / 167ms visual reaction delay on Master,
+            // >= 14f on Challenging — evaluates immediately once seen instead of stalling on stale neutral cadence!)
+            if (p1.CurrentMove != MoveId.None && dist < 2.35f && config.aiDifficulty >= 1)
+            {
+                var p1ThreatData = SF4HeroCatalog.FrameData(p1.Hero, p1.CurrentMove, p1.IsBeastForm, p1.MoveChargeTicks);
+                bool heavyOrUnblockable = p1ThreatData.breaksBlock || p1.CurrentMove == MoveId.Heavy || p1.IaidoChargeTicks >= 20;
+                int threatReactAge = config.aiDifficulty >= 2 ? 10 : 14;
+                if (heavyOrUnblockable && p1.MoveAge >= threatReactAge && p1.MoveAge < p1ThreatData.startup + p1ThreatData.active)
+                {
+                    int threatRng = NextCombatRngPct();
+                    if (dist <= 1.45f && threatRng < 45)
+                    {
+                        outInp.kickPressed = true;
+                    }
+                    else if (ai.transform.position.y <= 0.04f)
+                    {
+                        aiPendingRollTicks = 1;
+                        aiPendingRollDir = toward;
+                        outInp.vertical = -1;
+                        outInp.moveX = toward;
+                    }
+                    aiDecisionCooldown = config.aiDifficulty >= 2 ? 10 : 15;
+                    return outInp;
+                }
+            }
+
             // Human-like martial pacing cadence (Learning 24f / Normal 15f / Master 10f)
             int reactionCadence = config.aiDifficulty == 0 ? 24 : (config.aiDifficulty == 1 ? 15 : 10);
 
@@ -7699,7 +7725,7 @@ if (cornerWallSplat) breaksBlockNow = true;
             if (p1.CurrentMove != MoveId.None && dist < 2.35f)
             {
                 var p1Data = SF4HeroCatalog.FrameData(p1.Hero, p1.CurrentMove, p1.IsBeastForm, p1.MoveChargeTicks);
-                bool unblockableThreat = p1Data.breaksBlock || p1.IaidoChargeTicks >= 20;
+                bool unblockableThreat = p1Data.breaksBlock || p1.CurrentMove == MoveId.Heavy || p1.IaidoChargeTicks >= 20;
                 int effectiveReactAge = (unblockableThreat && config.aiDifficulty >= 2) ? 10 : minReactAge;
                 if (p1.MoveAge >= effectiveReactAge)
                 {

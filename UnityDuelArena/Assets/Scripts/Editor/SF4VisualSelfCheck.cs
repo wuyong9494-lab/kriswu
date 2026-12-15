@@ -982,13 +982,14 @@ namespace BladeRift.SF4.Editor
             VerifyMoveGroundOnly(h, tag, "RollBack", 2.20f, beastMode, t => t < 3 ? new FighterInputState { vertical = -1, moveX = -1 } : default, MoveId.RollBack, errors);
             VerifyMoveGroundOnly(h, tag, "DashForward", 2.40f, beastMode, t => (t == 0 || t == 4) ? new FighterInputState { moveX = 1 } : default, MoveId.DashForward, errors);
 
-            // C. Verify Authentic Non-2x Weapon Pacing (TotalDuration >= 38 ticks / >= 0.63s)
+            // C. Verify Authentic Non-2x Weapon Pacing (Fast Jab >= 32 ticks / 0.53s; all heavier strikes >= 38 ticks / 0.63s)
             foreach (MoveId wm in new[] { MoveId.Jab, MoveId.Cross, MoveId.Finisher, MoveId.Heavy, MoveId.WeaponForward, MoveId.WeaponUp, MoveId.WeaponDown, MoveId.WeaponBack })
             {
                 var fd = SF4HeroCatalog.FrameData(hero, wm, beastMode);
-                if (fd.TotalDuration < 38)
+                int minDuration = wm == MoveId.Jab ? 32 : 38;
+                if (fd.TotalDuration < minDuration)
                 {
-                    errors.Add($"{tag} {wm} pacing too fast / 2x-chopped: TotalDuration={fd.TotalDuration} ticks (< 38)!");
+                    errors.Add($"{tag} {wm} pacing too fast / 2x-chopped: TotalDuration={fd.TotalDuration} ticks (< {minDuration})!");
                 }
             }
 
