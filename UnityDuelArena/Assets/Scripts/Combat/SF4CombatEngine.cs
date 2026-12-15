@@ -15,7 +15,7 @@ namespace BladeRift.SF4
     ///   * Liu Quanwei: 3D Shadow Dart, Permanent 3D Shadow Beast Transformation + 18%/12% Claw Lifesteal, Beast Rift-Claw Lunge, Beast Shadow Jump OTG, Void Cataclysm.
     ///   * Universal: 3-Hit Combo, Hold-Heavy, 4-Way Weapon, 5-Way Kick, Rolls, Double-Tap Dashes, Bypass Hop, Wall-Jump, Wakeup Kick, Air Attacks, Throws + Throw Tech, Blade Clash, Perfect Parry, Counter-Hit, Wall-Splat!
     /// </summary>
-    public sealed class SF4CombatEngine : MonoBehaviour
+    public sealed class SF4CombatEngine : MonoBehaviour, ISF4DeterministicSim
     {
         private SF4FighterController[] fighters;
         private SF4HitFeelDirector hitFeel;
@@ -785,7 +785,7 @@ if (modernSpTTL > 0) modernSpTTL--;
                 {
                     var ri = fighters[i].GetComponent<SF4RenderInterpolator>();
                     if (ri == null) ri = fighters[i].gameObject.AddComponent<SF4RenderInterpolator>();
-                    ri.PushSimulationSample(fighters[i].transform.position, 0f, snapImmediate: true);
+                    fighters[i].BindRenderInterpolator(ri);
                     renderInterps[i] = ri;
                 }
             }
@@ -1268,6 +1268,9 @@ private bool IsModernControls(int idx) => idx == 0 ? config.p1ModernControls : c
             hitStopTicks = 0;
             hitStopAttackerIdx = -1;
             clashStandoffTicks = 0;
+            bladeClash20.ResetForRound();
+            fixedCounterArmed[0] = fixedCounterArmed[1] = false;
+            neutralDeflectArmed[0] = neutralDeflectArmed[1] = false;
             pendingPhantomSlash.active = false;
             standoffActive = false;
             standoffPhase = 0;
@@ -1635,8 +1638,6 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 propsDirector?.EndIntroAndCleanup(fighters);
                 fighters[0].SnapSimPosition(new Vector3(-1.55f, 0f, 0f));
                 fighters[1].SnapSimPosition(new Vector3(1.55f, 0f, 0f));
-                renderInterps[0]?.PushSimulationSample(fighters[0].transform.position, 0f, snapImmediate: true);
-                renderInterps[1]?.PushSimulationSample(fighters[1].transform.position, 0f, snapImmediate: true);
                 actionBuffers[0].ClearOneShots();
                 hudDirty = true;
             }
@@ -1710,7 +1711,7 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
             {
                 bool inPhase2Ult = fighters[0].CurrentMove == MoveId.Phase2Ultimate || fighters[1].CurrentMove == MoveId.Phase2Ultimate;
                 float hitStopScale = inPhase2Ult ? Mathf.Max(0.35f, hitFeel.SimulationTimeScale) : 1f;
-                float clashScale = (config.enable20ClashBind && bladeClash20.IsClashBindActive) ? 0.28f : 1f;
+                float clashScale = (config.enable20ClashBind && bladeClash20.IsClashBindActive) ? 0.50f : 1f;
                 float simDt = unscaledDt * (hitStopTicks > 0 ? hitStopScale : (hitFeel.SimulationTimeScale * clashScale));
                 fixedAccum += simDt;
                 int steps = 0;
@@ -1746,8 +1747,8 @@ actionBuffers[1].PushInput(aiIn, 2);
             float interpAlpha = frozen ? 1f : subframeTicks;
             if (!hitFeel.IsIntroActive && !holdingForPrewarm && !AnyChoreographyActive)
             {
-                fighters[0].ApplyInterpolatedPosition(interpAlpha);
-                fighters[1].ApplyInterpolatedPosition(interpAlpha);
+                fighters[0].ApplyInterpolatedPosition(interpAlpha, unscaledDt);
+                fighters[1].ApplyInterpolatedPosition(interpAlpha, unscaledDt);
                 propsDirector?.ApplyCompanionInterpolation(interpAlpha);
                 ApplyAntiClippingZSeparation();
             }
@@ -2279,6 +2280,8 @@ p2Burnout = burnoutTicks[1] > 0,
 
             if (config.enable20ClashBind && bladeClash20.IsClashBindActive)
             {
+                fighters[0].IsGuarding = true;
+                fighters[1].IsGuarding = true;
                 if (simTickCount % 3 == 0)
                 {
                     vfxPool?.SpawnSparkImpact(bladeClash20.BindMidpoint, new Color(3.4f, 2.3f, 0.85f, 1f), 1.05f, 0.18f, heavy: false);
@@ -2292,6 +2295,8 @@ p2Burnout = burnoutTicks[1] > 0,
                 var cRes = bladeClash20.StepClashBind(in p1Input, in p2Input, fighters[0].GuardMeter, fighters[1].GuardMeter);
                 if (cRes.resolved)
                 {
+                    fighters[0].IsGuarding = false;
+                    fighters[1].IsGuarding = false;
                     if (cRes.winnerIdx >= 0)
                     {
                         int loseIdx = 1 - cRes.winnerIdx;
@@ -2454,20 +2459,25 @@ p2Burnout = burnoutTicks[1] > 0,
                 {
                     fighters[0].CurrentMove = MoveId.None;
                     fighters[1].CurrentMove = MoveId.None;
-                    hitStopTicks = 5;
+                    fighters[0].IsGuarding = true;
+                    fighters[1].IsGuarding = true;
+                    // Flush stale buffered attacks so Clash Bind RPS awaits fresh intentional input!
+                    actionBuffers[0].ClearOneShots();
+                    actionBuffers[1].ClearOneShots();
+                    hitStopTicks = 4;
                     vfxPool?.SpawnParryBurst(clashPt20);
                     SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.96f, 0f, 1.18f);
                     SF4NativeBridge.Instance?.EmitHaptic(11, 0.95f);
-                    ShowCallout("刀剑相格·锷迫合三择！", 0.85f);
-                    hitFeel?.TriggerDramaticFocus(clashPt20, 0.35f, 0.30f, 1.48f, 0.14f, 0.36f, new Color(1.0f, 0.80f, 0.28f, 1f), 0.84f); hudDirty = true;
+                    ShowCallout("刀剑相格·锷迫合三择！", 0.72f);
+                    hitFeel?.TriggerDramaticFocus(clashPt20, 0.35f, 0.30f, 1.48f, 0.14f, 0.48f, new Color(1.0f, 0.80f, 0.28f, 1f), 0.84f); hudDirty = true;
                     fighters[0].CommitSimPosition();
                     fighters[1].CommitSimPosition();
                     return;
                 }
             }
             
-            // Check simultaneous Blade Clash (拼刀) & Throw Tech (拆投) before symmetric strike resolution
-            if (!TryResolveBladeClash())
+            // Use single unified clash system: skip legacy mash standoff when 2.0 Clash Bind is enabled
+            if (config.enable20ClashBind || !TryResolveBladeClash())
             {
                 ResolveStrikesSymmetric();
             }
@@ -3021,7 +3031,7 @@ p2Burnout = burnoutTicks[1] > 0,
         private void StepFighter(int idx, FighterInputState input)
         {
             var f = fighters[idx];
-                if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.KnockdownTicks > 0) { fixedCounterArmed[idx] = false; }
+                if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.KnockdownTicks > 0) { fixedCounterArmed[idx] = false; neutralDeflectArmed[idx] = false; }
                 if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.KnockdownTicks > 0 || f.IsMonkeyPerched || f.transform.position.y > 0.04f)
                 {
                     groundWalkVelX[idx] = 0f;
@@ -3674,9 +3684,9 @@ p2Burnout = burnoutTicks[1] > 0,
                     return;
                 }
 
-                // 1. Any hit OR block normal cancels cleanly into Shadow Art / Ultimate!
-                //    Plan C Liu Quanwei Human -> Beast Switch-Cancel accelerates EmperorTransform startup by 3f!
-                if ((input.shadowPressed || input.ultimatePressed) && CanCastShadowOrUltimate(f))
+                // 1. Hit-confirmed normals cancel cleanly into Shadow Art / Ultimate (never cancel blocked normals into inescapable unblockables!)
+                //    Youming (LiuQuanwei) Human -> Beast Switch-Cancel accelerates EmperorTransform startup by 3f!
+                if (isHitConfirm && (input.shadowPressed || input.ultimatePressed) && CanCastShadowOrUltimate(f))
                 {
                     bool liuSwitchCancel = f.Hero == HeroId.LiuQuanwei && !f.IsBeastForm && f.SwitchCancelCooldown == 0;
                     var shIn = input;
@@ -3691,7 +3701,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     if (liuSwitchCancel && f.CurrentMove == MoveId.EmperorTransform)
                     {
                         var td = SF4HeroCatalog.FrameData(f.Hero, MoveId.EmperorTransform, false, 0);
-                        f.MoveAge = Mathf.Max(0, td.startup - 3);
+                        f.MoveAge = Mathf.Min(3, Mathf.Max(0, td.startup - 1));
                         f.SwitchCancelCooldown = 90;
                         vfxPool?.SpawnAfterimage(f.PrimaryBodySkinnedMesh, SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei) * 1.6f, 0.28f);
                         ShowCallout("影兽切形！", 0.78f);
@@ -4247,22 +4257,24 @@ modernMoveScale[idx] = 1f;
                 return;
             }
 
-            // Manual Crouch (`Down` neutral ducks High kicks, Shadow Darts & Xu Xiao Chain!)
-            f.IsCrouching = input.vertical < 0 && input.moveX == 0;
+            // Manual Crouch & Crouch-Block (`Down` neutral ducks Highs; `Down + Back` holds Crouch-Block against Lows!)
+            f.IsCrouching = input.vertical < 0 && (input.moveX == 0 || holdingBack);
 
-            // Evasive Roll (`Down + Forward/Back` with 2-tick chord grace so Down+Weapon doesn't roll accidentally)
-            if (input.vertical < 0 && input.moveX != 0
+            // Evasive Forward Roll (`Down + Forward` with 2-tick chord grace; Back-Roll uses Double-Tap Back while crouching!)
+            bool wantsForwardRoll = input.vertical < 0 && input.moveX == (int)f.Facing;
+            bool wantsBackRoll = input.vertical < 0 && detectedDashDir == -(int)f.Facing;
+            if ((wantsForwardRoll || wantsBackRoll)
                 && !input.weaponPressed && !input.kickPressed && !input.shadowPressed && !input.ultimatePressed && !input.rangedPressed && !input.quickThrowPressed)
             {
                 rollChordGrace[idx]++;
-                if (rollChordGrace[idx] >= 2)
+                if (wantsBackRoll || rollChordGrace[idx] >= 2)
                 {
                     rollChordGrace[idx] = 0;
                     upChordGrace[idx] = 0;
                     actionBuffers[idx].dashTTL = 0;
                     actionBuffers[idx].dashDir = 0;
-                    StartMove(idx, f, input.moveX == (int)f.Facing ? MoveId.RollForward : MoveId.RollBack);
-                    vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.02f, 0f), input.moveX, 0.82f);
+                    StartMove(idx, f, wantsForwardRoll ? MoveId.RollForward : MoveId.RollBack);
+                    vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.02f, 0f), wantsForwardRoll ? (int)f.Facing : -(int)f.Facing, 0.82f);
                     SF4NativeBridge.Instance?.EmitSound("rollClothArmor", 0.72f, pan);
                     return;
                 }
@@ -4286,64 +4298,69 @@ modernMoveScale[idx] = 1f;
                 return;
             }
 
-                // Competitive Active Guard + Fixed Skill-Counter Command (`→ Forward + Guard` = 迎刃识破!)
-        if (whiffRecoveryTicks[idx] > 0) whiffRecoveryTicks[idx]--;
-        if (f.StunTicks == 0 && f.KnockdownTicks == 0) comboProrationHits[idx] = 0;
+            // Competitive Active Guard + Fixed Skill-Counter Command (`→ Forward + Guard` = 迎刃识破!)
+            if (whiffRecoveryTicks[idx] > 0) whiffRecoveryTicks[idx]--;
+            if (f.StunTicks == 0 && f.KnockdownTicks == 0) comboProrationHits[idx] = 0;
 
-        bool pushingForward = input.moveX != 0 && input.moveX == (int)f.Facing;
-        if (pushingForward) forwardCounterChordTicks[idx] = 6;
-        else if (forwardCounterChordTicks[idx] > 0) forwardCounterChordTicks[idx]--;
+            bool pushingForward = input.moveX != 0 && input.moveX == (int)f.Facing;
+            if (pushingForward) forwardCounterChordTicks[idx] = 6;
+            else if (forwardCounterChordTicks[idx] > 0) forwardCounterChordTicks[idx]--;
 
-        if (fixedCounterArmed[idx] && f.ParryWindowTicks == 0)
-        {
-            fixedCounterArmed[idx] = false;
-            f.GuardLockoutTicks = Mathf.Max(f.GuardLockoutTicks, 10);
-            whiffRecoveryTicks[idx] = Mathf.Max(whiffRecoveryTicks[idx], 10);
-        }
+            if ((fixedCounterArmed[idx] || neutralDeflectArmed[idx]) && f.ParryWindowTicks == 0)
+            {
+                bool wasFixed = fixedCounterArmed[idx];
+                fixedCounterArmed[idx] = false;
+                neutralDeflectArmed[idx] = false;
+                int lockout = wasFixed ? 12 : 10;
+                f.GuardLockoutTicks = Mathf.Max(f.GuardLockoutTicks, lockout);
+                whiffRecoveryTicks[idx] = Mathf.Max(whiffRecoveryTicks[idx], lockout);
+            }
 
-        bool activeManualGuard = input.guardHeld || holdingBack;
-        bool passiveNeutralGuard = !activeManualGuard && input.moveX == 0 && f.GuardMeter >= 380;
-        passiveGuardOnly[idx] = passiveNeutralGuard;
-        f.IsManualGuarding = f.GuardLockoutTicks == 0 && activeManualGuard;
-        f.IsGuarding = f.GuardLockoutTicks == 0 && (activeManualGuard || passiveNeutralGuard);
-if (f.GuardMeter >= 1000 && burnoutTicks[idx] > 0) burnoutTicks[idx] = 0;
-if (burnoutTicks[idx] > 0)
-{
-burnoutTicks[idx]--;
-if (burnoutTicks[idx] == 0)
-{
-f.GuardMeter = Mathf.Max(f.GuardMeter, 650);
-ShowCallout("架势恢复！", 0.55f);
-}
-}
-if (venomGreyHp[idx] > 0 && f.Health > 1 && !IsTrainingSandbox)
-{
-int drain = Mathf.Min(2, Mathf.Min(venomGreyHp[idx], f.Health - 1));
-venomGreyHp[idx] -= drain;
-f.Health -= drain;
-}
-if (f.Hero == HeroId.XuXiao && pushingForward && dist < 2.65f && f.WarSpiritStacks < 3)
-{
-xuAdvanceTicks[idx]++;
-if (xuAdvanceTicks[idx] >= 75)
-{
-xuAdvanceTicks[idx] = 0;
-f.WarSpiritStacks = Mathf.Min(3, f.WarSpiritStacks + 1);
-if (f.WarSpiritStacks == 3) ShowCallout("霸王战意满层！", 0.65f);
-}
-}
-        bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0) && freshGuardEdge && burnoutTicks[idx] == 0;
-        bool neutralJustDeflectCmd = !pushingForward && !holdingBack && freshGuardEdge && burnoutTicks[idx] == 0;
-        if (f.GuardLockoutTicks == 0 && f.ParryCooldownTicks == 0 && (fixedForwardParryCmd || neutralJustDeflectCmd))
-        {
-            f.IsManualGuarding = true;
-            f.IsGuarding = true;
+            // Competitive skill-based defense: explicit Guard button OR holding Back (zero AFK hands-off auto-guard!)
+            bool activeManualGuard = input.guardHeld || holdingBack;
             passiveGuardOnly[idx] = false;
-            fixedCounterArmed[idx] = fixedForwardParryCmd;
-            f.ParryWindowTicks = (fixedForwardParryCmd ? 10 : 8) + talents[idx].extraParryTicks;
-            f.ParryCooldownTicks = fixedForwardParryCmd ? 30 : 26;
-            vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.03f, 0f), (int)f.Facing, 0.72f);
-        }
+            f.IsManualGuarding = f.GuardLockoutTicks == 0 && activeManualGuard;
+            f.IsGuarding = f.IsManualGuarding;
+            if (f.GuardMeter >= 1000 && burnoutTicks[idx] > 0) burnoutTicks[idx] = 0;
+            if (burnoutTicks[idx] > 0)
+            {
+                burnoutTicks[idx]--;
+                if (burnoutTicks[idx] == 0)
+                {
+                    f.GuardMeter = Mathf.Max(f.GuardMeter, 650);
+                    ShowCallout("架势恢复！", 0.55f);
+                }
+            }
+            if (venomGreyHp[idx] > 0 && f.Health > 1 && !IsTrainingSandbox)
+            {
+                int drain = Mathf.Min(2, Mathf.Min(venomGreyHp[idx], f.Health - 1));
+                venomGreyHp[idx] -= drain;
+                f.Health -= drain;
+            }
+            if (f.Hero == HeroId.XuXiao && pushingForward && dist < 2.65f && f.WarSpiritStacks < 3)
+            {
+                xuAdvanceTicks[idx]++;
+                if (xuAdvanceTicks[idx] >= 75)
+                {
+                    xuAdvanceTicks[idx] = 0;
+                    f.WarSpiritStacks = Mathf.Min(3, f.WarSpiritStacks + 1);
+                    if (f.WarSpiritStacks == 3) ShowCallout("霸王战意满层！", 0.65f);
+                }
+            }
+            // High-skill Burnout survival: `→ + Guard` Forward Parry stays available during Burnout (fixes Trial 11!)
+            bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0) && freshGuardEdge;
+            bool neutralJustDeflectCmd = !pushingForward && !holdingBack && freshGuardEdge && burnoutTicks[idx] == 0;
+            if (f.GuardLockoutTicks == 0 && f.ParryCooldownTicks == 0 && (fixedForwardParryCmd || neutralJustDeflectCmd))
+            {
+                f.IsManualGuarding = true;
+                f.IsGuarding = true;
+                passiveGuardOnly[idx] = false;
+                fixedCounterArmed[idx] = fixedForwardParryCmd;
+                neutralDeflectArmed[idx] = neutralJustDeflectCmd;
+                f.ParryWindowTicks = (fixedForwardParryCmd ? 10 : 8) + talents[idx].extraParryTicks;
+                f.ParryCooldownTicks = fixedForwardParryCmd ? 30 : 26;
+                vfxPool?.SpawnFootworkDust(new Vector3(f.transform.position.x, 0.03f, 0f), (int)f.Facing, 0.72f);
+            }
             // Regenerate guard posture both when actively advancing (+4/tick) AND when standing neutral (+2/tick)!
             int guardRegen = (idx == 0 && HasPlayerRelic(RelicIronWill) && f.Health * 100 < f.MaxHealth * 35) ? 8 : 4;
             if (!f.IsGuarding) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + guardRegen);
@@ -4460,7 +4477,7 @@ return;
                 return;
             }
 
-            // Plan C P1: Xu Xiao Post-Chain 3-Way Follow-Up (`铁链三向派生`: Weapon=Cleave / Kick=Stomp / QuickThrow=Execute!)
+            // Chixiao (XuXiao) Post-Chain 3-Way Follow-Up (`铁链三向派生`: Weapon=Cleave / Kick=Stomp / QuickThrow=Shadow Execute if >=50 energy else Finisher!)
             if (f.Hero == HeroId.XuXiao && f.ChainFollowupTicks > 0
                 && (input.weaponPressed || input.kickPressed || input.quickThrowPressed))
             {
@@ -4486,8 +4503,17 @@ return;
                     return;
                 }
                 actionBuffers[idx].quickThrowTTL = 0;
-                StartMove(idx, f, MoveId.LegionShadowDown, chargeTicks: 99);
-                ShowCallout("铁链·锁杀！", 0.75f);
+                if (f.Energy >= ShadowArtCost)
+                {
+                    f.Energy = Mathf.Max(0, f.Energy - ShadowArtCost);
+                    StartMove(idx, f, MoveId.LegionShadowDown, chargeTicks: 99);
+                    ShowCallout("铁链·锁杀！", 0.75f);
+                }
+                else
+                {
+                    StartMove(idx, f, MoveId.Finisher, chargeTicks: 99);
+                    ShowCallout("铁链·重摔！", 0.72f);
+                }
                 return;
             }
 
@@ -5454,6 +5480,7 @@ return;
             public bool perfectEvaded;
             public HitZone hitZone;
             public Vector3 contactPt;
+            public float hitBladeT;
             public MoveFrameData data;
             public int curSlice;
             public int allowedHits;
@@ -5464,7 +5491,7 @@ return;
             if (f.CurrentMove == MoveId.None) return false;
             var d = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
             if (d.IsRoll || d.IsDash) return false;
-            // Authentic SF4 Counter-Hit: catching opponent during attack startup OR whiffed late recovery!
+            // Authentic Counter-Hit: catching opponent during attack startup OR whiffed late recovery!
             return f.MoveAge < d.startup || (f.MoveAge >= d.startup + d.active && !f.MoveConnected);
         }
 
@@ -5584,6 +5611,7 @@ return;
         private void ProbeStrikeHit(int atkIdx, int defIdx, out StrikeProbeResult res)
         {
             res = default;
+            res.hitBladeT = 0.5f;
             var atk = fighters[atkIdx];
             var def = fighters[defIdx];
             if (atk.CurrentMove == MoveId.None) return;
@@ -5605,6 +5633,7 @@ return;
                 res.valid = true;
                 res.hitZone = HitZone.Mid;
                 res.contactPt = def.transform.position + Vector3.up * 1.05f;
+                res.hitBladeT = 0.85f;
                 res.data = data;
                 res.allowedHits = sgHits;
                 res.curSlice = Mathf.Clamp(relBeat / UltimateCatalog.WuYongSlashSpacing, 0, sgHits - 1);
@@ -5614,11 +5643,15 @@ return;
             float dxSigned = (def.transform.position.x - atk.transform.position.x) * atk.Facing;
             float absDx = Mathf.Abs(def.transform.position.x - atk.transform.position.x);
 
-            // Sun Deng perched high evades grounded low/mid strikes & gains +14 shadow energy ONLY when perched above 0.85m and attacker faces within strike range!
+            // Xuanyuan (SunDeng) perch pillar can be shattered by Heavy, RiftImpact, KickDown (sweeping the staff base!), or High anti-airs!
+            bool shattersPerchBase = atk.CurrentMove == MoveId.Heavy
+                || atk.CurrentMove == MoveId.KickDown
+                || riftImpactArmed[atkIdx];
             if (def.IsMonkeyPerched && def.transform.position.y >= 0.85f && !data.isHigh && !data.isPhase2Ultimate && !atk.MoveStartedAirborne
+                && !shattersPerchBase
                 && atk.CurrentMove != MoveId.MonkeyHeavenlyPillar && atk.CurrentMove != MoveId.EmperorTransform)
             {
-                if (atk.MoveAge == data.startup && dxSigned >= -0.25f && absDx <= 2.45f)
+                if (atk.MoveAge == data.startup && dxSigned >= -0.25f && absDx <= 2.35f)
                 {
                     res.perchEvaded = true;
                 }
@@ -5654,6 +5687,7 @@ return;
 
             HitZone hitZone = data.isHigh ? HitZone.High : (data.isLow ? HitZone.Low : HitZone.Mid);
             Vector3 contactPt = def.transform.position + new Vector3(-atk.Facing * 0.22f, 1.08f, 0f);
+            float hitBladeT = 0.5f;
             bool hitValid;
             bool isChain = atk.CurrentMove == MoveId.Ranged && atk.Hero == HeroId.XuXiao;
 
@@ -5683,13 +5717,21 @@ return;
                     && def.transform.position.y <= 0.65f
                     && def.KnockdownTicks == 0 && def.InvulnTicks == 0;
             }
+            else if (def.IsMonkeyPerched && shattersPerchBase && dxSigned >= -0.15f && absDx <= SF4Collision.WeaponLengthMeters(atk.Hero, atk.IsBeastForm) + 0.45f)
+            {
+                // Striking the grounded staff pillar base directly shatters Xuanyuan's perch!
+                hitValid = true;
+                hitZone = HitZone.Low;
+                contactPt = new Vector3(def.transform.position.x, 0.55f, 0f);
+                hitBladeT = 0.80f;
+            }
             else
             {
                 float denom = Mathf.Max(1, data.active - 1);
                 float prevT = Mathf.Clamp01((atk.MoveAge - 1 - data.startup) / denom);
                 float curT = Mathf.Clamp01((atk.MoveAge - data.startup) / denom);
                 bool hitsDownedNow = data.hitsDowned || (atk.Hero == HeroId.XuXiao && atk.MoveChargeTicks == 99);
-                hitValid = SF4Collision.TestStrikeContact(atk, def, atk.CurrentMove, prevT, curT, hitsDownedNow, out hitZone, out contactPt);
+                hitValid = SF4Collision.TestStrikeContact(atk, def, atk.CurrentMove, prevT, curT, hitsDownedNow, out hitZone, out contactPt, out hitBladeT);
             }
 
             if (!hitValid) return;
@@ -5699,6 +5741,7 @@ return;
             res.isChain = isChain;
             res.hitZone = hitZone;
             res.contactPt = contactPt;
+            res.hitBladeT = hitBladeT;
             res.data = data;
             res.allowedHits = allowedHits;
             res.curSlice = Mathf.Clamp((atk.MoveAge - data.startup) / hitSpacing, 0, allowedHits - 1);
@@ -5779,6 +5822,7 @@ return;
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
                 bool wasFixedCounter = fixedCounterHit;
                 fixedCounterArmed[defIdx] = false;
+                neutralDeflectArmed[defIdx] = false;
                 def.ParryWindowTicks = 0;
                 def.ParryCooldownTicks = wasFixedCounter ? 12 : 16;
                 def.RiposteWindowTicks = wasFixedCounter ? (isSkillOrHeavyStrike ? 22 : 18) : 12;
@@ -5851,10 +5895,12 @@ return;
                 return false;
             }
 
+            bool isLowNow = data.isLow && !atk.MoveStartedAirborne;
+            bool isOverheadNow = data.isOverhead || atk.MoveStartedAirborne;
             bool passiveBroken = passiveGuardOnly[defIdx]
-                && (isSkillOrHeavyStrike || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isLow || atk.MoveStartedAirborne);
-            bool lowBeatsStandingGuard = data.isLow && !def.IsCrouching && !atk.MoveStartedAirborne;
-            bool airOverheadBeatsCrouch = atk.MoveStartedAirborne && def.IsCrouching && !data.isLow;
+                && (isSkillOrHeavyStrike || data.move == MoveId.Heavy || data.move == MoveId.Finisher || isLowNow || isOverheadNow);
+            bool lowBeatsStandingGuard = isLowNow && !def.IsCrouching;
+            bool overheadBeatsCrouch = isOverheadNow && def.IsCrouching;
 if (riftImpactArmed[defIdx] && def.CurrentMove == MoveId.Heavy && riftArmorCharges[defIdx] > 0
 && !breaksBlockNow && !data.isPhase2Ultimate && !data.IsThrow)
 {
@@ -5869,15 +5915,14 @@ return false;
 bool cornerWallSplat = riftImpactArmed[atkIdx] && Mathf.Abs(def.transform.position.x) >= ArenaHalfWidth - 0.92f;
 if (cornerWallSplat) breaksBlockNow = true;
             // Standard Block / Chip Damage / Guard Break check!
-            if (!breaksBlockNow && def.IsGuarding && def.DizzyTicks == 0 && !passiveBroken && !lowBeatsStandingGuard && !airOverheadBeatsCrouch)
+            if (!breaksBlockNow && def.IsGuarding && def.DizzyTicks == 0 && !passiveBroken && !lowBeatsStandingGuard && !overheadBeatsCrouch)
             {
                 moveBlockedLast[atkIdx] = true;
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
-                bool lowBlockedByCrouch = data.isLow && def.IsCrouching && !atk.MoveStartedAirborne;
-                bool lowVsStanding = false;
+                bool lowBlockedByCrouch = isLowNow && def.IsCrouching;
                 int baseDrain = (data.move == MoveId.Heavy || data.move == MoveId.Finisher) ? 420
                     : (data.isPhase2Ultimate ? Mathf.Max(150, 680 / Mathf.Max(1, probe.allowedHits)) : (data.isShadowSkill ? 320 : 145));
-                int rawDrain = lowBlockedByCrouch ? 0 : (lowVsStanding ? baseDrain * 2 : baseDrain);
+                int rawDrain = lowBlockedByCrouch ? 0 : baseDrain;
                 float crimsonEdgeMult = (atkIdx == 0 && HasPlayerRelic(RelicCrimsonEdge)) ? 1.50f : 1.0f;
                 int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult * crimsonEdgeMult);
                 if (atkMods20.postureShredMult > 1.01f) drain = Mathf.RoundToInt(drain * atkMods20.postureShredMult);
@@ -5889,7 +5934,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 def.InjectWeaponDeflection(heavy ? 0.48f : 0.28f, -def.Facing);
                 BroadcastClothShockwave(contactPt, heavy ? 7.8f : 4.2f);
 
-                // Authentic SF4 Block Chip Damage (10% normal weapon / 22% shadow empowered / 0% crouch-low-block or Rift chip-immune, NEVER kills!)
+                // Authentic Block Chip Damage (10% normal weapon / 22% shadow empowered / 0% crouch-low-block or Rift chip-immune, NEVER kills!)
                 bool chipImmune = defIdx == 0 && ((config.riftModifierMask & 4) != 0 || HasPlayerRelic(RelicSteelBastion) || HasPlayerRelic(RelicVampiricGuard));
                 int chipDmg = (lowBlockedByCrouch || data.IsKick || chipImmune)
                     ? 0
@@ -5932,7 +5977,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                         hudDirty = true;
                     }
                     def.IsGuarding = false;
-                    // GOTY Sprint 1: 1.10s Stagger Breakdown ("架势崩解") -> Heavy triggers 1.2s Cinematic Deathblow (or defender Shadow Bursts out!)
+                    // GOTY Sprint 1: 1.10s Stagger Breakdown ("架势崩解") -> Heavy triggers Cinematic Deathblow (or defender Shadow Bursts out!)
                     def.StunTicks = 66;
                     TriggerBurnoutState(defIdx, def);
                     def.StunInitialTicks = 66;
@@ -5958,7 +6003,11 @@ if (cornerWallSplat) breaksBlockNow = true;
                 }
                 else
                 {
-                    def.StunTicks = Mathf.Max(10, data.blockStunTicks);
+                    // Prevent multi-hit subsequent blocked ticks from resetting full blockstun every hit (preserves true frame advantage!)
+                    int appliedBlockStun = (atk.MoveHitsLanded > 1 && !isFinalHitOfMove)
+                        ? Mathf.Max(8, data.blockStunTicks / 2)
+                        : Mathf.Max(10, data.blockStunTicks);
+                    def.StunTicks = Mathf.Max(def.StunTicks, appliedBlockStun);
                     def.StunInitialTicks = def.StunTicks;
                     def.Velocity = new Vector3(atk.Facing * (isFinalHitOfMove ? (heavy ? 5.2f : 3.6f) : 1.4f), 0f, 0f);
                     int blockStop = Mathf.Clamp(Mathf.RoundToInt(data.hitStop * 0.58f), 3, 6);
@@ -6005,25 +6054,21 @@ if (cornerWallSplat) breaksBlockNow = true;
                 && (def.CurrentMove == MoveId.Heavy || def.CurrentMove == MoveId.Finisher);
             bool armorAbsorbed = (def.IsHyperArmored || enemyRiftArmor) && !breaksBlockNow && !data.isPhase2Ultimate && !data.IsThrow;
 
-        // Clean Hit / Whiff-Punish / Tip Sweetspot / Progressive Combo Proration!
+            // Deterministic Skill-Based Combat: ZERO random RPG Crits! Crits reward Riposte, Perfect Evade, Iaido Perfect Release, Counter-Hit, or Blade-Tip Sweetspot!
             bool whiffPunishHit = !armorAbsorbed && whiffRecoveryTicks[defIdx] > 0;
             if (whiffPunishHit) whiffRecoveryTicks[defIdx] = 0;
             bool counterHit = !armorAbsorbed && (defWasCounterVulnerable || whiffPunishHit);
             bool forcedCrit = !armorAbsorbed && !data.isPhase2Ultimate && !data.IsThrow && isFinalHitOfMove
                 && (atk.RiposteArmed || atk.GuaranteedCritReady || atk.IaidoPerfectRelease);
-            int critChance = (atk.Hero == HeroId.WuYong ? 7 : (atk.Hero == HeroId.SunDeng ? 6 : 5)) + talents[atkIdx].bonusCritPct;
-            bool isCrit = forcedCrit || (!armorAbsorbed && !counterHit && !data.isPhase2Ultimate && !data.IsThrow
-                && isFinalHitOfMove && (NextCombatRngPct() < critChance));
+            bool isCrit = forcedCrit;
             if (forcedCrit && atk.GuaranteedCritReady) atk.GuaranteedCritReady = false;
             if (warSpiritBreak) atk.WarSpiritStacks = 0;
 
-            float spacingX = Mathf.Abs(atk.transform.position.x - def.transform.position.x);
             bool longWeaponHero = atk.Hero == HeroId.SunDeng || atk.Hero == HeroId.WuYong || atk.Hero == HeroId.XuXiao;
-            float sweetMin = longWeaponHero ? 1.24f : 0.90f;
-            float sweetMax = longWeaponHero ? 2.12f : 1.54f;
-bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.move != MoveId.KickUp && data.move != MoveId.KickDown && data.move != MoveId.Kick && data.move != MoveId.KickBack;
-            bool sweetspotHit = isWeaponStrike && !data.isPhase2Ultimate && spacingX >= sweetMin && spacingX <= sweetMax;
-            bool crampedHiltGraze = isWeaponStrike && longWeaponHero && !data.isPhase2Ultimate && !data.isShadowSkill && spacingX < 0.68f;
+            bool isWeaponStrike = !data.IsThrow && !data.IsKick;
+            // True Skeletal Blade-Tip Sweetspot (outer 28% of physical blade segment: hitBladeT >= 0.72) vs Cramped Hilt Graze (<= 0.25)!
+            bool sweetspotHit = isWeaponStrike && !data.isPhase2Ultimate && probe.hitBladeT >= 0.72f;
+            bool crampedHiltGraze = isWeaponStrike && longWeaponHero && !data.isPhase2Ultimate && !data.isShadowSkill && probe.hitBladeT <= 0.25f;
 
             if (!armorAbsorbed) comboProrationHits[defIdx]++;
             float proration = comboProrationHits[defIdx] <= 3 ? 1.0f
@@ -6039,7 +6084,7 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 ShowCallout("天律三印雷罚！", 0.78f);
                 if (atkIdx == 0) ReportMasterTrialEvent(MasterTrialEventType.WuYongThreeMarkThunder);
             }
-            if (def.Hero == HeroId.SunDeng && def.IsMonkeyPerched && (heavy || riftImpactArmed[atkIdx] || data.move == MoveId.KickDown))
+            if (def.Hero == HeroId.SunDeng && def.IsMonkeyPerched && (heavy || riftImpactArmed[atkIdx] || data.move == MoveId.KickDown || data.move == MoveId.WeaponUp))
             {
                 def.IsMonkeyPerched = false;
                 def.MonkeyPerchTicks = 0;
@@ -6058,10 +6103,10 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
             {
                 venomGreyHp[defIdx] = Mathf.Clamp(venomGreyHp[defIdx] + Mathf.RoundToInt(95f * mult), 0, Mathf.Max(0, def.Health - 1));
             }
-            // GOTY Sprints 1-2 Posture-Break / Riposte Cinematic Deathblow ("架势崩解 · 一闪处决")
+            // GOTY Sprints 1-2 Posture-Break / Riposte Cinematic Deathblow (all 4 heroes including Xuanyuan WeaponUp riposte!)
             bool triggerRiftExecution = !armorAbsorbed && !data.IsThrow && !data.isPhase2Ultimate
-                && (def.DizzyTicks > 0 || atk.RiposteArmed)
-                && (heavy || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isShadowSkill);
+                && (atk.RiposteArmed
+                    || (def.DizzyTicks > 0 && (heavy || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isShadowSkill)));
             if (triggerRiftExecution)
             {
                 bool wasPostureBroken = def.DizzyTicks > 0;
@@ -7172,6 +7217,7 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
 
         /// <summary>Plan C P2 Practice Dojo & Tutorial dummy: 0 = stand, 1 = auto-guard (high/low), 2 = guard + reversal (or telegraphed tutorial swing), 3 = anti-air.</summary>
          private readonly bool[] fixedCounterArmed = new bool[2];
+    private readonly bool[] neutralDeflectArmed = new bool[2];
     private readonly bool[] passiveGuardOnly = new bool[2];
     private readonly int[] forwardCounterChordTicks = new int[2];
     private readonly int[] whiffRecoveryTicks = new int[2];
@@ -7322,12 +7368,24 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
             }
             if (config.ghostAiEnabled)
             {
-                bool p1Startup = p1.CurrentMove != MoveId.None && p1.MoveAge < 16;
+                bool p1Attacking = p1.CurrentMove != MoveId.None;
+                bool p1IsLow = false;
+                if (p1Attacking)
+                {
+                    var p1d = SF4HeroCatalog.FrameData(p1.Hero, p1.CurrentMove, p1.IsBeastForm, p1.MoveChargeTicks);
+                    p1IsLow = p1d.isLow && !p1.MoveStartedAirborne;
+                }
                 bool p1Corner = Mathf.Abs(p1.transform.position.x) >= ArenaHalfWidth - 0.95f;
-                return neuralGhost20.EvaluateGhostInput((int)ai.Facing, dist, p1Startup, p1Corner, ai.Energy);
+                return neuralGhost20.EvaluateGhostInput((int)ai.Facing, dist, p1Attacking, p1Corner, ai.Energy, p1IsLow);
             }
-            
-            // Plan C: 拼刀拉锯 standoff mash cadence scales with difficulty (easy 9t / normal 7t / master 5t per press)
+
+            // Active 2.0 Blade Clash Bind: AI participates fairly in the 3-way RPS!
+            if (config.enable20ClashBind && bladeClash20.IsClashBindActive)
+            {
+                return bladeClash20.BuildAIClashInput(config.aiDifficulty, (int)ai.Facing, ai.GuardMeter, combatRngState ^ (uint)simTickCount);
+            }
+
+            // Legacy clash standoff mash cadence scales with difficulty
             if (clashStandoffTicks > 0)
             {
                 int period = config.aiDifficulty >= 2 ? 5 : (config.aiDifficulty == 1 ? 7 : 9);
@@ -7335,7 +7393,7 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 return outInp;
             }
 
-            // Plan C: 受身 tech roll while juggled (normal 1/3, master 2/3) + 影爆解围 burst when combo'd at high HP loss
+            // Air tech roll while juggled + Shadow Burst escape under heavy combo loss
             if (ai.StunTicks > 0 && !ai.IsGuarding && ai.KnockdownTicks == 0 && config.aiDifficulty >= 1 && !AnyChoreographyActive)
             {
                 if (ai.transform.position.y > 0.12f && ai.Velocity.y < 0f)
@@ -7356,12 +7414,12 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 }
             }
 
-            // Reactive AI Throw-Tech during clinch lock (checked BEFORE StunTicks guard because clinch sets StunTicks = 32!)
+            // Reactive AI Throw-Tech during clinch lock
             if (throwChoreo.active && throwChoreo.defIdx == 1 && config.aiDifficulty >= 1)
             {
                 bool techWindow = config.aiDifficulty >= 2
-                    ? (throwChoreo.tick == 5 && ((aiDecisionSeq + tickCount) % 5 < 3))
-                    : (throwChoreo.tick == 6 && ((aiDecisionSeq + tickCount) % 3 == 0));
+                    ? (throwChoreo.tick == 7 && ((aiDecisionSeq + tickCount) % 5 < 3))
+                    : (throwChoreo.tick == 8 && ((aiDecisionSeq + tickCount) % 3 == 0));
                 if (techWindow)
                 {
                     outInp.quickThrowPressed = true;
@@ -7369,7 +7427,7 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 return outInp;
             }
 
-            // AI Wake-up options in final 22 ticks of knockdown (WakeupKick, Forward/Back Roll, or Guard!)
+            // AI Wake-up options in final 22 ticks of knockdown
             if (ai.KnockdownTicks > 0)
             {
                 aiPendingRollTicks = 0;
@@ -7378,23 +7436,19 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                     bool aiCorneredKd = (ai.transform.position.x <= -ArenaHalfWidth + 0.75f && toward > 0)
                         || (ai.transform.position.x >= ArenaHalfWidth - 0.75f && toward < 0);
                     int choice = (aiDecisionSeq + ai.KnockdownTicks) % 4;
-                    if (dist < 1.55f && choice == 0)
+                    if (dist < 1.45f && choice == 0)
                     {
                         outInp.kickPressed = true;
                     }
-                    else if (aiCorneredKd && dist < 2.2f && choice <= 2)
+                    else if (aiCorneredKd && dist < 2.1f && choice <= 2)
                     {
                         outInp.vertical = -1;
                         outInp.moveX = toward;
                     }
-                    else if (dist < 1.9f && choice == 1)
-                    {
-                        outInp.vertical = -1;
-                        outInp.moveX = -toward;
-                    }
                     else
                     {
                         outInp.guardHeld = true;
+                        outInp.moveX = -toward;
                     }
                 }
                 return outInp;
@@ -7406,11 +7460,11 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 return outInp;
             }
 
-            // AI 3-Hit Combo Continuation & Hit-Confirm Shadow Cancel while mid-combo!
+            // AI 3-Hit Combo Continuation & Hit-Confirm Shadow Cancel (only on true hit confirm!)
             if (ai.CurrentMove != MoveId.None)
             {
                 aiPendingRollTicks = 0;
-                if ((ai.CurrentMove == MoveId.Jab || ai.CurrentMove == MoveId.Cross) && ai.MoveConnected && config.aiDifficulty >= 1)
+                if ((ai.CurrentMove == MoveId.Jab || ai.CurrentMove == MoveId.Cross) && ai.MoveConnected && !moveBlockedLast[1] && config.aiDifficulty >= 1)
                 {
                     if (ai.Energy >= ShadowArtCost && (aiDecisionSeq % 3 == 0))
                     {
@@ -7425,13 +7479,13 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 return outInp;
             }
 
-            // Sun Deng perched AI plunges or casts Heavenly Pillar cleanly onto player!
+            // Xuanyuan (SunDeng) perched AI plunges or casts Heavenly Pillar cleanly onto player
             if (ai.IsMonkeyPerched)
             {
                 aiPendingRollTicks = 0;
                 if (ai.MonkeyPerchTicks <= 130)
                 {
-                    if (ai.Energy >= ShadowArtCost && dist < 2.4f && (aiDecisionSeq % 3 == 0))
+                    if (ai.Energy >= ShadowArtCost && dist < 2.2f && (aiDecisionSeq % 3 == 0))
                         outInp.shadowPressed = true;
                     else
                         outInp.weaponPressed = true;
@@ -7439,7 +7493,7 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 return outInp;
             }
 
-            // Finish active 2-tick corner/evasion roll chord cleanly (only when grounded & neutral)!
+            // Finish active 2-tick corner/evasion roll chord cleanly
             if (aiPendingRollTicks > 0)
             {
                 aiPendingRollTicks--;
@@ -7451,57 +7505,43 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 }
             }
 
-            // Counterplay vs the player's ultimate: decided ONCE per ultimate (human-like reaction odds by difficulty).
-            if (p1.CurrentMove == MoveId.Phase2Ultimate && p1.MoveAge > 1)
+            // Human-like visual reaction delay (Learning 24f / Normal 18f / Master 14f — ZERO Frame-1/Frame-2 input reading!)
+            int minReactAge = config.aiDifficulty >= 2 ? 14 : (config.aiDifficulty == 1 ? 18 : 24);
+
+            // Counterplay vs the player's ultimate: ONLY after human visual reaction delay!
+            if (p1.CurrentMove == MoveId.Phase2Ultimate && p1.MoveAge >= minReactAge)
             {
                 var ultData = SF4HeroCatalog.FrameData(p1.Hero, MoveId.Phase2Ultimate, p1.IsBeastForm, 0);
                 if (aiUltReactRoll < 0)
                 {
                     aiUltReactRoll = NextCombatRngPct();
                 }
-                int reactChance = config.aiDifficulty >= 2 ? 85 : (config.aiDifficulty == 1 ? 60 : 35);
+                int reactChance = config.aiDifficulty >= 2 ? 82 : (config.aiDifficulty == 1 ? 58 : 30);
                 bool reacts = aiUltReactRoll < reactChance;
                 if (reacts && p1.MoveAge < ultData.startup + ultData.active)
                 {
                     if (p1.Hero == HeroId.WuYong)
                     {
-                        // Grab-style: cannot be blocked -> jab-interrupt the draw (master), jump over, or back-roll out of the catch.
-                        if (config.aiDifficulty >= 2 && dist < 1.3f && p1.MoveAge > 8 && p1.MoveAge < 14 && (aiUltReactRoll % 3 == 0))
-                        {
-                            outInp.weaponPressed = true;
-                            return outInp;
-                        }
                         if (p1.MoveAge >= 22 && p1.MoveAge <= 29 && ai.transform.position.y <= 0.04f)
                         {
-                            if (aiUltReactRoll % 2 == 0)
-                            {
-                                outInp.vertical = 1;
-                                outInp.moveX = -toward;
-                            }
-                            else
-                            {
-                                aiPendingRollTicks = 1;
-                                aiPendingRollDir = -toward;
-                                outInp.vertical = -1;
-                                outInp.moveX = -toward;
-                            }
+                            outInp.vertical = 1;
+                            outInp.moveX = -toward;
                             return outInp;
                         }
                         return outInp;
                     }
-                    // Blockable ultimates: hold guard through startup/active, then punish the 34f recovery.
                     outInp.guardHeld = true;
                     outInp.moveX = -toward;
                     return outInp;
                 }
             }
-            else
+            else if (p1.CurrentMove != MoveId.Phase2Ultimate)
             {
                 aiUltReactRoll = -1;
             }
 
-            // Human-like martial pacing cadence (Learning 26f / Normal 16f / Master+ 10f — NEVER frantic spam!)
-            int reactionCadence = config.aiDifficulty == 0 ? 26 : (config.aiDifficulty == 1 ? 16 : 10);
+            // Human-like martial pacing cadence (Learning 24f / Normal 15f / Master 10f)
+            int reactionCadence = config.aiDifficulty == 0 ? 24 : (config.aiDifficulty == 1 ? 15 : 10);
 
             if (aiDecisionCooldown > 0)
             {
@@ -7511,75 +7551,85 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
             }
             aiDecisionCooldown = reactionCadence;
             int seq = aiDecisionSeq++;
+            int rng = NextCombatRngPct();
 
-            // Anti-Perch: punish perched Sun Deng with upward anti-air WeaponUp / KickUp / Shadow Art instead of whiffing mids!
-            if (p1.IsMonkeyPerched)
+            // Anti-Air / Anti-Perch: punish jumping or perched opponent with upward anti-air!
+            if ((p1.IsMonkeyPerched || p1.transform.position.y > 0.38f) && dist <= 2.15f && config.aiDifficulty >= 1)
             {
-                if (dist <= 2.35f)
+                if (p1.IsMonkeyPerched && ai.Hero == HeroId.LiuQuanwei && !ai.IsBeastForm && ai.Energy >= ShadowArtCost)
                 {
-                    if (ai.Hero == HeroId.LiuQuanwei && !ai.IsBeastForm && ai.Energy >= ShadowArtCost)
-                    {
-                        outInp.shadowPressed = true;
-                    }
-                    else if (ai.IsPhase2UltimateReady)
-                    {
-                        outInp.ultimatePressed = true;
-                    }
-                    else if (seq % 2 == 0)
-                    {
-                        outInp.weaponPressed = true;
-                        outInp.vertical = 1;
-                    }
-                    else
-                    {
-                        outInp.kickPressed = true;
-                        outInp.vertical = 1;
-                    }
-                    return outInp;
+                    outInp.shadowPressed = true;
                 }
-                aiPlannedRelDir = 1;
-                outInp.moveX = toward;
-                return outInp;
-            }
-
-            // Unblockable Heavy / Iaido Counter: NEVER sit in Guard against an unblockable! Interrupt or 2-tick Roll through!
-            bool p1ThreatUnblockable = p1.IaidoChargeTicks >= 16;
-            if (!p1ThreatUnblockable && p1.CurrentMove != MoveId.None)
-            {
-                var p1Data = SF4HeroCatalog.FrameData(p1.Hero, p1.CurrentMove, p1.IsBeastForm, p1.MoveChargeTicks);
-                p1ThreatUnblockable = (p1Data.breaksBlock || p1.CurrentMove == MoveId.Heavy) && p1.MoveAge < p1Data.startup + p1Data.active;
-            }
-            if (p1ThreatUnblockable && dist < 2.55f && config.aiDifficulty >= 1)
-            {
-                if ((dist <= 1.55f && (seq % 2 == 0)) || ai.transform.position.y > 0.04f)
+                else if (rng < 62)
                 {
-                    outInp.kickPressed = true;
+                    outInp.weaponPressed = true;
+                    outInp.vertical = 1;
                 }
                 else
                 {
-                    aiPendingRollTicks = 1;
-                    aiPendingRollDir = toward;
-                    outInp.vertical = -1;
-                    outInp.moveX = toward;
+                    outInp.kickPressed = true;
+                    outInp.vertical = 1;
                 }
                 return outInp;
             }
 
-            // Habit-counter anti-spam guard evaluated strictly on human reaction cadence (zero Frame-1 input reading!)
-            if (playerRepeatCount >= 3 && p1.CurrentMove != MoveId.None && dist < 2.4f && config.aiDifficulty >= 1)
+            // Fair reaction-delayed defense (only after player's attack has been visible >= minReactAge ticks!)
+            if (p1.CurrentMove != MoveId.None && p1.MoveAge >= minReactAge && dist < 2.35f)
             {
-                outInp.guardHeld = true;
-                aiPlannedRelDir = -1;
-                outInp.moveX = -toward;
-                return outInp;
+                var p1Data = SF4HeroCatalog.FrameData(p1.Hero, p1.CurrentMove, p1.IsBeastForm, p1.MoveChargeTicks);
+                bool p1InWhiffRecovery = p1.MoveAge >= p1Data.startup + p1Data.active && !p1.MoveConnected;
+                if (p1InWhiffRecovery && config.aiDifficulty >= 1)
+                {
+                    // Genuine whiff-punish!
+                    outInp.weaponPressed = true;
+                    outInp.moveX = toward;
+                    return outInp;
+                }
+                if (p1.MoveAge < p1Data.startup + p1Data.active)
+                {
+                    bool unblockableThreat = p1Data.breaksBlock || p1.IaidoChargeTicks >= 20;
+                    if (unblockableThreat && config.aiDifficulty >= 1)
+                    {
+                        if (dist <= 1.45f && rng < 50)
+                        {
+                            outInp.kickPressed = true;
+                        }
+                        else if (ai.transform.position.y <= 0.04f)
+                        {
+                            aiPendingRollTicks = 1;
+                            aiPendingRollDir = toward;
+                            outInp.vertical = -1;
+                            outInp.moveX = toward;
+                        }
+                        return outInp;
+                    }
+                    // Master AI occasionally attempts forward Just-Parry (`→ + Guard`), otherwise blocks High/Mid/Low properly!
+                    bool p1LowNow = p1Data.isLow && !p1.MoveStartedAirborne;
+                    int parryChance = config.aiDifficulty >= 2 ? 22 : (config.aiDifficulty == 1 ? 8 : 0);
+                    if (!p1LowNow && rng < parryChance)
+                    {
+                        outInp.guardHeld = true;
+                        outInp.moveX = toward;
+                        return outInp;
+                    }
+                    int blockChance = config.aiDifficulty >= 2 ? 78 : (config.aiDifficulty == 1 ? 56 : 28);
+                    if (rng < blockChance)
+                    {
+                        outInp.guardHeld = true;
+                        outInp.moveX = -toward;
+                        outInp.vertical = p1LowNow ? -1 : 0;
+                        aiPlannedRelDir = -1;
+                        return outInp;
+                    }
+                }
             }
 
-            // Corner escape: real 2-tick Forward Roll first (seq=0,6,...) or jump-over (seq=3,9,...) when backed into arena edge under pressure!
+            // Corner escape: forward roll or jump-over when backed into arena edge under pressure
             bool aiCornered = (ai.transform.position.x <= -ArenaHalfWidth + 0.65f && toward > 0)
                 || (ai.transform.position.x >= ArenaHalfWidth - 0.65f && toward < 0);
-            if (aiCornered && dist < 2.15f && (seq % 3 == 0))
+            if (aiCornered && dist < 1.95f && rng < 26)
             {
-                if (seq % 6 == 3 || ai.transform.position.y > 0.04f)
+                if (rng < 13 || ai.transform.position.y > 0.04f)
                 {
                     outInp.vertical = 1;
                     outInp.moveX = toward;
@@ -7595,99 +7645,223 @@ bool isWeaponStrike = !data.IsThrow && data.move != MoveId.KickForward && data.m
                 return outInp;
             }
 
-            // True whiff-punish (gated on Normal/Master difficulty so Learning AI remains forgiving!)
-            if (config.aiDifficulty >= 1 && p1.CurrentMove == MoveId.None && p1.GuardLockoutTicks > 0 && dist < 2.25f)
+            // Whiff-punish guard lockout (after a whiffed deflect!)
+            if (config.aiDifficulty >= 1 && p1.GuardLockoutTicks > 0 && dist < 2.05f)
             {
                 outInp.weaponPressed = true;
                 outInp.moveX = toward;
                 return outInp;
             }
 
-            if (ai.IsPhase2UltimateReady && dist < 2.6f && (ai.Health < ai.MaxHealth * 0.55f || config.aiDifficulty >= 2))
+            // Hero-calibrated optimal footsies spacing (blade-tip sweetspot range!)
+            float idealRange = ai.Hero switch
+            {
+                HeroId.SunDeng => 1.62f,
+                HeroId.XuXiao => 1.54f,
+                HeroId.WuYong => 1.48f,
+                HeroId.LiuQuanwei => ai.IsBeastForm ? 1.24f : 1.08f,
+                _ => 1.45f
+            };
+
+            // Spend full Ultimate or Shadow Art at meaningful spacing (never blind point-blank spam)
+            if (ai.IsPhase2UltimateReady && dist <= idealRange + 0.65f && (ai.Health < ai.MaxHealth * 0.55f || rng < 22))
             {
                 outInp.ultimatePressed = true;
                 return outInp;
             }
-            if (ai.Energy >= ShadowArtCost && dist < 2.35f && (seq % 4 == 0))
+            if (ai.Energy >= ShadowArtCost && dist <= idealRange + 0.45f && rng < 16)
             {
                 outInp.shadowPressed = true;
-                outInp.vertical = (seq % 8 == 0) ? -1 : 0;
+                outInp.vertical = (seq % 2 == 0) ? -1 : 0;
                 outInp.moveX = toward;
                 return outInp;
             }
 
-            if (dist > 2.35f)
+            // Far Neutral: advance into footsies range or harass with signature ranged tool
+            if (dist > idealRange + 0.58f)
             {
                 aiPlannedRelDir = 1;
                 outInp.moveX = toward;
-                if (dist <= 3.95f && CanCastRanged(1, ai) && (seq % 3 == 0))
+                if (dist <= 3.75f && CanCastRanged(1, ai) && rng < 24)
                 {
                     outInp.rangedPressed = true;
                 }
+                return outInp;
             }
-            else if (p1.CurrentMove != MoveId.None && dist < 2.15f && config.aiDifficulty >= 1)
+
+            // Footsies Neutral & Pressure Mixup: weighted utility selection based on spacing and opponent guard!
+            bool p1GuardingHigh = p1.IsGuarding && !p1.IsCrouching;
+            bool p1Crouching = p1.IsCrouching;
+
+            if (dist <= ThrowMaxDist + 0.08f && p1.IsGuarding && rng < (config.aiDifficulty >= 2 ? 34 : 20))
             {
-                outInp.guardHeld = true;
-                aiPlannedRelDir = -1;
-                outInp.moveX = -toward;
+                outInp.quickThrowPressed = true;
+                outInp.moveX = (rng % 2 == 0) ? toward : -toward;
+                return outInp;
             }
-            else
+
+            if (dist < idealRange - 0.34f)
             {
-                aiPlannedRelDir = (seq % 4 == 0) ? -1 : 1;
-                int roll = seq % 11;
-                if (dist <= ThrowMaxDist && roll == 0 && config.aiDifficulty >= 1)
-                {
-                    outInp.quickThrowPressed = true;
-                    outInp.moveX = (seq % 2 == 0) ? toward : -toward;
-                }
-                else if (dist < 1.38f && roll == 1)
-                {
-                    outInp.kickPressed = true;
-                }
-                else if (dist < 1.55f && roll == 2)
+                // Close range: fast poke, low sweep vs standing guard, overhead heavy vs crouch, or micro-shimmy back!
+                if (p1GuardingHigh && rng < 45)
                 {
                     outInp.kickPressed = true;
                     outInp.vertical = -1;
                 }
-                else if (dist < 1.85f && roll == 3)
-                {
-                    outInp.kickPressed = true;
-                    outInp.moveX = toward;
-                }
-                else if (roll == 4)
+                else if (p1Crouching && rng < 40)
                 {
                     outInp.weaponHeldHeavy = true;
                 }
-                else if (roll == 5)
+                else if (rng < 38)
                 {
                     outInp.weaponPressed = true;
-                    outInp.vertical = -1;
                 }
-                else if (roll == 6)
+                else if (rng < 64)
                 {
-                    outInp.weaponPressed = true;
-                    outInp.moveX = toward;
+                    outInp.kickPressed = true;
                 }
-                else if (roll == 7)
+                else if (rng < 82)
                 {
-                    outInp.weaponPressed = true;
-                    outInp.vertical = 1;
+                    aiPlannedRelDir = -1;
+                    outInp.moveX = -toward; // Footsies shimmy back to bait whiff!
                 }
-                else if (roll == 8)
+                else
                 {
                     outInp.weaponPressed = true;
                     outInp.moveX = -toward;
                 }
-                else if (roll == 9)
-                {
-                    outInp.weaponPressed = true;
-                }
-                else
-                {
-                    outInp.moveX = aiPlannedRelDir * toward;
-                }
+                return outInp;
+            }
+
+            // Sweetspot Footsies Band (around blade-tip idealRange): weave forward/back pokes, lows, heavies, and micro-spacing
+            aiPlannedRelDir = (rng < 36) ? -1 : ((rng < 72) ? 1 : 0);
+            if (p1GuardingHigh && rng < 32)
+            {
+                outInp.weaponPressed = true;
+                outInp.vertical = -1; // Low blade sweep vs standing guard
+            }
+            else if (p1Crouching && rng < 28)
+            {
+                outInp.weaponHeldHeavy = true; // Overhead smash vs crouch-guard
+            }
+            else if (rng < 30)
+            {
+                outInp.weaponPressed = true; // Primary blade-tip poke
+            }
+            else if (rng < 50)
+            {
+                outInp.weaponPressed = true;
+                outInp.moveX = toward; // Advancing lunge poke
+            }
+            else if (rng < 66)
+            {
+                outInp.kickPressed = true;
+                outInp.moveX = toward;
+            }
+            else if (rng < 78)
+            {
+                outInp.weaponHeldHeavy = true;
+            }
+            else
+            {
+                outInp.moveX = aiPlannedRelDir * toward; // Neutral footsies footwork breath
             }
             return outInp;
+        }
+
+        // ── v1.1 GGPO Rollback Foundation (`ISF4DeterministicSim`) ──
+
+        private static SF4FighterSimSnapshot CaptureFighterSnap(SF4FighterController f)
+        {
+            if (f == null) return default;
+            Vector3 p = f.transform.position;
+            return new SF4FighterSimSnapshot
+            {
+                posX = p.x,
+                posY = p.y,
+                velX = f.Velocity.x,
+                velY = f.Velocity.y,
+                facing = f.Facing,
+                health = f.Health,
+                maxHealth = f.MaxHealth,
+                energy = f.Energy,
+                guardMeter = f.GuardMeter,
+                currentMove = f.CurrentMove,
+                moveAge = f.MoveAge,
+                moveChargeTicks = f.MoveChargeTicks,
+                moveHitsLanded = f.MoveHitsLanded,
+                stunTicks = f.StunTicks,
+                knockdownTicks = f.KnockdownTicks,
+                dizzyTicks = f.DizzyTicks,
+                invulnTicks = f.InvulnTicks,
+                parryWindowTicks = f.ParryWindowTicks,
+                parryCooldownTicks = f.ParryCooldownTicks,
+                guardLockoutTicks = f.GuardLockoutTicks,
+                isGuarding = f.IsGuarding,
+                isCrouching = f.IsCrouching,
+                isBeastForm = f.IsBeastForm,
+                isMonkeyPerched = f.IsMonkeyPerched,
+                moveConnected = f.MoveConnected
+            };
+        }
+
+        private static void RestoreFighterSnap(SF4FighterController f, in SF4FighterSimSnapshot s)
+        {
+            if (f == null) return;
+            f.SnapSimPosition(new Vector3(s.posX, s.posY, 0f));
+            f.Velocity = new Vector3(s.velX, s.velY, 0f);
+            f.Facing = s.facing;
+            f.Health = s.health;
+            f.Energy = s.energy;
+            f.GuardMeter = s.guardMeter;
+            f.CurrentMove = s.currentMove;
+            f.MoveAge = s.moveAge;
+            f.MoveChargeTicks = s.moveChargeTicks;
+            f.MoveHitsLanded = s.moveHitsLanded;
+            f.StunTicks = s.stunTicks;
+            f.KnockdownTicks = s.knockdownTicks;
+            f.DizzyTicks = s.dizzyTicks;
+            f.InvulnTicks = s.invulnTicks;
+            f.ParryWindowTicks = s.parryWindowTicks;
+            f.ParryCooldownTicks = s.parryCooldownTicks;
+            f.GuardLockoutTicks = s.guardLockoutTicks;
+            f.IsGuarding = s.isGuarding;
+            f.IsCrouching = s.isCrouching;
+            f.IsMonkeyPerched = s.isMonkeyPerched;
+            f.MoveConnected = s.moveConnected;
+        }
+
+        public SF4SimSnapshot CaptureDeterministicSnapshot()
+        {
+            return new SF4SimSnapshot
+            {
+                frame = simTickCount,
+                roundNumber = roundNumber,
+                roundTimerTicks = roundTimerTicks,
+                hitStopTicks = hitStopTicks,
+                rngState = combatRngState,
+                p1Wins = wins[0],
+                p2Wins = wins[1],
+                p1 = CaptureFighterSnap(fighters != null && fighters.Length > 0 ? fighters[0] : null),
+                p2 = CaptureFighterSnap(fighters != null && fighters.Length > 1 ? fighters[1] : null)
+            };
+        }
+
+        public void RestoreDeterministicSnapshot(in SF4SimSnapshot snapshot)
+        {
+            simTickCount = snapshot.frame;
+            roundNumber = snapshot.roundNumber;
+            roundTimerTicks = snapshot.roundTimerTicks;
+            hitStopTicks = snapshot.hitStopTicks;
+            combatRngState = snapshot.rngState;
+            wins[0] = snapshot.p1Wins;
+            wins[1] = snapshot.p2Wins;
+            if (fighters != null && fighters.Length >= 2)
+            {
+                RestoreFighterSnap(fighters[0], in snapshot.p1);
+                RestoreFighterSnap(fighters[1], in snapshot.p2);
+            }
+            hudDirty = true;
         }
     }
 }

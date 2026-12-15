@@ -32,20 +32,13 @@ targets:
       - path: App
         excludes:
           - Info.plist
+          - Views/Duel*.swift
+          - Services/Duel*.swift
+          - Shaders/Duel*.metal
+          - Resources/DuelCharacters
+          - Resources/DuelVFX
+          - Resources/FighterPrivate
           - Resources/*.arenapack
-          - Resources/FighterPrivate/Liu_Legion_Hammers.glb
-          - Resources/FighterPrivate/Validation_D13_Bottle_Source_Oracle.json
-          - Resources/FighterPrivate/SF3UI_*.png
-          - Resources/FighterPrivate/SF3FX_*.png
-          - Resources/FighterPrivate/SF3WE_*.png
-          - Resources/FighterPrivate/Fidelity_*.png
-          - Resources/FighterPrivate/SF3PG_*.png
-          - Resources/FighterPrivate/SF3FX_H17_T_*.texture
-          - Resources/FighterPrivate/SF3_H17_MorphMask.texture
-          - Resources/FighterPrivate/SF3H17FX_*.metal
-          - Resources/FighterPrivate/SF3_H17_Effects.json.gz
-          - Resources/FighterPrivate/SF3D15FX_*.metal
-          - Resources/FighterPrivate/SF3_D15_*.json.gz
           - Arena3D/hexagons_medieval.png
           - Arena3D/skeleton_texture.png
           - ArenaVendor/vendor_axe_texture.png
@@ -63,17 +56,6 @@ targets:
           - ArenaVendor/vendor_knight_texture.png
           - ArenaVendor/vendor_mage_texture.png
           - ArenaVendor/vendor_rogue_texture.png
-          - Resources/FighterPrivate/SF3UI_*.png
-          - Resources/FighterPrivate/SF3FX_*.png
-          - Resources/FighterPrivate/SF3WE_*.png
-          - Resources/FighterPrivate/Fidelity_*.png
-          - Resources/FighterPrivate/SF3PG_*.png
-          - Resources/FighterPrivate/SF3FX_H17_T_*.texture
-          - Resources/FighterPrivate/SF3_H17_MorphMask.texture
-          - Resources/FighterPrivate/SF3H17FX_*.metal
-          - Resources/FighterPrivate/SF3_H17_Effects.json.gz
-          - Resources/FighterPrivate/SF3D15FX_*.metal
-          - Resources/FighterPrivate/SF3_D15_*.json.gz
         buildPhase:
           copyFiles:
             destination: resources
@@ -86,6 +68,8 @@ targets:
           - Resources/arena-original-resources.arenapack
         buildPhase: resources
       - path: Sources/ShiftCore
+        excludes:
+          - "Duel*.swift"
       - path: Shared
     dependencies:
       - target: ShiftWidget
@@ -138,27 +122,6 @@ targets:
         showEnvVars: false
         inputFiles:
           - "$(SRCROOT)/scripts/validate_wumind_gateway_build.py"
-    # Main app only. Always refresh from working-tree source before code signing;
-    # this generated resource is never committed or copied from a previous build.
-    postBuildScripts:
-      - name: Generate fighter network rules identity
-        script: |
-          set -eu
-          /usr/bin/env python3 -I -B -S "${SRCROOT}/scripts/build_fighter_network_rules.py" \
-            --xcode-build --source-root "${SRCROOT}" \
-            --output "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/FighterNetworkRules.json"
-        basedOnDependencyAnalysis: false
-        showEnvVars: false
-        # Scoped reads for Xcode's user-script sandbox, including newly added Swift files.
-        inputFiles:
-          - "$(SRCROOT)/scripts/build_fighter_network_rules.py"
-          - "$(SRCROOT)/project.yml"
-          - "$(SRCROOT)/App"
-          - "$(SRCROOT)/Sources/ShiftCore"
-          - "$(SRCROOT)/Shared"
-        outputFiles:
-          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/FighterNetworkRules.json"
-          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/.FighterNetworkRules.json.tmp"
 
   # 模拟器里对着仿值班网站（Tests/MockSite）跑同步流程，只在 CI 用
   SiteTests:
@@ -166,6 +129,9 @@ targets:
     platform: iOS
     sources:
       - path: Tests/SiteTests
+        excludes:
+          - "Duel*.swift"
+          - "GameRoomTrustedDirectTests.swift"
     dependencies:
       - target: ShiftReminder
     settings:
@@ -287,8 +253,8 @@ targets:
         TEST_TARGET_NAME: ShiftReminder
         TARGETED_DEVICE_FAMILY: "1,2"
 
-  # 独立动作格斗游戏 App Target：《裂隙武录》(BladeRift, com.kriswu.bladerift)
-  # 与 ShiftReminder / WuMind 完全解耦，专攻 Apple App Store 游戏独立上架。
+  # 独立商业动作格斗游戏 App Target：《裂隙武录》(BladeRift, com.kriswu.bladerift)
+  # 与 ShiftReminder / WuMind / Arena 彻底解耦，独家承载 UnityFramework 专攻 App Store 全球商业上架。
   BladeRift:
     type: application
     platform: iOS
@@ -305,23 +271,27 @@ targets:
         includes:
           - "Duel*.swift"
           - "GLTF*.swift"
-          - "Arena*.swift"
+          - "ArenaOpaquePNG.swift"
           - "GameRoom.swift"
           - "GameRoomDirectIdentity.swift"
           - "ActivityShare.swift"
-        excludes:
-          - "ArenaPerfRecorder.swift"
-          - "ArenaImportedSkillAssets.swift"
       - path: App/Shaders
+        includes:
+          - "Duel*.metal"
       - path: App/Resources/DuelCharacters
         buildPhase: resources
       - path: App/Resources/DuelVFX
         buildPhase: resources
       - path: Sources/ShiftCore
+        includes:
+          - "Duel*.swift"
+          - "BoneSampler.swift"
+          - "ShareCompletionGate.swift"
     entitlements:
       path: BladeRift/BladeRift.entitlements
       properties:
         com.apple.developer.game-center: true
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.kriswu.bladerift"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kriswu.bladerift
@@ -334,6 +304,24 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+    postBuildScripts:
+      - name: Generate fighter network rules identity
+        script: |
+          set -eu
+          /usr/bin/env python3 -I -B -S "${SRCROOT}/scripts/build_fighter_network_rules.py" \
+            --xcode-build --source-root "${SRCROOT}" \
+            --output "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/FighterNetworkRules.json"
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
+        inputFiles:
+          - "$(SRCROOT)/scripts/build_fighter_network_rules.py"
+          - "$(SRCROOT)/project.yml"
+          - "$(SRCROOT)/App"
+          - "$(SRCROOT)/Sources/ShiftCore"
+          - "$(SRCROOT)/Shared"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/FighterNetworkRules.json"
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/.FighterNetworkRules.json.tmp"
 
 schemes:
   ShiftReminder:

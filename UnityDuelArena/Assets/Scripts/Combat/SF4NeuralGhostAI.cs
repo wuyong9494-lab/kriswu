@@ -59,6 +59,7 @@ namespace BladeRift.SF4
         private uint deterministicRng = 0x9E3779B9u;
         private int actionHoldTicks;
         private FighterInputState latchedInput;
+        private int threatObservedTicks;
 
         public GhostSoulProfile ActiveGhost => activeGhost;
 
@@ -102,10 +103,14 @@ namespace BladeRift.SF4
         public FighterInputState EvaluateGhostInput(
             int ghostFacing,
             float dist,
-            bool opponentInStartup,
+            bool opponentAttacking,
             bool opponentNearCorner,
-            int ghostEnergy)
+            int ghostEnergy,
+            bool opponentAttackIsLow = false)
         {
+            if (opponentAttacking) threatObservedTicks++;
+            else threatObservedTicks = 0;
+
             if (actionHoldTicks > 0)
             {
                 actionHoldTicks--;
@@ -116,9 +121,10 @@ namespace BladeRift.SF4
             float r2 = NextFloat01();
             var inp = new FighterInputState();
 
-            if (opponentInStartup && dist <= 1.65f)
+            // Fair human-like 14-frame (~233ms) visual reaction gate: zero Frame-1 input reading!
+            if (opponentAttacking && threatObservedTicks >= 14 && dist <= 1.75f)
             {
-                if (r1 < activeGhost.forwardParryRate * 0.65f)
+                if (r1 < activeGhost.forwardParryRate * 0.55f)
                 {
                     inp.moveX = ghostFacing;
                     inp.guardHeld = true;
@@ -126,21 +132,22 @@ namespace BladeRift.SF4
                     actionHoldTicks = 4;
                     return inp;
                 }
-                if (r1 < 0.80f)
+                if (r1 < 0.78f)
                 {
                     inp.moveX = -ghostFacing;
+                    inp.vertical = opponentAttackIsLow ? -1 : 0;
                     inp.guardHeld = true;
                     latchedInput = inp;
-                    actionHoldTicks = 6;
+                    actionHoldTicks = 8;
                     return inp;
                 }
             }
 
-            float desiredDist = Mathf.Lerp(1.75f, 1.05f, activeGhost.closeRangeRatio);
+            float desiredDist = Mathf.Lerp(1.85f, 1.10f, activeGhost.closeRangeRatio);
             if (dist > desiredDist + 0.18f) inp.moveX = ghostFacing;
             else if (dist < desiredDist - 0.22f) inp.moveX = -ghostFacing;
 
-            if (dist <= 1.60f && r2 < (0.12f + activeGhost.aggressionRate * 0.32f))
+            if (dist <= 1.65f && r2 < (0.12f + activeGhost.aggressionRate * 0.30f))
             {
                 if (opponentNearCorner && NextFloat01() < activeGhost.cornerImpactRate * 0.55f)
                 {
@@ -148,10 +155,9 @@ namespace BladeRift.SF4
                     inp.weaponHeldHeavy = true;
                     inp.guardHeld = true;
                 }
-                else if (ghostEnergy >= 100 && NextFloat01() < 0.25f)
+                else if (ghostEnergy >= 100 && NextFloat01() < 0.22f)
                 {
-                    inp.shadowPressed = true;
-                    inp.vertical = 1;
+                    inp.ultimatePressed = true;
                 }
                 else if (NextFloat01() < activeGhost.lowMixupRatio)
                 {
@@ -163,7 +169,7 @@ namespace BladeRift.SF4
                     inp.weaponPressed = true;
                 }
                 latchedInput = inp;
-                actionHoldTicks = 5;
+                actionHoldTicks = 6;
             }
             return inp;
         }

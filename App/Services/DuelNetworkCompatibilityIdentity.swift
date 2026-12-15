@@ -86,7 +86,7 @@ struct DuelNetworkRulesManifest {
         }
         guard decoded.schemaVersion == 1, decoded.recipe == Self.recipe else { throw Failure.unsupported }
         guard Set(decoded.build.keys) == Self.buildKeys, decoded.build["mode"] == "xcode",
-              decoded.build["TARGET_NAME"] == "ShiftReminder",
+              (decoded.build["TARGET_NAME"] == "BladeRift" || decoded.build["TARGET_NAME"] == "ShiftReminder"),
               ["CONFIGURATION", "PLATFORM_NAME", "SDK_VERSION", "SWIFT_VERSION", "XCODE_VERSION_ACTUAL",
                "IPHONEOS_DEPLOYMENT_TARGET"].allSatisfy({ decoded.build[$0]?.isEmpty == false }),
               decoded.build["FIGHTER_ASSET_RELEASE_SHA256"].map({ $0.isEmpty || DuelNetworkContentRecord.validDigest($0) }) == true,

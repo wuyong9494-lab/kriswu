@@ -25,6 +25,7 @@ namespace BladeRift.SF4
         public event Action OnRematchRequested;
         public event Action<int, bool, bool, int, bool, bool> OnPracticeOptionsUpdated;
         public event Action<int> OnThermalTargetFpsChanged;
+        public event Action<int> OnGraphicsTierChanged;
 
         [Serializable]
         private struct PracticeOptionsPacket
@@ -451,7 +452,16 @@ namespace BladeRift.SF4
         {
             if (int.TryParse(fpsStr, out int fps))
             {
-                OnThermalTargetFpsChanged?.Invoke(fps >= 90 ? 120 : 60);
+                int normalized = fps >= 110 ? 120 : (fps >= 80 ? 90 : 60);
+                OnThermalTargetFpsChanged?.Invoke(normalized);
+            }
+        }
+
+        public void SetGraphicsTier(string tierStr)
+        {
+            if (int.TryParse(tierStr, out int tier))
+            {
+                OnGraphicsTierChanged?.Invoke(Mathf.Clamp(tier, 0, 3));
             }
         }
 

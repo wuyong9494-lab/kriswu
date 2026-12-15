@@ -701,6 +701,15 @@ final class DuelUnityRuntime: ObservableObject {
                 self?.syncThermalTargetFps()
             }
         })
+        observers.append(nc.addObserver(
+            forName: DuelControlPreferences.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncThermalTargetFps()
+            }
+        })
         // Run strictly AFTER UnityAppController's synchronous `applicationDidBecomeActive:` so Unity
         // NEVER secretly resumes its 60fps Metal loop or unhides its takeover window outside Duel!
         observers.append(nc.addObserver(
@@ -926,8 +935,43 @@ final class DuelUnityRuntime: ObservableObject {
     func syncThermalTargetFps() {
         guard isArenaMounted else { return }
         let thermal = ProcessInfo.processInfo.thermalState
-        let capFps = (thermal == .serious || thermal == .critical) ? "60" : "120"
-        sendMessage(object: "SF4NativeBridge", method: "SetThermalTargetFps", message: capFps)
+        let pref = DuelControlPreferences.shared.graphicsTier
+        let tierCode: Int
+        let capFps: Int
+        switch pref {
+        case .ultra:
+            tierCode = (thermal == .serious || thermal == .critical) ? 2 : 3
+            capFps = (thermal == .serious || thermal == .critical) ? 60 : 120
+        case .auto:
+            switch thermal {
+            case .nominal:
+                tierCode = 3
+                capFps = 120
+            case .fair:
+                tierCode = 2
+                capFps = 90
+            case .serious:
+                tierCode = 1
+                capFps = 60
+            case .critical:
+                tierCode = 0
+                capFps = 60
+            @unknown default:
+                tierCode = 2
+                capFps = 60
+            }
+        case .high:
+            tierCode = (thermal == .critical) ? 1 : 2
+            capFps = 60
+        case .balanced:
+            tierCode = (thermal == .critical) ? 0 : 1
+            capFps = 60
+        case .thermalSafe:
+            tierCode = 0
+            capFps = 60
+        }
+        sendMessage(object: "SF4NativeBridge", method: "SetThermalTargetFps", message: String(capFps))
+        sendMessage(object: "SF4NativeBridge", method: "SetGraphicsTier", message: String(tierCode))
     }
 
     private func sendLaunchPayload(_ payload: DuelUnityLaunchPayload) {
@@ -1155,11 +1199,6 @@ final class DuelUnityRuntime: ObservableObject {
         if snapshot.matchOver {
             updateIdleTimer()
             recordMatchOutcomeIfNeeded(winnerIndex: snapshot.winnerIndex)
-            DuelEsportsEcosystemStore.shared.handleMatchCompleted(playerWon: snapshot.winnerIndex == 0,
-                    peakStyleGrade: max(2, snapshot.p1StyleGrade),
-                    parryCount: snapshot.parryCount,
-                    learnedGhostCode: snapshot.p1GhostPacked
-                                                                 )
         }
         onHudSnapshotUpdated?(snapshot)
     }
@@ -1260,22 +1299,34 @@ final class DuelUnityRuntime: ObservableObject {
     private func recordMatchOutcomeIfNeeded(winnerIndex: Int) {
         guard recordedOutcomeEpoch != matchEpoch, let setup = activeSetup else { return }
         recordedOutcomeEpoch = matchEpoch
-        let won = (winnerIndex == 0)
+        let localSeat = (pendingP2ControlMode == 2) ? pendingLocalSeat : 0
+        let won = (winnerIndex == localSeat)
         let hud = latestHud
         let parries = hud?.parryCount ?? 0
         let maxCombo = hud?.maxCombo ?? 0
+        let localHp = (localSeat == 0) ? (hud?.p1Hp ?? 0) : (hud?.p2Hp ?? 0)
+        let localMaxHp = max(1, (localSeat == 0) ? (hud?.p1MaxHp ?? 8100) : (hud?.p2MaxHp ?? 8100))
+        let enemyDamage = (localSeat == 0)
+            ? max(0, (hud?.p2MaxHp ?? 8100) - (hud?.p2Hp ?? 0))
+            : max(0, (hud?.p1MaxHp ?? 8100) - (hud?.p1Hp ?? 0))
         if setup.towerFloor != nil {
             DuelRiftTowerStore.shared.recordFloorOutcome(
                 won: won,
-                remainingHealth: hud?.p1Hp ?? 0,
-                maxHealth: max(1, hud?.p1MaxHp ?? 8100),
+                remainingHealth: localHp,
+                maxHealth: localMaxHp,
                 parries: parries,
                 guardBreaks: 0,
-                damage: max(0, (hud?.p2MaxHp ?? 8100) - (hud?.p2Hp ?? 0))
+                damage: enemyDamage
             )
         } else {
             DuelRiftTowerStore.shared.recordStandardMatch(hero: setup.hero, won: won, parries: parries)
         }
+        DuelEsportsEcosystemStore.shared.handleMatchCompleted(
+            playerWon: won,
+            peakStyleGrade: max(2, hud?.p1StyleGrade ?? 2),
+            parryCount: parries,
+            learnedGhostCode: hud?.p1GhostPacked ?? ""
+        )
         if maxCombo >= 5 {
             DuelGameCenterService.shared.unlockAchievement(.comboFiveHit)
         }
@@ -1289,7 +1340,7 @@ final class DuelUnityRuntime: ObservableObject {
         if (hud?.standoffPhase ?? 0) == 3 {
             DuelGameCenterService.shared.unlockAchievement(.standoffMaster)
         }
-        if won && (hud?.p1Hp ?? 0) >= (hud?.p1MaxHp ?? 8100) {
+        if won && localHp >= localMaxHp {
             DuelGameCenterService.shared.unlockAchievement(.flawlessVictory)
         }
     }
@@ -1444,6 +1495,7 @@ private struct UnityFighterGaugeView: View, Equatable {
     let guardMeter: Int
     let energy: Int
     let wins: Int
+    let roundsToWin: Int
     let ultReady: Bool
     let shadowActive: Bool
     let beastForm: Bool
@@ -1619,7 +1671,7 @@ private struct UnityFighterGaugeView: View, Equatable {
 
     private var roundSeals: some View {
         HStack(spacing: 5) {
-            ForEach(0..<2, id: \.self) { idx in
+            ForEach(0..<max(1, roundsToWin), id: \.self) { idx in
                 let wonRound = idx < wins
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(wonRound ? Color(red: 0.86, green: 0.22, blue: 0.16) : Color.black.opacity(0.55))
@@ -2598,6 +2650,7 @@ struct DuelUnityHudOverlay: View {
                 guardMeter: snap.p1Guard,
                 energy: snap.p1Energy,
                 wins: snap.p1Wins,
+                roundsToWin: max(1, setup.roundsToWin),
                 ultReady: snap.p1UltReady,
                 shadowActive: snap.p1ShadowActive,
                 beastForm: snap.p1BeastForm,
@@ -2672,6 +2725,7 @@ struct DuelUnityHudOverlay: View {
                 guardMeter: snap.p2Guard,
                 energy: snap.p2Energy,
                 wins: snap.p2Wins,
+                roundsToWin: max(1, setup.roundsToWin),
                 ultReady: snap.p2UltReady,
                 shadowActive: snap.p2ShadowActive,
                 beastForm: snap.p2BeastForm,
@@ -2899,10 +2953,10 @@ struct DuelUnityHudOverlay: View {
         ("突进取消", "命中双击【→→】续连"),
         ("版边破势", "版边【重击+防】震墙"),
         ("现代转破势", "现代【LT】接破势斩"),
-        ("栖棍断棍", "重击打断孙登栖棍"),
+        ("栖棍断棍", "重击打断玄猿栖棍"),
         ("以攻解毒", "中蛇毒时命中回血"),
-        ("天律雷罚", "吴庸叠满3层印记"),
-        ("满战意破防", "徐骁满3层战意破防"),
+        ("天律雷罚", "墨锋叠满3层印记"),
+        ("满战意破防", "赤霄满3层战意破防"),
         ("气绝识破", "气绝期迎刃识破"),
         ("宗师终极连", "打出3连击宗师连段")
     ]
@@ -3522,7 +3576,8 @@ struct DuelUnityHudOverlay: View {
 
     private var overlayModalCard: some View {
         let towerFloor = setup.towerFloor
-        let won = resolvedWinnerIndex == 0
+        let localSeat = (unity.pendingP2ControlMode == 2) ? unity.pendingLocalSeat : 0
+        let won = resolvedWinnerIndex == localSeat
         let activeTowerRun = towerStore.activeRun
         let draftRelics: [DuelRiftRelic] = (isMatchOver && towerFloor != nil && won)
             ? (activeTowerRun?.pendingDraftChoices ?? [])

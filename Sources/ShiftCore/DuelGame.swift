@@ -7,28 +7,28 @@ public struct DuelGame: Equatable, Sendable {
         case ember, gale, liu
         case wuYong = "wuyong_erlang"
         public var name: String {
-            switch self { case .ember: return "孙登"; case .gale: return "徐骁"; case .liu: return "刘泉纬"; case .wuYong: return "吴庸" }
+            switch self { case .ember: return "玄猿"; case .gale: return "赤霄"; case .liu: return "幽冥"; case .wuYong: return "墨锋" }
         }
         public var style: String {
             switch self {
-            case .ember: return "齐天大圣 · 如意金箍棒与腾云飞升"
-            case .gale: return "军团之王 · 巨剑锁链与暗影化身"
-            case .liu: return "暗影君主 · 皇室体术与暗影兽"
-            case .wuYong: return "幕府将军 · 野太刀与暗影死士"
+            case .ember: return "镇岳棍僧 · 灵棍擎天与凌空栖柱"
+            case .gale: return "破军重将 · 玄铁巨剑与锁链镇岳"
+            case .liu: return "噬影双宗 · 疾影体术与暗影兽化"
+            case .wuYong: return "居合影刃 · 玄影太刀与分身影侍"
             }
         }
         public var skill1Name: String {
-            switch self { case .ember: return "腾云攀棍"; case .gale: return "暗影锁链"; case .liu: return "暗影飞刃"; case .wuYong: return "无情突踢" }
+            switch self { case .ember: return "凌空栖柱"; case .gale: return "锁魂铁链"; case .liu: return "幽影飞刃"; case .wuYong: return "疾步连踢" }
         }
         public var skill2Name: String {
-            switch self { case .ember: return "定海神柱"; case .gale: return "悲悯重斩"; case .liu: return "暗影兽化"; case .wuYong: return "死士突袭" }
+            switch self { case .ember: return "镇岳神柱"; case .gale: return "赤霄重斩"; case .liu: return "暗影兽化"; case .wuYong: return "影侍突袭" }
         }
         public var skillHelp: String {
             switch self {
-            case .ember: return "孙悟空·如意金箍棒中远距压制与飞跃重砸；按「远程」跃上定海神柱（2.12m高台）免疫中低段地面攻击，可衔接「武器/重击」飞升俯冲突刺或「踢击/暗影」神柱震地破防；满能「暗影」直接发动破防定海神柱重砸。"
-            case .gale: return "军团之王·1.64m双手巨剑霸体重斩压制；按「远程」甩出18节3D暗影铁链（4.35m射程），套锁对手后凌空甩起并狠狠摔砸至身前1.16m震地破架势；满能「暗影」施放破防悲悯冲斩/裂地审判；被动「暗影化身」每局致死时触发一次无敌暗影爆裂并复苏生命。"
-            case .liu: return "暗影君主·双形态切换：人形态王朝体术快攻与「远程」暗影飞刃快速蓄能；满能按「暗影」爆发2.65m暗影冲击波并永久化身为「暗影兽」形态，解锁三连利爪撕裂与命中/格挡吸血（挥空不吸血），暗影兽满能可发动暗影跃爆破防。"
-            case .wuYong: return "幕府将军·1.18m野太刀长距压制，前+武器3段斩、上+武器2段挑空；普通重击不破防高削血，长按蓄满居合必暴破防；前+踢3段霸体无情突踢；远程指挥「死士突袭」随时眩晕；暗影100入影（猛烈报复/暴政吸伤挑空），200爆发暗影灾变。"
+            case .ember: return "玄猿·灵棍中远距压制与飞跃重砸；按「远程」跃上镇岳神柱免疫地面下段攻击，可衔接「武器/重击」俯冲突刺或「踢击/暗影」震地破防；满能「暗影」直接发动破防重砸。"
+            case .gale: return "赤霄·双手重剑霸体压制；按「远程」甩出锁魂铁链牵引对手并摔砸破架势；满能「暗影」施放破防裂地重斩；被动「战意破阵」持续前压叠加破势威压。"
+            case .liu: return "幽冥·双形态切换：人形态高速贴身体术与「远程」暗影飞刃快速蓄能；满能按「暗影」爆发暗影冲击并化身为「暗影兽」形态，解锁连环利爪与吸血压制。"
+            case .wuYong: return "墨锋·玄影太刀中距精确立回，前+武器连斩、上+武器挑空；长按蓄满居合必破防；远程召唤「影侍突袭」协同夹击；满能开启暗影杀域与瞬狱绝杀。"
             }
         }
     }

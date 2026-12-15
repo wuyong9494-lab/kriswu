@@ -49,7 +49,7 @@ public enum DuelRiftRelic: String, CaseIterable, Codable, Hashable, Identifiable
         case .thunderParry: return "完美弹反与立柱下砸召落追踪天雷，延长对手破绽 +10 帧"
         case .crimsonEdge: return "每次击中防御额外削减 50% 架势槽，极速触发崩解一闪"
         case .bloodMoon: return "破招或暴击回复 8% 最大生命；兽化重爪触发深渊三连残影穿刺"
-        case .shadowSurge: return "能量获取 +35%；吴庸居合步取消原地留下 0.45s 延迟拔刀残影"
+        case .shadowSurge: return "能量获取 +35%；墨锋居合步取消原地留下 0.45s 延迟拔刀残影"
         case .ironWill: return "生命低于 35% 时伤害 +22%，且架势恢复翻倍"
         case .windStep: return "翻滚/疾退 +4 帧无敌；居合步取消自动生成斩击幻影夹击"
         case .executionBlade: return "对生命低于 25% 的敌人 +30% 斩杀伤害，崩解处决额外破甲"

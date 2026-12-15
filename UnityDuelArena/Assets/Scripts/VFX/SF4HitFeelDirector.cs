@@ -135,7 +135,8 @@ namespace BladeRift.SF4
 
             var camData = MainCamera.GetUniversalAdditionalCameraData();
             camData.renderPostProcessing = true;
-            camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+            // Hardware 2x MSAA is enabled on URP pipeline; skip redundant full-screen FXAA blur pass for crisp textures & 120Hz headroom!
+            camData.antialiasing = AntialiasingMode.None;
 
             Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
             lastGlobalShadowWorld = 0f;
@@ -188,6 +189,25 @@ namespace BladeRift.SF4
             colorAdjust.saturation.Override(10f);
 
             postVolume.sharedProfile = profile;
+        }
+
+        /// <summary>Live 4-tier mobile graphics quality control driven by Swift Settings & thermal state (0=ThermalSafe .. 3=Ultra).</summary>
+        public void ApplyGraphicsTier(int tier)
+        {
+            int t = Mathf.Clamp(tier, 0, 3);
+            if (bloom != null)
+            {
+                bloom.highQualityFiltering.Override(t >= 2);
+                bloom.maxIterations.Override(t >= 3 ? 6 : (t == 2 ? 5 : (t == 1 ? 4 : 3)));
+            }
+            if (depthOfField != null)
+            {
+                depthOfField.active = (t >= 2);
+            }
+            if (MainCamera != null)
+            {
+                MainCamera.allowMSAA = (t >= 1);
+            }
         }
 
         public void ApplyStageColorGrading(StageThemeId theme)
@@ -457,26 +477,26 @@ namespace BladeRift.SF4
             RiftExecutionCount++;
             executionCinematicActive = true;
             executionCinematicElapsed = 0f;
-            executionCinematicDuration = 1.20f;
+            executionCinematicDuration = 0.60f;
             executionFocusPt = focusPt;
             executionDir = dirSign >= 0f ? 1f : -1f;
-            starkDuration = 0.16f;
-            starkRemaining = 0.16f;
-            dutchRoll = executionDir * 5.8f;
+            starkDuration = 0.14f;
+            starkRemaining = 0.14f;
+            dutchRoll = executionDir * 5.2f;
             shakeDir = new Vector2(executionDir, 0.25f).normalized;
-            shakeAmp = 0.26f;
+            shakeAmp = 0.24f;
             shakeAge = 0f;
-            fovPunch = Mathf.Max(fovPunch, 4.4f);
+            fovPunch = Mathf.Max(fovPunch, 4.2f);
             TriggerDramaticFocus(
                 focusPt,
-                zoomDurationSec: 0.72f,
-                pullMeters: 0.96f,
-                fovExtraDeg: 4.2f,
-                slowDurationSec: 0.42f,
+                zoomDurationSec: 0.56f,
+                pullMeters: 0.92f,
+                fovExtraDeg: 4.0f,
+                slowDurationSec: 0.48f,
                 targetSlowScale: 0.22f,
                 edgeTint: new Color(1.0f, 0.22f, 0.14f, 1f),
-                flashStrength: 0.96f,
-                orbitalYawDeg: executionDir * 26f);
+                flashStrength: 0.94f,
+                orbitalYawDeg: executionDir * 24f);
         }
 
         public void SetStandoffCameraActive(bool active, float tension01 = 0f)
@@ -816,41 +836,41 @@ namespace BladeRift.SF4
             Vector3 lookAt = smoothedFocus;
             float fov = BaseFov - fovPunch;
 
-            // GOTY Sprint 2: 1.20s 3-Cut Cinematic Deathblow Choreography (Cut 1 close-up -> Cut 2 sweeping low wide -> Cut 3 sheath settle)
+            // GOTY Sprint 2: Crisp 0.60s 3-Cut Cinematic Deathblow synchronized with 0.48s slow-mo (zero wild orbit during live play!)
             if (executionCinematicActive && !koCinematicActive && !ultimateOrbitActive && !introActive)
             {
                 float t = executionCinematicElapsed;
                 Vector3 center = new Vector3(executionFocusPt.x, Mathf.Clamp(executionFocusPt.y, 0.84f, 1.38f), 0f);
-                if (t < 0.32f)
+                if (t < 0.18f)
                 {
-                    float e = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / 0.32f), 3f);
-                    float ang = executionDir * 0.46f * e;
-                    float rad = Mathf.Lerp(smoothedCamZ, 2.38f, e);
+                    float e = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / 0.18f), 3f);
+                    float ang = executionDir * 0.42f * e;
+                    float rad = Mathf.Lerp(smoothedCamZ, 2.55f, e);
                     lookAt = Vector3.Lerp(battleLook, center + Vector3.up * 0.14f, e);
-                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(battlePos.y, 0.82f, e), -Mathf.Cos(ang) * rad);
-                    fov = BaseFov - 5.6f * e - fovPunch * 0.35f;
+                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(battlePos.y, 0.84f, e), -Mathf.Cos(ang) * rad);
+                    fov = BaseFov - 5.2f * e - fovPunch * 0.35f;
                 }
-                else if (t < 0.82f)
+                else if (t < 0.44f)
                 {
-                    float u = Mathf.Clamp01((t - 0.32f) / 0.50f);
+                    float u = Mathf.Clamp01((t - 0.18f) / 0.26f);
                     float e = u * u * (3f - 2f * u);
-                    float ang = executionDir * Mathf.Lerp(0.46f, -0.36f, e);
-                    float rad = Mathf.Lerp(2.38f, Mathf.Max(3.55f, sep * 0.72f), e);
-                    lookAt = Vector3.Lerp(center + Vector3.up * 0.14f, battleLook, 0.40f * e);
-                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(0.82f, 0.90f, e), -Mathf.Cos(ang) * rad);
-                    fov = BaseFov - Mathf.Lerp(5.6f, 2.6f, e);
+                    float ang = executionDir * Mathf.Lerp(0.42f, -0.28f, e);
+                    float rad = Mathf.Lerp(2.55f, Mathf.Max(3.65f, sep * 0.72f), e);
+                    lookAt = Vector3.Lerp(center + Vector3.up * 0.14f, battleLook, 0.45f * e);
+                    camPos = new Vector3(lookAt.x + Mathf.Sin(ang) * rad, Mathf.Lerp(0.84f, 0.92f, e), -Mathf.Cos(ang) * rad);
+                    fov = BaseFov - Mathf.Lerp(5.2f, 2.2f, e);
                 }
                 else
                 {
-                    float u = Mathf.Clamp01((t - 0.82f) / Mathf.Max(0.08f, executionCinematicDuration - 0.82f));
+                    float u = Mathf.Clamp01((t - 0.44f) / Mathf.Max(0.08f, executionCinematicDuration - 0.44f));
                     float e = u * u * (3f - 2f * u);
-                    float ang = -executionDir * 0.36f;
-                    float endRad = Mathf.Max(3.55f, sep * 0.72f);
-                    Vector3 fromLook = Vector3.Lerp(center + Vector3.up * 0.14f, battleLook, 0.40f);
-                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(ang) * endRad, 0.90f, -Mathf.Cos(ang) * endRad);
+                    float ang = -executionDir * 0.28f;
+                    float endRad = Mathf.Max(3.65f, sep * 0.72f);
+                    Vector3 fromLook = Vector3.Lerp(center + Vector3.up * 0.14f, battleLook, 0.45f);
+                    Vector3 fromPos = new Vector3(fromLook.x + Mathf.Sin(ang) * endRad, 0.92f, -Mathf.Cos(ang) * endRad);
                     lookAt = Vector3.Lerp(fromLook, battleLook, e);
                     camPos = Vector3.Lerp(fromPos, battlePos, e);
-                    fov = BaseFov - 2.6f * (1f - e);
+                    fov = BaseFov - 2.2f * (1f - e);
                 }
             }
             // GOTY Sprint 3: Kurosawa Opening Standoff Duel low-angle silhouette framing!

@@ -117,7 +117,7 @@ def xcode_build_context(environment: dict) -> dict:
         if key in REQUIRED_BUILD_ENVIRONMENT and not value:
             raise ValueError("Missing Xcode build setting: " + key)
         context[key] = value
-    if context["TARGET_NAME"] != "ShiftReminder":
+    if context["TARGET_NAME"] not in ("ShiftReminder", "BladeRift"):
         raise ValueError("Rules manifest hook must run only for the main app")
     return context
 

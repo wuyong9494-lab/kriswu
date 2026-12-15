@@ -20,9 +20,6 @@ struct ShiftApp: App {
                     _ = await NotificationService.requestAuthorization()
                     await store.rescheduleNotifications()
                     await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: WuMindStore.shared, silent: true)
-                    DuelGameCenterService.shared.configureSilently()
-                    DuelStoreKitService.shared.startListening()
-                    DuelCloudSyncStore.shared.pullControlPreferencesInto(DuelControlPreferences.shared)
                 }
         }
         .onChange(of: scenePhase) { phase in
@@ -91,27 +88,12 @@ struct ShiftApp: App {
 
 // 通知的回调系统在主线程调（@preconcurrency：按主线程的代码对待）
 final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate {
-    private var memoryWarningObserver: NSObjectProtocol?
-
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         NotificationService.registerCategories()
         CrashLog.shared.start()
         WuMindMetricKitMonitor.shared.start()
-        memoryWarningObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            Task { @MainActor in
-                DuelCascadeurCharacterAsset.evictMemoryCaches()
-                DuelEnvironmentAssetCache.evictMemoryCaches()
-                DuelHeroPortraitRenderer.shared.evictMemoryCaches()
-                DuelAdaptiveBGM.shared.evictInactiveStageBuffers()
-                DuelUnityRuntime.handleMemoryWarningIfBooted()
-            }
-        }
         return true
     }
 
@@ -126,18 +108,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         // Return only our configuration contribution. Passing back the session's
         // existing SwiftUI AppSceneDelegate makes it a custom delegate to be
         // wrapped again by UIApplicationDelegateAdaptor during app launch.
-        let configuration = UISceneConfiguration(name: nil, sessionRole: role)
-        if role == .windowExternalDisplayNonInteractive {
-            configuration.delegateClass = DuelTelevisionSceneDelegate.self
-        }
-        return configuration
+        UISceneConfiguration(name: nil, sessionRole: role)
     }
 
-    /// 平时竖着用；乱斗对局里横过来（ArenaOrientation）；iPad / Unity 隐藏窗口 / 系统弹窗（相机、文档扫描、ReplayKit、GameKit、StoreKit）返回 `.all` 避免 orientation 断言崩溃
+    /// 平时竖着用；乱斗对局里横过来（ArenaOrientation）；iPad / 系统弹窗（相机、文档扫描、ReplayKit、GameKit、StoreKit）返回 `.all` 避免 orientation 断言崩溃
     @MainActor
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         guard let window else { return .all }
-        if DuelUnityRuntime.isUnityWindowStatic(window) { return .all }
         if window.windowScene?.session.role == .windowExternalDisplayNonInteractive { return .landscape }
         if UIDevice.current.userInterfaceIdiom == .pad { return .all }
         if window.windowLevel != .normal { return .all }
@@ -1095,7 +1072,6 @@ enum ScreenCatalog {
         case "rulesExplain": RulesExplainView()
         case "allFeatures": AllFeaturesView()
         case "game", "games": GamesHomeView()
-        case "fighter": DuelHomeView()
         case "tiles": TileGameHomeView()
         case "gameBoard": TileBoardView(play: TilePlay(level: .normal, seed: 2026, mode: .solo), race: nil)
         case "arena": ArenaHomeView()

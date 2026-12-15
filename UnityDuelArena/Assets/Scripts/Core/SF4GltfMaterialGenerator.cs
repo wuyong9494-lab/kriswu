@@ -161,9 +161,9 @@ namespace BladeRift.SF4
 
             if (isSkin)
             {
-                // Keep all 4 human portraits warm, sculpted & naturally matched with exposed arms (zero flat-peach overexposure!)
+                // Keep human portraits warm and naturally matte: NEVER double-multiply an existing ORM roughness map!
                 metallic = Mathf.Min(metallic, 0.02f);
-                roughness = Mathf.Clamp(roughness, 0.62f, 0.74f);
+                roughness = hasMRTex ? 1.0f : Mathf.Clamp(roughness, 0.62f, 0.76f);
                 bool isDarkHeadFactor = lower.StartsWith("material.") && baseColor.r < 0.96f;
                 bool isSunDengNeck = lower.Contains("sundeng_neck");
                 bool isLiuHead = lower.StartsWith("material.") && !isDarkHeadFactor;
@@ -191,44 +191,44 @@ namespace BladeRift.SF4
             }
             else if (isBeast)
             {
-                // Luminous obsidian-indigo Shadow Beast: sculpted anatomy & glossy chitin specular (zero Vantablack crush!)
+                // Luminous obsidian-indigo Shadow Beast: sculpted anatomy & natural chitin response (zero ORM double-multiply!)
                 baseColor = new Color(
-                    Mathf.Clamp(baseColor.r * 1.28f + 0.08f, 0.14f, 1.0f),
-                    Mathf.Clamp(baseColor.g * 1.38f + 0.10f, 0.16f, 1.0f),
-                    Mathf.Clamp(baseColor.b * 1.62f + 0.14f, 0.22f, 1.0f),
+                    Mathf.Clamp(baseColor.r * 1.24f + 0.06f, 0.14f, 1.0f),
+                    Mathf.Clamp(baseColor.g * 1.34f + 0.08f, 0.16f, 1.0f),
+                    Mathf.Clamp(baseColor.b * 1.56f + 0.12f, 0.22f, 1.0f),
                     baseColor.a
                 );
-                roughness = Mathf.Clamp(roughness * 0.66f, 0.22f, 0.52f);
+                roughness = hasMRTex ? 0.92f : Mathf.Clamp(roughness * 0.72f, 0.28f, 0.56f);
             }
             else if (isShogunDarkLacquer)
             {
-                // Lift Wu Yong's dark samurai lacquer plates out of 0.02 linear black so armor plates & gold trim carve cleanly!
+                // Preserve authentic lacquer & steel ORM contrast without wet-chrome double multiplication!
                 baseColor = new Color(
-                    Mathf.Clamp(baseColor.r * 1.36f + 0.06f, 0.14f, 1.0f),
-                    Mathf.Clamp(baseColor.g * 1.36f + 0.06f, 0.14f, 1.0f),
-                    Mathf.Clamp(baseColor.b * 1.40f + 0.07f, 0.16f, 1.0f),
+                    Mathf.Clamp(baseColor.r * 1.32f + 0.05f, 0.14f, 1.0f),
+                    Mathf.Clamp(baseColor.g * 1.32f + 0.05f, 0.14f, 1.0f),
+                    Mathf.Clamp(baseColor.b * 1.36f + 0.06f, 0.16f, 1.0f),
                     baseColor.a
                 );
-                roughness = Mathf.Clamp(roughness, 0.26f, 0.54f);
+                roughness = hasMRTex ? 1.0f : Mathf.Clamp(roughness, 0.34f, 0.58f);
             }
             else if (isMonkeyPillar)
             {
-                // Rich antiqued bronze-gold relief on the Monkey King Pillar
+                // Rich antiqued bronze-gold relief on the Pillar
                 baseColor = new Color(baseColor.r * 0.96f, baseColor.g * 0.84f, baseColor.b * 0.58f, baseColor.a);
                 metallic = Mathf.Max(metallic, 0.78f);
-                roughness = Mathf.Clamp(roughness * 0.65f, 0.28f, 0.55f);
+                roughness = hasMRTex ? 0.90f : Mathf.Clamp(roughness * 0.68f, 0.30f, 0.55f);
             }
             else if (isWarhorseHideOrLeather)
             {
                 // Organic horse hide/velvet/leather: dielectric with readable chestnut/bay muscle shading!
                 baseColor = new Color(
-                    Mathf.Clamp(baseColor.r * 1.34f + 0.06f, 0.16f, 1.0f),
-                    Mathf.Clamp(baseColor.g * 1.28f + 0.05f, 0.14f, 1.0f),
-                    Mathf.Clamp(baseColor.b * 1.24f + 0.05f, 0.13f, 1.0f),
+                    Mathf.Clamp(baseColor.r * 1.30f + 0.05f, 0.16f, 1.0f),
+                    Mathf.Clamp(baseColor.g * 1.24f + 0.04f, 0.14f, 1.0f),
+                    Mathf.Clamp(baseColor.b * 1.20f + 0.04f, 0.13f, 1.0f),
                     baseColor.a
                 );
                 metallic = 0.0f;
-                roughness = Mathf.Clamp(roughness, 0.48f, 0.70f);
+                roughness = hasMRTex ? 1.0f : Mathf.Clamp(roughness, 0.52f, 0.74f);
             }
 
             mat.SetColor(BaseColorId, baseColor);
@@ -293,7 +293,7 @@ namespace BladeRift.SF4
             mat.SetColor("_ImpactFlashColor", new Color(1.35f, 1.05f, 0.55f, 1f));
             mat.SetFloat("_ImpactFlash", 0f);
             mat.SetFloat("_ShadowWorldBlend", 0f);
-            mat.SetFloat("_PaladinArmorMode", isXuXiaoPlate ? 1.0f : (isXuXiaoSurcoat ? 2.0f : 0.0f));
+            mat.SetFloat("_PaladinArmorMode", 0.0f);
             mat.SetFloat("_PreserveOutwardNormal", isWarhorseOutward ? 1.0f : 0.0f);
             mat.SetFloat(IsStageId, isHero ? 0.0f : 1.0f);
             mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);

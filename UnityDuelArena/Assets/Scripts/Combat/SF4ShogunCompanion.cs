@@ -118,36 +118,46 @@ namespace BladeRift.SF4
             else if (Root != null && Root.activeInHierarchy) inkSmoke.Play(true);
         }
 
-        public static async Task<SF4ShogunCompanion> CreateAsync(Transform parent, int sideIndex, string glbPath)
+        public static async Task<SF4ShogunCompanion> CreateAsync(
+            Transform parent,
+            int sideIndex,
+            string glbPath,
+            GltfImport sharedGltf = null)
         {
-            if (string.IsNullOrEmpty(glbPath) || !File.Exists(glbPath)) return null;
+            if (sharedGltf == null && (string.IsNullOrEmpty(glbPath) || !File.Exists(glbPath))) return null;
 
             var root = new GameObject($"SF4_ShogunCompanion_{sideIndex}");
             root.transform.SetParent(parent, false);
             var modelHolder = new GameObject("Model");
             modelHolder.transform.SetParent(root.transform, false);
 
-            var matGen = new SF4GltfMaterialGenerator(isHero: true);
-            var gltf = new GltfImport(materialGenerator: matGen);
-            var settings = new ImportSettings
+            GltfImport gltf = sharedGltf;
+            bool ownsImport = false;
+            if (gltf == null)
             {
-                AnimationMethod = AnimationMethod.Legacy,
-                GenerateMipMaps = true,
-                AnisotropicFilterLevel = 4
-            };
-            byte[] bytes = await Task.Run(() => File.ReadAllBytes(glbPath));
-            bool ok = await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(glbPath)), settings);
-            if (!ok)
-            {
-                gltf.Dispose();
-                DestroySafe(root);
-                return null;
+                var matGen = new SF4GltfMaterialGenerator(isHero: true);
+                gltf = new GltfImport(materialGenerator: matGen);
+                ownsImport = true;
+                var settings = new ImportSettings
+                {
+                    AnimationMethod = AnimationMethod.Legacy,
+                    GenerateMipMaps = true,
+                    AnisotropicFilterLevel = 4
+                };
+                byte[] bytes = await Task.Run(() => File.ReadAllBytes(glbPath));
+                bool ok = await gltf.LoadGltfBinary(bytes, new Uri(Path.GetFullPath(glbPath)), settings);
+                if (!ok)
+                {
+                    gltf.Dispose();
+                    DestroySafe(root);
+                    return null;
+                }
             }
             var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = false };
             var instantiator = new GameObjectInstantiator(gltf, modelHolder.transform, null, instSettings);
             if (!await gltf.InstantiateMainSceneAsync(instantiator))
             {
-                gltf.Dispose();
+                if (ownsImport) gltf.Dispose();
                 DestroySafe(root);
                 return null;
             }
@@ -155,7 +165,7 @@ namespace BladeRift.SF4
             Animation anim = instantiator.SceneInstance?.LegacyAnimation ?? modelHolder.GetComponentInChildren<Animation>(true);
             AnimationClip[] clips = gltf.GetAnimationClips();
             var smoke = BuildInkSmoke(root.transform);
-            var comp = new SF4ShogunCompanion(root, modelHolder.transform, anim, smoke, gltf);
+            var comp = new SF4ShogunCompanion(root, modelHolder.transform, anim, smoke, ownsImport ? gltf : null);
             comp.InitializeRig(clips);
             return comp;
         }

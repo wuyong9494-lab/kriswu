@@ -65,7 +65,9 @@ final class WuMindViewTypeDepthTests: XCTestCase {
         assertShallowBody(WorkspaceLauncherHomeView.self, maxDepth: 36, maxMangledBytes: 10_000)
         assertShallowBody(WuMindWorkbenchView.self, maxDepth: 36, maxMangledBytes: 10_000)
         assertShallowBody(WuMindWorksView.self, maxDepth: 36, maxMangledBytes: 10_000)
+        #if BLADERIFT_STANDALONE
         assertShallowBody(DuelHomeView.self, maxDepth: 36, maxMangledBytes: 10_000)
+        #endif
     }
 
     func testWuMindWorkspaceAndLauncherLayoutCleanlyAtZeroAndPhoneSizes() throws {

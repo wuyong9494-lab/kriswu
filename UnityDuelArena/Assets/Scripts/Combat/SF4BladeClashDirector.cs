@@ -24,8 +24,8 @@ namespace BladeRift.SF4
 
     public sealed class SF4BladeClashDirector
     {
-        public const int ClashBindDurationTicks = 48;
-        public const int ClashCooldownTicksMax = 45;
+        public const int ClashBindDurationTicks = 14;
+        public const int ClashCooldownTicksMax = 90;
 
         private Vector3 prevTip0, prevBase0;
         private Vector3 prevTip1, prevBase1;
@@ -48,6 +48,31 @@ namespace BladeRift.SF4
         public int ClashRemainingTicks => activeBindTicks;
         public float GetTorsoPitchDeg(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)].x;
         public float GetTorsoYawTwistDeg(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)].y;
+
+        /// <summary>AI selects a fair RPS clash response midway through the 14f bind window.</summary>
+        public FighterInputState BuildAIClashInput(int aiDifficulty, int aiFacing, int aiPosture, uint seed)
+        {
+            var inp = new FighterInputState();
+            // Delay AI choice until after frame 5 of the 14f bind so it never looks instantaneous
+            if (activeBindTicks > 9) return inp;
+            int roll = (int)(seed % 100u);
+            if (aiDifficulty <= 0 && roll < 35) return inp; // Learning AI sometimes hesitates
+            int pick = (int)((seed >> 3) % 3u);
+            if (pick == 0 && aiPosture >= 220)
+            {
+                inp.weaponPressed = true;
+            }
+            else if (pick == 1)
+            {
+                inp.guardHeld = true;
+                inp.moveX = aiFacing;
+            }
+            else
+            {
+                inp.kickPressed = true;
+            }
+            return inp;
+        }
         public void ResetForRound()
         {
             hasPrevSegments = false;
@@ -119,7 +144,7 @@ namespace BladeRift.SF4
                     prevBase0, prevTip0, curBase0, curTip0,
                     prevBase1, prevTip1, curBase1, curTip1,
                     out Vector3 mid);
-                if (dist <= 0.36f)
+                if (dist <= 0.34f)
                 {
                     activeBindTicks = ClashBindDurationTicks;
                     cooldownTicks = ClashCooldownTicksMax;

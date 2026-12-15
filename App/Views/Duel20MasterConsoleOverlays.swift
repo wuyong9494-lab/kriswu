@@ -236,12 +236,12 @@ struct DuelLiveTouchStanceAnd2PPalette: View {
             if p2ControlMode == 1 && connectedGamepadCount == 0 && show2PTouchDeck {
                 HStack(spacing: 4) {
                     Text("2P \(p2Opt.nameZh)").font(.system(size: 9.5, weight: .black, design: .serif)).foregroundStyle(jade)
-                    p2DeckBtn("←") { onSendP2Action(-1, false, false, false, false) }
-                    p2DeckBtn("→") { onSendP2Action(1, false, false, false, false) }
-                    p2DeckBtn("斩") { onSendP2Action(0, true, false, false, false) }
-                    p2DeckBtn("破") { onSendP2Action(0, false, true, false, false) }
-                    p2DeckBtn("技") { onSendP2Action(0, false, false, false, true) }
-                    p2DeckBtn("防") { onSendP2Action(0, false, false, true, false) }
+                    p2HoldBtn("←", onPress: { onSendP2Action(-1, false, false, false, false) }, onRelease: { onSendP2Action(0, false, false, false, false) })
+                    p2HoldBtn("→", onPress: { onSendP2Action(1, false, false, false, false) }, onRelease: { onSendP2Action(0, false, false, false, false) })
+                    p2HoldBtn("斩", onPress: { onSendP2Action(0, true, false, false, false) }, onRelease: { onSendP2Action(0, false, false, false, false) })
+                    p2HoldBtn("破", onPress: { onSendP2Action(0, false, true, false, false) }, onRelease: { onSendP2Action(0, false, false, false, false) })
+                    p2HoldBtn("技", onPress: { onSendP2Action(0, false, false, false, true) }, onRelease: { onSendP2Action(0, false, false, false, false) })
+                    p2HoldBtn("防", onPress: { onSendP2Action(0, false, false, true, false) }, onRelease: { onSendP2Action(0, false, false, false, false) })
                     p2DeckBtn("变") {
                         DuelHapticsEngine.shared.play(.chargeLock, intensity: 0.80)
                         onStanceMorphP2()
@@ -253,10 +253,22 @@ struct DuelLiveTouchStanceAnd2PPalette: View {
             }
         }
     }
+    private func p2HoldBtn(_ label: String, onPress: @escaping () -> Void, onRelease: @escaping () -> Void) -> some View {
+        Text(label).font(.system(size: 11, weight: .black)).foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(jade.opacity(0.28), in: Capsule())
+            .overlay(Capsule().stroke(jade.opacity(0.60), lineWidth: 0.75))
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in onPress() }
+                    .onEnded { _ in onRelease() }
+            )
+    }
     private func p2DeckBtn(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).font(.system(size: 10, weight: .black)).foregroundStyle(.white)
-                .padding(.horizontal, 6.5).padding(.vertical, 4)
+            Text(label).font(.system(size: 11, weight: .black)).foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(jade.opacity(0.28), in: Capsule())
                 .overlay(Capsule().stroke(jade.opacity(0.60), lineWidth: 0.75))
         }

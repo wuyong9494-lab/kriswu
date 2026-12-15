@@ -839,7 +839,7 @@ namespace BladeRift.SF4
             {
                 RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
                 RenderSettings.customReflectionTexture = activeCubemap;
-                RenderSettings.reflectionIntensity = 1.60f;
+                RenderSettings.reflectionIntensity = 1.12f;
                 return;
             }
             SafeDestroy(activeCubemap);
@@ -919,7 +919,6 @@ namespace BladeRift.SF4
                             float eqV = Mathf.Clamp01(Mathf.Acos(Mathf.Clamp(dir.y, -1f, 1f)) / Mathf.PI);
                             int px = Mathf.Clamp((int)(eqU * (hdrW - 1)), 0, hdrW - 1);
                             int py = Mathf.Clamp((int)(eqV * (hdrH - 1)), 0, hdrH - 1);
-                            // Calibrated HDRI luminance + sky bounce so steel/lacquer gleam richly without blowing out white/gold armor!
                             c = hdrPixels[py * hdrW + px] * 1.45f + skyGrad * 0.20f;
                         }
                         else
@@ -938,7 +937,7 @@ namespace BladeRift.SF4
 
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.customReflectionTexture = activeCubemap;
-            RenderSettings.reflectionIntensity = 1.15f;
+            RenderSettings.reflectionIntensity = 1.12f;
         }
 
         private static Vector3 FaceUVToDir(CubemapFace face, float u, float v) => face switch

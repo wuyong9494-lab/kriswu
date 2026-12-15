@@ -117,7 +117,12 @@ namespace BladeRift.SF4
         public ProceduralChainRig GetChain(int side) => (side >= 0 && side < 2) ? chains[side] : null;
         public bool IsWarhorseChargeActive(int side) => side >= 0 && side < 2 && warhorseChargeTimer[side] > 0f;
 
-        public async Task PreloadForFightersAsync(SF4FighterController p1, SF4FighterController p2, string assetRoot, Func<bool> isCancelled = null)
+        public async Task PreloadForFightersAsync(
+            SF4FighterController p1,
+            SF4FighterController p2,
+            string assetRoot,
+            Func<bool> isCancelled = null,
+            Func<string, GltfImport> sharedGltfLookup = null)
         {
             ClearProps();
             int gen = preloadGeneration;
@@ -149,7 +154,8 @@ namespace BladeRift.SF4
                     case HeroId.WuYong:
                     {
                         string wuPath = FindFile(assetRoot, "DuelChar_wuYong.glb");
-                        var comp = await SF4ShogunCompanion.CreateAsync(transform, i, wuPath);
+                        GltfImport sharedWu = sharedGltfLookup != null ? sharedGltfLookup(wuPath) : null;
+                        var comp = await SF4ShogunCompanion.CreateAsync(transform, i, wuPath, sharedWu);
                         if (Cancelled())
                         {
                             comp?.Dispose();

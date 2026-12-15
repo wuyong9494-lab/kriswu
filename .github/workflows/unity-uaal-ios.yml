@@ -350,113 +350,11 @@ jobs:
           PY
           rm -f "$KEY"
 
-  check-unity-license:
-    name: 检查免费 Unity Personal 许可配置
+  archive-and-deliver-shiftreminder:
+    name: 纯 Swift 极速打包 ShiftReminder 并上传内外测 TestFlight
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_only_build != '') }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Verify UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD secrets are configured
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        run: |
-          MISSING=""
-          [ -z "${UNITY_LICENSE:-}" ] && MISSING="$MISSING UNITY_LICENSE"
-          [ -z "${UNITY_EMAIL:-}" ] && MISSING="$MISSING UNITY_EMAIL"
-          [ -z "${UNITY_PASSWORD:-}" ] && MISSING="$MISSING UNITY_PASSWORD"
-          if [ -n "$MISSING" ]; then
-            echo "::error::缺少 GameCI v4 免费个人版必需的仓库 Secrets:$MISSING 。请在 Settings -> Secrets -> Actions 补齐这三个 Secret（详见 UnityDuelArena/README.md）。"
-            exit 1
-          fi
-          echo "All 3 Unity Personal secrets detected (UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD)."
-
-  export-unity-ios-project:
-    name: Unity 2022.3 LTS 导出 iOS UnityFramework 工程
-    needs: check-unity-license
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          lfs: true
-
-      - name: Inject real private 4-hero 3D pack for Unity preflight verification
-        env:
-          PRIVATE_ASSETS_TOKEN: ${{ secrets.DUEL_PRIVATE_ASSETS_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ]; then
-            echo "::error::DUEL_PRIVATE_ASSETS_TOKEN secret is missing! Refusing to preflight/ship old placeholder characters."
-            exit 1
-          fi
-          AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
-          echo "::add-mask::$AUTH_B64"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
-          unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
-          find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
-            -exec cp -f {} App/Resources/DuelCharacters/ \;
-          rm -rf /tmp/duel-private-assets /tmp/duel-unpack
-          test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
-          test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
-          test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
-
-      - name: Verify pre-baked 3D VFX meshes & 8x8 flipbooks are present
-        run: |
-          ls -lh UnityDuelArena/Assets/Resources/VFX/Textures/ UnityDuelArena/Assets/Resources/VFX/Meshes/
-
-      - name: Cache Unity Library
-        uses: actions/cache@v4
-        with:
-          path: UnityDuelArena/Library
-          key: unity-sf4-ios-2022.3.55f1-${{ hashFiles('UnityDuelArena/Packages/manifest.json') }}
-          restore-keys: |
-            unity-sf4-ios-2022.3.55f1-
-
-      - name: Build Unity iOS UAAL Xcode project via free GameCI
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          projectPath: UnityDuelArena
-          unityVersion: 2022.3.55f1
-          targetPlatform: iOS
-          buildsPath: build
-          buildName: unity-ios
-          versioning: None
-          allowDirtyBuild: true
-          buildMethod: BladeRift.SF4.Editor.SF4iOSFrameworkBuilder.BuildiOSLibrary
-
-      - name: Fix Docker file ownership & verify exported Unity-iPhone.xcodeproj
-        run: |
-          set -euo pipefail
-          sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
-          PROJ="$(find build -maxdepth 4 -name 'Unity-iPhone.xcodeproj' -type d | head -n 1)"
-          if [ -z "$PROJ" ]; then
-            echo "::error::Unity export did not produce Unity-iPhone.xcodeproj under build/"
-            find build -maxdepth 4
-            exit 1
-          fi
-          EXPORT_ROOT="$(dirname "$PROJ")"
-          echo "Found exported Unity Xcode project at: $EXPORT_ROOT"
-          echo "EXPORT_ROOT=$EXPORT_ROOT" >> "$GITHUB_ENV"
-          ls -la "$EXPORT_ROOT"
-
-      - name: Upload exported Unity iOS Xcode project
-        uses: actions/upload-artifact@v4
-        with:
-          name: unity-ios-xcode-project
-          path: ${{ env.EXPORT_ROOT }}
-          retention-days: 3
-
-  compile-xcframework-and-deliver:
-    name: 子工程直编 UnityFramework 并合入 ShiftReminder 上传内外测
-    needs: export-unity-ios-project
     runs-on: macos-15
-    timeout-minutes: 85
+    timeout-minutes: 55
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
@@ -467,12 +365,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download exported Unity iOS Xcode project
-        uses: actions/download-artifact@v4
-        with:
-          name: unity-ios-xcode-project
-          path: build/unity-ios
-
       - name: Select Xcode 26 or newer
         run: |
           set -euo pipefail
@@ -481,138 +373,11 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
-      - name: Patch Unity-iPhone.xcodeproj for first-party subproject archiving (zero unsigned XCFramework)
+      - name: Generate Xcode project (lean pure-Swift ShiftReminder, zero Unity/Duel)
         run: |
           set -euo pipefail
-          find build/unity-ios -type f \( -name '*.sh' -o -name 'MapFileParser*' -o -name 'il2cpp' -o -name 'bee_backend' \) -exec chmod +x {} + || true
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-
-          pbx_path = Path("build/unity-ios/Unity-iPhone.xcodeproj/project.pbxproj")
-          text = pbx_path.read_text(encoding="utf-8")
-          team_id = os.environ.get("APPLE_TEAM_ID", "").strip()
-
-          def find_config_ids(target_comment: str):
-              m = re.search(rf"([A-F0-9]{{24}}) /\* Build configuration list for {re.escape(target_comment)} \*/ = \{{(.*?)\}};", text, re.S)
-              if not m:
-                  return []
-              return re.findall(r"([A-F0-9]{24}) /\* [^*]+ \*/,", m.group(2))
-
-          def set_settings_in_config(src: str, cfg_id: str, updates: dict[str, str]) -> str:
-              pat = re.compile(rf"({cfg_id} /\* [^*]+ \*/ = \{{\s*isa = XCBuildConfiguration;\s*buildSettings = \{{)(.*?)(\n\t\t\t\}};)", re.S)
-              m = pat.search(src)
-              if not m:
-                  return src
-              body = m.group(2)
-              for key, val in updates.items():
-                  kpat = re.compile(rf'(\n\t\t\t\t(?:"?{re.escape(key)}"?)\s*=\s*).*?;')
-                  formatted_key = f'"{key}"' if any(c in key for c in '[]-* ') else key
-                  formatted_val = f'"{val}"' if (val == "" or any(c in val for c in ' -/+$()')) else val
-                  if kpat.search(body):
-                      body = kpat.sub(rf'\g<1>{formatted_val};', body, count=1)
-                  else:
-                      body += f"\n\t\t\t\t{formatted_key} = {formatted_val};"
-              return src[:m.start()] + m.group(1) + body + m.group(3) + src[m.end():]
-
-          ufw_updates = {
-              "DEFINES_MODULE": "YES",
-              "PRODUCT_BUNDLE_IDENTIFIER": "com.unity3d.framework",
-              "ENABLE_BITCODE": "NO",
-              "BUILD_LIBRARY_FOR_DISTRIBUTION": "NO",
-              "SKIP_INSTALL": "YES",
-              "IPHONEOS_DEPLOYMENT_TARGET": "16.2",
-              "CODE_SIGN_STYLE": "Automatic",
-              "CODE_SIGN_IDENTITY": "Apple Development",
-              "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
-              "DEPLOYMENT_POSTPROCESSING": "YES",
-              "STRIP_INSTALLED_PRODUCT": "YES",
-              "COPY_PHASE_STRIP": "YES",
-              "STRIP_STYLE": "non-global",
-              "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
-          }
-          if team_id:
-              ufw_updates["DEVELOPMENT_TEAM"] = team_id
-
-          for cid in find_config_ids('PBXNativeTarget "UnityFramework"'):
-              text = set_settings_in_config(text, cid, ufw_updates)
-
-          for cid in find_config_ids('PBXNativeTarget "GameAssembly"'):
-              text = set_settings_in_config(text, cid, {
-                  "SKIP_INSTALL": "YES",
-                  "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
-              })
-
-          proj_updates = {
-              "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
-              "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "Apple Development",
-          }
-          if team_id:
-              proj_updates["DEVELOPMENT_TEAM"] = team_id
-          for cid in find_config_ids('PBXProject "Unity-iPhone"'):
-              text = set_settings_in_config(text, cid, proj_updates)
-
-          if "Data in Resources" not in text:
-              raise SystemExit("::error::UnityFramework Resources build phase missing Data folder!")
-          if "PrivacyInfo.xcprivacy in Resources" not in text:
-              raise SystemExit("::error::UnityFramework Resources build phase missing PrivacyInfo.xcprivacy!")
-
-          pbx_path.write_text(text, encoding="utf-8")
-          print("Patched Unity-iPhone.xcodeproj cleanly for first-party subproject archiving (SKIP_INSTALL=YES, dSYM ON, strip ON).")
-          PY
-
-      - name: Inject private 4-hero 3D pack into ShiftReminder bundle
-        env:
-          PRIVATE_ASSETS_TOKEN: ${{ secrets.DUEL_PRIVATE_ASSETS_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ]; then
-            echo "::error::DUEL_PRIVATE_ASSETS_TOKEN secret is missing! Refusing to bundle old placeholder characters."
-            exit 1
-          fi
-          AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
-          echo "::add-mask::$AUTH_B64"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
-          unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
-          find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
-            -exec cp -f {} App/Resources/DuelCharacters/ \;
-          rm -rf /tmp/duel-private-assets /tmp/duel-unpack
-          test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
-          test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
-          test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
-
-      - name: Wire Unity-iPhone.xcodeproj subproject (UnityFramework target) into project.yml and generate Xcode project
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("project.yml")
-          text = p.read_text(encoding="utf-8")
-          if "projectReferences:" not in text:
-              anchor = "\ntargets:\n"
-              if anchor not in text:
-                  raise SystemExit("Could not locate top-level targets: block in project.yml")
-              proj_ref = (
-                  "\nprojectReferences:\n"
-                  "  UnityProject:\n"
-                  "    path: build/unity-ios/Unity-iPhone.xcodeproj\n"
-                  "\ntargets:\n"
-              )
-              text = text.replace(anchor, proj_ref, 1)
-          needle = "      - target: TenderShareExtension\n        embed: true"
-          replacement = (
-              "      - target: TenderShareExtension\n"
-              "        embed: true\n"
-              "      - target: UnityProject/UnityFramework\n"
-              "        embed: true\n"
-              "        codeSign: true"
-          )
-          if needle not in text:
-              raise SystemExit("Could not locate ShiftReminder dependencies block in project.yml")
-          p.write_text(text.replace(needle, replacement, 1), encoding="utf-8")
-          PY
           command -v xcodegen >/dev/null || brew install xcodegen
+          python3 .github/scripts/build_identity.py
           xcodegen generate
 
       - name: Prepare Apple App Store Connect API credentials, clean old CI certs & allocate next 1.2 build number
@@ -642,7 +407,7 @@ jobs:
                   return json.loads(r.read())
           app_id = get("/v1/apps?filter[bundleId]=com.kriswu.shiftreminder")["data"][0]["id"]
           builds = get(f"/v1/builds?filter[app]={app_id}&sort=-uploadedDate&limit=20")["data"]
-          highest = 740
+          highest = 760
           for b in builds:
               try:
                   highest = max(highest, int(b["attributes"]["version"]))
@@ -654,7 +419,7 @@ jobs:
           echo "Allocated monotonic TestFlight build number: 1.2 ($NEXT_BUILD)"
           echo "TARGET_BUILD=$NEXT_BUILD" >> "$GITHUB_ENV"
 
-      - name: Archive & Upload Unity URP ShiftReminder Build to TestFlight
+      - name: Archive & Upload Lean Pure-Swift ShiftReminder Build to TestFlight
         if: ${{ (github.event_name == 'push' || inputs.upload_testflight) && env.APPLE_TEAM_ID != '' && env.ASC_KEY_ID != '' }}
         env:
           WUMIND_PRODUCTION_GATEWAY_URL: https://wumind-billing-gateway.wuyong9494.workers.dev
@@ -667,7 +432,7 @@ jobs:
             -configuration Release \
             WUMIND_PRODUCTION_GATEWAY_URL="$WUMIND_PRODUCTION_GATEWAY_URL" \
             -destination 'generic/platform=iOS' \
-            -archivePath build/ShiftReminder-Unity.xcarchive \
+            -archivePath build/ShiftReminder.xcarchive \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
@@ -680,39 +445,28 @@ jobs:
 
           python3 - <<'PY'
           import os, plistlib
-          archive_plist = "build/ShiftReminder-Unity.xcarchive/Info.plist"
+          archive_plist = "build/ShiftReminder.xcarchive/Info.plist"
           with open(archive_plist, "rb") as f:
               arc = plistlib.load(f)
           if "ApplicationProperties" not in arc:
-              raise SystemExit(f"::error::Archive is a Generic Xcode Archive (missing ApplicationProperties)! Check SKIP_INSTALL on subprojects. Keys={list(arc.keys())}")
-          app_plist = "build/ShiftReminder-Unity.xcarchive/Products/Applications/ShiftReminder.app/Info.plist"
+              raise SystemExit(f"::error::Archive is a Generic Xcode Archive (missing ApplicationProperties)! Keys={list(arc.keys())}")
+          app_plist = "build/ShiftReminder.xcarchive/Products/Applications/ShiftReminder.app/Info.plist"
           with open(app_plist, "rb") as f:
               info = plistlib.load(f)
           actual = info.get("WuMindGatewayURL")
           expected = os.environ["WUMIND_PRODUCTION_GATEWAY_URL"].strip()
           if actual != expected:
-              raise SystemExit(f"::error::Signed Unity app WuMindGatewayURL mismatch: actual={actual!r}, expected={expected!r}")
-          if not info.get("NSMotionUsageDescription"):
-              raise SystemExit("::error::Signed Unity app missing NSMotionUsageDescription (required for CoreMotion weak-link)!")
-          print(f"Verified iOS App Archive, WuMindGatewayURL={actual}, and NSMotionUsageDescription present.")
+              raise SystemExit(f"::error::Signed app WuMindGatewayURL mismatch: actual={actual!r}, expected={expected!r}")
+          print(f"Verified lean pure-Swift ShiftReminder archive and WuMindGatewayURL={actual}.")
           PY
 
-          APP_BUNDLE="build/ShiftReminder-Unity.xcarchive/Products/Applications/ShiftReminder.app"
+          APP_BUNDLE="build/ShiftReminder.xcarchive/Products/Applications/ShiftReminder.app"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
-          otool -L "$APP_BUNDLE/ShiftReminder" | grep -q '@rpath/UnityFramework.framework/UnityFramework' || { echo "::error::ShiftReminder binary did NOT link UnityFramework!"; exit 1; }
-          test -d "$APP_BUNDLE/Frameworks/UnityFramework.framework/Data" || { echo "::error::UnityFramework.framework/Data missing from archive!"; exit 1; }
-          test -s "$APP_BUNDLE/Frameworks/UnityFramework.framework/PrivacyInfo.xcprivacy" || { echo "::error::UnityFramework PrivacyInfo.xcprivacy missing!"; exit 1; }
-          test -d "build/ShiftReminder-Unity.xcarchive/dSYMs/UnityFramework.framework.dSYM" || { echo "::error::UnityFramework.framework.dSYM missing from xcarchive!"; exit 1; }
-          # Hard runtime crash-prevention check: verify SF4_ShadowMistDissolve shader is compiled in globalgamemanagers.assets!
-          grep -a -q "SF4_ShadowMistDissolve" "$APP_BUNDLE/Frameworks/UnityFramework.framework/Data/globalgamemanagers.assets" || {
-            echo "::error::BladeRift/URP/SF4_ShadowMistDissolve missing from compiled Unity Data/globalgamemanagers.assets! Refusing to upload crashy build!"
+          if [ -d "$APP_BUNDLE/Frameworks/UnityFramework.framework" ]; then
+            echo "::error::ShiftReminder should no longer embed UnityFramework (moved exclusively to BladeRift)!"
             exit 1
-          }
-          for glb in DuelChar_liuQuanwei_beast.glb DuelProp_MonkeyPillar.glb DuelProp_LegionChain.glb; do
-            find "$APP_BUNDLE" -name "$glb" -size +1k | grep -q . || { echo "::error::Required private asset $glb missing from signed archive!"; exit 1; }
-          done
-          ls -lh "$APP_BUNDLE/Frameworks/UnityFramework.framework/UnityFramework"
-          echo "Verified deep codesign, first-party UnityFramework linkage + dSYM + PrivacyInfo + compiled SF4_ShadowMistDissolve shader + private 4-hero GLBs."
+          fi
+          du -sh "$APP_BUNDLE"
 
           cat > ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -733,7 +487,7 @@ jobs:
           for attempt in 1 2 3; do
             echo "=== TestFlight upload attempt $attempt/3 (v1.2 build $TARGET_BUILD) ==="
             if xcodebuild -exportArchive \
-              -archivePath build/ShiftReminder-Unity.xcarchive \
+              -archivePath build/ShiftReminder.xcarchive \
               -exportOptionsPlist ExportOptions.plist \
               -exportPath build/export \
               -allowProvisioningUpdates \
@@ -746,8 +500,8 @@ jobs:
             echo "::warning::Upload attempt $attempt failed; waiting 30s before retry..."
             sleep 30
           done
-          test "$UPLOAD_OK" -eq 1 || { echo "::error::Failed to upload Unity URP build after 3 attempts"; exit 1; }
-          echo "::notice::Uploaded Unity URP ShiftReminder v1.2 ($TARGET_BUILD) to TestFlight!"
+          test "$UPLOAD_OK" -eq 1 || { echo "::error::Failed to upload ShiftReminder build after 3 attempts"; exit 1; }
+          echo "::notice::Uploaded pure-Swift ShiftReminder v1.2 ($TARGET_BUILD) to TestFlight!"
 
       - name: Wait for Apple processing, write Chinese What's New notes & publish to external testers
         if: ${{ (github.event_name == 'push' || inputs.upload_testflight) && env.APPLE_TEAM_ID != '' && env.ASC_KEY_ID != '' }}

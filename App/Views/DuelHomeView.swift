@@ -2274,7 +2274,6 @@ private struct DuelLobbyPrewarmModifier: ViewModifier {
         content
             .task {
                 if !usesOriginalWeapons {
-                    DuelMetal3Engine.shared.prewarmPipelinesAsync()
                     DuelOriginalSound.shared.prewarmAsync()
                     DuelAdaptiveBGM.shared.prewarmAsync()
                     DuelHapticsEngine.shared.prepare()

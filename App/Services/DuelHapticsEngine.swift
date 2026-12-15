@@ -1,15 +1,32 @@
 import CoreHaptics
+import GameController
 import QuartzCore
 import UIKit
 
+/// Sendable wrapper to hop a `GCController` reference from `@MainActor` to the serial CoreHaptics queue
+/// without triggering Swift 6 strict-concurrency diagnostics.
+private struct HapticsControllerBox: @unchecked Sendable {
+    let controller: GCController?
+}
+
 /// Dedicated serial CoreHaptics worker outside `@MainActor` so `CHHapticEngine.start()`,
 /// `sendParameters`, and `player.start()` NEVER block the UI thread on `hapticd` XPC IPC.
+/// Drives BOTH iPhone Taptic Engine and connected DualSense / Xbox / Backbone `GCDeviceHaptics`.
 private final class DuelCoreHapticsWorker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.wumind.duel.corehaptics", qos: .userInteractive)
+    private let supportsDeviceHaptics: Bool
     private var engine: CHHapticEngine?
     private var engineStarted = false
     private var isAppActive = true
     private var cachedPlayers: [DuelHapticsEngine.Pattern: CHHapticPatternPlayer] = [:]
+    private var controllerEngine: CHHapticEngine?
+    private var controllerEngineID: ObjectIdentifier?
+    private var controllerEngineStarted = false
+    private var cachedControllerPlayers: [DuelHapticsEngine.Pattern: CHHapticPatternPlayer] = [:]
+
+    init(supportsDeviceHaptics: Bool) {
+        self.supportsDeviceHaptics = supportsDeviceHaptics
+    }
 
     func setAppActive(_ active: Bool) {
         queue.async { [weak self] in
@@ -19,7 +36,10 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
                 self.engineStarted = false
                 self.cachedPlayers.removeAll()
                 self.engine?.stop(completionHandler: nil)
-            } else if self.engine != nil {
+                self.controllerEngineStarted = false
+                self.cachedControllerPlayers.removeAll()
+                self.controllerEngine?.stop(completionHandler: nil)
+            } else if self.supportsDeviceHaptics, self.engine != nil {
                 self.startEngineIfNeededLocked()
                 self.prewarmPlayersIfNeededLocked()
             }
@@ -28,16 +48,18 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
 
     func prepare() {
         queue.async { [weak self] in
-            guard let self, self.isAppActive else { return }
+            guard let self, self.isAppActive, self.supportsDeviceHaptics else { return }
             self.prepareEngineIfNeededLocked()
             self.startEngineIfNeededLocked()
             self.prewarmPlayersIfNeededLocked()
         }
     }
 
-    func play(_ pattern: DuelHapticsEngine.Pattern, scale: Float) {
+    func play(_ pattern: DuelHapticsEngine.Pattern, scale: Float, gamepad: HapticsControllerBox = HapticsControllerBox(controller: nil)) {
         queue.async { [weak self] in
             guard let self, self.isAppActive else { return }
+            self.playOnControllerLocked(gamepad.controller, pattern: pattern, scale: scale)
+            guard self.supportsDeviceHaptics else { return }
             self.prepareEngineIfNeededLocked()
             self.startEngineIfNeededLocked()
             guard let engine = self.engine, self.engineStarted else { return }
@@ -65,6 +87,80 @@ private final class DuelCoreHapticsWorker: @unchecked Sendable {
             } catch {
                 self.cachedPlayers.removeValue(forKey: pattern)
             }
+        }
+    }
+
+    private func playOnControllerLocked(_ gamepad: GCController?, pattern: DuelHapticsEngine.Pattern, scale: Float) {
+        guard let gamepad, let deviceHaptics = gamepad.haptics else {
+            if controllerEngine != nil {
+                controllerEngine?.stop(completionHandler: nil)
+                controllerEngine = nil
+                controllerEngineID = nil
+                controllerEngineStarted = false
+                cachedControllerPlayers.removeAll()
+            }
+            return
+        }
+        let padId = ObjectIdentifier(gamepad)
+        if controllerEngineID != padId || controllerEngine == nil {
+            controllerEngine?.stop(completionHandler: nil)
+            controllerEngine = nil
+            controllerEngineStarted = false
+            cachedControllerPlayers.removeAll()
+            let locality: GCHapticsLocality = deviceHaptics.supportedLocalities.contains(.handles)
+                ? .handles
+                : .default
+            if let created = deviceHaptics.createEngine(withLocality: locality) {
+                created.playsHapticsOnly = true
+                created.isAutoShutdownEnabled = true
+                created.stoppedHandler = { [weak self] _ in
+                    self?.queue.async { [weak self] in
+                        self?.controllerEngineStarted = false
+                        self?.cachedControllerPlayers.removeAll()
+                    }
+                }
+                created.resetHandler = { [weak self] in
+                    self?.queue.async { [weak self] in
+                        self?.controllerEngineStarted = false
+                        self?.cachedControllerPlayers.removeAll()
+                    }
+                }
+                controllerEngine = created
+                controllerEngineID = padId
+            }
+        }
+        guard let cEngine = controllerEngine else { return }
+        if !controllerEngineStarted {
+            do {
+                try cEngine.start()
+                controllerEngineStarted = true
+            } catch {
+                controllerEngineStarted = false
+                return
+            }
+        }
+        let dynamicIntensity = CHHapticDynamicParameter(
+            parameterID: .hapticIntensityControl,
+            value: max(0.25, min(1.0, scale)),
+            relativeTime: 0
+        )
+        if let cached = cachedControllerPlayers[pattern] {
+            do {
+                try? cached.stop(atTime: CHHapticTimeImmediate)
+                try cached.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
+                try cached.start(atTime: CHHapticTimeImmediate)
+                return
+            } catch {
+                cachedControllerPlayers.removeValue(forKey: pattern)
+            }
+        }
+        guard let player = DuelHapticsEngine.buildCoreHapticPlayer(pattern, engine: cEngine, scale: 1.0) else { return }
+        cachedControllerPlayers[pattern] = player
+        do {
+            try player.sendParameters([dynamicIntensity], atTime: CHHapticTimeImmediate)
+            try player.start(atTime: CHHapticTimeImmediate)
+        } catch {
+            cachedControllerPlayers.removeValue(forKey: pattern)
         }
     }
 
@@ -162,18 +258,18 @@ final class DuelHapticsEngine {
     private init() {
         let supported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
         self.supportsHaptics = supported
-        let coreWorker = supported ? DuelCoreHapticsWorker() : nil
+        let coreWorker = DuelCoreHapticsWorker(supportsDeviceHaptics: supported)
         self.worker = coreWorker
-        coreWorker?.setAppActive(UIApplication.shared.applicationState == .active)
+        coreWorker.setAppActive(UIApplication.shared.applicationState == .active)
         let center = NotificationCenter.default
         lifecycleTokens.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            coreWorker?.setAppActive(false)
+            coreWorker.setAppActive(false)
         })
         lifecycleTokens.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-            coreWorker?.setAppActive(false)
+            coreWorker.setAppActive(false)
         })
         lifecycleTokens.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            coreWorker?.setAppActive(true)
+            coreWorker.setAppActive(true)
         })
     }
 
@@ -213,9 +309,12 @@ final class DuelHapticsEngine {
         lastPlayTimestamp = now
         lastPlayPriority = prio
         let scale = max(0.2, min(1.0, intensity))
+        let hapticPad = GCController.controllers().first(where: { $0.haptics != nil })
         if let worker {
-            worker.play(pattern, scale: scale)
-            return
+            worker.play(pattern, scale: scale, gamepad: HapticsControllerBox(controller: hapticPad))
+            if supportsHaptics {
+                return
+            }
         }
         playFallback(pattern, scale: scale)
     }

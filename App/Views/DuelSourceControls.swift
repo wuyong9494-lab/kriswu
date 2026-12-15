@@ -727,8 +727,15 @@ final class DuelSourceControlsView: UIView {
         ]
         // The original touch zones are deliberately larger than the painted glyphs.
         let clampedTouchScale = max(0.85, min(1.25, actionTouchScale))
+        func clampedRect(_ candidate: CGRect, inside container: CGRect) -> CGRect {
+            let clamped = candidate.intersection(container)
+            return clamped.isNull ? candidate : clamped
+        }
         func scaledZone(center: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
-            rect(center: center, width: width * clampedTouchScale, height: height * clampedTouchScale)
+            clampedRect(
+                rect(center: center, width: width * clampedTouchScale, height: height * clampedTouchScale),
+                inside: bounds
+            )
         }
         let zones: [Action: CGRect] = [
             .weapon: scaledZone(center: offset(154.5, 50.75), width: 314, height: 296),
@@ -737,14 +744,31 @@ final class DuelSourceControlsView: UIView {
             .shadow: scaledZone(center: offset(-152.75, 48.75), width: 315.5, height: 297.5)
         ]
         // Ghost of Tsushima right-thumb Deflect (御/识破) medallion + ergonomic Impact (破势) & Stance (变式) arc seals
-        let deflectFrame = rect(center: offset(-225, -186), width: 178, height: 178)
-        let deflectTouch = scaledZone(center: offset(-235, -194), width: 235, height: 235)
-        let impactFrame = rect(center: offset(-225, 198), width: 122, height: 122)
-        let impactTouch = scaledZone(center: offset(-228, 200), width: 172, height: 172)
-        let stanceFrame = rect(center: offset(192, 202), width: 122, height: 122)
-        let stanceTouch = scaledZone(center: offset(195, 204), width: 172, height: 172)
+        // Enforce Apple HIG >=44pt visual & hit diameter across all iPhone/iPad safe areas and keep inside safe bounds.
+        func higSealRect(center: CGPoint, designDiameter: CGFloat, minPoints: CGFloat) -> CGRect {
+            let d = max(minPoints, designDiameter * s)
+            let half = d * 0.5
+            let cx = min(max(center.x, safe.minX + half), safe.maxX - half)
+            let cy = min(max(center.y, safe.minY + half), safe.maxY - half)
+            return CGRect(x: cx - half, y: cy - half, width: d, height: d)
+        }
+        let deflectFrame = higSealRect(center: offset(-232, -186), designDiameter: 186, minPoints: 48)
+        let deflectTouch = clampedRect(
+            deflectFrame.insetBy(dx: -8 * clampedTouchScale, dy: -8 * clampedTouchScale),
+            inside: bounds
+        )
+        let impactFrame = higSealRect(center: offset(-234, 212), designDiameter: 146, minPoints: 44)
+        let impactTouch = clampedRect(
+            impactFrame.insetBy(dx: -7 * clampedTouchScale, dy: -7 * clampedTouchScale),
+            inside: bounds
+        )
+        let stanceFrame = higSealRect(center: offset(214, 212), designDiameter: 146, minPoints: 44)
+        let stanceTouch = clampedRect(
+            stanceFrame.insetBy(dx: -7 * clampedTouchScale, dy: -7 * clampedTouchScale),
+            inside: bounds
+        )
         return Layout(scale: s, joystick: rect(center: left, width: 500, height: 500),
-                      joystickTouch: rect(center: left, width: 700, height: 700),
+                      joystickTouch: clampedRect(rect(center: left, width: 700, height: 700), inside: bounds),
                       actions: frames, actionTouch: zones,
                       deflect: deflectFrame, deflectTouch: deflectTouch,
                       impact: impactFrame, impactTouch: impactTouch,

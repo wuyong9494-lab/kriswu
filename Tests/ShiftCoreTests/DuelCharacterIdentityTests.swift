@@ -11,16 +11,16 @@ final class DuelCharacterIdentityTests: XCTestCase {
     }
     private let expected: [Expected] = [
         .init(identity: .blackBlades, hero: .ember, profileID: "sun_triad", setID: "H17",
-            role: "黑色双刀", name: "孙登", head: "Sun_Personal_Head", body: "arm__prc_43",
+            role: "黑色双刀", name: "玄猿", head: "Sun_Personal_Head", body: "arm__prc_43",
             weaponTitle: "黑色双刀", weapons: ["wpn__ninjato_01_06"]),
         .init(identity: .serpent, hero: .liu, profileID: "liu_serpent", setID: "D13",
-            role: "蛇王", name: "刘泉纬", head: "Liu_Personal_Head", body: "arm__agl_41",
+            role: "蛇王", name: "幽冥", head: "Liu_Personal_Head", body: "arm__agl_41",
             weaponTitle: "毒牙双钩", weapons: ["wpn__shuangou_01_04"]),
         .init(identity: .erlang, hero: .wuYong, profileID: "wuyong_erlang", setID: "D15",
-            role: "二郎神", name: "吴庸", head: "WuYong_Personal_Head", body: "arm__agl_44",
+            role: "二郎神", name: "墨锋", head: "WuYong_Personal_Head", body: "arm__agl_44",
             weaponTitle: "天律长枪", weapons: ["wpn__agl_spear_01_01"]),
         .init(identity: .founder, hero: .gale, profileID: "xuxiao_founder", setID: "D20",
-            role: "嬴政", name: "徐骁", head: "XuXiao_Personal_Head", body: "arm__agl_49",
+            role: "嬴政", name: "赤霄", head: "XuXiao_Personal_Head", body: "arm__agl_49",
             weaponTitle: "帝国御拳", weapons: ["wpn__imperial_gloves_01_01", "wpn__imperial_gloves_01_01a"])
     ]
 
@@ -221,7 +221,7 @@ final class DuelCharacterIdentityTests: XCTestCase {
         }
         let legacy = DuelWeaponTestFixtures.catalog()
         XCTAssertNoThrow(try legacy.validate())
-        XCTAssertEqual(legacy.profiles.map(\.title), ["孙登", "刘泉纬"])
+        XCTAssertEqual(legacy.profiles.map(\.title), ["玄猿", "幽冥"])
         XCTAssertEqual(legacy.profiles.map(\.weaponTitle), ["武士刀", "双锤"])
         XCTAssertEqual(Choice.available(in: legacy), [.sun, .liu])
         XCTAssertEqual(Choice.availableIntended(in: legacy), [])

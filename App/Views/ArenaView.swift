@@ -108,8 +108,8 @@ enum ArenaOrientation {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             guard scene.session.role == .windowApplication else { continue }
             for window in scene.windows {
-                // Skip hidden windows & Unity's takeover UIWindow so UIKit never asserts on a detached Unity VC!
-                if window.isHidden || DuelUnityRuntime.isUnityWindowStatic(window) { continue }
+                // Skip hidden windows & external engine windows so UIKit never asserts on detached VCs.
+                if window.isHidden || NSStringFromClass(type(of: window)).contains("Unity") { continue }
                 var controller = window.rootViewController
                 while let current = controller {
                     current.setNeedsUpdateOfSupportedInterfaceOrientations()

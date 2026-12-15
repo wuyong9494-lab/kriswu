@@ -27,12 +27,23 @@ final class DuelPeripheralInput {
         case xbox
         case mfi
 
+        @MainActor
         var quickHintLine: String {
+            let modern = DuelControlPreferences.shared.controlStyle == .modern
             switch self {
             case .none: return ""
-            case .playStation: return "手柄已连 · □斩 △影 ○暗器 ✕踢 L1防/识破 R1投技 L2+R2奥义"
-            case .xbox: return "手柄已连 · X斩 Y影 B暗器 A踢 LB防/识破 RB投技 LT+RT奥义"
-            case .mfi: return "MFi手柄已连 · X斩 Y影 B暗器 A踢 L1防/识破 R1投技"
+            case .playStation:
+                return modern
+                    ? "手柄(现代) · □斩 △影 ○暗器 ✕踢 L1防/识破 R1一键必杀 L2连段辅助 R2破势"
+                    : "手柄(经典) · □斩 △影 ○暗器 ✕踢 L1防/识破 R1投技 L2+R2破势"
+            case .xbox:
+                return modern
+                    ? "手柄(现代) · X斩 Y影 B暗器 A踢 LB防/识破 RB一键必杀 LT连段辅助 RT破势"
+                    : "手柄(经典) · X斩 Y影 B暗器 A踢 LB防/识破 RB投技 LT+RT破势"
+            case .mfi:
+                return modern
+                    ? "MFi(现代) · X斩 Y影 B暗器 A踢 L1防/识破 R1必杀 L2辅助 R2破势"
+                    : "MFi(经典) · X斩 Y影 B暗器 A踢 L1防/识破 R1投技"
             }
         }
     }
@@ -305,13 +316,14 @@ y = 0
             let impactHeld: Bool
             let modernSpecialHeld: Bool
             if style == .modern {
+                if p.buttonX.isPressed { actions.insert(.weapon) }
+                if p.buttonA.isPressed { actions.insert(.kick) }
+                if p.buttonB.isPressed { actions.insert(.ranged) }
+                if p.buttonY.isPressed { actions.insert(.shadow) }
+                guardPressed = p.leftShoulder.isPressed
                 assistHeld = p.leftTrigger.value > 0.22
-                impactHeld = p.leftShoulder.isPressed
                 modernSpecialHeld = p.rightShoulder.isPressed
-                guardPressed = p.rightTrigger.value > 0.22
-                if p.buttonY.isPressed || p.buttonB.isPressed { actions.insert(.weapon) }
-                if p.buttonX.isPressed { actions.insert(.kick) }
-                if p.buttonA.isPressed { actions.insert(.ranged) }
+                impactHeld = p.rightTrigger.value > 0.22
             } else {
                 if isPressed(prefs.gamepadWeaponButton, on: p) { actions.insert(.weapon) }
                 if isPressed(prefs.gamepadKickButton, on: p) { actions.insert(.kick) }
@@ -323,7 +335,9 @@ y = 0
                 impactHeld = (p.leftTrigger.value > 0.22 && p.rightTrigger.value > 0.22)
                 modernSpecialHeld = false
             }
-            let throwPressed = isPressed(prefs.gamepadThrowButton, on: p)
+            let throwPressed: Bool = (style == .modern)
+                ? (p.buttonX.isPressed && p.buttonA.isPressed)
+                : isPressed(prefs.gamepadThrowButton, on: p)
             if throwPressed {
                 if running, active, canAccept?() == true, !blocked.contains(key), throwHeld.insert(key).inserted {
                     onQuickThrow?()

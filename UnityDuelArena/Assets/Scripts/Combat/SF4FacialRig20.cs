@@ -46,7 +46,7 @@ namespace BladeRift.SF4
             foreach (Transform t in modelRoot.GetComponentsInChildren<Transform>(true))
             {
                 string n = t.name.ToLowerInvariant();
-                if (jawBone == null && n.Contains("jaw_1")) { jawBone = t; count++; continue; }
+                if (jawBone == null && (n == "jaw" || n.Contains("jaw_1") || n.EndsWith("_jaw"))) { jawBone = t; count++; continue; }
                 if (upperLidL == null && (n == "l_eyelid_gsj" || (n.StartsWith("l_") && n.Contains("eyelid") && !n.Contains("_b_")))) { upperLidL = t; count++; continue; }
                 if (upperLidR == null && (n == "r_eyelid_gsj" || (n.StartsWith("r_") && n.Contains("eyelid") && !n.Contains("_b_")))) { upperLidR = t; count++; continue; }
                 if (lowerLidL == null && n.StartsWith("l_") && n.Contains("_b_eyelid")) { lowerLidL = t; count++; continue; }

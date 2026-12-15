@@ -148,6 +148,7 @@ namespace BladeRift.SF4
         public bool hitsDowned;      // OTG capable
         public bool isHigh;
         public bool isLow;
+        public bool isOverhead;
 
         public int TotalDuration => startup + active + recovery;
         public bool IsKick => SF4HeroCatalog.IsKickMove(move);
@@ -199,9 +200,9 @@ namespace BladeRift.SF4
         public static string UltimateBanner(HeroId hero) => hero switch
         {
             HeroId.WuYong => "奥义 · 瞬狱杀！",
-            HeroId.XuXiao => "奥义 · 军团裁决！",
-            HeroId.SunDeng => "奥义 · 擎天金箍！",
-            HeroId.LiuQuanwei => "奥义 · 虚空噬灭！",
+            HeroId.XuXiao => "奥义 · 破军裁决！",
+            HeroId.SunDeng => "奥义 · 擎天镇岳！",
+            HeroId.LiuQuanwei => "奥义 · 幽冥噬灭！",
             _ => "终极奥义！"
         };
 
@@ -209,7 +210,7 @@ namespace BladeRift.SF4
         {
             MoveId.ShogunFierce => "影技 · 恶鬼突刺！",
             MoveId.ShogunDespotism => "影技 · 霸道镇压！",
-            MoveId.LegionShadowForward => "影技 · 哀歌重斩！",
+            MoveId.LegionShadowForward => "影技 · 破军重斩！",
             MoveId.LegionShadowDown => "影技 · 裂地裁决！",
             MoveId.MonkeyHeavenlyPillar => "影技 · 天柱镇压！",
             MoveId.EmperorTransform => "暗影兽化 · 觉醒！",
@@ -272,11 +273,11 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Authentic 60Hz Shadow Fight 4 calibrated frame data:
-        /// - Accounts for remaining `(active - 1)` frames on first-active-frame contact so on-hit advantage is genuinely
-        ///   positive (+6f Jab -> Cross, +7f Cross -> Finisher) and safe pokes (Jab/Kick) are -2f safe on block!
-        /// - Continuous forward lunge windows so mid-range swings naturally step into contact.
-        /// - Full hyper-armor & invulnerability frames for Legion, Shogun, Beast, Rolls, and Ultimates.
+        /// Authentic 60Hz competitive weapon-duel frame data differentiated across all 4 Eastern martial archetypes:
+        /// - Mofeng (WuYong): swift iaido precision (10f Jab / 12f Cross / high blade-tip punish).
+        /// - Chixiao (XuXiao): heavy armored greatsword (14f Jab / 16f Cross / heavy armor + guard shred).
+        /// - Xuanyuan (SunDeng): long-range agile staff (12f Jab / 14f Cross / vertical spacing & anti-air).
+        /// - Youming (LiuQuanwei): rushdown dual-form (9f human / 11f beast / multi-hit pressure).
         /// </summary>
         public static MoveFrameData FrameData(HeroId hero, MoveId move, bool isBeastForm = false, int chargeTicks = 0)
         {
@@ -285,68 +286,97 @@ namespace BladeRift.SF4
             {
                 case MoveId.Jab:
                 {
-                    int st = (hero == HeroId.LiuQuanwei && !isBeastForm) ? 12 : 14;
-                    int act = 7;
-                    int rec = 21;
-                    // On first active frame, remaining recovery = (act - 1) + rec = 27t; stun 33t -> +6f true on-hit, block 25t -> -2f safe!
+                    int st = hero switch
+                    {
+                        HeroId.LiuQuanwei => isBeastForm ? 11 : 9,
+                        HeroId.WuYong => 10,
+                        HeroId.SunDeng => 12,
+                        HeroId.XuXiao => 14,
+                        _ => 12
+                    };
+                    int act = hero == HeroId.XuXiao ? 8 : 6;
+                    int rec = hero == HeroId.XuXiao ? 22 : (hero == HeroId.LiuQuanwei ? 18 : 20);
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        damage = isBeastForm ? 265 : 240, hitStop = 6,
+                        damage = hero == HeroId.XuXiao ? 275 : (isBeastForm ? 260 : 235), hitStop = 6,
                         stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 2, hitCount = 1,
-                        knockback = 0.48f, armorStart = -1, armorEnd = -1,
-                        lungeSpeed = hero == HeroId.WuYong ? 1.85f : 1.35f, lungeStartTick = 4, lungeEndTick = st + 3
+                        knockback = hero == HeroId.XuXiao ? 0.58f : 0.46f, armorStart = -1, armorEnd = -1,
+                        lungeSpeed = hero == HeroId.WuYong ? 1.85f : (hero == HeroId.XuXiao ? 1.25f : 1.45f), lungeStartTick = 4, lungeEndTick = st + 3
                     };
                 }
                 case MoveId.Cross:
                 {
-                    int st = 15, act = 8, rec = 23;
-                    // Remaining = 30t -> stun 37t (+7f on hit, links cleanly into Finisher!), block 27t (-3f safe!)
+                    int st = hero switch
+                    {
+                        HeroId.LiuQuanwei => isBeastForm ? 13 : 11,
+                        HeroId.WuYong => 12,
+                        HeroId.SunDeng => 14,
+                        HeroId.XuXiao => 16,
+                        _ => 14
+                    };
+                    int act = hero == HeroId.XuXiao ? 9 : 7;
+                    int rec = hero == HeroId.XuXiao ? 24 : 21;
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        damage = isBeastForm ? 330 : 295, hitStop = 7,
+                        damage = hero == HeroId.XuXiao ? 335 : (isBeastForm ? 320 : 290), hitStop = 7,
                         stunTicks = (act - 1) + rec + 7, blockStunTicks = (act - 1) + rec - 3, hitCount = 1,
-                        knockback = 0.65f, armorStart = -1, armorEnd = -1,
-                        lungeSpeed = 1.95f, lungeStartTick = 4, lungeEndTick = st + 4
+                        knockback = hero == HeroId.XuXiao ? 0.78f : 0.62f, armorStart = -1, armorEnd = -1,
+                        lungeSpeed = 1.90f, lungeStartTick = 4, lungeEndTick = st + 4
                     };
                 }
                 case MoveId.Finisher:
                 {
-                    int st = 19, act = 9, rec = 30;
+                    int st = hero switch
+                    {
+                        HeroId.LiuQuanwei => 16,
+                        HeroId.WuYong => 16,
+                        HeroId.SunDeng => 18,
+                        HeroId.XuXiao => 20,
+                        _ => 18
+                    };
+                    int act = 9, rec = hero == HeroId.XuXiao ? 31 : 28;
                     int hits = (hero == HeroId.LiuQuanwei && isBeastForm) ? 2 : 1;
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        damage = hits > 1 ? 260 : 450, hitStop = 9,
+                        damage = hits > 1 ? 255 : (hero == HeroId.XuXiao ? 485 : 440), hitStop = 9,
                         stunTicks = (act - 1) + rec + 8, blockStunTicks = (act - 1) + rec - 10, hitCount = hits,
                         knockback = 1.48f, armorStart = -1, armorEnd = -1,
-                        lungeSpeed = 2.35f, lungeStartTick = 5, lungeEndTick = st + 5,
+                        lungeSpeed = 2.30f, lungeStartTick = 5, lungeEndTick = st + 5,
                         knocksDown = true
                     };
                 }
                 case MoveId.Heavy:
                 {
-                    int st = fullIaido ? 17 : (hero == HeroId.XuXiao ? 25 : (hero == HeroId.LiuQuanwei && isBeastForm ? 21 : 23));
+                    int st = fullIaido ? 17 : (hero == HeroId.XuXiao ? 24 : (hero == HeroId.LiuQuanwei && isBeastForm ? 20 : 22));
                     int act = 10;
                     int rec = 34;
                     bool hasArmor = hero == HeroId.XuXiao || hero == HeroId.LiuQuanwei || fullIaido;
-                    float lunge = hero == HeroId.SunDeng ? 4.40f : (hero == HeroId.LiuQuanwei ? 3.25f : 2.65f);
+                    float lunge = hero == HeroId.SunDeng ? 4.20f : (hero == HeroId.LiuQuanwei ? 3.15f : 2.55f);
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        damage = fullIaido ? 690 : (hero == HeroId.XuXiao ? 540 : 510),
+                        damage = fullIaido ? 690 : (hero == HeroId.XuXiao ? 555 : 510),
                         hitStop = 11, stunTicks = (act - 1) + rec + 10, blockStunTicks = 18, hitCount = 1,
                         knockback = 1.72f,
                         armorStart = hasArmor ? 7 : -1, armorEnd = hasArmor ? st + 4 : -1,
                         lungeSpeed = lunge, lungeStartTick = 5, lungeEndTick = st + 6,
                         knocksDown = true, breaksBlock = fullIaido,
-                        isHigh = false
+                        isHigh = false, isOverhead = true
                     };
                 }
                 case MoveId.WeaponForward:
                 {
-                    int st = (hero == HeroId.LiuQuanwei && !isBeastForm) ? 14 : 16;
+                    int st = hero switch
+                    {
+                        HeroId.LiuQuanwei => isBeastForm ? 15 : 13,
+                        HeroId.WuYong => 14,
+                        HeroId.SunDeng => 15,
+                        HeroId.XuXiao => 17,
+                        _ => 16
+                    };
                     int hits = hero == HeroId.WuYong ? 1 : (hero == HeroId.LiuQuanwei && isBeastForm ? 3 : 2);
                     int act = hits == 1 ? 10 : (hits == 2 ? 14 : 18);
                     int rec = 28;
@@ -354,19 +384,17 @@ namespace BladeRift.SF4
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,
-                        // Wu Yong WeaponForward is the signature Impale-Lift-Throw starter (扎穿人摔到另一边);
-                        // initial skewer applies starter damage and hands off opposite-side slam + knockdown to ActiveImpaleState!
                         damage = hero == HeroId.WuYong ? 245 : (hits == 2 ? 235 : 175),
                         hitStop = 8, stunTicks = (act - 1) + rec + 6, blockStunTicks = (act - 1) + rec - 9, hitCount = hits,
                         knockback = hero == HeroId.WuYong ? 0.25f : 1.05f,
                         armorStart = armored ? 6 : -1, armorEnd = armored ? st + 6 : -1,
-                        lungeSpeed = hero == HeroId.WuYong ? 3.85f : 3.25f, lungeStartTick = 4, lungeEndTick = st + act - 2,
+                        lungeSpeed = hero == HeroId.WuYong ? 3.75f : 3.15f, lungeStartTick = 4, lungeEndTick = st + act - 2,
                         knocksDown = false
                     };
                 }
                 case MoveId.WeaponUp:
                 {
-                    int st = 16, act = 9, rec = 27;
+                    int st = 15, act = 9, rec = 27;
                     return new MoveFrameData
                     {
                         move = move, startup = st, active = act, recovery = rec,

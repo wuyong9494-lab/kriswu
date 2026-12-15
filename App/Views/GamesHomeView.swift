@@ -10,36 +10,18 @@ enum GameProfile {
     }
 }
 
-/// 小游戏：沉浸式三合一游戏门面（支持从首页直达或从标签栏进入）
+/// 小游戏：沉浸式休闲双游门面（支持从首页直达或从标签栏进入；3D 动作格斗已独立分拆至 BladeRift 商业包）
 struct GamesHomeView: View {
     var onReturnHome: (() -> Void)? = nil
 
     /// 勇者乱斗的大厅是全屏横着的
     @State private var showingArena = false
-    @State private var showingDuel = false
-    #if L12_INTERNAL_PREVIEW
-    @State private var showingXuPractice = false
-    @State private var xuPracticeOrientationID = UUID()
-    #endif
-    // Own landscape across the complete fighter flow, not individual child views.
-    @State private var duelOrientationID = UUID()
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: DS.Space.m) {
                 hubHeader
-
-                // 旗舰主推：是兄弟就来啃我 3D 动作格斗
-                Button {
-                    Haptics.tap()
-                    ArenaOrientation.hold(duelOrientationID)
-                    showingDuel = true
-                } label: {
-                    featuredDuelCard
-                }
-                .buttonStyle(PressableStyle())
-                .accessibilityIdentifier("duel.enter")
 
                 // 多人战术乱斗：勇者乱斗
                 Button {
@@ -81,37 +63,6 @@ struct GamesHomeView: View {
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityIdentifier("games.tiles")
-
-                #if L12_INTERNAL_PREVIEW
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    Text("内部测试")
-                        .font(DS.Font.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
-                    Button {
-                        guard !showingDuel && !showingArena && !showingXuPractice else { return }
-                        ArenaOrientation.hold(xuPracticeOrientationID)
-                        showingXuPractice = true
-                    } label: {
-                        HStack(spacing: DS.Space.s) {
-                            IconBadge(icon: "figure.fencing", color: DS.Palette.vivid[3], size: 36)
-                            VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                                Text("徐骁 · 替代练习版").font(DS.Font.headline).foregroundStyle(.primary)
-                                Text("示意人物、重建规则；缺少正式资源，仅单机练习")
-                                    .font(DS.Font.caption).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                        .padding(DS.Space.m)
-                        .background(DS.Palette.surface, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityIdentifier("games.xuxiao.practice.enter")
-                }
-                .padding(.top, DS.Space.xs)
-                #endif
             }
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.m)
@@ -138,17 +89,6 @@ struct GamesHomeView: View {
                 }
             }
         }
-        // RootView owns a custom safe-area tab bar, not a SwiftUI TabView.
-        // A navigation push cannot hide it. Keep the entire fighter flow in
-        // its own presentation above the app shell, including the lobby.
-        .fullScreenCover(isPresented: $showingDuel, onDismiss: {
-            ArenaOrientation.release(duelOrientationID)
-        }) { DuelHomeView() }
-        #if L12_INTERNAL_PREVIEW
-        .fullScreenCover(isPresented: $showingXuPractice, onDismiss: {
-            ArenaOrientation.release(xuPracticeOrientationID)
-        }) { DuelXuXiaoPracticeView() }
-        #endif
         .fullScreenCover(isPresented: $showingArena) {
             ArenaHomeView(threeHeroSample: ProcessInfo.processInfo.arguments.contains("-demo") &&
                           UserDefaults.standard.bool(forKey: "arena.captureFlow"))
@@ -187,157 +127,6 @@ struct GamesHomeView: View {
             )
         }
         .padding(.horizontal, 2)
-    }
-
-    // MARK: - 旗舰主推卡：是兄弟就来啃我
-
-    private var featuredDuelCard: some View {
-        let gold = Color(red: 0.98, green: 0.80, blue: 0.40)
-        let ice = Color(red: 0.44, green: 0.84, blue: 1.0)
-        let heroRoster: [(name: String, title: String, color: Color)] = [
-            ("吴庸", "瞬狱杀", Color(red: 0.38, green: 0.82, blue: 1.0)),
-            ("徐骁", "铁链战马", Color(red: 0.56, green: 0.86, blue: 0.96)),
-            ("孙登", "擎天金箍", Color(red: 0.98, green: 0.78, blue: 0.32)),
-            ("刘泉纬", "暗影君威", Color(red: 0.82, green: 0.52, blue: 1.0)),
-        ]
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Image("GameIconKenwo")
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .frame(width: 58, height: 58)
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [gold.opacity(0.90), ice.opacity(0.45)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.5
-                            )
-                    )
-                    .shadow(color: Color.black.opacity(0.48), radius: 8, x: 0, y: 4)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("3D 动作格斗 · 暗影武录")
-                            .font(.system(size: 10, weight: .heavy, design: .rounded))
-                            .kerning(0.8)
-                            .foregroundStyle(gold)
-                        Text("FLAGSHIP")
-                            .font(.system(size: 9, weight: .black, design: .rounded))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(gold, in: Capsule())
-                            .foregroundStyle(Color(red: 0.08, green: 0.06, blue: 0.04))
-                    }
-                    Text("是兄弟就来啃我")
-                        .font(.title2.weight(.heavy))
-                        .foregroundStyle(.white)
-                        .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 1)
-                    Text("暗影二段大招 · 开场战马演出 · 面对面与手柄投屏")
-                        .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.88))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-            }
-
-            // 4 位武者铭牌条
-            HStack(spacing: 6) {
-                ForEach(heroRoster, id: \.name) { hero in
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(hero.color)
-                            .frame(width: 6, height: 6)
-                        Text(hero.name)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.black.opacity(0.36), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(hero.color.opacity(0.45), lineWidth: 0.8)
-                    )
-                }
-            }
-
-            // 底部特性标签 + 锻金进入按钮
-            HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 8) {
-                    Label("60FPS", systemImage: "gauge.with.dots.needle.67percent")
-                    Label("手柄 / 投屏", systemImage: "tv")
-                }
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.white.opacity(0.88))
-                .shadow(color: Color.black.opacity(0.4), radius: 2, x: 0, y: 1)
-
-                Spacer(minLength: 6)
-
-                HStack(spacing: 5) {
-                    Text("开始对决")
-                        .font(.caption.weight(.heavy))
-                    Image(systemName: "arrow.right")
-                        .font(.caption.weight(.bold))
-                }
-                .foregroundStyle(Color(red: 0.08, green: 0.06, blue: 0.03))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(
-                    LinearGradient(
-                        colors: [Color(red: 1.0, green: 0.86, blue: 0.48), gold],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: Capsule()
-                )
-                .shadow(color: gold.opacity(0.42), radius: 8, x: 0, y: 3)
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 196 : 176, alignment: .leading)
-        .background {
-            ZStack {
-                Image("GameBgKenwo")
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                LinearGradient(
-                    stops: [
-                        .init(color: Color(red: 0.05, green: 0.06, blue: 0.13).opacity(0.72), location: 0.0),
-                        .init(color: Color(red: 0.05, green: 0.06, blue: 0.13).opacity(0.40), location: 0.56),
-                        .init(color: Color.black.opacity(0.16), location: 1.0),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.42)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-            .allowsHitTesting(false)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [gold.opacity(0.72), ice.opacity(0.35), Color.white.opacity(0.14)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.3
-                )
-        )
-        .shadow(color: Color(red: 0.06, green: 0.10, blue: 0.28).opacity(0.42), radius: 16, x: 0, y: 8)
     }
 
     // MARK: - 高级主题背景图 + 独立图标游戏卡片

@@ -2645,7 +2645,7 @@ private struct DuelMatchContent: View {
             if useUnity {
                 DuelUnityArenaHostView(
                     setup: session.setup,
-                    tvCast60Mode: DuelControlPreferences.shared.tvProjectionBoost
+                    tvCast60Mode: DuelControlPreferences.shared.tvProjectionBoost && UIScreen.screens.count > 1
                 ).ignoresSafeArea()
             } else {
                 DuelWorld(session: session, preparation: preparation).ignoresSafeArea()
@@ -2693,15 +2693,15 @@ private struct DuelMatchStageControlsLayer: View {
 
     var body: some View {
         if let preparation {
-            DuelNetworkControls(preparation: preparation).ignoresSafeArea(edges: .bottom)
+            DuelNetworkControls(preparation: preparation)
         } else if session.setup.originalWeapons {
-            DuelWeaponControls(session: session).ignoresSafeArea(edges: .bottom)
+            DuelWeaponControls(session: session)
         } else {
             DuelWeaponControls(
                 session: session,
                 requiresSourceArt: false,
                 onPauseOverride: onPauseOverride
-            ).ignoresSafeArea(edges: .bottom)
+            )
         }
     }
 }
@@ -2801,7 +2801,7 @@ private struct DuelMatchHUDOverlay: View {
                 } else {
                     Group {
                         if let ticks = session.game.weaponFight?.sourceIntroRemainingTicks, ticks > 0 {
-                            let intro = Text("孙登入场 · \((ticks + 59) / 60) 秒后可出招")
+                            let intro = Text("玄猿入场 · \((ticks + 59) / 60) 秒后可出招")
                                 .font(.headline.bold()).foregroundStyle(.yellow)
                                 .accessibilityIdentifier("duel.intro")
                             #if targetEnvironment(simulator)

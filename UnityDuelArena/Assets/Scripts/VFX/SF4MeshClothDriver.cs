@@ -100,11 +100,13 @@ namespace BladeRift.SF4
                 if (n.StartsWith("sf4_", StringComparison.Ordinal)) continue;
 
                 bool isFreeCloak = n.Contains("emperor_base_cloak");
-                bool isTetheredCloth = isFreeCloak
+                bool isRigidShoulderCloak = n.Contains("king_default_cloak3");
+                bool isTetheredCloth = !isRigidShoulderCloak && (
+                    isFreeCloak
                     || n.Contains("king_default_cloak")
-                    || n.Equals("skin_hero_shogun_base_tie")
+                    || n.Contains("shogun_base_tie")
                     || n.Contains("monkeyking_arm__base_tie2")
-                    || n.Contains("monkeyking_arm_base_tie1");
+                    || n.Contains("monkeyking_arm_base_tie1"));
                 if (!isTetheredCloth) continue;
 
                 // Keep vertex budget super tight for 60fps mobile (every target mesh here is 108..892 verts!)

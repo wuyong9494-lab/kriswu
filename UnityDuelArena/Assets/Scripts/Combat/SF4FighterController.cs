@@ -285,6 +285,7 @@ namespace BladeRift.SF4
         private SF4BladeRibbonTrail bladeTrail;
         private SF4BladeRibbonTrail leftBladeTrail;
         private GameObject telegraphGlintGo;
+        private Camera cachedTelegraphCam;
         private Material telegraphGlintMat;
         private SF4SpringBone springBone;
         private HeroRigMetadata savedRigMeta;
@@ -315,6 +316,7 @@ namespace BladeRift.SF4
         private Vector3 simPos;
         private bool hasSimPos;
         private bool renderInterpolatedThisFrame;
+        private SF4RenderInterpolator renderInterpolator;
 
         // Intro choreography state
         private bool introPoseActive;
@@ -720,6 +722,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (legacyAnim != null) legacyAnim.Sample();
         }
 
+        public void BindRenderInterpolator(SF4RenderInterpolator interpolator)
+        {
+            renderInterpolator = interpolator;
+            if (renderInterpolator != null && hasSimPos)
+            {
+                renderInterpolator.PushSimulationSample(simPos, 0f, snapImmediate: true);
+            }
+        }
+
         public void SnapSimPosition(Vector3 pos)
         {
             transform.position = pos;
@@ -727,6 +738,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             simPos = pos;
             hasSimPos = true;
             renderInterpolatedThisFrame = false;
+            renderInterpolator?.PushSimulationSample(pos, 0f, snapImmediate: true);
             paladinCapeHasPrevPos = false;
             footLockLActive = false;
             footLockRActive = false;
@@ -751,6 +763,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 prevSimPos = simPos;
                 hasSimPos = true;
+                renderInterpolator?.PushSimulationSample(simPos, 0f, snapImmediate: true);
+            }
+            else
+            {
+                renderInterpolator?.PushSimulationSample(simPos, Velocity.x, snapImmediate: false);
             }
         }
 
@@ -763,10 +780,17 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
         }
 
-        public void ApplyInterpolatedPosition(float alpha)
+        public void ApplyInterpolatedPosition(float alpha, float unscaledDt = 0f)
         {
             if (!hasSimPos) return;
-            transform.position = Vector3.Lerp(prevSimPos, simPos, Mathf.Clamp01(alpha));
+            if (renderInterpolator != null)
+            {
+                renderInterpolator.ApplyInterpolatedVisual(alpha, unscaledDt);
+            }
+            else
+            {
+                transform.position = Vector3.Lerp(prevSimPos, simPos, Mathf.Clamp01(alpha));
+            }
             renderInterpolatedThisFrame = true;
         }
 
@@ -2543,7 +2567,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (showGlint)
                 {
                     telegraphGlintGo.transform.position = PeekWeaponTipPosition();
-                    Camera cam = Camera.main;
+                    if (cachedTelegraphCam == null) cachedTelegraphCam = Camera.main;
+                    Camera cam = cachedTelegraphCam;
                     if (cam != null)
                     {
                         telegraphGlintGo.transform.rotation = cam.transform.rotation * Quaternion.Euler(0f, 0f, statePulseTime * 115f);

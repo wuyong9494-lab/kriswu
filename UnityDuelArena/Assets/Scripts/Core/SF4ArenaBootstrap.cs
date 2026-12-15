@@ -35,11 +35,13 @@ namespace BladeRift.SF4
         private GameObject fighterContainer;
         private Light keySunLight;
         private readonly List<GltfImport> activeGltfImports = new();
+        private readonly Dictionary<string, GltfImport> matchGltfCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Material> fallbackOwnedMaterials = new();
         private bool isLoadingMatch;
         private int loadGeneration;
         private MatchLaunchConfig? queuedLaunchConfig;
         private int thermalTargetFpsCap = 120;
+        private int activeGraphicsTier = 3; // 0=ThermalSafe, 1=Balanced, 2=High, 3=Ultra
         private bool currentMatchAllowsProMotion120 = true;
 
         private bool IsLoadStale(int gen) => this == null || gen != loadGeneration;
@@ -58,13 +60,18 @@ namespace BladeRift.SF4
             SF4NativeBridge.Instance.OnLaunchRequested += HandleLaunchRequested;
             SF4NativeBridge.Instance.OnUnloadRequested += HandleUnloadRequested;
             SF4NativeBridge.Instance.OnThermalTargetFpsChanged += HandleThermalTargetFpsChanged;
+            SF4NativeBridge.Instance.OnGraphicsTierChanged += HandleGraphicsTierChanged;
         }
 
         private void ApplyTargetFrameRate(bool allowProMotion120)
         {
             currentMatchAllowsProMotion120 = allowProMotion120;
             bool supportsHighRefresh = Screen.currentResolution.refreshRateRatio.value >= 90.0;
-            int target = (allowProMotion120 && supportsHighRefresh && thermalTargetFpsCap >= 120) ? 120 : 60;
+            int target = 60;
+            if (allowProMotion120 && supportsHighRefresh)
+            {
+                target = thermalTargetFpsCap >= 110 ? 120 : (thermalTargetFpsCap >= 80 ? 90 : 60);
+            }
             Application.targetFrameRate = target;
         }
 
@@ -72,21 +79,36 @@ namespace BladeRift.SF4
 
         private void HandleThermalTargetFpsChanged(int capFps)
         {
-            thermalTargetFpsCap = capFps >= 90 ? 120 : 60;
+            thermalTargetFpsCap = capFps >= 110 ? 120 : (capFps >= 80 ? 90 : 60);
             ApplyTargetFrameRate(currentMatchAllowsProMotion120);
             UpdateRenderScaleForScreen(currentMatchTvCast60Mode, thermalThrottled: thermalTargetFpsCap <= 60);
+        }
+
+        private void HandleGraphicsTierChanged(int tier)
+        {
+            activeGraphicsTier = Mathf.Clamp(tier, 0, 3);
+            hitFeel?.ApplyGraphicsTier(activeGraphicsTier);
+            UpdateRenderScaleForScreen(currentMatchTvCast60Mode, thermalThrottled: activeGraphicsTier <= 1 || thermalTargetFpsCap <= 60);
         }
 
         private void UpdateRenderScaleForScreen(bool tvCast60Mode, bool thermalThrottled = false)
         {
             currentMatchTvCast60Mode = tvCast60Mode;
 #if !UNITY_EDITOR && UNITY_IOS
-            // GOTY Sprint 4 Thermal-Adaptive Metal RenderScale: ~864p nominal (120Hz ProMotion) -> smoothly steps to ~740p under thermal load!
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
             {
                 int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
-                float targetH = tvCast60Mode ? 960f : (thermalThrottled ? 740f : 864f);
-                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.65f, 1.00f);
+                float tierTargetH = activeGraphicsTier switch
+                {
+                    3 => 900f,
+                    2 => 820f,
+                    1 => 740f,
+                    _ => 660f
+                };
+                float targetH = tvCast60Mode ? 960f : (thermalThrottled ? Mathf.Min(tierTargetH, 740f) : tierTargetH);
+                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.58f, 1.00f);
+                urpAsset.msaaSampleCount = activeGraphicsTier >= 1 ? 2 : 1;
+                urpAsset.shadowDistance = activeGraphicsTier >= 2 ? 26f : 18f;
             }
 #else
             _ = (tvCast60Mode, thermalThrottled);
@@ -121,6 +143,7 @@ namespace BladeRift.SF4
                 SF4NativeBridge.Instance.OnLaunchRequested -= HandleLaunchRequested;
                 SF4NativeBridge.Instance.OnUnloadRequested -= HandleUnloadRequested;
                 SF4NativeBridge.Instance.OnThermalTargetFpsChanged -= HandleThermalTargetFpsChanged;
+                SF4NativeBridge.Instance.OnGraphicsTierChanged -= HandleGraphicsTierChanged;
             }
             stageAtmosphere?.ResetWeatherGlobals();
             DisposeActiveGltfs();
@@ -128,6 +151,7 @@ namespace BladeRift.SF4
 
         private void DisposeActiveGltfs()
         {
+            matchGltfCache.Clear();
             for (int i = 0; i < activeGltfImports.Count; i++)
             {
                 activeGltfImports[i]?.Dispose();
@@ -276,7 +300,12 @@ namespace BladeRift.SF4
                 var p2 = await SpawnFighterAsync(cfg.opponentHero, 1, assetRoot, fighterContainer.transform, gen);
                 if (IsLoadStale(gen) || p1 == null || p2 == null) return;
 
-                await propsDirector.PreloadForFightersAsync(p1, p2, assetRoot, () => IsLoadStale(gen));
+                await propsDirector.PreloadForFightersAsync(
+                    p1,
+                    p2,
+                    assetRoot,
+                    () => IsLoadStale(gen),
+                    path => (!string.IsNullOrEmpty(path) && matchGltfCache.TryGetValue(Path.GetFullPath(path), out var cached)) ? cached : null);
                 if (IsLoadStale(gen) || p1 == null || p2 == null || queuedLaunchConfig.HasValue)
                 {
                     // Unloaded or superseded mid-load — never start a match with destroyed or stale fighters!
@@ -527,19 +556,26 @@ namespace BladeRift.SF4
                     }
                 }
 
-                var matGen = new SF4GltfMaterialGenerator(isHero: true);
-                var gltf = new GltfImport(materialGenerator: matGen);
-                var importSettings = new ImportSettings
+                string fullHeroPath = Path.GetFullPath(heroPath);
+                bool reusedCached = matchGltfCache.TryGetValue(fullHeroPath, out GltfImport gltf) && gltf != null;
+                bool gltfReady = reusedCached;
+                if (!reusedCached)
                 {
-                    AnimationMethod = AnimationMethod.Legacy,
-                    GenerateMipMaps = true,
-                    AnisotropicFilterLevel = 4
-                };
-                if (await LoadGlbFromDiskAsync(gltf, heroPath, importSettings))
+                    var matGen = new SF4GltfMaterialGenerator(isHero: true);
+                    gltf = new GltfImport(materialGenerator: matGen);
+                    var importSettings = new ImportSettings
+                    {
+                        AnimationMethod = AnimationMethod.Legacy,
+                        GenerateMipMaps = true,
+                        AnisotropicFilterLevel = 4
+                    };
+                    gltfReady = await LoadGlbFromDiskAsync(gltf, heroPath, importSettings);
+                }
+                if (gltfReady)
                 {
                     if (IsLoadStale(gen) || modelHolder == null)
                     {
-                        gltf.Dispose();
+                        if (!reusedCached) gltf.Dispose();
                         return null;
                     }
                     var instSettings = new InstantiationSettings { SkinUpdateWhenOffscreen = false };
@@ -547,19 +583,23 @@ namespace BladeRift.SF4
                     loaded = await gltf.InstantiateMainSceneAsync(instantiator);
                     if (IsLoadStale(gen) || modelHolder == null)
                     {
-                        gltf.Dispose();
+                        if (!reusedCached) gltf.Dispose();
                         return null;
                     }
                     if (loaded)
                     {
-                        activeGltfImports.Add(gltf);
+                        if (!reusedCached)
+                        {
+                            activeGltfImports.Add(gltf);
+                            matchGltfCache[fullHeroPath] = gltf;
+                        }
                         legacyAnim = instantiator.SceneInstance?.LegacyAnimation
                             ?? modelHolder.GetComponentInChildren<Animation>(true);
                         clips = gltf.GetAnimationClips();
                     }
-                    else gltf.Dispose();
+                    else if (!reusedCached) gltf.Dispose();
                 }
-                else gltf.Dispose();
+                else if (!reusedCached) gltf.Dispose();
             }
 
             if (IsLoadStale(gen) || rootGo == null || modelHolder == null) return null;
