@@ -369,10 +369,8 @@ namespace BladeRift.SF4
             bool isMeleeWeapon = !SF4HeroCatalog.IsKickMove(move)
                 && move != MoveId.ThrowForward && move != MoveId.ThrowBack
                 && move != MoveId.Ranged && move != MoveId.EmperorTransform;
-            bool isNormalWeapon = isMeleeWeapon && !moveData.isShadowSkill && !moveData.isPhase2Ultimate;
 
             // 1. PRIMARY: Live 3D skeletal blade segment sweep (true WYSIWYG collision & real blade-tip `hitBladeT`!)
-            bool hasValidSkeletonBlade = false;
             if (isMeleeWeapon)
             {
                 atk.SampleBladeSegment(out Vector3 prevBase, out Vector3 prevTip, out Vector3 curBase, out Vector3 curTip);
@@ -383,7 +381,6 @@ namespace BladeRift.SF4
                 float signedDefDx = (def.transform.position.x - atk.transform.position.x) * atk.Facing;
                 if (segLen > 0.18f && segLen < 3.4f)
                 {
-                    hasValidSkeletonBlade = true;
                     if (omniHit || signedDefDx >= -0.15f)
                     {
                         if (!omniHit)
@@ -410,9 +407,8 @@ namespace BladeRift.SF4
                 }
             }
 
-            // 2. Anatomical swept capsule: primary for kicks/unarmed/shadow-energy waves, and tight reach-capped
-            //    assist for standard weapons when a skeletal bone is briefly out of plane (never inflated ghost range!).
-            if (!isNormalWeapon || !hasValidSkeletonBlade || move == MoveId.WeaponDown || move == MoveId.WeaponUp)
+            // 2. Tight anatomically calibrated swept capsule (primary for kicks/unarmed/energy waves, and reach-capped
+            //    assist when a skeletal weapon bone rotates briefly out of the Z=0 plane, e.g. staff vaults/jabs).
             {
                 Capsule arcA = BuildAttackCapsule(atk, move, prevT);
                 Capsule arcB = BuildAttackCapsule(atk, move, curT);

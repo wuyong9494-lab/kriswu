@@ -36,6 +36,22 @@ struct DuelChronicleNode: Identifiable, Equatable, Sendable {
     let rewardIngots: Int
 }
 
+struct DuelAsyncDojoRival: Identifiable, Equatable, Sendable {
+    let id: String
+    let rankOrder: Int
+    let dojoNameZh: String
+    let masterTitleZh: String
+    let mottoZh: String
+    let heroSlot: Int
+    let variantCode: Int
+    let stageIndex: Int
+    let ghostPackedCode: Int
+    let rankLP: Int
+    let rewardHonor: Int
+    let rewardIngots: Int
+    let styleTagZh: String
+}
+
 struct DuelMartialBounty: Identifiable, Codable, Equatable, Sendable {
     let id: String
     let titleZh: String
@@ -95,6 +111,17 @@ final class DuelEsportsEcosystemStore: ObservableObject {
         DuelChronicleNode(id: "c3_n1", chapter: 3, titleZh: "终章·赤裂天守无双战", modifierZh: "三幕赤裂天幕 · 天律宗师双流派终极试炼", bossHeroSlot: 0, bossVariantCode: 1, enemyHpBps: 14200, rewardIngots: 320)
     ]
 
+    static let asyncDojoLadder: [DuelAsyncDojoRival] = [
+        DuelAsyncDojoRival(id: "dojo_01", rankOrder: 1, dojoNameZh: "幽竹剑馆", masterTitleZh: "青铜馆主 · 墨锋残影", mottoZh: "收刀三息，唯快不破", heroSlot: 0, variantCode: 0, stageIndex: 1, ghostPackedCode: 0x16448822, rankLP: 1050, rewardHonor: 60, rewardIngots: 90, styleTagZh: "居合速攻"),
+        DuelAsyncDojoRival(id: "dojo_02", rankOrder: 2, dojoNameZh: "云巅棍坊", masterTitleZh: "玄铁馆主 · 玄猿守山", mottoZh: "一棍定海，跃空破阵", heroSlot: 2, variantCode: 0, stageIndex: 0, ghostPackedCode: 0x1B884466, rankLP: 1240, rewardHonor: 85, rewardIngots: 120, styleTagZh: "栖棍连击"),
+        DuelAsyncDojoRival(id: "dojo_03", rankOrder: 3, dojoNameZh: "铁壁军寨", masterTitleZh: "玄铁馆主 · 赤霄破军", mottoZh: "以钢压势，一剑崩防", heroSlot: 1, variantCode: 0, stageIndex: 2, ghostPackedCode: 0x1E6622AA, rankLP: 1420, rewardHonor: 110, rewardIngots: 150, styleTagZh: "重剑压制"),
+        DuelAsyncDojoRival(id: "dojo_04", rankOrder: 4, dojoNameZh: "暗渊秘堂", masterTitleZh: "金印馆主 · 幽冥双宗", mottoZh: "血爪噬影，以攻养战", heroSlot: 3, variantCode: 1, stageIndex: 2, ghostPackedCode: 0x24AA5588, rankLP: 1610, rewardHonor: 140, rewardIngots: 180, styleTagZh: "狂兽嗜血"),
+        DuelAsyncDojoRival(id: "dojo_05", rankOrder: 5, dojoNameZh: "霜桥识破阁", masterTitleZh: "金印宗师 · 墨锋雷狱", mottoZh: "来招尽数识破，反手一闪", heroSlot: 0, variantCode: 1, stageIndex: 3, ghostPackedCode: 0x29CCAA44, rankLP: 1820, rewardHonor: 175, rewardIngots: 220, styleTagZh: "防反天雷"),
+        DuelAsyncDojoRival(id: "dojo_06", rankOrder: 6, dojoNameZh: "风雪御伞亭", masterTitleZh: "天守大宗师 · 沈青霓", mottoZh: "步法如风，刃尖点破", heroSlot: 2, variantCode: 3, stageIndex: 3, ghostPackedCode: 0x2E77CC99, rankLP: 2040, rewardHonor: 210, rewardIngots: 260, styleTagZh: "刃尖立回"),
+        DuelAsyncDojoRival(id: "dojo_07", rankOrder: 7, dojoNameZh: "赤裂玄盾堡", masterTitleZh: "天守大宗师 · 裴烈弃盾", mottoZh: "三锤震碎一切虚防", heroSlot: 1, variantCode: 3, stageIndex: 2, ghostPackedCode: 0x33BB33EE, rankLP: 2260, rewardHonor: 260, rewardIngots: 310, styleTagZh: "破势霸体"),
+        DuelAsyncDojoRival(id: "dojo_08", rankOrder: 8, dojoNameZh: "裂隙总道场", masterTitleZh: "无双总馆主 · 墨锋真身", mottoZh: "胜过吾之剑魂，方称裂隙无双", heroSlot: 0, variantCode: 0, stageIndex: 0, ghostPackedCode: 0x3BDDEE77, rankLP: 2550, rewardHonor: 360, rewardIngots: 420, styleTagZh: "全能无双")
+    ]
+
     @Published var selectedP1WarriorId: Int {
         didSet { UserDefaults.standard.set(selectedP1WarriorId, forKey: "br20.p1WarriorId") }
     }
@@ -108,8 +135,13 @@ final class DuelEsportsEcosystemStore: ObservableObject {
         didSet { UserDefaults.standard.set(selectedP2VariantCode, forKey: "br20.p2VariantCode") }
     }
     @Published var ghostChallengeEnabled: Bool = false
+    @Published var p1AutoPilotLaunch: Bool = false
+    @Published var activeDojoRivalId: String? = nil
     @Published var isCupMatchActive: Bool = false
     @Published var activeChronicleNodeId: String? = nil
+    @Published var defeatedDojoIds: Set<String> {
+        didSet { UserDefaults.standard.set(Array(defeatedDojoIds), forKey: "br20.defeatedDojos") }
+    }
 
     @Published var playerGhostPackedCode: Int {
         didSet { UserDefaults.standard.set(playerGhostPackedCode, forKey: "br20.ghostCode") }
@@ -156,6 +188,7 @@ final class DuelEsportsEcosystemStore: ObservableObject {
         self.selectedP2WarriorId = savedP2Id
         self.selectedP1VariantCode = ud.integer(forKey: "br20.p1VariantCode")
         self.selectedP2VariantCode = ud.object(forKey: "br20.p2VariantCode") as? Int ?? 0
+        self.defeatedDojoIds = Set(ud.stringArray(forKey: "br20.defeatedDojos") ?? [])
         let savedGhost = ud.integer(forKey: "br20.ghostCode")
         self.playerGhostPackedCode = savedGhost > 0 ? savedGhost : 0x1A96A59E
         self.cupRoundIndex = ud.integer(forKey: "br20.cupRound")
@@ -266,16 +299,44 @@ final class DuelEsportsEcosystemStore: ObservableObject {
         }
     }
 
+    func prepareAsyncDojoInvasion(_ rival: DuelAsyncDojoRival, autoPilot: Bool) {
+        let p2OptId = min(Self.allWarriorVariants.count - 1, max(0, rival.heroSlot * 4 + rival.variantCode))
+        selectedP2WarriorId = p2OptId
+        selectedP2VariantCode = rival.variantCode
+        ghostChallengeEnabled = true
+        p1AutoPilotLaunch = autoPilot
+        activeDojoRivalId = rival.id
+        statusBannerZh = autoPilot
+            ? "剑魂已出征踢馆【\(rival.dojoNameZh)】· 随时可点【掌门亲临】接管！"
+            : "亲自迎战【\(rival.dojoNameZh)】镇馆剑魂！"
+    }
+
     func handleMatchCompleted(playerWon: Bool, peakStyleGrade: Int = 2, parryCount: Int = 0, learnedGhostCode: Int = 0) {
         if learnedGhostCode > 0 {
             playerGhostPackedCode = learnedGhostCode & 0x3FFFFFFF
         }
+        p1AutoPilotLaunch = false
         let styleBonusIngots = max(15, peakStyleGrade * 22)
         let winIngots = playerWon ? 65 : 25
         forgeIngots += styleBonusIngots + winIngots
 
         let lpDelta = playerWon ? (32 + peakStyleGrade * 6) : -max(8, 22 - peakStyleGrade * 3)
         rankPointsLP = max(800, rankPointsLP + lpDelta)
+
+        if let dojoId = activeDojoRivalId {
+            activeDojoRivalId = nil
+            ghostChallengeEnabled = false
+            if playerWon, let rival = Self.asyncDojoLadder.first(where: { $0.id == dojoId }) {
+                let firstClear = defeatedDojoIds.insert(dojoId).inserted
+                let bonusIngots = firstClear ? rival.rewardIngots : max(45, rival.rewardIngots / 3)
+                let bonusHonor = firstClear ? rival.rewardHonor : max(25, rival.rewardHonor / 3)
+                forgeIngots += bonusIngots
+                DuelRiftTowerStore.shared.awardHonor(bonusHonor)
+                statusBannerZh = firstClear
+                    ? "踢馆成功！【\(rival.dojoNameZh)】首破 +\(bonusHonor) 荣耀 · +\(bonusIngots) 玄铁精粹"
+                    : "再破【\(rival.dojoNameZh)】！+\(bonusHonor) 荣耀 · +\(bonusIngots) 玄铁精粹"
+            }
+        }
 
         for i in bounties.indices {
             if bounties[i].id == "b_style_s" && peakStyleGrade >= 4 {

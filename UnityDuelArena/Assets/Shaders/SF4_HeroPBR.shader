@@ -57,6 +57,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
         float _SF4GlobalShadowWorld;
         float _SF4GlobalWetFloor;
+        float _SF4GlobalInkFlash;
         float4 _SF4GlobalWeatherTint;
 
         // Shared byte-identical float32 UnityPerMaterial CBUFFER across all passes for 100% URP 14 SRP Batcher compatibility
@@ -403,6 +404,25 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 hazeCol = lerp((half3)unity_FogColor.rgb * 1.35h, (half3)mainLight.color * 0.68h, sunAlign * 0.56h);
                 hazeCol = lerp(hazeCol, half3(0.03h, 0.07h, 0.14h), stageShadowDim * 0.88h);
                 lit.rgb = lerp(lit.rgb, hazeCol, aerialMist * 0.70h);
+
+                // ABD Signature Pillar B: Kurosawa Sumi-e Rice-Paper & Vermilion Ink Flash (`水墨朱砂一闪`)
+                // Transforms deflects, guard-breaks & deathblows into stark high-contrast monochrome woodblock + vermilion edge!
+                half inkFlashW = (half)saturate(_SF4GlobalInkFlash);
+                if (inkFlashW > 0.005h)
+                {
+                    half inkLuma = dot(lit.rgb, half3(0.299h, 0.587h, 0.114h));
+                    half isStageMask = step(0.5h, (half)_IsStage);
+                    // Stage washes to bright rice-paper mist while warriors punch out as stark carbon ink + rim
+                    half contrastInk = lerp(smoothstep(0.05h, 0.58h, inkLuma), smoothstep(0.02h, 0.42h, inkLuma * 1.18h + 0.14h), isStageMask);
+                    half3 paperCol = half3(0.95h, 0.91h, 0.84h);
+                    half3 carbonInk = half3(0.022h, 0.022h, 0.028h);
+                    half3 sumiE = lerp(carbonInk, paperCol, contrastInk);
+                    // Razor-sharp Vermilion Cinnabar Fresnel silhouette + strike-contact splatter + blade blaze on warriors!
+                    half vermilionRim = pow(fresnelBase, 2.6h) * (1.0h - isStageMask) * (0.75h + 0.85h * metalMask);
+                    half vermilionHit = (impFall * impW * 2.2h + weaponGlow * 1.15h) * (1.0h - isStageMask);
+                    half3 vermilion = half3(3.40h, 0.18h, 0.10h) * saturate(vermilionRim * 0.95h + vermilionHit);
+                    lit.rgb = lerp(lit.rgb, sumiE + vermilion, inkFlashW);
+                }
 
                 // Explicit finite HDR bounds (Apple Metal -ffast-math safe — prevents FP16 Kawase Bloom overflow!)
                 lit.rgb = clamp(lit.rgb, half3(0.0h, 0.0h, 0.0h), half3(6.0h, 6.0h, 6.0h));

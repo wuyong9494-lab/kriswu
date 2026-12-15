@@ -1627,4 +1627,87 @@ final class DuelShadowArenaTests: XCTestCase {
         }
         XCTAssertFalse(chainedOnWhiff, "Whiffed jab must not free-chain into cross")
     }
+
+    func testRiftTowerSchoolSynergiesDailyChallengeRerollAndDojoMetaUpgrades() throws {
+        // 1. All 4 Build School 2-piece synergies & exact Unity bitflags (1, 2, 4, 8)
+        XCTAssertTrue(DuelRiftTower.activeSynergies(for: [.thunderParry]).isEmpty)
+        XCTAssertEqual(DuelRiftTower.synergyBitmask(for: [.thunderParry]), 0)
+
+        let thunderRelics: [DuelRiftRelic] = [.thunderParry, .lightningCombo]
+        XCTAssertEqual(DuelRiftTower.activeSynergies(for: thunderRelics), [.thunder])
+        XCTAssertEqual(DuelRiftTower.synergyBitmask(for: thunderRelics), 1 << 0)
+
+        let allFourRelics: [DuelRiftRelic] = [
+            .thunderParry, .executionBlade,
+            .crimsonEdge, .titanImpact,
+            .bloodMoon, .phoenixAsh,
+            .shadowSurge, .windStep
+        ]
+        XCTAssertEqual(DuelRiftTower.activeSynergies(for: allFourRelics), DuelRiftBuildSchool.allCases)
+        XCTAssertEqual(DuelRiftTower.synergyBitmask(for: allFourRelics), 0b1111)
+
+        // 2. Global Daily Seeded Challenge determinism
+        let d1 = Date(timeIntervalSince1970: 1_797_300_000)
+        let d2 = Date(timeIntervalSince1970: 1_797_300_000 + 86_400)
+        let c1a = DuelRiftTower.dailyChallenge(for: d1)
+        let c1b = DuelRiftTower.dailyChallenge(for: d1)
+        let c2 = DuelRiftTower.dailyChallenge(for: d2)
+        XCTAssertEqual(c1a, c1b)
+        XCTAssertNotEqual(c1a.dateKey, c2.dateKey)
+        XCTAssertNotEqual(c1a.seed, c2.seed)
+        XCTAssertGreaterThan(c1a.bonusHonor, 0)
+
+        // 3. Relic Draft Reroll exhaustion & uniqueness
+        var run = DuelRiftRunState(hero: .wuYong, seed: 4242, rerollsRemaining: 1)
+        DuelRiftTower.completeCurrentFloor(
+            run: &run,
+            remainingHealth: 7000,
+            maxHealth: 8100,
+            parries: 2,
+            guardBreaks: 1,
+            damage: 8100
+        )
+        XCTAssertEqual(run.pendingDraftChoices.count, 3)
+        let initialChoices = run.pendingDraftChoices
+        XCTAssertTrue(DuelRiftTower.rerollDraft(in: &run))
+        XCTAssertEqual(run.rerollsRemaining, 0)
+        XCTAssertEqual(run.pendingDraftChoices.count, 3)
+        XCTAssertEqual(Set(run.pendingDraftChoices).count, 3)
+        XCTAssertNotEqual(run.pendingDraftChoices, initialChoices)
+        XCTAssertFalse(DuelRiftTower.rerollDraft(in: &run), "Reroll must fail once rerollsRemaining hits 0")
+
+        // 4. Persistent Dojo Meta-Upgrades purchase, caps & clear-heal bonus
+        var progress = DuelRiftTowerProgress()
+        progress.honorTokens = 2000
+        XCTAssertEqual(progress.metaUpgrades.playerMetaDamageBps, 10000)
+        XCTAssertEqual(progress.metaUpgrades.initialRerollsPerRun, 1)
+        XCTAssertTrue(progress.purchaseMetaUpgrade(.bladeTemper))
+        XCTAssertEqual(progress.metaUpgrades.bladeTemperLevel, 1)
+        XCTAssertEqual(progress.metaUpgrades.playerMetaDamageBps, 10400)
+        XCTAssertLessThan(progress.honorTokens, 2000)
+
+        for _ in 0..<3 {
+            XCTAssertTrue(progress.purchaseMetaUpgrade(.relicReroll))
+        }
+        XCTAssertEqual(progress.metaUpgrades.initialRerollsPerRun, 4)
+        XCTAssertFalse(progress.purchaseMetaUpgrade(.relicReroll), "Must respect maxLevel cap")
+
+        // 5. Backward-compatible JSON decoding for legacy saves without ABD fields
+        let legacyProgressJSON = """
+        {
+          "highestFloorCleared": 4,
+          "totalTowerClears": 0,
+          "totalMatchesWon": 12,
+          "totalParries": 19,
+          "honorTokens": 320,
+          "heroMasteryXP": {"wuYong": 450}
+        }
+        """
+        let decoded = try JSONDecoder().decode(DuelRiftTowerProgress.self, from: Data(legacyProgressJSON.utf8))
+        XCTAssertEqual(decoded.highestFloorCleared, 4)
+        XCTAssertEqual(decoded.honorTokens, 320)
+        XCTAssertEqual(decoded.metaUpgrades, DuelDojoMetaUpgrades())
+        XCTAssertTrue(decoded.clearedDailyDateKeys.isEmpty)
+    }
 }
+

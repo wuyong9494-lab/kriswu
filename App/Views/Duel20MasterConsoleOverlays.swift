@@ -132,20 +132,37 @@ struct Duel20LobbyMasterConsoleBar: View {
     private var zenPrimaryActionDock: some View {
         VStack(spacing: 5) {
             HStack(spacing: 5) {
-                Button(action: onStartSolo8Warriors) {
-                    Text("宗师选将")
+                Button {
+                    DuelHapticsEngine.shared.play(.uiTick, intensity: 0.78)
+                    NotificationCenter.default.post(name: Notification.Name("br20.openAsyncDojo"), object: nil)
+                } label: {
+                    Text("剑魂踢馆")
                         .font(.system(size: 10.5, weight: .black, design: .serif))
                         .lineLimit(1)
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
                         .background(
-                            LinearGradient(colors: [cinnabar.opacity(0.92), Color(red: 0.34, green: 0.08, blue: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            LinearGradient(colors: [cinnabar.opacity(0.94), Color(red: 0.34, green: 0.08, blue: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing),
                             in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                         )
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(gold.opacity(0.58), lineWidth: 0.9))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(gold.opacity(0.68), lineWidth: 0.9))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("打开剑魂道场异步踢馆与武馆心法")
+
+                Button(action: onStartSolo8Warriors) {
+                    Text("宗师选将")
+                        .font(.system(size: 10.5, weight: .black, design: .serif))
+                        .lineLimit(1)
+                        .foregroundStyle(Color(red: 0.98, green: 0.93, blue: 0.82))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(obsidian.opacity(0.84), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(gold.opacity(0.48), lineWidth: 0.85))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("打开宗师选将")
 
                 Button(action: onStartCouch2P) {
                     Text("同屏2P")
@@ -157,6 +174,7 @@ struct Duel20LobbyMasterConsoleBar: View {
                         .background(gold.opacity(0.92), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("开启双人同屏对战")
             }
 
             HStack(spacing: 5) {

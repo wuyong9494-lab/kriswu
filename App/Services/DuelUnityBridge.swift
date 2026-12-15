@@ -46,6 +46,10 @@ var localPlayerSeat: Int = 0
     var masterTrialStage: Int = 0
     var proMotion120: Bool = true
     var standoffEnabled: Bool = false
+    var p1AutoPilot: Bool = false
+    var p1GhostProfilePacked: Int = 0
+    var p1MetaDamageBps: Int = 10000
+    var p1MetaGuardBps: Int = 10000
     
     init(
         setup: DuelSetup,
@@ -67,7 +71,12 @@ var localPlayerSeat: Int = 0
         forgeChimeIdx: Int = 0,
         masterTrialStage: Int = 0,
         proMotion120: Bool = true,
-        standoffEnabled: Bool? = nil
+        standoffEnabled: Bool? = nil,
+        p1AutoPilot: Bool = false,
+        p1GhostProfilePacked: Int = 0,
+        p1MetaDamageBps: Int = 10000,
+        p1MetaGuardBps: Int = 10000,
+        extraRiftModifierMask: Int = 0
     ) {
         self.playerHero = Self.unityHeroIndex(setup.hero)
         self.opponentHero = Self.unityHeroIndex(setup.opponentHero)
@@ -81,7 +90,7 @@ var localPlayerSeat: Int = 0
         self.riftBoss = setup.towerFloor?.isBoss ?? false
         self.enemyHealthBps = setup.enemyHealthBps
         self.enemyDamageBps = setup.enemyDamageBps
-        self.riftModifierMask = Self.computeRiftModifierMask(setup: setup)
+        self.riftModifierMask = Self.computeRiftModifierMask(setup: setup) | extraRiftModifierMask
         self.practiceMode = setup.mode == .practice
         self.tutorialMode = setup.mode == .tutorial
         self.practiceDummyMode = Int(practiceDummyMode.rawValue)
@@ -105,6 +114,10 @@ var localPlayerSeat: Int = 0
         self.masterTrialStage = masterTrialStage
         self.proMotion120 = proMotion120
         self.standoffEnabled = standoffEnabled ?? (setup.towerFloor?.isBoss ?? false)
+        self.p1AutoPilot = p1AutoPilot
+        self.p1GhostProfilePacked = p1GhostProfilePacked
+        self.p1MetaDamageBps = p1MetaDamageBps
+        self.p1MetaGuardBps = p1MetaGuardBps
     }
 
     private static func computeRiftModifierMask(setup: DuelSetup) -> Int {
@@ -333,6 +346,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     var p2PostureBroken: Bool = false
     var standoffActive: Bool = false
     var standoffPhase: Int = 0
+    var p1AutoPilotActive: Bool = false
+    var p1SynergyMask: Int = 0
     init(
         p1Hp: Int,
         p1MaxHp: Int,
@@ -462,6 +477,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case masterTrialStage, masterTrialProgress, masterTrialTarget, masterTrialClearedMask
         case weatherAct, riftExecutions, whiffPunishes, sweetspotHits, tutorialBeat
         case cinematicLetterbox, p1PostureBroken, p2PostureBroken, standoffActive, standoffPhase
+        case p1AutoPilotActive, p1SynergyMask
     }
 
     init(from decoder: Decoder) throws {
@@ -551,6 +567,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         p2PostureBroken = try c.decodeIfPresent(Bool.self, forKey: .p2PostureBroken) ?? false
         standoffActive = try c.decodeIfPresent(Bool.self, forKey: .standoffActive) ?? false
         standoffPhase = try c.decodeIfPresent(Int.self, forKey: .standoffPhase) ?? 0
+        p1AutoPilotActive = try c.decodeIfPresent(Bool.self, forKey: .p1AutoPilotActive) ?? false
+        p1SynergyMask = try c.decodeIfPresent(Int.self, forKey: .p1SynergyMask) ?? 0
     }
 }
 
@@ -867,7 +885,18 @@ final class DuelUnityRuntime: ObservableObject {
         showFrameAdvantage: Bool = false,
         comboTrialId: Int = 0
     ) {
-        let forge = DuelEsportsEcosystemStore.shared.forgeLoadout
+        let eco = DuelEsportsEcosystemStore.shared
+        let tower = DuelRiftTowerStore.shared
+        let forge = eco.forgeLoadout
+        let activeDojoRival = eco.activeDojoRivalId.flatMap { id in
+            DuelEsportsEcosystemStore.asyncDojoLadder.first(where: { $0.id == id })
+        }
+        let enemyGhostPacked = activeDojoRival?.ghostPackedCode ?? eco.playerGhostPackedCode
+        let isTowerRun = setup.towerFloor != nil
+        let meta = tower.progress.metaUpgrades
+        let dailyModMask = (isTowerRun && tower.activeRun?.isDailyChallenge == true)
+            ? DuelRiftTower.dailyChallenge().modifierMask
+            : 0
         let payload = DuelUnityLaunchPayload(
             setup: setup,
             tvCast60Mode: tvCast60Mode,
@@ -878,16 +907,21 @@ final class DuelUnityRuntime: ObservableObject {
             p2ModernControls: DuelControlPreferences.shared.p2ControlStyle == .modern,
             p2ControlMode: pendingP2ControlMode,
             localPlayerSeat: pendingLocalSeat,
-            p1Variant20: DuelEsportsEcosystemStore.shared.selectedP1VariantCode,
-            p2Variant20: DuelEsportsEcosystemStore.shared.selectedP2VariantCode,
-            ghostAiEnabled: DuelEsportsEcosystemStore.shared.ghostChallengeEnabled,
-            ghostProfilePacked: DuelEsportsEcosystemStore.shared.playerGhostPackedCode,
+            p1Variant20: eco.selectedP1VariantCode,
+            p2Variant20: eco.selectedP2VariantCode,
+            ghostAiEnabled: eco.ghostChallengeEnabled || activeDojoRival != nil,
+            ghostProfilePacked: enemyGhostPacked,
             enable20ClashBind: true,
             forgeSteelIdx: forge.steelPatternIdx,
             forgeTrailIdx: forge.bladeTrailIdx,
             forgeChimeIdx: forge.parryChimeIdx,
             masterTrialStage: 0,
-            proMotion120: !tvCast60Mode
+            proMotion120: !tvCast60Mode,
+            p1AutoPilot: eco.p1AutoPilotLaunch && pendingP2ControlMode == 0,
+            p1GhostProfilePacked: eco.playerGhostPackedCode,
+            p1MetaDamageBps: isTowerRun ? meta.playerMetaDamageBps : 10000,
+            p1MetaGuardBps: isTowerRun ? meta.playerMetaGuardBps : 10000,
+            extraRiftModifierMask: dailyModMask
         )
         matchEpoch &+= 1
         let epoch = matchEpoch
@@ -1045,6 +1079,11 @@ final class DuelUnityRuntime: ObservableObject {
 
     func sendNextGen20Command(_ cmd: String) {
         sendMessage(object: "SF4NativeBridge", method: "SetControlModeJson", message: cmd)
+    }
+
+    func setP1AutoPilot(_ enabled: Bool) {
+        guard isArenaMounted else { return }
+        sendMessage(object: "SF4NativeBridge", method: "SetP1AutoPilot", message: enabled ? "1" : "0")
     }
 
     func pushRemoteSyncAnchor(_ anchor: String) {
@@ -1325,7 +1364,7 @@ final class DuelUnityRuntime: ObservableObject {
             playerWon: won,
             peakStyleGrade: max(2, hud?.p1StyleGrade ?? 2),
             parryCount: parries,
-            learnedGhostCode: hud?.p1GhostPacked ?? ""
+            learnedGhostCode: hud?.p1GhostPacked ?? 0
         )
         if maxCombo >= 5 {
             DuelGameCenterService.shared.unlockAchievement(.comboFiveHit)
@@ -1829,6 +1868,9 @@ struct DuelUnityHudOverlay: View {
     @State private var loadingTimedOut = false
     @State private var oneFingerHolding = false
     @State private var standoffTouchHolding = false
+    @State private var inkSlashOpacity: Double = 0.0
+    @State private var inkSlashLabel: String = ""
+    @State private var inkSlashToken: Int = 0
 
     init(
         session: DuelSession,
@@ -1966,6 +2008,11 @@ struct DuelUnityHudOverlay: View {
             // GOTY Sprint 2: 2.35:1 Cinematic Letterbox Black Bars during Deathblow / Ultimate / Standoff (0.18s silky slide!)
             cinematicLetterboxBars
 
+            // ABD Pillar B: Kurosawa Sumi-e vermilion calligraphic diagonal "一闪" slash flash (zero idle GPU cost!)
+            if inkSlashOpacity > 0.01 {
+                kurosawaInkSlashOverlay
+            }
+
             // Full-screen normalized viewport coordinate space matching Unity's camera projection 1:1
             GeometryReader { geo in
                 ForEach(damagePopups) { item in
@@ -2002,6 +2049,11 @@ struct DuelUnityHudOverlay: View {
             // GOTY Sprints 1-4: High-Contrast Geometric Combat Telegraphs (Posture Break Deathblow / Shadow Burst Escape / Standoff Duel)
             if !isMatchOver && !isPauseModalVisible {
                 combatTelegraphAndStandoffOverlay
+            }
+
+            // ABD Pillar D: Live Sword-Soul Auto-Invasion takeover pill ("掌门亲临 · 立即接管")
+            if snap.p1AutoPilotActive && !isMatchOver && !isPauseModalVisible && !snap.standoffActive {
+                autoPilotTakeoverOverlay
             }
 
             // GOTY Sprint 4: Dynamic PlayStation / Xbox / MFi Controller Glyph Hint Strip (only when gamepad connected!)
@@ -2119,6 +2171,93 @@ struct DuelUnityHudOverlay: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.18), value: snap.cinematicLetterbox)
+    }
+
+    private var kurosawaInkSlashOverlay: some View {
+        ZStack {
+            // Razor diagonal vermilion-crimson brush slash slicing across the screen
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            .clear,
+                            Color(red: 0.96, green: 0.14, blue: 0.08).opacity(0.92),
+                            Color(red: 1.0, green: 0.94, blue: 0.84).opacity(0.96),
+                            Color(red: 0.88, green: 0.10, blue: 0.06).opacity(0.90),
+                            .clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(height: 16)
+                .scaleEffect(x: 1.45, y: 0.55 + inkSlashOpacity * 0.75)
+                .rotationEffect(.degrees(-14))
+                .shadow(color: Color(red: 0.94, green: 0.12, blue: 0.08).opacity(0.85), radius: 14)
+
+            if !inkSlashLabel.isEmpty {
+                Text(inkSlashLabel)
+                    .font(.system(size: 36, weight: .black, design: .serif))
+                    .tracking(6)
+                    .foregroundStyle(Color(red: 0.99, green: 0.95, blue: 0.86))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
+                    .background(Color(red: 0.78, green: 0.08, blue: 0.06).opacity(0.88), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Color(red: 0.98, green: 0.86, blue: 0.54), lineWidth: 1.4))
+                    .rotationEffect(.degrees(-6))
+                    .scaleEffect(0.88 + inkSlashOpacity * 0.22)
+                    .offset(y: -48)
+                    .shadow(color: .black.opacity(0.85), radius: 10, y: 4)
+            }
+        }
+        .opacity(inkSlashOpacity)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    private var autoPilotTakeoverOverlay: some View {
+        VStack {
+            Spacer()
+            Button {
+                DuelHapticsEngine.shared.play(.perfectParry, intensity: 0.95)
+                unity.setP1AutoPilot(false)
+                triggerKurosawaInkSlash(label: "掌门亲临")
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 13, weight: .black))
+                        .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.42))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("剑魂代战中 · 点击【掌门亲临】立即接管")
+                            .font(.system(size: 12.5, weight: .black, design: .serif))
+                            .tracking(1.2)
+                            .foregroundStyle(Color(red: 0.99, green: 0.95, blue: 0.86))
+                        Text("触碰任意操作键也可零延迟无缝接管战局")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.95, green: 0.84, blue: 0.58).opacity(0.88))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.64, green: 0.11, blue: 0.09).opacity(0.94),
+                            Color(red: 0.22, green: 0.06, blue: 0.06).opacity(0.95)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    in: Capsule()
+                )
+                .overlay(Capsule().stroke(Color(red: 0.98, green: 0.82, blue: 0.44), lineWidth: 1.4))
+                .shadow(color: Color(red: 0.86, green: 0.14, blue: 0.10).opacity(0.55), radius: 12, y: 3)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("剑魂代战中，点击掌门亲临立即接管角色")
+            .accessibilityIdentifier("duel.unity.takeoverAutoPilot")
+            .padding(.bottom, 56)
+        }
     }
 
     @ViewBuilder
@@ -2417,11 +2556,36 @@ struct DuelUnityHudOverlay: View {
             normY: min(0.76, max(0.20, snap.hitScreenY + jitterY))
         )
         triggerImpactEdgeFlash(kind: snap.hitKind, damage: snap.hitDmg)
+        if snap.hitKind == 4 {
+            triggerKurosawaInkSlash(label: "破 势")
+        }
         evaluateTutorialProgress()
+    }
+
+    private func triggerKurosawaInkSlash(label: String) {
+        inkSlashToken &+= 1
+        let token = inkSlashToken
+        inkSlashLabel = label
+        inkSlashOpacity = 0.96
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            guard inkSlashToken == token else { return }
+            withAnimation(.easeOut(duration: 0.24)) {
+                inkSlashOpacity = 0.0
+            }
+        }
     }
 
     private func handleBannerChange(_ newBanner: String) {
         guard !newBanner.isEmpty else { return }
+        if newBanner.contains("一闪") || newBanner.contains("处决") {
+            triggerKurosawaInkSlash(label: "一 闪")
+        } else if newBanner.contains("识破") || newBanner.contains("弹反") || newBanner.contains("天雷") {
+            triggerKurosawaInkSlash(label: "识 破")
+        } else if newBanner.contains("破 防") || newBanner.contains("破防") || newBanner.contains("崩解") {
+            triggerKurosawaInkSlash(label: "破 势")
+        } else if newBanner.contains("掌门亲临") {
+            triggerKurosawaInkSlash(label: "掌门亲临")
+        }
         if newBanner.contains("弹反") || newBanner.contains("拼刀") {
             triggerEdgeFlash(color: Color(red: 0.42, green: 0.94, blue: 1.0), peak: 0.46, duration: 0.28)
         } else if newBanner.contains("破 防") || newBanner.contains("破防") || newBanner.contains("撞墙") {
@@ -2816,6 +2980,13 @@ struct DuelUnityHudOverlay: View {
                 }
                 if snap.p1VenomGreyHp > 40 {
                     tacticalPill("蛇毒 -\(snap.p1VenomGreyHp)", color: Color(red: 0.74, green: 0.42, blue: 1.0))
+                }
+                if snap.p1SynergyMask != 0 {
+                    ForEach(DuelRiftBuildSchool.allCases) { school in
+                        if (snap.p1SynergyMask & school.bitFlag) != 0 {
+                            tacticalPill("共鸣·\(school.title)", color: schoolAccentColor(school))
+                        }
+                    }
                 }
                 Spacer()
             }
@@ -3677,38 +3848,83 @@ struct DuelUnityHudOverlay: View {
         }
     }
 
+    private func schoolAccentColor(_ school: DuelRiftBuildSchool) -> Color {
+        switch school {
+        case .thunder: return Color(red: 0.42, green: 0.88, blue: 1.0)
+        case .flame: return Color(red: 1.0, green: 0.48, blue: 0.22)
+        case .blood: return Color(red: 0.96, green: 0.24, blue: 0.34)
+        case .shadow: return Color(red: 0.78, green: 0.56, blue: 1.0)
+        }
+    }
+
     private func towerRelicDraftSection(
         nextFloor: Int,
         relics: [DuelRiftRelic],
         onAdvance: @escaping (DuelRiftRelic) -> Void
     ) -> some View {
-        VStack(spacing: 8) {
-            Text("择一裂隙秘卷 · 直赴第\(nextFloor)重")
-                .font(.system(size: 13, weight: .bold, design: .serif))
-                .tracking(1.4)
-                .foregroundStyle(Color(red: 0.96, green: 0.82, blue: 0.44))
+        let rerollsLeft = towerStore.activeRun?.rerollsRemaining ?? 0
+        let ownedRelics = towerStore.activeRun?.relics ?? []
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Text("择一裂隙秘卷 · 直赴第\(nextFloor)重")
+                    .font(.system(size: 13, weight: .bold, design: .serif))
+                    .tracking(1.4)
+                    .foregroundStyle(Color(red: 0.96, green: 0.82, blue: 0.44))
+                Spacer()
+                Button {
+                    DuelHapticsEngine.shared.play(.uiTick)
+                    _ = towerStore.rerollDraft()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("重掷秘卷 (\(rerollsLeft))")
+                            .font(.system(size: 10.5, weight: .heavy, design: .serif))
+                    }
+                    .foregroundStyle(rerollsLeft > 0 ? Color(red: 0.99, green: 0.92, blue: 0.72) : Color.white.opacity(0.35))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(rerollsLeft > 0 ? 0.12 : 0.04), in: Capsule())
+                    .overlay(Capsule().stroke(Color(red: 0.94, green: 0.78, blue: 0.42).opacity(rerollsLeft > 0 ? 0.72 : 0.22), lineWidth: 0.9))
+                }
+                .buttonStyle(.plain)
+                .disabled(rerollsLeft <= 0)
+                .accessibilityLabel("重掷当前秘卷三选一，剩余 \(rerollsLeft) 次")
+                .accessibilityIdentifier("duel.unity.tower.reroll")
+            }
             HStack(spacing: 8) {
                 ForEach(relics) { relic in
-                    towerRelicCard(relic: relic) {
+                    let sameSchoolOwned = ownedRelics.filter { $0.school == relic.school }.count
+                    let activatesSynergy = sameSchoolOwned == 1
+                    towerRelicCard(
+                        relic: relic,
+                        activatesSynergy: activatesSynergy
+                    ) {
                         onAdvance(relic)
                     }
                 }
             }
         }
-        .frame(maxWidth: 520)
+        .frame(maxWidth: 560)
         .padding(.vertical, 2)
     }
 
-    private func towerRelicCard(relic: DuelRiftRelic, action: @escaping () -> Void) -> some View {
-        let goldAccent = Color(red: 0.96, green: 0.80, blue: 0.38)
+    private func towerRelicCard(
+        relic: DuelRiftRelic,
+        activatesSynergy: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        let schoolColor = schoolAccentColor(relic.school)
         let badgeGold = Color(red: 0.94, green: 0.80, blue: 0.44)
-        let borderGold = Color(red: 0.88, green: 0.74, blue: 0.42).opacity(0.60)
+        let borderCol = activatesSynergy
+            ? schoolColor.opacity(0.95)
+            : Color(red: 0.88, green: 0.74, blue: 0.42).opacity(0.60)
         return Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
                     Image(systemName: relic.sfSymbol)
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(goldAccent)
+                        .foregroundStyle(schoolColor)
                     Text(relic.title)
                         .font(.system(size: 12, weight: .heavy, design: .serif))
                         .foregroundStyle(Color(red: 0.97, green: 0.94, blue: 0.88))
@@ -3722,6 +3938,22 @@ struct DuelUnityHudOverlay: View {
                         .padding(.vertical, 1)
                         .background(badgeGold, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                 }
+                HStack(spacing: 4) {
+                    Text(relic.school.title)
+                        .font(.system(size: 9.5, weight: .black, design: .serif))
+                        .foregroundStyle(schoolColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(schoolColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    if activatesSynergy {
+                        Text("✦ 激活2件共鸣")
+                            .font(.system(size: 9, weight: .black, design: .serif))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(schoolColor, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    }
+                }
                 Text(relic.summary)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Color(red: 0.88, green: 0.85, blue: 0.78).opacity(0.86))
@@ -3730,11 +3962,14 @@ struct DuelUnityHudOverlay: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(borderGold, lineWidth: 0.9))
+            .background(
+                (activatesSynergy ? schoolColor.opacity(0.14) : Color.white.opacity(0.06)),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(borderCol, lineWidth: activatesSynergy ? 1.5 : 0.9))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("选择秘卷 \(relic.title)：\(relic.summary)")
+        .accessibilityLabel("选择\(relic.school.title)流派秘卷 \(relic.title)：\(relic.summary)")
         .accessibilityIdentifier("duel.unity.tower.relic.\(relic.rawValue)")
     }
 

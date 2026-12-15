@@ -57,10 +57,50 @@ final class DuelRiftTowerStore: ObservableObject {
 
     @discardableResult
     func startNewRun(hero: DuelGame.Hero, seed: UInt64 = UInt64(Date().timeIntervalSince1970) ^ 0x5249_4654) -> DuelRiftRunState {
-        let run = DuelRiftRunState(hero: hero, seed: seed == 0 ? 0x5249_4654_0001 : seed)
+        let run = DuelRiftRunState(
+            hero: hero,
+            seed: seed == 0 ? 0x5249_4654_0001 : seed,
+            rerollsRemaining: progress.metaUpgrades.initialRerollsPerRun
+        )
         progress.activeRun = run
         persist()
         return run
+    }
+
+    @discardableResult
+    func startDailyRun(hero: DuelGame.Hero, date: Date = Date()) -> DuelRiftRunState {
+        let daily = DuelRiftTower.dailyChallenge(for: date)
+        let run = DuelRiftRunState(
+            hero: hero,
+            seed: daily.seed,
+            rerollsRemaining: progress.metaUpgrades.initialRerollsPerRun,
+            isDailyChallenge: true,
+            dailyTitle: daily.title
+        )
+        progress.activeRun = run
+        persist()
+        return run
+    }
+
+    @discardableResult
+    func rerollDraft() -> DuelRiftRunState? {
+        guard var run = progress.activeRun, DuelRiftTower.rerollDraft(in: &run) else { return nil }
+        progress.activeRun = run
+        persist()
+        return run
+    }
+
+    @discardableResult
+    func purchaseMetaUpgrade(_ kind: DuelDojoMetaUpgrades.Kind) -> Bool {
+        guard progress.purchaseMetaUpgrade(kind) else { return false }
+        persist()
+        return true
+    }
+
+    func awardHonor(_ amount: Int) {
+        guard amount > 0 else { return }
+        progress.honorTokens += amount
+        persist()
     }
 
     func recordFloorOutcome(
@@ -85,10 +125,17 @@ final class DuelRiftTowerStore: ObservableObject {
                 maxHealth: maxHealth,
                 parries: parries,
                 guardBreaks: guardBreaks,
-                damage: damage
+                damage: damage,
+                metaHealBonusBps: progress.metaUpgrades.clearHealBonusBps
             )
             if run.isCompleted {
                 progress.totalTowerClears += 1
+                if run.isDailyChallenge {
+                    let daily = DuelRiftTower.dailyChallenge()
+                    if progress.clearedDailyDateKeys.insert(daily.dateKey).inserted {
+                        progress.awardMastery(hero: run.hero, xp: 240, honor: daily.bonusHonor)
+                    }
+                }
                 DuelGameCenterService.shared.unlockAchievement(.towerFullClear)
             }
             if clearedFloor >= 3 {
@@ -98,7 +145,7 @@ final class DuelRiftTowerStore: ObservableObject {
         } else {
             run.isDefeated = true
             run.pendingDraftChoices = []
-            progress.awardMastery(hero: run.hero, xp: 25, honor: max(10, floorSpec.honorReward / 4))
+            progress.awardMastery(hero: run.hero, xp: 25, honor: max(15, floorSpec.honorReward / 3))
         }
         progress.activeRun = run
         persist()
@@ -109,9 +156,9 @@ final class DuelRiftTowerStore: ObservableObject {
         progress.totalParries += max(0, parries)
         if won {
             progress.totalMatchesWon += 1
-            progress.awardMastery(hero: hero, xp: 50, honor: 20)
+            progress.awardMastery(hero: hero, xp: 50, honor: 25)
         } else {
-            progress.awardMastery(hero: hero, xp: 20, honor: 8)
+            progress.awardMastery(hero: hero, xp: 20, honor: 10)
         }
         persist()
         reportMasteryToGameCenter(hero: hero)

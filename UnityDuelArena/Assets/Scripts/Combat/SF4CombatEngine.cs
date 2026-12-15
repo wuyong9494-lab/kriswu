@@ -491,7 +491,56 @@ if (modernSpTTL > 0) modernSpTTL--;
         private const int RelicTitanImpact    = 1 << 10;
         private const int RelicPhoenixAsh     = 1 << 11;
 
+        // ABD Pillar A: 4 Build School Resonance Synergies (2+ relics in the same school unlock live combat awakening!)
+        private const int SynergyThunder = 1 << 0; // thunderParry | lightningCombo | executionBlade
+        private const int SynergyFlame   = 1 << 1; // crimsonEdge | titanImpact | steelBastion
+        private const int SynergyBlood   = 1 << 2; // bloodMoon | vampiricGuard | phoenixAsh
+        private const int SynergyShadow  = 1 << 3; // shadowSurge | windStep | ironWill
+
+        private readonly SF4NeuralGhostAI p1SwordSoulGhost = new SF4NeuralGhostAI();
+        private bool p1AutoPilotActive;
+
         private bool HasPlayerRelic(int flag) => (config.playerRelicMask & flag) != 0;
+
+        private static int CountBits(int m)
+        {
+            int c = 0;
+            while (m != 0) { m &= (m - 1); c++; }
+            return c;
+        }
+
+        private int ComputePlayerSynergyMask()
+        {
+            int mask = config.playerRelicMask;
+            if (mask == 0) return 0;
+            int syn = 0;
+            if (CountBits(mask & (RelicThunderParry | RelicLightningCombo | RelicExecutionBlade)) >= 2) syn |= SynergyThunder;
+            if (CountBits(mask & (RelicCrimsonEdge | RelicTitanImpact | RelicSteelBastion)) >= 2) syn |= SynergyFlame;
+            if (CountBits(mask & (RelicBloodMoon | RelicVampiricGuard | RelicPhoenixAsh)) >= 2) syn |= SynergyBlood;
+            if (CountBits(mask & (RelicShadowSurge | RelicWindStep | RelicIronWill)) >= 2) syn |= SynergyShadow;
+            return syn;
+        }
+
+        private bool HasPlayerSynergy(int synFlag) => (ComputePlayerSynergyMask() & synFlag) != 0;
+
+        public void SetP1AutoPilot(bool enabled)
+        {
+            if (p1AutoPilotActive == enabled) return;
+            p1AutoPilotActive = enabled;
+            hudDirty = true;
+            if (!enabled)
+            {
+                // Seamless "掌门亲临 · 接管战局！" live takeover flash & chime!
+                hitFeel?.TriggerStarkFrame(fighters[0] != null ? fighters[0].Facing : 1f, 0.24f);
+                SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.92f, 0f, 1.15f);
+                SF4NativeBridge.Instance?.EmitHaptic(3, 0.95f);
+                ShowCallout("掌门亲临 · 接管战局！", 1.15f);
+            }
+            else
+            {
+                ShowCallout("剑魂代战 · 异步踢馆", 0.95f);
+            }
+        }
 
         public void ApplyPracticeOptions(
             int dummyMode,
@@ -811,6 +860,9 @@ if (modernSpTTL > 0) modernSpTTL--;
                 fighters[1]?.SetBeastPrewarmVisible(true, prewarmCam);
             }
 
+            p1AutoPilotActive = cfg.p1AutoPilot;
+            p1SwordSoulGhost.LoadGhostCode(cfg.p1GhostProfilePacked > 0 ? cfg.p1GhostProfilePacked : 0x1A96A59E);
+
             if (!bridgeSubscribed && SF4NativeBridge.Instance != null)
             {
                 SF4NativeBridge.Instance.OnHostInputUpdated += HandleHostInput;
@@ -821,6 +873,7 @@ SF4NativeBridge.Instance.OnAuthoritativeSyncAnchor += HandleAuthoritativeSyncAnc
                 SF4NativeBridge.Instance.OnPauseStateSet += SetPaused;
                 SF4NativeBridge.Instance.OnRematchRequested += HandleRematch;
                 SF4NativeBridge.Instance.OnPracticeOptionsUpdated += ApplyPracticeOptionsFromBridge;
+                SF4NativeBridge.Instance.OnP1AutoPilotChanged += SetP1AutoPilot;
                 bridgeSubscribed = true;
             }
         }
@@ -839,6 +892,7 @@ SF4NativeBridge.Instance.OnAuthoritativeSyncAnchor -= HandleAuthoritativeSyncAnc
                 SF4NativeBridge.Instance.OnPauseStateSet -= SetPaused;
                 SF4NativeBridge.Instance.OnRematchRequested -= HandleRematch;
                 SF4NativeBridge.Instance.OnPracticeOptionsUpdated -= ApplyPracticeOptionsFromBridge;
+                SF4NativeBridge.Instance.OnP1AutoPilotChanged -= SetP1AutoPilot;
                 bridgeSubscribed = false;
             }
         }
@@ -877,6 +931,14 @@ SF4NativeBridge.Instance.OnAuthoritativeSyncAnchor -= HandleAuthoritativeSyncAnc
                 actionBuffers[0].weaponHeld = inp.weaponHeld;
                 actionBuffers[0].ClearOneShots();
                 return;
+            }
+            // ABD Pillar D: Any active combat input during AI Sword-Soul Auto-Invasion seamlessly triggers Live Takeover!
+            if (p1AutoPilotActive
+                && (inp.weaponPressed || inp.weaponHeldHeavy || inp.kickPressed || inp.shadowPressed
+                    || inp.ultimatePressed || inp.rangedPressed || inp.impactPressed || inp.modernSpecialPressed
+                    || inp.quickThrowPressed || inp.guardHeld || inp.moveX != 0 || inp.vertical != 0))
+            {
+                SetP1AutoPilot(false);
             }
             actionBuffers[0].PushInput(inp, ActionBufferWindowTicks);
         }
@@ -1727,6 +1789,11 @@ StepHitStopTick(actionBuffers[0].BuildEffectiveInput(), config.p2ControlMode > 0
                         steps++;
                         continue;
                     }
+                    if (p1AutoPilotActive)
+                    {
+                        FighterInputState p1GhostIn = EvaluateP1SwordSoulAIInput();
+                        actionBuffers[0].PushInput(p1GhostIn, 2);
+                    }
                     FighterInputState p1In = actionBuffers[0].BuildEffectiveInput();
 if (config.p2ControlMode == 0)
 {
@@ -1950,7 +2017,9 @@ p2Burnout = burnoutTicks[1] > 0,
                 p1PostureBroken = p1.DizzyTicks > 0,
                 p2PostureBroken = p2.DizzyTicks > 0,
                 standoffActive = standoffActive,
-                standoffPhase = standoffPhase
+                standoffPhase = standoffPhase,
+                p1AutoPilotActive = p1AutoPilotActive,
+                p1SynergyMask = ComputePlayerSynergyMask()
             };
 
             // Delta-filter idle snapshots so static frames don't spam JSON -> SwiftUI body recomputes!
@@ -1962,6 +2031,24 @@ p2Burnout = burnoutTicks[1] > 0,
             LastHudSnapshot = packet;
             HudEmitCount++;
             SF4NativeBridge.Instance?.EmitHudSnapshot(packet);
+        }
+
+        private FighterInputState EvaluateP1SwordSoulAIInput()
+        {
+            var self = fighters[0];
+            var foe = fighters[1];
+            if (self == null || foe == null) return default;
+            if (config.enable20ClashBind && bladeClash20.IsClashBindActive)
+            {
+                return bladeClash20.BuildAIClashInput(2, (int)self.Facing, self.GuardMeter, combatRngState ^ (uint)tickCount);
+            }
+            float dist = Mathf.Abs(foe.transform.position.x - self.transform.position.x);
+            bool foeAttacking = foe.CurrentMove != MoveId.None;
+            bool foeIsLow = foeAttacking
+                && SF4HeroCatalog.FrameData(foe.Hero, foe.CurrentMove, foe.IsBeastForm, foe.MoveChargeTicks).isLow
+                && !foe.MoveStartedAirborne;
+            bool foeCorner = Mathf.Abs(foe.transform.position.x) >= ArenaHalfWidth - 0.85f;
+            return p1SwordSoulGhost.EvaluateGhostInput((int)self.Facing, dist, foeAttacking, foeCorner, self.Energy, foeIsLow);
         }
 
         private static bool HudPacketsEquivalent(in SF4NativeBridge.HudSnapshotPacket a, in SF4NativeBridge.HudSnapshotPacket b)
@@ -1995,6 +2082,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 && a.cinematicLetterbox == b.cinematicLetterbox
                 && a.p1PostureBroken == b.p1PostureBroken && a.p2PostureBroken == b.p2PostureBroken
                 && a.standoffActive == b.standoffActive && a.standoffPhase == b.standoffPhase
+                && a.p1AutoPilotActive == b.p1AutoPilotActive && a.p1SynergyMask == b.p1SynergyMask
                 && string.Equals(a.p1FrameRibbon, b.p1FrameRibbon, StringComparison.Ordinal)
                 && string.Equals(a.p2FrameRibbon, b.p2FrameRibbon, StringComparison.Ordinal)
                 && string.Equals(a.banner, b.banner, StringComparison.Ordinal);
@@ -3701,7 +3789,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     if (liuSwitchCancel && f.CurrentMove == MoveId.EmperorTransform)
                     {
                         var td = SF4HeroCatalog.FrameData(f.Hero, MoveId.EmperorTransform, false, 0);
-                        f.MoveAge = Mathf.Min(3, Mathf.Max(0, td.startup - 1));
+                        f.MoveAge = Mathf.Max(0, td.startup - 10);
                         f.SwitchCancelCooldown = 90;
                         vfxPool?.SpawnAfterimage(f.PrimaryBodySkinnedMesh, SF4HeroCatalog.SignatureHdrColor(HeroId.LiuQuanwei) * 1.6f, 0.28f);
                         ShowCallout("影兽切形！", 0.78f);
@@ -4257,17 +4345,17 @@ modernMoveScale[idx] = 1f;
                 return;
             }
 
-            // Manual Crouch & Crouch-Block (`Down` neutral ducks Highs; `Down + Back` holds Crouch-Block against Lows!)
-            f.IsCrouching = input.vertical < 0 && (input.moveX == 0 || holdingBack);
+            // Manual Crouch & Crouch-Block (`Down` ducks Highs; `Down + Guard` or `Down + Back + Guard` holds Crouch-Block against Lows!)
+            f.IsCrouching = input.vertical < 0 && (input.moveX == 0 || input.guardHeld);
 
-            // Evasive Forward Roll (`Down + Forward` with 2-tick chord grace; Back-Roll uses Double-Tap Back while crouching!)
-            bool wantsForwardRoll = input.vertical < 0 && input.moveX == (int)f.Facing;
-            bool wantsBackRoll = input.vertical < 0 && detectedDashDir == -(int)f.Facing;
+            // Evasive Roll (`Down + Forward` = RollForward; `Down + Back` without Guard = RollBack; `Down + Back + Guard` = Crouch-Block!)
+            bool wantsForwardRoll = input.vertical < 0 && input.moveX == (int)f.Facing && !input.guardHeld;
+            bool wantsBackRoll = input.vertical < 0 && ((input.moveX == -(int)f.Facing && !input.guardHeld) || detectedDashDir == -(int)f.Facing);
             if ((wantsForwardRoll || wantsBackRoll)
                 && !input.weaponPressed && !input.kickPressed && !input.shadowPressed && !input.ultimatePressed && !input.rangedPressed && !input.quickThrowPressed)
             {
                 rollChordGrace[idx]++;
-                if (wantsBackRoll || rollChordGrace[idx] >= 2)
+                if (rollChordGrace[idx] >= 2)
                 {
                     rollChordGrace[idx] = 0;
                     upChordGrace[idx] = 0;
@@ -4311,9 +4399,14 @@ modernMoveScale[idx] = 1f;
                 bool wasFixed = fixedCounterArmed[idx];
                 fixedCounterArmed[idx] = false;
                 neutralDeflectArmed[idx] = false;
-                int lockout = wasFixed ? 12 : 10;
-                f.GuardLockoutTicks = Mathf.Max(f.GuardLockoutTicks, lockout);
-                whiffRecoveryTicks[idx] = Mathf.Max(whiffRecoveryTicks[idx], lockout);
+                // Holding neutral Guard continuously blocks cleanly; ONLY punish directional Forward Parry whiffs
+                // or released neutral deflect tap-spam so blocking never self-breaks into GuardLockout!
+                if (wasFixed || !input.guardHeld)
+                {
+                    int lockout = wasFixed ? 12 : 8;
+                    f.GuardLockoutTicks = Mathf.Max(f.GuardLockoutTicks, lockout);
+                    whiffRecoveryTicks[idx] = Mathf.Max(whiffRecoveryTicks[idx], lockout);
+                }
             }
 
             // Competitive skill-based defense: explicit Guard button OR holding Back (zero AFK hands-off auto-guard!)
@@ -5456,6 +5549,10 @@ return;
             {
                 invulnDur += 4;
             }
+            if (idx == 0 && HasPlayerSynergy(SynergyShadow) && (data.IsRoll || data.IsDash))
+            {
+                vfxPool?.SpawnAfterimage(f.PrimaryBodySkinnedMesh, new Color(0.55f, 1.85f, 3.20f, 1f), 0.28f);
+            }
             if (invulnDur > 0) f.InvulnTicks = Mathf.Max(f.InvulnTicks, invulnDur);
             f.ResetBladeSample();
             f.PlayMoveAnimation(move);
@@ -5856,12 +5953,14 @@ return;
                     atk.StunTicks = parryStun;
                     atk.StunInitialTicks = parryStun;
                 }
-                if (defIdx == 0 && HasPlayerRelic(RelicThunderParry) && atk.Health > 0)
+                if (defIdx == 0 && (HasPlayerRelic(RelicThunderParry) || HasPlayerSynergy(SynergyThunder)) && atk.Health > 0)
                 {
-                    int boltDmg = 220;
+                    bool thunderSyn = HasPlayerSynergy(SynergyThunder);
+                    int boltDmg = (HasPlayerRelic(RelicThunderParry) ? 220 : 0) + (thunderSyn ? 160 : 0);
+                    if (thunderSyn) def.Energy = Mathf.Min(100, def.Energy + 18);
                     atk.Health = Mathf.Max(0, atk.Health - boltDmg);
                     RecordHitPopup(atkIdx, boltDmg, kind: 3, atk.transform.position + Vector3.up * 1.15f);
-                    vfxPool?.SpawnLightning(atk.transform.position + Vector3.up * 0.4f, new Color(0.70f, 2.25f, 3.25f, 1f), 2.8f, 0.30f);
+                    vfxPool?.SpawnLightning(atk.transform.position + Vector3.up * 0.4f, new Color(0.70f, 2.25f, 3.25f, 1f), thunderSyn ? 3.4f : 2.8f, 0.34f);
                     RelicSpecialTriggersP1++;
                     if (!deferKo) CheckDefeatOrRevive(defIdx, atkIdx, pan);
                 }
@@ -5882,7 +5981,7 @@ return;
                     }
                 }
                 Color parryTint = isSkillOrHeavyStrike ? new Color(1.00f, 0.84f, 0.28f, 1f) : new Color(1.00f, 0.88f, 0.48f, 1f);
-                hitFeel?.TriggerStarkFrame(-atk.Facing, isSkillOrHeavyStrike ? 0.13f : 0.11f);
+                hitFeel?.TriggerStarkFrame(-atk.Facing, isSkillOrHeavyStrike ? 0.28f : 0.22f);
                 hitFeel?.TriggerImpact(new Vector2(-atk.Facing, 0.22f), true, true, isBlock: true, edgeTint: parryTint);
                 hitFeel?.TriggerDramaticFocus(contactPt, 0.36f, 0.34f, 1.55f, 0.16f, 0.42f, parryTint, 0.82f, -atk.Facing * 14f);
                 stageAtmosphere?.TriggerImpactLight(contactPt, parryTint, 10.5f, 0.20f);
@@ -5891,7 +5990,10 @@ return;
                 SF4NativeBridge.Instance?.ScheduleSound("perfectParryRing", 0.76f, pan, 1.24f, 0.065f);
                 SF4NativeBridge.Instance?.EmitHaptic(3, 1.0f);
                 string counterLabel = wasFixedCounter ? (isSkillOrHeavyStrike ? "识破反制！" : "迎刃识破！") : "完美招架！";
-                ShowCallout(defIdx == 0 && HasPlayerRelic(RelicThunderParry) ? "雷鸣识破！" : counterLabel, 0.85f);
+                string parryBanner = (defIdx == 0 && HasPlayerSynergy(SynergyThunder))
+                    ? "雷鸣共鸣 · 天雷一闪！"
+                    : (defIdx == 0 && HasPlayerRelic(RelicThunderParry) ? "雷鸣识破！" : counterLabel);
+                ShowCallout(parryBanner, 0.90f);
                 return false;
             }
 
@@ -5924,7 +6026,13 @@ if (cornerWallSplat) breaksBlockNow = true;
                     : (data.isPhase2Ultimate ? Mathf.Max(150, 680 / Mathf.Max(1, probe.allowedHits)) : (data.isShadowSkill ? 320 : 145));
                 int rawDrain = lowBlockedByCrouch ? 0 : baseDrain;
                 float crimsonEdgeMult = (atkIdx == 0 && HasPlayerRelic(RelicCrimsonEdge)) ? 1.50f : 1.0f;
-                int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult * crimsonEdgeMult);
+                float flameSynMult = (atkIdx == 0 && HasPlayerSynergy(SynergyFlame)) ? 1.35f : 1.0f;
+                float defMetaGuardScale = (defIdx == 0) ? (10000f / config.EffectivePlayerMetaGuardBps) : 1.0f;
+                int drain = Mathf.RoundToInt(rawDrain * talents[defIdx].guardDrainMult * crimsonEdgeMult * flameSynMult * defMetaGuardScale);
+                if (atkIdx == 0 && HasPlayerSynergy(SynergyFlame) && (data.move == MoveId.Heavy || data.move == MoveId.Finisher))
+                {
+                    vfxPool?.SpawnStateRing(contactPt, new Color(3.2f, 0.72f, 0.16f, 1f), 0.25f, 1.95f, 0.30f);
+                }
                 if (atkMods20.postureShredMult > 1.01f) drain = Mathf.RoundToInt(drain * atkMods20.postureShredMult);
                 def.GuardMeter = Mathf.Max(0, def.GuardMeter - drain);
                 def.TriggerGuardImpactFlash();
@@ -6164,6 +6272,10 @@ if (cornerWallSplat) breaksBlockNow = true;
             if (hitZone == HitZone.High && !data.isPhase2Ultimate) mult *= 1.12f;
             if (armorAbsorbed) mult *= 0.45f;
             mult *= talents[atkIdx].damageMult;
+            if (atkIdx == 0)
+            {
+                mult *= config.EffectivePlayerMetaDamageBps / 10000f;
+            }
             if (atkIdx == 0 && config.playerRelicMask != 0)
             {
                 if (HasPlayerRelic(RelicIronWill) && atk.Health * 100 < atk.MaxHealth * 35) mult *= 1.22f;
@@ -6417,21 +6529,30 @@ if (cornerWallSplat) breaksBlockNow = true;
                     RecordHealPopup(atkIdx, tHeal);
                 }
             }
-            if (atkIdx == 0 && HasPlayerRelic(RelicBloodMoon) && (counterHit || isCrit) && atk.Health > 0)
+            if (atkIdx == 0 && (HasPlayerRelic(RelicBloodMoon) || HasPlayerSynergy(SynergyBlood)) && (counterHit || isCrit) && atk.Health > 0)
             {
-                int bHeal = Mathf.Max(1, Mathf.RoundToInt(atk.MaxHealth * 0.08f));
+                bool bloodSyn = HasPlayerSynergy(SynergyBlood);
+                float healRatio = bloodSyn ? 0.16f : 0.08f;
+                int bHeal = Mathf.Max(1, Mathf.RoundToInt(atk.MaxHealth * healRatio));
                 atk.Health = Mathf.Min(atk.MaxHealth, atk.Health + bHeal);
                 RecordHealPopup(0, bHeal);
-                vfxPool?.SpawnLifestealMotes(contactPt, atk.transform.position + Vector3.up * 1.15f, new Color(2.6f, 0.35f, 0.45f, 1f));
+                Color bloodCol = new Color(2.8f, 0.32f, 0.42f, 1f);
+                vfxPool?.SpawnLifestealMotes(contactPt, atk.transform.position + Vector3.up * 1.15f, bloodCol);
+                if (bloodSyn)
+                {
+                    vfxPool?.SpawnStateRing(atk.transform.position + Vector3.up * 1.05f, bloodCol * 1.1f, 0.22f, 1.65f, 0.28f);
+                }
             }
 
             float atkEnMult = talents[atkIdx].energyGainMult
                 * (counterHit ? 1.25f : 1f)
                 * (atkIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f)
-                * (atkIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
+                * (atkIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f)
+                * (atkIdx == 0 && HasPlayerSynergy(SynergyShadow) ? 1.25f : 1f);
             float defEnMult = talents[defIdx].energyGainMult
                 * (defIdx == 1 && (config.riftModifierMask & 2) != 0 ? 1.35f : 1f)
-                * (defIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f);
+                * (defIdx == 0 && HasPlayerRelic(RelicShadowSurge) ? 1.35f : 1f)
+                * (defIdx == 0 && HasPlayerSynergy(SynergyShadow) ? 1.25f : 1f);
             int baseAtkGain = (data.isShadowSkill || data.isPhase2Ultimate) ? 0 : (counterHit || isCrit ? 22 : 14);
             int baseDefGain = data.isPhase2Ultimate ? 4 : 12;
             atk.Energy = Mathf.Min(100, atk.Energy + Mathf.RoundToInt(baseAtkGain * atkEnMult * EnergyGainScale));
@@ -7573,54 +7694,65 @@ if (cornerWallSplat) breaksBlockNow = true;
                 return outInp;
             }
 
-            // Fair reaction-delayed defense (only after player's attack has been visible >= minReactAge ticks!)
-            if (p1.CurrentMove != MoveId.None && p1.MoveAge >= minReactAge && dist < 2.35f)
+            // Fair reaction-delayed defense (only after player's attack has been visible >= minReactAge ticks;
+            // bright-gold unblockable Heavy windups are recognizable at 10f / 167ms on Master difficulty!)
+            if (p1.CurrentMove != MoveId.None && dist < 2.35f)
             {
                 var p1Data = SF4HeroCatalog.FrameData(p1.Hero, p1.CurrentMove, p1.IsBeastForm, p1.MoveChargeTicks);
-                bool p1InWhiffRecovery = p1.MoveAge >= p1Data.startup + p1Data.active && !p1.MoveConnected;
-                if (p1InWhiffRecovery && config.aiDifficulty >= 1)
+                bool unblockableThreat = p1Data.breaksBlock || p1.IaidoChargeTicks >= 20;
+                int effectiveReactAge = (unblockableThreat && config.aiDifficulty >= 2) ? 10 : minReactAge;
+                if (p1.MoveAge >= effectiveReactAge)
                 {
-                    // Genuine whiff-punish!
-                    outInp.weaponPressed = true;
-                    outInp.moveX = toward;
-                    return outInp;
-                }
-                if (p1.MoveAge < p1Data.startup + p1Data.active)
-                {
-                    bool unblockableThreat = p1Data.breaksBlock || p1.IaidoChargeTicks >= 20;
-                    if (unblockableThreat && config.aiDifficulty >= 1)
+                    bool p1InWhiffRecovery = p1.MoveAge >= p1Data.startup + p1Data.active && !p1.MoveConnected;
+                    if (p1InWhiffRecovery && config.aiDifficulty >= 1)
                     {
-                        if (dist <= 1.45f && rng < 50)
-                        {
-                            outInp.kickPressed = true;
-                        }
-                        else if (ai.transform.position.y <= 0.04f)
-                        {
-                            aiPendingRollTicks = 1;
-                            aiPendingRollDir = toward;
-                            outInp.vertical = -1;
-                            outInp.moveX = toward;
-                        }
-                        return outInp;
-                    }
-                    // Master AI occasionally attempts forward Just-Parry (`→ + Guard`), otherwise blocks High/Mid/Low properly!
-                    bool p1LowNow = p1Data.isLow && !p1.MoveStartedAirborne;
-                    int parryChance = config.aiDifficulty >= 2 ? 22 : (config.aiDifficulty == 1 ? 8 : 0);
-                    if (!p1LowNow && rng < parryChance)
-                    {
-                        outInp.guardHeld = true;
+                        // Genuine whiff-punish!
+                        outInp.weaponPressed = true;
                         outInp.moveX = toward;
                         return outInp;
                     }
-                    int blockChance = config.aiDifficulty >= 2 ? 78 : (config.aiDifficulty == 1 ? 56 : 28);
-                    if (rng < blockChance)
+                    if (p1.MoveAge < p1Data.startup + p1Data.active)
                     {
-                        outInp.guardHeld = true;
-                        outInp.moveX = -toward;
-                        outInp.vertical = p1LowNow ? -1 : 0;
-                        aiPlannedRelDir = -1;
-                        return outInp;
+                        if (unblockableThreat && config.aiDifficulty >= 1)
+                        {
+                            if (dist <= 1.45f && rng < 50)
+                            {
+                                outInp.kickPressed = true;
+                            }
+                            else if (ai.transform.position.y <= 0.04f)
+                            {
+                                aiPendingRollTicks = 1;
+                                aiPendingRollDir = toward;
+                                outInp.vertical = -1;
+                                outInp.moveX = toward;
+                            }
+                            return outInp;
+                        }
+                        // Master AI occasionally attempts forward Just-Parry (`→ + Guard`), otherwise blocks High/Mid/Low properly!
+                        bool p1LowNow = p1Data.isLow && !p1.MoveStartedAirborne;
+                        int parryChance = config.aiDifficulty >= 2 ? 22 : (config.aiDifficulty == 1 ? 8 : 0);
+                        if (!p1LowNow && rng < parryChance)
+                        {
+                            outInp.guardHeld = true;
+                            outInp.moveX = toward;
+                            return outInp;
+                        }
+                        int blockChance = config.aiDifficulty >= 2 ? 78 : (config.aiDifficulty == 1 ? 56 : 28);
+                        if (rng < blockChance)
+                        {
+                            outInp.guardHeld = true;
+                            outInp.moveX = -toward;
+                            outInp.vertical = p1LowNow ? -1 : 0;
+                            aiPlannedRelDir = -1;
+                            return outInp;
+                        }
                     }
+                }
+                else if (unblockableThreat && p1.MoveAge >= 6 && config.aiDifficulty >= 2)
+                {
+                    // Stay neutral/mobile while reading the unblockable gold windup instead of suiciding into armor!
+                    outInp.moveX = -toward;
+                    return outInp;
                 }
             }
 

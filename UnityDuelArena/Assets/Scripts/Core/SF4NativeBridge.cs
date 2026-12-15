@@ -26,6 +26,7 @@ namespace BladeRift.SF4
         public event Action<int, bool, bool, int, bool, bool> OnPracticeOptionsUpdated;
         public event Action<int> OnThermalTargetFpsChanged;
         public event Action<int> OnGraphicsTierChanged;
+        public event Action<bool> OnP1AutoPilotChanged;
 
         [Serializable]
         private struct PracticeOptionsPacket
@@ -148,6 +149,8 @@ namespace BladeRift.SF4
             public bool p2PostureBroken;       // P2 in 1.1s Stagger Breakdown (heavy deathblow prompt)
             public bool standoffActive;        // Opening Standoff Duel ("对峙一闪") active
             public int standoffPhase;          // 0=off, 1=holdReady/feinting, 2=trueLungeFlash, 3=win, 4=fail
+            public bool p1AutoPilotActive;     // ABD Pillar D: AI Sword-Soul Auto-Invasion active (tap to live takeover!)
+            public int p1SynergyMask;          // ABD Pillar A: active 4-bit build school resonance mask (Thunder/Flame/Blood/Shadow)
         }
 
         // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──
@@ -463,6 +466,13 @@ namespace BladeRift.SF4
             {
                 OnGraphicsTierChanged?.Invoke(Mathf.Clamp(tier, 0, 3));
             }
+        }
+
+        public void SetP1AutoPilot(string enabledStr)
+        {
+            bool enable = string.Equals(enabledStr, "1", StringComparison.Ordinal)
+                || string.Equals(enabledStr, "true", StringComparison.OrdinalIgnoreCase);
+            OnP1AutoPilotChanged?.Invoke(enable);
         }
 
         public void HandleMemoryWarning(string _)

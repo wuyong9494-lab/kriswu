@@ -112,8 +112,15 @@ namespace BladeRift.SF4
         public int masterTrialStage;    // 0 = off, 1..12 = SF4MasterTrialDojo stage
         public bool proMotion120;       // true = unlock 120Hz ProMotion on >=90Hz screens
         public bool standoffEnabled;    // GOTY Sprint 3: Opening Standoff Duel ("对峙一闪") prologue
+        // ABD Flagship additions (JsonUtility zero-defaults -> 100% backward compatible)
+        public bool p1AutoPilot;        // Pillar D: AI Sword-Soul Auto-Invasion (tap any button or HUD to live takeover!)
+        public int p1GhostProfilePacked;// Pillar D: Player's own trained 30-bit Sword-Soul DNA for Auto-Invasion
+        public int p1MetaDamageBps;     // Pillar A: Permanent Dojo Forge Blade Temper bonus bps (0 => 10000)
+        public int p1MetaGuardBps;      // Pillar A: Permanent Dojo Posture Mastery bonus bps (0 => 10000)
         public int EffectiveEnemyHealthBps => enemyHealthBps <= 0 ? 10000 : Mathf.Clamp(enemyHealthBps, 2000, 40000);
         public int EffectiveEnemyDamageBps => enemyDamageBps <= 0 ? 10000 : Mathf.Clamp(enemyDamageBps, 2000, 40000);
+        public int EffectivePlayerMetaDamageBps => p1MetaDamageBps <= 0 ? 10000 : Mathf.Clamp(p1MetaDamageBps, 10000, 15000);
+        public int EffectivePlayerMetaGuardBps => p1MetaGuardBps <= 0 ? 10000 : Mathf.Clamp(p1MetaGuardBps, 10000, 16000);
         public int EffectiveRoundsToWin => roundsToWin <= 0 ? 2 : Mathf.Clamp(roundsToWin, 1, 3);
         public int EffectivePlayerStartHpBps => initialPlayerHealthRatioBps <= 0 ? 10000 : Mathf.Clamp(initialPlayerHealthRatioBps, 1000, 10000);
 

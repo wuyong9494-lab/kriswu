@@ -21,6 +21,7 @@ struct DuelHomeView: View {
     }
     @State private var match: SelectedMatch?
     @State private var activeVersusSelectEntry: DuelVersusLobbyEntryKind? = nil
+    @State private var showingAsyncDojoSheet = false
     @State private var showingNetworkEntry = false
     @State private var showingHeroPreview = false
     @State private var showroomRegion: CGRect?
@@ -150,6 +151,28 @@ struct DuelHomeView: View {
             guard match == nil, !showingNetworkEntry else { return }
             activeVersusSelectEntry = .soloEightWarriors
         }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("br20.openAsyncDojo"))) { _ in
+            guard match == nil, !showingNetworkEntry else { return }
+            showingAsyncDojoSheet = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("br20.startDailyRift"))) { _ in
+            guard match == nil, !showingNetworkEntry else { return }
+            startDailyRiftTower()
+        }
+        .sheet(isPresented: $showingAsyncDojoSheet) {
+            DuelAsyncDojoSheet(
+                selectedHero: hero,
+                onDismiss: { showingAsyncDojoSheet = false },
+                onLaunchAsyncDojo: { rival, autoPilot in
+                    showingAsyncDojoSheet = false
+                    startAsyncDojoMatch(rival: rival, autoPilot: autoPilot)
+                },
+                onStartDailyRift: {
+                    showingAsyncDojoSheet = false
+                    startDailyRiftTower()
+                }
+            )
+        }
         .fullScreenCover(item: $activeVersusSelectEntry) { entry in
             DuelVersusCharacterSelectView(
                 entryKind: entry,
@@ -236,6 +259,9 @@ struct DuelHomeView: View {
 
     private func startRiftTower() {
         guard match == nil, !showingNetworkEntry, !usesOriginalWeapons else { return }
+        DuelEsportsEcosystemStore.shared.activeDojoRivalId = nil
+        DuelEsportsEcosystemStore.shared.p1AutoPilotLaunch = false
+        DuelEsportsEcosystemStore.shared.ghostChallengeEnabled = false
         let store = DuelRiftTowerStore.shared
         let run: DuelRiftRunState
         if let existing = store.activeRun, !existing.isCompleted, !existing.isDefeated, existing.hero == hero {
@@ -245,6 +271,55 @@ struct DuelHomeView: View {
         }
         let p0Talent = heroTalents[run.hero] ?? .standard
         let setup = DuelSetup.riftTower(run: run, talents: [p0Talent, .standard])
+        releaseShowroomPreparation()
+        match = SelectedMatch(setup: setup, index: nil)
+    }
+
+    private func startDailyRiftTower() {
+        guard match == nil, !showingNetworkEntry, !usesOriginalWeapons else { return }
+        DuelEsportsEcosystemStore.shared.activeDojoRivalId = nil
+        DuelEsportsEcosystemStore.shared.p1AutoPilotLaunch = false
+        DuelEsportsEcosystemStore.shared.ghostChallengeEnabled = false
+        let run = DuelRiftTowerStore.shared.startDailyRun(hero: hero)
+        let p0Talent = heroTalents[run.hero] ?? .standard
+        let setup = DuelSetup.riftTower(run: run, talents: [p0Talent, .standard])
+        releaseShowroomPreparation()
+        match = SelectedMatch(setup: setup, index: nil)
+    }
+
+    private func startAsyncDojoMatch(rival: DuelAsyncDojoRival, autoPilot: Bool) {
+        guard match == nil, !showingNetworkEntry, !usesOriginalWeapons else { return }
+        DuelEsportsEcosystemStore.shared.prepareAsyncDojoInvasion(rival, autoPilot: autoPilot)
+        let rivalHero: DuelGame.Hero
+        switch rival.heroSlot {
+        case 0: rivalHero = .wuYong
+        case 1: rivalHero = .gale
+        case 2: rivalHero = .ember
+        default: rivalHero = .liu
+        }
+        let rivalStage: DuelStageTheme
+        switch rival.stageIndex {
+        case 1: rivalStage = .bambooShrine
+        case 2: rivalStage = .crimsonCliff
+        case 3: rivalStage = .frostBridge
+        default: rivalStage = .sanctuary
+        }
+        let rivalDiff: DuelGame.Difficulty = rival.rankOrder >= 6 ? .master : (rival.rankOrder >= 3 ? .challenging : .learning)
+        let p0Talent = heroTalents[hero] ?? .standard
+        let setup = DuelSetup(
+            hero: hero,
+            difficulty: rivalDiff,
+            mode: .versus,
+            originalWeapons: false,
+            opponentHero: rivalHero,
+            matchFormat: .solo1v1,
+            talents: [p0Talent, .standard],
+            squadRosters: [[], []],
+            stageTheme: rivalStage,
+            roundsToWin: 2,
+            p2ControlMode: 0,
+            localPlayerSeat: 0
+        )
         releaseShowroomPreparation()
         match = SelectedMatch(setup: setup, index: nil)
     }
@@ -260,13 +335,18 @@ struct DuelHomeView: View {
     }
 
     private func restartRiftTower() {
-        let newRun = DuelRiftTowerStore.shared.startNewRun(hero: hero)
+        let wasDaily = DuelRiftTowerStore.shared.activeRun?.isDailyChallenge == true
+        let newRun = wasDaily
+            ? DuelRiftTowerStore.shared.startDailyRun(hero: hero)
+            : DuelRiftTowerStore.shared.startNewRun(hero: hero)
         let p0Talent = heroTalents[newRun.hero] ?? .standard
         let setup = DuelSetup.riftTower(run: newRun, talents: [p0Talent, .standard])
         match = SelectedMatch(setup: setup, index: nil)
     }
 
     private func start(_ mode: DuelGame.Mode) {
+        DuelEsportsEcosystemStore.shared.activeDojoRivalId = nil
+        DuelEsportsEcosystemStore.shared.p1AutoPilotLaunch = false
         let resolvedFormat: DuelMatchFormat = (!usesOriginalWeapons && mode == .versus) ? matchFormat : .solo1v1
         let resolvedStage: DuelStageTheme = usesOriginalWeapons ? .sanctuary : stageSelection.resolve()
         let p0Talent = heroTalents[hero] ?? .standard
@@ -2384,6 +2464,7 @@ private struct DuelLobbyAudioGamepadModifier: ViewModifier {
 
 private struct DuelLobbyRiftTowerButtonView: View {
     @ObservedObject private var towerStore = DuelRiftTowerStore.shared
+    @ObservedObject private var eco = DuelEsportsEcosystemStore.shared
     let hero: DuelGame.Hero
     let canStart: Bool
     let bronze: Color
@@ -2394,45 +2475,105 @@ private struct DuelLobbyRiftTowerButtonView: View {
         let resumable = activeRun != nil && activeRun?.isCompleted == false && activeRun?.isDefeated == false && activeRun?.hero == hero
         let mastery = towerStore.progress.masteryLevel(for: hero)
         let highest = towerStore.progress.highestFloorCleared
-        Button(action: onStartRiftTower) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.30))
-                    Text("裂隙九重天")
-                        .font(.system(size: 12.5, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                    Spacer(minLength: 0)
-                    Text("Lv.\(mastery)")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+        let synergyCount = resumable ? DuelRiftTower.activeSynergies(for: activeRun?.relics ?? []).count : 0
+        let dojoTotal = DuelEsportsEcosystemStore.asyncDojoLadder.count
+        let dojoCleared = eco.defeatedDojoIds.count
+        VStack(spacing: 5) {
+            Button(action: onStartRiftTower) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.30))
+                            .accessibilityHidden(true)
+                        Text("裂隙轮回 · 水墨肉鸽")
+                            .font(.system(size: 12.5, weight: .black, design: .serif))
+                            .foregroundStyle(Color(red: 0.99, green: 0.96, blue: 0.90))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        Spacer(minLength: 0)
+                        Text("Lv.\(mastery)")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(Color.black)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
+                    }
+                    Text(resumable
+                         ? "续战第\(activeRun?.currentFloor ?? 1)重 · 秘卷×\(activeRun?.relics.count ?? 0)\(synergyCount > 0 ? " · 共鸣×\(synergyCount)" : "")"
+                         : (highest > 0 ? "4流派共鸣 · 最高第\(highest)重 · 荣耀 \(towerStore.progress.honorTokens)" : "9重肉鸽构筑 · 4大流派共鸣 · 荣耀 \(towerStore.progress.honorTokens)"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
-                Text(resumable
-                     ? "继续第\(activeRun?.currentFloor ?? 1)重 · 已获\(activeRun?.relics.count ?? 0)卷秘卷"
-                     : (highest > 0 ? "肉鸽爬塔 · 最高第\(highest)重" : "9重肉鸽试炼 · 12卷秘卷三选一"))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 0.56, green: 0.14, blue: 0.10, opacity: 0.88),
+                                 Color(red: 0.22, green: 0.08, blue: 0.06, opacity: 0.90)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(red: 0.96, green: 0.80, blue: 0.42).opacity(0.85), lineWidth: 1.2))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(
-                LinearGradient(
-                    colors: [Color(red: 0.42, green: 0.24, blue: 0.08, opacity: 0.78),
-                             Color(red: 0.16, green: 0.10, blue: 0.06, opacity: 0.82)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ),
-                in: RoundedRectangle(cornerRadius: 8)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(bronze.opacity(0.75), lineWidth: 1.1))
+            .buttonStyle(.plain)
+            .disabled(!canStart)
+            .accessibilityLabel("进入裂隙轮回水墨肉鸽主玩法")
+            .accessibilityIdentifier("duel.lobby.riftTower")
+
+            HStack(spacing: 5) {
+                Button {
+                    DuelHapticsEngine.shared.play(.uiTick)
+                    NotificationCenter.default.post(name: Notification.Name("br20.startDailyRift"), object: nil)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "sun.max.fill")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.36))
+                            .accessibilityHidden(true)
+                        Text("每日奇遇")
+                            .font(.system(size: 10, weight: .black, design: .serif))
+                            .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.84))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5.5)
+                    .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(bronze.opacity(0.62), lineWidth: 0.85))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canStart)
+                .accessibilityLabel("挑战全服同种子每日裂隙奇遇")
+                .accessibilityIdentifier("duel.lobby.dailyRift")
+
+                Button {
+                    DuelHapticsEngine.shared.play(.uiTick)
+                    NotificationCenter.default.post(name: Notification.Name("br20.openAsyncDojo"), object: nil)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color(red: 0.96, green: 0.42, blue: 0.32))
+                            .accessibilityHidden(true)
+                        Text("道场心法 \(dojoCleared)/\(dojoTotal)")
+                            .font(.system(size: 10, weight: .black, design: .serif))
+                            .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.84))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5.5)
+                    .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(bronze.opacity(0.62), lineWidth: 0.85))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canStart)
+                .accessibilityLabel("打开剑魂道场异步踢馆与武馆永久心法，当前已踢破 \(dojoCleared) 馆")
+                .accessibilityIdentifier("duel.lobby.asyncDojo")
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(!canStart)
-        .accessibilityIdentifier("duel.lobby.riftTower")
     }
 }
 

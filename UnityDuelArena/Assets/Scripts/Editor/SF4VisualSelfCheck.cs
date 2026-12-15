@@ -2092,19 +2092,20 @@ namespace BladeRift.SF4.Editor
                 if (!foundSunSkinMat) errors.Add("SunDeng Face Audit FAILED: No hero skin material with _SkinWrap >= 0.30 found!");
                 if (!foundSunHeadNoShadow) errors.Add("SunDeng Face Audit FAILED: Head renderer did not have ShadowCastingMode.Off!");
 
-                // Xu Xiao White Paladin Armor + Flowing Cape audit
-                bool foundPaladinMat = false;
+                // Chixiao (XuXiao) Authentic PBR Armor + Flowing Cape audit (no destructive _PaladinArmorMode tint overwrite!)
+                bool foundHeroPbrArmor = false;
                 foreach (var r in h.P1.GetComponentsInChildren<Renderer>(true))
                 {
                     foreach (var m in r.sharedMaterials)
                     {
-                        if (m != null && m.HasProperty("_PaladinArmorMode") && m.GetFloat("_PaladinArmorMode") >= 0.5f)
+                        if (m != null && m.shader != null && m.shader.name == "BladeRift/URP/SF4_HeroPBR"
+                            && m.HasProperty("_Metallic") && m.HasProperty("_Roughness"))
                         {
-                            foundPaladinMat = true;
+                            foundHeroPbrArmor = true;
                         }
                     }
                 }
-                if (!foundPaladinMat) errors.Add("XuXiao Paladin Armor Audit FAILED: No armor material with _PaladinArmorMode >= 0.5 found!");
+                if (!foundHeroPbrArmor) errors.Add("Chixiao PBR Armor Audit FAILED: No authentic BladeRift/URP/SF4_HeroPBR armor material found!");
                 if (h.P1.PaladinCapeObject == null || !h.P1.PaladinCapeObject.activeInHierarchy)
                 {
                     errors.Add("XuXiao Paladin Cape Audit FAILED: PaladinCapeObject missing or inactive!");
@@ -3187,39 +3188,42 @@ namespace BladeRift.SF4.Editor
                 Debug.Log($"[SF4AutoTest] 31. Shadow Cancel, Shadow Burst (1/round) & Perfect Dodge Bullet-Time verified!");
             }
 
-            // 32. Blade Clash 0.35s Standoff (`拼刀拉锯`)
+            // 32. Blade Clash 2.0 Bind & RPS Resolution (`锷迫合` — WuYong 10f vs XuXiao 14f aligned active clash!)
             {
                 using var h = new TestHarness(HeroId.WuYong, HeroId.XuXiao, assetRoot, prewarmFrames: 0);
                 h.PrepareCleanBout(1.38f);
-                bool enteredStandoff = false;
-                bool p1WonStandoff = false;
+                bool enteredClashBind = false;
+                bool p1WonClash = false;
                 for (int t = 0; t < 65; t++)
                 {
                     FighterInputState p1In = default;
                     FighterInputState p2In = default;
-                    if (t == 0)
+                    bool inClash = h.Engine.LastHudSnapshot.clashBindTicks > 0 || h.Engine.ClashStandoffTicks > 0;
+                    if (!enteredClashBind)
                     {
-                        p1In = new FighterInputState { weaponPressed = true };
-                        p2In = new FighterInputState { weaponPressed = true };
+                        if (t == 0) p2In = new FighterInputState { weaponPressed = true };
+                        if (t == 4) p1In = new FighterInputState { weaponPressed = true };
                     }
-                    else if (h.Engine.ClashStandoffTicks > 0)
+                    if (inClash)
                     {
-                        enteredStandoff = true;
-                        if (t % 2 == 0) p1In = new FighterInputState { weaponPressed = true };
-                        if (t % 6 == 0) p2In = new FighterInputState { weaponPressed = true };
+                        enteredClashBind = true;
+                        // P1 chooses OverpowerSlash (weaponPressed) beating P2 SidestepDeflect (guardHeld)!
+                        p1In = new FighterInputState { weaponPressed = true };
+                        p2In = new FighterInputState { guardHeld = true };
                     }
                     h.Engine.StepDeterministicFixedTick(p1In, p2In);
-                    if (enteredStandoff && h.Engine.ClashStandoffTicks == 0 && h.P2.StunTicks >= 18)
+                    bool stillInClash = h.Engine.LastHudSnapshot.clashBindTicks > 0 || h.Engine.ClashStandoffTicks > 0;
+                    if (enteredClashBind && !stillInClash && h.P2.StunTicks >= 18)
                     {
-                        p1WonStandoff = true;
+                        p1WonClash = true;
                         break;
                     }
                 }
-                if (!enteredStandoff || !p1WonStandoff)
+                if (!enteredClashBind || !p1WonClash)
                 {
-                    errors.Add($"Test 32 BladeClashStandoff FAILED: entered={enteredStandoff}, p1Won={p1WonStandoff}");
+                    errors.Add($"Test 32 BladeClashStandoff FAILED: entered={enteredClashBind}, p1Won={p1WonClash}");
                 }
-                Debug.Log($"[SF4AutoTest] 32. Blade Clash 0.35s Standoff (拼刀拉锯) verified!");
+                Debug.Log($"[SF4AutoTest] 32. Blade Clash 2.0 Bind & RPS Resolution (锷迫合) verified!");
             }
 
             // 33. Wu Yong & Xu Xiao Plan C Hero Loops (3-tier Iaido + Retainer Cross-up + Oni Mark + War Spirit + Chain 3-Way OTG + Warhorse Charge)
@@ -3549,9 +3553,9 @@ namespace BladeRift.SF4.Editor
             //     - Attack follow-through & pelvis Z-range unshackled
             // -----------------------------------------------------------------
             {
-                if (SF4BladeClashDirector.ClashBindDurationTicks < 40)
+                if (SF4BladeClashDirector.ClashBindDurationTicks < 12 || SF4BladeClashDirector.ClashBindDurationTicks > 24)
                 {
-                    errors.Add($"Test 39A ClashBindDuration FAILED: {SF4BladeClashDirector.ClashBindDurationTicks} ticks (expected >= 40)!");
+                    errors.Add($"Test 39A ClashBindDuration FAILED: {SF4BladeClashDirector.ClashBindDurationTicks} ticks (expected 12..24 snappy slow-mo window)!");
                 }
                 var mapleTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_MapleLeaf");
                 var inkCleaveTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_InkCleave");

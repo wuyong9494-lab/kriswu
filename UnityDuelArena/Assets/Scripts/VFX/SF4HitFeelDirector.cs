@@ -33,6 +33,7 @@ namespace BladeRift.SF4
         private LiftGammaGain liftGammaGain;
 
         private static readonly int GlobalShadowWorldProp = Shader.PropertyToID("_SF4GlobalShadowWorld");
+        private static readonly int GlobalInkFlashProp = Shader.PropertyToID("_SF4GlobalInkFlash");
 
         private float shadowWorldBlend;
         private float impactPulse;
@@ -119,6 +120,7 @@ namespace BladeRift.SF4
         private float lastExposure = -999f;
         private float lastDofStart = -1f;
         private float lastGlobalShadowWorld = -1f;
+        private float lastGlobalInkFlash = -1f;
         private float lastKeySunIntensity = -1f;
 
         private Light keySunLight;
@@ -140,6 +142,8 @@ namespace BladeRift.SF4
 
             Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
             lastGlobalShadowWorld = 0f;
+            Shader.SetGlobalFloat(GlobalInkFlashProp, 0f);
+            lastGlobalInkFlash = 0f;
 
             var volGo = new GameObject("SF4_URP_GlobalVolume");
             volGo.transform.SetParent(transform, false);
@@ -301,6 +305,8 @@ namespace BladeRift.SF4
             shadowWorldBlend = 0f;
             Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
             lastGlobalShadowWorld = 0f;
+            Shader.SetGlobalFloat(GlobalInkFlashProp, 0f);
+            lastGlobalInkFlash = 0f;
             if (keySunLight != null)
             {
                 keySunLight.intensity = baseKeySunIntensity;
@@ -456,21 +462,20 @@ namespace BladeRift.SF4
         }
 
         /// <summary>
-        /// Plan C: 0.12s Kurosawa stark desaturated high-contrast freeze frame (saturation -84 / contrast +42) plus a
-        /// 3.8° Dutch-angle camera roll that decays over ~0.35s. Zero allocations (drives existing Volume overrides).
+        /// ABD Pillar B: Kurosawa Sumi-e Rice-Paper & Vermilion Ink Flash (`水墨朱砂一闪`) —
+        /// snaps the arena into stark monochrome woodblock + glowing vermilion warrior silhouettes & blade trails!
         /// </summary>
-        public void TriggerStarkFrame(float dirSign, float durationSec = 0.12f)
+        public void TriggerStarkFrame(float dirSign, float durationSec = 0.24f)
         {
-            starkDuration = Mathf.Clamp(durationSec, 0.06f, 0.22f);
+            starkDuration = Mathf.Clamp(durationSec, 0.10f, 0.46f);
             starkRemaining = starkDuration;
-            dutchRoll = (dirSign >= 0f ? 1f : -1f) * 3.8f;
-            impactPulse = Mathf.Max(impactPulse, 0.60f);
+            dutchRoll = (dirSign >= 0f ? 1f : -1f) * 4.2f;
+            impactPulse = Mathf.Max(impactPulse, 0.68f);
         }
 
         /// <summary>
-        /// GOTY Sprints 1-2 Ghost of Tsushima Rift Deathblow ("架势崩解 · 一闪处决"):
-        /// 1.20s 3-Cut 2.35:1 Cinematic Camera (Cut 1 low-angle close-up -> Cut 2 sweeping low wide impact -> Cut 3 sheath settle)
-        /// + 150ms Kurosawa Stark Ink-Wash freeze + 5.8° Dutch roll + 0.22x slow-mo!
+        /// ABD Pillar B Ghost of Tsushima Rift Deathblow ("架势崩解 · 水墨一闪处决"):
+        /// 0.60s 3-Cut 2.35:1 Cinematic Camera synchronized with 0.48s slow-mo + 0.42s Kurosawa Sumi-e Vermilion Flash!
         /// </summary>
         public void TriggerRiftExecution(Vector3 focusPt, float dirSign)
         {
@@ -480,8 +485,8 @@ namespace BladeRift.SF4
             executionCinematicDuration = 0.60f;
             executionFocusPt = focusPt;
             executionDir = dirSign >= 0f ? 1f : -1f;
-            starkDuration = 0.14f;
-            starkRemaining = 0.14f;
+            starkDuration = 0.42f;
+            starkRemaining = 0.42f;
             dutchRoll = executionDir * 5.2f;
             shakeDir = new Vector2(executionDir, 0.25f).normalized;
             shakeAmp = 0.24f;
@@ -770,7 +775,13 @@ namespace BladeRift.SF4
             if (starkRemaining > 0f) starkRemaining = Mathf.Max(0f, starkRemaining - unscaledDt);
             if (Mathf.Abs(dutchRoll) > 0.01f) dutchRoll = Mathf.Lerp(dutchRoll, 0f, 1f - Mathf.Exp(-8.5f * unscaledDt));
             else dutchRoll = 0f;
-            float starkW = starkRemaining > 0f ? Mathf.Clamp01(starkRemaining / Mathf.Max(0.01f, starkDuration) * 1.6f) : 0f;
+            float starkW = starkRemaining > 0f ? Mathf.Clamp01(starkRemaining / Mathf.Max(0.01f, starkDuration) * 1.45f) : 0f;
+            float inkFlashW = starkW * starkW; // crisp attack, organic sumi-e fadeout
+            if (Mathf.Abs(inkFlashW - lastGlobalInkFlash) > 0.004f)
+            {
+                lastGlobalInkFlash = inkFlashW;
+                Shader.SetGlobalFloat(GlobalInkFlashProp, inkFlashW);
+            }
             fovPunch = Mathf.Lerp(fovPunch, 0f, 1f - Mathf.Exp(-9f * juiceDt));
 
             float koBoost = koCinematicActive ? 0.14f : 0f;
@@ -783,15 +794,16 @@ namespace BladeRift.SF4
                 float dub = 0.72f * Mathf.Exp(-Mathf.Pow((frac - 0.30f) / 0.065f, 2f));
                 hbPulse = Mathf.Clamp01(lub + dub) * Mathf.Clamp01(lowHpHeartbeatWeight);
             }
-            float nextBloomI = 0.36f + impactPulse * 0.62f + shadowWorldBlend * 0.34f + koBoost * 0.90f;
-            float nextBloomT = Mathf.Lerp(1.28f, 0.92f, Mathf.Max(impactPulse, shadowWorldBlend * 0.60f));
-            float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse);
-            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.16f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f) + (standoffCameraActive ? 0.08f : 0f), 0.14f, 0.56f);
+            float nextBloomI = 0.36f + impactPulse * 0.62f + shadowWorldBlend * 0.34f + koBoost * 0.90f + inkFlashW * 0.32f;
+            float nextBloomT = Mathf.Lerp(1.28f, 0.92f, Mathf.Max(impactPulse, Mathf.Max(shadowWorldBlend * 0.60f, inkFlashW * 0.70f)));
+            float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse + inkFlashW * 0.24f);
+            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.16f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + inkFlashW * 0.18f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f) + (standoffCameraActive ? 0.08f : 0f), 0.14f, 0.58f);
             Color baseVigCol = hbPulse > 0.02f ? Color.Lerp(Color.black, new Color(0.68f, 0.06f, 0.08f, 1f), hbPulse * 0.58f) : Color.black;
-            Color nextVigCol = Color.Lerp(baseVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
-            float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -84f, starkW);
-            float nextCon = 14f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 42f;
-            float nextExp = stageBaseExposure - shadowWorldBlend * 0.12f + impactPulse * 0.12f;
+            Color inkVigCol = Color.Lerp(baseVigCol, new Color(0.76f, 0.08f, 0.06f, 1f), inkFlashW * 0.72f);
+            Color nextVigCol = Color.Lerp(inkVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
+            float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -92f, starkW);
+            float nextCon = 14f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 50f;
+            float nextExp = stageBaseExposure - shadowWorldBlend * 0.12f + impactPulse * 0.12f + inkFlashW * 0.06f;
 
             if (bloom != null)
             {
