@@ -2123,7 +2123,7 @@ namespace BladeRift.SF4.Editor
                     float capeDelta = Quaternion.Angle(rotBefore, rotAfter);
                     if (cape0 == null || capeDelta < 1.5f)
                         errors.Add($"XuXiao Paladin Cape Audit FAILED: Cape bone did not billow during dash (delta={capeDelta:F2} deg)!");
-                    Debug.Log($"[SF4AutoTest] 8/9. SunDeng Face & XuXiao Paladin Cape verified: sunSkin={foundSunSkinMat}, sunHeadNoShadow={foundSunHeadNoShadow}, paladinMat={foundPaladinMat}, capeBillow={capeDelta:F1} deg");
+                    Debug.Log($"[SF4AutoTest] 8/9. SunDeng Face & XuXiao Paladin Cape verified: sunSkin={foundSunSkinMat}, sunHeadNoShadow={foundSunHeadNoShadow}, paladinMat={foundHeroPbrArmor}, capeBillow={capeDelta:F1} deg");
                 }
             }
 
