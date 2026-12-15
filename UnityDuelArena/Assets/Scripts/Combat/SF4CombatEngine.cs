@@ -6245,7 +6245,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     vfxPool?.SpawnMudraSealBurst(contactPt, atk.Facing, detonation: true);
                     ShowCallout("幽冥咒印 · 断魂引爆！", 0.90f);
                 }
-                else if (data.move == MoveId.Ranged || data.move == MoveId.Light1 || data.move == MoveId.Light2 || data.isShadowSkill)
+                else if (data.move == MoveId.Ranged || data.move == MoveId.Jab || data.move == MoveId.Cross || data.isShadowSkill)
                 {
                     mudraSealTicks[defIdx] = 300;
                     vfxPool?.SpawnMudraSealBurst(contactPt, atk.Facing, detonation: false);
