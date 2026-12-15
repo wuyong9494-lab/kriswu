@@ -47,7 +47,7 @@ namespace BladeRift.SF4
             {
                 case HeroId.WuYong: return "DuelProp_Headgear_WuYong_OniMask.glb";
                 case HeroId.XuXiao: return "DuelProp_Headgear_XuXiao_Kabuto.glb";
-                case HeroId.SunDeng: return "DuelProp_Headgear_SunDeng_Bandana.glb";
+                case HeroId.SunDeng: return null; // Uses sculpted woven-crimson martial headband + golden Monkey-Sage circlet + contoured cloth veil (keeps hair visible!)
                 case HeroId.LiuQuanwei: return "DuelProp_Headgear_Liu_KitsuneMask.glb";
                 default: return null;
             }
@@ -91,7 +91,7 @@ namespace BladeRift.SF4
             // 1. Discover any pre-authored headgear child meshes on incoming custom FBX/GLB models first.
             DetectAuthoredHeadgear(modelRoot);
 
-            // 2. Otherwise mount our CC0 sculpted PBR headgear + real 1K PBR woven bamboo/cloth pieces.
+            // 2. Otherwise mount our CC0 sculpted PBR headgear + real woven bamboo/cloth pieces.
             if (authoredHeadgearNodes.Count == 0)
             {
                 CreateHeadgearAssembly(modelRoot, headBone, heroId, preloadedCc0Headgear);
@@ -106,7 +106,7 @@ namespace BladeRift.SF4
 
         /// <summary>
         /// Mounts hero-specific CC0 1.0 signature weapons (Xu Xiao's Vanguard Shield on left forearm,
-        /// Liu Quanwei's Double-Bladed Shadow Greataxe in right hand) without distorting height bounds.
+        /// Liu Quanwei's Double-Bladed Shadow Greataxe in his lead left strike hand) without distorting height bounds.
         /// </summary>
         public void MountSignatureWeapon(
             HeroId heroId,
@@ -141,15 +141,15 @@ namespace BladeRift.SF4
 
                 var holder = new GameObject("SF4_ZeroDollarGear_XuXiaoShield");
                 Vector3 mountWorldPos = (handLeftBone != null && forearmLeftBone != null)
-                    ? Vector3.Lerp(forearmLeftBone.position, handLeftBone.position, 0.48f) + outward * 0.088f
-                    : anchor.position + outward * 0.088f;
+                    ? Vector3.Lerp(forearmLeftBone.position, handLeftBone.position, 0.48f) + outward * 0.105f
+                    : anchor.position + outward * 0.105f;
                 holder.transform.position = mountWorldPos;
                 holder.transform.rotation = Quaternion.LookRotation(outward, armDir);
                 holder.transform.SetParent(anchor, worldPositionStays: true);
 
                 float lossy = Mathf.Max(0.25f, holder.transform.lossyScale.y);
-                // CC0 norman-kite-shield height is 1.904 units -> target compact 0.56m vanguard heater-shield
-                float s = (0.56f / 1.904f) / lossy;
+                // CC0 norman-kite-shield height is 1.904 units -> 0.62m heroic vanguard heater-shield
+                float s = (0.62f / 1.904f) / lossy;
                 preloadedWeaponGlb.transform.SetParent(holder.transform, false);
                 preloadedWeaponGlb.transform.localPosition = Vector3.zero;
                 preloadedWeaponGlb.transform.localRotation = Quaternion.identity;
@@ -158,16 +158,18 @@ namespace BladeRift.SF4
                 // Tint the steel-rimmed shield into dark forged iron + royal crimson-bronze matching Xu Xiao's armor!
                 UpgradeGlbMaterialsToHeroPbr(
                     preloadedWeaponGlb,
-                    tint: new Color(0.56f, 0.42f, 0.36f, 1f),
-                    rimColor: new Color(0.95f, 0.64f, 0.30f, 1f),
+                    tint: new Color(0.58f, 0.44f, 0.37f, 1f),
+                    rimColor: new Color(0.95f, 0.66f, 0.32f, 1f),
                     metallicBoost: 0.35f,
-                    edgeWear: 0.55f);
+                    edgeWear: 0.58f);
 
                 mountedSignatureWeaponGo = holder;
             }
             else if (heroId == HeroId.LiuQuanwei)
             {
-                Transform anchor = handRightBone != null ? handRightBone : weaponRightBone;
+                // On DuelChar_liuQuanwei.glb, hand_l is the primary forward lead hand (z=+0.51 in idle, +1.48 in heavy, +1.31 in finisher),
+                // whereas hand_r is tucked behind his cape in idle. hand_l +Z points straight UP (+0.88 Y) and +Y points forward toward opponent!
+                Transform anchor = handLeftBone != null ? handLeftBone : (handRightBone != null ? handRightBone : weaponRightBone);
                 if (anchor == null) { DestroySafe(preloadedWeaponGlb); return; }
 
                 // Hide the legacy bare wrist-bracer claw mesh so the Double-Bladed Shadow Greataxe stands out cleanly.
@@ -181,14 +183,13 @@ namespace BladeRift.SF4
 
                 var holder = new GameObject("SF4_ZeroDollarGear_LiuGreataxe");
                 holder.transform.SetParent(anchor, false);
-                // Measured hand_r axes on LiuQuanwei GLB: +X points straight up out of the fist, +Y along fingers, +Z palm normal.
-                // Rotating -90 deg around Z maps the Greataxe's +Y haft directly onto hand_r +X (gripped naturally in fist!).
-                holder.transform.localPosition = new Vector3(0.22f, 0.055f, 0.015f);
-                holder.transform.localRotation = Quaternion.Euler(6f, 0f, -90f);
+                // Euler(+90, 0, 0) maps Greataxe +Y haft -> hand_l +Z (straight UP in guard!) and twin ±Z blades -> hand_l ∓Y (forward/back slash plane!).
+                holder.transform.localPosition = new Vector3(0.0f, 0.085f, 0.24f);
+                holder.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
 
                 float lossy = Mathf.Max(0.25f, holder.transform.lossyScale.y);
-                // CC0 double-bladed-war-axe height is 1.908 units -> 1.14m imposing Shadow Greataxe!
-                float s = (1.14f / 1.908f) / lossy;
+                // CC0 double-bladed-war-axe height is 1.908 units -> 1.18m imposing Shadow Greataxe!
+                float s = (1.18f / 1.908f) / lossy;
                 preloadedWeaponGlb.transform.SetParent(holder.transform, false);
                 preloadedWeaponGlb.transform.localPosition = Vector3.zero;
                 preloadedWeaponGlb.transform.localRotation = Quaternion.identity;
@@ -198,9 +199,9 @@ namespace BladeRift.SF4
                     preloadedWeaponGlb,
                     tint: new Color(0.96f, 0.90f, 0.98f, 1f),
                     rimColor: new Color(0.76f, 0.38f, 0.98f, 1f),
-                    metallicBoost: 0.25f,
-                    edgeWear: 0.62f,
-                    emissionColor: new Color(0.24f, 0.04f, 0.08f, 1f));
+                    metallicBoost: 0.28f,
+                    edgeWear: 0.65f,
+                    emissionColor: new Color(0.28f, 0.05f, 0.10f, 1f));
 
                 mountedSignatureWeaponGo = holder;
                 if (hiddenByAlternateForm) mountedSignatureWeaponGo.SetActive(false);
@@ -429,27 +430,27 @@ namespace BladeRift.SF4
             return found;
         }
 
-        // ── 1. 吴庸：1K 真实竹编浪客斗笠 + CC0 3D 雕刻修罗赤鬼面 ──────────────────
+        // ── 1. 吴庸：512px 真实竹编浪客斗笠（低檐压眉）+ CC0 3D 雕刻修罗赤鬼面 ──────
         private void BuildWuYongKasaAndOniMask(
             Transform parent, float r, float topH, float chinH, float noseZ, GameObject cc0OniMask)
         {
             Material matBamboo = CreatePbrMaterial(
                 "SF4_HG_BambooKasa",
-                new Color(0.62f, 0.49f, 0.33f, 1f),
+                new Color(0.54f, 0.42f, 0.28f, 1f),
                 metallic: 0.04f,
-                roughness: 0.76f,
+                roughness: 0.78f,
                 edgeWear: 0.08f,
                 resourcePrefix: "ZeroDollarPBR/kasa_bamboo",
-                uvScale: new Vector2(6f, 3f));
+                uvScale: new Vector2(4.0f, 2.0f));
             Material matLacquer = CreatePbrMaterial("SF4_HG_BlackLacquer", new Color(0.08f, 0.085f, 0.10f, 1f), metallic: 0.58f, roughness: 0.28f, edgeWear: 0.45f, aniso: 0.45f);
             Material matCrimson = CreatePbrMaterial("SF4_HG_CrimsonSilk", new Color(0.70f, 0.12f, 0.09f, 1f), metallic: 0.06f, roughness: 0.56f);
             Material matGold = CreatePbrMaterial("SF4_HG_AntiqueGold", new Color(0.82f, 0.64f, 0.28f, 1f), metallic: 0.90f, roughness: 0.24f, edgeWear: 0.35f);
 
-            // Low-seated wide Ghost-of-Tsushima Ronin Kasa tilted forward over the brow, clearing Oni horns cleanly!
+            // Low-seated wide Ghost-of-Tsushima Ronin Kasa tilted forward over the brow with zero floating gap!
             var hatHolder = new GameObject("KasaHat").transform;
             hatHolder.SetParent(parent, false);
-            hatHolder.localPosition = new Vector3(0f, topH * 0.44f, -r * 0.02f);
-            hatHolder.localRotation = Quaternion.Euler(9.5f, 0f, 0f);
+            hatHolder.localPosition = new Vector3(0f, topH * 0.22f, -r * 0.02f);
+            hatHolder.localRotation = Quaternion.Euler(8.5f, 0f, 0f);
 
             var kasaProfile = new Vector2[]
             {
@@ -494,12 +495,13 @@ namespace BladeRift.SF4
 
             if (cc0OniMask != null)
             {
-                // Mount the 19,740-tri CC0 Japanese Oni Demon Mask cleanly beneath the wide woven Kasa shadow!
-                float s = (r * 2.08f) / 1.267f;
+                // Shot 17 audit fix: seat 19,740-tri CC0 Japanese Oni Mask forward (noseZ * 0.90) & wider (2.28 * r)
+                // so sculpted crimson cheeks, fangs & brow completely envelop the face with ZERO skin poking through!
+                float s = (r * 2.28f) / 1.267f;
                 cc0OniMask.name = "CC0_WuYong_OniMask";
                 cc0OniMask.transform.SetParent(parent, false);
-                cc0OniMask.transform.localPosition = new Vector3(0f, -topH * 0.06f, noseZ * 0.48f);
-                cc0OniMask.transform.localRotation = Quaternion.Euler(4f, 0f, 0f);
+                cc0OniMask.transform.localPosition = new Vector3(0f, topH * 0.02f, noseZ * 0.90f);
+                cc0OniMask.transform.localRotation = Quaternion.Euler(3f, 0f, 0f);
                 cc0OniMask.transform.localScale = Vector3.one * s;
                 UpgradeGlbMaterialsToHeroPbr(
                     cc0OniMask,
@@ -522,13 +524,13 @@ namespace BladeRift.SF4
         {
             if (cc0Kabuto != null)
             {
-                // CC0 samurai-helmet Y-bands: gorget [-1.0..-0.4], open face window [-0.35..0.0], dome [0.0..+0.44], golden maedate [+0.44..+0.95].
-                // Scale 3.10*r/1.523 clears temples cleanly while seating visor right above eyebrows (+0.36*topH) and gorget around chin/neck!
-                float s = (r * 3.10f) / 1.523f;
+                // Shot 17/05 audit polish: 3.25*r scale & forward (-r*0.01) / lower (+topH*0.28) seating frames Xu Xiao's
+                // face cleanly inside the open Kabuto window with zero cheek pinch and snug crimson-laced gorget below chin!
+                float s = (r * 3.25f) / 1.523f;
                 cc0Kabuto.name = "CC0_XuXiao_KabutoHelm";
                 cc0Kabuto.transform.SetParent(parent, false);
-                cc0Kabuto.transform.localPosition = new Vector3(0f, topH * 0.36f, -r * 0.10f);
-                cc0Kabuto.transform.localRotation = Quaternion.Euler(-4f, 0f, 0f);
+                cc0Kabuto.transform.localPosition = new Vector3(0f, topH * 0.28f, -r * 0.01f);
+                cc0Kabuto.transform.localRotation = Quaternion.Euler(-3f, 0f, 0f);
                 cc0Kabuto.transform.localScale = Vector3.one * s;
                 UpgradeGlbMaterialsToHeroPbr(
                     cc0Kabuto,
@@ -560,58 +562,81 @@ namespace BladeRift.SF4
             AddPart(parent, "HelmBrowFallback", BuildLatheMesh(browProfile, 32, doubleSided: false), matGold);
         }
 
-        // ── 3. 孙登：CC0 3D 赤红武道战巾（脑后双飘带）+ 严控鼻梁下织布蒙面巾 ───────
+        // ── 3. 孙登：赤金齐天武道头箍（露发 + 脑后双飘带）+ 贴颌织布忍面巾 ─────────
         private void BuildSunDengBandanaAndVeil(
             Transform parent, float r, float topH, float chinH, float noseZ, GameObject cc0Bandana)
         {
+            if (cc0Bandana != null) DestroySafe(cc0Bandana);
+
+            Material matCrimsonCloth = CreatePbrMaterial(
+                "SF4_HG_CrimsonMartialBand",
+                new Color(0.76f, 0.13f, 0.10f, 1f),
+                metallic: 0.04f,
+                roughness: 0.72f,
+                edgeWear: 0.06f,
+                resourcePrefix: "ZeroDollarPBR/cloth_veil",
+                uvScale: new Vector2(5.0f, 1.4f));
+            Material matGold = CreatePbrMaterial("SF4_HG_SageGoldCirclet", new Color(0.92f, 0.72f, 0.26f, 1f), metallic: 0.94f, roughness: 0.20f, edgeWear: 0.40f, aniso: 0.65f);
             Material matVeilCloth = CreatePbrMaterial(
                 "SF4_HG_ShadowVeilCloth",
-                new Color(0.16f, 0.17f, 0.20f, 1f),
+                new Color(0.15f, 0.16f, 0.20f, 1f),
                 metallic: 0.04f,
                 roughness: 0.86f,
                 edgeWear: 0.05f,
                 resourcePrefix: "ZeroDollarPBR/cloth_veil",
-                uvScale: new Vector2(3.5f, 2.2f));
+                uvScale: new Vector2(2.6f, 1.8f));
 
-            if (cc0Bandana != null)
+            // 1. Open-crown woven crimson martial headband (wraps brow cleanly so Sun Deng's real hair stays 100% visible!)
+            var bandProfile = new Vector2[]
             {
-                // CC0 red-bandana Y-bands: crown [+0.25..+0.96], rear knot & embroidered tails [-0.96..-0.35] at +Z.
-                // Rotate 180 deg Y so rolled brow sits above eyes and knot + twin tails drape down behind the nape!
-                float s = (r * 2.18f) / 1.082f;
-                cc0Bandana.name = "CC0_SunDeng_Bandana";
-                cc0Bandana.transform.SetParent(parent, false);
-                cc0Bandana.transform.localPosition = new Vector3(0f, -topH * 0.22f, -r * 0.08f);
-                cc0Bandana.transform.localRotation = Quaternion.Euler(-6f, 180f, 0f);
-                cc0Bandana.transform.localScale = Vector3.one * s;
-                UpgradeGlbMaterialsToHeroPbr(
-                    cc0Bandana,
-                    tint: new Color(0.92f, 0.84f, 0.82f, 1f),
-                    rimColor: new Color(0.98f, 0.54f, 0.24f, 1f),
-                    metallicBoost: 0.0f,
-                    edgeWear: 0.10f);
-            }
-            else
+                new Vector2(r * 1.03f, topH * 0.54f),
+                new Vector2(r * 1.11f, topH * 0.48f),
+                new Vector2(r * 1.12f, topH * 0.30f),
+                new Vector2(r * 1.03f, topH * 0.24f)
+            };
+            AddPart(parent, "MartialHeadband", BuildLatheMesh(bandProfile, 36, doubleSided: true), matCrimsonCloth);
+
+            // 2. Sculpted Forged-Gold Monkey-Sage Circlet brow bar + twin upturned golden side wings!
+            var goldTrimProfile = new Vector2[]
             {
-                Material matCrimson = CreatePbrMaterial("SF4_HG_MartialBand", new Color(0.74f, 0.14f, 0.10f, 1f), metallic: 0.06f, roughness: 0.58f);
-                var bandProfile = new Vector2[]
-                {
-                    new Vector2(r * 1.07f, topH * 0.56f),
-                    new Vector2(r * 1.15f, topH * 0.48f),
-                    new Vector2(r * 1.15f, topH * 0.28f),
-                    new Vector2(r * 1.07f, topH * 0.22f)
-                };
-                AddPart(parent, "MartialHeadbandFallback", BuildLatheMesh(bandProfile, 32, doubleSided: true), matCrimson);
+                new Vector2(r * 1.10f, topH * 0.44f),
+                new Vector2(r * 1.16f, topH * 0.39f),
+                new Vector2(r * 1.10f, topH * 0.34f)
+            };
+            AddPart(parent, "SageGoldCircletRing", BuildLatheMesh(goldTrimProfile, 36, doubleSided: false), matGold);
+
+            var browPlate = BuildContouredMaskMesh(r * 1.16f, noseZ * 1.12f, topH * 0.26f, topH * 0.56f, 24f, r * 0.07f, 0f);
+            AddPart(parent, "SageGoldBrowCrest", browPlate, matGold);
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var fin = new GameObject(side < 0 ? "CircletWingL" : "CircletWingR").transform;
+                fin.SetParent(parent, false);
+                fin.localPosition = new Vector3(side * r * 0.52f, topH * 0.44f, noseZ * 0.82f);
+                fin.localRotation = Quaternion.Euler(-28f, side * 34f, side * -36f);
+                AddPart(fin, "GoldWingMesh", BuildTaperedStripMesh(r * 0.16f, r * 0.03f, -r * 0.82f, 5), matGold);
             }
 
-            // Strictly below-eyes lower-face cloth shinobi veil (stops at nose bridge -0.14*r so Sun Deng's fierce eyes stay 100% visible!)
+            // 3. Twin long dynamic crimson silk tails trailing from the rear nape knot!
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var tailRoot = new GameObject(side < 0 ? "BandTailL" : "BandTailR").transform;
+                tailRoot.SetParent(parent, false);
+                tailRoot.localPosition = new Vector3(side * r * 0.18f, topH * 0.34f, -r * 1.10f);
+                tailRoot.localRotation = Quaternion.Euler(24f, side * 14f, side * -12f);
+                AddPart(tailRoot, "TailRibbon", BuildTaperedStripMesh(r * 0.20f, r * 0.34f, r * (side < 0 ? 2.45f : 1.95f), 8), matCrimsonCloth);
+                RegisterSwayNode(tailRoot);
+            }
+
+            // 4. Tightly jaw-contoured below-eyes woven shinobi cloth veil (V-contour nose bridge + tapered jawline, eyes 100% unobstructed!)
             var veil = BuildContouredMaskMesh(
-                radiusX: r * 1.06f,
-                radiusZ: noseZ * 1.05f,
+                radiusX: r * 1.04f,
+                radiusZ: noseZ * 1.02f,
                 yBottom: -chinH * 0.96f,
-                yTop: -r * 0.14f,
-                arcHalfDeg: 86f,
-                noseRidgeOut: r * 0.14f,
-                chinPointOut: r * 0.06f);
+                yTop: -r * 0.16f,
+                arcHalfDeg: 84f,
+                noseRidgeOut: r * 0.11f,
+                chinPointOut: r * 0.02f);
             AddPart(parent, "MartialFaceVeil", veil, matVeilCloth);
         }
 
@@ -780,7 +805,7 @@ namespace BladeRift.SF4
                 {
                     m.SetTexture("_BumpMap", normal);
                     if (m.HasProperty("_HasNormalMap")) m.SetFloat("_HasNormalMap", 1f);
-                    if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 1.15f);
+                    if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 1.75f);
                 }
                 if (roughTex != null && m.HasProperty("_MetallicGlossMap"))
                 {
@@ -885,15 +910,16 @@ namespace BladeRift.SF4
             for (int iv = 0; iv <= segV; iv++)
             {
                 float v = (float)iv / segV;
-                float y = Mathf.Lerp(yBottom, yTop, v);
-                float taper = 1f - 0.16f * Mathf.Pow(1f - v, 1.8f) - 0.06f * Mathf.Pow(v, 2.2f);
+                float taper = 1f - 0.32f * Mathf.Pow(1f - v, 1.4f) - 0.05f * Mathf.Pow(v, 2.2f);
                 // Subtle pleated cloth wave ridges across the shinobi veil
-                float pleat = Mathf.Sin(v * Mathf.PI * 5f) * (radiusX * 0.032f);
+                float pleat = Mathf.Sin(v * Mathf.PI * 5f) * (radiusX * 0.024f);
                 for (int iu = 0; iu <= segU; iu++)
                 {
                     float u = (float)iu / segU;
                     float ang = Mathf.Lerp(-arcRad, arcRad, u);
                     float centerBell = Mathf.Exp(-Mathf.Pow((u - 0.5f) * 3.8f, 2f));
+                    float topCurve = (centerBell - 0.45f) * (radiusX * 0.14f) * v;
+                    float y = Mathf.Lerp(yBottom, yTop, v) + topCurve;
                     float ridge = noseRidgeOut * centerBell * Mathf.Sin(v * Mathf.PI);
                     float chin = chinPointOut * centerBell * (1f - v);
                     float x = Mathf.Sin(ang) * radiusX * taper;

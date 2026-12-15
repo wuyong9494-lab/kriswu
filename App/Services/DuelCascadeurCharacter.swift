@@ -1942,8 +1942,8 @@ final class DuelCascadeurCharacterInstance {
             let rightAxis = simd_normalize(simd_cross(armDir, outward))
             let orthoUp = simd_normalize(simd_cross(outward, rightAxis))
             let mountPos = (forearmL != nil && handPos != nil)
-                ? (anchorPos + (handPos! - anchorPos) * 0.48 + outward * 0.088)
-                : (anchorPos + outward * 0.088)
+                ? (anchorPos + (handPos! - anchorPos) * 0.48 + outward * 0.105)
+                : (anchorPos + outward * 0.105)
 
             let basisInContainer = simd_float4x4(
                 SIMD4<Float>(rightAxis.x, rightAxis.y, rightAxis.z, 0),
@@ -1958,23 +1958,25 @@ final class DuelCascadeurCharacterInstance {
                 holder.simdTransform = localXf
             }
             anchor.addChildNode(holder)
-            let scale: Float = (0.56 / 1.904)
+            let scale: Float = (0.62 / 1.904)
             _ = instantiateLobbyCc0Prop(
                 named: "DuelProp_Weapon_XuXiao_Shield",
                 parent: holder,
                 position: .zero,
                 eulerDeg: .zero,
                 scale: scale,
-                tint: UIColor(red: 0.56, green: 0.42, blue: 0.36, alpha: 1)
+                tint: UIColor(red: 0.58, green: 0.44, blue: 0.37, alpha: 1)
             )
         } else if hero == .liu {
-            guard let handR = nodes.first(where: { ($0.name ?? "").lowercased() == "hand_r" }) else { return }
-            let scale: Float = (1.14 / 1.908) / safeScale
+            // Mount Liu Quanwei's Obsidian Double-Bladed Shadow Greataxe in his forward lead strike hand (hand_l) along +Z (upward guard!).
+            guard let handL = nodes.first(where: { ($0.name ?? "").lowercased() == "hand_l" })
+                ?? nodes.first(where: { ($0.name ?? "").lowercased() == "hand_r" }) else { return }
+            let scale: Float = (1.18 / 1.908) / safeScale
             if instantiateLobbyCc0Prop(
                 named: "DuelProp_Weapon_Liu_Greataxe",
-                parent: handR,
-                position: SIMD3<Float>(0.22 / safeScale, 0.055 / safeScale, 0.015 / safeScale),
-                eulerDeg: SIMD3<Float>(6, 0, -90),
+                parent: handL,
+                position: SIMD3<Float>(0, 0.085 / safeScale, 0.24 / safeScale),
+                eulerDeg: SIMD3<Float>(90, 0, 0),
                 scale: scale
             ) != nil {
                 for n in nodes where (n.name ?? "").lowercased().contains("emperor_wpn_base") {
@@ -2210,14 +2212,15 @@ final class DuelCascadeurCharacterInstance {
         texcoords.reserveCapacity((segU + 1) * (segV + 1))
         for iv in 0...segV {
             let v = Float(iv) / Float(segV)
-            let y = yBottom + (yTop - yBottom) * v
-            let taper = 1.0 - 0.16 * pow(1.0 - v, 1.8) - 0.06 * pow(v, 2.2)
-            let pleat = sin(v * Float.pi * 5.0) * (radiusX * 0.032)
+            let taper = 1.0 - 0.32 * pow(1.0 - v, 1.4) - 0.05 * pow(v, 2.2)
+            let pleat = sin(v * Float.pi * 5.0) * (radiusX * 0.024)
             for iu in 0...segU {
                 let u = Float(iu) / Float(segU)
                 let ang = -arcRad + (2.0 * arcRad) * u
                 let d = (u - 0.5) * 3.8
                 let centerBell = exp(-(d * d))
+                let topCurve = (centerBell - 0.45) * (radiusX * 0.14) * v
+                let y = yBottom + (yTop - yBottom) * v + topCurve
                 let ridge = noseRidgeOut * centerBell * sin(v * Float.pi)
                 let chin = chinPointOut * centerBell * (1.0 - v)
                 let x = sin(ang) * radiusX * taper
@@ -2332,7 +2335,7 @@ final class DuelCascadeurCharacterInstance {
             mat.normal.wrapS = .repeat
             mat.normal.wrapT = .repeat
             mat.normal.contentsTransform = SCNMatrix4MakeScale(uvScale.0, uvScale.1, 1)
-            mat.normal.intensity = 1.1
+            mat.normal.intensity = 1.65
         }
         if let roughImg = DuelEnvironmentAssetCache.cachedZeroDollarImage(named: "\(prefix)_roughness") {
             mat.roughness.contents = roughImg
@@ -2344,15 +2347,15 @@ final class DuelCascadeurCharacterInstance {
     }
 
     private static func buildWuYongLobbyHeadgear(parent: SCNNode, r: Float, topH: Float, chinH: Float, noseZ: Float) {
-        let matBamboo = makeTexturedHeadgearMaterial(prefix: "kasa_bamboo", fallbackColor: UIColor(red: 0.72, green: 0.58, blue: 0.40, alpha: 1), metalness: 0.04, roughness: 0.76, uvScale: (6, 3))
+        let matBamboo = makeTexturedHeadgearMaterial(prefix: "kasa_bamboo", fallbackColor: UIColor(red: 0.54, green: 0.42, blue: 0.28, alpha: 1), metalness: 0.04, roughness: 0.78, uvScale: (4.0, 2.0))
         let matLacquer = makeHeadgearPBRMaterial(color: UIColor(red: 0.08, green: 0.085, blue: 0.10, alpha: 1), metalness: 0.58, roughness: 0.28)
         let matCrimson = makeHeadgearPBRMaterial(color: UIColor(red: 0.70, green: 0.12, blue: 0.09, alpha: 1), metalness: 0.08, roughness: 0.55)
         let matGold = makeHeadgearPBRMaterial(color: UIColor(red: 0.82, green: 0.64, blue: 0.28, alpha: 1), metalness: 0.90, roughness: 0.24)
 
         let hat = SCNNode()
         hat.name = "KasaHat"
-        hat.simdPosition = SIMD3<Float>(0, topH * 0.44, -r * 0.02)
-        hat.eulerAngles = SCNVector3(9.5 * Float.pi / 180.0, 0, 0)
+        hat.simdPosition = SIMD3<Float>(0, topH * 0.22, -r * 0.02)
+        hat.eulerAngles = SCNVector3(8.5 * Float.pi / 180.0, 0, 0)
         parent.addChildNode(hat)
 
         let kasaProfile: [(Float, Float)] = [
@@ -2383,9 +2386,9 @@ final class DuelCascadeurCharacterInstance {
         if instantiateLobbyCc0Prop(
             named: "DuelProp_Headgear_WuYong_OniMask",
             parent: parent,
-            position: SIMD3<Float>(0, -topH * 0.06, noseZ * 0.48),
-            eulerDeg: SIMD3<Float>(4, 0, 0),
-            scale: (r * 2.08) / 1.267
+            position: SIMD3<Float>(0, topH * 0.02, noseZ * 0.90),
+            eulerDeg: SIMD3<Float>(3, 0, 0),
+            scale: (r * 2.28) / 1.267
         ) == nil {
             let maskGeo = buildContouredMaskGeometry(radiusX: r * 1.07, radiusZ: noseZ * 1.08, yBottom: -chinH * 0.94, yTop: -r * 0.14, arcHalfDeg: 78, noseRidgeOut: r * 0.16, chinPointOut: r * 0.10)
             addHeadgearPart(to: parent, name: "OniHalfMaskFallback", geometry: maskGeo, material: matLacquer)
@@ -2396,9 +2399,9 @@ final class DuelCascadeurCharacterInstance {
         if instantiateLobbyCc0Prop(
             named: "DuelProp_Headgear_XuXiao_Kabuto",
             parent: parent,
-            position: SIMD3<Float>(0, topH * 0.36, -r * 0.10),
-            eulerDeg: SIMD3<Float>(-4, 0, 0),
-            scale: (r * 3.10) / 1.523
+            position: SIMD3<Float>(0, topH * 0.28, -r * 0.01),
+            eulerDeg: SIMD3<Float>(-3, 0, 0),
+            scale: (r * 3.25) / 1.523
         ) != nil {
             return
         }
@@ -2414,22 +2417,42 @@ final class DuelCascadeurCharacterInstance {
     }
 
     private static func buildSunDengLobbyHeadgear(parent: SCNNode, r: Float, topH: Float, chinH: Float, noseZ: Float) {
-        let matVeil = makeTexturedHeadgearMaterial(prefix: "cloth_veil", fallbackColor: UIColor(red: 0.18, green: 0.19, blue: 0.22, alpha: 1), metalness: 0.04, roughness: 0.86, uvScale: (3.5, 2.2))
+        let matCrimsonCloth = makeTexturedHeadgearMaterial(prefix: "cloth_veil", fallbackColor: UIColor(red: 0.76, green: 0.13, blue: 0.10, alpha: 1), metalness: 0.04, roughness: 0.72, uvScale: (5.0, 1.4))
+        let matGold = makeHeadgearPBRMaterial(color: UIColor(red: 0.92, green: 0.72, blue: 0.26, alpha: 1), metalness: 0.94, roughness: 0.20)
+        let matVeil = makeTexturedHeadgearMaterial(prefix: "cloth_veil", fallbackColor: UIColor(red: 0.15, green: 0.16, blue: 0.20, alpha: 1), metalness: 0.04, roughness: 0.86, uvScale: (2.6, 1.8))
 
-        if instantiateLobbyCc0Prop(
-            named: "DuelProp_Headgear_SunDeng_Bandana",
-            parent: parent,
-            position: SIMD3<Float>(0, -topH * 0.22, -r * 0.08),
-            eulerDeg: SIMD3<Float>(-6, 180, 0),
-            scale: (r * 2.18) / 1.082
-        ) == nil {
-            let matCrimson = makeHeadgearPBRMaterial(color: UIColor(red: 0.76, green: 0.14, blue: 0.10, alpha: 1), metalness: 0.06, roughness: 0.56)
-            let bandProfile: [(Float, Float)] = [(r * 1.07, topH * 0.56), (r * 1.15, topH * 0.48), (r * 1.15, topH * 0.28), (r * 1.07, topH * 0.22)]
-            addHeadgearPart(to: parent, name: "MartialHeadbandFallback", geometry: buildLatheGeometry(profile: bandProfile, radialSegs: 32), material: matCrimson)
+        let bandProfile: [(Float, Float)] = [
+            (r * 1.03, topH * 0.54), (r * 1.11, topH * 0.48), (r * 1.12, topH * 0.30), (r * 1.03, topH * 0.24)
+        ]
+        addHeadgearPart(to: parent, name: "MartialHeadband", geometry: buildLatheGeometry(profile: bandProfile, radialSegs: 36), material: matCrimsonCloth)
+
+        let goldTrimProfile: [(Float, Float)] = [
+            (r * 1.10, topH * 0.44), (r * 1.16, topH * 0.39), (r * 1.10, topH * 0.34)
+        ]
+        addHeadgearPart(to: parent, name: "SageGoldCircletRing", geometry: buildLatheGeometry(profile: goldTrimProfile, radialSegs: 36), material: matGold)
+
+        let crestGeo = buildContouredMaskGeometry(radiusX: r * 1.16, radiusZ: noseZ * 1.12, yBottom: topH * 0.26, yTop: topH * 0.56, arcHalfDeg: 24, noseRidgeOut: r * 0.07, chinPointOut: 0)
+        addHeadgearPart(to: parent, name: "SageGoldBrowCrest", geometry: crestGeo, material: matGold)
+
+        for side in [-1.0 as Float, 1.0 as Float] {
+            let fin = SCNNode()
+            fin.simdPosition = SIMD3<Float>(side * r * 0.52, topH * 0.44, noseZ * 0.82)
+            fin.eulerAngles = SCNVector3(-28 * Float.pi / 180, side * 34 * Float.pi / 180, side * -36 * Float.pi / 180)
+            parent.addChildNode(fin)
+            addHeadgearPart(to: fin, name: side < 0 ? "CircletWingL" : "CircletWingR", geometry: buildTaperedStripGeometry(widthStart: r * 0.16, widthEnd: r * 0.03, lengthDown: -r * 0.82, segs: 5), material: matGold)
         }
 
-        // Strictly below-eyes lower-face cloth shinobi veil so Sun Deng's fierce eyes stay 100% unobstructed!
-        let veilGeo = buildContouredMaskGeometry(radiusX: r * 1.06, radiusZ: noseZ * 1.05, yBottom: -chinH * 0.96, yTop: -r * 0.14, arcHalfDeg: 86, noseRidgeOut: r * 0.14, chinPointOut: r * 0.06)
+        for side in [-1.0 as Float, 1.0 as Float] {
+            let tail = SCNNode()
+            tail.simdPosition = SIMD3<Float>(side * r * 0.18, topH * 0.34, -r * 1.10)
+            tail.eulerAngles = SCNVector3(24 * Float.pi / 180, side * 14 * Float.pi / 180, side * -12 * Float.pi / 180)
+            parent.addChildNode(tail)
+            addHeadgearPart(to: tail, name: side < 0 ? "HeadbandTailL" : "HeadbandTailR", geometry: buildTaperedStripGeometry(widthStart: r * 0.20, widthEnd: r * 0.34, lengthDown: r * (side < 0 ? 2.45 : 1.95), segs: 8), material: matCrimsonCloth)
+            addLobbySwayAction(to: tail, phaseOffset: side < 0 ? 0.2 : 0.8)
+        }
+
+        // Tightly jaw-contoured strictly below-eyes cloth shinobi veil so Sun Deng's hair & fierce eyes stay 100% visible!
+        let veilGeo = buildContouredMaskGeometry(radiusX: r * 1.04, radiusZ: noseZ * 1.02, yBottom: -chinH * 0.96, yTop: -r * 0.16, arcHalfDeg: 84, noseRidgeOut: r * 0.11, chinPointOut: r * 0.02)
         addHeadgearPart(to: parent, name: "MartialFaceVeil", geometry: veilGeo, material: matVeil)
     }
 
