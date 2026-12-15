@@ -7847,6 +7847,14 @@ if (cornerWallSplat) breaksBlockNow = true;
                 return outInp;
             }
 
+            // Opening neutral beat: read the opponent's initial spacing/stance for 1 cadence instead of blind Frame-0 mashing!
+            if (seq == 0 && p1.CurrentMove == MoveId.None)
+            {
+                aiPlannedRelDir = -1;
+                outInp.moveX = -toward;
+                return outInp;
+            }
+
             // Footsies Neutral & Pressure Mixup: weighted utility selection based on spacing and opponent guard!
             bool p1GuardingHigh = p1.IsGuarding && !p1.IsCrouching;
             bool p1Crouching = p1.IsCrouching;
