@@ -84,4 +84,46 @@ final class ShareCompletionGateTests: XCTestCase {
             .cancelled
         )
     }
+
+    func testWeChatInlineExtensionFlowWithoutErrorAdvancesWhileErrorRemainsUnconfirmed() {
+        // 微信 8.x 在分享弹窗内完成发送后常返回 completed=false, error=nil 且不离开前台；
+        // 只要用户确实与微信扩展交互并无错收起，应直接判定为已交接并推进到下一家。
+        var inlineSent = ShareCompletionGate()
+        XCTAssertEqual(
+            inlineSent.resolve(
+                activity: .externalOrUnknown,
+                completed: false,
+                hasError: false,
+                handedOffToExternalApp: false,
+                completedInlineExternalFlow: true
+            ),
+            .dispatched
+        )
+
+        // 若微信扩展明确报取消/错误（hasError == true）且未切走，则仍退回需确认状态，不误标已发。
+        var inlineErrored = ShareCompletionGate()
+        XCTAssertEqual(
+            inlineErrored.resolve(
+                activity: .externalOrUnknown,
+                completed: false,
+                hasError: true,
+                handedOffToExternalApp: false,
+                completedInlineExternalFlow: true
+            ),
+            .unconfirmedExternal
+        )
+
+        // 本机复制/存图无论如何都不推进队列。
+        var localOnly = ShareCompletionGate()
+        XCTAssertEqual(
+            localOnly.resolve(
+                activity: .local,
+                completed: false,
+                hasError: false,
+                handedOffToExternalApp: false,
+                completedInlineExternalFlow: true
+            ),
+            .cancelled
+        )
+    }
 }

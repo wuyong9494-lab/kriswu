@@ -17,11 +17,12 @@ enum ActivityShare {
          .addToReadingList, .openInIBooks, .markupAsPDF]
     }
 
-    /// 线程安全记录系统分享面板实际选中的渠道（UIKit 可能在后台扩展准备线程调用 itemForActivityType）。
+    /// 线程安全记录系统分享面板实际选中的渠道与点选时间（UIKit 可能在后台扩展准备线程调用 itemForActivityType）。
     private final class ActivityTracker: @unchecked Sendable {
         private let lock = NSLock()
         private let localIdentifiers: Set<String>
         private var selected: ShareCompletionGate.Activity = .none
+        private var selectedAt: Date?
 
         init(localIdentifiers: Set<String>) {
             self.localIdentifiers = localIdentifiers
@@ -34,8 +35,12 @@ enum ActivityShare {
 
         func record(_ type: UIActivity.ActivityType) {
             let value = classify(type)
+            let now = Date()
             lock.lock()
             selected = value
+            if selectedAt == nil || value == .externalOrUnknown {
+                selectedAt = now
+            }
             lock.unlock()
         }
 
@@ -43,6 +48,14 @@ enum ActivityShare {
             lock.lock()
             defer { lock.unlock() }
             return selected
+        }
+
+        var elapsedSinceSelection: TimeInterval {
+            lock.lock()
+            let started = selectedAt
+            lock.unlock()
+            guard let started else { return 0 }
+            return max(0, Date().timeIntervalSince(started))
         }
     }
 
@@ -53,6 +66,7 @@ enum ActivityShare {
         let tracker: ActivityTracker
         private(set) var didLeaveForeground = false
         private(set) var isFinished = false
+        private var resignObserver: NSObjectProtocol?
         private var bgObserver: NSObjectProtocol?
         private var fgObserver: NSObjectProtocol?
         weak var controller: UIActivityViewController?
@@ -64,13 +78,28 @@ enum ActivityShare {
 
         func installLifecycleObservers() {
             guard bgObserver == nil else { return }
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isFinished else { return }
+                    if self.tracker.current == .externalOrUnknown || self.controller?.presentingViewController == nil {
+                        self.didLeaveForeground = true
+                    }
+                }
+            }
             bgObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification,
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.didLeaveForeground = true
+                    guard let self, !self.isFinished else { return }
+                    if self.tracker.current == .externalOrUnknown || self.controller?.presentingViewController == nil {
+                        self.didLeaveForeground = true
+                    }
                 }
             }
             fgObserver = NotificationCenter.default.addObserver(
@@ -86,12 +115,15 @@ enum ActivityShare {
 
         private func handleReturnFromBackground() {
             guard !isFinished, didLeaveForeground else { return }
-            // 从微信等外部 App 切回时，等待 450ms 看系统是否补发 completionWithItemsHandler；
-            // 若扩展因跳转或内存回收丢弃回调，则自动兜底收口，绝不卡死队列与按钮。
+            // 仅当确实已选择外部 App（如微信）或系统已自动关闭分享面板时才兜底收口；
+            // 避免用户只是切后台看一眼群名、分享面板仍打开时被误关。
+            let effective: ShareCompletionGate.Activity = tracker.current == .none
+                ? (controller?.presentingViewController == nil ? .externalOrUnknown : .none)
+                : tracker.current
+            guard effective == .externalOrUnknown else { return }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 guard let self, !self.isFinished else { return }
-                let effective = self.tracker.current
                 if let vc = self.controller, vc.presentingViewController != nil {
                     vc.dismiss(animated: false) { [weak self] in
                         Task { @MainActor [weak self] in
@@ -106,34 +138,61 @@ enum ActivityShare {
 
         func finish(activity: ShareCompletionGate.Activity = .none,
                     completed: Bool = false, hasError: Bool = false) {
-            // 若三方扩展被系统中断导致回调里 type=nil，沿用 itemForActivityType 已记录的真实渠道
-            let effective: ShareCompletionGate.Activity = (activity == .none) ? tracker.current : activity
-            let appSwitched = didLeaveForeground || UIApplication.shared.applicationState != .active
-            if effective == .externalOrUnknown, (!completed || hasError), !appSwitched {
-                // 微信等三方扩展跳进主客户端时，completionWithItemsHandler 常比 didEnterBackground 早 50~250ms 触发；
-                // 等 350ms 确认是否确实切离了本 App，避免把正常跳微信发送误判为取消。
+            // 若三方扩展被系统中断导致回调里 type=nil，沿用 itemForActivityType 已记录的真实渠道；
+            // 若已跳转至外部 App 且面板已自动收起，同样视为外部渠道交接。
+            var effective: ShareCompletionGate.Activity = (activity == .none) ? tracker.current : activity
+            let appSwitchedNow = didLeaveForeground || UIApplication.shared.applicationState != .active
+            if effective == .none && appSwitchedNow && controller?.presentingViewController == nil {
+                effective = .externalOrUnknown
+            }
+
+            if effective == .externalOrUnknown, (!completed || hasError), !appSwitchedNow {
+                // 微信等三方扩展跳进主客户端时，completionWithItemsHandler 常比 willResignActive/didEnterBackground 早 100~1000ms；
+                // 轮询最多 1.2s，一旦检测到切离本 App 立刻判定为已交接；
+                // 若未切离（微信 8.x 分享弹窗内直接发送后常报 completed=false, error=nil），且用户在微信扩展内停留 >=0.8s 无错返回，同样判定已发送推进下一家。
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    for _ in 0..<12 {
+                        guard let self, !self.isFinished else { return }
+                        if self.didLeaveForeground || UIApplication.shared.applicationState != .active {
+                            break
+                        }
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                    }
                     guard let self, !self.isFinished else { return }
                     let switchedAfterSettle = self.didLeaveForeground || UIApplication.shared.applicationState != .active
-                    self.commitFinish(activity: effective, completed: completed, hasError: hasError,
-                                      handedOffToExternalApp: switchedAfterSettle)
+                    let inlineCompleted = !switchedAfterSettle && !hasError && self.tracker.elapsedSinceSelection >= 0.8
+                    self.commitFinish(
+                        activity: effective,
+                        completed: completed,
+                        hasError: hasError,
+                        handedOffToExternalApp: switchedAfterSettle,
+                        completedInlineExternalFlow: inlineCompleted
+                    )
                 }
                 return
             }
-            commitFinish(activity: effective, completed: completed, hasError: hasError,
-                         handedOffToExternalApp: appSwitched)
+
+            let inlineCompleted = !appSwitchedNow && effective == .externalOrUnknown && !hasError && tracker.elapsedSinceSelection >= 0.8
+            commitFinish(
+                activity: effective,
+                completed: completed,
+                hasError: hasError,
+                handedOffToExternalApp: appSwitchedNow,
+                completedInlineExternalFlow: inlineCompleted
+            )
         }
 
         private func commitFinish(activity: ShareCompletionGate.Activity,
                                   completed: Bool,
                                   hasError: Bool,
-                                  handedOffToExternalApp: Bool) {
+                                  handedOffToExternalApp: Bool,
+                                  completedInlineExternalFlow: Bool = false) {
             guard let outcome = gate.resolve(
                 activity: activity,
                 completed: completed,
                 hasError: hasError,
-                handedOffToExternalApp: handedOffToExternalApp
+                handedOffToExternalApp: handedOffToExternalApp,
+                completedInlineExternalFlow: completedInlineExternalFlow
             ) else { return }
             isFinished = true
             cleanupObservers()
@@ -141,6 +200,10 @@ enum ActivityShare {
         }
 
         private func cleanupObservers() {
+            if let resignObserver {
+                NotificationCenter.default.removeObserver(resignObserver)
+                self.resignObserver = nil
+            }
             if let bgObserver {
                 NotificationCenter.default.removeObserver(bgObserver)
                 self.bgObserver = nil
@@ -152,7 +215,7 @@ enum ActivityShare {
         }
     }
 
-    /// 兼容既有布尔回调接口：仅明确完成或成功跳转外部 App 交接时返回 true。
+    /// 兼容既有布尔接口：仅明确完成或成功跳转外部 App 交接时返回 true。
     @MainActor
     static func present(_ items: [Any], excluding excluded: [UIActivity.ActivityType] = [],
                         completion: @escaping @MainActor (Bool) -> Void) {
@@ -162,7 +225,7 @@ enum ActivityShare {
     }
 
     /// 连着发的时候，若用户刚跳进微信发上一家，先静静等用户切回本 App（applicationState == .active）
-    /// 且上一个面板完全收起后再弹出下一家，避免在后台弹窗失败或被系统回收。
+    /// 且上一个面板完全收起后再弹出下一家，并在过渡动画期间自动重试最多 5 次，避免后台或过渡期弹窗静默失败。
     @MainActor
     static func presentWithOutcome(_ items: [Any], excluding excluded: [UIActivity.ActivityType] = [],
                                    completion: @escaping @MainActor (ShareCompletionGate.Outcome) -> Void) {
@@ -185,28 +248,46 @@ enum ActivityShare {
             }
         }
         Task { @MainActor in
-            await waitUntilActive()
-            var waited = 0
-            while isBusy, waited < 50 {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                waited += 1
-            }
-            await waitUntilActive()
-            guard !isBusy, let top = topController() else {
-                session.finish()
-                return
-            }
-            // iPad 上从屏幕中间弹出
-            if let popover = controller.popoverPresentationController {
-                popover.sourceView = top.view
-                popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
-                popover.permittedArrowDirections = []
-            }
             session.installLifecycleObservers()
-            top.present(controller, animated: true)
+            for attempt in 0..<6 {
+                await waitUntilActive()
+                await waitUntilIdle(maxWaitMs: 5000)
+                await waitUntilActive()
+                guard !isBusy, let top = topController(), top.view.window != nil else {
+                    if attempt < 5 {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        continue
+                    }
+                    session.finish()
+                    return
+                }
+                // iPad 上从屏幕中间弹出
+                if let popover = controller.popoverPresentationController {
+                    popover.sourceView = top.view
+                    popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+                    popover.permittedArrowDirections = []
+                }
+                top.present(controller, animated: true)
+                if controller.presentingViewController != nil {
+                    return
+                }
+                // 若刚从微信切回时 UIKit 转场尚未完全落地，间隔 250ms 自动重试
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
             if controller.presentingViewController == nil {
                 session.finish()
             }
+        }
+    }
+
+    /// 等待上一个系统分享面板或过渡动画彻底收起，再弹出下一个分享面板或提示，避免 UIKit 静默丢弃弹窗。
+    @MainActor
+    static func waitUntilIdle(maxWaitMs: Int = 5000) async {
+        let maxSteps = max(1, maxWaitMs / 100)
+        var waited = 0
+        while isBusy, waited < maxSteps, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            waited += 1
         }
     }
 
@@ -257,20 +338,26 @@ enum ActivityShare {
 
     @MainActor
     private static var rootController: UIViewController? {
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive })?
+            .windows.first(where: { $0.isKeyWindow })?.rootViewController
+            ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
     }
 
     /// 最上面那一层（分享面板从它上面弹出来）
     @MainActor
     private static func topController() -> UIViewController? {
         guard var top = rootController else { return nil }
-        while let presented = top.presentedViewController { top = presented }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
         return top
     }
 
     /// 还有分享面板开着，或者有一层正在弹出、收起
     @MainActor
-    private static var isBusy: Bool {
+    static var isBusy: Bool {
         var current = rootController
         while let controller = current {
             if controller is UIActivityViewController || controller.isBeingPresented || controller.isBeingDismissed { return true }
@@ -281,13 +368,26 @@ enum ActivityShare {
 }
 
 /// 分享面板最上面显示的标题（「1/4 · 甲站数传计划」），连着发几家时一眼看出这次发给谁。
-/// 分享面板在主线程问这些（@preconcurrency：按主线程的代码对待）
-@MainActor
-final class SharePayload: NSObject, @preconcurrency UIActivityItemSource {
+/// 使用线程安全设计：UIKit 会在后台扩展准备队列中同步调用 itemForActivityType，不绑定 @MainActor 以避免回调丢失。
+final class SharePayload: NSObject, UIActivityItemSource, @unchecked Sendable {
     let item: Any
     let title: String
     let preview: UIImage?
-    var onActivitySelected: (@Sendable (UIActivity.ActivityType) -> Void)?
+    private let callbackLock = NSLock()
+    private var _onActivitySelected: (@Sendable (UIActivity.ActivityType) -> Void)?
+
+    var onActivitySelected: (@Sendable (UIActivity.ActivityType) -> Void)? {
+        get {
+            callbackLock.lock()
+            defer { callbackLock.unlock() }
+            return _onActivitySelected
+        }
+        set {
+            callbackLock.lock()
+            _onActivitySelected = newValue
+            callbackLock.unlock()
+        }
+    }
 
     init(_ item: Any, title: String, preview: UIImage? = nil) {
         self.item = item

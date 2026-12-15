@@ -84,6 +84,7 @@ struct PassPlanView: View {
     @State private var activeSystemShare: UUID?
     @State private var autoAdvanceTask: Task<Void, Never>?
     @State private var waitingNextOperator: String?
+    @State private var lastAutoDispatchedOperator: String?
     @State private var unconfirmedShare: UnconfirmedSharePrompt?
     @State private var pendingRoute: PendingRoute?
     @State private var blockedReview: BlockedReviewAlert?
@@ -596,11 +597,21 @@ struct PassPlanView: View {
                     HStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("正在自动衔接下一家「\(nextWaiting)」…")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(DS.Palette.accent)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(lastAutoDispatchedOperator.map { "已交微信发送「\($0)」，正在自动弹下一家「\(nextWaiting)」…" }
+                                 ?? "正在自动衔接下一家「\(nextWaiting)」…")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.Palette.accent)
+                                .lineLimit(2)
+                        }
                         Spacer(minLength: 4)
+                        if let lastSent = lastAutoDispatchedOperator {
+                            Button("撤回") {
+                                undoLastAutoDispatched(lastSent)
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(DS.Palette.warning)
+                        }
                         Button("暂停") {
                             cancelAutoAdvance()
                         }
@@ -608,8 +619,50 @@ struct PassPlanView: View {
                         .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 8)
                     .background(DS.Palette.accentSoft, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                } else if let prompt = unconfirmedShare {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.bubble.fill")
+                                .foregroundStyle(DS.Palette.warning)
+                            Text("刚才在微信里发完「\(prompt.name)」了吗？")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Button("先暂停") { unconfirmedShare = nil }
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 8) {
+                            Button {
+                                confirmUnconfirmedShareAndAdvance(prompt)
+                            } label: {
+                                Text(prompt.rest.isEmpty ? "已发完「\(prompt.name)」" : "已发完，马上发「\(prompt.rest[0])」")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(DS.Palette.success, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                retryUnconfirmedShare(prompt)
+                            } label: {
+                                Text("重发「\(prompt.name)」")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(DS.Palette.accent)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(10)
+                    .background(DS.Palette.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous).stroke(DS.Palette.warning.opacity(0.35), lineWidth: 1))
                 }
 
                 // 主操作按钮：按顺序依次发图（发完一家自动弹下一家，无需填群名）
@@ -1433,32 +1486,9 @@ struct PassPlanView: View {
                     Text("「\(newOperatorFor.map(PassPlan.suggestedPrefix(of:)) ?? "")」开头的站以后都算这一家")
                 }
             }
-            .confirmationDialog(
-                unconfirmedShare.map { "刚发完「\($0.name)」了吗？" } ?? "",
-                isPresented: unconfirmedSharePresented,
-                titleVisibility: .visible
-            ) {
-                if let prompt = unconfirmedShare {
-                    Button(prompt.rest.isEmpty
-                           ? "已发完「\(prompt.name)」"
-                           : "已发完「\(prompt.name)」，马上发下一家「\(prompt.rest[0])」") {
-                        confirmUnconfirmedShareAndAdvance(prompt)
-                    }
-                    Button("还没发，重发「\(prompt.name)」") {
-                        retryUnconfirmedShare(prompt)
-                    }
-                }
-                Button("先暂停", role: .cancel) { unconfirmedShare = nil }
-            } message: {
-                Text("部分微信版本在弹窗内发送后不会主动回报完成状态；确认已发将立刻推进到下一家。")
-            }
             .onDisappear {
                 cancelAutoAdvance()
             }
-    }
-
-    private var unconfirmedSharePresented: Binding<Bool> {
-        Binding(get: { unconfirmedShare != nil }, set: { if !$0 { unconfirmedShare = nil } })
     }
 
     private var newOperatorPresented: Binding<Bool> {
@@ -1909,12 +1939,20 @@ struct PassPlanView: View {
         ActivityShare.presentWithOutcome([payload], excluding: ActivityShare.chatOnly) { outcome in
             guard activeSystemShare == activityID else { return }
             activeSystemShare = nil
-            guard snapshotInput == renderInput else { return }
+            guard snapshotInput.sourceID == store.passPlan.sourceID, snapshotInput.rows == rows else { return }
             let rest = Array(names.dropFirst())
             switch outcome {
             case .dispatched:
+                unconfirmedShare = nil
                 store.passPlan.delivery.reportHandoff(name, completed: true)
-                scheduleNextInTurn(rest, step: step + 1, total: totalCount, useText: useText, snapshotInput: snapshotInput)
+                scheduleNextInTurn(
+                    rest,
+                    previousName: name,
+                    step: step + 1,
+                    total: totalCount,
+                    useText: useText,
+                    snapshotInput: snapshotInput
+                )
             case .unconfirmedExternal:
                 store.passPlan.delivery.reportHandoff(name, completed: false)
                 unconfirmedShare = UnconfirmedSharePrompt(
@@ -1934,54 +1972,80 @@ struct PassPlanView: View {
         }
     }
 
-    private func scheduleNextInTurn(_ rest: [String], step: Int, total: Int, useText: Bool, snapshotInput: RenderInput) {
+    private func scheduleNextInTurn(
+        _ rest: [String],
+        previousName: String,
+        step: Int,
+        total: Int,
+        useText: Bool,
+        snapshotInput: RenderInput
+    ) {
         guard let next = rest.first else {
-            markAllSentIfComplete(totalCount: total)
+            lastAutoDispatchedOperator = nil
+            markAllSentIfComplete(totalCount: total, lastOperator: previousName)
             return
         }
         cancelAutoAdvance()
+        lastAutoDispatchedOperator = previousName
         waitingNextOperator = next
         autoAdvanceTask = Task { @MainActor in
-            // 若用户此时仍在微信里选择群并发送，静待切回本 App 前台后再自动弹出下一家
+            // 1) 若用户在微信里选择群并发送，静待切回本 App 前台；
+            // 2) 等上一个系统分享面板完全收起并给 UIKit 留足 450ms 转场落稳时间，再自动弹出下一家。
             await ActivityShare.waitUntilActive()
-            try? await Task.sleep(nanoseconds: 280_000_000)
+            await ActivityShare.waitUntilIdle(maxWaitMs: 5000)
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            await ActivityShare.waitUntilActive()
             guard !Task.isCancelled else {
                 waitingNextOperator = nil
                 return
             }
             waitingNextOperator = nil
             autoAdvanceTask = nil
-            guard snapshotInput == renderInput else { return }
+            guard snapshotInput.sourceID == store.passPlan.sourceID, snapshotInput.rows == rows else { return }
             sendInTurn(rest, step: step, total: total, useText: useText)
         }
     }
 
     private func confirmUnconfirmedShareAndAdvance(_ prompt: UnconfirmedSharePrompt) {
         unconfirmedShare = nil
-        guard prompt.snapshotInput == renderInput else { return }
+        guard prompt.snapshotInput.sourceID == store.passPlan.sourceID, prompt.snapshotInput.rows == rows else { return }
         if !store.passPlan.delivery.requested.contains(prompt.name) {
             store.passPlan.delivery.requestShare(prompt.name)
         }
         store.passPlan.delivery.reportHandoff(prompt.name, completed: true)
-        scheduleNextInTurn(prompt.rest, step: prompt.step + 1, total: prompt.total,
-                           useText: prompt.useText, snapshotInput: prompt.snapshotInput)
+        scheduleNextInTurn(
+            prompt.rest,
+            previousName: prompt.name,
+            step: prompt.step + 1,
+            total: prompt.total,
+            useText: prompt.useText,
+            snapshotInput: prompt.snapshotInput
+        )
     }
 
     private func retryUnconfirmedShare(_ prompt: UnconfirmedSharePrompt) {
         unconfirmedShare = nil
-        guard prompt.snapshotInput == renderInput else { return }
+        guard prompt.snapshotInput.sourceID == store.passPlan.sourceID, prompt.snapshotInput.rows == rows else { return }
         let queue = [prompt.name] + prompt.rest
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            guard prompt.snapshotInput == renderInput else { return }
+            await ActivityShare.waitUntilIdle(maxWaitMs: 3000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard prompt.snapshotInput.sourceID == store.passPlan.sourceID, prompt.snapshotInput.rows == rows else { return }
             sendInTurn(queue, step: prompt.step, total: prompt.total, useText: prompt.useText)
         }
+    }
+
+    private func undoLastAutoDispatched(_ name: String) {
+        cancelAutoAdvance()
+        invalidateDelivery(name)
+        ToastCenter.shared.show("已撤回「\(name)」的已发标记，可重新发送", style: .warning)
     }
 
     private func cancelAutoAdvance() {
         autoAdvanceTask?.cancel()
         autoAdvanceTask = nil
         waitingNextOperator = nil
+        lastAutoDispatchedOperator = nil
     }
 
     private func markOperatorDispatched(_ name: String) {
@@ -2000,14 +2064,25 @@ struct PassPlanView: View {
         }
     }
 
-    private func markAllSentIfComplete(totalCount: Int) {
+    private func markAllSentIfComplete(totalCount: Int, lastOperator: String? = nil) {
         let allNames = sendable.map(\.name)
         let hasUnassigned = allGroups.contains(where: { $0.name == PassPlan.unassigned })
         if !hasUnassigned, !allNames.isEmpty, allNames.allSatisfy(isDispatched) {
             store.settings.passPlanSentDay = .today
             Task { await store.schedulePlanReminder() }
+            ToastCenter.shared.show(totalCount > 1 ? "全部 \(totalCount) 家已按顺序发送完成" : "全部 \(allNames.count) 家已发送完成", style: .success)
+            return
         }
-        ToastCenter.shared.show(totalCount > 1 ? "全部 \(totalCount) 家已按顺序发送完成" : "发送操作已完成", style: .success)
+        if let last = lastOperator {
+            let nextUnsent = allNames.first { !isDispatched($0) }
+            if let next = nextUnsent {
+                ToastCenter.shared.show("已发「\(last)」，下一家：\(next)", style: .success)
+            } else {
+                ToastCenter.shared.show("已发「\(last)」", style: .success)
+            }
+        } else {
+            ToastCenter.shared.show(totalCount > 1 ? "全部 \(totalCount) 家已按顺序发送完成" : "发送操作已完成", style: .success)
+        }
     }
 
     private func markOperatorConfirmed(_ name: String) {

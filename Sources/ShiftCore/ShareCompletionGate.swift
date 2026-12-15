@@ -25,7 +25,8 @@ public struct ShareCompletionGate: Sendable {
         activity: Activity,
         completed: Bool,
         hasError: Bool,
-        handedOffToExternalApp: Bool = false
+        handedOffToExternalApp: Bool = false,
+        completedInlineExternalFlow: Bool = false
     ) -> Outcome? {
         guard !didComplete else { return nil }
         didComplete = true
@@ -33,7 +34,7 @@ public struct ShareCompletionGate: Sendable {
         case .local, .none:
             return .cancelled
         case .externalOrUnknown:
-            if (completed && !hasError) || handedOffToExternalApp {
+            if (completed && !hasError) || handedOffToExternalApp || (completedInlineExternalFlow && !hasError) {
                 return .dispatched
             }
             return .unconfirmedExternal
@@ -45,13 +46,15 @@ public struct ShareCompletionGate: Sendable {
         activity: Activity,
         completed: Bool,
         hasError: Bool,
-        handedOffToExternalApp: Bool = false
+        handedOffToExternalApp: Bool = false,
+        completedInlineExternalFlow: Bool = false
     ) -> Bool? {
         guard let outcome = resolve(
             activity: activity,
             completed: completed,
             hasError: hasError,
-            handedOffToExternalApp: handedOffToExternalApp
+            handedOffToExternalApp: handedOffToExternalApp,
+            completedInlineExternalFlow: completedInlineExternalFlow
         ) else { return nil }
         return outcome == .dispatched
     }
