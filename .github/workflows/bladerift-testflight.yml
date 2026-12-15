@@ -14,19 +14,19 @@ on:
         required: false
         default: '1.0.0'
       build_number:
-        description: 'CFBundleVersion integer (leave blank to auto-increment on upload, or set e.g. 1)'
+        description: 'CFBundleVersion integer (leave blank to auto-increment from App Store Connect)'
         required: false
-        default: '1'
+        default: ''
       include_unity:
         description: 'Export Unity 2022.3 LTS UnityFramework and embed into BladeRift'
         required: false
         type: boolean
         default: true
       upload_to_testflight:
-        description: 'Upload signed BladeRift IPA to App Store Connect (requires com.kriswu.bladerift created in ASC)'
+        description: 'Upload signed BladeRift IPA to App Store Connect & distribute to TestFlight'
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -43,12 +43,19 @@ env:
   ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
 
 jobs:
-  check-unity-license:
-    name: Verify Unity Personal License Secrets
-    if: ${{ github.repository == 'wuyong9494-lab/kriswu' && (github.event_name == 'push' || inputs.include_unity == true) }}
+  check-preflight:
+    name: Preflight Unity Secrets & App Store Connect (com.kriswu.bladerift)
+    if: ${{ github.repository == 'wuyong9494-lab/kriswu' }}
     runs-on: ubuntu-latest
+    outputs:
+      asc_app_id: ${{ steps.asc.outputs.asc_app_id }}
+      next_build: ${{ steps.asc.outputs.next_build }}
+      marketing_version: ${{ steps.asc.outputs.marketing_version }}
     steps:
-      - name: Verify UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD secrets
+      - uses: actions/checkout@v4
+
+      - name: Verify Unity Personal License Secrets
+        if: ${{ github.event_name == 'push' || inputs.include_unity == true }}
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -64,9 +71,129 @@ jobs:
           fi
           echo "All 3 Unity Personal secrets verified."
 
+      - name: Check App Store Connect App & Pre-register Bundle ID (com.kriswu.bladerift)
+        id: asc
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          UPLOAD_ENABLED: ${{ github.event_name == 'push' || inputs.upload_to_testflight == true }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          MARKETING_VER="${INPUT_VERSION:-}"
+          if [ -z "$MARKETING_VER" ] && [ -f .github/releases/bladerift-ios.json ]; then
+            MARKETING_VER="$(python3 -c 'import json; print(json.load(open(".github/releases/bladerift-ios.json")).get("version", "1.0.0"))')"
+          fi
+          MARKETING_VER="${MARKETING_VER:-1.0.0}"
+          echo "marketing_version=$MARKETING_VER" >> "$GITHUB_OUTPUT"
+
+          if [ "$UPLOAD_ENABLED" != "true" ]; then
+            echo "asc_app_id=" >> "$GITHUB_OUTPUT"
+            echo "next_build=${INPUT_BUILD:-1}" >> "$GITHUB_OUTPUT"
+            echo "Upload disabled; skipping App Store Connect preflight."
+            exit 0
+          fi
+
+          if [ -z "${ASC_KEY_ID:-}" ] || [ -z "${ASC_ISSUER_ID:-}" ] || [ -z "${ASC_KEY_P8:-}" ]; then
+            echo "::error::Missing ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8 secrets!"
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          trap 'rm -f "$KEY"' EXIT
+
+          python3 -m pip install --quiet --user --break-system-packages 'PyJWT[crypto]' || python3 -m pip install --quiet --user 'PyJWT[crypto]'
+          ASC_KEY_PATH="$KEY" python3 -u - <<'PY'
+          import json, os, time, urllib.request, urllib.error, jwt
+
+          key_id = os.environ["ASC_KEY_ID"]
+          issuer_id = os.environ["ASC_ISSUER_ID"]
+          key_pem = open(os.environ["ASC_KEY_PATH"]).read()
+          bundle_id = "com.kriswu.bladerift"
+          input_build = os.environ.get("INPUT_BUILD", "").strip()
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": issuer_id, "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"}, key_pem, algorithm="ES256", headers={"kid": key_id})
+
+          def asc(method, path, body=None):
+              url = f"https://api.appstoreconnect.apple.com{path}"
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(url, data=data, method=method, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  raw = r.read()
+                  return json.loads(raw) if raw else {}
+
+          # 1. Ensure Bundle ID com.kriswu.bladerift exists in Apple Developer Portal with GAME_CENTER + ICLOUD enabled
+          bids = asc("GET", f"/v1/bundleIds?filter[identifier]={bundle_id}").get("data", [])
+          bid_obj = next((b for b in bids if b["attributes"].get("identifier") == bundle_id), None)
+          if not bid_obj:
+              try:
+                  created = asc("POST", "/v1/bundleIds", {
+                      "data": {
+                          "type": "bundleIds",
+                          "attributes": {
+                              "identifier": bundle_id,
+                              "name": "BladeRift",
+                              "platform": "IOS"
+                          }
+                      }
+                  })
+                  bid_obj = created["data"]
+                  print(f"Pre-registered Bundle ID {bundle_id} (id={bid_obj['id']}) in Apple Developer Portal!")
+              except urllib.error.HTTPError as e:
+                  print(f"Note: POST /v1/bundleIds returned HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:400]}")
+          else:
+              print(f"Verified existing Bundle ID {bundle_id} (id={bid_obj['id']}).")
+
+          if bid_obj:
+              existing_caps = asc("GET", f"/v1/bundleIds/{bid_obj['id']}/bundleIdCapabilities?limit=50").get("data", [])
+              cap_types = {c["attributes"].get("capabilityType") for c in existing_caps}
+              for cap in ("GAME_CENTER", "ICLOUD"):
+                  if cap not in cap_types:
+                      try:
+                          asc("POST", "/v1/bundleIdCapabilities", {
+                              "data": {
+                                  "type": "bundleIdCapabilities",
+                                  "attributes": {"capabilityType": cap},
+                                  "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid_obj["id"]}}}
+                              }
+                          })
+                          print(f"Enabled {cap} capability on {bundle_id}.")
+                      except urllib.error.HTTPError as e:
+                          print(f"Capability {cap} enable note: HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
+
+          # 2. Check all apps in App Store Connect
+          all_apps = asc("GET", "/v1/apps?limit=25").get("data", [])
+          print("Apps currently registered in App Store Connect:")
+          for a in all_apps:
+              at = a["attributes"]
+              print(f"  - id={a['id']} bundleId={at.get('bundleId')} name={at.get('name')} sku={at.get('sku')}")
+
+          app = next((a for a in all_apps if a["attributes"].get("bundleId") == bundle_id), None)
+          if not app:
+              print(f"::error::ASC_APP_MISSING: App record for '{bundle_id}' has NOT been created in App Store Connect yet! Bundle ID '{bundle_id}' is already pre-registered in Apple Developer Portal with Game Center & iCloud enabled — please create the App once at https://appstoreconnect.apple.com/apps (+ -> New App -> select Bundle ID '{bundle_id}').")
+              raise SystemExit(2)
+
+          app_id = app["id"]
+          builds = asc("GET", f"/v1/builds?filter[app]={app_id}&sort=-uploadedDate&limit=25").get("data", [])
+          max_ver = 0
+          for b in builds:
+              try:
+                  max_ver = max(max_ver, int(b["attributes"].get("version", "0")))
+              except ValueError:
+                  pass
+          next_build = int(input_build) if input_build.isdigit() and int(input_build) > max_ver else (max_ver + 1)
+          print(f"ASC App verified: id={app_id}, max_existing_build={max_ver}, next_build={next_build}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"asc_app_id={app_id}\n")
+              out.write(f"next_build={next_build}\n")
+          PY
+
   export-unity-ios-project:
     name: Unity 2022.3 LTS Export iOS UnityFramework
-    needs: check-unity-license
+    needs: check-preflight
     if: ${{ github.repository == 'wuyong9494-lab/kriswu' && (github.event_name == 'push' || inputs.include_unity == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
@@ -91,7 +218,6 @@ jobs:
           unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
             -exec cp -f {} App/Resources/DuelCharacters/ \;
-          # Optional Phase-4 Commercial Asset Store packs dropped under CommercialPacks/ in private repo
           if [ -d /tmp/duel-private-assets/CommercialPacks ]; then
             mkdir -p UnityDuelArena/Assets/CommercialPacks
             cp -R /tmp/duel-private-assets/CommercialPacks/. UnityDuelArena/Assets/CommercialPacks/
@@ -154,15 +280,18 @@ jobs:
           retention-days: 3
 
   archive-standalone-bladerift:
-    name: Build & Archive Standalone BladeRift (com.kriswu.bladerift)
-    needs: [export-unity-ios-project]
-    if: ${{ always() && github.repository == 'wuyong9494-lab/kriswu' && (needs.export-unity-ios-project.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.include_unity == false)) }}
+    name: Build, Archive & Distribute Standalone BladeRift (com.kriswu.bladerift)
+    needs: [check-preflight, export-unity-ios-project]
+    if: ${{ always() && github.repository == 'wuyong9494-lab/kriswu' && needs.check-preflight.result == 'success' && (needs.export-unity-ios-project.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.include_unity == false)) }}
     runs-on: macos-15
-    timeout-minutes: 85
+    timeout-minutes: 95
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       INCLUDE_UNITY: ${{ github.event_name == 'push' || inputs.include_unity == true }}
       UPLOAD_ENABLED: ${{ github.event_name == 'push' || inputs.upload_to_testflight == true }}
+      MARKETING_VER: ${{ needs.check-preflight.outputs.marketing_version }}
+      TARGET_BUILD: ${{ needs.check-preflight.outputs.next_build }}
+      ASC_APP_ID: ${{ needs.check-preflight.outputs.asc_app_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -293,7 +422,7 @@ jobs:
       - name: Audit Original IP PBR Material Quality Gate & BladeRift compliance files
         run: |
           set -euo pipefail
-          python3 ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py App/Resources/DuelCharacters/DuelStage_Sanctuary.glb
+          python3 ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py App/Resources/DuelCharacters/DuelStage_Sanctuary.glb --stage
           test -f BladeRift/PrivacyInfo.xcprivacy
           test -f BladeRift/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 
@@ -337,8 +466,6 @@ jobs:
       - name: Build & verify zero Swift 6 strict-concurrency warnings (BladeRift Release)
         run: |
           set -euo pipefail
-          MARKETING_VER="${{ inputs.version || '1.0.0' }}"
-          BUILD_NUM="${{ inputs.build_number || '1' }}"
           xcodebuild build \
             -project ShiftReminder.xcodeproj \
             -scheme BladeRift \
@@ -348,13 +475,13 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             MARKETING_VERSION="$MARKETING_VER" \
-            CURRENT_PROJECT_VERSION="$BUILD_NUM" \
+            CURRENT_PROJECT_VERSION="$TARGET_BUILD" \
             2>&1 | tee bladerift-build.log | tail -n 120
           grep -E "warning:.*(Sendable|concurrency|actor-isolated|nonisolated|data race|global actor|isolated|isolation)" bladerift-build.log \
             | sort -u | tee bladerift-concurrency.log | head -40 || true
           test ! -s bladerift-concurrency.log || { echo "::error::Concurrency warnings found in BladeRift Release build"; exit 1; }
 
-      - name: Archive & Upload BladeRift to App Store Connect (when enabled)
+      - name: Archive & Upload BladeRift to App Store Connect (Internal + External TestFlight)
         if: ${{ env.UPLOAD_ENABLED == 'true' }}
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
@@ -365,8 +492,7 @@ jobs:
           umask 077
           printf '%s\n' "$ASC_KEY_P8" > "$KEY"
           echo "ASC_KEY_PATH=$KEY" >> "$GITHUB_ENV"
-          MARKETING_VER="${{ inputs.version || '1.0.0' }}"
-          BUILD_NUM="${{ inputs.build_number || '1' }}"
+
           xcodebuild archive \
             -project ShiftReminder.xcodeproj \
             -scheme BladeRift \
@@ -380,7 +506,8 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             MARKETING_VERSION="$MARKETING_VER" \
-            CURRENT_PROJECT_VERSION="$BUILD_NUM" 2>&1 | tee bladerift-archive.log | tail -n 120
+            CURRENT_PROJECT_VERSION="$TARGET_BUILD" 2>&1 | tee bladerift-archive.log | tail -n 140
+
           APP_BUNDLE="build/BladeRift.xcarchive/Products/Applications/BladeRift.app"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
           if [ "$INCLUDE_UNITY" = "true" ]; then
@@ -392,6 +519,8 @@ jobs:
               echo "::error::BladeRift/URP/SF4_ShadowMistDissolve missing from compiled Unity Data!"; exit 1;
             }
           fi
+          du -sh "$APP_BUNDLE"
+
           cat > build/ExportOptions.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -403,17 +532,189 @@ jobs:
             <key>signingStyle</key><string>automatic</string>
             <key>uploadSymbols</key><true/>
             <key>stripSwiftSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>testFlightInternalTestingOnly</key><false/>
           </dict>
           </plist>
           EOF
-          xcodebuild -exportArchive \
-            -archivePath build/BladeRift.xcarchive \
-            -exportOptionsPlist build/ExportOptions.plist \
-            -exportPath build/export \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+          UPLOAD_OK=0
+          for attempt in 1 2 3; do
+            echo "=== BladeRift TestFlight upload attempt $attempt/3 (v$MARKETING_VER build $TARGET_BUILD) ==="
+            if xcodebuild -exportArchive \
+              -archivePath build/BladeRift.xcarchive \
+              -exportOptionsPlist build/ExportOptions.plist \
+              -exportPath build/export \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$KEY" \
+              -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee upload.log | tail -n 100; then
+              UPLOAD_OK=1
+              break
+            fi
+            echo "::warning::Upload attempt $attempt failed; waiting 30s before retry..."
+            sleep 30
+          done
+          test "$UPLOAD_OK" -eq 1 || { echo "::error::Failed to upload BladeRift build after 3 attempts"; exit 1; }
+          echo "::notice::Uploaded BladeRift v$MARKETING_VER ($TARGET_BUILD) to App Store Connect!"
+
+      - name: Wait for Apple processing, write Chinese What's New notes & publish to TestFlight (Internal + External)
+        if: ${{ env.UPLOAD_ENABLED == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --user --break-system-packages 'PyJWT[crypto]' || python3 -m pip install --quiet --user 'PyJWT[crypto]'
+          python3 -u - <<'PY'
+          import json, os, time, urllib.request, urllib.error, jwt
+
+          key_id = os.environ["ASC_KEY_ID"]
+          issuer_id = os.environ["ASC_ISSUER_ID"]
+          key_pem = open(os.environ["ASC_KEY_PATH"]).read()
+          app_id = os.environ["ASC_APP_ID"]
+          marketing_ver = os.environ["MARKETING_VER"]
+          target_build = os.environ["TARGET_BUILD"]
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": issuer_id, "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"}, key_pem, algorithm="ES256", headers={"kid": key_id})
+
+          def asc(method, path, body=None):
+              url = f"https://api.appstoreconnect.apple.com{path}"
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(url, data=data, method=method, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  raw = r.read()
+                  return json.loads(raw) if raw else {}
+
+          build = None
+          beta_detail = {}
+          for attempt in range(60):
+              builds = asc("GET", f"/v1/builds?filter[app]={app_id}&filter[version]={target_build}&limit=5")["data"]
+              if builds:
+                  build = builds[0]
+                  state = build["attributes"]["processingState"]
+                  bd = asc("GET", f"/v1/builds/{build['id']}/buildBetaDetail").get("data", {}).get("attributes", {})
+                  int_state = bd.get("internalBuildState")
+                  ext_state = bd.get("externalBuildState")
+                  print(f"[{attempt+1}] BladeRift {marketing_ver} ({target_build}) state={state} internal={int_state} external={ext_state}")
+                  if state in ("FAILED", "INVALID") or int_state == "PROCESSING_EXCEPTION" or ext_state == "PROCESSING_EXCEPTION":
+                      raise SystemExit(f"Apple build processing failed: state={state} internal={int_state} external={ext_state}")
+                  if state == "VALID" and int_state not in (None, "PROCESSING") and ext_state not in (None, "PROCESSING"):
+                      beta_detail = bd
+                      break
+              else:
+                  print(f"[{attempt+1}] BladeRift {marketing_ver} ({target_build}) not yet indexed in ASC...")
+              time.sleep(20)
+          if not build or build["attributes"]["processingState"] != "VALID":
+              raise SystemExit(f"Timed out waiting for Apple BladeRift {marketing_ver} ({target_build}) processing")
+
+          build_id = build["id"]
+          time.sleep(15)
+          stable_check = asc("GET", f"/v1/builds/{build_id}")["data"]["attributes"]
+          if stable_check.get("usesNonExemptEncryption") is None:
+              try:
+                  asc("PATCH", f"/v1/builds/{build_id}", {"data": {"type": "builds", "id": build_id, "attributes": {"usesNonExemptEncryption": False}}})
+                  print("Set usesNonExemptEncryption=False.")
+              except urllib.error.HTTPError as e:
+                  print(f"usesNonExemptEncryption note: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:300]}")
+
+          notes = None
+          if os.path.exists(".github/releases/bladerift-ios.json"):
+              try:
+                  notes = json.load(open(".github/releases/bladerift-ios.json", encoding="utf-8")).get("note")
+              except Exception:
+                  notes = None
+          notes = notes or f"裂隙武录 BladeRift {marketing_ver} ({target_build})：ABD 旗舰差异化体验版（水墨肉鸽共鸣 × 黑泽明朱砂一闪 × 宗师剑魂异步踢馆与掌门亲临接管）。"
+
+          for loc_attempt in range(3):
+              locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]
+              zh = next((l for l in locs if l["attributes"]["locale"] == "zh-Hans"), None)
+              try:
+                  if zh:
+                      asc("PATCH", f"/v1/betaBuildLocalizations/{zh['id']}", {"data": {"type": "betaBuildLocalizations", "id": zh["id"], "attributes": {"whatsNew": notes}}})
+                  else:
+                      asc("POST", "/v1/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "zh-Hans", "whatsNew": notes}, "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
+                  print(f"Updated zh-Hans betaBuildLocalization (attempt {loc_attempt+1}).")
+                  break
+              except urllib.error.HTTPError as e:
+                  print(f"betaBuildLocalization attempt {loc_attempt+1}: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:300]}")
+                  time.sleep(8)
+
+          if not beta_detail.get("autoNotifyEnabled", True):
+              try:
+                  asc("PATCH", f"/v1/buildBetaDetails/{build_id}", {"data": {"type": "buildBetaDetails", "id": build_id, "attributes": {"autoNotifyEnabled": True}}})
+              except urllib.error.HTTPError:
+                  pass
+
+          groups = asc("GET", f"/v1/apps/{app_id}/betaGroups?limit=50")["data"]
+          internal_groups = [g for g in groups if g["attributes"].get("isInternalGroup")]
+          external_groups = [g for g in groups if not g["attributes"].get("isInternalGroup")]
+          print(f"Found betaGroups: internal={[g['attributes'].get('name') for g in internal_groups]}, external={[g['attributes'].get('name') for g in external_groups]}")
+
+          def group_has_build(gid):
+              gbuilds = asc("GET", f"/v1/betaGroups/{gid}/builds?limit=50").get("data", [])
+              return any(x["id"] == build_id for x in gbuilds)
+
+          linked_internal = []
+          for g in internal_groups:
+              name = g["attributes"].get("name")
+              if g["attributes"].get("hasAccessToAllBuilds", False):
+                  linked_internal.append(f"{name} (auto-all)")
+                  continue
+              if not group_has_build(g["id"]):
+                  try:
+                      asc("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
+                  except urllib.error.HTTPError as e:
+                      print(f"Internal group {name} link note: HTTP {e.code}")
+              if group_has_build(g["id"]):
+                  linked_internal.append(name)
+
+          verified_external = []
+          for g in external_groups:
+              name = g["attributes"].get("name")
+              if not group_has_build(g["id"]):
+                  for retry in range(3):
+                      try:
+                          asc("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
+                          break
+                      except urllib.error.HTTPError as e:
+                          if e.code == 409 and group_has_build(g["id"]):
+                              break
+                          time.sleep(10)
+              if group_has_build(g["id"]):
+                  verified_external.append(name)
+
+          ACTIVE_EXT_STATES = ("IN_BETA_TESTING", "BETA_APPROVED", "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW")
+          review_submission_state = None
+          if external_groups:
+              time.sleep(10)
+              beta_detail = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
+              if beta_detail.get("externalBuildState") not in ACTIVE_EXT_STATES:
+                  try:
+                      sub_resp = asc("POST", "/v1/betaAppReviewSubmissions", {
+                          "data": {
+                              "type": "betaAppReviewSubmissions",
+                              "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
+                          }
+                      })
+                      review_submission_state = sub_resp.get("data", {}).get("attributes", {}).get("betaReviewState")
+                  except urllib.error.HTTPError as e:
+                      print(f"betaAppReviewSubmissions note: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:400]}")
+
+          beta_detail = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
+          url = f"https://appstoreconnect.apple.com/apps/{app_id}/testflight/ios/{build_id}"
+          print(json.dumps({
+              "bundle_id": "com.kriswu.bladerift",
+              "version": marketing_ver,
+              "build": target_build,
+              "build_id": build_id,
+              "internal_build_state": beta_detail.get("internalBuildState"),
+              "external_build_state": beta_detail.get("externalBuildState"),
+              "beta_review_state": review_submission_state,
+              "internal_groups": linked_internal,
+              "verified_external_groups": verified_external,
+              "app_store_connect_url": url,
+          }, indent=2, ensure_ascii=False))
+          PY
 
       - name: Revoke runner temporary development certificates and remove API key
         if: always()
