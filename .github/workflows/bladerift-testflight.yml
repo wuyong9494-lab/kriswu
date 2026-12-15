@@ -442,35 +442,35 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$INCLUDE_UNITY" = "true" ]; then
-            python3 - <<'PY'
-            from pathlib import Path
-            p = Path("project.yml")
-            text = p.read_text(encoding="utf-8")
-            if "projectReferences:" not in text:
-                anchor = "\ntargets:\n"
-                if anchor not in text:
-                    raise SystemExit("Could not locate top-level targets: block in project.yml")
-                proj_ref = (
-                    "\nprojectReferences:\n"
-                    "  UnityProject:\n"
-                    "    path: build/unity-ios/Unity-iPhone.xcodeproj\n"
-                    "\ntargets:\n"
-                )
-                text = text.replace(anchor, proj_ref, 1)
-            needle = "    entitlements:\n      path: BladeRift/BladeRift.entitlements"
-            replacement = (
-                "    dependencies:\n"
-                "      - target: UnityProject/UnityFramework\n"
-                "        embed: true\n"
-                "        codeSign: true\n"
-                "    entitlements:\n"
-                "      path: BladeRift/BladeRift.entitlements"
-            )
-            if needle not in text:
-                raise SystemExit("Could not locate BladeRift entitlements block in project.yml")
-            p.write_text(text.replace(needle, replacement, 1), encoding="utf-8")
-            print("Wired UnityProject/UnityFramework exclusively into BladeRift target.")
-            PY
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("project.yml")
+          text = p.read_text(encoding="utf-8")
+          if "projectReferences:" not in text:
+              anchor = "\ntargets:\n"
+              if anchor not in text:
+                  raise SystemExit("Could not locate top-level targets: block in project.yml")
+              proj_ref = (
+                  "\nprojectReferences:\n"
+                  "  UnityProject:\n"
+                  "    path: build/unity-ios/Unity-iPhone.xcodeproj\n"
+                  "\ntargets:\n"
+              )
+              text = text.replace(anchor, proj_ref, 1)
+          needle = "    entitlements:\n      path: BladeRift/BladeRift.entitlements"
+          replacement = (
+              "    dependencies:\n"
+              "      - target: UnityProject/UnityFramework\n"
+              "        embed: true\n"
+              "        codeSign: true\n"
+              "    entitlements:\n"
+              "      path: BladeRift/BladeRift.entitlements"
+          )
+          if needle not in text:
+              raise SystemExit("Could not locate BladeRift entitlements block in project.yml")
+          p.write_text(text.replace(needle, replacement, 1), encoding="utf-8")
+          print("Wired UnityProject/UnityFramework exclusively into BladeRift target.")
+          PY
           fi
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodegen generate
