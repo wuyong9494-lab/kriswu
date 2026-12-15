@@ -433,6 +433,7 @@ jobs:
       - name: Audit Original IP PBR Material Quality Gate & BladeRift compliance files
         run: |
           set -euo pipefail
+          python3 -m pip install --quiet --user --break-system-packages Pillow || python3 -m pip install --quiet --user Pillow
           python3 ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py App/Resources/DuelCharacters/DuelStage_Sanctuary.glb --stage
           test -f BladeRift/PrivacyInfo.xcprivacy
           test -f BladeRift/Assets.xcassets/AppIcon.appiconset/AppIcon.png
@@ -474,7 +475,8 @@ jobs:
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodegen generate
 
-      - name: Build & verify zero Swift 6 strict-concurrency warnings (BladeRift Release)
+      - name: Build & verify zero Swift 6 strict-concurrency warnings (dry-run only)
+        if: ${{ env.UPLOAD_ENABLED != 'true' }}
         run: |
           set -euo pipefail
           xcodebuild build \
@@ -503,6 +505,8 @@ jobs:
           umask 077
           printf '%s\n' "$ASC_KEY_P8" > "$KEY"
           echo "ASC_KEY_PATH=$KEY" >> "$GITHUB_ENV"
+          python3 -m pip install --quiet --user --break-system-packages 'PyJWT[crypto]' || python3 -m pip install --quiet --user 'PyJWT[crypto]'
+          ASC_KEY_PATH="$KEY" python3 .github/scripts/asc_dev_certs.py cleanup || echo "::warning::Pre-archive dev cert cleanup failed"
 
           xcodebuild archive \
             -project ShiftReminder.xcodeproj \
@@ -518,6 +522,10 @@ jobs:
             CODE_SIGN_STYLE=Automatic \
             MARKETING_VERSION="$MARKETING_VER" \
             CURRENT_PROJECT_VERSION="$TARGET_BUILD" 2>&1 | tee bladerift-archive.log | tail -n 140
+
+          grep -E "warning:.*(Sendable|concurrency|actor-isolated|nonisolated|data race|global actor|isolated|isolation)" bladerift-archive.log \
+            | sort -u | tee bladerift-concurrency.log | head -40 || true
+          test ! -s bladerift-concurrency.log || { echo "::error::Concurrency warnings found in BladeRift Release archive"; exit 1; }
 
           APP_BUNDLE="build/BladeRift.xcarchive/Products/Applications/BladeRift.app"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
@@ -659,6 +667,51 @@ jobs:
           groups = asc("GET", f"/v1/apps/{app_id}/betaGroups?limit=50")["data"]
           internal_groups = [g for g in groups if g["attributes"].get("isInternalGroup")]
           external_groups = [g for g in groups if not g["attributes"].get("isInternalGroup")]
+          if not internal_groups:
+              print("No internal betaGroup found on new ASC app -> creating default Internal Testing group...")
+              try:
+                  created = asc("POST", "/v1/betaGroups", {
+                      "data": {
+                          "type": "betaGroups",
+                          "attributes": {
+                              "name": "内部测试组",
+                              "isInternalGroup": True,
+                              "hasAccessToAllBuilds": True,
+                          },
+                          "relationships": {
+                              "app": {"data": {"type": "apps", "id": app_id}},
+                          },
+                      }
+                  })
+                  new_group = created.get("data")
+                  if new_group:
+                      internal_groups = [new_group]
+                      print(f"Created internal betaGroup: {new_group['id']}")
+                      try:
+                          users = asc("GET", "/v1/users?limit=20").get("data", [])
+                          for u in users:
+                              email = u.get("attributes", {}).get("username")
+                              first = u.get("attributes", {}).get("firstName") or "Tester"
+                              last = u.get("attributes", {}).get("lastName") or "Team"
+                              if not email:
+                                  continue
+                              try:
+                                  asc("POST", "/v1/betaTesters", {
+                                      "data": {
+                                          "type": "betaTesters",
+                                          "attributes": {"email": email, "firstName": first, "lastName": last},
+                                          "relationships": {
+                                              "betaGroups": {"data": [{"type": "betaGroups", "id": new_group["id"]}]}
+                                          },
+                                      }
+                                  })
+                                  print(f"Added internal tester to 内部测试组: {email}")
+                              except urllib.error.HTTPError as ue:
+                                  print(f"betaTesters add note for {email}: HTTP {ue.code} {ue.read().decode('utf-8', 'replace')[:220]}")
+                      except Exception as ue:
+                          print(f"Auto-adding ASC users to internal group note: {ue}")
+              except urllib.error.HTTPError as ge:
+                  print(f"Auto-create internal betaGroup note: HTTP {ge.code} {ge.read().decode('utf-8', 'replace')[:300]}")
           print(f"Found betaGroups: internal={[g['attributes'].get('name') for g in internal_groups]}, external={[g['attributes'].get('name') for g in external_groups]}")
 
           def group_has_build(gid):
