@@ -27,6 +27,10 @@ on:
         required: false
         type: boolean
         default: true
+      publish_only_build:
+        description: 'Submit an already-uploaded build (e.g. 1) to External TestFlight review without rebuilding'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -43,9 +47,168 @@ env:
   ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
 
 jobs:
+  publish-existing-build:
+    name: Submit Existing 止战之殇 Build to External TestFlight Review
+    if: ${{ github.repository == 'wuyong9494-lab/kriswu' && github.event_name == 'workflow_dispatch' && inputs.publish_only_build != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TARGET_BUILD: ${{ inputs.publish_only_build }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fill missing Beta App Description / Review Detail & submit to External TestFlight
+        run: |
+          set -euo pipefail
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          export ASC_KEY_PATH="$KEY"
+          python3 -m pip install --quiet --user --break-system-packages 'PyJWT[crypto]' || python3 -m pip install --quiet --user 'PyJWT[crypto]'
+          python3 -u - <<'PY'
+          import json, os, time, urllib.request, urllib.error, jwt
+
+          key_id = os.environ["ASC_KEY_ID"]
+          issuer_id = os.environ["ASC_ISSUER_ID"]
+          key_pem = open(os.environ["ASC_KEY_PATH"]).read()
+          target_build = os.environ["TARGET_BUILD"].strip()
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": issuer_id, "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"}, key_pem, algorithm="ES256", headers={"kid": key_id})
+
+          def asc(method, path, body=None):
+              url = f"https://api.appstoreconnect.apple.com{path}"
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(url, data=data, method=method, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  raw = r.read()
+                  return json.loads(raw) if raw else {}
+
+          apps = asc("GET", "/v1/apps?filter[bundleId]=com.kriswu.bladerift")["data"]
+          if not apps:
+              raise SystemExit("com.kriswu.bladerift app not found in ASC")
+          app_id = apps[0]["id"]
+
+          # Pull verified contact/feedback defaults from existing ShiftReminder app if available
+          ref_contact = {}
+          ref_feedback_email = None
+          try:
+              ref_apps = asc("GET", "/v1/apps?filter[bundleId]=com.kriswu.shiftreminder")["data"]
+              if ref_apps:
+                  ref_id = ref_apps[0]["id"]
+                  ref_contact = asc("GET", f"/v1/apps/{ref_id}/betaAppReviewDetail").get("data", {}).get("attributes", {})
+                  ref_locs = asc("GET", f"/v1/apps/{ref_id}/betaAppLocalizations?limit=10").get("data", [])
+                  for rl in ref_locs:
+                      if rl.get("attributes", {}).get("feedbackEmail"):
+                          ref_feedback_email = rl["attributes"]["feedbackEmail"]
+                          break
+          except Exception as e:
+              print(f"Reference app metadata lookup note: {e}")
+
+          # 1. Ensure Beta App Description & Feedback Email exist on betaAppLocalizations
+          default_desc = (
+              "《止战之殇》是一款东方水墨冷兵器 3D 动作格斗手游。包含水墨肉鸽神兵构筑（无尽刀途）、"
+              "黑泽明宣纸朱砂一闪弹反处决、异步宗师刀魂道场踢馆与掌门亲临实时接管、四大原创东方武者与 120Hz 流畅体验。"
+          )
+          bal_list = asc("GET", f"/v1/apps/{app_id}/betaAppLocalizations?limit=10").get("data", [])
+          zh_loc = next((x for x in bal_list if x.get("attributes", {}).get("locale") == "zh-Hans"), None)
+          if not zh_loc and bal_list:
+              zh_loc = bal_list[0]
+          feedback_email = ref_feedback_email or ref_contact.get("contactEmail")
+          if zh_loc:
+              attrs = zh_loc.get("attributes", {})
+              patch = {}
+              if not (attrs.get("description") or "").strip():
+                  patch["description"] = default_desc
+              if not (attrs.get("feedbackEmail") or "").strip() and feedback_email:
+                  patch["feedbackEmail"] = feedback_email
+              if patch:
+                  asc("PATCH", f"/v1/betaAppLocalizations/{zh_loc['id']}", {
+                      "data": {"type": "betaAppLocalizations", "id": zh_loc["id"], "attributes": patch}
+                  })
+                  print(f"Patched betaAppLocalization ({attrs.get('locale')}): {list(patch.keys())}")
+          else:
+              attrs = {"locale": "zh-Hans", "description": default_desc}
+              if feedback_email:
+                  attrs["feedbackEmail"] = feedback_email
+              asc("POST", "/v1/betaAppLocalizations", {
+                  "data": {
+                      "type": "betaAppLocalizations",
+                      "attributes": attrs,
+                      "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
+                  }
+              })
+              print("Created zh-Hans betaAppLocalization with description.")
+
+          # 2. Ensure betaAppReviewDetail contact fields are filled (no demo login required)
+          try:
+              rd = asc("GET", f"/v1/apps/{app_id}/betaAppReviewDetail").get("data")
+              if rd:
+                  a = rd.get("attributes", {})
+                  patch = {}
+                  for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail"):
+                      if not (a.get(k) or "").strip() and (ref_contact.get(k) or "").strip():
+                          patch[k] = ref_contact[k].strip()
+                  if a.get("demoAccountRequired") is not False:
+                      patch["demoAccountRequired"] = False
+                  if patch:
+                      asc("PATCH", f"/v1/betaAppReviewDetails/{rd['id']}", {
+                          "data": {"type": "betaAppReviewDetails", "id": rd["id"], "attributes": patch}
+                      })
+                      print(f"Patched betaAppReviewDetail: {list(patch.keys())}")
+          except Exception as e:
+              print(f"betaAppReviewDetail patch note: {e}")
+
+          # 3. Locate build & submit External TestFlight Beta App Review
+          builds = asc("GET", f"/v1/builds?filter[app]={app_id}&filter[version]={target_build}&limit=5")["data"]
+          if not builds:
+              raise SystemExit(f"Build {target_build} not found for com.kriswu.bladerift")
+          build = builds[0]
+          build_id = build["id"]
+
+          groups = asc("GET", f"/v1/apps/{app_id}/betaGroups?limit=50")["data"]
+          external_groups = [g for g in groups if not g["attributes"].get("isInternalGroup")]
+          for g in external_groups:
+              gbuilds = asc("GET", f"/v1/betaGroups/{g['id']}/builds?limit=50").get("data", [])
+              if not any(x["id"] == build_id for x in gbuilds):
+                  asc("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
+
+          ACTIVE_EXT_STATES = ("IN_BETA_TESTING", "BETA_APPROVED", "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW")
+          bd = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
+          review_state = None
+          if external_groups and bd.get("externalBuildState") not in ACTIVE_EXT_STATES:
+              sub_resp = asc("POST", "/v1/betaAppReviewSubmissions", {
+                  "data": {
+                      "type": "betaAppReviewSubmissions",
+                      "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
+                  }
+              })
+              review_state = sub_resp.get("data", {}).get("attributes", {}).get("betaReviewState")
+              print(f"Submitted Beta App Review: state={review_state}")
+              time.sleep(10)
+              bd = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
+
+          summary = {
+              "bundle_id": "com.kriswu.bladerift",
+              "build": target_build,
+              "build_id": build_id,
+              "processing_state": build["attributes"].get("processingState"),
+              "internal_build_state": bd.get("internalBuildState"),
+              "external_build_state": bd.get("externalBuildState"),
+              "beta_review_state": review_state,
+              "external_groups": [g["attributes"].get("name") for g in external_groups],
+              "app_store_connect_url": f"https://appstoreconnect.apple.com/apps/{app_id}/testflight/ios/{build_id}",
+          }
+          print(json.dumps(summary, indent=2, ensure_ascii=False))
+          if external_groups and bd.get("externalBuildState") not in ACTIVE_EXT_STATES:
+              raise SystemExit(f"External build did not enter review/testing state: {bd.get('externalBuildState')}")
+          PY
+          rm -f "$KEY"
+
   check-preflight:
     name: Preflight Unity Secrets & App Store Connect (com.kriswu.bladerift)
-    if: ${{ github.repository == 'wuyong9494-lab/kriswu' }}
+    if: ${{ github.repository == 'wuyong9494-lab/kriswu' && !(github.event_name == 'workflow_dispatch' && inputs.publish_only_build != '') }}
     runs-on: ubuntu-latest
     outputs:
       asc_app_id: ${{ steps.asc.outputs.asc_app_id }}
