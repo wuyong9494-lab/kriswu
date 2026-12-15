@@ -40,15 +40,15 @@ namespace BladeRift.SF4
         private bool isLoadingMatch;
         private int loadGeneration;
         private MatchLaunchConfig? queuedLaunchConfig;
-        private int thermalTargetFpsCap = 120;
-        private int activeGraphicsTier = 3; // 0=ThermalSafe, 1=Balanced, 2=High, 3=Ultra
-        private bool currentMatchAllowsProMotion120 = true;
+        private int thermalTargetFpsCap = 60;
+        private int activeGraphicsTier = 2; // 0=ThermalSafe, 1=Balanced, 2=High (default silky 60Hz), 3=Ultra (opt-in 120Hz)
+        private bool currentMatchAllowsProMotion120 = false;
 
         private bool IsLoadStale(int gen) => this == null || gen != loadGeneration;
 
         private void Awake()
         {
-            ApplyTargetFrameRate(allowProMotion120: true);
+            ApplyTargetFrameRate(allowProMotion120: false);
             QualitySettings.vSyncCount = 0;
 
             UpdateRenderScaleForScreen(tvCast60Mode: false);
@@ -56,6 +56,7 @@ namespace BladeRift.SF4
             EnsureBridge();
             SetupCameraAndLighting();
             SetupSubsystems();
+            hitFeel?.ApplyGraphicsTier(activeGraphicsTier);
 
             SF4NativeBridge.Instance.OnLaunchRequested += HandleLaunchRequested;
             SF4NativeBridge.Instance.OnUnloadRequested += HandleUnloadRequested;
@@ -68,9 +69,9 @@ namespace BladeRift.SF4
             currentMatchAllowsProMotion120 = allowProMotion120;
             bool supportsHighRefresh = Screen.currentResolution.refreshRateRatio.value >= 90.0;
             int target = 60;
-            if (allowProMotion120 && supportsHighRefresh)
+            if (allowProMotion120 && supportsHighRefresh && thermalTargetFpsCap >= 80)
             {
-                target = thermalTargetFpsCap >= 110 ? 120 : (thermalTargetFpsCap >= 80 ? 90 : 60);
+                target = thermalTargetFpsCap >= 110 ? 120 : 90;
             }
             Application.targetFrameRate = target;
         }
@@ -81,14 +82,14 @@ namespace BladeRift.SF4
         {
             thermalTargetFpsCap = capFps >= 110 ? 120 : (capFps >= 80 ? 90 : 60);
             ApplyTargetFrameRate(currentMatchAllowsProMotion120);
-            UpdateRenderScaleForScreen(currentMatchTvCast60Mode, thermalThrottled: thermalTargetFpsCap <= 60);
+            UpdateRenderScaleForScreen(currentMatchTvCast60Mode, thermalThrottled: thermalTargetFpsCap <= 60 && activeGraphicsTier <= 1);
         }
 
         private void HandleGraphicsTierChanged(int tier)
         {
             activeGraphicsTier = Mathf.Clamp(tier, 0, 3);
             hitFeel?.ApplyGraphicsTier(activeGraphicsTier);
-            UpdateRenderScaleForScreen(currentMatchTvCast60Mode, thermalThrottled: activeGraphicsTier <= 1 || thermalTargetFpsCap <= 60);
+            UpdateRenderScaleForScreen(currentMatchTvCast60Mode, thermalThrottled: activeGraphicsTier <= 1);
         }
 
         private void UpdateRenderScaleForScreen(bool tvCast60Mode, bool thermalThrottled = false)
@@ -100,15 +101,18 @@ namespace BladeRift.SF4
                 int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
                 float tierTargetH = activeGraphicsTier switch
                 {
-                    3 => 900f,
-                    2 => 820f,
-                    1 => 740f,
-                    _ => 660f
+                    3 => 820f,
+                    2 => 750f,
+                    1 => 660f,
+                    _ => 580f
                 };
-                float targetH = tvCast60Mode ? 960f : (thermalThrottled ? Mathf.Min(tierTargetH, 740f) : tierTargetH);
-                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.58f, 1.00f);
-                urpAsset.msaaSampleCount = activeGraphicsTier >= 1 ? 2 : 1;
-                urpAsset.shadowDistance = activeGraphicsTier >= 2 ? 26f : 18f;
+                float targetH = tvCast60Mode ? 840f : (thermalThrottled ? Mathf.Min(tierTargetH, 660f) : tierTargetH);
+                urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.54f, 0.92f);
+                urpAsset.msaaSampleCount = activeGraphicsTier >= 2 ? 2 : 1;
+                urpAsset.shadowDistance = activeGraphicsTier >= 2 ? 16f : 12f;
+                urpAsset.shadowCascadeCount = 1;
+                urpAsset.supportsCameraOpaqueTexture = false;
+                urpAsset.supportsCameraDepthTexture = false;
             }
 #else
             _ = (tvCast60Mode, thermalThrottled);
@@ -271,7 +275,7 @@ namespace BladeRift.SF4
             int gen = ++loadGeneration;
             try
             {
-                ApplyTargetFrameRate(allowProMotion120: !cfg.tvCast60Mode && (cfg.proMotion120 || !Application.isEditor));
+                ApplyTargetFrameRate(allowProMotion120: !cfg.tvCast60Mode && cfg.proMotion120);
                 UpdateRenderScaleForScreen(cfg.tvCast60Mode);
                 // Halt CombatEngine & clear transient state BEFORE destroying active fighters to prevent MissingReferenceException!
                 combatEngine?.ResetBeforeReload();

@@ -7,7 +7,7 @@ public struct DuelGame: Equatable, Sendable {
         case ember, gale, liu
         case wuYong = "wuyong_erlang"
         public var name: String {
-            switch self { case .ember: return "玄猿"; case .gale: return "赤霄"; case .liu: return "幽冥"; case .wuYong: return "墨锋" }
+            switch self { case .ember: return "孙登"; case .gale: return "徐骁"; case .liu: return "刘泉纬"; case .wuYong: return "吴庸" }
         }
         public var style: String {
             switch self {
@@ -21,14 +21,14 @@ public struct DuelGame: Equatable, Sendable {
             switch self { case .ember: return "凌空栖柱"; case .gale: return "锁魂铁链"; case .liu: return "幽影飞刃"; case .wuYong: return "疾步连踢" }
         }
         public var skill2Name: String {
-            switch self { case .ember: return "镇岳神柱"; case .gale: return "赤霄重斩"; case .liu: return "暗影兽化"; case .wuYong: return "影侍突袭" }
+            switch self { case .ember: return "镇岳神柱"; case .gale: return "裂地重斩"; case .liu: return "暗影兽化"; case .wuYong: return "影侍突袭" }
         }
         public var skillHelp: String {
             switch self {
-            case .ember: return "玄猿·灵棍中远距压制与飞跃重砸；按「远程」跃上镇岳神柱免疫地面下段攻击，可衔接「武器/重击」俯冲突刺或「踢击/暗影」震地破防；满能「暗影」直接发动破防重砸。"
-            case .gale: return "赤霄·双手重剑霸体压制；按「远程」甩出锁魂铁链牵引对手并摔砸破架势；满能「暗影」施放破防裂地重斩；被动「战意破阵」持续前压叠加破势威压。"
-            case .liu: return "幽冥·双形态切换：人形态高速贴身体术与「远程」暗影飞刃快速蓄能；满能按「暗影」爆发暗影冲击并化身为「暗影兽」形态，解锁连环利爪与吸血压制。"
-            case .wuYong: return "墨锋·玄影太刀中距精确立回，前+武器连斩、上+武器挑空；长按蓄满居合必破防；远程召唤「影侍突袭」协同夹击；满能开启暗影杀域与瞬狱绝杀。"
+            case .ember: return "孙登·灵棍中远距压制与飞跃重砸；按「远程」跃上镇岳神柱免疫地面下段攻击，可衔接「武器/重击」俯冲突刺或「踢击/暗影」震地破防；满能「暗影」直接发动破防重砸。"
+            case .gale: return "徐骁·双手重剑霸体压制；按「远程」甩出锁魂铁链牵引对手并摔砸破架势；满能「暗影」施放破防裂地重斩；被动「战意破阵」持续前压叠加破势威压。"
+            case .liu: return "刘泉纬·双形态切换：人形态高速贴身体术与「远程」暗影飞刃快速蓄能；满能按「暗影」爆发暗影冲击并化身为「暗影兽」形态，解锁连环利爪与吸血压制。"
+            case .wuYong: return "吴庸·玄影太刀中距精确立回，前+武器连斩、上+武器挑空；长按蓄满居合必破防；远程召唤「影侍突袭」协同夹击；满能开启暗影杀域与瞬狱绝杀。"
             }
         }
     }

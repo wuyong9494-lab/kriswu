@@ -341,5 +341,33 @@ final class DuelFlagshipAppStoreTests: XCTestCase {
             XCTAssertGreaterThan(peak, 0.25, "Synthesized cue \(cue.rawValue) must produce crisp audible peak")
         }
     }
+
+    func testOpeningFloorOneRelicDraftAndRestoredHeroNames() {
+        XCTAssertEqual(DuelGame.Hero.wuYong.name, "吴庸")
+        XCTAssertEqual(DuelGame.Hero.gale.name, "徐骁")
+        XCTAssertEqual(DuelGame.Hero.ember.name, "孙登")
+        XCTAssertEqual(DuelGame.Hero.liu.name, "刘泉纬")
+
+        var run = DuelRiftRunState(hero: .wuYong, seed: 0x2026_0002, rerollsRemaining: 1)
+        XCTAssertEqual(run.currentFloor, 1)
+        XCTAssertTrue(run.relics.isEmpty)
+
+        DuelRiftTower.prepareOpeningDraft(in: &run)
+        XCTAssertEqual(run.pendingDraftChoices.count, 3)
+        let firstDraft = run.pendingDraftChoices
+
+        XCTAssertTrue(DuelRiftTower.rerollDraft(in: &run))
+        XCTAssertEqual(run.rerollsRemaining, 0)
+        XCTAssertEqual(run.pendingDraftChoices.count, 3)
+        XCTAssertNotEqual(run.pendingDraftChoices, firstDraft)
+
+        let picked = run.pendingDraftChoices[0]
+        DuelRiftTower.chooseOpeningRelic(picked, in: &run)
+        XCTAssertEqual(run.currentFloor, 1, "Opening relic draft must keep player on Floor 1")
+        XCTAssertEqual(run.relics, [picked])
+        XCTAssertTrue(run.pendingDraftChoices.isEmpty)
+        XCTAssertFalse(picked.school.shortTag.isEmpty)
+    }
 }
+
 

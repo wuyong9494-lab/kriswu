@@ -29,7 +29,6 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
             #pragma multi_compile_instancing
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             struct Attributes
             {
@@ -45,7 +44,7 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
                 float2 uv0        : TEXCOORD0;
                 float2 uv1        : TEXCOORD1;
                 half   frameBlend : TEXCOORD2;
-                float4 screenPos  : TEXCOORD3;
+                float  worldY     : TEXCOORD3;
                 half4  color      : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -73,8 +72,9 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
                 Varyings OUT;
                 UNITY_SETUP_INSTANCE_ID(IN);
                 UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
-                OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
-                OUT.screenPos = ComputeScreenPos(OUT.positionCS);
+                float3 posWS = TransformObjectToWorld(IN.positionOS.xyz);
+                OUT.positionCS = TransformWorldToHClip(posWS);
+                OUT.worldY = posWS.y;
                 float totalFrames = max(1.0, _Grid.x * _Grid.y);
                 if (totalFrames <= 1.5)
                 {
@@ -105,20 +105,11 @@ Shader "BladeRift/URP/SF4_FlipbookVFX"
                     col = lerp(col, c1, IN.frameBlend);
                 }
 
-                // True URP depth-soft particle fade so smoke/dust/sparks never hard-clip stone floors!
-                float2 screenUV = IN.screenPos.xy / max(1e-5, IN.screenPos.w);
-                float rawDepth = SampleSceneDepth(screenUV);
-                half depthFade = 1.0h;
-                if (rawDepth > 1e-5 && rawDepth < 0.99999)
-                {
-                    float sceneEyeZ = LinearEyeDepth(rawDepth, _ZBufferParams);
-                    float partEyeZ = IN.screenPos.w;
-                    float softDist = max(0.05, (float)_SoftFade);
-                    depthFade = (half)saturate((sceneEyeZ - partEyeZ) / softDist);
-                }
+                // Zero-DepthPrepass analytical floor soft fade (eliminates full-scene DepthOnly pass on iOS Metal!)
+                half floorFade = (half)smoothstep(-0.02, max(0.05, (float)_SoftFade * 0.45), IN.worldY);
 
                 col.rgb = clamp(col.rgb * _Tint.rgb * IN.color.rgb, half3(0.0h, 0.0h, 0.0h), half3(5.5h, 5.5h, 5.5h));
-                col.a = saturate(col.a * _Tint.a * IN.color.a * depthFade);
+                col.a = saturate(col.a * _Tint.a * IN.color.a * floorFade);
                 return col;
             }
             ENDHLSL

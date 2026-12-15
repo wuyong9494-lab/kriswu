@@ -109,9 +109,7 @@ final class DuelPerformanceGovernor: NSObject, ObservableObject {
             chosen = .thermalSafe60
         case .auto:
             if thermal == .fair {
-                chosen = .high60
-            } else if maxRefresh >= 120 && memoryGB >= 5.5 {
-                chosen = .ultra120
+                chosen = .balanced60
             } else if memoryGB >= 3.8 {
                 chosen = .high60
             } else {

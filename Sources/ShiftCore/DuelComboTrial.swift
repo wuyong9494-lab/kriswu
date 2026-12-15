@@ -34,7 +34,7 @@ public struct DuelComboTrial: Equatable, Hashable, Identifiable, Sendable {
                     id: "trial.wuyong.1",
                     hero: .wuYong,
                     stageIndex: 1,
-                    title: "第一试 · 墨锋连斩",
+                    title: "第一试 · 吴庸连斩",
                     instruction: "打出 3 连击以上的野太刀连续斩击，掌握起手取消节奏。",
                     inputHint: "点按武器 ×3 或 前+武器",
                     objective: .reachCombo(hits: 3),

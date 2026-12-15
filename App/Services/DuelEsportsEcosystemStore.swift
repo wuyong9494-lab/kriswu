@@ -82,23 +82,23 @@ final class DuelEsportsEcosystemStore: ObservableObject {
     static let shared = DuelEsportsEcosystemStore()
 
     static let allWarriorVariants: [DuelWarriorVariantOption] = [
-        DuelWarriorVariantOption(id: 0, baseHeroSlot: 0, variantCode: 0, nameZh: "墨锋", titleZh: "居合影刃", stanceZh: "居合天律态", specialtyZh: "收刀闪光 Just-Frame 目押叠满三层天律雷罚", counterTipZh: "谨防其收刀闪光帧抢动，贴身打断蓄势", sealChar: "锋", rangeStat: 4, shredStat: 4, mobilityStat: 4),
-        DuelWarriorVariantOption(id: 1, baseHeroSlot: 0, variantCode: 1, nameZh: "墨锋", titleZh: "居合影刃", stanceZh: "霸道雷狱态", specialtyZh: "正面霸道吞噬来袭刀锋并转化为高额暗影气", counterTipZh: "不可盲目正面重劈，改用指令投破其吞噬", sealChar: "雷", rangeStat: 4, shredStat: 5, mobilityStat: 3),
+        DuelWarriorVariantOption(id: 0, baseHeroSlot: 0, variantCode: 0, nameZh: "吴庸", titleZh: "居合影刃", stanceZh: "居合天律态", specialtyZh: "收刀闪光 Just-Frame 目押叠满三层天律雷罚", counterTipZh: "谨防其收刀闪光帧抢动，贴身打断蓄势", sealChar: "庸", rangeStat: 4, shredStat: 4, mobilityStat: 4),
+        DuelWarriorVariantOption(id: 1, baseHeroSlot: 0, variantCode: 1, nameZh: "吴庸", titleZh: "居合影刃", stanceZh: "霸道雷狱态", specialtyZh: "正面霸道吞噬来袭刀锋并转化为高额暗影气", counterTipZh: "不可盲目正面重劈，改用指令投破其吞噬", sealChar: "雷", rangeStat: 4, shredStat: 5, mobilityStat: 3),
         DuelWarriorVariantOption(id: 2, baseHeroSlot: 0, variantCode: 2, nameZh: "墨鸢", titleZh: "悬丝傀儡师", stanceZh: "悬丝银针态", specialtyZh: "1.12x 高速立回牵制，中远距离封锁突进线", counterTipZh: "耐心前推迎刃识破银针，切忌急躁空挥", sealChar: "丝", rangeStat: 5, shredStat: 3, mobilityStat: 5),
         DuelWarriorVariantOption(id: 3, baseHeroSlot: 0, variantCode: 3, nameZh: "墨鸢", titleZh: "悬丝傀儡师", stanceZh: "木甲夹击态", specialtyZh: "场中布设木甲偶坐标，将敌夹于中间享 +18% 夹击重创", counterTipZh: "利用前滚翻越过木甲偶判定线，打破双身夹击", sealChar: "偶", rangeStat: 5, shredStat: 4, mobilityStat: 4),
 
-        DuelWarriorVariantOption(id: 4, baseHeroSlot: 1, variantCode: 0, nameZh: "赤霄", titleZh: "破军重将", stanceZh: "重骑破阵态", specialtyZh: "持续前压叠满 3 层战意后重斩直接无视防御破防", counterTipZh: "用下段轻脚打断其前压步伐，不让战意叠满", sealChar: "霄", rangeStat: 4, shredStat: 5, mobilityStat: 3),
-        DuelWarriorVariantOption(id: 5, baseHeroSlot: 1, variantCode: 1, nameZh: "赤霄", titleZh: "破军重将", stanceZh: "轻刃游击态", specialtyZh: "舍弃厚甲换取迅捷突刺与高频差合确反追击", counterTipZh: "保持中距刃尖立回，提防其突然前冲抢投", sealChar: "骑", rangeStat: 4, shredStat: 4, mobilityStat: 4),
+        DuelWarriorVariantOption(id: 4, baseHeroSlot: 1, variantCode: 0, nameZh: "徐骁", titleZh: "破军重将", stanceZh: "重骑破阵态", specialtyZh: "持续前压叠满 3 层战意后重斩直接无视防御破防", counterTipZh: "用下段轻脚打断其前压步伐，不让战意叠满", sealChar: "骁", rangeStat: 4, shredStat: 5, mobilityStat: 3),
+        DuelWarriorVariantOption(id: 5, baseHeroSlot: 1, variantCode: 1, nameZh: "徐骁", titleZh: "破军重将", stanceZh: "轻刃游击态", specialtyZh: "舍弃厚甲换取迅捷突刺与高频差合确反追击", counterTipZh: "保持中距刃尖立回，提防其突然前冲抢投", sealChar: "骑", rangeStat: 4, shredStat: 4, mobilityStat: 4),
         DuelWarriorVariantOption(id: 6, baseHeroSlot: 1, variantCode: 2, nameZh: "裴烈", titleZh: "玄铁重盾卫", stanceZh: "玄铁盾卫态", specialtyZh: "重击启动前 14 帧自带玄铁盾面当身格挡并回架势", counterTipZh: "见其举盾切勿轻重连点，用近身摔投或下段破盾", sealChar: "盾", rangeStat: 3, shredStat: 5, mobilityStat: 2),
         DuelWarriorVariantOption(id: 7, baseHeroSlot: 1, variantCode: 3, nameZh: "裴烈", titleZh: "玄铁重盾卫", stanceZh: "弃盾巨锤态", specialtyZh: "主动弃盾或残血触发 1.38x 恐怖碎势，三锤震碎满防", counterTipZh: "绝不可消极死防，必须以【→前+防】迎刃识破反制", sealChar: "锤", rangeStat: 3, shredStat: 5, mobilityStat: 3),
 
-        DuelWarriorVariantOption(id: 8, baseHeroSlot: 2, variantCode: 0, nameZh: "玄猿", titleZh: "镇岳棍僧", stanceZh: "栖棍凌空态", specialtyZh: "立棍腾空完全免疫下段扫堂，俯冲重棍奇袭头顶", counterTipZh: "在其栖棍瞬间用对空重斩击断长棍触发跌落大硬直", sealChar: "猿", rangeStat: 5, shredStat: 3, mobilityStat: 5),
-        DuelWarriorVariantOption(id: 9, baseHeroSlot: 2, variantCode: 1, nameZh: "玄猿", titleZh: "镇岳棍僧", stanceZh: "疯魔扫堂态", specialtyZh: "极速上下段棍花连环择，专破站立死防对手", counterTipZh: "观察收棍重心下沉动作提前蹲防下段", sealChar: "棍", rangeStat: 4, shredStat: 4, mobilityStat: 5),
+        DuelWarriorVariantOption(id: 8, baseHeroSlot: 2, variantCode: 0, nameZh: "孙登", titleZh: "镇岳棍僧", stanceZh: "栖棍凌空态", specialtyZh: "立棍腾空完全免疫下段扫堂，俯冲重棍奇袭头顶", counterTipZh: "在其栖棍瞬间用对空重斩击断长棍触发跌落大硬直", sealChar: "登", rangeStat: 5, shredStat: 3, mobilityStat: 5),
+        DuelWarriorVariantOption(id: 9, baseHeroSlot: 2, variantCode: 1, nameZh: "孙登", titleZh: "镇岳棍僧", stanceZh: "疯魔扫堂态", specialtyZh: "极速上下段棍花连环择，专破站立死防对手", counterTipZh: "观察收棍重心下沉动作提前蹲防下段", sealChar: "棍", rangeStat: 4, shredStat: 4, mobilityStat: 5),
         DuelWarriorVariantOption(id: 10, baseHeroSlot: 2, variantCode: 2, nameZh: "沈青霓", titleZh: "御风伞刃客", stanceZh: "张伞御风态", specialtyZh: "跃起下落可开伞缓降滞空变轨，诱骗对手对空挥空", counterTipZh: "等其开伞缓降落点固定后再上前差合确反", sealChar: "伞", rangeStat: 4, shredStat: 3, mobilityStat: 5),
         DuelWarriorVariantOption(id: 11, baseHeroSlot: 2, variantCode: 3, nameZh: "沈青霓", titleZh: "御风伞刃客", stanceZh: "合伞刺剑态", specialtyZh: "1.15x 全场最快步速与合伞细剑刃尖甜蜜点暴击", counterTipZh: "压缩场地将其逼入版边，限制其进退拉扯空间", sealChar: "霓", rangeStat: 4, shredStat: 4, mobilityStat: 5),
 
-        DuelWarriorVariantOption(id: 12, baseHeroSlot: 3, variantCode: 0, nameZh: "幽冥", titleZh: "噬影双宗", stanceZh: "诡毒暗刃态", specialtyZh: "命中注入蛇毒灰血持续腐蚀，唯有主动反攻方可解毒", counterTipZh: "中毒后越退死得越快，看准破绽果断突进命中净化", sealChar: "冥", rangeStat: 3, shredStat: 4, mobilityStat: 4),
-        DuelWarriorVariantOption(id: 13, baseHeroSlot: 3, variantCode: 1, nameZh: "幽冥", titleZh: "噬影双宗", stanceZh: "狂兽血爪态", specialtyZh: "即使对手防住爪击仍可汲取 12% 生命，以攻代守", counterTipZh: "果断使用破势刚体斩顶掉轻爪压制反推版边", sealChar: "爪", rangeStat: 3, shredStat: 4, mobilityStat: 5),
+        DuelWarriorVariantOption(id: 12, baseHeroSlot: 3, variantCode: 0, nameZh: "刘泉纬", titleZh: "噬影双宗", stanceZh: "诡毒暗刃态", specialtyZh: "命中注入蛇毒灰血持续腐蚀，唯有主动反攻方可解毒", counterTipZh: "中毒后越退死得越快，看准破绽果断突进命中净化", sealChar: "刘", rangeStat: 3, shredStat: 4, mobilityStat: 4),
+        DuelWarriorVariantOption(id: 13, baseHeroSlot: 3, variantCode: 1, nameZh: "刘泉纬", titleZh: "噬影双宗", stanceZh: "狂兽血爪态", specialtyZh: "即使对手防住爪击仍可汲取 12% 生命，以攻代守", counterTipZh: "果断使用破势刚体斩顶掉轻爪压制反推版边", sealChar: "爪", rangeStat: 3, shredStat: 4, mobilityStat: 5),
         DuelWarriorVariantOption(id: 14, baseHeroSlot: 3, variantCode: 2, nameZh: "萧断魂", titleZh: "双钩锁命客", stanceZh: "离合双钩态", specialtyZh: "中远距钩刃回收帧强行将后退龟防之敌拉近 0.34m", counterTipZh: "后退防不住双钩拉拽，主动前压踏入内圈拼帧数", sealChar: "钩", rangeStat: 5, shredStat: 4, mobilityStat: 4),
         DuelWarriorVariantOption(id: 15, baseHeroSlot: 3, variantCode: 3, nameZh: "萧断魂", titleZh: "双钩锁命客", stanceZh: "锁链绞杀态", specialtyZh: "近身锁链缠颈高破势压迫，配合三择锷迫合极度致命", counterTipZh: "被拉近瞬间果断拆投或下蹲轻击抢先手", sealChar: "锁", rangeStat: 4, shredStat: 5, mobilityStat: 3)
     ]
@@ -107,19 +107,19 @@ final class DuelEsportsEcosystemStore: ObservableObject {
         DuelChronicleNode(id: "c1_n1", chapter: 1, titleZh: "第一章·暮霭竹林哨", modifierZh: "首幕薄雾 · 墨鸢双身木甲偶夹击试炼", bossHeroSlot: 0, bossVariantCode: 3, enemyHpBps: 10500, rewardIngots: 120),
         DuelChronicleNode(id: "c1_n2", chapter: 1, titleZh: "第一章·断桥玄铁关", modifierZh: "窄版边震墙高危战 · 裴烈玄铁盾当身", bossHeroSlot: 1, bossVariantCode: 2, enemyHpBps: 11400, rewardIngots: 150),
         DuelChronicleNode(id: "c2_n1", chapter: 2, titleZh: "第二章·惊雷御风阁", modifierZh: "次幕暴雨湿地 · 沈青霓空中开伞变轨", bossHeroSlot: 2, bossVariantCode: 2, enemyHpBps: 12200, rewardIngots: 180),
-        DuelChronicleNode(id: "c2_n2", chapter: 2, titleZh: "第二章·锁命幽冥廊", modifierZh: "反龟防拉拽战 · 萧断魂离合双钩绞杀", bossHeroSlot: 3, bossVariantCode: 2, enemyHpBps: 13000, rewardIngots: 220),
-        DuelChronicleNode(id: "c3_n1", chapter: 3, titleZh: "终章·赤裂天守无双战", modifierZh: "三幕赤裂天幕 · 天律宗师双流派终极试炼", bossHeroSlot: 0, bossVariantCode: 1, enemyHpBps: 14200, rewardIngots: 320)
+        DuelChronicleNode(id: "c2_n2", chapter: 2, titleZh: "第二章·锁命暗渊廊", modifierZh: "反龟防拉拽战 · 萧断魂离合双钩绞杀", bossHeroSlot: 3, bossVariantCode: 2, enemyHpBps: 13000, rewardIngots: 220),
+        DuelChronicleNode(id: "c3_n1", chapter: 3, titleZh: "终章·赤裂天守无双战", modifierZh: "三幕赤裂天幕 · 吴庸双流派终极试炼", bossHeroSlot: 0, bossVariantCode: 1, enemyHpBps: 14200, rewardIngots: 320)
     ]
 
     static let asyncDojoLadder: [DuelAsyncDojoRival] = [
-        DuelAsyncDojoRival(id: "dojo_01", rankOrder: 1, dojoNameZh: "幽竹剑馆", masterTitleZh: "青铜馆主 · 墨锋残影", mottoZh: "收刀三息，唯快不破", heroSlot: 0, variantCode: 0, stageIndex: 1, ghostPackedCode: 0x16448822, rankLP: 1050, rewardHonor: 60, rewardIngots: 90, styleTagZh: "居合速攻"),
-        DuelAsyncDojoRival(id: "dojo_02", rankOrder: 2, dojoNameZh: "云巅棍坊", masterTitleZh: "玄铁馆主 · 玄猿守山", mottoZh: "一棍定海，跃空破阵", heroSlot: 2, variantCode: 0, stageIndex: 0, ghostPackedCode: 0x1B884466, rankLP: 1240, rewardHonor: 85, rewardIngots: 120, styleTagZh: "栖棍连击"),
-        DuelAsyncDojoRival(id: "dojo_03", rankOrder: 3, dojoNameZh: "铁壁军寨", masterTitleZh: "玄铁馆主 · 赤霄破军", mottoZh: "以钢压势，一剑崩防", heroSlot: 1, variantCode: 0, stageIndex: 2, ghostPackedCode: 0x1E6622AA, rankLP: 1420, rewardHonor: 110, rewardIngots: 150, styleTagZh: "重剑压制"),
-        DuelAsyncDojoRival(id: "dojo_04", rankOrder: 4, dojoNameZh: "暗渊秘堂", masterTitleZh: "金印馆主 · 幽冥双宗", mottoZh: "血爪噬影，以攻养战", heroSlot: 3, variantCode: 1, stageIndex: 2, ghostPackedCode: 0x24AA5588, rankLP: 1610, rewardHonor: 140, rewardIngots: 180, styleTagZh: "狂兽嗜血"),
-        DuelAsyncDojoRival(id: "dojo_05", rankOrder: 5, dojoNameZh: "霜桥识破阁", masterTitleZh: "金印宗师 · 墨锋雷狱", mottoZh: "来招尽数识破，反手一闪", heroSlot: 0, variantCode: 1, stageIndex: 3, ghostPackedCode: 0x29CCAA44, rankLP: 1820, rewardHonor: 175, rewardIngots: 220, styleTagZh: "防反天雷"),
+        DuelAsyncDojoRival(id: "dojo_01", rankOrder: 1, dojoNameZh: "幽竹剑馆", masterTitleZh: "青铜馆主 · 吴庸残影", mottoZh: "收刀三息，唯快不破", heroSlot: 0, variantCode: 0, stageIndex: 1, ghostPackedCode: 0x16448822, rankLP: 1050, rewardHonor: 60, rewardIngots: 90, styleTagZh: "居合速攻"),
+        DuelAsyncDojoRival(id: "dojo_02", rankOrder: 2, dojoNameZh: "云巅棍坊", masterTitleZh: "玄铁馆主 · 孙登守山", mottoZh: "一棍定海，跃空破阵", heroSlot: 2, variantCode: 0, stageIndex: 0, ghostPackedCode: 0x1B884466, rankLP: 1240, rewardHonor: 85, rewardIngots: 120, styleTagZh: "栖棍连击"),
+        DuelAsyncDojoRival(id: "dojo_03", rankOrder: 3, dojoNameZh: "铁壁军寨", masterTitleZh: "玄铁馆主 · 徐骁破军", mottoZh: "以钢压势，一剑崩防", heroSlot: 1, variantCode: 0, stageIndex: 2, ghostPackedCode: 0x1E6622AA, rankLP: 1420, rewardHonor: 110, rewardIngots: 150, styleTagZh: "重剑压制"),
+        DuelAsyncDojoRival(id: "dojo_04", rankOrder: 4, dojoNameZh: "暗渊秘堂", masterTitleZh: "金印馆主 · 刘泉纬双宗", mottoZh: "血爪噬影，以攻养战", heroSlot: 3, variantCode: 1, stageIndex: 2, ghostPackedCode: 0x24AA5588, rankLP: 1610, rewardHonor: 140, rewardIngots: 180, styleTagZh: "狂兽嗜血"),
+        DuelAsyncDojoRival(id: "dojo_05", rankOrder: 5, dojoNameZh: "霜桥识破阁", masterTitleZh: "金印宗师 · 吴庸雷狱", mottoZh: "来招尽数识破，反手一闪", heroSlot: 0, variantCode: 1, stageIndex: 3, ghostPackedCode: 0x29CCAA44, rankLP: 1820, rewardHonor: 175, rewardIngots: 220, styleTagZh: "防反天雷"),
         DuelAsyncDojoRival(id: "dojo_06", rankOrder: 6, dojoNameZh: "风雪御伞亭", masterTitleZh: "天守大宗师 · 沈青霓", mottoZh: "步法如风，刃尖点破", heroSlot: 2, variantCode: 3, stageIndex: 3, ghostPackedCode: 0x2E77CC99, rankLP: 2040, rewardHonor: 210, rewardIngots: 260, styleTagZh: "刃尖立回"),
         DuelAsyncDojoRival(id: "dojo_07", rankOrder: 7, dojoNameZh: "赤裂玄盾堡", masterTitleZh: "天守大宗师 · 裴烈弃盾", mottoZh: "三锤震碎一切虚防", heroSlot: 1, variantCode: 3, stageIndex: 2, ghostPackedCode: 0x33BB33EE, rankLP: 2260, rewardHonor: 260, rewardIngots: 310, styleTagZh: "破势霸体"),
-        DuelAsyncDojoRival(id: "dojo_08", rankOrder: 8, dojoNameZh: "宗师总道场", masterTitleZh: "无双总馆主 · 墨锋真身", mottoZh: "胜过吾之刀魂，方称刀道无双", heroSlot: 0, variantCode: 0, stageIndex: 0, ghostPackedCode: 0x3BDDEE77, rankLP: 2550, rewardHonor: 360, rewardIngots: 420, styleTagZh: "全能无双")
+        DuelAsyncDojoRival(id: "dojo_08", rankOrder: 8, dojoNameZh: "宗师总道场", masterTitleZh: "无双总馆主 · 吴庸真身", mottoZh: "胜过吾之刀魂，方称刀道无双", heroSlot: 0, variantCode: 0, stageIndex: 0, ghostPackedCode: 0x3BDDEE77, rankLP: 2550, rewardHonor: 360, rewardIngots: 420, styleTagZh: "全能无双")
     ]
 
     @Published var selectedP1WarriorId: Int {

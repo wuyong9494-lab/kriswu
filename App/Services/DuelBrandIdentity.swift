@@ -37,33 +37,33 @@ enum DuelBrandIdentity {
         }
     }
 
-    static let mofeng = HeroIdentity(
-        zhName: "墨锋", enName: "Mofeng", jaName: "墨鋒",
+    static let wuYong = HeroIdentity(
+        zhName: "吴庸", enName: "Wu Yong", jaName: "呉庸",
         zhTitle: "居合影刃", enTitle: "Shadow Iaido", jaTitle: "居合影刃",
         zhWeapon: "玄影太刀", enWeapon: "Shadow Odachi"
     )
-    static let chixiao = HeroIdentity(
-        zhName: "赤霄", enName: "Chixiao", jaName: "赤霄",
+    static let xuXiao = HeroIdentity(
+        zhName: "徐骁", enName: "Xu Xiao", jaName: "徐驍",
         zhTitle: "破军重剑", enTitle: "Crimson Warblade", jaTitle: "破軍大剣",
         zhWeapon: "破军重剑", enWeapon: "War Greatsword"
     )
-    static let xuanyuan = HeroIdentity(
-        zhName: "玄猿", enName: "Xuanyuan", jaName: "玄猿",
+    static let sunDeng = HeroIdentity(
+        zhName: "孙登", enName: "Sun Deng", jaName: "孫登",
         zhTitle: "镇岳灵棍", enTitle: "Pillar Monk", jaTitle: "鎮岳棍僧",
         zhWeapon: "镇岳金棍", enWeapon: "Pillar Staff"
     )
-    static let youming = HeroIdentity(
-        zhName: "幽冥", enName: "Youming", jaName: "幽冥",
-        zhTitle: "噬影双刃", enTitle: "Abyssal Sovereign", jaTitle: "噬影双刃",
+    static let liuQuanwei = HeroIdentity(
+        zhName: "刘泉纬", enName: "Liu Quanwei", jaName: "劉泉緯",
+        zhTitle: "噬影双宗", enTitle: "Abyssal Sovereign", jaTitle: "噬影双宗",
         zhWeapon: "幽影双锋", enWeapon: "Abyssal Claws"
     )
 
     static func identity(for hero: DuelGame.Hero) -> HeroIdentity {
         switch hero {
-        case .wuYong: return mofeng
-        case .gale: return chixiao
-        case .ember: return xuanyuan
-        case .liu: return youming
+        case .wuYong: return wuYong
+        case .gale: return xuXiao
+        case .ember: return sunDeng
+        case .liu: return liuQuanwei
         }
     }
 }

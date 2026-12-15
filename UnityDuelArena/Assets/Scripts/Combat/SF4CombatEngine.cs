@@ -531,7 +531,7 @@ if (modernSpTTL > 0) modernSpTTL--;
             if (!enabled)
             {
                 // Seamless "掌门亲临 · 接管战局！" live takeover flash & chime!
-                hitFeel?.TriggerStarkFrame(fighters[0] != null ? fighters[0].Facing : 1f, 0.24f);
+                hitFeel?.TriggerStarkFrame(fighters[0] != null ? fighters[0].Facing : 1f, 0.34f);
                 SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.92f, 0f, 1.15f);
                 SF4NativeBridge.Instance?.EmitHaptic(3, 0.95f);
                 ShowCallout("掌门亲临 · 接管战局！", 1.15f);
@@ -4084,7 +4084,7 @@ modernMoveScale[idx] = 1f;
                     CheckDefeatOrRevive(idx, 1 - idx, pan);
                 }
             }
-            hitFeel?.TriggerStarkFrame(f.Facing, 0.11f);
+            hitFeel?.TriggerStarkFrame(f.Facing, 0.28f);
             hitFeel?.TriggerImpact(new Vector2(f.Facing, 0.3f), true, true, edgeTint: voidCol);
             vfxPool?.SpawnStateRing(center, voidCol * 1.9f, 0.25f, 2.65f, 0.38f);
             vfxPool?.SpawnLightning(center + Vector3.up * 0.45f, voidCol * 1.7f, 2.95f, 0.34f);
@@ -5238,7 +5238,7 @@ return;
                     def.TriggerHitRecoil(hitDir, true, false, false);
                     hitStopTicks = Mathf.Max(hitStopTicks, 8);
                     Color shatterCol = new Color(3.2f, 0.55f, 0.22f, 1f);
-                    hitFeel?.TriggerStarkFrame(hitDir, 0.11f);
+                    hitFeel?.TriggerStarkFrame(hitDir, 0.26f);
                     hitFeel?.TriggerImpact(new Vector2(hitDir, 0.1f), true, true, edgeTint: shatterCol);
                     hitFeel?.TriggerDramaticFocus(contactPt, 0.36f, 0.34f, 1.6f, 0.16f, 0.46f, shatterCol, 0.80f);
                     stageAtmosphere?.TriggerImpactLight(contactPt, shatterCol, 9.0f, 0.20f);
@@ -5981,7 +5981,7 @@ return;
                     }
                 }
                 Color parryTint = isSkillOrHeavyStrike ? new Color(1.00f, 0.84f, 0.28f, 1f) : new Color(1.00f, 0.88f, 0.48f, 1f);
-                hitFeel?.TriggerStarkFrame(-atk.Facing, isSkillOrHeavyStrike ? 0.28f : 0.22f);
+                hitFeel?.TriggerStarkFrame(-atk.Facing, isSkillOrHeavyStrike ? 0.34f : 0.26f);
                 hitFeel?.TriggerImpact(new Vector2(-atk.Facing, 0.22f), true, true, isBlock: true, edgeTint: parryTint);
                 hitFeel?.TriggerDramaticFocus(contactPt, 0.36f, 0.34f, 1.55f, 0.16f, 0.42f, parryTint, 0.82f, -atk.Facing * 14f);
                 stageAtmosphere?.TriggerImpactLight(contactPt, parryTint, 10.5f, 0.20f);
@@ -6095,7 +6095,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, 9) : 9;
                     if (!deferKo) hitStopAttackerIdx = atkIdx;
                     Color shatterCol = new Color(3.2f, 0.55f, 0.22f, 1f);
-                    hitFeel?.TriggerStarkFrame(atk.Facing, 0.12f);
+                    hitFeel?.TriggerStarkFrame(atk.Facing, 0.28f);
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0.15f), true, true, edgeTint: shatterCol);
                     hitFeel?.TriggerDramaticFocus(contactPt, 0.42f, 0.38f, 1.8f, 0.18f, 0.44f, shatterCol, 0.86f);
                     stageAtmosphere?.TriggerBladeWindImpulse(contactPt, atk.Facing, 1.55f);
@@ -6591,7 +6591,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 hitFeel?.TriggerImpact(new Vector2(atk.Facing, data.launches ? 0.45f : 0.12f), heavy, counterHit || isCrit, isBlock: false, edgeTint: impactCol);
                 if (counterHit || isCrit || atk.RiposteArmed || atk.IaidoPerfectRelease)
                 {
-                    hitFeel?.TriggerStarkFrame(atk.Facing, 0.11f);
+                    hitFeel?.TriggerStarkFrame(atk.Facing, 0.22f);
                 }
                 vfxPool?.SpawnSparkImpact(contactPt, impactCol, heavy || isCrit ? 1.80f : 1.25f, heavy || isCrit ? 0.38f : 0.28f, heavy || counterHit || isCrit, new Vector3(atk.Facing, data.launches ? 0.35f : 0.10f, 0f));
 
@@ -6710,7 +6710,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                         int waveDmg = Mathf.Max(45, Mathf.RoundToInt(data.damage * 0.16f));
                         def.Health = Mathf.Max(1, def.Health - waveDmg);
                         RelicSpecialTriggersP1++;
-                        ShowCallout("赤霄地裂 · 三段熔岩波！", 0.85f);
+                        ShowCallout("烈焰地裂 · 三段熔岩波！", 0.85f);
                     }
                     // Sun Deng 《雷鸣金箍》: Monkey Plunge / Heavenly Pillar calls tracking golden lightning bolts!
                     else if (atk.Hero == HeroId.SunDeng
@@ -6966,7 +6966,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 RecordHealPopup(0, def.Health);
                 Color phoenixCol = new Color(3.2f, 1.35f, 0.24f, 1f);
                 Vector3 revPt = def.transform.position + Vector3.up * 1.10f;
-                hitFeel?.TriggerStarkFrame(def.Facing, 0.11f);
+                hitFeel?.TriggerStarkFrame(def.Facing, 0.30f);
                 hitFeel?.TriggerImpact(Vector2.up, true, true, edgeTint: phoenixCol);
                 stageAtmosphere?.TriggerBladeWindImpulse(revPt, def.Facing, 1.80f);
                 stageAtmosphere?.TriggerImpactLight(revPt, phoenixCol, 10.5f, 0.30f);

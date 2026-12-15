@@ -2801,7 +2801,7 @@ private struct DuelMatchHUDOverlay: View {
                 } else {
                     Group {
                         if let ticks = session.game.weaponFight?.sourceIntroRemainingTicks, ticks > 0 {
-                            let intro = Text("玄猿入场 · \((ticks + 59) / 60) 秒后可出招")
+                            let intro = Text("孙登入场 · \((ticks + 59) / 60) 秒后可出招")
                                 .font(.headline.bold()).foregroundStyle(.yellow)
                                 .accessibilityIdentifier("duel.intro")
                             #if targetEnvironment(simulator)

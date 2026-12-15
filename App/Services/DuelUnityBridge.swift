@@ -916,7 +916,7 @@ final class DuelUnityRuntime: ObservableObject {
             forgeTrailIdx: forge.bladeTrailIdx,
             forgeChimeIdx: forge.parryChimeIdx,
             masterTrialStage: 0,
-            proMotion120: !tvCast60Mode,
+            proMotion120: !tvCast60Mode && DuelControlPreferences.shared.graphicsTier == .ultra,
             p1AutoPilot: eco.p1AutoPilotLaunch && pendingP2ControlMode == 0,
             p1GhostProfilePacked: eco.playerGhostPackedCode,
             p1MetaDamageBps: isTowerRun ? meta.playerMetaDamageBps : 10000,
@@ -979,11 +979,11 @@ final class DuelUnityRuntime: ObservableObject {
         case .auto:
             switch thermal {
             case .nominal:
-                tierCode = 3
-                capFps = 120
-            case .fair:
                 tierCode = 2
-                capFps = 90
+                capFps = 60
+            case .fair:
+                tierCode = 1
+                capFps = 60
             case .serious:
                 tierCode = 1
                 capFps = 60
@@ -2558,6 +2558,10 @@ struct DuelUnityHudOverlay: View {
         triggerImpactEdgeFlash(kind: snap.hitKind, damage: snap.hitDmg)
         if snap.hitKind == 4 {
             triggerKurosawaInkSlash(label: "破 势")
+        } else if snap.hitKind == 1 && snap.hitDmg >= 140 {
+            triggerKurosawaInkSlash(label: "一 闪")
+        } else if snap.hitKind == 3 && snap.hitDmg >= 120 {
+            triggerKurosawaInkSlash(label: "影 斩")
         }
         evaluateTutorialProgress()
     }
@@ -2566,10 +2570,10 @@ struct DuelUnityHudOverlay: View {
         inkSlashToken &+= 1
         let token = inkSlashToken
         inkSlashLabel = label
-        inkSlashOpacity = 0.96
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+        inkSlashOpacity = 0.98
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
             guard inkSlashToken == token else { return }
-            withAnimation(.easeOut(duration: 0.24)) {
+            withAnimation(.easeOut(duration: 0.28)) {
                 inkSlashOpacity = 0.0
             }
         }
@@ -2577,14 +2581,20 @@ struct DuelUnityHudOverlay: View {
 
     private func handleBannerChange(_ newBanner: String) {
         guard !newBanner.isEmpty else { return }
-        if newBanner.contains("一闪") || newBanner.contains("处决") {
+        if newBanner.contains("一闪") || newBanner.contains("处决") || newBanner.contains("居合") {
             triggerKurosawaInkSlash(label: "一 闪")
-        } else if newBanner.contains("识破") || newBanner.contains("弹反") || newBanner.contains("天雷") {
+        } else if newBanner.contains("识破") || newBanner.contains("弹反") || newBanner.contains("天雷") || newBanner.contains("拼刀") {
             triggerKurosawaInkSlash(label: "识 破")
-        } else if newBanner.contains("破 防") || newBanner.contains("破防") || newBanner.contains("崩解") {
+        } else if newBanner.contains("破 防") || newBanner.contains("破防") || newBanner.contains("崩解") || newBanner.contains("地裂") {
             triggerKurosawaInkSlash(label: "破 势")
+        } else if newBanner.contains("奥义") || newBanner.contains("瞬狱") || newBanner.contains("裁决") || newBanner.contains("擎天") || newBanner.contains("虚空") {
+            triggerKurosawaInkSlash(label: "奥 义")
+        } else if newBanner.contains("K.O") || newBanner.contains("击 倒") {
+            triggerKurosawaInkSlash(label: "绝 杀")
         } else if newBanner.contains("掌门亲临") {
             triggerKurosawaInkSlash(label: "掌门亲临")
+        } else if newBanner.contains("共鸣") {
+            triggerKurosawaInkSlash(label: "共 鸣")
         }
         if newBanner.contains("弹反") || newBanner.contains("拼刀") {
             triggerEdgeFlash(color: Color(red: 0.42, green: 0.94, blue: 1.0), peak: 0.46, duration: 0.28)
@@ -2981,6 +2991,18 @@ struct DuelUnityHudOverlay: View {
                 if snap.p1VenomGreyHp > 40 {
                     tacticalPill("蛇毒 -\(snap.p1VenomGreyHp)", color: Color(red: 0.74, green: 0.42, blue: 1.0))
                 }
+                if let floorSpec = setup.towerFloor {
+                    let isDaily = DuelRiftTowerStore.shared.activeRun?.isDailyChallenge == true
+                    tacticalPill(isDaily ? "每日奇遇 · 第\(floorSpec.floor)重" : "无尽刀途 · 第\(floorSpec.floor)重", color: Color(red: 0.98, green: 0.82, blue: 0.42))
+                }
+                if !setup.playerRelics.isEmpty {
+                    ForEach(setup.playerRelics.prefix(3)) { relic in
+                        tacticalPill("\(relic.school.shortTag)·\(relic.title)", color: schoolAccentColor(relic.school))
+                    }
+                    if setup.playerRelics.count > 3 {
+                        tacticalPill("+\(setup.playerRelics.count - 3)卷", color: Color(red: 0.96, green: 0.84, blue: 0.54))
+                    }
+                }
                 if snap.p1SynergyMask != 0 {
                     ForEach(DuelRiftBuildSchool.allCases) { school in
                         if (snap.p1SynergyMask & school.bitFlag) != 0 {
@@ -3124,10 +3146,10 @@ struct DuelUnityHudOverlay: View {
         ("突进取消", "命中双击【→→】续连"),
         ("版边破势", "版边【重击+防】震墙"),
         ("现代转破势", "现代【LT】接破势斩"),
-        ("栖棍断棍", "重击打断玄猿栖棍"),
+        ("栖棍断棍", "重击打断孙登栖棍"),
         ("以攻解毒", "中蛇毒时命中回血"),
-        ("天律雷罚", "墨锋叠满3层印记"),
-        ("满战意破防", "赤霄满3层战意破防"),
+        ("天律雷罚", "吴庸叠满3层印记"),
+        ("满战意破防", "徐骁满3层战意破防"),
         ("气绝识破", "气绝期迎刃识破"),
         ("宗师终极连", "打出3连击宗师连段")
     ]

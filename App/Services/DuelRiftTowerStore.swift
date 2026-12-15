@@ -165,6 +165,24 @@ final class DuelRiftTowerStore: ObservableObject {
     }
 
     @discardableResult
+    func prepareOpeningDraft() -> DuelRiftRunState? {
+        guard var run = progress.activeRun else { return nil }
+        DuelRiftTower.prepareOpeningDraft(in: &run)
+        progress.activeRun = run
+        persist()
+        return run
+    }
+
+    @discardableResult
+    func chooseOpeningRelic(_ relic: DuelRiftRelic) -> DuelRiftRunState? {
+        guard var run = progress.activeRun else { return nil }
+        DuelRiftTower.chooseOpeningRelic(relic, in: &run)
+        progress.activeRun = run
+        persist()
+        return run
+    }
+
+    @discardableResult
     func chooseRelic(_ relic: DuelRiftRelic) -> DuelRiftRunState? {
         guard var run = progress.activeRun else { return nil }
         DuelRiftTower.chooseRelic(relic, in: &run)

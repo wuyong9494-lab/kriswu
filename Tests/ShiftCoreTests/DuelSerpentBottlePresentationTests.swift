@@ -141,7 +141,7 @@ final class DuelSerpentBottlePresentationTests: XCTestCase {
     func testCorrectDisplayNameCannotAuthenticateLegacyOrMismatchedSourceEquipment() throws {
         let raw = try data("SERPENT_MATCH_PROFILE")
         let original = try JSONDecoder().decode(DuelWeaponProfile.self, from: raw)
-        XCTAssertEqual(original.title, "幽冥")
+        XCTAssertEqual(original.title, "刘泉纬")
         XCTAssertTrue(DuelSerpentBottlePresentation.accepts(original))
         for (key, changed) in [("id", "liu_hammers"), ("id", "liu_pangu"), ("hero", "ember"),
                                ("bodyID", "arm__str_03"), ("weaponID", "wpn__hammers_01_01"),

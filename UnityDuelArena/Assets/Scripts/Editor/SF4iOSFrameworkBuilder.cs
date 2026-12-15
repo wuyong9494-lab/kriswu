@@ -96,30 +96,30 @@ namespace BladeRift.SF4.Editor
             }
             ResourceReloader.ReloadAllNullIn(pipelineAsset, UrpPackagePath);
 
-            // Ghost of Tsushima Cinema Mobile Metal Profile:
-            // - True HDR ACES ColorGradingMode + 2x MSAA (kills sub-pixel hair & steel specular aliasing!)
-            // - CameraOpaqueTexture ON (true screen-space shockwave air refraction!) + CameraDepthTexture ON (cinematic Bokeh/Gaussian DoF!)
-            // - 2048px 2-cascade Medium-PCF shadows with tight bias (0.08/0.18) for long dramatic diagonal hero & arch shadows!
-            // - 4 per-pixel Additional Lights (flickering stage braziers/lanterns + simultaneous impact flash + Shadow World!)
+            // Mobile Metal TBDR Locked-60FPS Cinema Profile:
+            // - True HDR ACES ColorGradingMode + 2x on-chip MSAA (no VRAM resolve flush!)
+            // - CameraOpaqueTexture OFF & CameraDepthTexture OFF (eliminates full-scene DepthOnly prepass & CopyColor VRAM stall!)
+            // - Single-cascade 1024px 16m crisp shadow map (higher texel density across 8m combat zone at half the draw calls!)
+            // - 2 per-pixel Additional Lights (key stage accent + live hit/Shadow-World flash without fragment shader bloat)
             pipelineAsset.supportsHDR = true;
             pipelineAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
             pipelineAsset.colorGradingLutSize = 32;
             pipelineAsset.msaaSampleCount = 2;
             pipelineAsset.renderScale = 1.0f; // Runtime iOS adapts cleanly in SF4ArenaBootstrap.Awake()
-            pipelineAsset.supportsCameraOpaqueTexture = true;
-            pipelineAsset.supportsCameraDepthTexture = true;
-            pipelineAsset.maxAdditionalLightsCount = 4;
-            pipelineAsset.shadowDistance = 22f;
-            pipelineAsset.shadowCascadeCount = 2;
+            pipelineAsset.supportsCameraOpaqueTexture = false;
+            pipelineAsset.supportsCameraDepthTexture = false;
+            pipelineAsset.maxAdditionalLightsCount = 2;
+            pipelineAsset.shadowDistance = 16f;
+            pipelineAsset.shadowCascadeCount = 1;
 
             var pipeSO = new SerializedObject(pipelineAsset);
             SetSerializedBool(pipeSO, "m_MainLightShadowsSupported", true);
-            SetSerializedInt(pipeSO, "m_MainLightShadowmapResolution", 2048);
+            SetSerializedInt(pipeSO, "m_MainLightShadowmapResolution", 1024);
             SetSerializedBool(pipeSO, "m_SoftShadowsSupported", true);
-            SetSerializedInt(pipeSO, "m_SoftShadowQuality", 2); // SoftShadowQuality.Medium
+            SetSerializedInt(pipeSO, "m_SoftShadowQuality", 1); // SoftShadowQuality.Low (fast 4-tap PCF)
             SetSerializedInt(pipeSO, "m_MainLightRenderingMode", (int)LightRenderingMode.PerPixel);
             SetSerializedInt(pipeSO, "m_AdditionalLightsRenderingMode", (int)LightRenderingMode.PerPixel);
-            SetSerializedInt(pipeSO, "m_AdditionalLightsPerObjectLimit", 4);
+            SetSerializedInt(pipeSO, "m_AdditionalLightsPerObjectLimit", 2);
             SetSerializedFloat(pipeSO, "m_ShadowDepthBias", 0.08f);
             SetSerializedFloat(pipeSO, "m_ShadowNormalBias", 0.18f);
             pipeSO.ApplyModifiedPropertiesWithoutUndo();

@@ -48,8 +48,8 @@ public enum DuelOriginalIPManifest {
     public static let launchChampions: [ChampionSpec] = [
         ChampionSpec(
             hero: .wuYong,
-            ipCodeName: "br_hero_mofeng",
-            titleZH: "墨锋 · 居合影刃",
+            ipCodeName: "br_hero_wuyong",
+            titleZH: "吴庸 · 居合影刃",
             epitaphZH: "玄铁断水，影卫随行",
             weaponTitleZH: "玄铁野太刀 · 寒鸦",
             factionZH: "黑曜武府",
@@ -61,8 +61,8 @@ public enum DuelOriginalIPManifest {
         ),
         ChampionSpec(
             hero: .liu,
-            ipCodeName: "br_hero_youming",
-            titleZH: "幽冥 · 噬影双宗",
+            ipCodeName: "br_hero_liuquanwei",
+            titleZH: "刘泉纬 · 噬影双宗",
             epitaphZH: "皇室秘拳，渊兽觉醒",
             weaponTitleZH: "鎏金护手 · 裂渊爪",
             factionZH: "苍穹古朝",
@@ -74,8 +74,8 @@ public enum DuelOriginalIPManifest {
         ),
         ChampionSpec(
             hero: .gale,
-            ipCodeName: "br_hero_chixiao",
-            titleZH: "赤霄 · 破军重将",
+            ipCodeName: "br_hero_xuxiao",
+            titleZH: "徐骁 · 破军重将",
             epitaphZH: "玄钢巨剑，幽铁锁魂",
             weaponTitleZH: "镇岳重剑 · 断潮",
             factionZH: "铁壁军团",
@@ -87,8 +87,8 @@ public enum DuelOriginalIPManifest {
         ),
         ChampionSpec(
             hero: .ember,
-            ipCodeName: "br_hero_xuanyuan",
-            titleZH: "玄猿 · 镇岳棍僧",
+            ipCodeName: "br_hero_sundeng",
+            titleZH: "孙登 · 镇岳棍僧",
             epitaphZH: "神铁定海，踏云破阵",
             weaponTitleZH: "定海玄铁棍 · 破云",
             factionZH: "云巅灵宗",

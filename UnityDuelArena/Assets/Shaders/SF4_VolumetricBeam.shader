@@ -28,7 +28,6 @@ Shader "BladeRift/URP/SF4_VolumetricBeam"
             #pragma multi_compile_instancing
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             float _SF4GlobalShadowWorld;
 
@@ -45,7 +44,7 @@ Shader "BladeRift/URP/SF4_VolumetricBeam"
                 float4 positionCS : SV_POSITION;
                 float2 uv         : TEXCOORD0;
                 half   facing     : TEXCOORD1;
-                float4 screenPos  : TEXCOORD2;
+                float  worldY     : TEXCOORD2;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -67,7 +66,7 @@ Shader "BladeRift/URP/SF4_VolumetricBeam"
                 UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
                 VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
                 OUT.positionCS = posInputs.positionCS;
-                OUT.screenPos = ComputeScreenPos(OUT.positionCS);
+                OUT.worldY = posInputs.positionWS.y;
                 OUT.uv = IN.uv;
                 float3 nWS = SafeNormalize(TransformObjectToWorldNormal(IN.normalOS));
                 float3 vWS = SafeNormalize(GetWorldSpaceViewDir(posInputs.positionWS));
@@ -88,19 +87,10 @@ Shader "BladeRift/URP/SF4_VolumetricBeam"
                 half baseMask = pow(max(1e-4h, SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, driftUV).a), 0.72h);
                 half shaftRipple = 0.78h + 0.22h * sin(_Time.y * (half)(abs(_ScrollSpeed.y) * 8.0 + 0.55) + (half)(IN.uv.x * _NoiseScale * 3.4));
 
-                // True URP scene-depth fade so volumetric god-rays & floor mist blend smoothly into geometry!
-                float2 screenUV = IN.screenPos.xy / max(1e-5, IN.screenPos.w);
-                float rawDepth = SampleSceneDepth(screenUV);
-                half depthFade = 1.0h;
-                if (rawDepth > 1e-5 && rawDepth < 0.99999)
-                {
-                    float sceneEyeZ = LinearEyeDepth(rawDepth, _ZBufferParams);
-                    float beamEyeZ = IN.screenPos.w;
-                    float softDist = max(0.08, _SoftFade);
-                    depthFade = (half)saturate((sceneEyeZ - beamEyeZ) / softDist);
-                }
+                // Zero-DepthPrepass analytical floor soft fade for volumetric beams & ground mist
+                half floorFade = (half)smoothstep(-0.05, max(0.08, _SoftFade * 0.45), IN.worldY);
 
-                half mask = saturate(baseMask * edgeFade * shaftRipple * depthFade * 1.45h);
+                half mask = saturate(baseMask * edgeFade * shaftRipple * floorFade * 1.45h);
                 half shadowWorld = (half)saturate(_SF4GlobalShadowWorld);
                 half3 shadowTint = half3(0.24h, 0.68h, 1.35h);
                 half3 col = clamp(lerp((half3)_BeamColor.rgb, shadowTint, shadowWorld * 0.85h), half3(0.0h, 0.0h, 0.0h), half3(4.0h, 4.0h, 4.0h));

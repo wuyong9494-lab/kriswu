@@ -158,11 +158,12 @@ namespace BladeRift.SF4
             bloom = profile.Add<Bloom>(true);
             bloom.threshold.Override(1.28f);
             bloom.intensity.Override(0.36f);
-            bloom.scatter.Override(0.64f);
-            bloom.highQualityFiltering.Override(true);
-            bloom.maxIterations.Override(6);
+            bloom.scatter.Override(0.60f);
+            bloom.highQualityFiltering.Override(false);
+            bloom.maxIterations.Override(3);
 
-            depthOfField = profile.Add<DepthOfField>(true);
+            depthOfField = profile.Add<DepthOfField>(false);
+            depthOfField.active = false;
             depthOfField.mode.Override(DepthOfFieldMode.Gaussian);
             depthOfField.gaussianStart.Override(6.8f);
             depthOfField.gaussianEnd.Override(14.5f);
@@ -201,16 +202,18 @@ namespace BladeRift.SF4
             int t = Mathf.Clamp(tier, 0, 3);
             if (bloom != null)
             {
-                bloom.highQualityFiltering.Override(t >= 2);
-                bloom.maxIterations.Override(t >= 3 ? 6 : (t == 2 ? 5 : (t == 1 ? 4 : 3)));
+                // Fast Kawase/bilinear Bloom stays visually crisp at 1/3 the mobile GPU fragment cost.
+                bloom.highQualityFiltering.Override(false);
+                bloom.maxIterations.Override(t >= 3 ? 4 : 3);
             }
             if (depthOfField != null)
             {
-                depthOfField.active = (t >= 2);
+                // Keep Gaussian DoF disabled on mobile so URP never allocates or resolves a full-scene Depth texture.
+                depthOfField.active = false;
             }
             if (MainCamera != null)
             {
-                MainCamera.allowMSAA = (t >= 1);
+                MainCamera.allowMSAA = (t >= 2);
             }
         }
 
@@ -265,7 +268,7 @@ namespace BladeRift.SF4
 
         public void SetDepthOfFieldForCameraDistance(float camDistToFighters)
         {
-            if (depthOfField == null) return;
+            if (depthOfField == null || !depthOfField.active) return;
             float startDist = Mathf.Clamp(camDistToFighters + 1.65f, 2.4f, 12.5f);
             if (Mathf.Abs(startDist - lastDofStart) > 0.08f)
             {
@@ -775,8 +778,9 @@ namespace BladeRift.SF4
             if (starkRemaining > 0f) starkRemaining = Mathf.Max(0f, starkRemaining - unscaledDt);
             if (Mathf.Abs(dutchRoll) > 0.01f) dutchRoll = Mathf.Lerp(dutchRoll, 0f, 1f - Mathf.Exp(-8.5f * unscaledDt));
             else dutchRoll = 0f;
-            float starkW = starkRemaining > 0f ? Mathf.Clamp01(starkRemaining / Mathf.Max(0.01f, starkDuration) * 1.45f) : 0f;
-            float inkFlashW = starkW * starkW; // crisp attack, organic sumi-e fadeout
+            float starkProgress = starkRemaining > 0f ? Mathf.Clamp01(starkRemaining / Mathf.Max(0.01f, starkDuration)) : 0f;
+            float starkW = Mathf.Clamp01(starkProgress * 1.65f); // crisp Kurosawa rice-paper plateau, then organic fadeout
+            float inkFlashW = Mathf.SmoothStep(0f, 1f, starkW);
             if (Mathf.Abs(inkFlashW - lastGlobalInkFlash) > 0.004f)
             {
                 lastGlobalInkFlash = inkFlashW;
@@ -794,16 +798,16 @@ namespace BladeRift.SF4
                 float dub = 0.72f * Mathf.Exp(-Mathf.Pow((frac - 0.30f) / 0.065f, 2f));
                 hbPulse = Mathf.Clamp01(lub + dub) * Mathf.Clamp01(lowHpHeartbeatWeight);
             }
-            float nextBloomI = 0.36f + impactPulse * 0.62f + shadowWorldBlend * 0.34f + koBoost * 0.90f + inkFlashW * 0.32f;
-            float nextBloomT = Mathf.Lerp(1.28f, 0.92f, Mathf.Max(impactPulse, Mathf.Max(shadowWorldBlend * 0.60f, inkFlashW * 0.70f)));
-            float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse + inkFlashW * 0.24f);
-            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.12f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + inkFlashW * 0.18f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f) + (standoffCameraActive ? 0.08f : 0f), 0.14f, 0.58f);
+            float nextBloomI = 0.36f + impactPulse * 0.62f + shadowWorldBlend * 0.34f + koBoost * 0.90f + inkFlashW * 0.42f;
+            float nextBloomT = Mathf.Lerp(1.28f, 0.90f, Mathf.Max(impactPulse, Mathf.Max(shadowWorldBlend * 0.60f, inkFlashW * 0.78f)));
+            float nextChroma = holdIntroForPrewarm ? 0.002f : Mathf.Clamp01(chromaPulse + inkFlashW * 0.28f);
+            float nextVig = Mathf.Clamp(0.16f + shadowWorldBlend * 0.12f + impactPulse * 0.12f + edgeFlashWeight * 0.20f + inkFlashW * 0.22f + koBoost + hbPulse * 0.065f + smoothedLethalTension * 0.035f + (introSlowMoRemaining > 0f ? 0.04f : 0f) + (standoffCameraActive ? 0.08f : 0f), 0.14f, 0.58f);
             Color baseVigCol = hbPulse > 0.02f ? Color.Lerp(Color.black, new Color(0.68f, 0.06f, 0.08f, 1f), hbPulse * 0.58f) : Color.black;
-            Color inkVigCol = Color.Lerp(baseVigCol, new Color(0.76f, 0.08f, 0.06f, 1f), inkFlashW * 0.72f);
+            Color inkVigCol = Color.Lerp(baseVigCol, new Color(0.82f, 0.08f, 0.05f, 1f), inkFlashW * 0.80f);
             Color nextVigCol = Color.Lerp(inkVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
-            float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -92f, starkW);
-            float nextCon = 14f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 50f;
-            float nextExp = stageBaseExposure - shadowWorldBlend * 0.04f + impactPulse * 0.12f + inkFlashW * 0.06f;
+            float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -96f, starkW);
+            float nextCon = 14f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 58f;
+            float nextExp = stageBaseExposure - shadowWorldBlend * 0.04f + impactPulse * 0.12f + inkFlashW * 0.10f;
 
             if (bloom != null)
             {
