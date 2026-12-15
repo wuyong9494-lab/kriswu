@@ -461,7 +461,7 @@ public enum DuelRiftTower {
             ("第六重 · 幽冥魔君", "二幕首领 · 暗影兽降临"),
             ("第七重 · 赤崖熔铁", "烈焰绝壁死斗"),
             ("第八重 · 霜桥铁骑", "寒霜绝境强敌"),
-            ("第九重 · 裂隙镇岳", "终幕首领 · 破军霸主")
+            ("第九重 · 镇岳问刀", "终幕首领 · 破军霸主")
         ]
         let (title, subtitle) = titles[clamped - 1]
         let hpBps = isBoss ? (10200 + act * 1100) : (8200 + clamped * 450)

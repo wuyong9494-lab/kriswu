@@ -3516,11 +3516,11 @@ struct DuelUnityHudOverlay: View {
         case 2:
             return "第二式 · 右手【御】弹反与【→前 + 御】识破"
         case 3:
-            return "第三式 · 破势崩解 · 裂隙一闪处决"
+            return "第三式 · 破势崩解 · 一闪处决"
         case 4:
             return "第四式 · 暗影觉醒 · 奥义终结"
         default:
-            return "竹雨序章通关 · 裂隙宗师就绪"
+            return "竹雨序章通关 · 刀道宗师就绪"
         }
     }
 
@@ -3531,7 +3531,7 @@ struct DuelUnityHudOverlay: View {
         case 2:
             return "敌刃临身瞬间轻点右手【御】键精准弹反，或【→前推 + 御】迎刃识破并反击一闪！"
         case 3:
-            return "对手架势已残！用【破势】或【长按重击】击破防御并在破绽瞬间补重斩触发「裂隙一闪处决」"
+            return "对手架势已残！用【破势】或【长按重击】击破防御并在破绽瞬间补重斩触发「一闪处决」"
         case 4:
             return "暗影气已满！输入【方向 + 暗影键】释放破势奥义重创收尾"
         default:
@@ -3607,7 +3607,7 @@ struct DuelUnityHudOverlay: View {
             || text.contains("暗影化身") || text.contains("暗影兽")
             || text.contains("一闪反击") || text.contains("影爆解围") || text.contains("拼 刀 胜")
             || text.contains("无 伤 完 胜") || text.contains("绝 境 翻 盘")
-            || text.contains("裂隙一闪") || text.contains("绝 杀 决 胜") || text.contains("试炼通关")
+            || text.contains("一闪") || text.contains("绝 杀 决 胜") || text.contains("试炼通关")
     }
 
     private func isRoundEndFinisherBanner(_ text: String) -> Bool {
@@ -3825,7 +3825,7 @@ struct DuelUnityHudOverlay: View {
     private func overlayModalTitle(won: Bool, towerFloor: DuelRiftFloor?, towerCleared: Bool) -> some View {
         if isMatchOver, let floor = towerFloor {
             let titleText: String = towerCleared
-                ? "九重天登顶 · 裂隙宗师"
+                ? "九重天登顶 · 刀道宗师"
                 : (won ? "第\(floor.floor)重告捷 · \(floor.title)" : "止步第\(floor.floor)重")
             let titleColor = won
                 ? Color(red: 0.96, green: 0.84, blue: 0.48)
@@ -3866,7 +3866,7 @@ struct DuelUnityHudOverlay: View {
         let ownedRelics = towerStore.activeRun?.relics ?? []
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Text("择一裂隙秘卷 · 直赴第\(nextFloor)重")
+                Text("择一武学秘卷 · 直赴第\(nextFloor)重")
                     .font(.system(size: 13, weight: .bold, design: .serif))
                     .tracking(1.4)
                     .foregroundStyle(Color(red: 0.96, green: 0.82, blue: 0.44))
@@ -4111,7 +4111,7 @@ struct DuelUnityHudOverlay: View {
             }
             HStack(spacing: 8) {
                 telemetryPill(title: "刃尖甜区", value: "\(snap.sweetspotHits)")
-                telemetryPill(title: "裂隙处决", value: "\(snap.riftExecutions)")
+                telemetryPill(title: "一闪处决", value: "\(snap.riftExecutions)")
                 telemetryPill(title: "武技评定", value: gradeText)
             }
         }

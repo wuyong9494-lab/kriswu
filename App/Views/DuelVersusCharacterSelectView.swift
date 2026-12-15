@@ -399,7 +399,7 @@ private struct DuelVersusSelectTopHeader: View {
                 .buttonStyle(.plain)
                 Spacer()
                 VStack(spacing: 1) {
-                    Text("裂隙武录 · 八武者双流派分席选人台").font(.system(size: 15, weight: .black, design: .serif))
+                    Text("止战之殇 · 八武者双流派分席选人台").font(.system(size: 15, weight: .black, design: .serif))
                         .foregroundStyle(Color(red: 0.97, green: 0.92, blue: 0.80))
                     Text(padSummary).font(.system(size: 10, weight: .medium)).foregroundStyle(Color.white.opacity(0.66))
                 }
@@ -634,7 +634,7 @@ private struct DuelRemoteMatchmakingChamberCard: View {
             Button(action: onQuickMatch) {
                 HStack(spacing: 6) {
                     Image(systemName: "bolt.horizontal.circle.fill")
-                    Text(isSearching ? "正在搜索全球裂隙对手..." : "发起 Game Center 全球快速排位")
+                    Text(isSearching ? "正在搜索全球对决对手..." : "发起 Game Center 全球快速排位")
                         .font(.system(size: 12.5, weight: .black, design: .serif))
                 }
                 .foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 9)

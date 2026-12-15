@@ -279,7 +279,7 @@ struct DuelNextGen20HubSheet: View {
             }
             .padding(.top, 8)
             .background(Color(red: 0.04, green: 0.05, blue: 0.07).ignoresSafeArea())
-            .navigationTitle("裂隙武道中枢")
+            .navigationTitle("刀道中枢")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("返回") { dismiss() }
@@ -301,7 +301,7 @@ private struct Duel20PrestigeProfileBanner: View {
                 Text("武阶：\(store.rankTitleZh)")
                     .font(.system(size: 15, weight: .black, design: .serif))
                     .foregroundStyle(gold)
-                Text("裂隙积分 \(store.rankPointsLP) / \(store.nextRankFloorLP) LP  ·  武道杯 \(store.cupChampionships) 冠")
+                Text("刀道积分 \(store.rankPointsLP) / \(store.nextRankFloorLP) LP  ·  武道杯 \(store.cupChampionships) 冠")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.72))
             }
@@ -530,7 +530,7 @@ private struct Duel20CupAndChroniclesSection: View {
             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(gold.opacity(0.40), lineWidth: 0.9))
 
-            Text("裂隙江湖录 · 机制首领远征")
+            Text("江湖问道录 · 机制首领远征")
                 .font(.system(size: 14, weight: .black, design: .serif))
                 .foregroundStyle(gold)
 

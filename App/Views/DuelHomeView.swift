@@ -2486,7 +2486,7 @@ private struct DuelLobbyRiftTowerButtonView: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.30))
                             .accessibilityHidden(true)
-                        Text("裂隙轮回 · 水墨肉鸽")
+                        Text("无尽刀途 · 水墨肉鸽")
                             .font(.system(size: 12.5, weight: .black, design: .serif))
                             .foregroundStyle(Color(red: 0.99, green: 0.96, blue: 0.90))
                             .lineLimit(1)
@@ -2520,7 +2520,7 @@ private struct DuelLobbyRiftTowerButtonView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canStart)
-            .accessibilityLabel("进入裂隙轮回水墨肉鸽主玩法")
+            .accessibilityLabel("进入无尽刀途水墨肉鸽主玩法")
             .accessibilityIdentifier("duel.lobby.riftTower")
 
             HStack(spacing: 5) {
@@ -2545,7 +2545,7 @@ private struct DuelLobbyRiftTowerButtonView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canStart)
-                .accessibilityLabel("挑战全服同种子每日裂隙奇遇")
+                .accessibilityLabel("挑战全服同种子每日刀道奇遇")
                 .accessibilityIdentifier("duel.lobby.dailyRift")
 
                 Button {

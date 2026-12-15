@@ -36,18 +36,43 @@ def main():
     serials = {s.upper().lstrip("0") for s in sys.argv[2:]}
     certs = call("GET", "/certificates?filter[certificateType]=DEVELOPMENT,IOS_DEVELOPMENT&limit=200").get("data", [])
     print(f"开发证书 {len(certs)} 张：")
+    if serials:
+        for c in certs:
+            a = c["attributes"]
+            name = a.get("name") or ""
+            display = a.get("displayName") or ""
+            serial = (a.get("serialNumber") or "").upper().lstrip("0")
+            mine = serial in serials
+            print(f"  {'吊销(本机)' if mine else '保留'}  {display or name}  到期 {a.get('expirationDate', '')[:10]}")
+            if mine:
+                try:
+                    call("DELETE", f"/certificates/{c['id']}")
+                except Exception as e:  # 吊销失败不影响打包
+                    print(f"    吊销失败：{e}")
+        return
+
+    api_certs = []
     for c in certs:
         a = c["attributes"]
         name = a.get("name") or ""
         display = a.get("displayName") or ""
-        serial = (a.get("serialNumber") or "").upper().lstrip("0")
-        mine = "Created via API" in name or "Created via API" in display or serial in serials
-        print(f"  {'吊销' if mine else '保留'}  {display or name}  到期 {a.get('expirationDate', '')[:10]}")
-        if mine:
-            try:
-                call("DELETE", f"/certificates/{c['id']}")
-            except Exception as e:  # 吊销失败不影响打包
-                print(f"    吊销失败：{e}")
+        if "Created via API" in name or "Created via API" in display:
+            api_certs.append(c)
+        else:
+            print(f"  保留  {display or name}  到期 {a.get('expirationDate', '')[:10]}")
+    # 并发打包安全：保留最新 2 张 API 证书，防止并行跑 ShiftReminder 和 BladeRift 时误删另一台构建机的有效证书
+    api_certs.sort(key=lambda c: c["attributes"].get("expirationDate") or "", reverse=True)
+    for idx, c in enumerate(api_certs):
+        a = c["attributes"]
+        display = a.get("displayName") or a.get("name") or ""
+        if idx < 2:
+            print(f"  保留(最新并发保护)  {display}  到期 {a.get('expirationDate', '')[:10]}")
+            continue
+        print(f"  吊销(历史残留)  {display}  到期 {a.get('expirationDate', '')[:10]}")
+        try:
+            call("DELETE", f"/certificates/{c['id']}")
+        except Exception as e:  # 吊销失败不影响打包
+            print(f"    吊销失败：{e}")
 
 
 if __name__ == "__main__":

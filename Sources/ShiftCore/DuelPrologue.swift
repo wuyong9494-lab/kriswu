@@ -17,7 +17,7 @@ public struct DuelPrologueState: Equatable, Sendable {
             case .threeHitPressure: return "序章 I · 三连压制"
             case .slowMoParry: return "序章 II · 慢镜完美弹反"
             case .shadowAwakening: return "序章 III · 暗影觉醒终结"
-            case .completed: return "序章达成 · 裂隙初醒"
+            case .completed: return "序章达成 · 刀意初醒"
             }
         }
 

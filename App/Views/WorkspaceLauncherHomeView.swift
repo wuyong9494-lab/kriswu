@@ -51,7 +51,7 @@ struct WorkspaceLauncherHomeView: View {
 
     private var gamesMicroStatus: String? {
         guard showLiveStatus, !AppStore.isDemo else { return nil }
-        return "是兄弟就来啃我 · 勇者乱斗 · 星了个星"
+        return "勇者乱斗 · 星了个星"
     }
 
     var body: some View {

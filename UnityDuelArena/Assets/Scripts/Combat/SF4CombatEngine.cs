@@ -3975,7 +3975,7 @@ if (f.GuardMeter == 0) TriggerBurnoutState(idx, f);
 riftImpactArmed[idx] = false;
 StartMove(idx, f, MoveId.DashForward);
 vfxPool?.SpawnStateRing(f.transform.position + Vector3.up * 0.85f, new Color(0.35f, 2.0f, 2.8f, 1f), 0.22f, 1.4f, 0.24f);
-ShowCallout("裂隙突进！", 0.58f);
+ShowCallout("踏影突进！", 0.58f);
 if (idx == 0) ReportMasterTrialEvent(MasterTrialEventType.RiftRushCancelLink);
 hudDirty = true;
 return;

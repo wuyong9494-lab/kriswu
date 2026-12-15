@@ -67,7 +67,7 @@ struct DuelAsyncDojoSheet: View {
     private var headerBar: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("裂隙武馆 · 剑魂道场")
+                Text("问刀武馆 · 刀魂道场")
                     .font(.system(size: 19, weight: .black, design: .serif))
                     .tracking(2.0)
                     .foregroundStyle(ricePaper)
@@ -90,7 +90,7 @@ struct DuelAsyncDojoSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(brushedGold.opacity(0.55), lineWidth: 0.9))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("关闭剑魂道场与武馆心法界面")
+            .accessibilityLabel("关闭刀魂道场与武馆心法界面")
             .accessibilityIdentifier("duel.dojo.close")
         }
     }
@@ -135,7 +135,7 @@ struct DuelAsyncDojoSheet: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(tab == .dojoLadder ? "切换到宗师剑魂异步踢馆榜" : "切换到武馆心法与每日裂隙奇遇")
+                .accessibilityLabel(tab == .dojoLadder ? "切换到宗师剑魂异步踢馆榜" : "切换到武馆心法与每日刀道奇遇")
                 .accessibilityIdentifier("duel.dojo.tab.\(tab.rawValue)")
             }
         }
@@ -330,7 +330,7 @@ struct DuelAsyncDojoSheet: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text("每日裂隙奇遇 · \(daily.dateKey)")
+                        Text("每日刀道奇遇 · \(daily.dateKey)")
                             .font(.system(size: 10.5, weight: .black, design: .monospaced))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 7)
@@ -366,7 +366,7 @@ struct DuelAsyncDojoSheet: View {
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(brushedGold, lineWidth: 1.0))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("使用 \(selectedHero.name) 开启今日每日裂隙奇遇：\(daily.title)")
+                .accessibilityLabel("使用 \(selectedHero.name) 开启今日每日刀道奇遇：\(daily.title)")
                 .accessibilityIdentifier("duel.dojo.startDaily")
             }
             .padding(12)
@@ -382,7 +382,7 @@ struct DuelAsyncDojoSheet: View {
 
             // 4 Persistent Dojo Meta-Upgrades (Rift Tower Roguelite Progression)
             VStack(alignment: .leading, spacing: 8) {
-                Text("武馆永久心法（仅在《裂隙轮回》生效，排位/联机绝对公平）")
+                Text("武馆永久心法（仅在《无尽刀途》生效，排位/联机绝对公平）")
                     .font(.system(size: 12, weight: .black, design: .serif))
                     .foregroundStyle(brushedGold)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -394,7 +394,7 @@ struct DuelAsyncDojoSheet: View {
 
             // 4 Build School Synergies Quick Codex
             VStack(alignment: .leading, spacing: 8) {
-                Text("四大流派 2 件共鸣图谱（《裂隙轮回》收集同流派 2 卷秘卷自动觉醒）")
+                Text("四大流派 2 件共鸣图谱（《无尽刀途》收集同流派 2 卷秘卷自动觉醒）")
                     .font(.system(size: 12, weight: .black, design: .serif))
                     .foregroundStyle(brushedGold)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
@@ -456,7 +456,7 @@ struct DuelAsyncDojoSheet: View {
                     feedbackText = "【\(kind.title)】研习突破至 Lv.\(towerStore.progress.metaUpgrades.level(for: kind))！"
                 } else {
                     DuelHapticsEngine.shared.play(.uiTick)
-                    feedbackText = "荣耀点不足，挑战《裂隙轮回》或异步踢馆即可赚取！"
+                    feedbackText = "荣耀点不足，挑战《无尽刀途》或异步踢馆即可赚取！"
                 }
             } label: {
                 Text(nextCost.map { "研习升级 (\($0) 荣耀)" } ?? "已臻化境")

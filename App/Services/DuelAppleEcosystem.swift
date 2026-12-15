@@ -204,7 +204,7 @@ final class DuelStoreKitService: ObservableObject {
         var id: String { rawValue }
         var fallbackTitle: String {
             switch self {
-            case .seasonPass: return "裂隙演武令 · 第一赛季"
+            case .seasonPass: return "刀意演武令 · 第一赛季"
             case .allHeroMasterPack: return "全武者宗师典藏包"
             case .celestialBladeAura: return "流金剑气幻化"
             case .obsidianCrownArmor: return "玄铁鎏金甲胄染色"

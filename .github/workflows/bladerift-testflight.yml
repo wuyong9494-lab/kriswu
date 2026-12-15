@@ -634,7 +634,7 @@ jobs:
                   notes = json.load(open(".github/releases/bladerift-ios.json", encoding="utf-8")).get("note")
               except Exception:
                   notes = None
-          notes = notes or f"裂隙武录 BladeRift {marketing_ver} ({target_build})：ABD 旗舰差异化体验版（水墨肉鸽共鸣 × 黑泽明朱砂一闪 × 宗师剑魂异步踢馆与掌门亲临接管）。"
+          notes = notes or f"《止战之殇》{marketing_ver} ({target_build})：ABD 旗舰差异化体验版（无尽刀途水墨肉鸽 × 黑泽明朱砂一闪 × 宗师刀魂异步踢馆与掌门亲临接管）。"
 
           for loc_attempt in range(3):
               locs = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")["data"]

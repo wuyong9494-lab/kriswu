@@ -8,12 +8,12 @@
       "localizations": [
         {
           "description": "8-week cosmetic-only Season Pass unlocking forged weapon auras, armor tints, and victory crests. Zero gameplay stats.",
-          "displayName": "BladeRift Season 1 Battle Pass",
+          "displayName": "End of War Season 1 Battle Pass",
           "locale": "en_US"
         },
         {
           "description": "8周纯外观演武令：解锁限定流金剑气、甲胄战损染色与专属胜利印记（零数值加成）。",
-          "displayName": "裂隙演武令 · 第一赛季",
+          "displayName": "刀意演武令 · 第一赛季",
           "locale": "zh_Hans"
         }
       ],

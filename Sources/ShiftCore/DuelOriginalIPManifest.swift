@@ -1,14 +1,14 @@
 import Foundation
 
 /// Canonical Original IP identity, lore, PBR material budgets, and copyright-provenance
-/// contract for the standalone flagship martial arts title **《裂隙武录》 (BladeRift)**.
+/// contract for the standalone flagship martial arts title **《止战之殇》 (End of War)**.
 ///
 /// App Store Guideline 4.1 / 5.2 readiness: every playable champion, weapon, and stage
 /// defines an original universe archetype alongside strict anti-plastic PBR validation
 /// thresholds enforced by `ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py`.
 public enum DuelOriginalIPManifest {
-    public static let standaloneAppTitleZH = "裂隙武录"
-    public static let standaloneAppTitleEN = "BladeRift"
+    public static let standaloneAppTitleZH = "止战之殇"
+    public static let standaloneAppTitleEN = "End of War"
     public static let standaloneBundleID = "com.kriswu.bladerift"
 
     public struct MaterialContract: Equatable, Sendable {
@@ -68,7 +68,7 @@ public enum DuelOriginalIPManifest {
             factionZH: "苍穹古朝",
             silhouetteHookZH: "古铜鎏金兽首肩甲 + 哑光绛红织锦战袍 + 暗影异兽形态",
             materialPaletteZH: "做旧古鎏金 + 哑光绛红织锦 + 黑曜石兽角甲壳",
-            openingQuoteZH: "让我看看，你能否逼出我体内的裂隙之力。",
+            openingQuoteZH: "让我看看，你能否逼出我体内的暗影之力。",
             victoryQuoteZH: "深渊已归平静，而你倒下了。",
             contract: standardPBRContract
         ),

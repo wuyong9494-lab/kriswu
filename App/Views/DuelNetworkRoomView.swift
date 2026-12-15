@@ -78,7 +78,7 @@ struct DuelNetworkEntryView: View {
             #if !BLADERIFT_STANDALONE
             if nickname.isEmpty { nickname = store.settings.aliases.first ?? "" }
             #else
-            if nickname.isEmpty { nickname = "裂隙武者" }
+            if nickname.isEmpty { nickname = "无名刀客" }
             #endif
         }
         .fullScreenCover(item: $roomEntry) { entry in

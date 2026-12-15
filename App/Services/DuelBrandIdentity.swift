@@ -1,12 +1,12 @@
 import Foundation
 
 /// Brand, commercial localization, and original Eastern IP warrior identities
-/// for the standalone commercial App Store game《裂隙武录》(`BladeRift`, `com.kriswu.bladerift`).
+/// for the standalone commercial App Store game《止战之殇》(`End of War`, `com.kriswu.bladerift`).
 enum DuelBrandIdentity {
     static let isStandaloneGame = true
-    static let displayTitle = "裂隙武录"
-    static let englishTitle = "BLADE RIFT"
-    static let japaneseTitle = "裂隙武録"
+    static let displayTitle = "止战之殇"
+    static let englishTitle = "END OF WAR"
+    static let japaneseTitle = "止戦之殤"
     static let bundleIdentifier = "com.kriswu.bladerift"
     static let showsDismissButton = false
 

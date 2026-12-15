@@ -69,7 +69,7 @@ struct DuelBladeForgeLoadout: Codable, Equatable, Sendable {
 
     static let steelNames = ["寒铁流云钢", "赤霄陨铁纹", "墨玉雷鸣钢", "白金龙鳞锻"]
     static let steelCosts = [0, 180, 320, 520]
-    static let mottoNames = ["铭文·迎刃止水", "铭文·一闪天律", "铭文·破势无双", "铭文·裂隙宗师"]
+    static let mottoNames = ["铭文·迎刃止水", "铭文·一闪天律", "铭文·破势无双", "铭文·刀道宗师"]
     static let mottoCosts = [0, 150, 280, 480]
     static let trailNames = ["水墨残影刀光", "苍雷电弧刀光", "赤焰流火刀光", "霜月寒芒刀光"]
     static let trailCosts = [0, 220, 360, 560]
@@ -119,7 +119,7 @@ final class DuelEsportsEcosystemStore: ObservableObject {
         DuelAsyncDojoRival(id: "dojo_05", rankOrder: 5, dojoNameZh: "霜桥识破阁", masterTitleZh: "金印宗师 · 墨锋雷狱", mottoZh: "来招尽数识破，反手一闪", heroSlot: 0, variantCode: 1, stageIndex: 3, ghostPackedCode: 0x29CCAA44, rankLP: 1820, rewardHonor: 175, rewardIngots: 220, styleTagZh: "防反天雷"),
         DuelAsyncDojoRival(id: "dojo_06", rankOrder: 6, dojoNameZh: "风雪御伞亭", masterTitleZh: "天守大宗师 · 沈青霓", mottoZh: "步法如风，刃尖点破", heroSlot: 2, variantCode: 3, stageIndex: 3, ghostPackedCode: 0x2E77CC99, rankLP: 2040, rewardHonor: 210, rewardIngots: 260, styleTagZh: "刃尖立回"),
         DuelAsyncDojoRival(id: "dojo_07", rankOrder: 7, dojoNameZh: "赤裂玄盾堡", masterTitleZh: "天守大宗师 · 裴烈弃盾", mottoZh: "三锤震碎一切虚防", heroSlot: 1, variantCode: 3, stageIndex: 2, ghostPackedCode: 0x33BB33EE, rankLP: 2260, rewardHonor: 260, rewardIngots: 310, styleTagZh: "破势霸体"),
-        DuelAsyncDojoRival(id: "dojo_08", rankOrder: 8, dojoNameZh: "裂隙总道场", masterTitleZh: "无双总馆主 · 墨锋真身", mottoZh: "胜过吾之剑魂，方称裂隙无双", heroSlot: 0, variantCode: 0, stageIndex: 0, ghostPackedCode: 0x3BDDEE77, rankLP: 2550, rewardHonor: 360, rewardIngots: 420, styleTagZh: "全能无双")
+        DuelAsyncDojoRival(id: "dojo_08", rankOrder: 8, dojoNameZh: "宗师总道场", masterTitleZh: "无双总馆主 · 墨锋真身", mottoZh: "胜过吾之刀魂，方称刀道无双", heroSlot: 0, variantCode: 0, stageIndex: 0, ghostPackedCode: 0x3BDDEE77, rankLP: 2550, rewardHonor: 360, rewardIngots: 420, styleTagZh: "全能无双")
     ]
 
     @Published var selectedP1WarriorId: Int {
@@ -226,7 +226,7 @@ final class DuelEsportsEcosystemStore: ObservableObject {
         case 1100..<1450: return "玄铁武师"
         case 1450..<1850: return "金印宗师"
         case 1850..<2300: return "天守大宗师"
-        default: return "裂隙无双"
+        default: return "刀道无双"
         }
     }
 

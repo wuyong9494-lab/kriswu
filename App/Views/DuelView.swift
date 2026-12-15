@@ -4191,7 +4191,7 @@ private struct DuelMatchHUDOverlay: View {
         let towerCleared = towerFloor != nil && won && (activeTowerRun?.isCompleted == true)
         return panel {
             if let floor = towerFloor {
-                Text(towerCleared ? "九重天登顶 · 裂隙宗师" : (won ? "第\(floor.floor)重告捷 · \(floor.title)" : "止步第\(floor.floor)重"))
+                Text(towerCleared ? "九重天登顶 · 刀道宗师" : (won ? "第\(floor.floor)重告捷 · \(floor.title)" : "止步第\(floor.floor)重"))
                     .font(.title.bold())
                     .foregroundStyle(won ? Color(red: 0.98, green: 0.86, blue: 0.48) : .white)
             } else {
@@ -4212,7 +4212,7 @@ private struct DuelMatchHUDOverlay: View {
             }
             if !draftRelics.isEmpty, let onTowerAdvance {
                 VStack(spacing: 8) {
-                    Text("择一裂隙秘卷 · 直赴第\((towerFloor?.floor ?? 1) + 1)重")
+                    Text("择一武学秘卷 · 直赴第\((towerFloor?.floor ?? 1) + 1)重")
                         .font(.subheadline.weight(.heavy))
                         .foregroundStyle(Color(red: 0.98, green: 0.84, blue: 0.42))
                     HStack(spacing: 8) {
