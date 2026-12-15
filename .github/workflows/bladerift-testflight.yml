@@ -671,12 +671,14 @@ jobs:
           python3 -m pip install --quiet --user --break-system-packages 'PyJWT[crypto]' || python3 -m pip install --quiet --user 'PyJWT[crypto]'
           ASC_KEY_PATH="$KEY" python3 .github/scripts/asc_dev_certs.py cleanup || echo "::warning::Pre-archive dev cert cleanup failed"
 
+          set +e
           xcodebuild archive \
             -project ShiftReminder.xcodeproj \
             -scheme BladeRift \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath build/BladeRift.xcarchive \
+            -jobs 2 \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY" \
             -authenticationKeyID "$ASC_KEY_ID" \
@@ -684,7 +686,17 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             MARKETING_VERSION="$MARKETING_VER" \
-            CURRENT_PROJECT_VERSION="$TARGET_BUILD" 2>&1 | tee bladerift-archive.log | tail -n 140
+            CURRENT_PROJECT_VERSION="$TARGET_BUILD" > bladerift-archive.log 2>&1
+          ARCHIVE_RC=$?
+          set -e
+          if [ "$ARCHIVE_RC" -ne 0 ]; then
+            echo "=== BladeRift Archive Compiler / Linker Errors ==="
+            grep -nE "error:|fatal error:|Segmentation fault|Killed|Abort|Command .* failed|ARCHIVE FAILED" bladerift-archive.log | tail -n 120 || true
+            echo "=== Tail of bladerift-archive.log ==="
+            tail -n 80 bladerift-archive.log || true
+            exit "$ARCHIVE_RC"
+          fi
+          tail -n 80 bladerift-archive.log
 
           grep -E "warning:.*(Sendable|concurrency|actor-isolated|nonisolated|data race|global actor|isolated|isolation)" bladerift-archive.log \
             | sort -u | tee bladerift-concurrency.log | head -40 || true
