@@ -1,10 +1,41 @@
 /// 系统分享操作的完成判定，不代表收件人已经收到。
 /// 本机操作、取消、错误都不能标记为已发；同一次面板最多回调一次。
 public struct ShareCompletionGate: Sendable {
-    public enum Activity: Sendable {
+    public enum Activity: Equatable, Sendable {
         case local
         case externalOrUnknown
         case none
+    }
+
+    /// 明确属于本机保存、复制或系统内置非发送动作的标识，绝不能触发「已发」状态。
+    /// Apple 系统自带活动仅保留邮件与信息（已由 chatOnly 排除）按外部通道计，其余 `com.apple.*`
+    /// 系统预查询/存文件/备忘录/快捷指令/隔空投送一律归为 `.local`，避免系统预热污染微信发送判定。
+    private static let explicitLocalIdentifiers: Set<String> = [
+        "com.apple.UIKit.activity.CopyToPasteboard",
+        "com.apple.UIKit.activity.SaveToCameraRoll",
+        "com.apple.UIKit.activity.Print",
+        "com.apple.UIKit.activity.AssignToContact",
+        "com.apple.UIKit.activity.AddToReadingList",
+        "com.apple.UIKit.activity.OpenInIBooks",
+        "com.apple.UIKit.activity.MarkupAsPDF",
+        "com.apple.UIKit.activity.AirDrop",
+        "com.apple.UIKit.activity.SharePlay",
+        "com.apple.UIKit.activity.CollaborationInviteWithLink",
+        "com.apple.UIKit.activity.CollaborationCopyLink",
+    ]
+
+    private static let allowedAppleExternalIdentifiers: Set<String> = [
+        "com.apple.UIKit.activity.Mail",
+        "com.apple.UIKit.activity.Message",
+    ]
+
+    public static func classify(activityIdentifier rawValue: String?) -> Activity {
+        guard let rawValue, !rawValue.isEmpty else { return .none }
+        if explicitLocalIdentifiers.contains(rawValue) { return .local }
+        if rawValue.hasPrefix("com.apple.") {
+            return allowedAppleExternalIdentifiers.contains(rawValue) ? .externalOrUnknown : .local
+        }
+        return .externalOrUnknown
     }
 
     public enum Outcome: Equatable, Sendable {
