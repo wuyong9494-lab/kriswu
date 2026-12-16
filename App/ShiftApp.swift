@@ -26,7 +26,13 @@ struct ShiftApp: App {
             switch phase {
             case .active:
                 guard !AppStore.isDemo else { break }
-                // 微信连发数传计划切回本 App 的瞬间：避让 4 秒再做后台同步与磁盘整理，绝不抢占主线程导致下一家弹窗卡顿
+                // 微信连发数传计划切回本 App 的瞬间（无论在微信里停留多久）：避让 4 秒再做后台同步与磁盘整理，绝不抢占主线程导致下一家弹窗卡顿
+                if ActivityShare.hasActiveSession {
+                    ActivityShare.suppressForegroundRefreshUntil = max(
+                        ActivityShare.suppressForegroundRefreshUntil,
+                        Date().addingTimeInterval(4.0)
+                    )
+                }
                 let remainingDefer = ActivityShare.suppressForegroundRefreshUntil.timeIntervalSinceNow
                 if remainingDefer > 0 {
                     if foregroundRefreshTask == nil {
@@ -59,7 +65,7 @@ struct ShiftApp: App {
                     }
                 }
             case .background:
-                let inShareHandoff = ActivityShare.suppressForegroundRefreshUntil.timeIntervalSinceNow > 0
+                let inShareHandoff = ActivityShare.hasActiveSession || ActivityShare.suppressForegroundRefreshUntil.timeIntervalSinceNow > 0
                 store.flushSave(wait: !inShareHandoff)
                 WuMindStore.shared.flushSave()
                 WuMindAgentCoordinator.shared.saveToDisk()
@@ -85,7 +91,7 @@ struct ShiftApp: App {
     @MainActor
     private func runForegroundHousekeeping() async {
         guard !AppStore.isDemo else { return }
-        guard ActivityShare.suppressForegroundRefreshUntil.timeIntervalSinceNow <= 0 else { return }
+        guard !ActivityShare.hasActiveSession, ActivityShare.suppressForegroundRefreshUntil.timeIntervalSinceNow <= 0 else { return }
         guard !AppAccountManager.shared.isExternalRestricted else {
             await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: WuMindStore.shared, silent: true)
             await WuMindStore.shared.runDueScheduledTasksIfNeeded()

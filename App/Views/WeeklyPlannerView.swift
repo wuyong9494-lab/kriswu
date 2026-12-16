@@ -1747,6 +1747,7 @@ private struct WeeklyDepartmentTab: View {
     @State private var selectedStatus: WeeklyWorkStatus? = nil
     @State private var selectedItemType: WeeklyItemType? = nil
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     private var snap: WeeklyPlannerSnapshot { store.weeklyPlanner.snapshot }
     private var me: WeeklyProfile? { store.weeklyPlannerMe }
@@ -1793,27 +1794,41 @@ private struct WeeklyDepartmentTab: View {
             Section {
                 // 内联搜索栏（替代嵌入 Tab 内的 .searchable，避免与顶部周次条和导航栏冲突）
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    TextField("搜部门成员、标题或进展…", text: $query)
-                        .font(.subheadline)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if !query.isEmpty {
-                        Button {
-                            query = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("清空搜索")
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        TextField("搜部门成员、标题或进展…", text: $query)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .focused($searchFocused)
+                            .onSubmit { searchFocused = false }
+                        if !query.isEmpty {
+                            Button {
+                                query = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("清空搜索")
+                            }
+                            .buttonStyle(.plain)
                         }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+
+                    if searchFocused {
+                        Button("收起") {
+                            searchFocused = false
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.Palette.accent)
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
 
                 // 分组筛选条
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1944,8 +1959,19 @@ private struct WeeklyDepartmentTab: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.immediately)
         .appList()
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") {
+                    searchFocused = false
+                }
+                .fontWeight(.semibold)
+            }
+        }
         .refreshable {
+            searchFocused = false
             await store.refreshWeeklyPlannerDetached(silent: false)
         }
     }

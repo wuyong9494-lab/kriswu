@@ -222,6 +222,22 @@ final class ShareCompletionGateTests: XCTestCase {
             hasExplicitLocalModal: false,
             hasPresentedExtensionModal: false
         ))
+        // 5) 微信跳主客户端前系统已先行收起分享面板（didSheetAlreadyDismiss == true）-> 认定外部交接；
+        //    但若此前点选的是本机「存到文件/备忘录」扩展 -> 绝不误判为微信已发。
+        XCTAssertTrue(ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: false,
+            externalConfirmedByCompletion: false,
+            hasExplicitLocalModal: false,
+            hasPresentedExtensionModal: false,
+            didSheetAlreadyDismiss: true
+        ))
+        XCTAssertFalse(ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: false,
+            externalConfirmedByCompletion: false,
+            hasExplicitLocalModal: true,
+            hasPresentedExtensionModal: false,
+            didSheetAlreadyDismiss: true
+        ))
     }
 
     func testConsecutiveFourOperatorWeChatCycleAdvancesExactlyOncePerOperator() {

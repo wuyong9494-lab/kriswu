@@ -17,7 +17,7 @@ final class WuMindThumbnailCache: @unchecked Sendable {
     private var accountObserver: NSObjectProtocol?
 
     private init() {
-        cache.countLimit = 80
+        cache.countLimit = 240
         cache.totalCostLimit = 48 * 1024 * 1024 // 48 MB decoded pixel budget
         memoryObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -119,6 +119,23 @@ final class WuMindThumbnailCache: @unchecked Sendable {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary)
+    }
+
+    /// Reads width/height from image header without decoding pixels (~0.05ms) so scroll placeholders reserve exact height.
+    nonisolated static func imageAspectRatio(from data: Data) -> CGFloat? {
+        let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, srcOpts as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let wNum = props[kCGImagePropertyPixelWidth] as? NSNumber,
+              let hNum = props[kCGImagePropertyPixelHeight] as? NSNumber else { return nil }
+        let w = CGFloat(wNum.doubleValue)
+        let h = CGFloat(hNum.doubleValue)
+        guard w > 0, h > 0 else { return nil }
+        if let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value,
+           (5...8).contains(orientation) {
+            return h / w
+        }
+        return w / h
     }
 
     private nonisolated static func downsampleCGImage(fromFileURL url: URL, maxPixelSize: CGFloat) -> CGImage? {
