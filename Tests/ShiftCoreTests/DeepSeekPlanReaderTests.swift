@@ -275,25 +275,37 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         XCTAssertNil(DeepSeekPlanReader.extractAnchorHeadersFromOCR(irrelevant))
     }
 
-    func testParallelFourPageBurstUsesCompactVisualImagesFastNonThinkingAndDeduplicates() async throws {
+    func testFourPageBurstPreservesThinkingVerifiedHeadersOCRRetryAndZeroFalseReviewIssues() async throws {
         final class Recorder: @unchecked Sendable {
             private let lock = NSLock()
             var ocrCalls = 0
+            var page2OCRAttempts = 0
             var chatCalls = 0
-            var fastNonThinkingCount = 0
-            var carriedHeaderPrompts = 0
-            var visualPayloadsMatched = 0
+            var thinkingEnabledCount = 0
+            var carriedCleanHeaderPrompts = 0
+            var carriedRawStrayHeaderPrompts = 0
             var progressStages: [String] = []
 
-            func recordOCR() { lock.lock(); ocrCalls += 1; lock.unlock() }
-            func recordChat(fast: Bool, carried: Bool, visualMatched: Bool) {
+            func recordOCR(isPage2: Bool) -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                ocrCalls += 1
+                if isPage2 {
+                    page2OCRAttempts += 1
+                    return page2OCRAttempts
+                }
+                return 1
+            }
+
+            func recordChat(thinking: Bool, carriedClean: Bool, carriedStray: Bool) {
                 lock.lock()
                 chatCalls += 1
-                if fast { fastNonThinkingCount += 1 }
-                if carried { carriedHeaderPrompts += 1 }
-                if visualMatched { visualPayloadsMatched += 1 }
+                if thinking { thinkingEnabledCount += 1 }
+                if carriedClean { carriedCleanHeaderPrompts += 1 }
+                if carriedStray { carriedRawStrayHeaderPrompts += 1 }
                 lock.unlock()
             }
+
             func recordProgress(_ stage: String) {
                 lock.lock()
                 progressStages.append(stage)
@@ -302,13 +314,12 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         }
 
         let recorder = Recorder()
-        // 4 distinct OCR JPEGs and 4 distinct compact visual JPEGs
         let ocrImages: [Data] = (0..<4).map { Data([0xFF, 0xD8, 0xFF, UInt8(0xE0 + $0), 0xAA, 0xBB, 0xFF, 0xD9]) }
-        let visualImages: [Data] = (0..<4).map { Data([0xFF, 0xD8, 0xFF, UInt8(0xD0 + $0), 0xFF, 0xD9]) }
-        let visualBase64Set = Set(visualImages.map { "data:image/jpeg;base64,\($0.base64EncodedString())" })
 
+        // Page 0 raw OCR deliberately includes an extra stray Excel row-number column `行号`:
+        // Pages 1..3 MUST inherit Page 0's LLM-cleaned headers (without `行号`), never the raw OCR header!
         let page0OCR = """
-        {"pages":[{"index":0,"text":"| 圈号 | 卫星名称 | 地面站 | 数传开始时间 | 数传结束时间 |\\n| --- | --- | --- | --- | --- |\\n| 101 | 试验一号 | 喀什-1 | 2026-11-24 08:00:00 | 2026-11-24 08:10:00 |\\n| 102 | 试验一号 | 密云-2 | 2026-11-24 09:00:00 | 2026-11-24 09:10:00 |"}]}
+        {"pages":[{"index":0,"text":"| 行号 | 圈号 | 卫星名称 | 地面站 | 数传开始时间 | 数传结束时间 |\\n| --- | --- | --- | --- | --- | --- |\\n| 1 | 101 | 试验一号 | 喀什-1 | 2026-11-24 08:00:00 | 2026-11-24 08:10:00 |\\n| 2 | 102 | 试验一号 | 密云-2 | 2026-11-24 09:00:00 | 2026-11-24 09:10:00 |"}]}
         """
         let pageOtherOCR: [Int: String] = [
             1: """
@@ -325,27 +336,27 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         let pageChatTables: [String: String] = [
             "101": """
             {"complete":true,"row_count":2,"headers":["圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
-            "rows":[{"cells":["101","试验一号","喀什-1","2026-11-24 08:00:00","2026-11-24 08:10:00"]},
-                    {"cells":["102","试验一号","密云-2","2026-11-24 09:00:00","2026-11-24 09:10:00"]}]}
+            "rows":[{"cells":["101","试验一号","喀什-1","2026-11-24 08:00:00","2026-11-24 08:10:00"],"uncertain":false,"emergency_badge":false,"warnings":[]},
+                    {"cells":["102","试验一号","密云-2","2026-11-24 09:00:00","2026-11-24 09:10:00"],"uncertain":false,"emergency_badge":false,"warnings":[]}]}
             """,
             "103": """
             {"complete":true,"row_count":2,"headers":["圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
-            "rows":[{"cells":["102","试验一号","密云-2","2026-11-24 09:00:00","2026-11-24 09:10:00"]},
-                    {"cells":["103","试验二号","三亚-1","2026-11-24 10:00:00","2026-11-24 10:10:00"]}]}
+            "rows":[{"cells":["102","试验一号","密云-2","2026-11-24 09:00:00","2026-11-24 09:10:00"],"uncertain":false,"emergency_badge":false,"warnings":[]},
+                    {"cells":["103","试验二号","三亚-1","2026-11-24 10:00:00","2026-11-24 10:10:00"],"uncertain":false,"emergency_badge":false,"warnings":[]}]}
             """,
             "104": """
             {"complete":true,"row_count":1,"headers":["圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
-            "rows":[{"cells":["104","试验二号","喀什-1","2026-11-24 11:00:00","2026-11-24 11:10:00"]}]}
+            "rows":[{"cells":["104","试验二号","喀什-1","2026-11-24 11:00:00","2026-11-24 11:10:00"],"uncertain":false,"emergency_badge":false,"warnings":[]}]}
             """,
             "105": """
             {"complete":true,"row_count":1,"headers":["圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
-            "rows":[{"cells":["105","试验三号","密云-2","2026-11-24 12:00:00","2026-11-24 12:10:00"]}]}
+            "rows":[{"cells":["105","试验三号","密云-2","2026-11-24 12:00:00","2026-11-24 12:10:00"],"uncertain":false,"emergency_badge":false,"warnings":[]}]}
             """
         ]
 
         let result = try await DeepSeekPlanReader.readBurst(
             imagesData: ocrImages,
-            visualImagesData: visualImages,
+            visualImagesData: ocrImages,
             apiKey: Self.key,
             knownStations: ["喀什", "密云", "三亚"],
             useOCR: true,
@@ -354,28 +365,35 @@ final class DeepSeekPlanReaderTests: XCTestCase {
             }
         ) { request in
             if request.url?.absoluteString == "https://api.deepseek.com/v1/tools/ocr" {
-                recorder.recordOCR()
                 let body = try XCTUnwrap(request.httpBody)
                 if body.range(of: ocrImages[0]) != nil {
+                    _ = recorder.recordOCR(isPage2: false)
                     return (Data(page0OCR.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
                 } else if body.range(of: ocrImages[1]) != nil {
+                    _ = recorder.recordOCR(isPage2: false)
                     return (Data(pageOtherOCR[1]!.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
                 } else if body.range(of: ocrImages[2]) != nil {
+                    let attempt = recorder.recordOCR(isPage2: true)
+                    if attempt == 1 {
+                        // Simulate transient 429 on OCR: must retry and succeed instead of dropping OCR to nil!
+                        return (Data(), Self.http(429, url: "https://api.deepseek.com/v1/tools/ocr"))
+                    }
                     return (Data(pageOtherOCR[2]!.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
                 } else {
+                    _ = recorder.recordOCR(isPage2: false)
                     return (Data(pageOtherOCR[3]!.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
                 }
             } else {
                 let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
                 let thinkingType = (payload?["thinking"] as? [String: String])?["type"]
-                let temp = payload?["temperature"] as? Double
-                let fast = (thinkingType == "disabled" && temp == 0.0)
+                let effort = payload?["reasoning_effort"] as? String
+                let thinking = (thinkingType == "enabled" && effort == "low")
                 let messages = payload?["messages"] as? [[String: Any]]
                 let content = messages?.first?["content"] as? [[String: Any]]
                 let prompt = content?.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String ?? ""
-                let imageURL = (content?.first(where: { ($0["type"] as? String) == "image_url" })?["image_url"] as? [String: String])?["url"] ?? ""
-                let carried = prompt.contains("请沿用第一张照片的表头列顺序")
-                recorder.recordChat(fast: fast, carried: carried, visualMatched: visualBase64Set.contains(imageURL))
+                let carriedClean = prompt.contains("[圈号 | 卫星名称 | 地面站 | 数传开始时间 | 数传结束时间]")
+                let carriedStray = prompt.contains("[行号 | 圈号 |")
+                recorder.recordChat(thinking: thinking, carriedClean: carriedClean, carriedStray: carriedStray)
 
                 let tableJSON: String
                 if prompt.contains("| 101 |") { tableJSON = pageChatTables["101"]! }
@@ -386,14 +404,14 @@ final class DeepSeekPlanReaderTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(recorder.ocrCalls, 4)
+        XCTAssertEqual(recorder.ocrCalls, 5, "4 OCR pages + 1 automatic retry after Page 2 HTTP 429")
         XCTAssertEqual(recorder.chatCalls, 4)
-        XCTAssertEqual(recorder.fastNonThinkingCount, 4, "All OCR-backed burst pages must use fast non-thinking mode")
-        XCTAssertEqual(recorder.carriedHeaderPrompts, 3, "Pages 1..3 must receive carried headers from Page 0 OCR")
-        XCTAssertEqual(recorder.visualPayloadsMatched, 4, "Stage 2 chat calls must send compact visual images, not huge OCR originals")
+        XCTAssertEqual(recorder.thinkingEnabledCount, 4, "All burst pages must keep thinking enabled for high accuracy")
+        XCTAssertEqual(recorder.carriedCleanHeaderPrompts, 3, "Pages 1..3 must inherit Page 0 LLM-cleaned headers")
+        XCTAssertEqual(recorder.carriedRawStrayHeaderPrompts, 0, "Raw uncleaned OCR columns must never leak into continuation headers")
         XCTAssertFalse(recorder.progressStages.isEmpty)
-        // Row 102 appeared on both Page 0 and Page 1 and must be deduplicated -> 5 unique rows total in capture order
         XCTAssertEqual(result.rows.map(\.orbit), ["101", "102", "103", "104", "105"])
+        XCTAssertTrue(result.rows.allSatisfy { $0.recognitionIssues == nil }, "Aligned clean rows must have zero false review issues")
     }
 
     private static func body(_ content: String, finish: String = "stop") throws -> Data {

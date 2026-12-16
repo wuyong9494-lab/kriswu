@@ -32,9 +32,11 @@ enum ActivityShare {
     }
 
     /// 线程安全记录用户在系统分享面板里实际点选的渠道（UIKit 可能在后台扩展准备线程回调 itemForActivityType）。
+    /// 外部渠道选择与本机子弹窗分开记录，彻底杜绝 UIKit 开屏预热（Copy/SaveToCameraRoll/AirDrop）覆盖微信选择。
     private final class ActivityTracker: @unchecked Sendable {
         private let lock = NSLock()
-        private var selected: ShareCompletionGate.Activity = .none
+        private var externalSelected = false
+        private var explicitLocalModal = false
 
         func classify(_ type: UIActivity.ActivityType?) -> ShareCompletionGate.Activity {
             ShareCompletionGate.classify(activityIdentifier: type?.rawValue)
@@ -42,18 +44,32 @@ enum ActivityShare {
 
         func record(_ type: UIActivity.ActivityType) {
             let value = classify(type)
+            let isLocalModal = ShareCompletionGate.isLocalModalExtension(activityIdentifier: type.rawValue)
             lock.lock()
-            // 仅在尚未选定外部渠道或当前确实选择了外部/明确本机动作时更新，防止系统内部预热覆盖真实选择。
-            if value == .externalOrUnknown || selected == .none {
-                selected = value
+            if value == .externalOrUnknown {
+                externalSelected = true
+            } else if isLocalModal {
+                explicitLocalModal = true
             }
             lock.unlock()
         }
 
-        var current: ShareCompletionGate.Activity {
+        func recordExternalConfirmed() {
+            lock.lock()
+            externalSelected = true
+            lock.unlock()
+        }
+
+        var hasExternalSelection: Bool {
             lock.lock()
             defer { lock.unlock() }
-            return selected
+            return externalSelected
+        }
+
+        var hasExplicitLocalModal: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return explicitLocalModal
         }
     }
 
@@ -108,12 +124,14 @@ enum ActivityShare {
 
         private func handleDidEnterBackground() {
             guard !isFinished else { return }
-            // 仅当用户确实点选了微信等三方扩展（或扩展子界面正挂在分享面板上）并切到外部 App 时记录标记；
+            // 仅当用户确实点选了微信等三方扩展（或非本机扩展子界面正挂在分享面板上）并切到外部 App 时记录标记；
             // 绝不在后台调用 dismiss 或提前修改页面状态，避免中断微信扩展交接或损坏 UIKit 转场栈。
-            guard tracker.current != .local else { return }
-            let hasExternalIntent = tracker.current == .externalOrUnknown
-                || externalActivityConfirmedByCompletion
-                || (controller?.presentedViewController != nil)
+            let hasExternalIntent = ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+                hasExternalSelection: tracker.hasExternalSelection,
+                externalConfirmedByCompletion: externalActivityConfirmedByCompletion,
+                hasExplicitLocalModal: tracker.hasExplicitLocalModal,
+                hasPresentedExtensionModal: controller?.presentedViewController != nil
+            )
             guard hasExternalIntent else { return }
             didEnterBackgroundAfterExternalSelection = true
             ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
@@ -126,9 +144,12 @@ enum ActivityShare {
             // 强引用 self：确保切回前台等待与收起残留面板期间会话绝不提前释放。
             foregroundCleanupTask = Task { @MainActor in
                 defer { self.foregroundCleanupTask = nil }
-                // 给系统 180ms 先派发原生 completionWithItemsHandler（若系统已自行收起分享面板）。
-                try? await Task.sleep(nanoseconds: 180_000_000)
-                guard !self.isFinished else { return }
+                // 若系统尚未在后台回调完成，给 150ms 让原生 completionWithItemsHandler 先落地；
+                // 若已确认回调且面板已收起则零延迟结算，连发下一家更干脆。
+                if !self.externalActivityConfirmedByCompletion {
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard !self.isFinished else { return }
+                }
 
                 guard let vc = self.controller else {
                     self.commitFinish(
@@ -219,6 +240,7 @@ enum ActivityShare {
                 effective = activity
                 if activity == .externalOrUnknown {
                     externalActivityConfirmedByCompletion = true
+                    tracker.recordExternalConfirmed()
                 }
             } else if didEnterBackgroundAfterExternalSelection {
                 effective = .externalOrUnknown
@@ -232,7 +254,18 @@ enum ActivityShare {
                 return
             }
 
-            // 2) 明确完成或已切到外部 App 返回：立即结算为 .dispatched。
+            // 2) 若当前在后台（或正从微信切回前台过渡中），微信扩展在后台提前触发 completionWithItemsHandler 时
+            //    绝不提前卸载前台监听，保留到用户切回本 App 时由 handleDidBecomeActive 统一清理残留面板再结算，
+            //    确保回到页面时旧分享面板已彻底消失、可直接连发下一家。
+            let state = UIApplication.shared.applicationState
+            if state == .background || (didEnterBackgroundAfterExternalSelection && state != .active) {
+                didEnterBackgroundAfterExternalSelection = true
+                externalActivityConfirmedByCompletion = true
+                ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
+                return
+            }
+
+            // 3) 当前已在前台且明确完成或已从外部 App 返回：立即结算为 .dispatched。
             if (completed && !hasError) || didEnterBackgroundAfterExternalSelection {
                 ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
                 commitFinish(
@@ -244,7 +277,7 @@ enum ActivityShare {
                 return
             }
 
-            // 3) 回调明确指出了三方扩展（如微信），但回报 completed=false 且当前仍在前台：
+            // 4) 回调明确指出了三方扩展（如微信），但回报 completed=false 且当前仍在前台：
             //    微信扩展跳转主客户端时，didEnterBackground 可能比 completionWithItemsHandler 晚 100~600ms；
             //    强引用 self 等待最多 650ms，若切到后台则交给 didBecomeActive 结算；若仍留在本 App 则交界面温和确认。
             guard settleTask == nil else { return }
@@ -311,6 +344,18 @@ enum ActivityShare {
         }
     }
 
+    /// 回到前台且当前已无活跃分享会话时，兜底清扫任何系统遗留的孤立分享面板，防止遮挡下一次连续发送。
+    @MainActor
+    static func dismissStaleShareSheetIfIdle() {
+        guard !hasActiveSession,
+              UIApplication.shared.applicationState == .active,
+              let stale = presentedActivityController(),
+              !stale.isBeingPresented,
+              !stale.isBeingDismissed,
+              let presenter = stale.presentingViewController else { return }
+        presenter.dismiss(animated: false)
+    }
+
     /// 兼容既有布尔接口：仅明确完成或成功跳转外部 App 交接时返回 true。
     @MainActor
     static func present(_ items: [Any], excluding excluded: [UIActivity.ActivityType] = [],
@@ -361,11 +406,12 @@ enum ActivityShare {
         }
 
         Task { @MainActor in
-            // 仅等待短促的页面转场落地（最多 ~1s），若发现孤立的旧 UIActivityViewController 立即从其父控制器干净收起。
-            await waitForTransitionsToSettle(maxWaitMs: 1000)
+            // 微信切回瞬间立即点「发下一家」时，iOS 应用切换过渡可能有 100~300ms 处于 .inactive 或上一面板收尾；
+            // 短暂等待前台激活与转场落地，避免连发时吞掉第一次点击。
+            await waitUntilForegroundAndSettled(maxWaitMs: 1200)
             if let stale = presentedActivityController() {
                 await dismissCleanly(stale)
-                await waitForTransitionsToSettle(maxWaitMs: 600)
+                await waitUntilForegroundAndSettled(maxWaitMs: 600)
             }
 
             guard !session.isFinished else { return }
@@ -394,11 +440,13 @@ enum ActivityShare {
     }
 
     @MainActor
-    private static func waitForTransitionsToSettle(maxWaitMs: Int) async {
-        let maxSteps = max(1, maxWaitMs / 80)
+    private static func waitUntilForegroundAndSettled(maxWaitMs: Int) async {
+        let maxSteps = max(1, maxWaitMs / 50)
         var waited = 0
-        while isTransitioning, waited < maxSteps, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 80_000_000)
+        while (UIApplication.shared.applicationState != .active || isTransitioning),
+              waited < maxSteps,
+              !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
             waited += 1
         }
     }
@@ -422,7 +470,7 @@ enum ActivityShare {
     private static func dismissCleanly(_ activity: UIActivityViewController) async {
         guard let presenter = activity.presentingViewController else { return }
         if activity.isBeingDismissed {
-            await waitForTransitionsToSettle(maxWaitMs: 600)
+            await waitUntilForegroundAndSettled(maxWaitMs: 600)
             return
         }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in

@@ -29,6 +29,16 @@ public struct ShareCompletionGate: Sendable {
         "com.apple.UIKit.activity.Message",
     ]
 
+    /// 会在分享面板之上弹子界面的 Apple 本机扩展（存文件、备忘录、提醒事项、快捷指令等），
+    /// 与 UIKit 开屏预热的 Copy/SaveToCameraRoll/AirDrop 区分，防止预热污染微信外部跳转判定。
+    private static let appleModalExtensionIdentifiers: Set<String> = [
+        "com.apple.DocumentManagerUICore.SaveToFiles",
+        "com.apple.mobilenotes.SharingExtension",
+        "com.apple.reminders.sharingextension",
+        "com.apple.shortcuts.Run-Workflow",
+        "com.apple.freeform.SharingExtension",
+    ]
+
     public static func classify(activityIdentifier rawValue: String?) -> Activity {
         guard let rawValue, !rawValue.isEmpty else { return .none }
         if explicitLocalIdentifiers.contains(rawValue) { return .local }
@@ -36,6 +46,26 @@ public struct ShareCompletionGate: Sendable {
             return allowedAppleExternalIdentifiers.contains(rawValue) ? .externalOrUnknown : .local
         }
         return .externalOrUnknown
+    }
+
+    public static func isLocalModalExtension(activityIdentifier rawValue: String?) -> Bool {
+        guard let rawValue, !rawValue.isEmpty else { return false }
+        return appleModalExtensionIdentifiers.contains(rawValue)
+    }
+
+    /// 判定进入后台是否属于微信等外部 App 交接：
+    /// - 一旦外部渠道已被点选或由系统回调确认，即便此前发生过 Apple 预热（Copy/SaveToCameraRoll）也必须认定为外部交接；
+    /// - 若分享面板上挂着子扩展界面，且不是本机文件/备忘录弹窗，同样按外部扩展交接处理。
+    public static func shouldTreatBackgroundAsExternalHandoff(
+        hasExternalSelection: Bool,
+        externalConfirmedByCompletion: Bool,
+        hasExplicitLocalModal: Bool,
+        hasPresentedExtensionModal: Bool
+    ) -> Bool {
+        if hasExternalSelection || externalConfirmedByCompletion {
+            return true
+        }
+        return hasPresentedExtensionModal && !hasExplicitLocalModal
     }
 
     public enum Outcome: Equatable, Sendable {

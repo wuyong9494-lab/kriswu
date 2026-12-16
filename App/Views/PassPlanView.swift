@@ -417,8 +417,11 @@ struct PassPlanView: View {
             .onChange(of: store.settings.passPlanUrgentCaption) { _ in invalidateAllDelivery() }
             .onChange(of: store.settings.passPlanOriginal) { _ in invalidateAllDelivery() }
             .onChange(of: scenePhase) { phase in
-                if phase == .active, activeSystemShare != nil, !ActivityShare.hasActiveSession {
-                    activeSystemShare = nil
+                if phase == .active, !ActivityShare.hasActiveSession {
+                    if activeSystemShare != nil {
+                        activeSystemShare = nil
+                    }
+                    ActivityShare.dismissStaleShareSheetIfIdle()
                 }
             }
             .task(id: renderSignature) { await renderImagesAsync() }
@@ -1785,8 +1788,8 @@ struct PassPlanView: View {
                 throw DeepSeekPlanPhoto.Failure.unreadable
             }
             readingStage = images.count > 1
-                ? "正在后台并行压缩 \(images.count) 张图片…"
-                : "正在后台准备高清图片…"
+                ? "正在后台准备 \(images.count) 张高清原图…"
+                : "正在后台准备高清原图…"
             let prepared = try await DeepSeekPlanPhoto.prepareBurst(images)
             try Task.checkCancellation()
             let readingResult: PassPlan.Reading
@@ -1800,7 +1803,7 @@ struct PassPlanView: View {
                     useOCR: true
                 )
             } else {
-                readingStage = "正在并行高精 OCR 识字（0/\(prepared.count) 张）…"
+                readingStage = "正在高精 OCR 识字（0/\(prepared.count) 张）…"
                 let reportStage: @MainActor @Sendable (String) -> Void = { readingStage = $0 }
                 readingResult = try await DeepSeekPlanReader.readBurst(
                     imagesData: prepared.map(\.ocrJPEG),

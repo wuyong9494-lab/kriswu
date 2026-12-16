@@ -180,4 +180,70 @@ final class ShareCompletionGateTests: XCTestCase {
         XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: nil), .none)
         XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: ""), .none)
     }
+
+    func testBackgroundHandoffDetectionResistsApplePreflightAndBlocksLocalModalExtensions() {
+        // Apple 预热 Copy / SaveToCameraRoll 不是本机扩展子弹窗
+        XCTAssertFalse(ShareCompletionGate.isLocalModalExtension(activityIdentifier: "com.apple.UIKit.activity.CopyToPasteboard"))
+        XCTAssertFalse(ShareCompletionGate.isLocalModalExtension(activityIdentifier: "com.apple.UIKit.activity.SaveToCameraRoll"))
+        XCTAssertTrue(ShareCompletionGate.isLocalModalExtension(activityIdentifier: "com.apple.DocumentManagerUICore.SaveToFiles"))
+        XCTAssertTrue(ShareCompletionGate.isLocalModalExtension(activityIdentifier: "com.apple.mobilenotes.SharingExtension"))
+
+        // 1) 即使发生过 Apple 预热，只要微信被点选或被系统回调确认，进后台一律认定为外部交接
+        XCTAssertTrue(ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: true,
+            externalConfirmedByCompletion: false,
+            hasExplicitLocalModal: false,
+            hasPresentedExtensionModal: false
+        ))
+        XCTAssertTrue(ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: false,
+            externalConfirmedByCompletion: true,
+            hasExplicitLocalModal: true,
+            hasPresentedExtensionModal: false
+        ))
+        // 2) 微信扩展子弹窗已挂在分享面板上，未触发本机文件/备忘录弹窗 -> 认定为外部交接
+        XCTAssertTrue(ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: false,
+            externalConfirmedByCompletion: false,
+            hasExplicitLocalModal: false,
+            hasPresentedExtensionModal: true
+        ))
+        // 3) 仅打开「存到文件」弹窗时切回桌面 -> 绝不误标微信已发
+        XCTAssertFalse(ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: false,
+            externalConfirmedByCompletion: false,
+            hasExplicitLocalModal: true,
+            hasPresentedExtensionModal: true
+        ))
+        // 4) 仅打开分享面板未点任何渠道就直接锁屏/回桌面 -> 绝不误标微信已发
+        XCTAssertFalse(ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: false,
+            externalConfirmedByCompletion: false,
+            hasExplicitLocalModal: false,
+            hasPresentedExtensionModal: false
+        ))
+    }
+
+    func testConsecutiveFourOperatorWeChatCycleAdvancesExactlyOncePerOperator() {
+        let operators = ["航天驭星", "中科星图", "寰宇卫星", "天链测控"]
+        var dispatched: [String] = []
+        for (index, name) in operators.enumerated() {
+            var gate = ShareCompletionGate()
+            // 模拟连发中每家的典型微信回调：有的跳微信主客户端（completed=false + handedOff=true），有的内嵌完成（completed=true）
+            let isBackgroundSwitch = (index % 2 == 0)
+            let first = gate.resolve(
+                activity: .externalOrUnknown,
+                completed: !isBackgroundSwitch,
+                hasError: false,
+                handedOffToExternalApp: isBackgroundSwitch
+            )
+            XCTAssertEqual(first, .dispatched, "Operator \(name) must resolve cleanly as dispatched")
+            if first == .dispatched {
+                dispatched.append(name)
+            }
+            // 同一家若随后再收到迟到的系统回调，必须返回 nil，绝不连跳两家
+            XCTAssertNil(gate.resolve(activity: .externalOrUnknown, completed: true, hasError: false, handedOffToExternalApp: true))
+        }
+        XCTAssertEqual(dispatched, operators)
+    }
 }
