@@ -417,8 +417,11 @@ struct PassPlanView: View {
             .onChange(of: store.settings.passPlanUrgentCaption) { _ in invalidateAllDelivery() }
             .onChange(of: store.settings.passPlanOriginal) { _ in invalidateAllDelivery() }
             .onChange(of: scenePhase) { phase in
-                if phase == .active, activeSystemShare != nil, !ActivityShare.hasActiveSession {
-                    activeSystemShare = nil
+                if phase == .active, !ActivityShare.hasActiveSession {
+                    if activeSystemShare != nil {
+                        activeSystemShare = nil
+                    }
+                    ActivityShare.dismissStaleShareSheetIfIdle()
                 }
             }
             .task(id: renderSignature) { await renderImagesAsync() }
