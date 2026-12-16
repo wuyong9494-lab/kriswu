@@ -233,8 +233,8 @@ enum ActivityShare {
             guard !isFinished else { return }
             isStartingPresentation = false
 
-            // 仅当已明确切往外部 App 时，才在回调 type == nil 的情况下回退为 .externalOrUnknown；
-            // 未切后台且用户点 × 关闭面板（type == nil）一律视为取消，绝不误判为已选微信。
+            // 当回调明确指出渠道时以回调为准；若回调 type == nil（例如微信扩展跳转或内嵌收起时 iOS 未回传具体 ID），
+            // 只要已进入后台交接或用户确实点选过微信等外部渠道，仍认定为外部交接；未点外部渠道直接点 × 关闭则一律视为取消。
             let effective: ShareCompletionGate.Activity
             if activity != .none {
                 effective = activity
@@ -242,8 +242,9 @@ enum ActivityShare {
                     externalActivityConfirmedByCompletion = true
                     tracker.recordExternalConfirmed()
                 }
-            } else if didEnterBackgroundAfterExternalSelection {
+            } else if didEnterBackgroundAfterExternalSelection || tracker.hasExternalSelection {
                 effective = .externalOrUnknown
+                externalActivityConfirmedByCompletion = true
             } else {
                 effective = .none
             }
@@ -277,13 +278,17 @@ enum ActivityShare {
                 return
             }
 
-            // 4) 回调明确指出了三方扩展（如微信），但回报 completed=false 且当前仍在前台：
+            // 4) 回调明确指出了三方扩展（或已确认点选过微信），但回报 completed=false 且当前仍在前台：
             //    微信扩展跳转主客户端时，didEnterBackground 可能比 completionWithItemsHandler 晚 100~600ms；
-            //    强引用 self 等待最多 650ms，若切到后台则交给 didBecomeActive 结算；若仍留在本 App 则交界面温和确认。
+            //    强引用 self 等待最多 600ms：
+            //    - 若期间切到后台 -> 交给 didBecomeActive 清理残留面板并结算 .dispatched；
+            //    - 若始终留在前台且无错误 -> 微信 8.x 内嵌发完常返回 completed=false, error=nil，按内嵌完成结算 .dispatched
+            //      立即推进到下一家（若实际没发，顶部/底部「没发出？撤回」一键可回退）；
+            //    - 若有错误 -> 交界面温和确认（.unconfirmedExternal）。
             guard settleTask == nil else { return }
             settleTask = Task { @MainActor in
                 defer { self.settleTask = nil }
-                for _ in 0..<7 {
+                for _ in 0..<6 {
                     if self.isFinished { return }
                     if self.didEnterBackgroundAfterExternalSelection || UIApplication.shared.applicationState == .background {
                         self.didEnterBackgroundAfterExternalSelection = true
@@ -303,7 +308,7 @@ enum ActivityShare {
                     completed: false,
                     hasError: hasError,
                     handedOffToExternalApp: false,
-                    completedInlineExternalFlow: false
+                    completedInlineExternalFlow: !hasError
                 )
             }
         }

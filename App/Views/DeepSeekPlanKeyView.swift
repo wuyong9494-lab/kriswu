@@ -175,9 +175,11 @@ enum DeepSeekPlanPhoto {
         let image: UIImage
     }
 
-    /// Prepares full-resolution crisp JPEGs (up to 4096px / 16MP, Q=0.92) off the main thread
-    /// while stripping EXIF/GPS metadata and normalizing orientation. Uses the same sharp image
-    /// for both `/v1/tools/ocr` and `deepseek-flash` visual cross-checking (never downscaled to 1280px blur).
+    /// Prepares JPEGs off the main thread while stripping EXIF/GPS metadata and normalizing orientation:
+    /// - `ocrJPEG`: full 4096px / 16MP / Q=0.92 for `/v1/tools/ocr` (reads at full native pixel resolution).
+    /// - `visualJPEG`: crisp 2048px / 4.2MP / Q=0.88 (≤3MB) for `/chat/completions` — strictly sharper than
+    ///   DeepSeek Vision's ~1300×1300 internal resize cap (zero visual quality loss vs 4096px) while avoiding
+    ///   15–20MB base64 JSON payloads over 5G.
     static func prepareBurst(_ images: [UIImage]) async throws -> [PreparedPhoto] {
         guard !images.isEmpty else { throw Failure.unreadable }
         let boxes = images.map(SendableImageBox.init)
@@ -191,19 +193,7 @@ enum DeepSeekPlanPhoto {
                     let box = boxes[index]
                     group.addTask {
                         try Task.checkCancellation()
-                        let fullRes: Data? = autoreleasepool {
-                            renderJPEG(
-                                box.image,
-                                maxLongEdge: 4_096,
-                                maxPixels: 16_000_000,
-                                qualities: [0.92, 0.84, 0.75],
-                                maxBytes: 14 * 1024 * 1024
-                            )
-                        }
-                        guard let fullRes else {
-                            throw Failure.unreadable
-                        }
-                        return (index, PreparedPhoto(ocrJPEG: fullRes, visualJPEG: fullRes))
+                        return (index, try prepareSingle(box.image))
                     }
                 }
                 var ordered = Array<PreparedPhoto?>(repeating: nil, count: boxes.count)
@@ -215,19 +205,7 @@ enum DeepSeekPlanPhoto {
                         let box = boxes[launchIndex]
                         group.addTask {
                             try Task.checkCancellation()
-                            let fullRes: Data? = autoreleasepool {
-                                renderJPEG(
-                                    box.image,
-                                    maxLongEdge: 4_096,
-                                    maxPixels: 16_000_000,
-                                    qualities: [0.92, 0.84, 0.75],
-                                    maxBytes: 14 * 1024 * 1024
-                                )
-                            }
-                            guard let fullRes else {
-                                throw Failure.unreadable
-                            }
-                            return (launchIndex, PreparedPhoto(ocrJPEG: fullRes, visualJPEG: fullRes))
+                            return (launchIndex, try prepareSingle(box.image))
                         }
                     }
                 }
@@ -240,6 +218,37 @@ enum DeepSeekPlanPhoto {
                 return result
             }
         }.value
+    }
+
+    private static func prepareSingle(_ image: UIImage) throws -> PreparedPhoto {
+        let pair: (Data, Data)? = autoreleasepool {
+            guard let ocrJPEG = renderJPEG(
+                image,
+                maxLongEdge: 4_096,
+                maxPixels: 16_000_000,
+                qualities: [0.92, 0.84, 0.75],
+                maxBytes: 14 * 1024 * 1024
+            ) else {
+                return nil
+            }
+            let pixelW = image.size.width * image.scale
+            let pixelH = image.size.height * image.scale
+            if ocrJPEG.count <= 3 * 1024 * 1024 && max(pixelW, pixelH) <= 2_048 {
+                return (ocrJPEG, ocrJPEG)
+            }
+            let visualJPEG = renderJPEG(
+                image,
+                maxLongEdge: 2_048,
+                maxPixels: 4_200_000,
+                qualities: [0.88, 0.80, 0.72],
+                maxBytes: 3 * 1024 * 1024
+            ) ?? ocrJPEG
+            return (ocrJPEG, visualJPEG)
+        }
+        guard let (ocrJPEG, visualJPEG) = pair else {
+            throw Failure.unreadable
+        }
+        return PreparedPhoto(ocrJPEG: ocrJPEG, visualJPEG: visualJPEG)
     }
 
     /// Off-main-thread single photo preview JPEG (for local sourcePage inspection without blocking UI).

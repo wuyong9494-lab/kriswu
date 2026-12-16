@@ -446,8 +446,91 @@ struct PassPlanView: View {
             .frame(maxWidth: DS.readableWidth)
             .frame(maxWidth: .infinity)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            stickyNextDispatchBar(snap)
+        }
         .accessibilityIdentifier("passplan.scroll")
         .appBackground()
+    }
+
+    /// 发完第 1 家切回本 App 时底部立即弹出常驻「发下一家」操作栏（无论当前滚到哪一页、绝不与系统分享面板抢焦点）：
+    /// - 清晰展示刚刚发完哪家（附一键「撤回」），大按钮直接切到下一家，点一下马上弹下一家微信分享。
+    @ViewBuilder
+    private func stickyNextDispatchBar(_ snap: DerivedPlanSnapshot) -> some View {
+        let names = snap.grouped.sendable.map(\.name)
+        let sentCount = names.filter(isDispatched).count
+        let unsent = names.filter { !isDispatched($0) }
+        if !reading, !rows.isEmpty, sentCount > 0, let nextName = unsent.first {
+            let nextStep = (names.firstIndex(of: nextName) ?? 0) + 1
+            let canSendImage = imagesAreCurrent && images[nextName] != nil
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(DS.Palette.success)
+                    Text(lastDispatchedOperator.map { "已发「\($0)」 · 进度 \(sentCount)/\(names.count)" }
+                         ?? "已发 \(sentCount)/\(names.count) 家")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let lastSent = lastDispatchedOperator, isDispatched(lastSent) {
+                        Button("没发出？撤回") {
+                            undoLastDispatched(lastSent)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.Palette.accent)
+                    }
+                }
+                HStack(spacing: DS.Space.xs) {
+                    Button {
+                        sendOperator(nextName, step: nextStep, total: names.count, useText: false)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "paperplane.fill")
+                                .font(.subheadline.weight(.bold))
+                            Text("发下一家到微信（\(nextStep)/\(names.count)）：\(nextName)")
+                                .font(.subheadline.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            canSendImage ? DS.Palette.accent : Color.gray.opacity(0.45),
+                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(PressableStyle())
+                    .disabled(!canSendImage || activeSystemShare != nil)
+                    .accessibilityIdentifier("passplan.sticky.next")
+
+                    Button {
+                        sendOperator(nextName, step: nextStep, total: names.count, useText: true)
+                    } label: {
+                        Label("文字", systemImage: "text.alignleft")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 12)
+                            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                            .foregroundStyle(.primary)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .disabled(activeSystemShare != nil)
+                }
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+            .frame(maxWidth: DS.readableWidth)
+            .frame(maxWidth: .infinity)
+            .background(.ultraThinMaterial)
+            .overlay(alignment: .top) {
+                Divider()
+            }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 
     // MARK: - 顶部采集与识别卡（原相机优先 + 相册直选 + 辅助工具）
@@ -627,6 +710,11 @@ struct PassPlanView: View {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(DS.Palette.danger)
+                    if lastCloudImage != nil, let diag = DeepSeekPlanReader.lastDiagnosticSummary, !diag.isEmpty {
+                        Text("诊断码：\(diag)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
                     if let fallbackImage = lastCloudImage {
                         Button {
                             processLocalPhotos([fallbackImage])
