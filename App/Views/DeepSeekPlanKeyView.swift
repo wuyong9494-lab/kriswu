@@ -175,38 +175,61 @@ enum DeepSeekPlanPhoto {
         let image: UIImage
     }
 
-    /// Prepares crisp OCR JPEGs (<=2560px, ~1-2MB) and compact Vision cross-check JPEGs (<=1280px, ~200-400KB)
-    /// concurrently OFF the main thread while stripping EXIF/GPS metadata and normalizing orientation.
+    /// Prepares full-resolution crisp JPEGs (up to 4096px / 16MP, Q=0.92) off the main thread
+    /// while stripping EXIF/GPS metadata and normalizing orientation. Uses the same sharp image
+    /// for both `/v1/tools/ocr` and `deepseek-flash` visual cross-checking (never downscaled to 1280px blur).
     static func prepareBurst(_ images: [UIImage]) async throws -> [PreparedPhoto] {
         guard !images.isEmpty else { throw Failure.unreadable }
         let boxes = images.map(SendableImageBox.init)
+        let maxWorkers = min(2, boxes.count)
         return try await Task.detached(priority: .userInitiated) {
             try await withThrowingTaskGroup(of: (Int, PreparedPhoto).self) { group in
-                for (index, box) in boxes.enumerated() {
+                var nextIndex = 0
+                for _ in 0..<maxWorkers {
+                    let index = nextIndex
+                    nextIndex += 1
+                    let box = boxes[index]
                     group.addTask {
                         try Task.checkCancellation()
-                        guard let ocr = renderJPEG(
-                            box.image,
-                            maxLongEdge: 2_560,
-                            maxPixels: 6_600_000,
-                            qualities: [0.85, 0.78, 0.70],
-                            maxBytes: 3_600_000
-                        ),
-                        let visual = renderJPEG(
-                            box.image,
-                            maxLongEdge: 1_280,
-                            maxPixels: 1_650_000,
-                            qualities: [0.78, 0.70, 0.62],
-                            maxBytes: 600_000
-                        ) else {
+                        let fullRes: Data? = autoreleasepool {
+                            renderJPEG(
+                                box.image,
+                                maxLongEdge: 4_096,
+                                maxPixels: 16_000_000,
+                                qualities: [0.92, 0.84, 0.75],
+                                maxBytes: 14 * 1024 * 1024
+                            )
+                        }
+                        guard let fullRes else {
                             throw Failure.unreadable
                         }
-                        return (index, PreparedPhoto(ocrJPEG: ocr, visualJPEG: visual))
+                        return (index, PreparedPhoto(ocrJPEG: fullRes, visualJPEG: fullRes))
                     }
                 }
                 var ordered = Array<PreparedPhoto?>(repeating: nil, count: boxes.count)
-                for try await (index, prepared) in group {
+                while let (index, prepared) = try await group.next() {
                     ordered[index] = prepared
+                    if nextIndex < boxes.count {
+                        let launchIndex = nextIndex
+                        nextIndex += 1
+                        let box = boxes[launchIndex]
+                        group.addTask {
+                            try Task.checkCancellation()
+                            let fullRes: Data? = autoreleasepool {
+                                renderJPEG(
+                                    box.image,
+                                    maxLongEdge: 4_096,
+                                    maxPixels: 16_000_000,
+                                    qualities: [0.92, 0.84, 0.75],
+                                    maxBytes: 14 * 1024 * 1024
+                                )
+                            }
+                            guard let fullRes else {
+                                throw Failure.unreadable
+                            }
+                            return (launchIndex, PreparedPhoto(ocrJPEG: fullRes, visualJPEG: fullRes))
+                        }
+                    }
                 }
                 var result: [PreparedPhoto] = []
                 result.reserveCapacity(boxes.count)
@@ -225,25 +248,25 @@ enum DeepSeekPlanPhoto {
         return await Task.detached(priority: .userInitiated) {
             renderJPEG(
                 box.image,
-                maxLongEdge: 2_560,
-                maxPixels: 6_600_000,
-                qualities: [0.85, 0.78, 0.70],
-                maxBytes: 3_600_000
+                maxLongEdge: 4_096,
+                maxPixels: 16_000_000,
+                qualities: [0.92, 0.84, 0.75],
+                maxBytes: 14 * 1024 * 1024
             )
         }.value
     }
 
     /// Draw into a new buffer to apply EXIF orientation and exclude source metadata,
-    /// including GPS coordinates. Keeps razor-sharp table text (up to 2560px long edge)
-    /// while cutting upload payload 4-6x on 48MP photos.
+    /// including GPS coordinates. Keep razor-sharp table text (up to 4096px long edge)
+    /// while staying well within DeepSeek OCR/Vision upload size caps on 48MP photos.
     @MainActor
     static func jpegWithoutMetadata(_ image: UIImage) -> Data? {
         renderJPEG(
             image,
-            maxLongEdge: 2_560,
-            maxPixels: 6_600_000,
-            qualities: [0.85, 0.78, 0.70],
-            maxBytes: 3_600_000
+            maxLongEdge: 4_096,
+            maxPixels: 16_000_000,
+            qualities: [0.92, 0.84, 0.75],
+            maxBytes: 14 * 1024 * 1024
         )
     }
 
