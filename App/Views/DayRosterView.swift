@@ -7,6 +7,7 @@ struct DayRosterView: View {
     @State private var day: DayKey
     @State private var query = ""
     @State private var postFilter: PostFilter = .all
+    @FocusState private var searchFocused: Bool
     var onReturnHome: (() -> Void)? = nil
     var onOpenSite: (() -> Void)? = nil
 
@@ -40,6 +41,10 @@ struct DayRosterView: View {
         }
     }
 
+    private func dismissSearchKeyboard() {
+        searchFocused = false
+    }
+
     var body: some View {
         let allRows = store.dayRoster(day)
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,6 +67,7 @@ struct DayRosterView: View {
                 VStack(spacing: DS.Space.s) {
                     HStack(spacing: DS.Space.s) {
                         Button {
+                            dismissSearchKeyboard()
                             Haptics.tap()
                             withAnimation(DS.Motion.snappy) { day = day.adding(days: -1) }
                         } label: {
@@ -82,6 +88,7 @@ struct DayRosterView: View {
                         Spacer()
 
                         Button {
+                            dismissSearchKeyboard()
                             Haptics.tap()
                             withAnimation(DS.Motion.snappy) { day = day.adding(days: 1) }
                         } label: {
@@ -107,6 +114,7 @@ struct DayRosterView: View {
                         Spacer()
                         if day != .today {
                             Button {
+                                dismissSearchKeyboard()
                                 Haptics.tap()
                                 withAnimation(DS.Motion.snappy) { day = .today }
                             } label: {
@@ -125,33 +133,48 @@ struct DayRosterView: View {
 
                     // 快捷搜索与岗位筛选条
                     HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        TextField("搜同事姓名、拼音或岗位…", text: $query)
-                            .font(.subheadline)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !query.isEmpty {
-                            Button {
-                                query = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityLabel("清空搜索")
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("搜同事姓名、拼音或岗位…", text: $query)
+                                .font(.subheadline)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.search)
+                                .focused($searchFocused)
+                                .onSubmit { dismissSearchKeyboard() }
+                            if !query.isEmpty {
+                                Button {
+                                    query = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel("清空搜索")
+                                }
+                                .buttonStyle(.plain)
                             }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+
+                        if searchFocused {
+                            Button("收起") {
+                                dismissSearchKeyboard()
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(PostFilter.allCases) { item in
                                 let active = postFilter == item
                                 Button {
+                                    dismissSearchKeyboard()
                                     Haptics.select()
                                     withAnimation(DS.Motion.snappy) { postFilter = item }
                                 } label: {
@@ -248,10 +271,14 @@ struct DayRosterView: View {
                 // 仅在下方排班内容区响应左右划切日，避免滑动顶部岗位筛选胶囊时误切日期
                 .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
                     guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
+                    dismissSearchKeyboard()
                     withAnimation(DS.Motion.snappy) {
                         if value.translation.width < -60 { day = day.adding(days: 1) }
                         if value.translation.width > 60 { day = day.adding(days: -1) }
                     }
+                })
+                .simultaneousGesture(TapGesture().onEnded {
+                    if searchFocused { dismissSearchKeyboard() }
                 })
             }
             .padding(.horizontal, DS.Space.m)
@@ -260,7 +287,9 @@ struct DayRosterView: View {
             .frame(maxWidth: DS.readableWidth)
             .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.immediately)
         .refreshable {
+            dismissSearchKeyboard()
             guard store.canSync else { return }
             let task = Task { @MainActor in
                 let ok = await store.sync(full: false, userInitiated: true, source: "值班表下拉刷新")
@@ -278,6 +307,13 @@ struct DayRosterView: View {
         .navigationTitle("值班表")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") {
+                    dismissSearchKeyboard()
+                }
+                .fontWeight(.semibold)
+            }
             if let onReturnHome {
                 ToolbarItem(placement: .navigationBarLeading) {
                     WorkspaceHomeButton(action: onReturnHome)
@@ -298,6 +334,7 @@ struct DayRosterView: View {
                 }
                 if let onOpenSite {
                     Button {
+                        dismissSearchKeyboard()
                         Haptics.tap()
                         onOpenSite()
                     } label: {
@@ -308,8 +345,12 @@ struct DayRosterView: View {
                 }
             }
         }
+        .onDisappear {
+            dismissSearchKeyboard()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .dutyTabReselected)) { note in
             if (note.object as? String) == "roster" {
+                dismissSearchKeyboard()
                 withAnimation(DS.Motion.snappy) {
                     day = .today
                     query = ""

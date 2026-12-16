@@ -12,6 +12,7 @@ struct WorkloadView: View {
     @State private var toolIndex: Int?
     @State private var sort: Sort = .work
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     /// 名单怎么排
     enum Sort: String, CaseIterable, Identifiable {
@@ -75,6 +76,7 @@ struct WorkloadView: View {
         let report = store.workload(year: year, month: month)
         let matches = people(report)
         listContent(report: report, matches: matches, canGoForward: canGoForward)
+            .scrollDismissesKeyboard(.immediately)
             .task(id: "\(year)-\(month)-\(store.dataRevision)-\(today)") {
                 let file = store.workloadCSVFile(year: year, month: month)
                 monthFile = file
@@ -88,6 +90,13 @@ struct WorkloadView: View {
             .navigationTitle(embedded ? "统计与洞察" : "工作量统计")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        searchFocused = false
+                    }
+                    .fontWeight(.semibold)
+                }
                 if !embedded {
                     ToolbarItem(placement: .primaryAction) {
                         NavigationLink {
@@ -224,6 +233,9 @@ struct WorkloadView: View {
                             TextField("搜姓名或拼音", text: $query)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
+                                .submitLabel(.search)
+                                .focused($searchFocused)
+                                .onSubmit { searchFocused = false }
                             if !query.isEmpty {
                                 Button {
                                     query = ""
@@ -233,6 +245,14 @@ struct WorkloadView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("清除搜索")
+                            }
+                            if searchFocused {
+                                Button("收起") {
+                                    searchFocused = false
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.Palette.accent)
+                                .buttonStyle(.plain)
                             }
                         }
                     }
