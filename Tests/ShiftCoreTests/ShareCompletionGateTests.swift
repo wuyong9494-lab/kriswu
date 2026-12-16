@@ -157,4 +157,27 @@ final class ShareCompletionGateTests: XCTestCase {
             )
         )
     }
+
+    func testActivityIdentifierClassificationPreflightSafety() {
+        // 微信、企业微信、QQ、钉钉、飞书等三方扩展均应识别为外部渠道
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.tencent.xin.sharetimeline"), .externalOrUnknown)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.tencent.ww.ShareExtension"), .externalOrUnknown)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.tencent.mqq.ShareExtension"), .externalOrUnknown)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.laiwang.DingTalk.ShareExtension"), .externalOrUnknown)
+
+        // 本机操作与 iOS 内部预热/存文件/备忘录/SharePlay/隔空投送必须归为 .local，绝不能误判为已选微信
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.UIKit.activity.CopyToPasteboard"), .local)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.UIKit.activity.SaveToCameraRoll"), .local)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.UIKit.activity.AirDrop"), .local)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.UIKit.activity.SharePlay"), .local)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.DocumentManagerUICore.SaveToFiles"), .local)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.mobilenotes.SharingExtension"), .local)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.shortcuts.Run-Workflow"), .local)
+
+        // 邮件与信息保持外部兼容（chatOnly 已排除），空值归 .none
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.UIKit.activity.Mail"), .externalOrUnknown)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: "com.apple.UIKit.activity.Message"), .externalOrUnknown)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: nil), .none)
+        XCTAssertEqual(ShareCompletionGate.classify(activityIdentifier: ""), .none)
+    }
 }
