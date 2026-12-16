@@ -414,6 +414,94 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         XCTAssertTrue(result.rows.allSatisfy { $0.recognitionIssues == nil }, "Aligned clean rows must have zero false review issues")
     }
 
+    func testThinkingModeLengthTruncationAutomaticallyFallsBackToNonThinkingAndSucceeds() async throws {
+        final class Counter: @unchecked Sendable {
+            var calls = 0
+            var firstMaxTokens: Int?
+            var secondThinkingType: String?
+            var secondMaxTokens: Int?
+        }
+        let counter = Counter()
+        let truncated = try Self.body(#"{"complete":true,"headers":["卫星名称","地面站","数传开始时间"],"rows":[{"cells":["某星"#, finish: "length")
+        let valid = try Self.body(Self.table)
+
+        let result = try await DeepSeekPlanReader.read(imageData: Self.jpeg, apiKey: Self.key) { request in
+            counter.calls += 1
+            let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+            if counter.calls == 1 {
+                counter.firstMaxTokens = payload?["max_tokens"] as? Int
+                return (truncated, Self.http(200))
+            } else {
+                counter.secondThinkingType = (payload?["thinking"] as? [String: String])?["type"]
+                counter.secondMaxTokens = payload?["max_tokens"] as? Int
+                return (valid, Self.http(200))
+            }
+        }
+        XCTAssertEqual(counter.calls, 2)
+        XCTAssertEqual(counter.firstMaxTokens, 65_536, "Thinking mode must allocate 64K token budget for DeepSeek-V4.1-Flash-1214")
+        XCTAssertEqual(counter.secondThinkingType, "disabled", "Truncated thinking response must fall back to deterministic non-thinking")
+        XCTAssertEqual(counter.secondMaxTokens, 32_768)
+        XCTAssertEqual(result.rows.count, 1)
+    }
+
+    func testDoubleBlankJSONModeFallsBackToPlainTextExtractionWithoutResponseFormat() async throws {
+        final class Counter: @unchecked Sendable {
+            var calls = 0
+            var thirdHadResponseFormat = true
+        }
+        let counter = Counter()
+        let blank = try Self.body("    ")
+        let plainWithThink = try Self.body("""
+        <think>先核对 {列名} 与时间格式。</think>
+        ```json
+        \(Self.table)
+        ```
+        """)
+
+        let result = try await DeepSeekPlanReader.read(imageData: Self.jpeg, apiKey: Self.key) { request in
+            counter.calls += 1
+            if counter.calls <= 2 {
+                return (blank, Self.http(200))
+            }
+            let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+            counter.thirdHadResponseFormat = (payload?["response_format"] != nil)
+            return (plainWithThink, Self.http(200))
+        }
+        XCTAssertEqual(counter.calls, 3)
+        XCTAssertFalse(counter.thirdHadResponseFormat, "Third attempt must omit response_format to bypass JSON-mode whitespace quirk")
+        XCTAssertEqual(result.rows.count, 1)
+        XCTAssertEqual(result.rows.first?.station, "示例站")
+    }
+
+    func testResilientDecodingHandlesNullHeadersOnContinuationAndCompactArrayRows() async throws {
+        let json = """
+        {
+          "complete": "true",
+          "row_count": "2",
+          "headers": null,
+          "rows": [
+            ["102", "试验一号", "喀什-1", "2026-11-24 09:00:00", "2026-11-24 09:10:00"],
+            {"cells": ["103", "试验二号", "密云-2", "2026-11-24 10:00:00", "2026-11-24 10:10:00"], "uncertain": "false", "warnings": "黄色提示"},
+            null
+          ]
+        }
+        """
+        let response = try Self.body(json)
+        let result = try await DeepSeekPlanReader.read(
+            imageData: Self.jpeg,
+            apiKey: Self.key,
+            carriedHeaders: ["圈号", "卫星名称", "地面站", "数传开始时间", "数传结束时间"]
+        ) { _ in
+            (response, Self.http(200))
+        }
+        XCTAssertEqual(result.rows.count, 2)
+        XCTAssertEqual(result.rows[0].orbit, "102")
+        XCTAssertEqual(result.rows[0].station, "喀什-1")
+        XCTAssertNil(result.rows[0].recognitionIssues)
+        XCTAssertEqual(result.rows[1].orbit, "103")
+        XCTAssertEqual(result.rows[1].recognitionIssues, ["原图黄色警告：黄色提示"])
+    }
+
     private static func body(_ content: String, finish: String = "stop") throws -> Data {
         try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": ["content": content]]]])
     }

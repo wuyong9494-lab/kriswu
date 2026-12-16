@@ -27,6 +27,30 @@ public enum DeepSeekPlanReader {
         }
     }
 
+    private final class DiagnosticStore: @unchecked Sendable {
+        static let shared = DiagnosticStore()
+        private let lock = NSLock()
+        private var summary: String?
+
+        var value: String? {
+            lock.lock()
+            defer { lock.unlock() }
+            return summary
+        }
+
+        func set(_ newValue: String?) {
+            lock.lock()
+            summary = newValue
+            lock.unlock()
+        }
+    }
+
+    /// Safe, non-sensitive diagnostic tag of the most recent cloud call (HTTP code / finish_reason / decode stage only;
+    /// never contains API keys, headers, image bytes or raw provider text).
+    public static var lastDiagnosticSummary: String? {
+        DiagnosticStore.shared.value
+    }
+
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
     private static let endpoint = URL(string: "https://api.deepseek.com/chat/completions")!
     private static let ocrEndpoint = URL(string: "https://api.deepseek.com/v1/tools/ocr")!
@@ -40,6 +64,7 @@ public enum DeepSeekPlanReader {
         knownStations: [String] = [],
         useOCR: Bool = true
     ) async throws -> PassPlan.Reading {
+        DiagnosticStore.shared.set(nil)
         let session = makeEphemeralSession()
         defer { session.finishTasksAndInvalidate() }
         return try await read(
@@ -50,7 +75,7 @@ public enum DeepSeekPlanReader {
             knownStations: knownStations,
             useOCR: useOCR,
             preferFastNonThinking: false,
-            retryRateLimit: false,
+            retryRateLimit: true,
             transport: { try await send($0, using: session) }
         )
     }
@@ -67,6 +92,7 @@ public enum DeepSeekPlanReader {
         useOCR: Bool = true,
         onProgress: (@Sendable (String) async -> Void)? = nil
     ) async throws -> PassPlan.Reading {
+        DiagnosticStore.shared.set(nil)
         let session = makeEphemeralSession()
         defer { session.finishTasksAndInvalidate() }
         return try await readBurst(
@@ -156,6 +182,7 @@ public enum DeepSeekPlanReader {
             knownStations: knownStations,
             preferFastNonThinking: false,
             retryRateLimit: true,
+            pageLabel: "P1/\(total)",
             transport: transport
         )
         pageReadings[0] = firstReading
@@ -188,6 +215,7 @@ public enum DeepSeekPlanReader {
                             knownStations: knownStations,
                             preferFastNonThinking: false,
                             retryRateLimit: true,
+                            pageLabel: "P\(pageIndex + 1)/\(total)",
                             transport: transport
                         )
                         return (pageIndex, reading)
@@ -211,6 +239,7 @@ public enum DeepSeekPlanReader {
                                 knownStations: knownStations,
                                 preferFastNonThinking: false,
                                 retryRateLimit: true,
+                                pageLabel: "P\(nextPage + 1)/\(total)",
                                 transport: transport
                             )
                             return (nextPage, nextReading)
@@ -279,6 +308,7 @@ public enum DeepSeekPlanReader {
             knownStations: knownStations,
             preferFastNonThinking: preferFastNonThinking && ocrText != nil,
             retryRateLimit: retryRateLimit,
+            pageLabel: "P1",
             transport: transport
         )
     }
@@ -291,6 +321,7 @@ public enum DeepSeekPlanReader {
         knownStations: [String],
         preferFastNonThinking: Bool,
         retryRateLimit: Bool,
+        pageLabel: String,
         transport: Transport
     ) async throws -> PassPlan.Reading {
         let effectivePrompt = promptText(
@@ -305,6 +336,7 @@ public enum DeepSeekPlanReader {
             apiKey: apiKey,
             preferFastNonThinking: preferFastNonThinking,
             retryRateLimit: retryRateLimit,
+            pageLabel: pageLabel,
             transport: transport
         )
         return try reading(table, carriedHeaders: carriedHeaders)
@@ -404,7 +436,7 @@ public enum DeepSeekPlanReader {
         let boundary = "----ShiftPlanOCR-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         var request = URLRequest(url: ocrEndpoint)
         request.httpMethod = "POST"
-        request.timeoutInterval = 120
+        request.timeoutInterval = 180
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -494,25 +526,47 @@ public enum DeepSeekPlanReader {
         return text
     }
 
+    private struct CompletionAttempt {
+        let thinkingEnabled: Bool
+        let maxTokens: Int
+        let useJSONMode: Bool
+    }
+
     private static func requestStructuredTable(
         prompt: String,
         imageDataURI: String,
         apiKey: String,
         preferFastNonThinking: Bool,
         retryRateLimit: Bool,
+        pageLabel: String,
         transport: Transport
     ) async throws -> Table {
-        // Primary attempt uses thinking-enabled (`reasoning_effort: low`, `max_tokens: 24_576`) for both single-photo
-        // and multi-photo bursts to preserve Chinese character and column alignment accuracy; falls back to
-        // deterministic non-thinking (`temperature: 0`) only on HTTP 400 or DeepSeek's blank JSON-mode quirk.
-        let attempts: [(thinkingEnabled: Bool, maxTokens: Int)] = preferFastNonThinking
-            ? [(false, 16_384), (true, 24_576)]
-            : [(true, 24_576), (false, 16_384)]
+        // 3-tier resilient strategy for DeepSeek-V4.1-Flash-1214:
+        // 1. Primary: thinking enabled (`reasoning_effort: low`, `max_tokens: 65_536` matching official 64K default)
+        //    with JSON mode for maximum Chinese character & column alignment accuracy.
+        // 2. Fallback 1: deterministic non-thinking (`temperature: 0`, `max_tokens: 32_768`, JSON mode) if primary
+        //    hits `finish_reason == "length"`, HTTP 400, blank JSON-mode output, or undecodable JSON.
+        // 3. Fallback 2: deterministic non-thinking (`temperature: 0`, `max_tokens: 32_768`) WITHOUT `response_format`
+        //    to bypass DeepSeek's documented JSON-mode whitespace replacement quirk cleanly via `extractJSONObject`.
+        let attempts: [CompletionAttempt] = preferFastNonThinking
+            ? [
+                CompletionAttempt(thinkingEnabled: false, maxTokens: 32_768, useJSONMode: true),
+                CompletionAttempt(thinkingEnabled: true, maxTokens: 65_536, useJSONMode: true),
+                CompletionAttempt(thinkingEnabled: false, maxTokens: 32_768, useJSONMode: false)
+            ]
+            : [
+                CompletionAttempt(thinkingEnabled: true, maxTokens: 65_536, useJSONMode: true),
+                CompletionAttempt(thinkingEnabled: false, maxTokens: 32_768, useJSONMode: true),
+                CompletionAttempt(thinkingEnabled: false, maxTokens: 32_768, useJSONMode: false)
+            ]
+
+        var traceTags: [String] = []
 
         for (index, attempt) in attempts.enumerated() {
+            let hasFallback = index + 1 < attempts.count
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
-            request.timeoutInterval = 120
+            request.timeoutInterval = 180
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -521,6 +575,7 @@ public enum DeepSeekPlanReader {
                 temperature: attempt.thinkingEnabled ? nil : 0.0,
                 thinking: ["type": attempt.thinkingEnabled ? "enabled" : "disabled"],
                 reasoning_effort: attempt.thinkingEnabled ? "low" : nil,
+                response_format: attempt.useJSONMode ? ["type": "json_object"] : nil,
                 messages: [
                     Message(role: "user", content: [
                         Content(type: "text", text: prompt, image_url: nil),
@@ -532,6 +587,7 @@ public enum DeepSeekPlanReader {
             request.httpBody = try JSONEncoder().encode(body)
 
             var rateRetriesLeft = retryRateLimit ? 2 : 0
+            var serverRetriesLeft = retryRateLimit ? 1 : 0
             while true {
                 let data: Data
                 let response: URLResponse
@@ -540,18 +596,34 @@ public enum DeepSeekPlanReader {
                 } catch {
                     try Task.checkCancellation()
                     if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                    traceTags.append("T\(index + 1):net")
+                    DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
                     // Never expose provider errors, request headers, image bytes or response bodies.
                     throw Failure.network
                 }
                 try Task.checkCancellation()
-                guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
+                guard let http = response as? HTTPURLResponse else {
+                    traceTags.append("T\(index + 1):nohttp")
+                    DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
+                    throw Failure.invalidResponse
+                }
+                var advanceToNextAttempt = false
                 switch http.statusCode {
                 case 200: break
-                case 400:
-                    if index == 0 { break }
-                    throw Failure.invalidResponse
-                case 401, 403: throw Failure.unauthorized
-                case 402: throw Failure.insufficientBalance
+                case 400, 413:
+                    traceTags.append("T\(index + 1):http\(http.statusCode)")
+                    if hasFallback {
+                        advanceToNextAttempt = true
+                    } else {
+                        DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
+                        throw Failure.invalidResponse
+                    }
+                case 401, 403:
+                    DiagnosticStore.shared.set("\(pageLabel) http\(http.statusCode)")
+                    throw Failure.unauthorized
+                case 402:
+                    DiagnosticStore.shared.set("\(pageLabel) http402")
+                    throw Failure.insufficientBalance
                 case 429:
                     if rateRetriesLeft > 0 {
                         rateRetriesLeft -= 1
@@ -559,36 +631,64 @@ public enum DeepSeekPlanReader {
                         try Task.checkCancellation()
                         continue
                     }
+                    DiagnosticStore.shared.set("\(pageLabel) http429")
                     throw Failure.rateLimited
-                case 500...599: throw Failure.unavailable
-                default: throw Failure.invalidResponse
+                case 500...599:
+                    if serverRetriesLeft > 0 {
+                        serverRetriesLeft -= 1
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        try Task.checkCancellation()
+                        continue
+                    }
+                    DiagnosticStore.shared.set("\(pageLabel) http\(http.statusCode)")
+                    throw Failure.unavailable
+                default:
+                    traceTags.append("T\(index + 1):http\(http.statusCode)")
+                    DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
+                    throw Failure.invalidResponse
                 }
-                if http.statusCode == 400 {
+                if advanceToNextAttempt {
                     break
                 }
 
                 let decoder = JSONDecoder()
-                guard data.count <= 4 * 1024 * 1024,
-                      let reply = try? decoder.decode(Reply.self, from: data),
-                      reply.choices.count == 1, let choice = reply.choices.first,
-                      choice.finish_reason == "stop",
-                      let content = choice.message.content else {
-                    if index == 0 && preferFastNonThinking { break }
+                guard data.count <= 8 * 1024 * 1024 else {
+                    traceTags.append("T\(index + 1):oversize")
+                    if hasFallback { break }
+                    DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
                     throw Failure.invalidResponse
                 }
-                if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if index == 0 { break }
+                guard let reply = try? decoder.decode(Reply.self, from: data),
+                      reply.choices.count == 1, let choice = reply.choices.first else {
+                    traceTags.append("T\(index + 1):reply")
+                    if hasFallback { break }
+                    DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
                     throw Failure.invalidResponse
                 }
-                guard let jsonText = extractJSONObject(from: content),
-                      let tableData = jsonText.data(using: .utf8),
-                      let table = try? decoder.decode(Table.self, from: tableData) else {
-                    if index == 0 && preferFastNonThinking { break }
+                guard choice.finish_reason == "stop" else {
+                    let reason = choice.finish_reason ?? "nil"
+                    traceTags.append("T\(index + 1):fin=\(reason)")
+                    if hasFallback { break }
+                    DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
                     throw Failure.invalidResponse
                 }
-                return table
+                guard let content = choice.message.content,
+                      !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    traceTags.append("T\(index + 1):blank")
+                    if hasFallback { break }
+                    DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
+                    throw Failure.invalidResponse
+                }
+                if let table = decodeTable(from: content, using: decoder) {
+                    return table
+                }
+                traceTags.append("T\(index + 1):json")
+                if hasFallback { break }
+                DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
+                throw Failure.invalidResponse
             }
         }
+        DiagnosticStore.shared.set("\(pageLabel) \(traceTags.joined(separator: ","))")
         throw Failure.invalidResponse
     }
 
@@ -599,7 +699,7 @@ public enum DeepSeekPlanReader {
         settings.urlCache = nil
         settings.urlCredentialStorage = nil
         settings.httpMaximumConnectionsPerHost = 6
-        settings.timeoutIntervalForResource = 180
+        settings.timeoutIntervalForResource = 240
         return URLSession(configuration: settings, delegate: RejectRedirects(), delegateQueue: nil)
     }
 
@@ -615,6 +715,44 @@ public enum DeepSeekPlanReader {
         }
     }
 
+    /// Strips `<think>...</think>` blocks and optional Markdown ```json fences, then tries decoding a `Table`
+    /// from either a fenced JSON block or the outermost `{...}` JSON object.
+    private static func decodeTable(from raw: String, using decoder: JSONDecoder) -> Table? {
+        for candidate in candidateJSONObjects(from: raw) {
+            if let data = candidate.data(using: .utf8),
+               let table = try? decoder.decode(Table.self, from: data) {
+                return table
+            }
+        }
+        return nil
+    }
+
+    private static func candidateJSONObjects(from raw: String) -> [String] {
+        var stripped = raw.replacingOccurrences(
+            of: #"<think>[\s\S]*?</think>"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        stripped = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var candidates: [String] = []
+        // 1. Prefer explicit ```json ... ``` or ``` ... ``` fenced blocks if present
+        let ns = stripped as NSString
+        if let fenceRegex = try? NSRegularExpression(pattern: #"```(?:json)?\s*([\s\S]*?)```"#, options: [.caseInsensitive]) {
+            for match in fenceRegex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
+                let block = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let start = block.firstIndex(of: "{"), let end = block.lastIndex(of: "}"), start <= end {
+                    candidates.append(String(block[start...end]))
+                }
+            }
+        }
+        // 2. Fallback to outermost `{...}` after stripping leading/trailing fences
+        if let extracted = extractJSONObject(from: stripped), !candidates.contains(extracted) {
+            candidates.append(extracted)
+        }
+        return candidates
+    }
+
     /// Strips optional Markdown ```json fences and extracts the outermost JSON object `{...}`.
     private static func extractJSONObject(from raw: String) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -627,7 +765,7 @@ public enum DeepSeekPlanReader {
             }
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}") , start <= end else {
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start <= end else {
             return nil
         }
         return String(text[start...end])
@@ -849,7 +987,7 @@ public enum DeepSeekPlanReader {
         let temperature: Double?
         let thinking: [String: String]
         let reasoning_effort: String?
-        let response_format = ["type": "json_object"]
+        let response_format: [String: String]?
         let messages: [Message]
     }
     private struct Message: Encodable {
@@ -882,7 +1020,7 @@ public enum DeepSeekPlanReader {
     private struct Reply: Decodable {
         struct Choice: Decodable {
             struct Message: Decodable { let content: String? }
-            let finish_reason: String
+            let finish_reason: String?
             let message: Message
         }
         let choices: [Choice]
@@ -900,12 +1038,34 @@ public enum DeepSeekPlanReader {
             }
 
             init(from decoder: Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                let flexibleCells = try container.decode([FlexibleString].self, forKey: .cells)
-                cells = flexibleCells.map(\.value)
-                uncertain = (try? container.decodeIfPresent(Bool.self, forKey: .uncertain)) ?? false
-                emergency_badge = (try? container.decodeIfPresent(Bool.self, forKey: .emergency_badge)) ?? false
-                warnings = (try? container.decodeIfPresent([String].self, forKey: .warnings)) ?? []
+                if let container = try? decoder.container(keyedBy: CodingKeys.self),
+                   let flexibleCells = try? container.decode([FlexibleString].self, forKey: .cells) {
+                    cells = flexibleCells.map(\.value)
+                    uncertain = (try? container.decodeIfPresent(FlexibleBool.self, forKey: .uncertain))?.value ?? false
+                    emergency_badge = (try? container.decodeIfPresent(FlexibleBool.self, forKey: .emergency_badge))?.value ?? false
+                    if let list = try? container.decodeIfPresent([FlexibleString].self, forKey: .warnings) {
+                        warnings = list.map(\.value).filter { !$0.isEmpty }
+                    } else if let single = try? container.decodeIfPresent(String.self, forKey: .warnings), !single.isEmpty {
+                        warnings = [single]
+                    } else {
+                        warnings = []
+                    }
+                    return
+                }
+                // Fallback: tolerate compact array-of-arrays row format `[["201", "卫星", ...], ...]`
+                let single = try decoder.singleValueContainer()
+                let arrayCells = try single.decode([FlexibleString].self)
+                cells = arrayCells.map(\.value)
+                uncertain = false
+                emergency_badge = false
+                warnings = []
+            }
+        }
+
+        private struct LossyRow: Decodable {
+            let row: Row?
+            init(from decoder: Decoder) {
+                row = try? Row(from: decoder)
             }
         }
 
@@ -920,11 +1080,51 @@ public enum DeepSeekPlanReader {
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            complete = try? container.decodeIfPresent(Bool.self, forKey: .complete)
-            row_count = try? container.decodeIfPresent(Int.self, forKey: .row_count)
-            let flexibleHeaders = try container.decode([FlexibleString].self, forKey: .headers)
+            complete = (try? container.decodeIfPresent(FlexibleBool.self, forKey: .complete))?.value
+            row_count = (try? container.decodeIfPresent(FlexibleInt.self, forKey: .row_count))?.value
+            // Continuation pages may omit `headers` or return `headers: null`; `reading()` falls back to `carriedHeaders`.
+            let flexibleHeaders = (try? container.decodeIfPresent([FlexibleString].self, forKey: .headers)) ?? []
             headers = flexibleHeaders.map(\.value)
-            rows = try container.decode([Row].self, forKey: .rows)
+            let lossyRows = try container.decode([LossyRow].self, forKey: .rows)
+            rows = lossyRows.compactMap(\.row)
+        }
+    }
+
+    private struct FlexibleBool: Decodable {
+        let value: Bool
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let b = try? container.decode(Bool.self) {
+                value = b
+            } else if let i = try? container.decode(Int.self) {
+                value = i != 0
+            } else if let s = try? container.decode(String.self) {
+                let lowered = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if lowered == "true" || lowered == "1" || lowered == "yes" {
+                    value = true
+                } else if lowered == "false" || lowered == "0" || lowered == "no" {
+                    value = false
+                } else {
+                    throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid FlexibleBool")
+                }
+            } else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid FlexibleBool")
+            }
+        }
+    }
+
+    private struct FlexibleInt: Decodable {
+        let value: Int
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let i = try? container.decode(Int.self) {
+                value = i
+            } else if let s = try? container.decode(String.self),
+                      let parsed = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                value = parsed
+            } else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid FlexibleInt")
+            }
         }
     }
 
