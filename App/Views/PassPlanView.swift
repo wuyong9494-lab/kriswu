@@ -823,34 +823,10 @@ struct PassPlanView: View {
                 .disabled(reading)
                 .accessibilityIdentifier("passplan.capture.camera")
 
-                orderedAlbumPicker {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Image(systemName: "photo.on.rectangle.angled")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(DS.Palette.accent)
-                            Spacer()
-                        }
-                        Text("从相册选图")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(.primary)
-                        Text("支持单张或按顺序连选多张")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    .padding(DS.Space.s)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
-                            .strokeBorder(DS.Palette.hairline, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(reading)
-                .accessibilityIdentifier("passplan.capture.album")
+                orderedAlbumPickerButton
+                    .buttonStyle(.plain)
+                    .disabled(reading)
+                    .accessibilityIdentifier("passplan.capture.album")
             }
 
             // 辅助功能轻量网格（保留连续快拍、文档扫描、Excel、粘贴表格与地面站配置）
@@ -970,23 +946,51 @@ struct PassPlanView: View {
     }
 
     @ViewBuilder
-    private func orderedAlbumPicker<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+    private var orderedAlbumPickerButton: some View {
         if #available(iOS 17.0, *) {
             PhotosPicker(
                 selection: $pickedPhotos,
                 maxSelectionCount: 12,
                 selectionBehavior: .ordered,
-                matching: .images,
-                label: label
-            )
+                matching: .images
+            ) {
+                albumPickerLabel
+            }
         } else {
             PhotosPicker(
                 selection: $pickedPhotos,
                 maxSelectionCount: 12,
-                matching: .images,
-                label: label
-            )
+                matching: .images
+            ) {
+                albumPickerLabel
+            }
         }
+    }
+
+    private var albumPickerLabel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(DS.Palette.accent)
+                Spacer()
+            }
+            Text("从相册选图")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.primary)
+            Text("支持单张或按顺序连选多张")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(DS.Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+        )
     }
 
     private func secondaryActionPill(title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {

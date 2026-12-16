@@ -108,23 +108,37 @@ struct PassPlanBurstCameraView: View {
     }
 
     @ViewBuilder
-    private func burstAlbumPicker<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+    private var burstAlbumPickerButton: some View {
         if #available(iOS 17.0, *) {
             PhotosPicker(
                 selection: $albumSelections,
                 maxSelectionCount: 12,
                 selectionBehavior: .ordered,
-                matching: .images,
-                label: label
-            )
+                matching: .images
+            ) {
+                burstAlbumPickerLabel
+            }
         } else {
             PhotosPicker(
                 selection: $albumSelections,
                 maxSelectionCount: 12,
-                matching: .images,
-                label: label
-            )
+                matching: .images
+            ) {
+                burstAlbumPickerLabel
+            }
         }
+    }
+
+    private var burstAlbumPickerLabel: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.title3)
+            Text("相册连选")
+                .font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(.white)
+        .frame(width: 72, height: 52)
+        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var zoomStrip: some View {
@@ -268,17 +282,7 @@ struct PassPlanBurstCameraView: View {
             }
 
             HStack(alignment: .center) {
-                burstAlbumPicker {
-                    VStack(spacing: 4) {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.title3)
-                        Text("相册连选")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: 72, height: 52)
-                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
+                burstAlbumPickerButton
 
                 Spacer()
 
