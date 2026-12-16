@@ -170,32 +170,45 @@ public enum DeepSeekPlanReader {
         }
         try Task.checkCancellation()
 
-        // Stage 2a: Always parse Page 0 FIRST with thinking enabled (`reasoning_effort: low`) so Excel row numbers
-        // and stray OCR columns are cleanly stripped before establishing anchor headers for Pages 1..<N.
+        // Stage 2a: Discover anchor page with headers (prefer Page 0, automatically falling back to the first page
+        // whose OCR contains table headers if the user selected photos out of order) and parse it FIRST with thinking
+        // enabled (`reasoning_effort: low`) so Excel row numbers & stray columns are stripped cleanly before Pages 1..<N.
+        let anchorPageIndex: Int = {
+            if let ocr0 = ocrTexts[0], extractAnchorHeadersFromOCR(ocr0) != nil {
+                return 0
+            }
+            for idx in 1..<total {
+                if let ocr = ocrTexts[idx], extractAnchorHeadersFromOCR(ocr) != nil {
+                    return idx
+                }
+            }
+            return 0
+        }()
+
         var pageReadings = Array<PassPlan.Reading?>(repeating: nil, count: total)
-        await onProgress?("正在高精解析第 1/\(total) 张表头与明细…")
+        await onProgress?("正在高精解析第 \(anchorPageIndex + 1)/\(total) 张表头与明细…")
         let firstReading = try await parseStructuredPage(
-            visualImageData: resolvedVisuals[0],
-            ocrText: ocrTexts[0],
+            visualImageData: resolvedVisuals[anchorPageIndex],
+            ocrText: ocrTexts[anchorPageIndex],
             apiKey: key,
             carriedHeaders: nil,
             knownStations: knownStations,
             preferFastNonThinking: false,
             retryRateLimit: true,
-            pageLabel: "P1/\(total)",
+            pageLabel: "P\(anchorPageIndex + 1)/\(total)",
             transport: transport
         )
-        pageReadings[0] = firstReading
+        pageReadings[anchorPageIndex] = firstReading
         var parsedCount = 1
         var anchorHeaders: [String]? = {
             let own = firstReading.layout?.slots.map(\.label) ?? []
             return own.isEmpty ? nil : own
         }()
 
-        // Stage 2b: Parse continuation Pages 1..<N concurrently (2 at a time) using Page 0's verified anchor headers
+        // Stage 2b: Parse all remaining pages concurrently (2 at a time) using the anchor page's verified headers
         // AND full thinking-enabled self-verification (identical accuracy to single-page mode, ~2x faster).
-        if total > 1 {
-            let remainingIndices = Array(1..<total)
+        let remainingIndices = (0..<total).filter { $0 != anchorPageIndex }
+        if !remainingIndices.isEmpty {
             let carried = anchorHeaders
             await onProgress?("正在高精解析与核对站名（\(parsedCount)/\(total) 张）…")
             try await withThrowingTaskGroup(of: (Int, PassPlan.Reading).self) { group in
@@ -250,27 +263,45 @@ public enum DeepSeekPlanReader {
         }
 
         await onProgress?("正在跨页去重并按运营商分组…")
+        let anchorLayout: PassPlan.Layout? = pageReadings[anchorPageIndex]?.layout.map(PassPlanBurstEngine.sanitizedLayout)
+            ?? pageReadings.compactMap { $0?.layout }.first.map(PassPlanBurstEngine.sanitizedLayout)
+
         var pageInputs: [PassPlanBurstEngine.PageInput] = []
         for index in 0..<total {
             guard let single = pageReadings[index] else { continue }
-            let ownHeaders = single.layout?.slots.map(\.label) ?? []
-            let hasOwnHeader = (index == 0) || (!ownHeaders.isEmpty && anchorHeaders == nil)
+            let singleLayout = single.layout.map(PassPlanBurstEngine.sanitizedLayout)
+            let remappedRows: [PassPlanRow]
+            let effectiveLayout: PassPlan.Layout?
+            if let anchor = anchorLayout, let source = singleLayout, source != anchor {
+                // 续拍页偶发多/少一列（如省略 No. 序号列）：先按表头对齐映射到主布局，确保计划编号列位精准、跨页去重零漏判。
+                remappedRows = PassPlan.remap(single.rows, from: source, to: anchor)
+                effectiveLayout = anchor
+            } else {
+                remappedRows = single.rows
+                effectiveLayout = singleLayout ?? anchorLayout
+            }
+            let ownHeaders = singleLayout?.slots.map(\.label) ?? []
+            let hasOwnHeader = (index == anchorPageIndex) || (!ownHeaders.isEmpty && anchorHeaders == nil)
             if anchorHeaders == nil, !ownHeaders.isEmpty {
                 anchorHeaders = ownHeaders
             }
             pageInputs.append(
                 PassPlanBurstEngine.PageInput(
                     pageIndex: index,
-                    rows: single.rows,
-                    layout: single.layout,
+                    rows: remappedRows,
+                    layout: effectiveLayout,
                     hasOwnHeader: hasOwnHeader,
-                    observedColumnCount: single.rows.first?.cells.count
+                    observedColumnCount: remappedRows.first?.cells.count
                 )
             )
         }
         let batch = PassPlanBurstEngine.processBurstPages(pageInputs)
         guard !batch.rows.isEmpty else { throw Failure.incompleteTable }
-        return PassPlan.Reading(rows: batch.rows, layout: batch.layout)
+        return PassPlan.Reading(
+            rows: batch.rows,
+            layout: batch.layout,
+            mergedDuplicateCount: batch.mergedDuplicateCount
+        )
     }
 
     static func read(
@@ -519,9 +550,9 @@ public enum DeepSeekPlanReader {
         }
         text = text.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Guard against pathological OCR payload sizes while keeping even large 200-row schedules intact.
-        if text.count > 48_000 {
-            text = String(text.prefix(48_000))
+        // Guard against pathological OCR payload sizes while keeping even large 200+ row schedules intact.
+        if text.count > 80_000 {
+            text = String(text.prefix(80_000))
         }
         return text
     }
@@ -795,7 +826,7 @@ public enum DeepSeekPlanReader {
         } else {
             throw Failure.incompleteTable
         }
-        guard (3...40).contains(headers.count), !table.rows.isEmpty, table.rows.count <= 300 else {
+        guard (3...40).contains(headers.count), !table.rows.isEmpty, table.rows.count <= 600 else {
             throw Failure.incompleteTable
         }
         guard headers.allSatisfy({ $0.count <= 100 }) else { throw Failure.incompleteTable }
@@ -944,8 +975,18 @@ public enum DeepSeekPlanReader {
     }
 
     private static func parseTime(_ raw: String, fallbackYear: Int) -> ParsedTime? {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "T", with: " ")
+        var value = raw
+            .folding(options: .widthInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+            .replacingOccurrences(of: "—", with: "-")
+            .replacingOccurrences(of: "–", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "T", with: " ")
         guard !value.isEmpty else { return nil }
+        // 去掉 Excel 导出时间尾部合法毫秒（如 2026-12-16 09:05:12.000），不碰非法字符（如 08:00:5O）。
+        if let msRange = value.range(of: #"(?<=[0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]{1,6}$"#, options: .regularExpression) {
+            value.removeSubrange(msRange)
+        }
         // 1. Complete YYYY-MM-DD HH:MM:SS
         let fullPattern = #"^[0-9]{4}\s*[-/.年]\s*[0-9]{1,2}\s*[-/.月]\s*[0-9]{1,2}\s*日?\s+[0-9]{1,2}\s*[:：.]\s*[0-9]{2}\s*[:：.]\s*[0-9]{2}$"#
         if value.range(of: fullPattern, options: .regularExpression) != nil {
@@ -1191,7 +1232,7 @@ public enum DeepSeekPlanReader {
         {"complete":true,"row_count":1,"headers":["卫星名称","地面站","数传开始时间"],"rows":[{"cells":["某星","某站","2026-01-01 12:34:56"],"uncertain":false,"emergency_badge":false,"warnings":[]}]}
         规则：
         1. 保留原表头列名及顺序（包括计划编号、状态、是否应急、创建时间和其他列），空格子填空字符串 ""，不要把 Excel 左侧行号或顶部列字母当成数据列，不要把表头、图例、页脚当成任务行。
-        2. 逐行转录图中所有可见任务行，每行 cells 长度与 headers 一致；卫星名称与编号字母数字、地面站中文全称与连字符、圈号、状态一字不差保留。
+        2. 逐行转录图中所有可见任务行，每行 cells 长度与 headers 一致；卫星名称与编号字母数字、地面站中文全称与连字符、圈号、状态一字不差保留。严禁自行去重或省略：即使图中连续多行出现相同的卫星、地面站、圈号、时间或完全重复的任务行，也必须逐行原样全部输出；若表格存在纵向合并单元格导致后续行卫星或地面站空白，请按合并范围补全每行对应值，切勿留空丢行。
         3. 汉字保真最高优先级：逐字核对地面站名、卫星名、状态列中的每个中文汉字，严禁把形近字自动脑补或改写成其他词；有高分辨率 OCR 底稿时，汉字和数字优先以 OCR 底稿为准并用原图复核。
         4. 时间列按原图完整年月日时分秒转录（例如 2026-11-24 09:06:12）：网页表同时有「数传开始时间」和「数传结束时间」时分别保留原值，结束时间看不清留空并标 uncertain=true；导出表格只有「数传开始时间」和「创建时间」时，严禁把「创建时间」当成「数传结束时间」，不要编造或互相替代。
         5. emergency_badge 仅当该行表格左侧有独立「应急」角标时为 true。

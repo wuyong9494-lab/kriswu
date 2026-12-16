@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import ShiftCore
 
@@ -261,5 +262,255 @@ final class ShareCompletionGateTests: XCTestCase {
             XCTAssertNil(gate.resolve(activity: .externalOrUnknown, completed: true, hasError: false, handedOffToExternalApp: true))
         }
         XCTAssertEqual(dispatched, operators)
+    }
+
+    func testWeChatCompletedTrueBeforeAppSwitchWaitsForForegroundReturnThenAutoAdvances() {
+        // 真实微信 8.x 关键时序：
+        // t=0ms 用户点微信 -> itemForActivityType("com.tencent.xin.sharetimeline")
+        // t=80ms 微信扩展先触发 completionWithItemsHandler(completed: true, error: nil)，此时 appState 仍为 .active！
+        // t=200ms iOS 切往微信主客户端（willResignActive -> didEnterBackground），用户在微信里选群发图停留 15 秒
+        // t=15200ms 用户点左上角返回本 App（didBecomeActive）-> 必须立刻结算 .dispatched 并自动弹出第 2 家！
+        var session = ShareSessionCoordinator()
+        XCTAssertEqual(
+            session.recordActivitySelected(activityIdentifier: "com.tencent.xin.sharetimeline", appState: .active),
+            .none
+        )
+        XCTAssertEqual(
+            session.handleCompletion(activity: .externalOrUnknown, completed: true, hasError: false, appState: .active),
+            .armInlineSettleTimer,
+            "completed=true 在仍为 .active 时绝不能提前结算，必须先等短暂离屏窗口避免在跳微信前作废自动连发"
+        )
+        XCTAssertFalse(session.isFinished)
+
+        // 120ms 后 App 切入微信，必须取消内嵌定时器并无限期挂起等待回到前台
+        XCTAssertEqual(
+            session.handleWillResignActive(hasPresentedExtensionModal: false, didSheetAlreadyDismiss: true),
+            .cancelInlineSettleTimerAndAwaitForeground
+        )
+        XCTAssertEqual(
+            session.handleDidEnterBackground(hasPresentedExtensionModal: false, didSheetAlreadyDismiss: true),
+            .cancelInlineSettleTimerAndAwaitForeground
+        )
+        XCTAssertFalse(session.isFinished)
+        XCTAssertTrue(session.shouldSettleOnForegroundReturn)
+
+        // 15 秒后用户从微信切回本 App
+        XCTAssertEqual(
+            session.handleDidBecomeActive(),
+            .settleOnForegroundReturn(needsDelayForLateCompletion: false)
+        )
+        XCTAssertEqual(session.finalizeForegroundHandoff(), .commit(.dispatched))
+        XCTAssertTrue(session.isFinished)
+
+        // 自动连发状态机推进到第 2 家
+        let sourceID = UUID()
+        let allNames = ["航天驭星", "中科星图", "寰宇卫星", "天链测控"]
+        var auto = PassPlanAutoAdvanceState()
+        auto.arm(.init(targetOperator: "中科星图", useText: false, sourceID: sourceID, revision: 1, allNames: allNames))
+        let decision = auto.evaluate(
+            appState: .active,
+            isViewVisible: true,
+            autoAdvanceEnabled: true,
+            hasActiveShareSession: false,
+            isShareSheetBusy: false,
+            isReading: false,
+            hasBlockingModal: false,
+            currentSourceID: sourceID,
+            currentRevision: 1,
+            isTargetDispatched: false,
+            imageReady: true,
+            isRenderingImages: false
+        )
+        XCTAssertEqual(decision, .present(targetOperator: "中科星图", step: 2, total: 4, useText: false))
+        XCTAssertNil(auto.pending)
+    }
+
+    func testSlowWeChatLaunchAfterInlineSettleNeverTimesOutInBackgroundAndResumesOnForegroundReturn() {
+        // 极端慢冷启：微信在 inlineSettle 完成后才跳走进入后台并停留 30 秒，
+        // PassPlanAutoAdvanceState 在后台/.inactive 期间必须返回 .waitForForeground 且保留 pending，绝不能作废！
+        let sourceID = UUID()
+        let allNames = ["航天驭星", "中科星图", "寰宇卫星"]
+        var auto = PassPlanAutoAdvanceState()
+        auto.arm(.init(targetOperator: "中科星图", useText: false, sourceID: sourceID, revision: 3, allNames: allNames))
+
+        // 多次在后台/过渡态/旧面板忙碌态评估均不得清除 pending
+        for (state, activeShare, busy) in [
+            (ShareSessionCoordinator.AppState.inactive, false, false),
+            (.background, false, false),
+            (.active, true, false),
+            (.active, false, true),
+        ] {
+            let decision = auto.evaluate(
+                appState: state,
+                isViewVisible: true,
+                autoAdvanceEnabled: true,
+                hasActiveShareSession: activeShare,
+                isShareSheetBusy: busy,
+                isReading: false,
+                hasBlockingModal: false,
+                currentSourceID: sourceID,
+                currentRevision: 3,
+                isTargetDispatched: false,
+                imageReady: true,
+                isRenderingImages: false
+            )
+            XCTAssertEqual(decision, .waitForForeground)
+            XCTAssertEqual(auto.pending?.targetOperator, "中科星图", "后台或转场期间绝不能清除待发下一家")
+        }
+
+        // 图片尚在后台渲染中也保留挂载，待渲染完成即刻弹出
+        XCTAssertEqual(
+            auto.evaluate(
+                appState: .active,
+                isViewVisible: true,
+                autoAdvanceEnabled: true,
+                hasActiveShareSession: false,
+                isShareSheetBusy: false,
+                isReading: false,
+                hasBlockingModal: false,
+                currentSourceID: sourceID,
+                currentRevision: 3,
+                isTargetDispatched: false,
+                imageReady: false,
+                isRenderingImages: true
+            ),
+            .waitForForeground
+        )
+        XCTAssertNotNil(auto.pending)
+
+        // 30 秒后切回前台且图片就绪 -> 立刻弹出第 2 家
+        XCTAssertEqual(
+            auto.evaluate(
+                appState: .active,
+                isViewVisible: true,
+                autoAdvanceEnabled: true,
+                hasActiveShareSession: false,
+                isShareSheetBusy: false,
+                isReading: false,
+                hasBlockingModal: false,
+                currentSourceID: sourceID,
+                currentRevision: 3,
+                isTargetDispatched: false,
+                imageReady: true,
+                isRenderingImages: false
+            ),
+            .present(targetOperator: "中科星图", step: 2, total: 3, useText: false)
+        )
+    }
+
+    func testOutOfOrderBackgroundItemSelectionAndFullFourOperatorMixedWeChatChain() {
+        let sourceID = UUID()
+        let allNames = ["航天驭星", "中科星图", "寰宇卫星", "天链测控"]
+        var dispatched: [String] = []
+        var auto = PassPlanAutoAdvanceState()
+        var currentTarget: String? = allNames[0]
+
+        for round in 0..<allNames.count {
+            let op = currentTarget!
+            var session = ShareSessionCoordinator()
+            let outcome: ShareCompletionGate.Outcome
+            switch round {
+            case 0:
+                // 第 1 家：completed=true 抢在切后台之前到达
+                _ = session.recordActivitySelected(activityIdentifier: "com.tencent.xin.sharetimeline", appState: .active)
+                XCTAssertEqual(session.handleCompletion(activity: .externalOrUnknown, completed: true, hasError: false, appState: .active), .armInlineSettleTimer)
+                XCTAssertEqual(session.handleDidEnterBackground(hasPresentedExtensionModal: false, didSheetAlreadyDismiss: true), .cancelInlineSettleTimerAndAwaitForeground)
+                XCTAssertEqual(session.handleDidBecomeActive(), .settleOnForegroundReturn(needsDelayForLateCompletion: false))
+                guard case .commit(let o) = session.finalizeForegroundHandoff() else { return XCTFail("Expected commit") }
+                outcome = o
+            case 1:
+                // 第 2 家：itemForActivityType 在后台线程晚于 willResignActive 到达
+                XCTAssertEqual(session.handleWillResignActive(hasPresentedExtensionModal: false, didSheetAlreadyDismiss: false), .none)
+                XCTAssertEqual(session.recordActivitySelected(activityIdentifier: "com.tencent.xin.sharetimeline", appState: .background), .cancelInlineSettleTimerAndAwaitForeground)
+                XCTAssertEqual(session.handleDidBecomeActive(), .settleOnForegroundReturn(needsDelayForLateCompletion: true))
+                guard case .commit(let o) = session.finalizeForegroundHandoff() else { return XCTFail("Expected commit") }
+                outcome = o
+            case 2:
+                // 第 3 家：微信内嵌直接发完，全程留在本 App 前台
+                _ = session.recordActivitySelected(activityIdentifier: "com.tencent.xin.sharetimeline", appState: .active)
+                XCTAssertEqual(session.handleCompletion(activity: .externalOrUnknown, completed: false, hasError: false, appState: .active), .armInlineSettleTimer)
+                guard case .commit(let o) = session.handleInlineSettleElapsed(appState: .active) else { return XCTFail("Expected commit") }
+                outcome = o
+            default:
+                // 第 4 家：先退后台再收到后台回调，最后回到前台收口
+                _ = session.recordActivitySelected(activityIdentifier: "com.tencent.xin.sharetimeline", appState: .active)
+                XCTAssertEqual(session.handleDidEnterBackground(hasPresentedExtensionModal: true, didSheetAlreadyDismiss: false), .cancelInlineSettleTimerAndAwaitForeground)
+                XCTAssertEqual(session.handleCompletion(activity: .none, completed: false, hasError: true, appState: .background), .armInactiveReturnSafety)
+                XCTAssertEqual(session.handleDidBecomeActive(), .settleOnForegroundReturn(needsDelayForLateCompletion: false))
+                guard case .commit(let o) = session.finalizeForegroundHandoff() else { return XCTFail("Expected commit") }
+                outcome = o
+            }
+
+            XCTAssertEqual(outcome, .dispatched)
+            dispatched.append(op)
+            if let next = allNames.first(where: { !dispatched.contains($0) }) {
+                auto.arm(.init(targetOperator: next, useText: false, sourceID: sourceID, revision: 1, allNames: allNames))
+                let decision = auto.evaluate(
+                    appState: .active,
+                    isViewVisible: true,
+                    autoAdvanceEnabled: true,
+                    hasActiveShareSession: false,
+                    isShareSheetBusy: false,
+                    isReading: false,
+                    hasBlockingModal: false,
+                    currentSourceID: sourceID,
+                    currentRevision: 1,
+                    isTargetDispatched: false,
+                    imageReady: true,
+                    isRenderingImages: false
+                )
+                guard case .present(let presentedOp, let step, let total, _) = decision else {
+                    return XCTFail("Expected auto-advance to \(next)")
+                }
+                XCTAssertEqual(presentedOp, next)
+                XCTAssertEqual(step, round + 2)
+                XCTAssertEqual(total, 4)
+                currentTarget = presentedOp
+            } else {
+                currentTarget = nil
+            }
+        }
+        XCTAssertEqual(dispatched, allNames)
+    }
+
+    func testCancelAndLocalActionImmediatelyCancelWithoutAutoAdvance() {
+        var cancelSession = ShareSessionCoordinator()
+        XCTAssertEqual(
+            cancelSession.handleCompletion(activity: .none, completed: false, hasError: false, appState: .active),
+            .commit(.cancelled)
+        )
+
+        var localCopySession = ShareSessionCoordinator()
+        XCTAssertEqual(
+            localCopySession.recordActivitySelected(activityIdentifier: "com.apple.UIKit.activity.CopyToPasteboard", appState: .active),
+            .none
+        )
+        XCTAssertEqual(
+            localCopySession.handleCompletion(activity: .local, completed: true, hasError: false, appState: .active),
+            .commit(.cancelled)
+        )
+
+        let sourceID = UUID()
+        var auto = PassPlanAutoAdvanceState()
+        auto.arm(.init(targetOperator: "中科星图", useText: false, sourceID: sourceID, revision: 1, allNames: ["航天驭星", "中科星图"]))
+        // 切换成手动模式或弹出编辑页时立即取消自动连发
+        XCTAssertEqual(
+            auto.evaluate(
+                appState: .active,
+                isViewVisible: true,
+                autoAdvanceEnabled: false,
+                hasActiveShareSession: false,
+                isShareSheetBusy: false,
+                isReading: false,
+                hasBlockingModal: false,
+                currentSourceID: sourceID,
+                currentRevision: 1,
+                isTargetDispatched: false,
+                imageReady: true,
+                isRenderingImages: false
+            ),
+            .cancel
+        )
+        XCTAssertNil(auto.pending)
     }
 }

@@ -107,6 +107,26 @@ struct PassPlanBurstCameraView: View {
         }
     }
 
+    @ViewBuilder
+    private func burstAlbumPicker<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        if #available(iOS 17.0, *) {
+            PhotosPicker(
+                selection: $albumSelections,
+                maxSelectionCount: 12,
+                selectionBehavior: .ordered,
+                matching: .images,
+                label: label
+            )
+        } else {
+            PhotosPicker(
+                selection: $albumSelections,
+                maxSelectionCount: 12,
+                matching: .images,
+                label: label
+            )
+        }
+    }
+
     private var zoomStrip: some View {
         HStack(spacing: 10) {
             ForEach(controller.zoomPresets, id: \.self) { preset in
@@ -248,11 +268,7 @@ struct PassPlanBurstCameraView: View {
             }
 
             HStack(alignment: .center) {
-                PhotosPicker(
-                    selection: $albumSelections,
-                    maxSelectionCount: 12,
-                    matching: .images
-                ) {
+                burstAlbumPicker {
                     VStack(spacing: 4) {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.title3)

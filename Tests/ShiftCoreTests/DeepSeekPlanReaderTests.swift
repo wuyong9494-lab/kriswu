@@ -502,6 +502,80 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         XCTAssertEqual(result.rows[1].recognitionIssues, ["原图黄色警告：黄色提示"])
     }
 
+    func testBurstAutoDiscoversHeaderPageRemapsMissingNoColumnAndDedupsOverlapCleanly() async throws {
+        // 模拟用户从相册乱序勾选 2 张图：第 0 张无表头（续拍页），第 1 张带表头（含 No. 与 计划编号），
+        // 且第 0 张返回的表头省略了 No. 列导致列数少 1，并且含全角破折号与毫秒时间：
+        // readBurst 必须自动以第 1 张为表头锚点，按表头 remap 对齐列位，准确去重重叠行且零串列误报！
+        let images: [Data] = [
+            Data([0xFF, 0xD8, 0xFF, 0xE1, 0x11, 0x22, 0xFF, 0xD9]),
+            Data([0xFF, 0xD8, 0xFF, 0xE2, 0x33, 0x44, 0xFF, 0xD9])
+        ]
+        let ocrPage0Headerless = """
+        {"pages":[{"index":0,"text":"| P-2002 | 202 | 试验二号 | 密云－２ | ２０２６-１２-１６ ０９：１５：００.０００ | 2026-12-16 09:25:00 |\\n| P-2003 | 203 | 试验三号 | 三亚-1 | 2026-12-16 10:00:00 | 2026-12-16 10:10:00 |"}]}
+        """
+        let ocrPage1WithHeaders = """
+        {"pages":[{"index":0,"text":"| No. | 计划编号 | 圈号 | 卫星名称 | 地面站 | 数传开始时间 | 数传结束时间 |\\n| --- | --- | --- | --- | --- | --- | --- |\\n| 1 | P-2001 | 201 | 试验一号 | 喀什-1 | 2026-12-16 08:00:00 | 2026-12-16 08:10:00 |\\n| 2 | P-2002 | 202 | 试验二号 | 密云-2 | 2026-12-16 09:15:00 | 2026-12-16 09:25:00 |"}]}
+        """
+        let chatPage1 = """
+        {"complete":true,"row_count":2,"headers":["No.","计划编号","圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
+        "rows":[{"cells":["1","P-2001","201","试验一号","喀什-1","2026-12-16 08:00:00","2026-12-16 08:10:00"]},
+                {"cells":["2","P-2002","202","试验二号","密云-2","2026-12-16 09:15:00","2026-12-16 09:25:00"]}]}
+        """
+        // Page 0 omits "No." column -> 6 columns instead of 7, must remap cleanly to Page 1's 7-column anchor layout!
+        let chatPage0 = """
+        {"complete":true,"row_count":2,"headers":["计划编号","圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
+        "rows":[{"cells":["P-2002","202","试验二号","密云－２","２０２６-１２-１６ ０９：１５：００.０００","2026-12-16 09:25:00"]},
+                {"cells":["P-2003","203","试验三号","三亚-1","2026-12-16 10:00:00","2026-12-16 10:10:00"]}]}
+        """
+
+        final class PromptCheck: @unchecked Sendable {
+            private let lock = NSLock()
+            var sawAntiDedupRule = false
+            var sawCarriedHeadersOnPage0 = false
+            func mark(antiDedup: Bool, carried: Bool) {
+                lock.lock()
+                if antiDedup { sawAntiDedupRule = true }
+                if carried { sawCarriedHeadersOnPage0 = true }
+                lock.unlock()
+            }
+        }
+        let check = PromptCheck()
+
+        let result = try await DeepSeekPlanReader.readBurst(
+            imagesData: images,
+            visualImagesData: images,
+            apiKey: Self.key,
+            useOCR: true
+        ) { request in
+            if request.url?.absoluteString == "https://api.deepseek.com/v1/tools/ocr" {
+                let body = try XCTUnwrap(request.httpBody)
+                if body.range(of: images[0]) != nil {
+                    return (Data(ocrPage0Headerless.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+                } else {
+                    return (Data(ocrPage1WithHeaders.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+                }
+            } else {
+                let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+                let messages = payload?["messages"] as? [[String: Any]]
+                let content = messages?.first?["content"] as? [[String: Any]]
+                let prompt = content?.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String ?? ""
+                let isPage0 = prompt.contains("P-2003")
+                check.mark(
+                    antiDedup: prompt.contains("严禁自行去重或省略") && prompt.contains("纵向合并单元格"),
+                    carried: isPage0 && prompt.contains("[No. | 计划编号 | 圈号 | 卫星名称 | 地面站 | 数传开始时间 | 数传结束时间]")
+                )
+                return (try Self.body(isPage0 ? chatPage0 : chatPage1), Self.http(200))
+            }
+        }
+
+        XCTAssertTrue(check.sawAntiDedupRule)
+        XCTAssertTrue(check.sawCarriedHeadersOnPage0, "第 0 张无表头时必须自动以第 1 张表头作为锚点并回传给第 0 张")
+        XCTAssertEqual(result.rows.count, 3, "重叠行 P-2002 必须跨页去重为 1 条，最终保留 3 条不重复计划")
+        XCTAssertEqual(result.mergedDuplicateCount, 1)
+        XCTAssertEqual(Set(result.rows.map(\.orbit)), ["201", "202", "203"])
+        XCTAssertTrue(result.rows.allSatisfy { $0.recognitionIssues == nil }, "remap 对齐后不应产生误报待核对")
+    }
+
     private static func body(_ content: String, finish: String = "stop") throws -> Data {
         try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": ["content": content]]]])
     }
