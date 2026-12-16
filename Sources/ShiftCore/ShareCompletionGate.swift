@@ -55,17 +55,21 @@ public struct ShareCompletionGate: Sendable {
 
     /// 判定进入后台是否属于微信等外部 App 交接：
     /// - 一旦外部渠道已被点选或由系统回调确认，即便此前发生过 Apple 预热（Copy/SaveToCameraRoll）也必须认定为外部交接；
-    /// - 若分享面板上挂着子扩展界面，且不是本机文件/备忘录弹窗，同样按外部扩展交接处理。
+    /// - 若分享面板上挂着子扩展界面，或系统在跳外部 App 前已自动收起分享面板，且未点选本机文件/备忘录弹窗，同样按外部扩展交接处理。
     public static func shouldTreatBackgroundAsExternalHandoff(
         hasExternalSelection: Bool,
         externalConfirmedByCompletion: Bool,
         hasExplicitLocalModal: Bool,
-        hasPresentedExtensionModal: Bool
+        hasPresentedExtensionModal: Bool,
+        didSheetAlreadyDismiss: Bool = false
     ) -> Bool {
         if hasExternalSelection || externalConfirmedByCompletion {
             return true
         }
-        return hasPresentedExtensionModal && !hasExplicitLocalModal
+        if hasExplicitLocalModal {
+            return false
+        }
+        return hasPresentedExtensionModal || didSheetAlreadyDismiss
     }
 
     public enum Outcome: Equatable, Sendable {

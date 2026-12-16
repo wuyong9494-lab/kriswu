@@ -80,12 +80,15 @@ enum ActivityShare {
         let tracker = ActivityTracker()
         private(set) var isStartingPresentation = true
         private(set) var externalActivityConfirmedByCompletion = false
+        private(set) var didResignActiveAfterExternalSelection = false
         private(set) var didEnterBackgroundAfterExternalSelection = false
         private(set) var isFinished = false
+        private var resignObserver: NSObjectProtocol?
         private var bgObserver: NSObjectProtocol?
         private var fgObserver: NSObjectProtocol?
         private var settleTask: Task<Void, Never>?
         private var foregroundCleanupTask: Task<Void, Never>?
+        private var inactiveSafetyTask: Task<Void, Never>?
         weak var controller: UIActivityViewController?
 
         init(callback: @escaping @MainActor (ShareCompletionGate.Outcome) -> Void) {
@@ -102,6 +105,15 @@ enum ActivityShare {
 
         private func installLifecycleObservers() {
             guard bgObserver == nil else { return }
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleWillResignActive()
+                }
+            }
             bgObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification,
                 object: nil,
@@ -122,25 +134,48 @@ enum ActivityShare {
             }
         }
 
+        private func handleWillResignActive() {
+            guard !isFinished else { return }
+            let hasExternalIntent = ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+                hasExternalSelection: tracker.hasExternalSelection,
+                externalConfirmedByCompletion: externalActivityConfirmedByCompletion,
+                hasExplicitLocalModal: tracker.hasExplicitLocalModal,
+                hasPresentedExtensionModal: controller?.presentedViewController != nil,
+                didSheetAlreadyDismiss: controller != nil && controller?.presentingViewController == nil
+            )
+            guard hasExternalIntent else { return }
+            didResignActiveAfterExternalSelection = true
+            ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(4.0)
+        }
+
         private func handleDidEnterBackground() {
             guard !isFinished else { return }
-            // 仅当用户确实点选了微信等三方扩展（或非本机扩展子界面正挂在分享面板上）并切到外部 App 时记录标记；
+            // 仅当用户确实点选了微信等三方扩展（或非本机扩展子界面正挂在分享面板上，或系统已收起分享面板跳走）并切到外部 App 时记录标记；
             // 绝不在后台调用 dismiss 或提前修改页面状态，避免中断微信扩展交接或损坏 UIKit 转场栈。
             let hasExternalIntent = ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
                 hasExternalSelection: tracker.hasExternalSelection,
                 externalConfirmedByCompletion: externalActivityConfirmedByCompletion,
                 hasExplicitLocalModal: tracker.hasExplicitLocalModal,
-                hasPresentedExtensionModal: controller?.presentedViewController != nil
+                hasPresentedExtensionModal: controller?.presentedViewController != nil,
+                didSheetAlreadyDismiss: controller != nil && controller?.presentingViewController == nil
             )
             guard hasExternalIntent else { return }
+            didResignActiveAfterExternalSelection = true
             didEnterBackgroundAfterExternalSelection = true
-            ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
+            ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(4.0)
+        }
+
+        var shouldSettleOnForegroundReturn: Bool {
+            didEnterBackgroundAfterExternalSelection
+                || (didResignActiveAfterExternalSelection && externalActivityConfirmedByCompletion)
         }
 
         private func handleDidBecomeActive() {
-            guard !isFinished, didEnterBackgroundAfterExternalSelection else { return }
+            guard !isFinished, shouldSettleOnForegroundReturn else { return }
             guard foregroundCleanupTask == nil else { return }
-            ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
+            inactiveSafetyTask?.cancel()
+            inactiveSafetyTask = nil
+            ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(4.0)
             // 强引用 self：确保切回前台等待与收起残留面板期间会话绝不提前释放。
             foregroundCleanupTask = Task { @MainActor in
                 defer { self.foregroundCleanupTask = nil }
@@ -214,6 +249,18 @@ enum ActivityShare {
             }
         }
 
+        private func armInactiveReturnSafetyIfNeeded() {
+            guard inactiveSafetyTask == nil else { return }
+            inactiveSafetyTask = Task { @MainActor in
+                defer { self.inactiveSafetyTask = nil }
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !self.isFinished else { return }
+                if UIApplication.shared.applicationState == .active, self.shouldSettleOnForegroundReturn {
+                    self.handleDidBecomeActive()
+                }
+            }
+        }
+
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
             // 用户下拉关闭分享面板时的兜底收口（正常情况下 completionWithItemsHandler 会先到）。
             finish(activity: .none, completed: false, hasError: false)
@@ -242,7 +289,7 @@ enum ActivityShare {
                     externalActivityConfirmedByCompletion = true
                     tracker.recordExternalConfirmed()
                 }
-            } else if didEnterBackgroundAfterExternalSelection || tracker.hasExternalSelection {
+            } else if didEnterBackgroundAfterExternalSelection || didResignActiveAfterExternalSelection || tracker.hasExternalSelection {
                 effective = .externalOrUnknown
                 externalActivityConfirmedByCompletion = true
             } else {
@@ -255,20 +302,24 @@ enum ActivityShare {
                 return
             }
 
-            // 2) 若当前在后台（或正从微信切回前台过渡中），微信扩展在后台提前触发 completionWithItemsHandler 时
-            //    绝不提前卸载前台监听，保留到用户切回本 App 时由 handleDidBecomeActive 统一清理残留面板再结算，
-            //    确保回到页面时旧分享面板已彻底消失、可直接连发下一家。
+            // 2) 若当前在后台或正处于切往/切回微信的 .inactive 过渡态：
+            //    绝不提前结算或提前卸载前台监听，统一留到用户切回前台（handleDidBecomeActive）
+            //    清理完任何残留面板后再结算 .dispatched，确保回到页面即可稳稳自动衔接下一家。
             let state = UIApplication.shared.applicationState
-            if state == .background || (didEnterBackgroundAfterExternalSelection && state != .active) {
-                didEnterBackgroundAfterExternalSelection = true
+            if state != .active {
                 externalActivityConfirmedByCompletion = true
-                ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
+                didResignActiveAfterExternalSelection = true
+                if state == .background {
+                    didEnterBackgroundAfterExternalSelection = true
+                }
+                ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(4.0)
+                armInactiveReturnSafetyIfNeeded()
                 return
             }
 
             // 3) 当前已在前台且明确完成或已从外部 App 返回：立即结算为 .dispatched。
             if (completed && !hasError) || didEnterBackgroundAfterExternalSelection {
-                ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
+                ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(4.0)
                 commitFinish(
                     activity: .externalOrUnknown,
                     completed: completed,
@@ -279,28 +330,40 @@ enum ActivityShare {
             }
 
             // 4) 回调明确指出了三方扩展（或已确认点选过微信），但回报 completed=false 且当前仍在前台：
-            //    微信扩展跳转主客户端时，didEnterBackground 可能比 completionWithItemsHandler 晚 100~600ms；
-            //    强引用 self 等待最多 600ms：
-            //    - 若期间切到后台 -> 交给 didBecomeActive 清理残留面板并结算 .dispatched；
+            //    微信扩展跳转主客户端时，willResignActive/didEnterBackground 可能比 completionWithItemsHandler 晚 100~1000ms；
+            //    强引用 self 等待最多 1000ms：
+            //    - 若期间离开前台（.inactive / .background）-> 交给 didBecomeActive 清理残留面板并结算 .dispatched；
             //    - 若始终留在前台且无错误 -> 微信 8.x 内嵌发完常返回 completed=false, error=nil，按内嵌完成结算 .dispatched
-            //      立即推进到下一家（若实际没发，顶部/底部「没发出？撤回」一键可回退）；
-            //    - 若有错误 -> 交界面温和确认（.unconfirmedExternal）。
+            //      立即推进到下一家（若实际没发，底部「没发出？撤回」一键可回退）；
+            //    - 若有错误 -> 交界面底部栏直接提供「已发完，发下一家 / 重发」快速确认（.unconfirmedExternal）。
             guard settleTask == nil else { return }
             settleTask = Task { @MainActor in
                 defer { self.settleTask = nil }
-                for _ in 0..<6 {
+                for _ in 0..<10 {
                     if self.isFinished { return }
-                    if self.didEnterBackgroundAfterExternalSelection || UIApplication.shared.applicationState == .background {
-                        self.didEnterBackgroundAfterExternalSelection = true
-                        ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
+                    let currentState = UIApplication.shared.applicationState
+                    if self.didEnterBackgroundAfterExternalSelection || currentState != .active {
+                        self.externalActivityConfirmedByCompletion = true
+                        self.didResignActiveAfterExternalSelection = true
+                        if currentState == .background {
+                            self.didEnterBackgroundAfterExternalSelection = true
+                        }
+                        ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(4.0)
+                        self.armInactiveReturnSafetyIfNeeded()
                         return
                     }
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
                 guard !self.isFinished else { return }
-                if self.didEnterBackgroundAfterExternalSelection || UIApplication.shared.applicationState == .background {
-                    self.didEnterBackgroundAfterExternalSelection = true
-                    ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(3.0)
+                let finalState = UIApplication.shared.applicationState
+                if self.didEnterBackgroundAfterExternalSelection || finalState != .active {
+                    self.externalActivityConfirmedByCompletion = true
+                    self.didResignActiveAfterExternalSelection = true
+                    if finalState == .background {
+                        self.didEnterBackgroundAfterExternalSelection = true
+                    }
+                    ActivityShare.suppressForegroundRefreshUntil = Date().addingTimeInterval(4.0)
+                    self.armInactiveReturnSafetyIfNeeded()
                     return
                 }
                 self.commitFinish(
@@ -330,6 +393,8 @@ enum ActivityShare {
             settleTask = nil
             foregroundCleanupTask?.cancel()
             foregroundCleanupTask = nil
+            inactiveSafetyTask?.cancel()
+            inactiveSafetyTask = nil
             cleanupObservers()
             if ActivityShare.activeSession === self {
                 ActivityShare.activeSession = nil
@@ -338,6 +403,10 @@ enum ActivityShare {
         }
 
         private func cleanupObservers() {
+            if let resignObserver {
+                NotificationCenter.default.removeObserver(resignObserver)
+                self.resignObserver = nil
+            }
             if let bgObserver {
                 NotificationCenter.default.removeObserver(bgObserver)
                 self.bgObserver = nil
@@ -359,6 +428,26 @@ enum ActivityShare {
               !stale.isBeingDismissed,
               let presenter = stale.presentingViewController else { return }
         presenter.dismiss(animated: false)
+    }
+
+    /// 等待 App 回到前台活跃态、上一分享会话彻底收尾且无任何转场动画后再自动弹出下一家。
+    @MainActor
+    static func waitUntilForegroundAndIdle(maxWaitMs: Int = 2500) async -> Bool {
+        let maxSteps = max(1, maxWaitMs / 50)
+        var waited = 0
+        while waited < maxSteps, !Task.isCancelled {
+            if UIApplication.shared.applicationState == .active, !hasActiveSession {
+                if let stale = presentedActivityController(), !stale.isBeingPresented {
+                    await dismissCleanly(stale)
+                }
+                if !isBusy {
+                    return true
+                }
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            waited += 1
+        }
+        return UIApplication.shared.applicationState == .active && !hasActiveSession && !isBusy
     }
 
     /// 兼容既有布尔接口：仅明确完成或成功跳转外部 App 交接时返回 true。
@@ -384,7 +473,7 @@ enum ActivityShare {
             } else if existing.isStartingPresentation || existing.controller?.presentingViewController != nil {
                 completion(.cancelled)
                 return
-            } else if existing.didEnterBackgroundAfterExternalSelection && UIApplication.shared.applicationState == .active {
+            } else if existing.shouldSettleOnForegroundReturn && UIApplication.shared.applicationState == .active {
                 existing.completeBackgroundHandoffNow()
             } else {
                 existing.forceCancelIfOrphaned()

@@ -32,6 +32,8 @@ enum DS {
     enum Palette {
         /// 主题色：跟随设置里选的颜色（默认跟随系统）
         static var accent: Color { AccentTheme.current.color }
+        /// 实心主按钮底色（与纯白文字在所有主题色下均保持高对比度）
+        static var accentFill: Color { AccentTheme.current.buttonFill }
         static var accentSoft: Color { AccentTheme.current.color.opacity(0.14) }
         static let success = Color(light: 0x22A06B, dark: 0x4CC38A)
         static let warning = Color(light: 0xE5900B, dark: 0xF5B342)
@@ -146,14 +148,23 @@ extension Color {
         self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? ui(dark) : ui(light) })
     }
 
-    /// 和另一种颜色按比例混合
+    /// 和另一种颜色按比例混合（按当前深色/浅色 trait 动态解析，绝不会在深色模式下错取浅色底值）
     func blended(with other: Color, _ amount: CGFloat) -> Color {
-        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
-        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
-        UIColor(self).getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
-        UIColor(other).getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        let base = UIColor(self)
+        let mix = UIColor(other)
         let t = min(max(amount, 0), 1)
-        return Color(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, opacity: a1 + (a2 - a1) * t)
+        return Color(uiColor: UIColor { traits in
+            var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+            var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+            base.resolvedColor(with: traits).getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+            mix.resolvedColor(with: traits).getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+            return UIColor(
+                red: r1 + (r2 - r1) * t,
+                green: g1 + (g2 - g1) * t,
+                blue: b1 + (b2 - b1) * t,
+                alpha: a1 + (a2 - a1) * t
+            )
+        })
     }
 }
 
@@ -455,8 +466,8 @@ private struct DSButtonBody: View {
                         .fill(
                             LinearGradient(
                                 colors: scheme == .dark
-                                    ? [DS.Palette.accent.blended(with: .white, 0.08), DS.Palette.accent.blended(with: .black, 0.12)]
-                                    : [DS.Palette.accent.opacity(0.92), DS.Palette.accent],
+                                    ? [DS.Palette.accentFill.blended(with: .white, 0.06), DS.Palette.accentFill.blended(with: .black, 0.14)]
+                                    : [DS.Palette.accentFill.blended(with: .white, 0.04), DS.Palette.accentFill],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -464,14 +475,14 @@ private struct DSButtonBody: View {
                         .overlay(
                             shape.strokeBorder(
                                 LinearGradient(
-                                    colors: [Color.white.opacity(scheme == .dark ? 0.28 : 0.20), Color.white.opacity(0.04)],
+                                    colors: [Color.white.opacity(scheme == .dark ? 0.24 : 0.18), Color.white.opacity(0.04)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
                                 lineWidth: 0.85
                             )
                         )
-                        .shadow(color: DS.Palette.accent.opacity(scheme == .dark ? 0.22 : 0.24), radius: configuration.isPressed ? 3 : 8, y: 3)
+                        .shadow(color: DS.Palette.accentFill.opacity(scheme == .dark ? 0.22 : 0.24), radius: configuration.isPressed ? 3 : 8, y: 3)
                 case .destructive:
                     shape
                         .fill(DS.Palette.danger)

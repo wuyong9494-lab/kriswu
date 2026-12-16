@@ -56,6 +56,21 @@ enum AccentTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .purple: return Color(light: 0x8E4EC6, dark: 0xB57BEE)
         }
     }
+
+    /// 实心主按钮 / 高亮胶囊底色：深浅色模式下均与纯白文字保持 ≥ 4.5:1 对比度，
+    /// 避免切换青碧/暖橙/松绿/靛蓝等亮色主题后白字发虚看不清。
+    var buttonFill: Color {
+        switch self {
+        case .system: return Color(light: 0x0066CC, dark: 0x0A66D6)
+        case .indigo: return Color(light: 0x4651B8, dark: 0x4E5AC4)
+        case .blue: return Color(light: 0x1D5BD6, dark: 0x2563EB)
+        case .teal: return Color(light: 0x0A7A85, dark: 0x0D7D88)
+        case .green: return Color(light: 0x187D52, dark: 0x1B8558)
+        case .orange: return Color(light: 0xC25906, dark: 0xC95E08)
+        case .pink: return Color(light: 0xBA2D64, dark: 0xC4336C)
+        case .purple: return Color(light: 0x733AA8, dark: 0x7D42B5)
+        }
+    }
 }
 
 /// 所有设置和数据都存在 state.json 的一层里（键名就是字段名，从来没变过，旧存档照样能读）。
