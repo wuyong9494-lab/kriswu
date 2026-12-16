@@ -160,17 +160,21 @@ struct TaskChecklistCard: View {
     }
 }
 
-// MARK: - 本周全员排班矩阵（左列姓名吸顶固定 + 岗位筛选 + 点击跳转 + 按需懒渲染分享）
+// MARK: - 本周全员排班矩阵（左列美化姓名卡 + 一屏全周/宽格切换 + 岗位筛选 + 点击跳转 + 按需懒渲染分享）
 
 struct WeekRosterView: View {
     @EnvironmentObject private var store: AppStore
     @State private var weekOffset = 0
     @State private var postFilter: DayRosterView.PostFilter = .all
+    @AppStorage("weekRoster.fitAllDays") private var fitAllDays = true
     @State private var selectedMember: String?
     @State private var editingDay: DayKey?
     @State private var viewingRosterDay: DayKey?
     @State private var shareImageURL: URL?
     @State private var showingShareSheet = false
+
+    private let matrixOuterPadding: CGFloat = 10
+    private let matrixCardPadding: CGFloat = 8
 
     private var days: [DayKey] { Period.week(of: .today, offset: weekOffset) }
 
@@ -187,75 +191,94 @@ struct WeekRosterView: View {
         let days = self.days
         let names = filteredNames(days: days)
 
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: DS.Space.m) {
-                PeriodPager(
-                    caption: weekCaption,
-                    title: "\(days[0].month)/\(days[0].day) – \(days[6].month)/\(days[6].day)",
-                    back: { withAnimation(DS.Motion.spring) { weekOffset -= 1 } },
-                    forward: { withAnimation(DS.Motion.spring) { weekOffset += 1 } }
-                )
-                .padding(.horizontal, DS.Space.m)
+        GeometryReader { proxy in
+            let matrixInnerWidth = max(280, proxy.size.width - (matrixOuterPadding + matrixCardPadding) * 2)
 
-                ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    PeriodPager(
+                        caption: weekCaption,
+                        title: "\(days[0].month)/\(days[0].day) – \(days[6].month)/\(days[6].day)",
+                        back: { withAnimation(DS.Motion.spring) { weekOffset -= 1 } },
+                        forward: { withAnimation(DS.Motion.spring) { weekOffset += 1 } }
+                    )
+                    .padding(.horizontal, DS.Space.m)
+
                     HStack(spacing: 8) {
-                        ForEach(DayRosterView.PostFilter.allCases) { item in
-                            let active = postFilter == item
-                            Button {
-                                Haptics.select()
-                                withAnimation(DS.Motion.snappy) { postFilter = item }
-                            } label: {
-                                Text(item.rawValue)
-                                    .font(.caption.weight(active ? .bold : .medium))
-                                    .padding(.horizontal, 12)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(DayRosterView.PostFilter.allCases) { item in
+                                    let active = postFilter == item
+                                    Button {
+                                        Haptics.select()
+                                        withAnimation(DS.Motion.snappy) { postFilter = item }
+                                    } label: {
+                                        Text(item.rawValue)
+                                            .font(.caption.weight(active ? .bold : .medium))
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 6)
+                                            .background(active ? DS.Palette.accentFill : DS.Palette.cardSurface, in: Capsule())
+                                            .overlay(
+                                                Capsule().strokeBorder(
+                                                    active ? Color.clear : DS.Palette.hairline,
+                                                    lineWidth: 0.75
+                                                )
+                                            )
+                                            .foregroundStyle(active ? Color.white : Color.primary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                if weekOffset != 0 {
+                                    Button("回到本周") {
+                                        Haptics.tap()
+                                        withAnimation(DS.Motion.spring) { weekOffset = 0 }
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(active ? DS.Palette.accent : DS.Palette.cardSurface, in: Capsule())
-                                    .foregroundStyle(active ? Color.white : Color.primary)
+                                    .background(DS.Palette.accentSoft, in: Capsule())
+                                    .foregroundStyle(DS.Palette.accent)
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            .buttonStyle(.plain)
+                            .padding(.leading, DS.Space.m)
+                            .padding(.trailing, 4)
                         }
-                        if weekOffset != 0 {
-                            Button("回到本周") {
-                                Haptics.tap()
-                                withAnimation(DS.Motion.spring) { weekOffset = 0 }
-                            }
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(DS.Palette.accentSoft, in: Capsule())
-                            .foregroundStyle(DS.Palette.accent)
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, DS.Space.m)
-                }
 
-                if names.isEmpty {
-                    AppEmptyStateCard(
-                        icon: "tablecells",
-                        title: "本周暂无匹配排班",
-                        message: "切换周次或选择「全部」岗位查看全员矩阵。"
-                    )
-                    .padding(.horizontal, DS.Space.m)
-                } else {
-                    StickyWeekMatrix(
-                        days: days,
-                        names: names,
-                        onTapMember: { selectedMember = $0 },
-                        onTapCell: { member, day in
-                            if let member, store.isMe(member) {
-                                editingDay = day
-                            } else {
-                                viewingRosterDay = day
+                        layoutModeToggle
+                            .padding(.trailing, DS.Space.m)
+                    }
+
+                    if names.isEmpty {
+                        AppEmptyStateCard(
+                            icon: "tablecells",
+                            title: "本周暂无匹配排班",
+                            message: "切换周次或选择「全部」岗位查看全员矩阵。"
+                        )
+                        .padding(.horizontal, DS.Space.m)
+                    } else {
+                        StickyWeekMatrix(
+                            days: days,
+                            names: names,
+                            availableWidth: matrixInnerWidth,
+                            fitAllDays: fitAllDays,
+                            onTapMember: { selectedMember = $0 },
+                            onTapCell: { member, day in
+                                if let member, store.isMe(member) {
+                                    editingDay = day
+                                } else {
+                                    viewingRosterDay = day
+                                }
                             }
-                        }
-                    )
-                    .card(padding: DS.Space.s)
-                    .padding(.horizontal, DS.Space.m)
-                    .padding(.bottom, DS.Space.l)
+                        )
+                        .card(padding: matrixCardPadding)
+                        .padding(.horizontal, matrixOuterPadding)
+                        .padding(.bottom, DS.Space.l)
+                    }
                 }
+                .padding(.top, DS.Space.xs)
             }
-            .padding(.top, DS.Space.xs)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .appBackground()
         .navigationTitle("本周全员")
@@ -283,6 +306,37 @@ struct WeekRosterView: View {
                 .disabled(names.isEmpty)
             }
         }
+    }
+
+    private var layoutModeToggle: some View {
+        HStack(spacing: 2) {
+            layoutModeButton(title: "全周", isSelected: fitAllDays) {
+                guard !fitAllDays else { return }
+                Haptics.select()
+                withAnimation(DS.Motion.snappy) { fitAllDays = true }
+            }
+            layoutModeButton(title: "宽格", isSelected: !fitAllDays) {
+                guard fitAllDays else { return }
+                Haptics.select()
+                withAnimation(DS.Motion.snappy) { fitAllDays = false }
+            }
+        }
+        .padding(2)
+        .background(DS.Palette.cardSurface, in: Capsule())
+        .overlay(Capsule().strokeBorder(DS.Palette.hairline, lineWidth: 0.75))
+    }
+
+    private func layoutModeButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: isSelected ? .bold : .medium, design: .rounded))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .background(isSelected ? DS.Palette.accentFill : Color.clear, in: Capsule())
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title == "全周" ? "一屏显示全周" : "宽格横向滑动")
     }
 
     private func filteredNames(days: [DayKey]) -> [String] {
@@ -340,98 +394,302 @@ struct WeekRosterView: View {
     }
 }
 
-/// 左列固定人名 + 右侧 7 天横向平滑滚动矩阵（点人名看个人排班，点自己那行看个人详情，点同事或表头日期看当天全员分工）
+/// 左列固定美化姓名卡 + 右侧 7 天自适应全屏 / 宽格横向滚动矩阵
+/// （点人名看个人排班，点自己那行看个人详情，点同事或表头日期看当天全员分工）
 private struct StickyWeekMatrix: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.colorScheme) private var scheme
     let days: [DayKey]
     let names: [String]
+    let availableWidth: CGFloat
+    let fitAllDays: Bool
     let onTapMember: (String) -> Void
     let onTapCell: (String?, DayKey) -> Void
 
-    private let rowHeight: CGFloat = 36
-    private let headerHeight: CGFloat = 36
-    private let nameColWidth: CGFloat = 70
-    private let cellWidth: CGFloat = 62
+    private let rowHeight: CGFloat = 38
+    private let headerHeight: CGFloat = 38
+    private let rowSpacing: CGFloat = 4
+    private let dividerSidePadding: CGFloat = 4
+    private let minCompactCellWidth: CGFloat = 33
+    private let wideCellWidth: CGFloat = 64
+
+    private struct LayoutMetrics {
+        let nameColWidth: CGFloat
+        let avatarSize: CGFloat
+        let colSpacing: CGFloat
+        let cellWidth: CGFloat
+        let needsHorizontalScroll: Bool
+        let isCompact: Bool
+    }
+
+    private var metrics: LayoutMetrics {
+        let nameColWidth: CGFloat
+        let avatarSize: CGFloat
+        if availableWidth >= 520 {
+            nameColWidth = 104
+            avatarSize = 22
+        } else if availableWidth >= 384 {
+            nameColWidth = 82
+            avatarSize = 20
+        } else if availableWidth >= 350 {
+            nameColWidth = 76
+            avatarSize = 19
+        } else {
+            nameColWidth = 74
+            avatarSize = 18
+        }
+
+        let dayCount = max(days.count, 1)
+        let daysAreaWidth = max(120, availableWidth - nameColWidth - dividerSidePadding * 2)
+
+        if fitAllDays {
+            let colSpacing: CGFloat = availableWidth >= 520 ? 4 : (availableWidth >= 384 ? 3 : 2.5)
+            let totalGaps = colSpacing * CGFloat(max(dayCount - 1, 0))
+            let rawFitWidth = (daysAreaWidth - totalGaps) / CGFloat(dayCount)
+            let flooredFitWidth = floor(rawFitWidth * 2) / 2
+            let needsScroll = flooredFitWidth < minCompactCellWidth
+            let cellWidth = needsScroll ? minCompactCellWidth : flooredFitWidth
+            return LayoutMetrics(
+                nameColWidth: nameColWidth,
+                avatarSize: avatarSize,
+                colSpacing: colSpacing,
+                cellWidth: cellWidth,
+                needsHorizontalScroll: needsScroll,
+                isCompact: cellWidth < 50
+            )
+        } else {
+            let colSpacing: CGFloat = 4
+            let totalGaps = colSpacing * CGFloat(max(dayCount - 1, 0))
+            let wideTotal = wideCellWidth * CGFloat(dayCount) + totalGaps
+            let cellWidth: CGFloat
+            let needsScroll: Bool
+            if wideTotal <= daysAreaWidth {
+                cellWidth = floor(((daysAreaWidth - totalGaps) / CGFloat(dayCount)) * 2) / 2
+                needsScroll = false
+            } else {
+                cellWidth = wideCellWidth
+                needsScroll = true
+            }
+            return LayoutMetrics(
+                nameColWidth: nameColWidth,
+                avatarSize: avatarSize,
+                colSpacing: colSpacing,
+                cellWidth: cellWidth,
+                needsHorizontalScroll: needsScroll,
+                isCompact: false
+            )
+        }
+    }
 
     var body: some View {
         let today = DayKey.today
+        let m = metrics
+        let indexedNames = Array(names.enumerated())
+
         HStack(alignment: .top, spacing: 0) {
-            // 左侧固定姓名列
-            LazyVStack(alignment: .leading, spacing: DS.Space.xxs) {
-                Text("人员")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: nameColWidth, height: headerHeight, alignment: .leading)
-                ForEach(names, id: \.self) { name in
-                    let isMe = store.isMe(name)
+            // 左侧固定美化姓名列（显式锁死宽度，防止 LazyVStack 在 HStack 中贪婪占满半屏）
+            LazyVStack(alignment: .leading, spacing: rowSpacing) {
+                HStack(spacing: 4) {
+                    Text("成员")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                    Text("\(names.count)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(DS.Palette.accent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(DS.Palette.accentSoft, in: Capsule())
+                }
+                .padding(.leading, 4)
+                .frame(width: m.nameColWidth, height: headerHeight, alignment: .leading)
+
+                ForEach(indexedNames, id: \.element) { idx, name in
+                    memberRowButton(name: name, rowIndex: idx, metrics: m)
+                }
+            }
+            .frame(width: m.nameColWidth, alignment: .leading)
+            .padding(.trailing, dividerSidePadding)
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(DS.Palette.hairline)
+                    .frame(width: 0.75)
+            }
+
+            // 右侧 7 天排班区（默认一屏展示完整 7 天，宽格模式或超窄屏下可平滑横滑）
+            if m.needsHorizontalScroll {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    daysMatrixGrid(today: today, indexedNames: indexedNames, metrics: m)
+                        .padding(.leading, dividerSidePadding)
+                        .padding(.bottom, 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                daysMatrixGrid(today: today, indexedNames: indexedNames, metrics: m)
+                    .padding(.leading, dividerSidePadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func memberRowButton(name: String, rowIndex: Int, metrics m: LayoutMetrics) -> some View {
+        let isMe = store.isMe(name)
+        let surname = String(name.prefix(1))
+        let badgeTint = isMe ? DS.Palette.accentFill : DS.Palette.vivid(for: name)
+        let rowTileFill: Color = {
+            if isMe {
+                return DS.Palette.accent.opacity(scheme == .dark ? 0.16 : 0.11)
+            }
+            return DS.Palette.surfaceSunken.opacity(rowIndex.isMultiple(of: 2) ? 0.95 : 0.45)
+        }()
+        let rowTileBorder: Color = isMe
+            ? DS.Palette.accent.opacity(scheme == .dark ? 0.42 : 0.28)
+            : DS.Palette.hairline.opacity(scheme == .dark ? 0.72 : 0.6)
+
+        return Button {
+            Haptics.tap()
+            onTapMember(name)
+        } label: {
+            HStack(spacing: m.avatarSize >= 20 ? 5 : 4) {
+                ZStack {
+                    if isMe {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [badgeTint, badgeTint.opacity(0.84)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.6))
+                    } else {
+                        Circle()
+                            .fill(badgeTint.opacity(scheme == .dark ? 0.22 : 0.14))
+                            .overlay(
+                                Circle().strokeBorder(
+                                    badgeTint.opacity(scheme == .dark ? 0.44 : 0.28),
+                                    lineWidth: 0.65
+                                )
+                            )
+                    }
+                    Text(surname)
+                        .font(.system(size: m.avatarSize >= 20 ? 10.5 : 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(isMe ? Color.white : badgeTint)
+                }
+                .frame(width: m.avatarSize, height: m.avatarSize)
+
+                Text(name)
+                    .font(.system(size: m.nameColWidth >= 82 ? 12.5 : 12, weight: isMe ? .bold : .semibold, design: .rounded))
+                    .foregroundStyle(isMe ? DS.Palette.accent : Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.76)
+                    .allowsTightening(true)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+            .frame(width: m.nameColWidth, height: rowHeight, alignment: .leading)
+            .background(rowTileFill, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous)
+                    .strokeBorder(rowTileBorder, lineWidth: isMe ? 0.85 : 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name)，查看个人排班")
+    }
+
+    private func daysMatrixGrid(today: DayKey, indexedNames: [(offset: Int, element: String)], metrics m: LayoutMetrics) -> some View {
+        LazyVStack(alignment: .leading, spacing: rowSpacing) {
+            HStack(spacing: m.colSpacing) {
+                ForEach(days, id: \.self) { d in
+                    let isToday = d == today
+                    let isHoliday = ChinaHolidays.isHoliday(d)
                     Button {
                         Haptics.tap()
-                        onTapMember(name)
+                        onTapCell(nil, d)
                     } label: {
-                        HStack(spacing: 4) {
-                            Text(name)
-                                .font(DS.Font.caption.weight(isMe ? .bold : .semibold))
-                                .foregroundStyle(isMe ? DS.Palette.accent : Color.primary)
+                        VStack(spacing: 1) {
+                            Text(d.weekdayText)
+                                .font(.system(size: m.isCompact ? 9.5 : 10.5, weight: .medium, design: .rounded))
+                                .opacity(isToday ? 0.92 : 0.78)
+                            Text("\(d.month)/\(d.day)")
+                                .font(.system(size: m.isCompact ? 10.5 : 11.5, weight: .bold, design: .rounded).monospacedDigit())
                                 .lineLimit(1)
-                            Spacer(minLength: 0)
+                                .minimumScaleFactor(0.78)
                         }
-                        .frame(width: nameColWidth, height: rowHeight, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 1.5)
+                        .frame(width: m.cellWidth, height: headerHeight)
+                        .background(
+                            isToday ? DS.Palette.accentFill : Color.clear,
+                            in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous)
+                        )
+                        .foregroundStyle(
+                            isToday
+                                ? Color.white
+                                : (isHoliday ? DS.Palette.danger : Color.primary)
+                        )
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.trailing, 4)
-            .overlay(alignment: .trailing) {
-                Rectangle().fill(DS.Palette.hairline).frame(width: 0.75)
-            }
 
-            // 右侧 7 天可横滑列
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: DS.Space.xxs) {
-                    HStack(spacing: DS.Space.xxs) {
-                        ForEach(days, id: \.self) { d in
-                            Button {
-                                Haptics.tap()
-                                onTapCell(nil, d)
-                            } label: {
-                                VStack(spacing: 0) {
-                                    Text(d.weekdayText).font(.caption2)
-                                    Text("\(d.month)/\(d.day)").font(.caption.bold())
-                                }
-                                .frame(width: cellWidth, height: headerHeight)
-                                .background(d == today ? DS.Palette.accentSoft : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .foregroundStyle(d == today ? DS.Palette.accent : (ChinaHolidays.isHoliday(d) ? DS.Palette.danger : Color.primary))
+            ForEach(indexedNames, id: \.element) { idx, name in
+                let isMe = store.isMe(name)
+                HStack(spacing: m.colSpacing) {
+                    ForEach(days, id: \.self) { d in
+                        let isToday = d == today
+                        let raw = store.roster[name]?[d]
+                        let type = raw.flatMap(store.matcher.match)
+                        let shiftColor = type.map { Color(hex: $0.colorHex) }
+                        let cellBackground: Color = {
+                            if let shiftColor {
+                                return shiftColor.opacity(scheme == .dark ? 0.24 : 0.19)
                             }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                            if isToday {
+                                return DS.Palette.accent.opacity(scheme == .dark ? 0.08 : 0.06)
+                            }
+                            if isMe {
+                                return DS.Palette.accent.opacity(scheme == .dark ? 0.05 : 0.04)
+                            }
+                            return DS.Palette.surfaceSunken.opacity(idx.isMultiple(of: 2) ? 0.95 : 0.58)
+                        }()
+                        let cellBorder: Color = {
+                            if let shiftColor {
+                                return shiftColor.opacity(scheme == .dark ? 0.36 : 0.24)
+                            }
+                            if isToday {
+                                return DS.Palette.accent.opacity(scheme == .dark ? 0.22 : 0.16)
+                            }
+                            return Color.clear
+                        }()
 
-                    ForEach(names, id: \.self) { name in
-                        HStack(spacing: DS.Space.xxs) {
-                            ForEach(days, id: \.self) { d in
-                                let raw = store.roster[name]?[d]
-                                let type = raw.flatMap(store.matcher.match)
-                                Button {
-                                    Haptics.tap()
-                                    onTapCell(name, d)
-                                } label: {
-                                    Text(raw.map(store.matcher.displayName) ?? "")
-                                        .font(DS.Font.caption)
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(2)
-                                        .minimumScaleFactor(0.7)
-                                        .frame(width: cellWidth, height: rowHeight)
-                                        .background((type.map { Color(hex: $0.colorHex) } ?? DS.Palette.surfaceSunken).opacity(type == nil ? 1 : 0.22),
-                                                    in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
+                        Button {
+                            Haptics.tap()
+                            onTapCell(name, d)
+                        } label: {
+                            Text(raw.map(store.matcher.displayName) ?? "")
+                                .font(.system(
+                                    size: m.isCompact ? (m.cellWidth >= 40 ? 11 : 10.5) : 12,
+                                    weight: .medium,
+                                    design: .rounded
+                                ))
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .minimumScaleFactor(m.isCompact ? 0.65 : 0.75)
+                                .allowsTightening(true)
+                                .padding(.horizontal, m.isCompact ? 2 : 3)
+                                .frame(width: m.cellWidth, height: rowHeight)
+                                .background(cellBackground, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous)
+                                        .strokeBorder(cellBorder, lineWidth: 0.5)
+                                )
                         }
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.leading, 6)
             }
         }
     }
@@ -444,32 +702,86 @@ private struct WeekTableSnapshot: View {
     let names: [String]
 
     var body: some View {
+        let today = DayKey.today
+        let indexedNames = Array(names.enumerated())
+
         Grid(horizontalSpacing: 4, verticalSpacing: 4) {
             GridRow {
-                Text("").frame(width: 64)
+                HStack(spacing: 4) {
+                    Text("成员")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                    Text("\(names.count)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(DS.Palette.accent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(DS.Palette.accentSoft, in: Capsule())
+                }
+                .frame(width: 86, alignment: .leading)
+
                 ForEach(days, id: \.self) { d in
-                    VStack(spacing: 0) {
-                        Text(d.weekdayText).font(.caption2)
-                        Text("\(d.month)/\(d.day)").font(.caption.bold())
+                    let isToday = d == today
+                    VStack(spacing: 1) {
+                        Text(d.weekdayText)
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                        Text("\(d.month)/\(d.day)")
+                            .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
                     }
-                    .frame(width: 58)
-                    .foregroundStyle(ChinaHolidays.isHoliday(d) ? Color.red : Color.primary)
+                    .frame(width: 58, height: 34)
+                    .background(isToday ? DS.Palette.accentFill : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .foregroundStyle(isToday ? Color.white : (ChinaHolidays.isHoliday(d) ? Color.red : Color.primary))
                 }
             }
-            ForEach(names, id: \.self) { name in
+
+            ForEach(indexedNames, id: \.element) { idx, name in
+                let isMe = store.isMe(name)
+                let surname = String(name.prefix(1))
+                let badgeTint = isMe ? DS.Palette.accentFill : DS.Palette.vivid(for: name)
                 GridRow {
-                    Text(name).font(DS.Font.caption.weight(.semibold)).lineLimit(1).frame(width: 64, alignment: .leading)
-                        .foregroundStyle(store.isMe(name) ? Color.accentColor : Color.primary)
+                    HStack(spacing: 5) {
+                        ZStack {
+                            Circle()
+                                .fill(isMe ? badgeTint : badgeTint.opacity(0.16))
+                            Text(surname)
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(isMe ? Color.white : badgeTint)
+                        }
+                        .frame(width: 19, height: 19)
+
+                        Text(name)
+                            .font(.system(size: 12, weight: isMe ? .bold : .semibold, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .foregroundStyle(isMe ? DS.Palette.accent : Color.primary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(width: 86, height: 34, alignment: .leading)
+                    .background(
+                        isMe ? DS.Palette.accent.opacity(0.11) : Color.black.opacity(idx.isMultiple(of: 2) ? 0.045 : 0.02),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+
                     ForEach(days, id: \.self) { d in
                         let raw = store.roster[name]?[d]
                         let type = raw.flatMap(store.matcher.match)
+                        let shiftColor = type.map { Color(hex: $0.colorHex) }
                         Text(raw.map(store.matcher.displayName) ?? "")
                             .font(DS.Font.caption)
+                            .multilineTextAlignment(.center)
                             .lineLimit(2)
                             .minimumScaleFactor(0.7)
-                            .frame(width: 58, height: 32)
-                            .background((type.map { Color(hex: $0.colorHex) } ?? Color.gray.opacity(0.1)).opacity(type == nil ? 1 : 0.22),
-                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .padding(.horizontal, 2)
+                            .frame(width: 58, height: 34)
+                            .background(
+                                (shiftColor?.opacity(0.20) ?? Color.black.opacity(idx.isMultiple(of: 2) ? 0.045 : 0.025)),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(shiftColor?.opacity(0.28) ?? Color.clear, lineWidth: 0.5)
+                            )
                     }
                 }
             }
