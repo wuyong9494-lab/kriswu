@@ -1941,9 +1941,14 @@ final class DuelCascadeurCharacterInstance {
             outward = simd_normalize(outward)
             let rightAxis = simd_normalize(simd_cross(armDir, outward))
             let orthoUp = simd_normalize(simd_cross(outward, rightAxis))
-            let mountPos = (forearmL != nil && handPos != nil)
-                ? (anchorPos + (handPos! - anchorPos) * 0.48 + outward * 0.105)
-                : (anchorPos + outward * 0.105)
+            let outwardOffset: SIMD3<Float> = outward * Float(0.105)
+            let mountPos: SIMD3<Float>
+            if forearmL != nil, let handPos {
+                let forearmSpan: SIMD3<Float> = (handPos - anchorPos) * Float(0.48)
+                mountPos = anchorPos + forearmSpan + outwardOffset
+            } else {
+                mountPos = anchorPos + outwardOffset
+            }
 
             let basisInContainer = simd_float4x4(
                 SIMD4<Float>(rightAxis.x, rightAxis.y, rightAxis.z, 0),
