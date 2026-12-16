@@ -2631,7 +2631,7 @@ private struct PassPlanRowCardBody: View, Equatable {
     let model: Model
     let stripData: Data?
 
-    static func == (lhs: PassPlanRowCardBody, rhs: PassPlanRowCardBody) -> Bool {
+    nonisolated static func == (lhs: PassPlanRowCardBody, rhs: PassPlanRowCardBody) -> Bool {
         lhs.model == rhs.model
     }
 
