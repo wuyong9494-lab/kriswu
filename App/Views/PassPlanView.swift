@@ -954,7 +954,29 @@ struct PassPlanView: View {
                 selectionBehavior: .ordered,
                 matching: .images
             ) {
-                albumPickerLabel
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
+                        Spacer()
+                    }
+                    Text("从相册选图")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Text("支持单张或按顺序连选多张")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(DS.Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                        .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+                )
             }
         } else {
             PhotosPicker(
@@ -962,35 +984,31 @@ struct PassPlanView: View {
                 maxSelectionCount: 12,
                 matching: .images
             ) {
-                albumPickerLabel
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
+                        Spacer()
+                    }
+                    Text("从相册选图")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Text("支持单张或按顺序连选多张")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(DS.Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                        .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+                )
             }
         }
-    }
-
-    private var albumPickerLabel: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(DS.Palette.accent)
-                Spacer()
-            }
-            Text("从相册选图")
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.primary)
-            Text("支持单张或按顺序连选多张")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-        }
-        .padding(DS.Space.s)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
-                .strokeBorder(DS.Palette.hairline, lineWidth: 1)
-        )
     }
 
     private func secondaryActionPill(title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {

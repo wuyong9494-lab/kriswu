@@ -707,85 +707,102 @@ private struct WeekTableSnapshot: View {
 
         Grid(horizontalSpacing: 4, verticalSpacing: 4) {
             GridRow {
-                HStack(spacing: 4) {
-                    Text("成员")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                    Text("\(names.count)")
-                        .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(DS.Palette.accent)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(DS.Palette.accentSoft, in: Capsule())
-                }
-                .frame(width: 86, alignment: .leading)
-
+                headerCorner
                 ForEach(days, id: \.self) { d in
-                    let isToday = d == today
-                    VStack(spacing: 1) {
-                        Text(d.weekdayText)
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                        Text("\(d.month)/\(d.day)")
-                            .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
-                    }
-                    .frame(width: 58, height: 34)
-                    .background(isToday ? DS.Palette.accentFill : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .foregroundStyle(isToday ? Color.white : (ChinaHolidays.isHoliday(d) ? Color.red : Color.primary))
+                    dayHeaderCell(d, isToday: d == today)
                 }
             }
 
             ForEach(indexedNames, id: \.element) { idx, name in
-                let isMe = store.isMe(name)
-                let surname = String(name.prefix(1))
-                let badgeTint = isMe ? DS.Palette.accentFill : DS.Palette.vivid(for: name)
                 GridRow {
-                    HStack(spacing: 5) {
-                        ZStack {
-                            Circle()
-                                .fill(isMe ? badgeTint : badgeTint.opacity(0.16))
-                            Text(surname)
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundStyle(isMe ? Color.white : badgeTint)
-                        }
-                        .frame(width: 19, height: 19)
-
-                        Text(name)
-                            .font(.system(size: 12, weight: isMe ? .bold : .semibold, design: .rounded))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .foregroundStyle(isMe ? DS.Palette.accent : Color.primary)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 5)
-                    .frame(width: 86, height: 34, alignment: .leading)
-                    .background(
-                        isMe ? DS.Palette.accent.opacity(0.11) : Color.black.opacity(idx.isMultiple(of: 2) ? 0.045 : 0.02),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-
+                    memberNameCell(name: name, rowIndex: idx)
                     ForEach(days, id: \.self) { d in
-                        let raw = store.roster[name]?[d]
-                        let type = raw.flatMap(store.matcher.match)
-                        let shiftColor = type.map { Color(hex: $0.colorHex) }
-                        Text(raw.map(store.matcher.displayName) ?? "")
-                            .font(DS.Font.caption)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.7)
-                            .padding(.horizontal, 2)
-                            .frame(width: 58, height: 34)
-                            .background(
-                                (shiftColor?.opacity(0.20) ?? Color.black.opacity(idx.isMultiple(of: 2) ? 0.045 : 0.025)),
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(shiftColor?.opacity(0.28) ?? Color.clear, lineWidth: 0.5)
-                            )
+                        shiftCell(name: name, day: d, rowIndex: idx)
                     }
                 }
             }
         }
+    }
+
+    private var headerCorner: some View {
+        HStack(spacing: 4) {
+            Text("成员")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.secondary)
+            Text("\(names.count)")
+                .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(DS.Palette.accent)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(DS.Palette.accentSoft, in: Capsule())
+        }
+        .frame(width: 86, alignment: .leading)
+    }
+
+    private func dayHeaderCell(_ d: DayKey, isToday: Bool) -> some View {
+        let fgColor: Color = isToday ? .white : (ChinaHolidays.isHoliday(d) ? .red : .primary)
+        let bgColor: Color = isToday ? DS.Palette.accentFill : .clear
+        return VStack(spacing: 1) {
+            Text(d.weekdayText)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+            Text("\(d.month)/\(d.day)")
+                .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+        }
+        .frame(width: 58, height: 34)
+        .background(bgColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .foregroundStyle(fgColor)
+    }
+
+    private func memberNameCell(name: String, rowIndex: Int) -> some View {
+        let isMe = store.isMe(name)
+        let surname = String(name.prefix(1))
+        let badgeTint = isMe ? DS.Palette.accentFill : DS.Palette.vivid(for: name)
+        let tileBg: Color = isMe
+            ? DS.Palette.accent.opacity(0.11)
+            : Color.black.opacity(rowIndex.isMultiple(of: 2) ? 0.045 : 0.02)
+
+        return HStack(spacing: 5) {
+            ZStack {
+                Circle()
+                    .fill(isMe ? badgeTint : badgeTint.opacity(0.16))
+                Text(surname)
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundStyle(isMe ? Color.white : badgeTint)
+            }
+            .frame(width: 19, height: 19)
+
+            Text(name)
+                .font(.system(size: 12, weight: isMe ? .bold : .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(isMe ? DS.Palette.accent : Color.primary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 5)
+        .frame(width: 86, height: 34, alignment: .leading)
+        .background(tileBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func shiftCell(name: String, day: DayKey, rowIndex: Int) -> some View {
+        let raw = store.roster[name]?[day]
+        let type = raw.flatMap(store.matcher.match)
+        let shiftColor = type.map { Color(hex: $0.colorHex) }
+        let bgColor: Color = shiftColor?.opacity(0.20)
+            ?? Color.black.opacity(rowIndex.isMultiple(of: 2) ? 0.045 : 0.025)
+        let borderColor: Color = shiftColor?.opacity(0.28) ?? .clear
+
+        return Text(raw.map(store.matcher.displayName) ?? "")
+            .font(DS.Font.caption)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 2)
+            .frame(width: 58, height: 34)
+            .background(bgColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: 0.5)
+            )
     }
 }
 
