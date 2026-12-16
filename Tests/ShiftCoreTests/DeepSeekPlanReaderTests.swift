@@ -248,6 +248,154 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         XCTAssertEqual(result.rows.count, 1)
     }
 
+    func testExtractAnchorHeadersFromOCRHandlesMarkdownAndHTMLTables() {
+        let md = """
+        今日数传计划
+        | 圈号 | 卫星ID | 卫星名称 | 地面站 | 数传开始时间 | 数传结束时间 | 状态 |
+        | --- | --- | --- | --- | --- | --- | --- |
+        | 201 | 0BO1 | 试验一号 | 喀什-1 | 2026-11-23 09:06:12 | 2026-11-23 09:16:12 | 待执行 |
+        """
+        XCTAssertEqual(
+            DeepSeekPlanReader.extractAnchorHeadersFromOCR(md),
+            ["圈号", "卫星ID", "卫星名称", "地面站", "数传开始时间", "数传结束时间", "状态"]
+        )
+
+        let html = """
+        <table>
+          <tr><th>卫星名称</th><th>地面站</th><th>数传开始时间</th><th>创建时间</th></tr>
+          <tr><td>试验二号</td><td>密云-2</td><td>2026-11-23 10:00:00</td><td>2026-11-22 18:00:00</td></tr>
+        </table>
+        """
+        XCTAssertEqual(
+            DeepSeekPlanReader.extractAnchorHeadersFromOCR(html),
+            ["卫星名称", "地面站", "数传开始时间", "创建时间"]
+        )
+
+        let irrelevant = "| 姓名 | 班次 | 备注 |\n| --- | --- | --- |\n| 张三 | 白班 | 无 |"
+        XCTAssertNil(DeepSeekPlanReader.extractAnchorHeadersFromOCR(irrelevant))
+    }
+
+    func testParallelFourPageBurstUsesCompactVisualImagesFastNonThinkingAndDeduplicates() async throws {
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var ocrCalls = 0
+            var chatCalls = 0
+            var fastNonThinkingCount = 0
+            var carriedHeaderPrompts = 0
+            var visualPayloadsMatched = 0
+            var progressStages: [String] = []
+
+            func recordOCR() { lock.lock(); ocrCalls += 1; lock.unlock() }
+            func recordChat(fast: Bool, carried: Bool, visualMatched: Bool) {
+                lock.lock()
+                chatCalls += 1
+                if fast { fastNonThinkingCount += 1 }
+                if carried { carriedHeaderPrompts += 1 }
+                if visualMatched { visualPayloadsMatched += 1 }
+                lock.unlock()
+            }
+            func recordProgress(_ stage: String) {
+                lock.lock()
+                progressStages.append(stage)
+                lock.unlock()
+            }
+        }
+
+        let recorder = Recorder()
+        // 4 distinct OCR JPEGs and 4 distinct compact visual JPEGs
+        let ocrImages: [Data] = (0..<4).map { Data([0xFF, 0xD8, 0xFF, UInt8(0xE0 + $0), 0xAA, 0xBB, 0xFF, 0xD9]) }
+        let visualImages: [Data] = (0..<4).map { Data([0xFF, 0xD8, 0xFF, UInt8(0xD0 + $0), 0xFF, 0xD9]) }
+        let visualBase64Set = Set(visualImages.map { "data:image/jpeg;base64,\($0.base64EncodedString())" })
+
+        let page0OCR = """
+        {"pages":[{"index":0,"text":"| 圈号 | 卫星名称 | 地面站 | 数传开始时间 | 数传结束时间 |\\n| --- | --- | --- | --- | --- |\\n| 101 | 试验一号 | 喀什-1 | 2026-11-24 08:00:00 | 2026-11-24 08:10:00 |\\n| 102 | 试验一号 | 密云-2 | 2026-11-24 09:00:00 | 2026-11-24 09:10:00 |"}]}
+        """
+        let pageOtherOCR: [Int: String] = [
+            1: """
+            {"pages":[{"index":0,"text":"| 102 | 试验一号 | 密云-2 | 2026-11-24 09:00:00 | 2026-11-24 09:10:00 |\\n| 103 | 试验二号 | 三亚-1 | 2026-11-24 10:00:00 | 2026-11-24 10:10:00 |"}]}
+            """,
+            2: """
+            {"pages":[{"index":0,"text":"| 104 | 试验二号 | 喀什-1 | 2026-11-24 11:00:00 | 2026-11-24 11:10:00 |"}]}
+            """,
+            3: """
+            {"pages":[{"index":0,"text":"| 105 | 试验三号 | 密云-2 | 2026-11-24 12:00:00 | 2026-11-24 12:10:00 |"}]}
+            """
+        ]
+
+        let pageChatTables: [String: String] = [
+            "101": """
+            {"complete":true,"row_count":2,"headers":["圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
+            "rows":[{"cells":["101","试验一号","喀什-1","2026-11-24 08:00:00","2026-11-24 08:10:00"]},
+                    {"cells":["102","试验一号","密云-2","2026-11-24 09:00:00","2026-11-24 09:10:00"]}]}
+            """,
+            "103": """
+            {"complete":true,"row_count":2,"headers":["圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
+            "rows":[{"cells":["102","试验一号","密云-2","2026-11-24 09:00:00","2026-11-24 09:10:00"]},
+                    {"cells":["103","试验二号","三亚-1","2026-11-24 10:00:00","2026-11-24 10:10:00"]}]}
+            """,
+            "104": """
+            {"complete":true,"row_count":1,"headers":["圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
+            "rows":[{"cells":["104","试验二号","喀什-1","2026-11-24 11:00:00","2026-11-24 11:10:00"]}]}
+            """,
+            "105": """
+            {"complete":true,"row_count":1,"headers":["圈号","卫星名称","地面站","数传开始时间","数传结束时间"],
+            "rows":[{"cells":["105","试验三号","密云-2","2026-11-24 12:00:00","2026-11-24 12:10:00"]}]}
+            """
+        ]
+
+        let result = try await DeepSeekPlanReader.readBurst(
+            imagesData: ocrImages,
+            visualImagesData: visualImages,
+            apiKey: Self.key,
+            knownStations: ["喀什", "密云", "三亚"],
+            useOCR: true,
+            onProgress: { stage in
+                recorder.recordProgress(stage)
+            }
+        ) { request in
+            if request.url?.absoluteString == "https://api.deepseek.com/v1/tools/ocr" {
+                recorder.recordOCR()
+                let body = try XCTUnwrap(request.httpBody)
+                if body.range(of: ocrImages[0]) != nil {
+                    return (Data(page0OCR.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+                } else if body.range(of: ocrImages[1]) != nil {
+                    return (Data(pageOtherOCR[1]!.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+                } else if body.range(of: ocrImages[2]) != nil {
+                    return (Data(pageOtherOCR[2]!.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+                } else {
+                    return (Data(pageOtherOCR[3]!.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+                }
+            } else {
+                let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+                let thinkingType = (payload?["thinking"] as? [String: String])?["type"]
+                let temp = payload?["temperature"] as? Double
+                let fast = (thinkingType == "disabled" && temp == 0.0)
+                let messages = payload?["messages"] as? [[String: Any]]
+                let content = messages?.first?["content"] as? [[String: Any]]
+                let prompt = content?.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String ?? ""
+                let imageURL = (content?.first(where: { ($0["type"] as? String) == "image_url" })?["image_url"] as? [String: String])?["url"] ?? ""
+                let carried = prompt.contains("请沿用第一张照片的表头列顺序")
+                recorder.recordChat(fast: fast, carried: carried, visualMatched: visualBase64Set.contains(imageURL))
+
+                let tableJSON: String
+                if prompt.contains("| 101 |") { tableJSON = pageChatTables["101"]! }
+                else if prompt.contains("| 103 |") { tableJSON = pageChatTables["103"]! }
+                else if prompt.contains("| 104 |") { tableJSON = pageChatTables["104"]! }
+                else { tableJSON = pageChatTables["105"]! }
+                return (try Self.body(tableJSON), Self.http(200))
+            }
+        }
+
+        XCTAssertEqual(recorder.ocrCalls, 4)
+        XCTAssertEqual(recorder.chatCalls, 4)
+        XCTAssertEqual(recorder.fastNonThinkingCount, 4, "All OCR-backed burst pages must use fast non-thinking mode")
+        XCTAssertEqual(recorder.carriedHeaderPrompts, 3, "Pages 1..3 must receive carried headers from Page 0 OCR")
+        XCTAssertEqual(recorder.visualPayloadsMatched, 4, "Stage 2 chat calls must send compact visual images, not huge OCR originals")
+        XCTAssertFalse(recorder.progressStages.isEmpty)
+        // Row 102 appeared on both Page 0 and Page 1 and must be deduplicated -> 5 unique rows total in capture order
+        XCTAssertEqual(result.rows.map(\.orbit), ["101", "102", "103", "104", "105"])
+    }
+
     private static func body(_ content: String, finish: String = "stop") throws -> Data {
         try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": ["content": content]]]])
     }

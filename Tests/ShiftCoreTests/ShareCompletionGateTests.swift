@@ -126,4 +126,35 @@ final class ShareCompletionGateTests: XCTestCase {
             .cancelled
         )
     }
+
+    func testBackgroundImmediateDismissIgnoresLateCompletionCallback() {
+        // 跳微信切后台时立即无动画关闭当前站面板并结算 .dispatched；
+        // 随后系统/扩展迟到的 completionWithItemsHandler（无论 completed=false/error 或 completed=true）必须返回 nil，绝不重弹或跳两家。
+        var gate = ShareCompletionGate()
+        XCTAssertEqual(
+            gate.resolve(
+                activity: .externalOrUnknown,
+                completed: false,
+                hasError: false,
+                handedOffToExternalApp: true
+            ),
+            .dispatched
+        )
+        XCTAssertNil(
+            gate.resolve(
+                activity: .externalOrUnknown,
+                completed: false,
+                hasError: true,
+                handedOffToExternalApp: false
+            )
+        )
+        XCTAssertNil(
+            gate.resolve(
+                activity: .none,
+                completed: false,
+                hasError: false,
+                handedOffToExternalApp: false
+            )
+        )
+    }
 }

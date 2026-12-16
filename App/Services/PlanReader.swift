@@ -94,118 +94,267 @@ enum PlanReader {
         }
     }
 
+    private final class SendableCIContext: @unchecked Sendable {
+        static let shared = SendableCIContext()
+        let context = CIContext(options: [.cacheIntermediates: false])
+    }
+
+    private struct SendableImageBox: @unchecked Sendable {
+        let image: UIImage
+    }
+
+    private struct PageOCRPayload: Sendable {
+        let page: Int
+        let picture: CGImage
+        let readings: [[PassPlan.TextBox]]
+        let table: PassPlan.Reading?
+    }
+
+    private struct PageFinalPayload: Sendable {
+        let page: Int
+        let rows: [PassPlanRow]
+        let found: PassPlan.Layout
+        let pageHasOwnHeader: Bool
+        let header: PassPlan.Region?
+        let strips: [PassPlan.Region: Data]
+    }
+
     /// 几张照片（计划长、往下翻着拍的）→ 合成一份。第一张要拍到表头；后面几张没拍到表头的，按前一张的列分。
     /// 网页上的表、电脑上打开的导出 Excel 都行：拍到什么表头，发出去的表就是什么表头。
     /// rules：运营商对照表（站名开头给文字识别当词库）
     static func read(pages images: [UIImage], rules: [PassPlan.OperatorRule] = [],
-                     settings: Settings = .standard) async throws -> PassPlan.Reading {
+                     settings: Settings = .standard,
+                     includeOriginalStrips: Bool = true,
+                     onProgress: (@Sendable (String) async -> Void)? = nil) async throws -> PassPlan.Reading {
+        try Task.checkCancellation()
         let words = PassPlan.vocabulary(rules)
-        var burstPages: [PassPlanBurstEngine.PageInput] = []
+        let totalPages = images.count
+        guard totalPages > 0 else { throw Failure.noText }
+
+        // Stage A: Upright + Vision OCR + iOS 26 Table OCR (independent across pages -> bounded concurrency = 2)
+        if totalPages > 1 {
+            await onProgress?("正在并行离线识字（0/\(totalPages) 张）…")
+        }
+        let imageBoxes = images.map(SendableImageBox.init)
+        var ocrPayloads = Array<PageOCRPayload?>(repeating: nil, count: totalPages)
+        let ocrConcurrency = min(2, totalPages)
+        var completedOCR = 0
+        try await withThrowingTaskGroup(of: PageOCRPayload?.self) { group in
+            var nextIndex = 0
+            for _ in 0..<ocrConcurrency {
+                let page = nextIndex
+                nextIndex += 1
+                let box = imageBoxes[page]
+                group.addTask {
+                    try Task.checkCancellation()
+                    guard let picture = upright(box.image) else { return nil }
+                    let pageTrace = Trace(settings.diagnostics, "page\(page).ocr", "size=\(picture.width)x\(picture.height)")
+                    defer { pageTrace.end() }
+                    let readings = try await boxes(of: picture, words: words, settings: settings)
+                    var table: PassPlan.Reading? = nil
+                    if #available(iOS 26.0, *), settings.tables {
+                        table = await tableReading(in: picture, words: words, settings: settings)
+                    }
+                    return PageOCRPayload(page: page, picture: picture, readings: readings, table: table)
+                }
+            }
+            while let payload = try await group.next() {
+                if let payload {
+                    ocrPayloads[payload.page] = payload
+                }
+                completedOCR += 1
+                if totalPages > 1 {
+                    await onProgress?("正在并行离线识字（\(completedOCR)/\(totalPages) 张）…")
+                }
+                if nextIndex < totalPages {
+                    let page = nextIndex
+                    nextIndex += 1
+                    let box = imageBoxes[page]
+                    group.addTask {
+                        try Task.checkCancellation()
+                        guard let picture = upright(box.image) else { return nil }
+                        let pageTrace = Trace(settings.diagnostics, "page\(page).ocr", "size=\(picture.width)x\(picture.height)")
+                        defer { pageTrace.end() }
+                        let readings = try await boxes(of: picture, words: words, settings: settings)
+                        var table: PassPlan.Reading? = nil
+                        if #available(iOS 26.0, *), settings.tables {
+                            table = await tableReading(in: picture, words: words, settings: settings)
+                        }
+                        return PageOCRPayload(page: page, picture: picture, readings: readings, table: table)
+                    }
+                }
+            }
+        }
+        try Task.checkCancellation()
+
+        // Stage B (lightweight CPU, strictly ordered by page): parse passes & carry column positions forward
+        struct ParsedPage: Sendable {
+            let page: Int
+            let picture: CGImage
+            let result: PassPlan.Reading
+            let pageReadings: [PassPlan.Reading]
+            let found: PassPlan.Layout
+            let pageHasOwnHeader: Bool
+            let table: PassPlan.Reading?
+        }
+
         var sawText = false
-        /// 发出去的表用的列：第一张认出表头的那张的
-        var layout: PassPlan.Layout?
         /// 没拍到表头的照片按这个分列（照片里的左右位置）
         var positions: PassPlan.Layout?
-        /// 发原图用：表头那一条，和每一条从照片上裁下来扶正的图
-        var header: PassPlan.Region?
-        var strips: [PassPlan.Region: Data] = [:]
-        for (page, image) in images.enumerated() {
-            guard let picture = upright(image) else { continue }
-            let pageTrace = Trace(settings.diagnostics, "page\(page)", "size=\(picture.width)x\(picture.height)")
-            defer { pageTrace.end() }
-            // 几种认法依次认，控制同时运行的 Vision 请求数量，再把各遍结果逐行核对
-            let readings = try await boxes(of: picture, words: words, settings: settings)
+        var parsedPages: [ParsedPage] = []
+        var firstHeaderPage: Int? = nil
+
+        for page in 0..<totalPages {
+            guard let payload = ocrPayloads[page] else { continue }
+            let readings = payload.readings
             sawText = sawText || readings.contains { !$0.isEmpty }
             let parseTrace = Trace(settings.diagnostics, "parse\(page)", "readings=\(readings.count)")
             if settings.diagnostics {
                 let unshared = readings.map { PassPlan.read($0, fallback: positions) }
                 print("OCRPARSES|page=\(page)|unsharedRows=\(unshared.map { $0.rows.count })|headers=\(unshared.map { $0.header != nil })")
             }
-            // 同一张照片的各轮共用像素坐标；某轮漏掉表头时，先借用本页其他轮读到的布局。
-            // 只有整页都没有表头才沿用上一页，避免有文字的整轮结果因缺表头被丢弃。
             let pageReadings = PassPlan.readPasses(readings, fallback: positions, rules: rules)
             parseTrace.end("rows=\(pageReadings.map { $0.rows.count })|headers=\(pageReadings.map { $0.header != nil })")
             let combineTrace = Trace(settings.diagnostics, "combine\(page)", "readings=\(pageReadings.count)")
             var result = PassPlan.combine(pageReadings, rules: rules)
             combineTrace.end("rows=\(result.rows.count)")
-            // 缺损的结束时间或两个完整时间冲突时，仅复识对应的结束格。
-            // 已有有效候选时必须与其一致；补回缺损格也必须完整读出日期和秒，不能推算。
-            if let found = result.layout {
-                let candidates = PassPlan.endTimeRereadCandidates(result, from: pageReadings)
-                result.rows = await rereadEndTimes(result.rows, candidates: candidates, layout: found,
-                                                   in: picture, settings: settings)
-            }
-            // 连拍时取景可能变了：本页重新拍到表头，就用本页的列位置继续向下读。
-            // 只接受带几何表头的布局；系统表格识别的 x 是列号（0、1、2…），不能拿来分照片里的列。
+
             let geometric: PassPlan.Reading? = result.header != nil ? result : pageReadings.filter { $0.header != nil }
                 .max { PassPlan.score($0, rules: rules) < PassPlan.score($1, rules: rules) }
             let pageHasOwnHeader = (geometric?.header != nil) || (result.header != nil)
             if let latest = geometric?.layout { positions = PassPlanBurstEngine.sanitizedLayout(latest) }
-            // 补救后的轮次可能读出更多行、成为合并底稿；原图表头仍取本页真实识别到的区域。
             if result.header == nil { result.header = geometric?.header }
-            // iOS 26 起系统还能直接按格子认表格：按位置拼的什么都没拼出来就用它（没有原图）；
-            // 拼出来了就核对站名；唯一对应且原格也为空时补圈号，保留人工核对提示。
-            if #available(iOS 26.0, *), settings.tables, let table = await tableReading(in: picture, words: words, settings: settings) {
+
+            if let table = payload.table {
                 sawText = sawText || !table.rows.isEmpty
                 if result.rows.isEmpty {
                     result = table
-                } else {
-                    let adoptTrace = Trace(settings.diagnostics, "tableMerge\(page)", "rows=\(result.rows.count)|tableRows=\(table.rows.count)")
-                    let emptyOrbits = result.rows.filter { $0.orbit.isEmpty }.count
-                    result.rows = PassPlan.adoptPhotoTable(result.rows, from: table.rows, layout: result.layout, rules: rules)
-                    let restoredOrbits = emptyOrbits - result.rows.filter { $0.orbit.isEmpty }.count
-                    adoptTrace.end("rows=\(result.rows.count)|orbitRestored=\(restoredOrbits)")
                 }
             }
             guard let rawFound = result.layout else { continue }
             let found = PassPlanBurstEngine.sanitizedLayout(rawFound)
-            for i in result.rows.indices { result.rows[i].region?.page = page }
-            result.rows = await rereadStations(result.rows, layout: found, in: picture, rules: rules, words: words, settings: settings)
-            result.rows = await rereadRowMarkers(result.rows, layout: found, in: picture, settings: settings)
-            if found.columns.contains(.status) {
-                for i in result.rows.indices where !PassPlan.isExcludedFromSending(result.rows[i])
-                    && result.rows[i].status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    // 空白读数无法证明它不是 test；人工对照原图保存后可解除这项识别疑问。
-                    let issue = "状态没认出来，请核对原图是否为 test"
-                    if !(result.rows[i].recognitionIssues ?? []).contains(issue) {
-                        result.rows[i].recognitionIssues = (result.rows[i].recognitionIssues ?? []) + [issue]
+            if firstHeaderPage == nil && result.header != nil {
+                firstHeaderPage = page
+            }
+            parsedPages.append(ParsedPage(
+                page: page,
+                picture: payload.picture,
+                result: result,
+                pageReadings: pageReadings,
+                found: found,
+                pageHasOwnHeader: pageHasOwnHeader,
+                table: payload.table
+            ))
+        }
+
+        // Stage C: Cell-level verification & optional original strip cropping (bounded concurrency = 2 across pages)
+        if totalPages > 1 && !parsedPages.isEmpty {
+            await onProgress?("正在核对站名、时间与编号（0/\(parsedPages.count) 张）…")
+        }
+        var finalized = Array<PageFinalPayload?>(repeating: nil, count: totalPages)
+        let verifyConcurrency = min(2, max(1, parsedPages.count))
+        var verifiedCount = 0
+        let chosenHeaderPage = firstHeaderPage
+        try await withThrowingTaskGroup(of: PageFinalPayload.self) { group in
+            var cursor = 0
+            func enqueue(_ item: ParsedPage) {
+                group.addTask {
+                    try Task.checkCancellation()
+                    let page = item.page
+                    let picture = item.picture
+                    var result = item.result
+                    let found = item.found
+
+                    let candidates = PassPlan.endTimeRereadCandidates(result, from: item.pageReadings)
+                    result.rows = await rereadEndTimes(result.rows, candidates: candidates, layout: found,
+                                                       in: picture, settings: settings)
+
+                    if let table = item.table, !result.rows.isEmpty, result.rows != table.rows {
+                        let adoptTrace = Trace(settings.diagnostics, "tableMerge\(page)", "rows=\(result.rows.count)|tableRows=\(table.rows.count)")
+                        let emptyOrbits = result.rows.filter { $0.orbit.isEmpty }.count
+                        result.rows = PassPlan.adoptPhotoTable(result.rows, from: table.rows, layout: result.layout, rules: rules)
+                        let restoredOrbits = emptyOrbits - result.rows.filter { $0.orbit.isEmpty }.count
+                        adoptTrace.end("rows=\(result.rows.count)|orbitRestored=\(restoredOrbits)")
                     }
+
+                    for i in result.rows.indices { result.rows[i].region?.page = page }
+                    result.rows = await rereadStations(result.rows, layout: found, in: picture, rules: rules, words: words, settings: settings)
+                    result.rows = await rereadRowMarkers(result.rows, layout: found, in: picture, settings: settings)
+                    if found.columns.contains(.status) {
+                        for i in result.rows.indices where !PassPlan.isExcludedFromSending(result.rows[i])
+                            && result.rows[i].status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            let issue = "状态没认出来，请核对原图是否为 test"
+                            if !(result.rows[i].recognitionIssues ?? []).contains(issue) {
+                                result.rows[i].recognitionIssues = (result.rows[i].recognitionIssues ?? []) + [issue]
+                            }
+                        }
+                    }
+                    result.rows = await reviewIdentifiers(result.rows, layout: found, in: picture, rules: rules, settings: settings)
+                    for i in result.rows.indices {
+                        let row = result.rows[i]
+                        guard !PassPlan.isExcludedFromSending(row),
+                              let column = identifierColumn(for: row, layout: found),
+                              let field = found.slots[column].column else { continue }
+                        result.rows[i] = PassPlan.requiringPhotoIdentifierReview(row, column: field)
+                    }
+                    result.rows = PassPlan.boundedRegions(result.rows)
+                    result.header?.page = page
+                    let pageHeader = (chosenHeaderPage == page) ? result.header : nil
+                    var pageStrips: [PassPlan.Region: Data] = [:]
+                    if includeOriginalStrips {
+                        let regions = result.rows.compactMap(\.region) + (pageHeader.map { [$0] } ?? [])
+                        pageStrips = await cut(regions, from: picture, diagnostics: settings.diagnostics)
+                    }
+                    return PageFinalPayload(
+                        page: page,
+                        rows: result.rows,
+                        found: found,
+                        pageHasOwnHeader: item.pageHasOwnHeader,
+                        header: pageHeader,
+                        strips: pageStrips
+                    )
                 }
             }
-            // 编号即使格式合法也可能把 0/C、1/L、5/6 读错。用原格的英文无纠错读数核对，
-            // 只为当前可发送的记录补充疑项；不同读数不自动覆盖原值。
-            result.rows = await reviewIdentifiers(result.rows, layout: found, in: picture, rules: rules, settings: settings)
-            // 多遍 Vision 也会把同一个编号读成相同的错误值。照片代号必须由人对照原图确认；
-            // 复识只补充候选分歧，不能代替确认。已有 test 记录继续直接排除。
-            for i in result.rows.indices {
-                let row = result.rows[i]
-                guard !PassPlan.isExcludedFromSending(row),
-                      let column = identifierColumn(for: row, layout: found),
-                      let field = found.slots[column].column else { continue }
-                result.rows[i] = PassPlan.requiringPhotoIdentifierReview(row, column: field)
+            for _ in 0..<min(verifyConcurrency, parsedPages.count) {
+                enqueue(parsedPages[cursor])
+                cursor += 1
             }
-            // 所有行（包括稍后不发的 test）都参与裁切边界，避免正常条带带入相邻 test 行。
-            result.rows = PassPlan.boundedRegions(result.rows)
-            result.header?.page = page
-            let pageHeader = header == nil ? result.header : nil
-            header = header ?? result.header
-            let regions = result.rows.compactMap(\.region) + (pageHeader.map { [$0] } ?? [])
-            let cuts = await cut(regions, from: picture, diagnostics: settings.diagnostics)
-            strips.merge(cuts) { old, _ in old }
-            let target = layout ?? found
+            while let done = try await group.next() {
+                finalized[done.page] = done
+                verifiedCount += 1
+                if totalPages > 1 {
+                    await onProgress?("正在核对站名、时间与编号（\(verifiedCount)/\(parsedPages.count) 张）…")
+                }
+                if cursor < parsedPages.count {
+                    enqueue(parsedPages[cursor])
+                    cursor += 1
+                }
+            }
+        }
+
+        var burstPages: [PassPlanBurstEngine.PageInput] = []
+        var layout: PassPlan.Layout?
+        var header: PassPlan.Region?
+        var strips: [PassPlan.Region: Data] = [:]
+        for page in 0..<totalPages {
+            guard let done = finalized[page] else { continue }
+            header = header ?? done.header
+            strips.merge(done.strips) { old, _ in old }
+            let target = layout ?? done.found
             layout = target
-            let remapped = PassPlan.remap(result.rows, from: found, to: target)
+            let remapped = PassPlan.remap(done.rows, from: done.found, to: target)
             burstPages.append(
                 PassPlanBurstEngine.PageInput(
                     pageIndex: page,
                     rows: remapped,
-                    layout: found,
-                    hasOwnHeader: pageHasOwnHeader,
-                    observedColumnXs: found.slots.map(\.x),
+                    layout: done.found,
+                    hasOwnHeader: done.pageHasOwnHeader,
+                    observedColumnXs: done.found.slots.map(\.x),
                     observedColumnCount: remapped.first?.cells.count
                 )
             )
         }
+
         guard sawText else { throw Failure.noText }
         let mergeTrace = Trace(settings.diagnostics, "pageMerge", "pages=\(burstPages.count)")
         let batch = PassPlanBurstEngine.processBurstPages(burstPages)
@@ -226,44 +375,64 @@ enum PlanReader {
         guard station != nil || urgent != nil else { return rows }
         return await Task.detached(priority: .userInitiated) {
             let trace = Trace(settings.diagnostics, "stationCells", "rows=\(rows.count)")
-            let context = CIContext()
-            var attempts = 0
-            defer { trace.end("cropAttempts=\(attempts)") }
-            /// 这一行第 s 列那一格单独认出的字
-            func reread(column s: Int, of region: PassPlan.Region, using options: Settings) -> String? {
-                attempts += 1
-                guard let crop = Self.cropCell(column: s, of: region, layout: layout, from: image, context: context) else { return nil }
-                let text = Self.recognizeCell(crop, words: words, settings: options, smooth: false, diagnosticID: "column\(s)")?
-                    .filter { !$0.isWhitespace }
-                return text?.isEmpty == false ? text : nil
-            }
-            return rows.map { row in
-                guard let region = row.region else { return row }
-                var fixed = row
-                if let s = station, !rules.isEmpty,
-                   let again = reread(column: s, of: region, using: settings) {
-                    var candidates = [again]
-                    if PassPlan.operatorName(of: row.station, rules: rules) == nil,
-                       PassPlan.operatorName(of: again, rules: rules) != nil {
-                        // 仅在可能修好未知站时，多认这一小格；不增加整张照片的识别遍数。
-                        // 关闭词语纠错再核对一次，防止词库把模糊文字硬套成另一家已知站。
-                        var independent = settings
-                        independent.languageCorrection.toggle()
-                        if let confirmation = reread(column: s, of: region, using: independent) {
-                            candidates.append(confirmation)
+            var output = rows
+            let maxWorkers = min(4, max(1, rows.count))
+            let totalAttempts = await withTaskGroup(of: (Int, PassPlanRow, Int).self, returning: Int.self) { group in
+                var nextIdx = 0
+                func enqueue(_ idx: Int) {
+                    let row = rows[idx]
+                    group.addTask {
+                        guard let region = row.region else { return (idx, row, 0) }
+                        let context = SendableCIContext.shared.context
+                        var localAttempts = 0
+                        func reread(column s: Int, using options: Settings) -> String? {
+                            localAttempts += 1
+                            guard let crop = Self.cropCell(column: s, of: region, layout: layout, from: image, context: context) else { return nil }
+                            let text = Self.recognizeCell(crop, words: words, settings: options, smooth: false, diagnosticID: "column\(s)")?
+                                .filter { !$0.isWhitespace }
+                            return text?.isEmpty == false ? text : nil
                         }
+                        var fixed = row
+                        if let s = station, !rules.isEmpty,
+                           let again = reread(column: s, using: settings) {
+                            var candidates = [again]
+                            if PassPlan.operatorName(of: row.station, rules: rules) == nil,
+                               PassPlan.operatorName(of: again, rules: rules) != nil {
+                                var independent = settings
+                                independent.languageCorrection.toggle()
+                                if let confirmation = reread(column: s, using: independent) {
+                                    candidates.append(confirmation)
+                                }
+                            }
+                            fixed = PassPlan.reviewStationReread(row, candidates: candidates, rules: rules)
+                        }
+                        if let e = urgent, PassPlan.emergency(fixed, layout: layout) == nil,
+                           let again = reread(column: e, using: settings) {
+                            var trial = fixed
+                            while trial.cells.count <= e { trial.cells.append("") }
+                            trial.cells[e] = again
+                            if PassPlan.emergency(trial, layout: layout) != nil { fixed = trial }
+                        }
+                        return (idx, fixed, localAttempts)
                     }
-                    fixed = PassPlan.reviewStationReread(row, candidates: candidates, rules: rules)
                 }
-                if let e = urgent, PassPlan.emergency(fixed, layout: layout) == nil,
-                   let again = reread(column: e, of: region, using: settings) {
-                    var trial = fixed
-                    while trial.cells.count <= e { trial.cells.append("") }
-                    trial.cells[e] = again
-                    if PassPlan.emergency(trial, layout: layout) != nil { fixed = trial }
+                for _ in 0..<min(maxWorkers, rows.count) {
+                    enqueue(nextIdx)
+                    nextIdx += 1
                 }
-                return fixed
+                var sum = 0
+                while let (idx, fixed, count) = await group.next() {
+                    output[idx] = fixed
+                    sum += count
+                    if nextIdx < rows.count {
+                        enqueue(nextIdx)
+                        nextIdx += 1
+                    }
+                }
+                return sum
             }
+            trace.end("cropAttempts=\(totalAttempts)")
+            return output
         }.value
     }
 
@@ -313,26 +482,53 @@ enum PlanReader {
         guard !candidates.isEmpty, let column = layout.slots.firstIndex(where: { $0.column == .end }) else { return rows }
         return await Task.detached(priority: .userInitiated) {
             let trace = Trace(settings.diagnostics, "endTimeCells", "targets=\(candidates.count)|limit=64")
-            let context = CIContext()
-            var attempts = 0
+            let targets = candidates.keys.sorted().filter { idx in
+                rows.indices.contains(idx) && !PassPlan.isExcludedFromSending(rows[idx]) && rows[idx].region != nil
+            }.prefix(64)
             var result = rows
-            defer { trace.end("cropAttempts=\(attempts)") }
-            for index in candidates.keys.sorted() where result.indices.contains(index) {
-                guard attempts < 64, !PassPlan.isExcludedFromSending(result[index]),
-                      let region = result[index].region,
-                      let crop = Self.cropCell(column: column, of: region, layout: layout, from: image, context: context) else { continue }
-                attempts += 1
-                let piece = Self.prepared(crop, smooth: false, enlarge: true)
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.recognitionLanguages = ["en-US"]
-                request.usesLanguageCorrection = false
-                request.customWords = []
-                guard (try? VNImageRequestHandler(cgImage: piece, orientation: .up).perform([request])) != nil else { continue }
-                let raw = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-                result[index] = PassPlan.reviewEndTimeReread(result[index], candidates: candidates[index] ?? [],
-                                                            reread: raw, layout: layout)
+            let targetList = Array(targets)
+            let maxWorkers = min(4, max(1, targetList.count))
+            let attempts = await withTaskGroup(of: (Int, PassPlanRow?, Int).self, returning: Int.self) { group in
+                var cursor = 0
+                func enqueue(_ index: Int) {
+                    let row = rows[index]
+                    let rowCandidates = candidates[index] ?? []
+                    group.addTask {
+                        guard let region = row.region,
+                              let crop = Self.cropCell(column: column, of: region, layout: layout, from: image,
+                                                       context: SendableCIContext.shared.context) else {
+                            return (index, nil, 0)
+                        }
+                        let piece = Self.prepared(crop, smooth: false, enlarge: true)
+                        let request = VNRecognizeTextRequest()
+                        request.recognitionLevel = .accurate
+                        request.recognitionLanguages = ["en-US"]
+                        request.usesLanguageCorrection = false
+                        request.customWords = []
+                        guard (try? VNImageRequestHandler(cgImage: piece, orientation: .up).perform([request])) != nil else {
+                            return (index, nil, 1)
+                        }
+                        let raw = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+                        let updated = PassPlan.reviewEndTimeReread(row, candidates: rowCandidates, reread: raw, layout: layout)
+                        return (index, updated, 1)
+                    }
+                }
+                for _ in 0..<min(maxWorkers, targetList.count) {
+                    enqueue(targetList[cursor])
+                    cursor += 1
+                }
+                var sum = 0
+                while let (index, updated, count) = await group.next() {
+                    if let updated { result[index] = updated }
+                    sum += count
+                    if cursor < targetList.count {
+                        enqueue(targetList[cursor])
+                        cursor += 1
+                    }
+                }
+                return sum
             }
+            trace.end("cropAttempts=\(attempts)")
             return result
         }.value
     }
@@ -355,39 +551,73 @@ enum PlanReader {
                                   rules: [PassPlan.OperatorRule], settings: Settings) async -> [PassPlanRow] {
         let work: Task<[PassPlanRow], Never> = Task.detached(priority: .userInitiated) {
             let trace = Trace(settings.diagnostics, "identifierReview", "rows=\(rows.count)|limit=100")
-            let context = CIContext()
-            let source = CIImage(cgImage: image)
-            var attempts = 0
             var result = rows
-            defer { trace.end("cropAttempts=\(attempts)") }
-            for i in result.indices {
-                let row = result[i]
+            struct Target: Sendable {
+                let index: Int
+                let column: Int
+                let field: PassPlan.Column
+                let canOCR: Bool
+            }
+            var targets: [Target] = []
+            var ocrBudget = 0
+            for i in rows.indices {
+                let row = rows[i]
                 guard !PassPlan.isExcludedFromSending(row),
                       PassPlan.problems(row, rules: rules, layout: layout).isEmpty,
                       let column = identifierColumn(for: row, layout: layout),
                       let field = layout.slots[column].column else { continue }
-                var candidates: [String] = []
-                if attempts < 100, let region = row.region,
-                   let cell = identifierCellRegion(column: column, of: region, layout: layout),
-                   let straight = straightened(cell, source: source, width: Double(image.width), height: Double(image.height)),
-                   straight.extent.width > 2, straight.extent.height > 2 {
-                    let scale = min(4, max(1, (80 / straight.extent.height).rounded(.up)))
-                    let sized = straight.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                    if let crop = context.createCGImage(sized, from: sized.extent) {
-                        attempts += 1
-                        let request = VNRecognizeTextRequest()
-                        request.recognitionLevel = .accurate
-                        request.recognitionLanguages = ["en-US"]
-                        request.usesLanguageCorrection = false
-                        request.customWords = []
-                        if (try? VNImageRequestHandler(cgImage: crop, orientation: .up).perform([request])) != nil {
-                            let raw = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-                            candidates = [raw]
+                let eligibleForOCR = ocrBudget < 100 && row.region != nil
+                if eligibleForOCR { ocrBudget += 1 }
+                targets.append(Target(index: i, column: column, field: field, canOCR: eligibleForOCR))
+            }
+            let maxWorkers = min(4, max(1, targets.count))
+            let attempts = await withTaskGroup(of: (Int, PassPlanRow, Int).self, returning: Int.self) { group in
+                var cursor = 0
+                func enqueue(_ target: Target) {
+                    let row = rows[target.index]
+                    group.addTask {
+                        var candidates: [String] = []
+                        var didAttempt = 0
+                        if target.canOCR, let region = row.region,
+                           let cell = identifierCellRegion(column: target.column, of: region, layout: layout),
+                           let straight = straightened(cell, source: CIImage(cgImage: image),
+                                                       width: Double(image.width), height: Double(image.height)),
+                           straight.extent.width > 2, straight.extent.height > 2 {
+                            let scale = min(4, max(1, (80 / straight.extent.height).rounded(.up)))
+                            let sized = straight.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                            if let crop = SendableCIContext.shared.context.createCGImage(sized, from: sized.extent) {
+                                didAttempt = 1
+                                let request = VNRecognizeTextRequest()
+                                request.recognitionLevel = .accurate
+                                request.recognitionLanguages = ["en-US"]
+                                request.usesLanguageCorrection = false
+                                request.customWords = []
+                                if (try? VNImageRequestHandler(cgImage: crop, orientation: .up).perform([request])) != nil {
+                                    let raw = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+                                    candidates = [raw]
+                                }
+                            }
                         }
+                        let updated = PassPlan.reviewIdentifierReread(row, column: target.field, candidates: candidates)
+                        return (target.index, updated, didAttempt)
                     }
                 }
-                result[i] = PassPlan.reviewIdentifierReread(row, column: field, candidates: candidates)
+                for _ in 0..<min(maxWorkers, targets.count) {
+                    enqueue(targets[cursor])
+                    cursor += 1
+                }
+                var sum = 0
+                while let (idx, updated, count) = await group.next() {
+                    result[idx] = updated
+                    sum += count
+                    if cursor < targets.count {
+                        enqueue(targets[cursor])
+                        cursor += 1
+                    }
+                }
+                return sum
             }
+            trace.end("cropAttempts=\(attempts)")
             return result
         }
         return await work.value
@@ -579,7 +809,7 @@ enum PlanReader {
         await Task.detached(priority: .userInitiated) {
             let trace = Trace(diagnostics, "cut", "size=\(image.width)x\(image.height)|regions=\(regions.count)")
             defer { trace.end() }
-            let context = CIContext()
+            let context = SendableCIContext.shared.context
             // 照片自动调一下明暗、对比（屏幕拍出来常常发灰）
             var source = CIImage(cgImage: image)
             for filter in source.autoAdjustmentFilters(options: [.redEye: false]) {
@@ -658,8 +888,7 @@ enum PlanReader {
         return list.isEmpty ? [Settings.Pass()] : list
     }
 
-    /// 按 passes 顺序逐遍识别：同一张照片同一时刻只执行一个 pass，限制 Vision 资源占用。
-    /// 各遍保留所有分段和既定拆格额度，返回顺序与 passes 一致。
+    /// 各遍保留所有分段和既定拆格额度，返回顺序与 passes 严格一致。
     private static func boxes(of image: CGImage, words: [String], settings: Settings) async throws -> [[PassPlan.TextBox]] {
         let list = passes(of: image, settings: settings)
         let stripCounts: [Int] = list.map { pass in
@@ -668,11 +897,31 @@ enum PlanReader {
         let budgets = splitRereadBudgets(total: 400, stripCounts: stripCounts)
         let trace = Trace(settings.diagnostics, "allPasses", "size=\(image.width)x\(image.height)|strips=\(stripCounts)|splitBudgets=\(budgets)")
         defer { trace.end() }
-        var found: [[PassPlan.TextBox]] = []
-        for (i, pass) in list.enumerated() {
-            let boxes = try await textBoxes(in: image, words: words, settings: settings, pass: pass,
-                                            splitBudgets: budgets[i], diagnosticID: "pass\(i)")
-            found.append(boxes)
+        var found = Array<[PassPlan.TextBox]>(repeating: [], count: list.count)
+        let maxWorkers = min(2, list.count)
+        try await withThrowingTaskGroup(of: (Int, [PassPlan.TextBox]).self) { group in
+            var nextIndex = 0
+            func enqueue(_ idx: Int) {
+                let pass = list[idx]
+                let budget = budgets[idx]
+                group.addTask {
+                    try Task.checkCancellation()
+                    let boxes = try await textBoxes(in: image, words: words, settings: settings, pass: pass,
+                                                    splitBudgets: budget, diagnosticID: "pass\(idx)")
+                    return (idx, boxes)
+                }
+            }
+            for _ in 0..<maxWorkers {
+                enqueue(nextIndex)
+                nextIndex += 1
+            }
+            while let (idx, boxes) = try await group.next() {
+                found[idx] = boxes
+                if nextIndex < list.count {
+                    enqueue(nextIndex)
+                    nextIndex += 1
+                }
+            }
         }
         return found
     }
@@ -685,18 +934,44 @@ enum PlanReader {
         try await Task.detached(priority: .userInitiated) {
             let strips = pass.split ? PassPlan.strips(width: image.width, height: image.height)
                 : [PassPlan.Strip(top: 0, height: image.height, keep: -Double.infinity..<Double.infinity)]
-            var boxes: [PassPlan.TextBox] = []
             let quotas = splitBudgets ?? splitRereadBudgets(total: 400, stripCounts: [strips.count])[0]
-            for (index, strip) in strips.enumerated() {
-                let piece = strips.count == 1 ? image
-                    : image.cropping(to: CGRect(x: 0, y: strip.top, width: image.width, height: strip.height))
-                guard let piece else { continue }
-                let quota = index < quotas.count ? quotas[index] : 0
-                let found = try recognize(piece, words: words, settings: settings, smooth: pass.smooth,
-                                          splitBudget: quota, diagnosticID: "\(diagnosticID).strip\(index)")
-                boxes += PassPlan.place(found, in: strip, imageHeight: image.height)
+            if strips.count <= 1 {
+                guard let strip = strips.first else { return [] }
+                let quota = quotas.first ?? 0
+                let found = try recognize(image, words: words, settings: settings, smooth: pass.smooth,
+                                          splitBudget: quota, diagnosticID: "\(diagnosticID).strip0")
+                return PassPlan.place(found, in: strip, imageHeight: image.height)
             }
-            return boxes
+            var ordered = Array<[PassPlan.TextBox]>(repeating: [], count: strips.count)
+            let maxWorkers = min(2, strips.count)
+            try await withThrowingTaskGroup(of: (Int, [PassPlan.TextBox]).self) { group in
+                var cursor = 0
+                func enqueue(_ index: Int) {
+                    let strip = strips[index]
+                    let quota = index < quotas.count ? quotas[index] : 0
+                    group.addTask {
+                        try Task.checkCancellation()
+                        guard let piece = image.cropping(to: CGRect(x: 0, y: strip.top, width: image.width, height: strip.height)) else {
+                            return (index, [])
+                        }
+                        let found = try recognize(piece, words: words, settings: settings, smooth: pass.smooth,
+                                                  splitBudget: quota, diagnosticID: "\(diagnosticID).strip\(index)")
+                        return (index, PassPlan.place(found, in: strip, imageHeight: image.height))
+                    }
+                }
+                for _ in 0..<maxWorkers {
+                    enqueue(cursor)
+                    cursor += 1
+                }
+                while let (index, placed) = try await group.next() {
+                    ordered[index] = placed
+                    if cursor < strips.count {
+                        enqueue(cursor)
+                        cursor += 1
+                    }
+                }
+            }
+            return ordered.flatMap { $0 }
         }.value
     }
 
@@ -821,7 +1096,7 @@ enum PlanReader {
         if scale > 1 {
             picture = picture.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        return CIContext().createCGImage(picture, from: picture.extent.integral) ?? image
+        return SendableCIContext.shared.context.createCGImage(picture, from: picture.extent.integral) ?? image
     }
 
     /// iOS 26 起：系统直接认表格（按格子读）。照片里认出几张表的话，用读出行最多的那张

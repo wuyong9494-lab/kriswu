@@ -6,15 +6,23 @@ import UniformTypeIdentifiers
 struct PassPlanSession: Equatable {
     /// 每次读取都是一批新原图；发出状态不参与图片是否过期的判断。
     var sourceID = UUID()
+    /// 每次修改行、表头或本批归属时递增，用于 O(1) 缓存命中判断（避免 200 行逐字段深比较拖慢主线程）。
+    var revision: Int = 0
     var fromPhotos = false
     var fromDeepSeek = false
-    var rows: [PassPlanRow] = []
+    var rows: [PassPlanRow] = [] {
+        didSet { if rows != oldValue { revision &+= 1 } }
+    }
     /// 读到的那张表的列（发出去的表照它）；补的、演示的是 nil，用默认的列
-    var layout: PassPlan.Layout?
+    var layout: PassPlan.Layout? {
+        didSet { if layout != oldValue { revision &+= 1 } }
+    }
     var delivery = PassPlan.DeliveryLedger()
     var confirmedReceipts: [String: Date] { delivery.confirmedReceipts }
     var changesRecordedAt: Date?
-    var batchRoutes: [String: String] = [:]
+    var batchRoutes: [String: String] = [:] {
+        didSet { if batchRoutes != oldValue { revision &+= 1 } }
+    }
     /// 已明确选择的整页照片，仅本批在内存留存；DeepSeek 没有可验证的逐行裁剪。
     var sourcePage: Data?
     /// 发原图用：表头那一条在照片里的位置，和每一条（表头、每一行）从照片上裁下来的图
@@ -73,9 +81,14 @@ struct PassPlanView: View {
     /// 给这个站新建一家运营商
     @State private var newOperatorFor: String?
     @State private var newOperatorName = ""
-    /// 每家的图（读完、改完重新画）
+    /// 每家的图（后台离屏线程渲染，不阻塞主线程）
     @State private var images: [String: UIImage] = [:]
-    @State private var renderedInput: RenderInput?
+    @State private var renderedSignature: RenderSignature?
+    /// 长列表运营商展开状态（200 条计划下默认每家展示前 12 条，一键展开全部，滚动丝滑零卡顿）
+    @State private var expandedOperators: Set<String> = []
+    /// 派生缓存：仅在数据签名变化时 O(N) 重算一次，分享/勾选已发/切微信回来 0ms 零重算
+    @State private var cachedDerived = DerivedPlanSnapshot()
+    @State private var cachedDerivedSignature: DataSignature?
     @State private var clearing = false
     @State private var onlyReview = false
     @State private var showingSettings = false
@@ -89,6 +102,8 @@ struct PassPlanView: View {
     @State private var pendingRoute: PendingRoute?
     @State private var blockedReview: BlockedReviewAlert?
 
+    private static let collapsedRowLimit = 12
+
     private struct UnconfirmedSharePrompt: Identifiable {
         let id = UUID()
         let name: String
@@ -96,12 +111,12 @@ struct PassPlanView: View {
         let step: Int
         let total: Int
         let useText: Bool
-        let snapshotInput: RenderInput
+        let snapshotSignature: RenderSignature
     }
 
     private struct PendingPreview: Identifiable {
         let id = UUID()
-        let input: RenderInput
+        let signature: RenderSignature
         let names: [String]
         let useText: Bool
         let format: PassPlan.DeliveryFormat
@@ -135,16 +150,53 @@ struct PassPlanView: View {
         }
     }
 
-    private struct RenderInput: Equatable {
+    /// O(1) 轻量渲染签名（不再保存/深比较 200 个 PassPlanRow 结构体）
+    private struct RenderSignature: Equatable {
         var sourceID: UUID
-        var rows: [PassPlanRow]
-        var layout: PassPlan.Layout?
+        var revision: Int
         var rules: [PassPlan.OperatorRule]
         var normalCaption: String
         var urgentCaption: String
         var original: Bool
         var skipped: [String]
-        var batchRoutes: [String: String]
+        var fromPhotos: Bool
+        var fromDeepSeek: Bool
+    }
+
+    private struct DataSignature: Equatable {
+        var sourceID: UUID
+        var revision: Int
+        var rules: [PassPlan.OperatorRule]
+        var skipped: [String]
+        var imageFormat: PassPlan.DeliveryFormat
+        var fromDeepSeek: Bool
+    }
+
+    private struct IndexedPassRow: Identifiable {
+        let offset: Int
+        let element: PassPlanRow
+        var id: Int { offset }
+    }
+
+    private struct UnassignedStationSummary: Identifiable {
+        let station: String
+        let count: Int
+        let conflicting: Bool
+        let likely: String?
+        let reason: String
+        let normalizedNonEmpty: Bool
+        var id: String { station }
+    }
+
+    private struct DerivedPlanSnapshot {
+        var audit: Audit = [:]
+        var grouped: GroupedPlans = GroupedPlans(all: [], sendable: [], resting: [], excluded: 0, doubtful: 0, idle: [])
+        var allIndexedByOperator: [String: [IndexedPassRow]] = [:]
+        var reviewIndexedByOperator: [String: [IndexedPassRow]] = [:]
+        var issueCountByOperator: [String: Int] = [:]
+        var excludedRows: [IndexedPassRow] = []
+        var unassignedStations: [UnassignedStationSummary] = []
+        var sortedRuleNames: [String] = []
     }
 
     private struct EditingRow: Identifiable {
@@ -168,14 +220,32 @@ struct PassPlanView: View {
     /// 运营商对照表（没填名字的那行不算）
     private var rules: [PassPlan.OperatorRule] { store.settings.passPlanOperators.filter { !$0.name.isEmpty } }
 
-    private var renderInput: RenderInput {
-        RenderInput(sourceID: store.passPlan.sourceID, rows: rows, layout: layout, rules: rules,
-                    normalCaption: store.settings.passPlanCaption, urgentCaption: store.settings.passPlanUrgentCaption,
-                    original: store.settings.passPlanOriginal, skipped: store.settings.passPlanSkipped,
-                    batchRoutes: store.passPlan.batchRoutes)
+    private var renderSignature: RenderSignature {
+        RenderSignature(
+            sourceID: store.passPlan.sourceID,
+            revision: store.passPlan.revision,
+            rules: rules,
+            normalCaption: store.settings.passPlanCaption,
+            urgentCaption: store.settings.passPlanUrgentCaption,
+            original: store.settings.passPlanOriginal,
+            skipped: store.settings.passPlanSkipped,
+            fromPhotos: store.passPlan.fromPhotos,
+            fromDeepSeek: store.passPlan.fromDeepSeek
+        )
     }
 
-    private var imagesAreCurrent: Bool { !reading && renderedInput == renderInput }
+    private var dataSignature: DataSignature {
+        DataSignature(
+            sourceID: store.passPlan.sourceID,
+            revision: store.passPlan.revision,
+            rules: rules,
+            skipped: store.settings.passPlanSkipped,
+            imageFormat: imageFormat,
+            fromDeepSeek: store.passPlan.fromDeepSeek
+        )
+    }
+
+    private var imagesAreCurrent: Bool { !reading && renderedSignature == renderSignature }
 
     private var imageFormat: PassPlan.DeliveryFormat {
         store.settings.passPlanOriginal && store.passPlan.fromPhotos ? .originalImage : .recognizedContent
@@ -215,6 +285,9 @@ struct PassPlanView: View {
 
     /// 分得出是哪家、要发的（标了「不用发」的不算，严格按运营商对照表顺序）
     private var sendable: [OperatorGroup] {
+        if cachedDerivedSignature == dataSignature {
+            return cachedDerived.grouped.sendable
+        }
         let skipped = Set(store.settings.passPlanSkipped)
         return allGroups.filter { $0.name != PassPlan.unassigned && !skipped.contains($0.name) }
     }
@@ -240,42 +313,124 @@ struct PassPlanView: View {
         var idle: [String]
     }
 
-    private func groupedPlans(_ audit: Audit) -> GroupedPlans {
-        let all = allGroups
+    private func buildDerivedSnapshot() -> DerivedPlanSnapshot {
+        let checks = effectiveAudit(format: imageFormat)
+        let currentRows = rows
+        let currentRules = rules
+        let batchRoutes = store.passPlan.batchRoutes
         let skipped = Set(store.settings.passPlanSkipped)
-        let groups = all.filter { $0.name != PassPlan.unassigned && !skipped.contains($0.name) }
-        let resting = all.filter { skipped.contains($0.name) }
-        let doubtful = audit.keys.count
-        return GroupedPlans(all: all, sendable: groups, resting: resting,
-                            excluded: rows.filter(PassPlan.isExcludedFromSending).count, doubtful: doubtful,
-                            idle: PassPlan.idle(rows, rules: rules, batchRoutes: store.passPlan.batchRoutes))
+        let all = PassPlan.grouped(currentRows, rules: currentRules, batchRoutes: batchRoutes)
+        let sendableGroups = all.filter { $0.name != PassPlan.unassigned && !skipped.contains($0.name) }
+        let restingGroups = all.filter { skipped.contains($0.name) }
+
+        var allByOp: [String: [IndexedPassRow]] = [:]
+        var reviewByOp: [String: [IndexedPassRow]] = [:]
+        var issueCounts: [String: Int] = [:]
+        var excluded: [IndexedPassRow] = []
+
+        // 单次 O(N) 遍历完成全部按运营商分桶、待核对统计与排除列表构建
+        for (offset, row) in currentRows.enumerated() {
+            let item = IndexedPassRow(offset: offset, element: row)
+            if PassPlan.isExcludedFromSending(row) {
+                excluded.append(item)
+                continue
+            }
+            let opName = PassPlan.resolvedOperator(of: row.station, rules: currentRules, batchRoutes: batchRoutes) ?? PassPlan.unassigned
+            allByOp[opName, default: []].append(item)
+            if checks[offset] != nil {
+                reviewByOp[opName, default: []].append(item)
+                issueCounts[opName, default: 0] += 1
+            }
+        }
+
+        let grouped = GroupedPlans(
+            all: all,
+            sendable: sendableGroups,
+            resting: restingGroups,
+            excluded: excluded.count,
+            doubtful: checks.keys.count,
+            idle: PassPlan.idle(currentRows, rules: currentRules, batchRoutes: batchRoutes)
+        )
+
+        var unassignedSummaries: [UnassignedStationSummary] = []
+        if let lost = all.first(where: { $0.name == PassPlan.unassigned }) {
+            let cloud = store.passPlan.fromDeepSeek
+            let sendableOnly = PassPlan.sendableRows(currentRows)
+            var countsByStation: [String: Int] = [:]
+            for r in lost.rows { countsByStation[r.station, default: 0] += 1 }
+            for station in countsByStation.keys.sorted() {
+                let candidates = PassPlan.stationCandidates(of: station, rules: currentRules)
+                let conflicting = candidates.count > 1
+                let nearAliases = cloud && !conflicting ? PassPlan.nearbyStationAliases(of: station, rules: currentRules) : []
+                let similar = conflicting ? nil : PassPlan.likelyOperator(of: station, rules: currentRules)
+                let neighbor = conflicting ? nil : PassPlan.neighborOperator(of: station, in: sendableOnly, rules: currentRules)
+                let likely = similar ?? neighbor
+                let reason = conflicting ? " · 对照表冲突：\(candidates.joined(separator: "、"))"
+                    : !nearAliases.isEmpty ? " · 相近站名：\(nearAliases.joined(separator: "、"))"
+                    : similar.map { " · 猜测：像「\($0)」" } ?? neighbor.map { " · 猜测：邻近「\($0)」" } ?? ""
+                unassignedSummaries.append(UnassignedStationSummary(
+                    station: station,
+                    count: countsByStation[station] ?? 0,
+                    conflicting: conflicting,
+                    likely: likely,
+                    reason: reason,
+                    normalizedNonEmpty: !PassPlan.normalizedStationAlias(station).isEmpty
+                ))
+            }
+        }
+
+        return DerivedPlanSnapshot(
+            audit: checks,
+            grouped: grouped,
+            allIndexedByOperator: allByOp,
+            reviewIndexedByOperator: reviewByOp,
+            issueCountByOperator: issueCounts,
+            excludedRows: excluded,
+            unassignedStations: unassignedSummaries,
+            sortedRuleNames: Array(Set(currentRules.map(\.name))).sorted()
+        )
+    }
+
+    private func refreshDerivedIfNeeded() {
+        let sig = dataSignature
+        guard cachedDerivedSignature != sig else { return }
+        cachedDerived = buildDerivedSnapshot()
+        cachedDerivedSignature = sig
+    }
+
+    private var currentDerived: DerivedPlanSnapshot {
+        cachedDerivedSignature == dataSignature ? cachedDerived : buildDerivedSnapshot()
     }
 
     var body: some View {
         namingContent
-            .onAppear(perform: prepareOnAppear)
-            .onAppear(perform: loadCloudKeyStatus)
+            .onAppear {
+                prepareOnAppear()
+                loadCloudKeyStatus()
+                refreshDerivedIfNeeded()
+            }
             .onChange(of: initial) { _ in prepareOnAppear() }
             .onChange(of: autoScan) { _ in prepareOnAppear() }
+            .onChange(of: dataSignature) { _ in refreshDerivedIfNeeded() }
+            .onChange(of: store.passPlan.sourceID) { _ in expandedOperators.removeAll() }
             .onChange(of: rules) { _ in invalidateAllDelivery() }
             .onChange(of: store.settings.passPlanSkipped) { _ in invalidateAllDelivery() }
             .onChange(of: store.settings.passPlanCaption) { _ in invalidateAllDelivery() }
             .onChange(of: store.settings.passPlanUrgentCaption) { _ in invalidateAllDelivery() }
             .onChange(of: store.settings.passPlanOriginal) { _ in invalidateAllDelivery() }
-            .task(id: renderInput) { renderImages() }
+            .task(id: renderSignature) { await renderImagesAsync() }
     }
 
     // MARK: - 主页面布局
 
     private var planBody: some View {
-        let checks = effectiveAudit(format: imageFormat)
-        let grouped = groupedPlans(checks)
+        let snap = currentDerived
         return ScrollView {
-            VStack(spacing: DS.Space.m) {
+            LazyVStack(spacing: DS.Space.m) {
                 captureCard
                 if !rows.isEmpty {
-                    sequentialDispatchCard(grouped, audit: checks)
-                    planCards(grouped, audit: checks)
+                    sequentialDispatchCard(snap)
+                    planCards(snap)
                 }
                 settingsCard
             }
@@ -507,7 +662,8 @@ struct PassPlanView: View {
 
     // MARK: - 按顺序发送总控卡
 
-    private func sequentialDispatchCard(_ grouped: GroupedPlans, audit: Audit) -> some View {
+    private func sequentialDispatchCard(_ snap: DerivedPlanSnapshot) -> some View {
+        let grouped = snap.grouped
         let groups = grouped.sendable
         let names = groups.map(\.name)
         let sentCount = names.filter(isDispatched).count
@@ -549,8 +705,7 @@ struct PassPlanView: View {
                                 let group = entry.group
                                 let sent = isDispatched(group.name)
                                 let isNext = group.name == nextName
-                                let hasIssue = !indexedRows(for: group.name, audit: audit, includeAll: true)
-                                    .filter { audit[$0.offset] != nil }.isEmpty
+                                let hasIssue = (snap.issueCountByOperator[group.name] ?? 0) > 0
                                 Button {
                                     openPreview([group.name], useText: false)
                                 } label: {
@@ -817,36 +972,48 @@ struct PassPlanView: View {
     // MARK: - 运营商卡片列表
 
     @ViewBuilder
-    private func planCards(_ grouped: GroupedPlans, audit: Audit) -> some View {
+    private func planCards(_ snap: DerivedPlanSnapshot) -> some View {
+        let grouped = snap.grouped
         if let lost = grouped.all.first(where: { $0.name == PassPlan.unassigned }) {
-            unassignedCard(lost.rows, known: grouped.sendable.map(\.name), audit: audit)
+            unassignedCard(lost.rows, known: grouped.sendable.map(\.name), snap: snap)
         }
 
         let visibleSendable = grouped.sendable.enumerated().compactMap { offset, group -> IndexedOperatorGroup? in
-            (!onlyReview || !indexedRows(for: group.name, audit: audit).isEmpty)
+            (!onlyReview || !(snap.reviewIndexedByOperator[group.name]?.isEmpty ?? true))
                 ? IndexedOperatorGroup(orderNumber: offset + 1, group: group)
                 : nil
         }
         ForEach(visibleSendable) { entry in
-            operatorCard(entry.group, orderNumber: entry.orderNumber, audit: audit)
+            operatorCard(entry.group, orderNumber: entry.orderNumber, snap: snap)
         }
 
-        let resting = grouped.resting.filter { !onlyReview || !indexedRows(for: $0.name, audit: audit).isEmpty }
+        let resting = grouped.resting.filter { !onlyReview || !(snap.reviewIndexedByOperator[$0.name]?.isEmpty ?? true) }
         if !resting.isEmpty {
-            restingCard(resting, audit: audit)
+            restingCard(resting, snap: snap)
         }
 
         if !onlyReview, grouped.excluded > 0 {
-            excludedCard
+            excludedCard(snap.excludedRows, snap: snap)
         }
     }
 
-    private func operatorCard(_ group: OperatorGroup, orderNumber: Int, audit: Audit) -> some View {
+    private func rowsBucket(for name: String, in snap: DerivedPlanSnapshot) -> [IndexedPassRow] {
+        onlyReview ? (snap.reviewIndexedByOperator[name] ?? []) : (snap.allIndexedByOperator[name] ?? [])
+    }
+
+    private func operatorCard(_ group: OperatorGroup, orderNumber: Int, snap: DerivedPlanSnapshot) -> some View {
         let name = group.name
+        let audit = snap.audit
         let urgent = group.rows.contains { PassPlan.emergency($0, layout: layout) == true }
         let dispatched = isDispatched(name)
         let confirmed = store.passPlan.confirmedReceipts[name] != nil
-        let visibleRows = indexedRows(for: name, audit: audit)
+        let allVisibleRows = rowsBucket(for: name, in: snap)
+        let isExpanded = onlyReview || expandedOperators.contains(name) || allVisibleRows.count <= Self.collapsedRowLimit
+        let displayedRows = isExpanded ? allVisibleRows : Array(allVisibleRows.prefix(Self.collapsedRowLimit))
+        let hiddenCount = max(0, allVisibleRows.count - displayedRows.count)
+        let hiddenIssuesCount = hiddenCount > 0
+            ? allVisibleRows.dropFirst(Self.collapsedRowLimit).filter { audit[$0.offset] != nil }.count
+            : 0
         let canShareImage = !reading && imagesAreCurrent && images[name] != nil
 
         return VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -928,11 +1095,44 @@ struct PassPlanView: View {
                 }
             }
 
-            // 计划逐行列表（点击任意行即可修改识别错误）
-            VStack(spacing: DS.Space.xs) {
-                ForEach(visibleRows, id: \.offset) { item in
-                    rowCard(item.element, at: item.offset, issues: audit[item.offset] ?? [])
+            // 计划逐行列表（LazyVStack + 长表一键展开/收起，200 条不卡顿）
+            LazyVStack(spacing: DS.Space.xs) {
+                ForEach(displayedRows) { item in
+                    rowCard(item.element, at: item.offset, issues: audit[item.offset] ?? [], sortedRuleNames: snap.sortedRuleNames)
                 }
+            }
+
+            if !onlyReview && allVisibleRows.count > Self.collapsedRowLimit {
+                Button {
+                    withAnimation(DS.Motion.snappy) {
+                        if expandedOperators.contains(name) {
+                            expandedOperators.remove(name)
+                        } else {
+                            expandedOperators.insert(name)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.bold))
+                        if isExpanded {
+                            Text("收起列表（仅显示前 \(Self.collapsedRowLimit) 条）")
+                        } else if hiddenIssuesCount > 0 {
+                            Text("展开其余 \(hiddenCount) 条（含 \(hiddenIssuesCount) 条待核对）")
+                        } else {
+                            Text("展开其余 \(hiddenCount) 条计划（共 \(allVisibleRows.count) 条）")
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(hiddenIssuesCount > 0 && !isExpanded ? DS.Palette.warning : DS.Palette.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(
+                        (hiddenIssuesCount > 0 && !isExpanded ? DS.Palette.warning.opacity(0.10) : DS.Palette.accentSoft),
+                        in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
             }
 
             outputDescription(for: group.rows)
@@ -986,10 +1186,11 @@ struct PassPlanView: View {
         .card(tint: urgent ? DS.Palette.danger : (dispatched ? DS.Palette.success : nil))
     }
 
-    private func unassignedCard(_ rows: [PassPlanRow], known: [String], audit: Audit) -> some View {
-        let stations = Array(Set(rows.map(\.station))).sorted()
+    private func unassignedCard(_ rows: [PassPlanRow], known: [String], snap: DerivedPlanSnapshot) -> some View {
+        let audit = snap.audit
         let names = (rules.map(\.name) + known).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         let cloud = store.passPlan.fromDeepSeek
+        let unassignedRows = rowsBucket(for: PassPlan.unassigned, in: snap)
 
         return VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack {
@@ -999,32 +1200,23 @@ struct PassPlanView: View {
                 Spacer()
             }
 
-            ForEach(stations, id: \.self) { station in
-                let candidates = PassPlan.stationCandidates(of: station, rules: rules)
-                let conflicting = candidates.count > 1
-                let nearAliases = cloud && !conflicting ? PassPlan.nearbyStationAliases(of: station, rules: rules) : []
-                let similar = conflicting ? nil : PassPlan.likelyOperator(of: station, rules: rules)
-                let neighbor = conflicting ? nil : PassPlan.neighborOperator(of: station, in: PassPlan.sendableRows(self.rows), rules: rules)
-                let likely = similar ?? neighbor
-                let reason = conflicting ? " · 对照表冲突：\(candidates.joined(separator: "、"))"
-                    : !nearAliases.isEmpty ? " · 相近站名：\(nearAliases.joined(separator: "、"))"
-                    : similar.map { " · 猜测：像「\($0)」" } ?? neighbor.map { " · 猜测：邻近「\($0)」" } ?? ""
-
+            ForEach(snap.unassignedStations) { summary in
+                let station = summary.station
                 HStack(spacing: DS.Space.xs) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(station.isEmpty ? "（未识别出站名）" : station)
                             .font(.subheadline.weight(.semibold))
-                        Text("\(rows.filter { $0.station == station }.count) 条" + reason)
+                        Text("\(summary.count) 条" + summary.reason)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if !cloud, let likely {
+                    if !cloud, let likely = summary.likely {
                         Button("算\(likely)") { assign(station, to: likely) }
                             .font(.caption.weight(.semibold))
                             .buttonStyle(.borderedProminent)
                     }
-                    if conflicting {
+                    if summary.conflicting {
                         NavigationLink {
                             PassPlanOperatorsView()
                         } label: {
@@ -1035,11 +1227,11 @@ struct PassPlanView: View {
                                 .background(DS.Palette.warning.opacity(0.15), in: Capsule())
                                 .foregroundStyle(DS.Palette.warning)
                         }
-                    } else if !PassPlan.normalizedStationAlias(station).isEmpty {
+                    } else if summary.normalizedNonEmpty {
                         Menu {
-                            if !rules.isEmpty {
+                            if !snap.sortedRuleNames.isEmpty {
                                 Menu("仅限本批归属") {
-                                    ForEach(Array(Set(rules.map(\.name))).sorted(), id: \.self) { name in
+                                    ForEach(snap.sortedRuleNames, id: \.self) { name in
                                         Button(name) {
                                             pendingRoute = PendingRoute(sourceID: store.passPlan.sourceID, station: station, name: name)
                                         }
@@ -1047,7 +1239,7 @@ struct PassPlanView: View {
                                 }
                             }
                             ForEach(names, id: \.self) { name in
-                                Button(name == likely ? "记住归 \(name)（推荐）" : "记住归 \(name)") { assign(station, to: name) }
+                                Button(name == summary.likely ? "记住归 \(name)（推荐）" : "记住归 \(name)") { assign(station, to: name) }
                             }
                             Button {
                                 newOperatorName = ""
@@ -1056,7 +1248,7 @@ struct PassPlanView: View {
                                 Label("新建一家运营商…", systemImage: "plus")
                             }
                         } label: {
-                            Label(cloud || likely == nil ? "分给哪家" : "改归属", systemImage: "arrow.turn.down.right")
+                            Label(cloud || summary.likely == nil ? "分给哪家" : "改归属", systemImage: "arrow.turn.down.right")
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
@@ -1069,9 +1261,9 @@ struct PassPlanView: View {
                 .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
             }
 
-            VStack(spacing: DS.Space.xs) {
-                ForEach(indexedRows(for: PassPlan.unassigned, audit: audit), id: \.offset) { item in
-                    rowCard(item.element, at: item.offset, issues: audit[item.offset] ?? [])
+            LazyVStack(spacing: DS.Space.xs) {
+                ForEach(unassignedRows) { item in
+                    rowCard(item.element, at: item.offset, issues: audit[item.offset] ?? [], sortedRuleNames: snap.sortedRuleNames)
                 }
             }
 
@@ -1082,8 +1274,9 @@ struct PassPlanView: View {
         .card(tint: DS.Palette.warning)
     }
 
-    private func restingCard(_ groups: [OperatorGroup], audit: Audit) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
+    private func restingCard(_ groups: [OperatorGroup], snap: DerivedPlanSnapshot) -> some View {
+        let audit = snap.audit
+        return VStack(alignment: .leading, spacing: DS.Space.s) {
             Text("不用发的运营商")
                 .font(DS.Font.headline)
                 .foregroundStyle(.secondary)
@@ -1103,8 +1296,10 @@ struct PassPlanView: View {
                         .background(DS.Palette.accentSoft, in: Capsule())
                         .foregroundStyle(DS.Palette.accent)
                     }
-                    ForEach(indexedRows(for: group.name, audit: audit), id: \.offset) { item in
-                        rowCard(item.element, at: item.offset, issues: audit[item.offset] ?? [])
+                    LazyVStack(spacing: DS.Space.xs) {
+                        ForEach(rowsBucket(for: group.name, in: snap)) { item in
+                            rowCard(item.element, at: item.offset, issues: audit[item.offset] ?? [], sortedRuleNames: snap.sortedRuleNames)
+                        }
                     }
                 }
             }
@@ -1112,12 +1307,11 @@ struct PassPlanView: View {
         .card()
     }
 
-    private var excludedCard: some View {
-        let excluded = rows.enumerated().filter { PassPlan.isExcludedFromSending($0.element) }
-        return DisclosureGroup {
-            VStack(spacing: DS.Space.xs) {
-                ForEach(excluded, id: \.offset) { item in
-                    rowCard(item.element, at: item.offset)
+    private func excludedCard(_ excluded: [IndexedPassRow], snap: DerivedPlanSnapshot) -> some View {
+        DisclosureGroup {
+            LazyVStack(spacing: DS.Space.xs) {
+                ForEach(excluded) { item in
+                    rowCard(item.element, at: item.offset, sortedRuleNames: snap.sortedRuleNames)
                 }
             }
             .padding(.top, DS.Space.xs)
@@ -1131,10 +1325,13 @@ struct PassPlanView: View {
 
     // MARK: - 单条可编辑计划行卡片（显式「修改」入口）
 
-    private func rowCard(_ row: PassPlanRow, at index: Int, issues: [PassPlan.ReviewIssue] = []) -> some View {
+    private func rowCard(_ row: PassPlanRow, at index: Int,
+                         issues: [PassPlan.ReviewIssue] = [],
+                         sortedRuleNames: [String] = []) -> some View {
         let sourceID = store.passPlan.sourceID
         let problems = issues.map(\.message)
-        let flagged = !PassPlan.isExcludedFromSending(row) && !problems.isEmpty
+        let isExcluded = PassPlan.isExcludedFromSending(row)
+        let flagged = !isExcluded && !problems.isEmpty
         let timeText = [PassPlan.shortTime(row.start), PassPlan.shortTime(row.end)]
             .filter { !$0.isEmpty }
             .joined(separator: " – ")
@@ -1143,113 +1340,32 @@ struct PassPlanView: View {
                         row.satellite.isEmpty ? "" : row.satelliteID, row.info]
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
+        let stripData: Data? = (imageFormat == .originalImage)
+            ? row.region.flatMap { store.passPlan.strips[$0] }
+            : nil
+        let stripCacheKey = stripData.map {
+            "passplan-\(sourceID.uuidString)-\(row.orbit)-\(row.satelliteID)-\(row.start)-\($0.count)"
+        } ?? ""
+        let model = PassPlanRowCardBody.Model(
+            isOriginalImage: imageFormat == .originalImage,
+            station: row.station,
+            timeText: timeText,
+            satText: satText,
+            metaText: metaText,
+            isUrgent: PassPlan.emergency(row, layout: layout) == true,
+            isExcluded: isExcluded,
+            flagged: flagged,
+            problemsText: problems.joined(separator: "；"),
+            reviewedText: (row.reviewedWarnings?.isEmpty == false) ? (row.reviewedWarnings ?? []).joined(separator: "；") : "",
+            stripCacheKey: stripCacheKey,
+            stripByteCount: stripData?.count ?? 0
+        )
 
         return Button {
             edit(row, at: index, sourceID: sourceID)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .center, spacing: 6) {
-                    if imageFormat == .originalImage {
-                        Text(row.station.isEmpty ? "未识别站名" : row.station)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                    } else {
-                        Text(timeText.isEmpty ? "时间待补充" : timeText)
-                            .font(.subheadline.weight(.bold).monospacedDigit())
-                            .foregroundStyle(timeText.isEmpty ? DS.Palette.warning : .primary)
-                    }
-
-                    if PassPlan.emergency(row, layout: layout) == true {
-                        Text("应急")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(DS.Palette.danger, in: Capsule())
-                    }
-                    if PassPlan.isExcludedFromSending(row) {
-                        Text("test")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(DS.Palette.hairline, in: Capsule())
-                    }
-
-                    Spacer(minLength: 4)
-
-                    if imageFormat != .originalImage, !satText.isEmpty {
-                        Text(satText)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-
-                    // 显式「修改」微胶囊：一眼知道每条识别结果都能手动改
-                    HStack(spacing: 3) {
-                        Image(systemName: "pencil")
-                            .font(.caption2.weight(.bold))
-                        Text("修改")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(flagged ? DS.Palette.warning.opacity(0.22) : DS.Palette.accentSoft, in: Capsule())
-                    .foregroundStyle(flagged ? DS.Palette.warning : DS.Palette.accent)
-                }
-
-                if imageFormat == .originalImage {
-                    if let region = row.region, let data = store.passPlan.strips[region] {
-                        WuMindAsyncThumbnailView(
-                            source: .data(
-                                cacheKey: "passplan-\(store.passPlan.sourceID.uuidString)-\(row.orbit)-\(row.satelliteID)-\(row.start)-\(data.count)",
-                                data: data
-                            ),
-                            maxPixelSize: 1200,
-                            contentMode: .fit
-                        ) {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.secondary.opacity(0.08))
-                                .frame(height: 52)
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .accessibilityLabel("这条计划的原图，点开可放大核对与修改")
-                    } else {
-                        Label("缺少这一行的原图切片，点开核对或切换重绘表格", systemImage: "photo.badge.exclamationmark")
-                            .font(.caption)
-                            .foregroundStyle(DS.Palette.warning)
-                    }
-                } else if !metaText.isEmpty {
-                    Text(metaText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-
-                if flagged {
-                    Label(problems.joined(separator: "；"), systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(DS.Palette.warning)
-                        .multilineTextAlignment(.leading)
-                }
-
-                if let reviewed = row.reviewedWarnings, !reviewed.isEmpty {
-                    Text("已人工核对：\(reviewed.joined(separator: "；"))")
-                        .font(.caption2)
-                        .foregroundStyle(DS.Palette.success)
-                }
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                flagged ? DS.Palette.warning.opacity(0.11) : DS.Palette.surfaceSunken,
-                in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                    .strokeBorder(flagged ? DS.Palette.warning.opacity(0.35) : DS.Palette.hairline, lineWidth: 1)
-            )
+            PassPlanRowCardBody(model: model, stripData: stripData)
+                .equatable()
         }
         .buttonStyle(.plain)
         .disabled(reading)
@@ -1260,10 +1376,10 @@ struct PassPlanView: View {
             } label: {
                 Label("手动修改这一条", systemImage: "pencil")
             }
-            if !PassPlan.isExcludedFromSending(row), !PassPlan.normalizedStationAlias(row.station).isEmpty,
-               PassPlan.stationCandidates(of: row.station, rules: rules).count < 2 && !rules.isEmpty {
+            if !isExcluded, !PassPlan.normalizedStationAlias(row.station).isEmpty,
+               !sortedRuleNames.isEmpty, PassPlan.stationCandidates(of: row.station, rules: rules).count < 2 {
                 Menu("仅本批改归属") {
-                    ForEach(Array(Set(rules.map(\.name))).sorted(), id: \.self) { name in
+                    ForEach(sortedRuleNames, id: \.self) { name in
                         Button(name) { pendingRoute = PendingRoute(sourceID: sourceID, station: row.station, name: name) }
                     }
                 }
@@ -1636,7 +1752,9 @@ struct PassPlanView: View {
             do {
                 switch item {
                 case .album(let selectedItems):
+                    readingStage = "正在载入 \(selectedItems.count) 张图片…"
                     var loaded: [UIImage] = []
+                    loaded.reserveCapacity(selectedItems.count)
                     for selected in selectedItems {
                         if let bytes = try await selected.loadTransferable(type: Data.self),
                            let selectedImage = UIImage(data: bytes) {
@@ -1655,34 +1773,36 @@ struct PassPlanView: View {
             } catch {
                 throw DeepSeekPlanPhoto.Failure.unreadable
             }
-            let jpegs: [Data] = try images.map { img in
-                guard let jpeg = DeepSeekPlanPhoto.jpegWithoutMetadata(img) else {
-                    throw DeepSeekPlanPhoto.Failure.unreadable
-                }
-                return jpeg
-            }
+            readingStage = images.count > 1
+                ? "正在后台并行压缩 \(images.count) 张图片…"
+                : "正在后台准备高清图片…"
+            let prepared = try await DeepSeekPlanPhoto.prepareBurst(images)
             try Task.checkCancellation()
-            readingStage = jpegs.count > 1
-                ? "正在用 DeepSeek 高精 OCR + AI 逐字识别 \(jpegs.count) 张（沿用表头 + 去重）…"
-                : "正在用 DeepSeek 高精 OCR + AI 逐字识别表格…"
             let readingResult: PassPlan.Reading
-            if jpegs.count == 1 {
+            if prepared.count == 1 {
+                readingStage = "正在用 DeepSeek 高精 OCR + AI 逐字识别表格…"
                 readingResult = try await DeepSeekPlanReader.read(
-                    imageData: jpegs[0],
+                    imageData: prepared[0].ocrJPEG,
+                    visualImageData: prepared[0].visualJPEG,
                     apiKey: key,
                     knownStations: stationHints,
                     useOCR: true
                 )
             } else {
+                readingStage = "正在并行高精 OCR 识字（0/\(prepared.count) 张）…"
+                let reportStage: @MainActor @Sendable (String) -> Void = { readingStage = $0 }
                 readingResult = try await DeepSeekPlanReader.readBurst(
-                    imagesData: jpegs,
+                    imagesData: prepared.map(\.ocrJPEG),
+                    visualImagesData: prepared.map(\.visualJPEG),
                     apiKey: key,
                     knownStations: stationHints,
                     useOCR: true
-                )
+                ) { stage in
+                    await reportStage(stage)
+                }
             }
             lastCloudImage = nil
-            return (readingResult, jpegs.first)
+            return (readingResult, prepared.first?.ocrJPEG)
         }
     }
 
@@ -1700,9 +1820,11 @@ struct PassPlanView: View {
 
     private func processLocalAlbumItems(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
+        let includeOriginalStrips = store.settings.passPlanOriginal
         readBatch(fromDeepSeek: false) {
-            readingStage = "正在载入图片…"
+            readingStage = "正在载入 \(items.count) 张图片…"
             var loaded: [UIImage] = []
+            loaded.reserveCapacity(items.count)
             for item in items {
                 if let bytes = try await item.loadTransferable(type: Data.self),
                    let image = UIImage(data: bytes) {
@@ -1712,11 +1834,23 @@ struct PassPlanView: View {
             guard !loaded.isEmpty else {
                 throw DeepSeekPlanPhoto.Failure.unreadable
             }
-            let pageData = loaded.first.flatMap(DeepSeekPlanPhoto.jpegWithoutMetadata)
+            let pageData: Data?
+            if let first = loaded.first {
+                pageData = await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(first)
+            } else {
+                pageData = nil
+            }
             readingStage = loaded.count > 1
-                ? "正在按顺序离线识别 \(loaded.count) 张照片（沿用首张表头 + 智能去重）…"
+                ? "正在并行离线识别 \(loaded.count) 张照片（沿用首张表头 + 智能去重）…"
                 : "正在用本机离线视觉识别表格…"
-            let found = try await PlanReader.read(pages: loaded, rules: rules)
+            let reportStage: @MainActor @Sendable (String) -> Void = { readingStage = $0 }
+            let found = try await PlanReader.read(
+                pages: loaded,
+                rules: rules,
+                includeOriginalStrips: includeOriginalStrips
+            ) { stage in
+                await reportStage(stage)
+            }
             lastCloudImage = nil
             return (found, pageData)
         }
@@ -1724,12 +1858,25 @@ struct PassPlanView: View {
 
     private func processLocalPhotos(_ images: [UIImage]) {
         guard !images.isEmpty else { return }
+        let includeOriginalStrips = store.settings.passPlanOriginal
         readBatch(fromDeepSeek: false) {
-            let pageData = images.first.flatMap(DeepSeekPlanPhoto.jpegWithoutMetadata)
+            let pageData: Data?
+            if let first = images.first {
+                pageData = await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(first)
+            } else {
+                pageData = nil
+            }
             readingStage = images.count > 1
-                ? "正在按顺序离线识别 \(images.count) 张照片（沿用首张表头 + 智能去重）…"
+                ? "正在并行离线识别 \(images.count) 张照片（沿用首张表头 + 智能去重）…"
                 : "正在用本机离线视觉识别表格…"
-            let found = try await PlanReader.read(pages: images, rules: rules)
+            let reportStage: @MainActor @Sendable (String) -> Void = { readingStage = $0 }
+            let found = try await PlanReader.read(
+                pages: images,
+                rules: rules,
+                includeOriginalStrips: includeOriginalStrips
+            ) { stage in
+                await reportStage(stage)
+            }
             lastCloudImage = nil
             return (found, pageData)
         }
@@ -1830,11 +1977,12 @@ struct PassPlanView: View {
                     )
                     onlyReview = false
                 }
-                let doubtful = effectiveAudit(format: imageFormat).keys.count
-                let excluded = found.filter(PassPlan.isExcludedFromSending).count
-                let grouped = PassPlan.grouped(found, rules: rules)
-                let lost = grouped.first { $0.name == PassPlan.unassigned }?.rows.count ?? 0
-                let families = grouped.filter { $0.name != PassPlan.unassigned }.count
+                refreshDerivedIfNeeded()
+                let snap = currentDerived
+                let doubtful = snap.grouped.doubtful
+                let excluded = snap.grouped.excluded
+                let lost = snap.grouped.all.first { $0.name == PassPlan.unassigned }?.rows.count ?? 0
+                let families = snap.grouped.all.filter { $0.name != PassPlan.unassigned }.count
                 var message = "\(fromDeepSeek ? "DeepSeek " : "")识别出 \(found.count) 条，分成 \(families) 家"
                 if excluded > 0 { message += "（已排除 \(excluded) 条 test）" }
                 if lost > 0 { message += "；\(lost) 条待选归属" } else if doubtful > 0 { message += "；\(doubtful) 条标黄待核对" }
@@ -1881,9 +2029,11 @@ struct PassPlanView: View {
     // MARK: - 按顺序依次发送（恢复并升级，零目标群名门槛）
 
     private func firstBlockingReview(for names: [String], format: PassPlan.DeliveryFormat) -> BlockedReviewAlert? {
-        let checks = effectiveAudit(format: format)
+        let checks = (format == imageFormat) ? currentDerived.audit : effectiveAudit(format: format)
+        let byOp = (format == imageFormat) ? currentDerived.allIndexedByOperator : nil
         for name in names {
-            let items = indexedRows(for: name, audit: checks, includeAll: true)
+            let items: [IndexedPassRow] = byOp?[name] ?? indexedRows(for: name, audit: checks, includeAll: true)
+                .map { IndexedPassRow(offset: $0.offset, element: $0.element) }
             for item in items {
                 if let issues = checks[item.offset], !issues.isEmpty {
                     let label = item.element.satellite.isEmpty ? item.element.satelliteID : item.element.satellite
@@ -1901,7 +2051,7 @@ struct PassPlanView: View {
     }
 
     /// 按运营商对照表顺序依次分享：
-    /// - 微信/外部 App 发完或跳转微信发完切回后，自动把上一家标为已发、更新按钮进度，并在回到前台后自动弹出下一家；
+    /// - 微信/外部 App 发完或跳转微信发完切回后，切后台瞬间立即关闭旧站面板并标为已发，切回 App 直接弹出下一家（绝不重弹上一站）；
     /// - 若微信内嵌弹窗发完未回报 completed，立即弹出「已发完，马上发下一家」一键衔接；
     /// - 取消即暂停并提示下一家是谁。
     private func sendInTurn(_ names: [String], step: Int = 1, total: Int? = nil, useText: Bool) {
@@ -1915,7 +2065,7 @@ struct PassPlanView: View {
 
         let totalCount = total ?? names.count
         guard let name = names.first, let group = sendable.first(where: { $0.name == name }) else { return }
-        let snapshotInput = renderInput
+        let snapshotSignature = renderSignature
 
         let item: PassPlanShareItem
         if useText {
@@ -1939,7 +2089,8 @@ struct PassPlanView: View {
         ActivityShare.presentWithOutcome([payload], excluding: ActivityShare.chatOnly) { outcome in
             guard activeSystemShare == activityID else { return }
             activeSystemShare = nil
-            guard snapshotInput.sourceID == store.passPlan.sourceID, snapshotInput.rows == rows else { return }
+            guard snapshotSignature.sourceID == store.passPlan.sourceID,
+                  snapshotSignature.revision == store.passPlan.revision else { return }
             let rest = Array(names.dropFirst())
             switch outcome {
             case .dispatched:
@@ -1951,7 +2102,7 @@ struct PassPlanView: View {
                     step: step + 1,
                     total: totalCount,
                     useText: useText,
-                    snapshotInput: snapshotInput
+                    snapshotSignature: snapshotSignature
                 )
             case .unconfirmedExternal:
                 store.passPlan.delivery.reportHandoff(name, completed: false)
@@ -1961,7 +2112,7 @@ struct PassPlanView: View {
                     step: step,
                     total: totalCount,
                     useText: useText,
-                    snapshotInput: snapshotInput
+                    snapshotSignature: snapshotSignature
                 )
             case .cancelled:
                 store.passPlan.delivery.reportHandoff(name, completed: false)
@@ -1978,9 +2129,11 @@ struct PassPlanView: View {
         step: Int,
         total: Int,
         useText: Bool,
-        snapshotInput: RenderInput
+        snapshotSignature: RenderSignature
     ) {
-        guard let next = rest.first else {
+        // 严格防重弹护栏：绝不允许再次弹出刚刚发完的站或任何已发站点
+        let remaining = rest.filter { $0 != previousName && !isDispatched($0) }
+        guard let next = remaining.first else {
             lastAutoDispatchedOperator = nil
             markAllSentIfComplete(totalCount: total, lastOperator: previousName)
             return
@@ -1990,10 +2143,11 @@ struct PassPlanView: View {
         waitingNextOperator = next
         autoAdvanceTask = Task { @MainActor in
             // 1) 若用户在微信里选择群并发送，静待切回本 App 前台；
-            // 2) 等上一个系统分享面板完全收起并给 UIKit 留足 450ms 转场落稳时间，再自动弹出下一家。
+            // 2) 立刻清场可能残留的旧面板，等 UIKit 过渡落稳 250ms 后丝滑弹出下一家。
             await ActivityShare.waitUntilActive()
-            await ActivityShare.waitUntilIdle(maxWaitMs: 5000)
-            try? await Task.sleep(nanoseconds: 450_000_000)
+            ActivityShare.dismissLingeringActivityControllers()
+            await ActivityShare.waitUntilIdle(maxWaitMs: 3000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             await ActivityShare.waitUntilActive()
             guard !Task.isCancelled else {
                 waitingNextOperator = nil
@@ -2001,14 +2155,21 @@ struct PassPlanView: View {
             }
             waitingNextOperator = nil
             autoAdvanceTask = nil
-            guard snapshotInput.sourceID == store.passPlan.sourceID, snapshotInput.rows == rows else { return }
-            sendInTurn(rest, step: step, total: total, useText: useText)
+            guard snapshotSignature.sourceID == store.passPlan.sourceID,
+                  snapshotSignature.revision == store.passPlan.revision else { return }
+            let freshRemaining = remaining.filter { $0 != previousName && !isDispatched($0) }
+            guard !freshRemaining.isEmpty else {
+                markAllSentIfComplete(totalCount: total, lastOperator: previousName)
+                return
+            }
+            sendInTurn(freshRemaining, step: step, total: total, useText: useText)
         }
     }
 
     private func confirmUnconfirmedShareAndAdvance(_ prompt: UnconfirmedSharePrompt) {
         unconfirmedShare = nil
-        guard prompt.snapshotInput.sourceID == store.passPlan.sourceID, prompt.snapshotInput.rows == rows else { return }
+        guard prompt.snapshotSignature.sourceID == store.passPlan.sourceID,
+              prompt.snapshotSignature.revision == store.passPlan.revision else { return }
         if !store.passPlan.delivery.requested.contains(prompt.name) {
             store.passPlan.delivery.requestShare(prompt.name)
         }
@@ -2019,18 +2180,20 @@ struct PassPlanView: View {
             step: prompt.step + 1,
             total: prompt.total,
             useText: prompt.useText,
-            snapshotInput: prompt.snapshotInput
+            snapshotSignature: prompt.snapshotSignature
         )
     }
 
     private func retryUnconfirmedShare(_ prompt: UnconfirmedSharePrompt) {
         unconfirmedShare = nil
-        guard prompt.snapshotInput.sourceID == store.passPlan.sourceID, prompt.snapshotInput.rows == rows else { return }
+        guard prompt.snapshotSignature.sourceID == store.passPlan.sourceID,
+              prompt.snapshotSignature.revision == store.passPlan.revision else { return }
         let queue = [prompt.name] + prompt.rest
         Task { @MainActor in
             await ActivityShare.waitUntilIdle(maxWaitMs: 3000)
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard prompt.snapshotInput.sourceID == store.passPlan.sourceID, prompt.snapshotInput.rows == rows else { return }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard prompt.snapshotSignature.sourceID == store.passPlan.sourceID,
+                  prompt.snapshotSignature.revision == store.passPlan.revision else { return }
             sendInTurn(queue, step: prompt.step, total: prompt.total, useText: prompt.useText)
         }
     }
@@ -2104,15 +2267,16 @@ struct PassPlanView: View {
 
     private func openPreview(_ names: [String], useText: Bool) {
         guard !reading, !names.isEmpty else { return }
-        sharePreview = PendingPreview(input: renderInput, names: names, useText: useText,
+        sharePreview = PendingPreview(signature: renderSignature, names: names, useText: useText,
                                       format: useText ? .recognizedContent : imageFormat)
     }
 
     private func sharePreviewView(_ request: PendingPreview) -> some View {
-        let current = request.input == renderInput && !reading
-        let groups = sendable.filter { request.names.contains($0.name) }
-        let checks = current ? effectiveAudit(format: request.format) : [:]
-        let unassignedCount = allGroups.first(where: { $0.name == PassPlan.unassigned })?.rows.count ?? 0
+        let current = request.signature == renderSignature && !reading
+        let snap = currentDerived
+        let groups = snap.grouped.sendable.filter { request.names.contains($0.name) }
+        let checks = current ? (request.format == imageFormat ? snap.audit : effectiveAudit(format: request.format)) : [:]
+        let unassignedCount = snap.grouped.all.first(where: { $0.name == PassPlan.unassigned })?.rows.count ?? 0
 
         return NavigationStack {
             List {
@@ -2130,7 +2294,7 @@ struct PassPlanView: View {
                             sharePreview = nil
                             let queue = groups.map(\.name)
                             Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                try? await Task.sleep(nanoseconds: 250_000_000)
                                 sendInTurn(queue, useText: request.useText)
                             }
                         } label: {
@@ -2146,7 +2310,7 @@ struct PassPlanView: View {
                     }
                 } else {
                     ForEach(groups, id: \.name) { group in
-                        sharePreviewSection(group, request: request, checks: checks)
+                        sharePreviewSection(group, request: request, checks: checks, snap: snap)
                     }
                 }
             }
@@ -2173,9 +2337,10 @@ struct PassPlanView: View {
         Binding(get: { pendingReceipt != nil }, set: { if !$0 { pendingReceipt = nil } })
     }
 
-    private func sharePreviewSection(_ group: OperatorGroup, request: PendingPreview, checks: Audit) -> some View {
+    private func sharePreviewSection(_ group: OperatorGroup, request: PendingPreview,
+                                     checks: Audit, snap: DerivedPlanSnapshot) -> some View {
         let name = group.name
-        let indices = indexedRows(for: name, audit: checks, includeAll: true).map(\.offset)
+        let indices = (snap.allIndexedByOperator[name] ?? []).map(\.offset)
         let checked = indices.flatMap { checks[$0] ?? [] }
         var shown = Set<String>()
         let distinctMessages = checked.map(\.message).filter { shown.insert($0).inserted }
@@ -2228,10 +2393,11 @@ struct PassPlanView: View {
     }
 
     private func openSystemShare(_ name: String, request: PendingPreview) {
-        guard !reading, activeSystemShare == nil, request.input == renderInput, request.names.contains(name),
+        guard !reading, activeSystemShare == nil, request.signature == renderSignature, request.names.contains(name),
               let group = sendable.first(where: { $0.name == name }) else { return }
-        let checks = effectiveAudit(format: request.format)
-        guard !indexedRows(for: name, audit: checks, includeAll: true).contains(where: { checks[$0.offset] != nil }) else { return }
+        let checks = (request.format == imageFormat) ? currentDerived.audit : effectiveAudit(format: request.format)
+        let opRows = currentDerived.allIndexedByOperator[name] ?? []
+        guard !opRows.contains(where: { checks[$0.offset] != nil }) else { return }
         let item: PassPlanShareItem
         if request.useText {
             let message = PassPlan.message(name: name, rows: group.rows, layout: layout, caption: caption(group.rows))
@@ -2248,16 +2414,17 @@ struct PassPlanView: View {
         ActivityShare.presentWithOutcome([payload], excluding: ActivityShare.chatOnly) { outcome in
             guard activeSystemShare == activityID else { return }
             activeSystemShare = nil
-            guard request.input == renderInput else { return }
+            guard request.signature == renderSignature else { return }
             store.passPlan.delivery.reportHandoff(name, completed: outcome == .dispatched)
         }
     }
 
     private func confirmReceipt(_ name: String, request: PendingPreview) {
-        let checks = effectiveAudit(format: request.format)
-        guard !reading, activeSystemShare == nil, request.input == renderInput, request.names.contains(name),
+        let checks = (request.format == imageFormat) ? currentDerived.audit : effectiveAudit(format: request.format)
+        let opRows = currentDerived.allIndexedByOperator[name] ?? []
+        guard !reading, activeSystemShare == nil, request.signature == renderSignature, request.names.contains(name),
               sendable.contains(where: { $0.name == name }),
-              !indexedRows(for: name, audit: checks, includeAll: true).contains(where: { checks[$0.offset] != nil }),
+              !opRows.contains(where: { checks[$0.offset] != nil }),
               store.passPlan.delivery.confirmReceipt(name, at: Date()) else { return }
         let names = Set(sendable.map(\.name))
         let hasUnassigned = allGroups.contains(where: { $0.name == PassPlan.unassigned })
@@ -2357,44 +2524,379 @@ struct PassPlanView: View {
         })
     }
 
-    private func renderImages() {
-        let input = renderInput
-        let mayReuse = renderedInput.map { old in
-            old.sourceID == input.sourceID && old.layout == input.layout
-                && old.rules == input.rules && old.normalCaption == input.normalCaption
-                && old.urgentCaption == input.urgentCaption && old.original == input.original
-        } ?? false
-        let previousGroups: [String: [PassPlanRow]]
-        if mayReuse, let previous = renderedInput {
-            previousGroups = Dictionary(PassPlan.grouped(previous.rows, rules: previous.rules, batchRoutes: previous.batchRoutes)
-                .map { ($0.name, $0.rows) }, uniquingKeysWith: { first, _ in first })
-        } else {
-            previousGroups = [:]
+    /// 后台离屏并发渲染各运营商发群表格图：
+    /// - 100% 脱离主线程执行（200 条计划不卡 UI）；
+    /// - 输出标准 8-bit sRGB @2x 高清白底表图并控制总像素上限，彻底避免微信分享扩展内存超限中断或卡顿。
+    private func renderImagesAsync() async {
+        let signature = renderSignature
+        guard !reading else { return }
+        if renderedSignature == signature { return }
+
+        let groups = currentDerived.grouped.sendable
+        guard !groups.isEmpty else {
+            images = [:]
+            renderedSignature = signature
+            return
         }
+
+        if store.settings.passPlanOriginal && store.passPlan.fromPhotos {
+            var made: [String: UIImage] = [:]
+            for group in groups {
+                if let original = originalImage(name: group.name, rows: group.rows) {
+                    made[group.name] = original
+                }
+            }
+            guard !Task.isCancelled, renderSignature == signature else { return }
+            images = made
+            renderedSignature = signature
+            return
+        }
+
+        struct RenderJob: Sendable {
+            let name: String
+            let rows: [PassPlanRow]
+            let layout: PassPlan.Layout?
+            let caption: String
+        }
+        struct SendableImageResult: @unchecked Sendable {
+            let name: String
+            let image: UIImage
+        }
+
+        let currentLayout = layout
+        let normalCap = store.settings.passPlanCaption
+        let urgentCap = store.settings.passPlanUrgentCaption
+        let jobs: [RenderJob] = groups.map { group in
+            let cap = PassPlan.caption(group.rows, layout: currentLayout, normal: normalCap, urgent: urgentCap)
+            return RenderJob(name: group.name, rows: group.rows, layout: currentLayout, caption: cap)
+        }
+
+        let rendered: [SendableImageResult] = await Task.detached(priority: .userInitiated) {
+            await withTaskGroup(of: SendableImageResult?.self) { group in
+                for job in jobs {
+                    group.addTask {
+                        guard !Task.isCancelled,
+                              let image = PassPlanSheetRenderer.render(
+                                  name: job.name,
+                                  rows: job.rows,
+                                  layout: job.layout,
+                                  caption: job.caption
+                              ) else { return nil }
+                        return SendableImageResult(name: job.name, image: image)
+                    }
+                }
+                var list: [SendableImageResult] = []
+                list.reserveCapacity(jobs.count)
+                for await item in group {
+                    if let item { list.append(item) }
+                }
+                return list
+            }
+        }.value
+
+        guard !Task.isCancelled, renderSignature == signature else { return }
         var made: [String: UIImage] = [:]
-        for group in sendable {
-            if let previous = previousGroups[group.name], previous == group.rows,
-               let existingImage = images[group.name] {
-                made[group.name] = existingImage
-                continue
-            }
-            if store.settings.passPlanOriginal && store.passPlan.fromPhotos {
-                if let original = originalImage(name: group.name, rows: group.rows) { made[group.name] = original }
-                continue
-            }
-            let renderer = ImageRenderer(content: PassPlanSheet(name: group.name, rows: group.rows, layout: layout,
-                                                                caption: caption(group.rows)))
-            renderer.scale = 3
-            if let image = renderer.uiImage { made[group.name] = image }
+        made.reserveCapacity(rendered.count)
+        for item in rendered {
+            made[item.name] = item.image
         }
         images = made
-        renderedInput = input
+        renderedSignature = signature
     }
 
     private func originalImage(name: String, rows: [PassPlanRow]) -> UIImage? {
         let session = store.passPlan
         return PassPlanOriginal.image(name: name, rows: rows, header: session.header, strips: session.strips,
                                       caption: caption(PassPlan.sendableRows(rows)))
+    }
+}
+
+/// 轻量 Equatable 单行卡片视图：避免 200 行滚动或更新某家发送状态时重复 diff 未变动的行。
+private struct PassPlanRowCardBody: View, Equatable {
+    struct Model: Equatable {
+        let isOriginalImage: Bool
+        let station: String
+        let timeText: String
+        let satText: String
+        let metaText: String
+        let isUrgent: Bool
+        let isExcluded: Bool
+        let flagged: Bool
+        let problemsText: String
+        let reviewedText: String
+        let stripCacheKey: String
+        let stripByteCount: Int
+    }
+
+    let model: Model
+    let stripData: Data?
+
+    static func == (lhs: PassPlanRowCardBody, rhs: PassPlanRowCardBody) -> Bool {
+        lhs.model == rhs.model
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                if model.isOriginalImage {
+                    Text(model.station.isEmpty ? "未识别站名" : model.station)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                } else {
+                    Text(model.timeText.isEmpty ? "时间待补充" : model.timeText)
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(model.timeText.isEmpty ? DS.Palette.warning : .primary)
+                }
+
+                if model.isUrgent {
+                    Text("应急")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(DS.Palette.danger, in: Capsule())
+                }
+                if model.isExcluded {
+                    Text("test")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(DS.Palette.hairline, in: Capsule())
+                }
+
+                Spacer(minLength: 4)
+
+                if !model.isOriginalImage, !model.satText.isEmpty {
+                    Text(model.satText)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+
+                HStack(spacing: 3) {
+                    Image(systemName: "pencil")
+                        .font(.caption2.weight(.bold))
+                    Text("修改")
+                        .font(.caption2.weight(.semibold))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(model.flagged ? DS.Palette.warning.opacity(0.22) : DS.Palette.accentSoft, in: Capsule())
+                .foregroundStyle(model.flagged ? DS.Palette.warning : DS.Palette.accent)
+            }
+
+            if model.isOriginalImage {
+                if let data = stripData {
+                    WuMindAsyncThumbnailView(
+                        source: .data(cacheKey: model.stripCacheKey, data: data),
+                        maxPixelSize: 1200,
+                        contentMode: .fit
+                    ) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.secondary.opacity(0.08))
+                            .frame(height: 52)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .accessibilityLabel("这条计划的原图，点开可放大核对与修改")
+                } else {
+                    Label("缺少这一行的原图切片，点开核对或切换重绘表格", systemImage: "photo.badge.exclamationmark")
+                        .font(.caption)
+                        .foregroundStyle(DS.Palette.warning)
+                }
+            } else if !model.metaText.isEmpty {
+                Text(model.metaText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+
+            if model.flagged {
+                Label(model.problemsText, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(DS.Palette.warning)
+                    .multilineTextAlignment(.leading)
+            }
+
+            if !model.reviewedText.isEmpty {
+                Text("已人工核对：\(model.reviewedText)")
+                    .font(.caption2)
+                    .foregroundStyle(DS.Palette.success)
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            model.flagged ? DS.Palette.warning.opacity(0.11) : DS.Palette.surfaceSunken,
+            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                .strokeBorder(model.flagged ? DS.Palette.warning.opacity(0.35) : DS.Palette.hairline, lineWidth: 1)
+        )
+    }
+}
+
+/// 离屏高性能 CoreGraphics 表格图渲染器（线程安全、零主线程阻塞、8-bit sRGB + 微信扩展安全像素上限）。
+enum PassPlanSheetRenderer {
+    /// 像素面积上限（~12MP = 48MB RGBA），确保 50~100 行超长表交给微信 Share Extension 时零 OOM 且清晰锐利。
+    private static let maxTotalPixels: CGFloat = 12_000_000
+
+    static func render(name: String, rows: [PassPlanRow], layout: PassPlan.Layout?, caption: String) -> UIImage? {
+        let table = PassPlan.table(rows, layout: layout)
+        guard !table.headers.isEmpty, !table.cells.isEmpty else { return nil }
+        let title = PassPlan.title(name: name, rows: rows)
+        let urgentColumn = table.headers.firstIndex { $0.contains("应急") }
+
+        let outerPad: CGFloat = 24
+        let colPadX: CGFloat = 14
+        let rowPadY: CGFloat = 10
+        let titleFont = UIFont.systemFont(ofSize: 21, weight: .bold)
+        let headerFont = UIFont.systemFont(ofSize: 14, weight: .semibold)
+        let cellFont = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
+        let urgentFont = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .bold)
+        let captionFont = UIFont.systemFont(ofSize: 17, weight: .semibold)
+
+        let colCount = table.headers.count
+        var colWidths = Array(repeating: CGFloat(56), count: colCount)
+        for c in 0..<colCount {
+            let w = (table.headers[c] as NSString).size(withAttributes: [.font: headerFont]).width
+            colWidths[c] = max(colWidths[c], ceil(w) + colPadX * 2)
+        }
+        for rowCells in table.cells {
+            for c in 0..<min(colCount, rowCells.count) {
+                let text = rowCells[c]
+                guard !text.isEmpty else { continue }
+                let w = (text as NSString).size(withAttributes: [.font: cellFont]).width
+                colWidths[c] = max(colWidths[c], ceil(w) + colPadX * 2)
+            }
+        }
+
+        let titleWidth = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width)
+        let tableWidth = colWidths.reduce(0, +)
+        let contentWidth = max(tableWidth, titleWidth)
+        let totalWidth = ceil(contentWidth + outerPad * 2)
+
+        let titleHeight = ceil(titleFont.lineHeight)
+        let headerRowHeight = ceil(headerFont.lineHeight) + rowPadY * 2
+        let dataRowHeight = ceil(cellFont.lineHeight) + rowPadY * 2
+
+        let captionHeight: CGFloat
+        if caption.isEmpty {
+            captionHeight = 0
+        } else {
+            let box = (caption as NSString).boundingRect(
+                with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: captionFont],
+                context: nil
+            )
+            captionHeight = ceil(box.height) + 14
+        }
+
+        let tableHeight = headerRowHeight + CGFloat(table.cells.count) * dataRowHeight
+        let totalHeight = ceil(outerPad + titleHeight + 14 + tableHeight + captionHeight + outerPad)
+        guard totalWidth > 0, totalHeight > 0 else { return nil }
+
+        let area = totalWidth * totalHeight
+        let safeScale = min(CGFloat(2.0), max(CGFloat(1.0), sqrt(maxTotalPixels / max(1, area))))
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = safeScale
+        format.opaque = true
+        format.preferredRange = .standard
+
+        let centerParagraph = NSMutableParagraphStyle()
+        centerParagraph.alignment = .center
+        centerParagraph.lineBreakMode = .byTruncatingTail
+
+        let headerAttrs: [NSAttributedString.Key: Any] = [
+            .font: headerFont,
+            .foregroundColor: UIColor(white: 0.12, alpha: 1),
+            .paragraphStyle: centerParagraph
+        ]
+        let cellAttrs: [NSAttributedString.Key: Any] = [
+            .font: cellFont,
+            .foregroundColor: UIColor.black,
+            .paragraphStyle: centerParagraph
+        ]
+        let urgentAttrs: [NSAttributedString.Key: Any] = [
+            .font: urgentFont,
+            .foregroundColor: UIColor(red: 0.85, green: 0.12, blue: 0.12, alpha: 1),
+            .paragraphStyle: centerParagraph
+        ]
+        let headerBg = UIColor(red: 0.945, green: 0.96, blue: 0.98, alpha: 1)
+        let zebraBg = UIColor(red: 0.98, green: 0.986, blue: 0.994, alpha: 1)
+        let dividerColor = UIColor(white: 0.85, alpha: 1)
+
+        return UIGraphicsImageRenderer(size: CGSize(width: totalWidth, height: totalHeight), format: format).image { ctx in
+            let cg = ctx.cgContext
+            UIColor.white.setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight))
+
+            // Title
+            (title as NSString).draw(
+                at: CGPoint(x: outerPad, y: outerPad),
+                withAttributes: [.font: titleFont, .foregroundColor: UIColor.black]
+            )
+
+            var y = outerPad + titleHeight + 14
+
+            // Header row background & text
+            headerBg.setFill()
+            cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: headerRowHeight))
+
+            var x = outerPad
+            for c in 0..<colCount {
+                let colW = colWidths[c]
+                let textY = y + (headerRowHeight - headerFont.lineHeight) / 2
+                let rect = CGRect(x: x + 4, y: textY, width: max(1, colW - 8), height: ceil(headerFont.lineHeight) + 2)
+                (table.headers[c] as NSString).draw(in: rect, withAttributes: headerAttrs)
+                x += colW
+            }
+
+            dividerColor.setFill()
+            cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: 1))
+            y += headerRowHeight
+            cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: 1))
+
+            // Data rows
+            for (rowIdx, cells) in table.cells.enumerated() {
+                if rowIdx % 2 == 1 {
+                    zebraBg.setFill()
+                    cg.fill(CGRect(x: outerPad, y: y + 1, width: tableWidth, height: max(0, dataRowHeight - 1)))
+                }
+                var cx = outerPad
+                for c in 0..<min(colCount, cells.count) {
+                    let colW = colWidths[c]
+                    let cell = cells[c]
+                    if !cell.isEmpty {
+                        let compact = cell.filter { !$0.isWhitespace }
+                        let isUrgent = (c == urgentColumn) && (compact == "是" || compact == "应急")
+                        let font = isUrgent ? urgentFont : cellFont
+                        let textY = y + (dataRowHeight - font.lineHeight) / 2
+                        let rect = CGRect(x: cx + 4, y: textY, width: max(1, colW - 8), height: ceil(font.lineHeight) + 2)
+                        (cell as NSString).draw(in: rect, withAttributes: isUrgent ? urgentAttrs : cellAttrs)
+                    }
+                    cx += colW
+                }
+                y += dataRowHeight
+                dividerColor.setFill()
+                cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: 1))
+            }
+
+            // Footer caption
+            if !caption.isEmpty {
+                let captionRect = CGRect(x: outerPad, y: y + 14, width: contentWidth, height: captionHeight)
+                (caption as NSString).draw(
+                    with: captionRect,
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: captionFont, .foregroundColor: UIColor.black],
+                    context: nil
+                )
+            }
+        }
     }
 }
 

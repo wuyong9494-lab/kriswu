@@ -26,6 +26,19 @@ struct ShiftApp: App {
             switch phase {
             case .active:
                 guard !AppStore.isDemo else { break }
+                // 微信连发数传计划切回本 App 的瞬间：避让 4 秒再做后台同步与磁盘整理，绝不抢占主线程导致下一家弹窗卡顿
+                let remainingDefer = ActivityShare.suppressForegroundRefreshUntil.timeIntervalSinceNow
+                if remainingDefer > 0 {
+                    if foregroundRefreshTask == nil {
+                        foregroundRefreshTask = Task { @MainActor in
+                            defer { foregroundRefreshTask = nil }
+                            try? await Task.sleep(nanoseconds: UInt64(ceil(remainingDefer * 1_000_000_000)))
+                            guard !Task.isCancelled else { return }
+                            await runForegroundHousekeeping()
+                        }
+                    }
+                    break
+                }
                 // 老用户一次性恢复默认 WUMIND 品牌主图标（已迁移则直接跳过，不再按日切换）
                 store.migrateToFixedBrandIconIfNeeded()
                 if AppAccountManager.shared.isExternalRestricted {
@@ -42,28 +55,12 @@ struct ShiftApp: App {
                 if foregroundRefreshTask == nil {
                     foregroundRefreshTask = Task { @MainActor in
                         defer { foregroundRefreshTask = nil }
-                        // 打开就离开也能做完：向系统多要一点后台时间（到时间就停下同步，保存好）
-                        let assertion = BackgroundAssertion()
-                        assertion.begin { store.cancelRunningSync() }
-                        defer { assertion.end() }
-                        // 到点的微信先发（几秒钟），再做费时的同步：和后台刷新一样，同步慢也不耽误微信
-                        await store.sendDueWeChatReminders()
-                        await store.refreshHolidaysIfNeeded()
-                        await store.syncIfStale()
-                        await store.sendDueWeChatReminders()
-                        // 部门周工作台如已登录超过 10 分钟静默同步一次
-                        await store.refreshWeeklyPlannerIfDue()
-                        await store.rescheduleNotifications()
-                        store.autoBackupIfNeeded()
-                        store.flushSave(wait: true)
-                        await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: WuMindStore.shared, silent: true)
-                        await WuMindStore.shared.runDueScheduledTasksIfNeeded()
-                        _ = try? await WuMindStore.shared.pullCloudCronResults()
-                        await WuMindAgentCoordinator.shared.runBackgroundMonitorsIfDue()
+                        await runForegroundHousekeeping()
                     }
                 }
             case .background:
-                store.flushSave(wait: true)
+                let inShareHandoff = ActivityShare.suppressForegroundRefreshUntil.timeIntervalSinceNow > 0
+                store.flushSave(wait: !inShareHandoff)
                 WuMindStore.shared.flushSave()
                 WuMindAgentCoordinator.shared.saveToDisk()
                 if !AppAccountManager.shared.isExternalRestricted {
@@ -83,6 +80,36 @@ struct ShiftApp: App {
             await WuMindStore.shared.runDueScheduledTasksIfNeeded()
             await WuMindAgentCoordinator.shared.runBackgroundMonitorsIfDue()
         }
+    }
+
+    @MainActor
+    private func runForegroundHousekeeping() async {
+        guard !AppStore.isDemo else { return }
+        guard ActivityShare.suppressForegroundRefreshUntil.timeIntervalSinceNow <= 0 else { return }
+        guard !AppAccountManager.shared.isExternalRestricted else {
+            await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: WuMindStore.shared, silent: true)
+            await WuMindStore.shared.runDueScheduledTasksIfNeeded()
+            _ = try? await WuMindStore.shared.pullCloudCronResults()
+            return
+        }
+        // 打开就离开也能做完：向系统多要一点后台时间（到时间就停下同步，保存好）
+        let assertion = BackgroundAssertion()
+        assertion.begin { store.cancelRunningSync() }
+        defer { assertion.end() }
+        // 到点的微信先发（几秒钟），再做费时的同步：和后台刷新一样，同步慢也不耽误微信
+        await store.sendDueWeChatReminders()
+        await store.refreshHolidaysIfNeeded()
+        await store.syncIfStale()
+        await store.sendDueWeChatReminders()
+        // 部门周工作台如已登录超过 10 分钟静默同步一次
+        await store.refreshWeeklyPlannerIfDue()
+        await store.rescheduleNotifications()
+        store.autoBackupIfNeeded()
+        store.flushSave(wait: false)
+        await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: WuMindStore.shared, silent: true)
+        await WuMindStore.shared.runDueScheduledTasksIfNeeded()
+        _ = try? await WuMindStore.shared.pullCloudCronResults()
+        await WuMindAgentCoordinator.shared.runBackgroundMonitorsIfDue()
     }
 }
 

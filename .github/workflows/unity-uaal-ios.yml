@@ -352,7 +352,7 @@ jobs:
   archive-and-deliver-shiftreminder:
     name: 纯 Swift 极速打包 ShiftReminder 并上传内外测 TestFlight
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_only_build != '') }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 55
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -371,6 +371,11 @@ jobs:
           [ -n "$XCODE" ] || XCODE=$( (ls -d /Applications/Xcode_*.app 2>/dev/null || true) | sort -V | tail -1 )
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+
+      - name: Run ShiftCore PassPlan & Share unit tests
+        run: |
+          set -euo pipefail
+          swift test --filter "DeepSeekPlanReaderTests|ShareCompletionGateTests|PassPlan"
 
       - name: Generate Xcode project (lean pure-Swift ShiftReminder, zero Unity/Duel)
         run: |
