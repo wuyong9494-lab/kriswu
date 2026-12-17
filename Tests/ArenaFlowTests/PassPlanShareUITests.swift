@@ -7,12 +7,17 @@ import XCTest
 /// and the overview preview sheet, and cleanly resets without falsely marking sent
 /// when dismissed by the user.
 final class PassPlanShareUITests: XCTestCase {
-    private let shareActionLabels = [
+    private let shareActionCellLabels = [
         "Copy", "拷贝",
         "Save Image", "存储图像",
         "Save to Files", "存储到“文件”",
         "Edit Actions…", "编辑操作…",
-        "More", "更多",
+    ]
+
+    private let strictShareButtonLabels = [
+        "Save Image", "存储图像",
+        "Save to Files", "存储到“文件”",
+        "Edit Actions…", "编辑操作…",
     ]
 
     private func ensurePortrait(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
@@ -50,19 +55,35 @@ final class PassPlanShareUITests: XCTestCase {
         ).firstMatch
     }
 
-    private func isShareSheetVisible(in app: XCUIApplication) -> Bool {
-        if app.otherElements["ActivityListView"].exists { return true }
-        if app.otherElements["ActivityContentView"].exists { return true }
-        if app.cells.matching(identifier: "shareCell").firstMatch.exists { return true }
-        let actionPredicate = NSPredicate(format: "label IN %@", shareActionLabels)
-        if app.cells.matching(actionPredicate).firstMatch.exists { return true }
-        if app.buttons.matching(actionPredicate).firstMatch.exists { return true }
+    private func shareSheetIndicator(in app: XCUIApplication) -> String? {
+        if app.otherElements["ActivityListView"].exists { return "ActivityListView" }
+        if app.otherElements["ActivityContentView"].exists { return "ActivityContentView" }
+        let shareCell = app.cells.matching(identifier: "shareCell").firstMatch
+        if shareCell.exists { return "shareCell(\(shareCell.label))" }
+        let actionCell = app.cells.matching(NSPredicate(format: "label IN %@", shareActionCellLabels)).firstMatch
+        if actionCell.exists { return "actionCell(\(actionCell.label))" }
+        let actionBtn = app.buttons.matching(NSPredicate(format: "label IN %@", strictShareButtonLabels)).firstMatch
+        if actionBtn.exists && actionBtn.isHittable { return "actionButton(\(actionBtn.label))" }
         let close = shareSheetCloseButton(in: app)
-        if close.exists && close.isHittable { return true }
-        return false
+        if close.exists && close.isHittable { return "closeButton(\(close.label))" }
+        return nil
     }
 
-    private func waitForCondition(timeout: TimeInterval, pollSeconds: TimeInterval = 0.2, _ condition: () -> Bool) -> Bool {
+    private func isShareSheetVisible(in app: XCUIApplication) -> Bool {
+        shareSheetIndicator(in: app) != nil
+    }
+
+    private func assertShareSheetAbsent(in app: XCUIApplication, name: String, message: String,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        if let indicator = shareSheetIndicator(in: app) {
+            attachScreenshot(app, name: name)
+            attachHierarchy(app, name: "\(name)-tree")
+            XCTFail("\(message)（命中：\(indicator)）", file: file, line: line)
+        }
+    }
+
+    private func waitForCondition(timeout: TimeInterval, pollSeconds: TimeInterval = 0.2,
+                                  condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return true }
@@ -83,7 +104,7 @@ final class PassPlanShareUITests: XCTestCase {
         let close = shareSheetCloseButton(in: app)
         if close.exists {
             tapElement(close)
-            if waitForCondition(timeout: 3) { !isShareSheetVisible(in: app) } {
+            if waitForCondition(timeout: 3, condition: { !isShareSheetVisible(in: app) }) {
                 return
             }
         }
@@ -91,12 +112,12 @@ final class PassPlanShareUITests: XCTestCase {
         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.94))
         top.press(forDuration: 0.05, thenDragTo: bottom)
-        if waitForCondition(timeout: 3) { !isShareSheetVisible(in: app) } {
+        if waitForCondition(timeout: 3, condition: { !isShareSheetVisible(in: app) }) {
             return
         }
         // Final fallback: tap dimmed backdrop near the top edge.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-        _ = waitForCondition(timeout: 3) { !isShareSheetVisible(in: app) }
+        _ = waitForCondition(timeout: 3, condition: { !isShareSheetVisible(in: app) })
     }
 
     func testShareSheetStaysOpenFromSequentialSendAndPreview() {
@@ -110,16 +131,16 @@ final class PassPlanShareUITests: XCTestCase {
         let sendBtn = app.buttons["passplan.sequential.send"]
         XCTAssertTrue(sendBtn.waitForExistence(timeout: 15), "值班计划页缺少主发送按钮 passplan.sequential.send")
         XCTAssertTrue(
-            waitForCondition(timeout: 15) { sendBtn.exists && sendBtn.isEnabled },
+            waitForCondition(timeout: 15, condition: { sendBtn.exists && sendBtn.isEnabled }),
             "主发送按钮在 15 秒内未变为可点击状态（图片可能未渲染完成）"
         )
         let initialLabel = sendBtn.label
         XCTAssertFalse(initialLabel.isEmpty, "主发送按钮标题不应为空")
-        XCTAssertFalse(isShareSheetVisible(in: app), "点击发送前不应误检测到系统分享面板")
+        assertShareSheetAbsent(in: app, name: "passplan-unexpected-before-main", message: "点击发送前不应误检测到系统分享面板")
 
         // 1) Main sequential send button
         tapElement(sendBtn)
-        let openedMain = waitForCondition(timeout: 8) { isShareSheetVisible(in: app) }
+        let openedMain = waitForCondition(timeout: 8, condition: { isShareSheetVisible(in: app) })
         attachScreenshot(app, name: "passplan-share-opened")
         if !openedMain {
             attachHierarchy(app, name: "passplan-share-open-failed-tree")
@@ -138,11 +159,11 @@ final class PassPlanShareUITests: XCTestCase {
         // Dismiss cleanly and verify the button recovers without falsely marking the operator sent.
         dismissShareSheet(in: app)
         XCTAssertTrue(
-            waitForCondition(timeout: 6) { !isShareSheetVisible(in: app) },
+            waitForCondition(timeout: 6, condition: { !isShareSheetVisible(in: app) }),
             "关闭系统分享面板后未能返回计划页"
         )
         XCTAssertTrue(
-            waitForCondition(timeout: 8) { sendBtn.exists && sendBtn.isEnabled },
+            waitForCondition(timeout: 8, condition: { sendBtn.exists && sendBtn.isEnabled }),
             "关闭系统分享面板后主发送按钮未恢复可点击"
         )
         XCTAssertEqual(sendBtn.label, initialLabel, "手动关闭分享面板后不应误标第一家为已发或推进到下一家")
@@ -167,13 +188,13 @@ final class PassPlanShareUITests: XCTestCase {
         }
         XCTAssertTrue(previewShareBtn.waitForExistence(timeout: 8), "预览页缺少「打开分享面板」按钮 passplan.preview.share")
         XCTAssertTrue(
-            waitForCondition(timeout: 10) { previewShareBtn.exists && previewShareBtn.isEnabled },
+            waitForCondition(timeout: 10, condition: { previewShareBtn.exists && previewShareBtn.isEnabled }),
             "预览页「打开分享面板」按钮未变为可点击状态"
         )
-        XCTAssertFalse(isShareSheetVisible(in: app), "预览页点击分享前不应误检测到系统分享面板")
+        assertShareSheetAbsent(in: app, name: "passplan-unexpected-before-preview", message: "预览页点击分享前不应误检测到系统分享面板")
 
         tapElement(previewShareBtn)
-        let openedPreview = waitForCondition(timeout: 8) { isShareSheetVisible(in: app) }
+        let openedPreview = waitForCondition(timeout: 8, condition: { isShareSheetVisible(in: app) })
         attachScreenshot(app, name: "passplan-preview-share-opened")
         if !openedPreview {
             attachHierarchy(app, name: "passplan-preview-share-open-failed-tree")
@@ -190,11 +211,11 @@ final class PassPlanShareUITests: XCTestCase {
 
         dismissShareSheet(in: app)
         XCTAssertTrue(
-            waitForCondition(timeout: 6) { !isShareSheetVisible(in: app) },
+            waitForCondition(timeout: 6, condition: { !isShareSheetVisible(in: app) }),
             "关闭预览页系统分享面板后未能返回预览 sheet"
         )
         XCTAssertTrue(
-            waitForCondition(timeout: 8) { previewShareBtn.exists && previewShareBtn.isEnabled },
+            waitForCondition(timeout: 8, condition: { previewShareBtn.exists && previewShareBtn.isEnabled }),
             "关闭预览页系统分享面板后「打开分享面板」按钮未恢复可点击"
         )
     }
