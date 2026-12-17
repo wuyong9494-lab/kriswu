@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// 发数传计划这一次的状态：读到的计划、哪几家已经发了。只在内存里（离开这一页再回来还在，关掉 App 就没了）
@@ -1292,6 +1293,7 @@ struct PassPlanView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(reading)
+                    .accessibilityIdentifier("passplan.preview.open")
 
                     Button {
                         editing = EditingRow(sourceID: store.passPlan.sourceID, index: nil, row: PassPlanRow(), format: .recognizedContent)
@@ -2005,6 +2007,26 @@ struct PassPlanView: View {
                     DatePicker("提醒时间", selection: reminderTime, displayedComponents: .hourAndMinute)
                         .font(.subheadline)
                 }
+
+                Divider()
+
+                Button {
+                    let text = ActivityShare.recentTraceText
+                    if text.isEmpty {
+                        ToastCenter.shared.show("暂无最近的分享诊断记录", style: .info)
+                    } else {
+                        UIPasteboard.general.string = text
+                        ToastCenter.shared.show("已复制最近分享诊断日志", style: .success)
+                    }
+                } label: {
+                    Label("复制最近分享诊断日志", systemImage: "doc.on.doc")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("passplan.settings.copyTrace")
             }
             .padding(.top, DS.Space.xs)
         } label: {
@@ -2046,13 +2068,6 @@ struct PassPlanView: View {
                     store.passPlan = PassPlanSession()
                     problem = nil
                 }
-            }
-            .confirmationDialog("一键清理完全重复的计划行？", isPresented: $confirmingDedup, titleVisibility: .visible) {
-                Button("保留每组首条并清理重复", role: .destructive) {
-                    deduplicateExactRows()
-                }
-            } message: {
-                Text("仅清理站名、卫星、圈号、起止时间、通道与状态完全一致的重复行；不同通道或不同时间的计划均会保留。")
             }
             .alert(item: $pendingRoute) { chosen in
                 Alert(title: Text("仅修改本批归属？"),
@@ -2233,6 +2248,13 @@ struct PassPlanView: View {
 
     private var namingContent: some View {
         editingContent
+            .confirmationDialog("一键清理完全重复的计划行？", isPresented: $confirmingDedup, titleVisibility: .visible) {
+                Button("保留每组首条并清理重复", role: .destructive) {
+                    deduplicateExactRows()
+                }
+            } message: {
+                Text("仅清理站名、卫星、圈号、起止时间、通道与状态完全一致的重复行；不同通道或不同时间的计划均会保留。")
+            }
             .alert("新的一家运营商", isPresented: newOperatorPresented) {
                 TextField("运营商名字", text: $newOperatorName)
                 Button("保存", action: saveOperatorName)
@@ -2731,6 +2753,7 @@ struct PassPlanView: View {
 
         let format: PassPlan.DeliveryFormat = useText ? .recognizedContent : imageFormat
         if let blocker = firstBlockingReview(for: [name], format: format) {
+            ActivityShare.recordTrace("sendOperator blocked step=\(step)/\(total)")
             cancelAutoAdvance()
             blockedReview = blocker
             return
@@ -2746,6 +2769,7 @@ struct PassPlanView: View {
             item = .text(message)
         } else {
             guard imagesAreCurrent, let image = images[name] else {
+                ActivityShare.recordTrace("sendOperator skipped: image not ready step=\(step)/\(total)")
                 ToastCenter.shared.show("图片正在生成中，请稍候再试", style: .warning)
                 return
             }
@@ -2758,8 +2782,10 @@ struct PassPlanView: View {
         activeSystemShare = activityID
         store.passPlan.delivery.requestShare(name)
         let payload = SharePayload(item.value, title: title, preview: useText ? nil : images[name])
+        ActivityShare.recordTrace("sendOperator step=\(step)/\(total) text=\(useText) auto=\(autoContinue)")
 
         ActivityShare.presentWithOutcome([payload], excluding: ActivityShare.chatOnly) { outcome in
+            ActivityShare.recordTrace("sendOperator callback step=\(step)/\(total) outcome=\(ActivityShare.outcomeLabel(outcome)) state=\(ActivityShare.stateLabel(ActivityShare.currentAppState))")
             if activeSystemShare == activityID {
                 activeSystemShare = nil
             }
@@ -2834,6 +2860,7 @@ struct PassPlanView: View {
                 allNames: allNames
             )
         )
+        ActivityShare.recordTrace("scheduleAutoAdvance count=\(allNames.count) text=\(useText)")
         resumePendingAutoAdvanceIfNeeded()
     }
 
@@ -2846,6 +2873,7 @@ struct PassPlanView: View {
         autoAdvanceTask?.cancel()
         let generation = UUID()
         autoAdvanceGeneration = generation
+        ActivityShare.recordTrace("resumeAutoAdvance state=\(ActivityShare.stateLabel(ActivityShare.currentAppState))")
         autoAdvanceTask = Task { @MainActor in
             defer {
                 if autoAdvanceGeneration == generation {
@@ -2855,7 +2883,10 @@ struct PassPlanView: View {
             let idle = await ActivityShare.waitUntilForegroundAndIdle(maxWaitMs: 1200)
             guard !Task.isCancelled, autoAdvanceGeneration == generation else { return }
             // 尚未回到前台活跃态或分享面板仍忙：保留 autoAdvanceState.pending 挂载，等待下次 didBecomeActive 唤醒！
-            guard idle, ActivityShare.currentAppState == .active else { return }
+            guard idle, ActivityShare.currentAppState == .active else {
+                ActivityShare.recordTrace("resumeAutoAdvance waiting idle=\(idle) state=\(ActivityShare.stateLabel(ActivityShare.currentAppState))")
+                return
+            }
 
             // 350ms 视觉落稳窗口（滚动到下一家标题并给用户看清「已发上一家」，可随时点「暂停/撤回」）
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -2863,7 +2894,10 @@ struct PassPlanView: View {
 
             let stillIdle = await ActivityShare.waitUntilForegroundAndIdle(maxWaitMs: 600)
             guard !Task.isCancelled, autoAdvanceGeneration == generation else { return }
-            guard stillIdle, ActivityShare.currentAppState == .active else { return }
+            guard stillIdle, ActivityShare.currentAppState == .active else {
+                ActivityShare.recordTrace("resumeAutoAdvance stillWaiting idle=\(stillIdle) state=\(ActivityShare.stateLabel(ActivityShare.currentAppState))")
+                return
+            }
 
             guard let target = autoAdvanceState.pending?.targetOperator else { return }
             let decision = autoAdvanceState.evaluate(
@@ -2881,9 +2915,17 @@ struct PassPlanView: View {
                 isRenderingImages: !imagesAreCurrent
             )
             switch decision {
-            case .idle, .waitForForeground, .cancel:
+            case .idle:
+                ActivityShare.recordTrace("autoAdvance decision=idle")
+                return
+            case .waitForForeground:
+                ActivityShare.recordTrace("autoAdvance decision=waitForForeground")
+                return
+            case .cancel:
+                ActivityShare.recordTrace("autoAdvance decision=cancel")
                 return
             case .present(let nextName, let nextStep, let total, let useText):
+                ActivityShare.recordTrace("autoAdvance decision=present step=\(nextStep)/\(total) text=\(useText)")
                 sendOperator(nextName, step: nextStep, total: total, useText: useText, autoContinue: true)
             }
         }
@@ -3027,6 +3069,7 @@ struct PassPlanView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { sharePreview = nil }
+                        .accessibilityIdentifier("passplan.preview.close")
                 }
             }
             .confirmationDialog("确认对方已收到？", isPresented: receiptPresented, titleVisibility: .visible) {
@@ -3082,6 +3125,7 @@ struct PassPlanView: View {
                 Label("打开分享面板", systemImage: "square.and.arrow.up")
             }
             .disabled(!enabled || activeSystemShare != nil)
+            .accessibilityIdentifier("passplan.preview.share")
 
             if let date = store.passPlan.confirmedReceipts[name] {
                 Label("已确认收到 · \(date.formatted(date: .omitted, time: .shortened))", systemImage: "checkmark.circle.fill")
@@ -3122,7 +3166,9 @@ struct PassPlanView: View {
         activeSystemShare = activityID
         store.passPlan.delivery.requestShare(name)
         let payload = SharePayload(item.value, title: "\(name)数传计划", preview: request.useText ? nil : images[name])
+        ActivityShare.recordTrace("openSystemShare text=\(request.useText)")
         ActivityShare.presentWithOutcome([payload], excluding: ActivityShare.chatOnly) { outcome in
+            ActivityShare.recordTrace("openSystemShare callback outcome=\(ActivityShare.outcomeLabel(outcome)) state=\(ActivityShare.stateLabel(ActivityShare.currentAppState))")
             if activeSystemShare == activityID {
                 activeSystemShare = nil
             }
