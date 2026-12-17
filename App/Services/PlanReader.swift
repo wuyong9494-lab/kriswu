@@ -361,7 +361,13 @@ enum PlanReader {
         let rows = batch.rows
         mergeTrace.end("rows=\(rows.count)|merged=\(batch.mergedDuplicateCount)|kind=\(batch.tableKind.rawValue)")
         guard !rows.isEmpty else { throw Failure.noTable }
-        return PassPlan.Reading(rows: rows, layout: batch.layout ?? layout, header: header, strips: strips)
+        return PassPlan.Reading(
+            rows: rows,
+            layout: batch.layout ?? layout,
+            header: header,
+            strips: strips,
+            mergedDuplicateCount: batch.mergedDuplicateCount
+        )
     }
 
     /// 最要紧的两格再认一遍：每一行把「地面站」那一格（分家只看它）、没认出来的「是否应急」那一格（决定图下面那句话）

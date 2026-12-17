@@ -43,8 +43,8 @@ env:
 jobs:
   build:
     if: ${{ !startsWith(github.ref, 'refs/heads/codex/fighter-lab-') && !startsWith(github.head_ref, 'codex/fighter-lab-') }}
-    # Match native acceptance and signing on the current standard ARM image.
-    runs-on: macos-26
+    # macos-15 已预装 Xcode 26.3（下面会挑最新的 Xcode 26+），避免 macos-26 托管机器池容量不足排队 15 分钟被取消
+    runs-on: macos-15
     concurrency:
       group: build-${{ github.ref }}
       cancel-in-progress: true

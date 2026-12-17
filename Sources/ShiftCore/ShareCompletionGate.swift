@@ -1,3 +1,5 @@
+import Foundation
+
 /// 系统分享操作的完成判定，不代表收件人已经收到。
 /// 本机操作、取消、错误都不能标记为已发；同一次面板最多回调一次。
 public struct ShareCompletionGate: Sendable {
@@ -122,5 +124,342 @@ public struct ShareCompletionGate: Sendable {
             completedInlineExternalFlow: completedInlineExternalFlow
         ) else { return nil }
         return outcome == .dispatched
+    }
+}
+
+/// 纯 Swift 跨前后台系统分享会话状态机（与 UIKit 解耦，可完整覆盖真机微信交接时序单测）：
+/// - 微信扩展在跳入微信主客户端前 50~500ms 常提前回调 `completionWithItemsHandler(completed: true/false)`，
+///   此时 `applicationState` 仍为 `.active`；本状态机绝不在 `t=0` 提前结算，而是先进入短稳态窗口监听离屏跳转；
+/// - 一旦监听到离屏（`willResignActive` / `didEnterBackground`），取消短定时器并无限期等待用户从微信切回前台
+///   （无论用户在微信选群停留 3 秒还是 3 分钟），切回前台后统一清扫残留面板并结算 `.dispatched`；
+/// - 若整个窗口期始终留在本 App 前台，则按内嵌扩展完成结算；点 × 取消或本机拷贝/存图立即结算 `.cancelled`。
+public struct ShareSessionCoordinator: Sendable {
+    public enum AppState: Equatable, Sendable {
+        case active
+        case inactive
+        case background
+    }
+
+    public enum Action: Equatable, Sendable {
+        case none
+        case suppressForegroundRefresh
+        case armInlineSettleTimer
+        case armInactiveReturnSafety
+        case cancelInlineSettleTimerAndAwaitForeground
+        case settleOnForegroundReturn(needsDelayForLateCompletion: Bool)
+        case commit(ShareCompletionGate.Outcome)
+    }
+
+    private var gate = ShareCompletionGate()
+    public private(set) var hasExternalSelection = false
+    public private(set) var hasExplicitLocalModal = false
+    public private(set) var externalConfirmedByCompletion = false
+    public private(set) var didResignActiveAfterExternalSelection = false
+    public private(set) var didEnterBackgroundAfterExternalSelection = false
+    public private(set) var isFinished = false
+    private var pendingCompletion: (completed: Bool, hasError: Bool)?
+
+    public init() {}
+
+    public var shouldSettleOnForegroundReturn: Bool {
+        guard !isFinished else { return false }
+        return didEnterBackgroundAfterExternalSelection
+            || (didResignActiveAfterExternalSelection && externalConfirmedByCompletion)
+    }
+
+    public mutating func recordActivitySelected(activityIdentifier: String?, appState: AppState) -> Action {
+        guard !isFinished else { return .none }
+        let activity = ShareCompletionGate.classify(activityIdentifier: activityIdentifier)
+        if activity == .externalOrUnknown {
+            hasExternalSelection = true
+            switch appState {
+            case .background:
+                didResignActiveAfterExternalSelection = true
+                didEnterBackgroundAfterExternalSelection = true
+                return .cancelInlineSettleTimerAndAwaitForeground
+            case .inactive:
+                didResignActiveAfterExternalSelection = true
+                return externalConfirmedByCompletion
+                    ? .cancelInlineSettleTimerAndAwaitForeground
+                    : .suppressForegroundRefresh
+            case .active:
+                return .none
+            }
+        } else if ShareCompletionGate.isLocalModalExtension(activityIdentifier: activityIdentifier) {
+            hasExplicitLocalModal = true
+        }
+        return .none
+    }
+
+    public mutating func handleWillResignActive(
+        hasPresentedExtensionModal: Bool,
+        didSheetAlreadyDismiss: Bool
+    ) -> Action {
+        guard !isFinished else { return .none }
+        let hasExternalIntent = ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: hasExternalSelection,
+            externalConfirmedByCompletion: externalConfirmedByCompletion,
+            hasExplicitLocalModal: hasExplicitLocalModal,
+            hasPresentedExtensionModal: hasPresentedExtensionModal,
+            didSheetAlreadyDismiss: didSheetAlreadyDismiss
+        )
+        guard hasExternalIntent else { return .none }
+        didResignActiveAfterExternalSelection = true
+        if pendingCompletion != nil || externalConfirmedByCompletion {
+            return .cancelInlineSettleTimerAndAwaitForeground
+        }
+        return .suppressForegroundRefresh
+    }
+
+    public mutating func handleDidEnterBackground(
+        hasPresentedExtensionModal: Bool,
+        didSheetAlreadyDismiss: Bool
+    ) -> Action {
+        guard !isFinished else { return .none }
+        let hasExternalIntent = ShareCompletionGate.shouldTreatBackgroundAsExternalHandoff(
+            hasExternalSelection: hasExternalSelection,
+            externalConfirmedByCompletion: externalConfirmedByCompletion,
+            hasExplicitLocalModal: hasExplicitLocalModal,
+            hasPresentedExtensionModal: hasPresentedExtensionModal,
+            didSheetAlreadyDismiss: didSheetAlreadyDismiss
+        )
+        guard hasExternalIntent else { return .none }
+        didResignActiveAfterExternalSelection = true
+        didEnterBackgroundAfterExternalSelection = true
+        return .cancelInlineSettleTimerAndAwaitForeground
+    }
+
+    public mutating func handleCompletion(
+        activity: ShareCompletionGate.Activity,
+        completed: Bool,
+        hasError: Bool,
+        appState: AppState
+    ) -> Action {
+        guard !isFinished else { return .none }
+
+        let effective: ShareCompletionGate.Activity
+        if activity != .none {
+            effective = activity
+            if activity == .externalOrUnknown {
+                externalConfirmedByCompletion = true
+                hasExternalSelection = true
+            }
+        } else if didEnterBackgroundAfterExternalSelection || didResignActiveAfterExternalSelection || hasExternalSelection {
+            effective = .externalOrUnknown
+            externalConfirmedByCompletion = true
+        } else {
+            effective = .none
+        }
+
+        // 1) 取消或本机操作（拷贝、存相册、存文件等）：立即收口，零延迟。
+        if effective != .externalOrUnknown {
+            return commit(
+                activity: effective,
+                completed: completed,
+                hasError: hasError,
+                handedOffToExternalApp: false
+            )
+        }
+
+        // 2) 若当前在后台或切往/切回微信的 .inactive 过渡态：绝不提前结算，等切回前台清理后统一结算。
+        if appState != .active {
+            externalConfirmedByCompletion = true
+            didResignActiveAfterExternalSelection = true
+            if appState == .background {
+                didEnterBackgroundAfterExternalSelection = true
+            }
+            pendingCompletion = (completed, hasError)
+            return .armInactiveReturnSafety
+        }
+
+        // 3) 若已经完成过一次外部 App 后台往返并回到前台：立即结算 .dispatched。
+        if didEnterBackgroundAfterExternalSelection {
+            return commit(
+                activity: .externalOrUnknown,
+                completed: completed,
+                hasError: hasError,
+                handedOffToExternalApp: true
+            )
+        }
+
+        // 4) 当前仍在前台且尚未离开本 App（无论 completed 为 true 还是 false）：
+        //    微信扩展跳转主客户端时，completionWithItemsHandler 常比 willResignActive/didEnterBackground 早 50~700ms；
+        //    进入短暂稳态窗口等待离屏跳转信号：
+        //    - 若窗口内切到微信 -> 立即取消定时并无限期等待用户切回本 App；
+        //    - 若窗口期全程留在本 App 前台 -> 按内嵌完成（无错）或未确认（有错）收口。
+        pendingCompletion = (completed, hasError)
+        return .armInlineSettleTimer
+    }
+
+    public mutating func handleInlineSettleElapsed(appState: AppState) -> Action {
+        guard !isFinished else { return .none }
+        if didEnterBackgroundAfterExternalSelection || didResignActiveAfterExternalSelection || appState != .active {
+            externalConfirmedByCompletion = true
+            didResignActiveAfterExternalSelection = true
+            if appState == .background {
+                didEnterBackgroundAfterExternalSelection = true
+            }
+            return .armInactiveReturnSafety
+        }
+        let completed = pendingCompletion?.completed ?? false
+        let hasError = pendingCompletion?.hasError ?? false
+        return commit(
+            activity: .externalOrUnknown,
+            completed: completed,
+            hasError: hasError,
+            handedOffToExternalApp: false,
+            completedInlineExternalFlow: !hasError
+        )
+    }
+
+    public mutating func handleDidBecomeActive() -> Action {
+        guard !isFinished, shouldSettleOnForegroundReturn else { return .none }
+        return .settleOnForegroundReturn(needsDelayForLateCompletion: !externalConfirmedByCompletion)
+    }
+
+    public mutating func finalizeForegroundHandoff() -> Action {
+        guard !isFinished else { return .none }
+        return commit(
+            activity: .externalOrUnknown,
+            completed: false,
+            hasError: false,
+            handedOffToExternalApp: true
+        )
+    }
+
+    public mutating func forceCancel() -> Action {
+        guard !isFinished else { return .none }
+        return commit(
+            activity: .none,
+            completed: false,
+            hasError: false,
+            handedOffToExternalApp: false
+        )
+    }
+
+    private mutating func commit(
+        activity: ShareCompletionGate.Activity,
+        completed: Bool,
+        hasError: Bool,
+        handedOffToExternalApp: Bool,
+        completedInlineExternalFlow: Bool = false
+    ) -> Action {
+        guard let outcome = gate.resolve(
+            activity: activity,
+            completed: completed,
+            hasError: hasError,
+            handedOffToExternalApp: handedOffToExternalApp,
+            completedInlineExternalFlow: completedInlineExternalFlow
+        ) else { return .none }
+        isFinished = true
+        pendingCompletion = nil
+        return .commit(outcome)
+    }
+}
+
+/// 逐家连发自动推进状态机（事件驱动，绝不因在微信停留时间长而后台超时作废）：
+/// - 只要用户在微信里（`appState != .active`）或上一面板尚未彻底释放，待发目标一直保持挂载；
+/// - 一旦用户切回本 App 前台并落稳，自动校验批次未变、无弹窗遮挡、图片就绪后立即弹出下一家。
+public struct PassPlanAutoAdvanceState: Equatable, Sendable {
+    public struct Pending: Equatable, Sendable {
+        public var targetOperator: String
+        public var useText: Bool
+        public var sourceID: UUID
+        public var revision: Int
+        public var allNames: [String]
+
+        public init(
+            targetOperator: String,
+            useText: Bool,
+            sourceID: UUID,
+            revision: Int,
+            allNames: [String]
+        ) {
+            self.targetOperator = targetOperator
+            self.useText = useText
+            self.sourceID = sourceID
+            self.revision = revision
+            self.allNames = allNames
+        }
+    }
+
+    public enum Decision: Equatable, Sendable {
+        case idle
+        case waitForForeground
+        case cancel
+        case present(targetOperator: String, step: Int, total: Int, useText: Bool)
+    }
+
+    public private(set) var pending: Pending?
+
+    public init(pending: Pending? = nil) {
+        self.pending = pending
+    }
+
+    public mutating func arm(_ next: Pending) {
+        pending = next
+    }
+
+    public mutating func cancel() {
+        pending = nil
+    }
+
+    /// 评估当前时刻是否应弹出待发下一家：
+    /// - 后台/切换中/分享会话未释放/图片仍在离屏渲染 -> 返回 `.waitForForeground` 并保留挂载，等待下一次前台激活或渲染完成唤醒；
+    /// - 批次变更/自动连发关闭/已有编辑或预览遮挡/该家已发出 -> 清除挂载并返回 `.cancel`；
+    /// - 全部就绪 -> 消费挂载并返回 `.present`。
+    public mutating func evaluate(
+        appState: ShareSessionCoordinator.AppState,
+        isViewVisible: Bool,
+        autoAdvanceEnabled: Bool,
+        hasActiveShareSession: Bool,
+        isShareSheetBusy: Bool,
+        isReading: Bool,
+        hasBlockingModal: Bool,
+        currentSourceID: UUID,
+        currentRevision: Int,
+        isTargetDispatched: Bool,
+        imageReady: Bool,
+        isRenderingImages: Bool
+    ) -> Decision {
+        guard let item = pending else { return .idle }
+
+        if !autoAdvanceEnabled
+            || isReading
+            || hasBlockingModal
+            || item.sourceID != currentSourceID
+            || item.revision != currentRevision
+            || isTargetDispatched {
+            pending = nil
+            return .cancel
+        }
+
+        // 在微信里（后台/.inactive）、上一分享会话刚结束或转场中、或页面正被系统分享短时遮挡时，绝不作废！
+        if appState != .active || hasActiveShareSession || isShareSheetBusy {
+            return .waitForForeground
+        }
+
+        if !isViewVisible {
+            pending = nil
+            return .cancel
+        }
+
+        if !item.useText && !imageReady {
+            if isRenderingImages {
+                return .waitForForeground
+            }
+            pending = nil
+            return .cancel
+        }
+
+        let step = (item.allNames.firstIndex(of: item.targetOperator) ?? 0) + 1
+        let total = max(1, item.allNames.count)
+        pending = nil
+        return .present(
+            targetOperator: item.targetOperator,
+            step: step,
+            total: total,
+            useText: item.useText
+        )
     }
 }

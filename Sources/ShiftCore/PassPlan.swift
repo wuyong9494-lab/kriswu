@@ -173,12 +173,20 @@ public enum PassPlan {
         public var layout: Layout?
         public var header: Region?
         public var strips: [Region: Data]
+        public var mergedDuplicateCount: Int
 
-        public init(rows: [PassPlanRow], layout: Layout?, header: Region? = nil, strips: [Region: Data] = [:]) {
+        public init(
+            rows: [PassPlanRow],
+            layout: Layout?,
+            header: Region? = nil,
+            strips: [Region: Data] = [:],
+            mergedDuplicateCount: Int = 0
+        ) {
             self.rows = rows
             self.layout = layout
             self.header = header
             self.strips = strips
+            self.mergedDuplicateCount = mergedDuplicateCount
         }
     }
 

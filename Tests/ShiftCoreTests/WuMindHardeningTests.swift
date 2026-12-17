@@ -487,4 +487,132 @@ final class WuMindHardeningTests: XCTestCase {
         XCTAssertEqual(res.rows.count, 2, "同开始时间但不同地面站的两条计划绝不能被误去重")
         XCTAssertEqual(Set(res.rows.map(\.station)), ["喀什站", "三亚站"])
     }
+
+    func testPassPlanBurstEngineDedupNormalizesFullWidthDashesLeadingZerosAndPreservesParallelChannels() {
+        let layout = PassPlan.Layout(slots: [
+            .init(label: "圈号", column: .orbit, x: 0.10),
+            .init(label: "卫星ID", column: .satelliteID, x: 0.22),
+            .init(label: "卫星名称", column: .satellite, x: 0.36),
+            .init(label: "地面站", column: .station, x: 0.50),
+            .init(label: "数传开始时间", column: .start, x: 0.66),
+            .init(label: "数传信息", column: .info, x: 0.84),
+        ])
+
+        let p1 = PassPlanBurstEngine.PageInput(
+            pageIndex: 0,
+            rows: [
+                PassPlanRow(
+                    orbit: "0456", satelliteID: "00123", satellite: "高分03D", station: "喀什－０１",
+                    start: "2026-12-16 09:05:12", info: "通道1:900",
+                    cells: ["0456", "00123", "高分03D", "喀什－０１", "2026-12-16 09:05:12", "通道1:900"]
+                ),
+            ],
+            layout: layout,
+            hasOwnHeader: true
+        )
+
+        // Photo 2 contains:
+        // 1) Same overlapping row with half-width station & stripped leading zeros -> MUST deduplicate!
+        // 2) Same start/station/satellite/orbit but DIFFERENT channel `通道2:900` -> MUST keep BOTH!
+        let p2 = PassPlanBurstEngine.PageInput(
+            pageIndex: 1,
+            rows: [
+                PassPlanRow(
+                    orbit: "456", satelliteID: "123", satellite: "高分03D", station: "喀什-01",
+                    start: "2026-12-16 09:05:12", info: "通道1:900",
+                    cells: ["456", "123", "高分03D", "喀什-01", "2026-12-16 09:05:12", "通道1:900"]
+                ),
+                PassPlanRow(
+                    orbit: "456", satelliteID: "123", satellite: "高分03D", station: "喀什-01",
+                    start: "2026-12-16 09:05:12", info: "通道2:900",
+                    cells: ["456", "123", "高分03D", "喀什-01", "2026-12-16 09:05:12", "通道2:900"]
+                ),
+            ],
+            layout: nil,
+            hasOwnHeader: false
+        )
+
+        let res = PassPlanBurstEngine.processBurstPages([p1, p2])
+        XCTAssertEqual(res.mergedDuplicateCount, 1, "全角破折号与前导零差异的跨页重叠行必须正确去重")
+        XCTAssertEqual(res.rows.count, 2, "同站同星同秒但不同通道的两条计划必须双双保留")
+        XCTAssertEqual(Set(res.rows.map(\.info)), ["通道1:900", "通道2:900"])
+    }
+
+    func testPassPlanBurstEngineAdjacentOverlapBridgeAndBareSerialNumberGuard() {
+        // 1) Bare `编号` column with per-page sequential numbers 1, 2 for totally different rows must NOT collide!
+        let bareNumberLayout = PassPlan.Layout(slots: [
+            .init(label: "编号", column: nil, x: 0.08),
+            .init(label: "圈号", column: .orbit, x: 0.18),
+            .init(label: "卫星名称", column: .satellite, x: 0.34),
+            .init(label: "地面站", column: .station, x: 0.52),
+            .init(label: "数传开始时间", column: .start, x: 0.72),
+            .init(label: "数传结束时间", column: .end, x: 0.90),
+        ])
+        let serialRes = PassPlanBurstEngine.processBurstPages([
+            .init(
+                pageIndex: 0,
+                rows: [
+                    PassPlanRow(orbit: "101", satellite: "星甲", station: "喀什-1",
+                                start: "2026-12-16 08:00:00", end: "2026-12-16 08:10:00",
+                                cells: ["1", "101", "星甲", "喀什-1", "2026-12-16 08:00:00", "2026-12-16 08:10:00"])
+                ],
+                layout: bareNumberLayout,
+                hasOwnHeader: true
+            ),
+            .init(
+                pageIndex: 1,
+                rows: [
+                    PassPlanRow(orbit: "205", satellite: "星乙", station: "三亚-2",
+                                start: "2026-12-16 14:30:00", end: "2026-12-16 14:40:00",
+                                cells: ["1", "205", "星乙", "三亚-2", "2026-12-16 14:30:00", "2026-12-16 14:40:00"])
+                ],
+                layout: nil,
+                hasOwnHeader: false
+            ),
+        ])
+        XCTAssertEqual(serialRes.rows.count, 2, "裸「编号」列逐页从 1 重编时绝不能吞掉续页不同计划")
+        XCTAssertEqual(serialRes.mergedDuplicateCount, 0)
+
+        // 2) Adjacent-row overlap bridge: 3-row overlap where middle row lost seconds on Page 1 edge
+        let webLayout = PassPlan.Layout(slots: [
+            .init(label: "圈号", column: .orbit, x: 0.12),
+            .init(label: "卫星名称", column: .satellite, x: 0.30),
+            .init(label: "地面站", column: .station, x: 0.50),
+            .init(label: "数传开始时间", column: .start, x: 0.70),
+            .init(label: "数传结束时间", column: .end, x: 0.88),
+        ])
+        let p1 = PassPlanBurstEngine.PageInput(
+            pageIndex: 0,
+            rows: [
+                PassPlanRow(orbit: "301", satellite: "星A", station: "喀什-1", start: "2026-12-16 09:00:10", end: "2026-12-16 09:08:10"),
+                PassPlanRow(orbit: "302", satellite: "星B", station: "密云-2", start: "2026-12-16 09:15:00", end: "2026-12-16 09:23:00"),
+                PassPlanRow(orbit: "303", satellite: "星C", station: "三亚-1", start: "2026-12-16 09:30:22", end: "2026-12-16 09:38:22"),
+            ],
+            layout: webLayout,
+            hasOwnHeader: true
+        )
+        let p2 = PassPlanBurstEngine.PageInput(
+            pageIndex: 1,
+            rows: [
+                PassPlanRow(orbit: "301", satellite: "星A", station: "喀什-1", start: "2026-12-16 09:00:10", end: "2026-12-16 09:08:10"),
+                PassPlanRow(orbit: "302", satellite: "星B", station: "密云-2", start: "2026-12-16 09:15:18", end: "2026-12-16 09:23:18"),
+                PassPlanRow(orbit: "303", satellite: "星C", station: "三亚-1", start: "2026-12-16 09:30:22", end: "2026-12-16 09:38:22"),
+                PassPlanRow(orbit: "304", satellite: "星D", station: "喀什-1", start: "2026-12-16 09:45:00", end: "2026-12-16 09:53:00"),
+            ],
+            layout: nil,
+            hasOwnHeader: false
+        )
+        let bridgeRes = PassPlanBurstEngine.processBurstPages([p1, p2])
+        XCTAssertEqual(bridgeRes.rows.count, 4, "重叠区中间行即使边缘丢秒也应归并而非残留重复行")
+        XCTAssertEqual(bridgeRes.mergedDuplicateCount, 3)
+        XCTAssertEqual(bridgeRes.conflictCount, 1)
+
+        // 3) One-tap exact duplicate cleanup preserves distinct channels and excluded test rows
+        let dupRow = PassPlanRow(orbit: "501", satellite: "星甲", station: "喀什-1", start: "2026-12-16 10:00:00", end: "2026-12-16 10:10:00", info: "通道1", status: "等待数传")
+        let diffChan = PassPlanRow(orbit: "501", satellite: "星甲", station: "喀什-1", start: "2026-12-16 10:00:00", end: "2026-12-16 10:10:00", info: "通道2", status: "等待数传")
+        let testRow = PassPlanRow(orbit: "501", satellite: "星甲", station: "喀什-1", start: "2026-12-16 10:00:00", end: "2026-12-16 10:10:00", info: "通道1", status: "test")
+        let cleaned = PassPlanBurstEngine.removingExactDuplicateRows([dupRow, dupRow, diffChan, testRow])
+        XCTAssertEqual(cleaned.removedCount, 1)
+        XCTAssertEqual(cleaned.rows.count, 3)
+    }
 }

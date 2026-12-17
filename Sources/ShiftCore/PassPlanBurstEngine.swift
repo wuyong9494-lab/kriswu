@@ -288,7 +288,7 @@ public enum PassPlanBurstEngine: Sendable {
         layout: PassPlan.Layout?,
         tableKind: PassPlanTableKind = .unknown
     ) -> (rows: [PassPlanRow], mergedCount: Int, conflictCount: Int) {
-        let codeIdx = planCodeColumnIndex(in: layout)
+        let codeColumn = planCodeColumn(in: layout)
         var result: [PassPlanRow] = []
         var mergedCount = 0
         var conflictCount = 0
@@ -305,7 +305,7 @@ public enum PassPlanBurstEngine: Sendable {
                     priorBoundary: priorBoundary,
                     alreadyMatched: matchedPriorIndices,
                     lastMatchedPriorIndex: lastMatchedPriorIndex,
-                    codeIdx: codeIdx
+                    codeColumn: codeColumn
                 ) {
                     matchedPriorIndices.insert(matchIdx)
                     lastMatchedPriorIndex = matchIdx
@@ -327,7 +327,84 @@ public enum PassPlanBurstEngine: Sendable {
         return (result, mergedCount, conflictCount)
     }
 
+    /// 一键清理完全重复行（使用与 `PassPlan.reviewIssues` 相同的重复判定口径，仅对可发送行去重，
+    /// 保留更完整的一条并永不误删不同通道或不同时间的计划；供用户主动确认清理）。
+    public static func removingExactDuplicateRows(
+        _ rows: [PassPlanRow],
+        layout: PassPlan.Layout? = nil
+    ) -> (rows: [PassPlanRow], removedCount: Int) {
+        struct ExactKey: Hashable {
+            let station: String
+            let satellite: String
+            let orbit: String
+            let start: String
+            let end: String
+            let info: String
+            let status: String
+            let otherCells: [String]
+        }
+
+        var kept: [PassPlanRow] = []
+        kept.reserveCapacity(rows.count)
+        var seenKeyToOutputIndex: [ExactKey: Int] = [:]
+        var removedCount = 0
+
+        for row in rows {
+            if PassPlan.isExcludedFromSending(row) {
+                kept.append(row)
+                continue
+            }
+            let station = PassPlan.normalizedStationAlias(row.station)
+            let satellite = row.satelliteID.isEmpty ? row.satellite : row.satelliteID
+            guard !station.isEmpty, !satellite.isEmpty, PassPlan.isValidTime(row.start) else {
+                kept.append(row)
+                continue
+            }
+            let validEnd = PassPlan.isValidTime(row.end) && row.end > row.start
+            guard row.end.isEmpty || validEnd else {
+                kept.append(row)
+                continue
+            }
+            let other = layout?.slots.enumerated().compactMap { i, slot in
+                slot.column == nil && row.cells.indices.contains(i) ? row.cells[i] : nil
+            } ?? []
+            let key = ExactKey(
+                station: station,
+                satellite: satellite,
+                orbit: row.orbit,
+                start: row.start,
+                end: row.end,
+                info: row.info,
+                status: row.status,
+                otherCells: other
+            )
+            if let existingIdx = seenKeyToOutputIndex[key] {
+                // 保留原图切片或字段更完整的那一条
+                if kept[existingIdx].region == nil && row.region != nil {
+                    kept[existingIdx].region = row.region
+                }
+                removedCount += 1
+            } else {
+                seenKeyToOutputIndex[key] = kept.count
+                kept.append(row)
+            }
+        }
+        return (kept, removedCount)
+    }
+
     // MARK: - Private Matching & Merging Helpers
+
+    private struct PlanCodeColumn {
+        let index: Int
+        let isExplicitPlanCode: Bool
+    }
+
+    private static func planCodeColumn(in layout: PassPlan.Layout?) -> PlanCodeColumn? {
+        guard let idx = planCodeColumnIndex(in: layout), let label = layout?.slots[idx].label else { return nil }
+        let t = normalizedHeader(label)
+        let explicit = t.contains("计划编号") || t.contains("任务编号") || t.contains("计划id") || t.contains("任务id")
+        return PlanCodeColumn(index: idx, isExplicitPlanCode: explicit)
+    }
 
     private static func findCrossPageDuplicateIndex(
         for incoming: PassPlanRow,
@@ -335,62 +412,118 @@ public enum PassPlanBurstEngine: Sendable {
         priorBoundary: Int,
         alreadyMatched: Set<Int>,
         lastMatchedPriorIndex: Int?,
-        codeIdx: Int?
+        codeColumn: PlanCodeColumn?
     ) -> Int? {
         guard priorBoundary > 0 else { return nil }
 
         // Priority 1: Exact `计划编号` match across previous pages
-        if let incomingCode = planCode(of: incoming, index: codeIdx) {
+        if let col = codeColumn, let incomingCode = planCode(of: incoming, index: col.index) {
             let candidates = (0..<priorBoundary).filter { idx in
-                !alreadyMatched.contains(idx) && planCode(of: existing[idx], index: codeIdx) == incomingCode
+                guard !alreadyMatched.contains(idx),
+                      let oldCode = planCode(of: existing[idx], index: col.index),
+                      tokensOrNumericEqual(oldCode, incomingCode) else { return false }
+                // 裸「编号」列偶尔是逐页重置的 1..500 序号：需至少满足开始时间/卫星/地面站之一相符，防止吞掉续页数据。
+                if !col.isExplicitPlanCode, let n = Int(incomingCode), (1...500).contains(n) {
+                    let sameStart = normalizedTimeKey(existing[idx].start) == normalizedTimeKey(incoming.start)
+                    let sameStation = normalizedStation(existing[idx].station) == normalizedStation(incoming.station)
+                    let sameSat = satellitesMatch(existing[idx], incoming)
+                    return sameStart || sameStation || sameSat
+                }
+                return true
             }
-            if candidates.count == 1 {
-                return candidates[0]
-            }
-            if candidates.count > 1, let last = lastMatchedPriorIndex,
-               let adjacent = candidates.first(where: { $0 == last + 1 }) {
-                return adjacent
+            if let chosen = chooseBestMatch(candidates, lastMatchedPriorIndex: lastMatchedPriorIndex) {
+                return chosen
             }
         }
 
-        // Priority 2: Composite key `(satellite, station, orbit, startTime)`
+        // Priority 2: Composite key `(satellite, station, orbit, startTime)` (respecting parallel channel `info`)
         // STRICT RULE: NEVER match on `startTime` alone! Station AND satellite (or satelliteID) MUST match!
         let inStart = normalizedTimeKey(incoming.start)
-        let inStation = normalizedToken(incoming.station)
+        let inStation = normalizedStation(incoming.station)
         let inOrbit = normalizedToken(incoming.orbit)
+        let inInfo = normalizedToken(incoming.info)
         guard !inStart.isEmpty, !inStation.isEmpty else { return nil }
 
         var strongMatches: [Int] = []
         for idx in 0..<priorBoundary where !alreadyMatched.contains(idx) {
             let old = existing[idx]
-            // Must match start time AND station strictly
+            // Must match start time AND station (width/dash-normalized) strictly
             guard normalizedTimeKey(old.start) == inStart,
-                  normalizedToken(old.station) == inStation else { continue }
+                  normalizedStation(old.station) == inStation else { continue }
             // Must match satellite identity (satelliteID or satellite name)
             guard satellitesMatch(old, incoming) else { continue }
-            // If both carry orbit/圈次, they MUST match (unless one is missing/OCR-dropped)
+            // If both carry orbit/圈次, they MUST match (tolerating pure-numeric leading zeros like 0456 == 456)
             let oldOrbit = normalizedToken(old.orbit)
-            if !oldOrbit.isEmpty && !inOrbit.isEmpty && oldOrbit != inOrbit {
+            if !oldOrbit.isEmpty && !inOrbit.isEmpty && !tokensOrNumericEqual(oldOrbit, inOrbit) {
+                continue
+            }
+            // Parallel channels at the same station/time (e.g. 通道1 vs 通道2) are distinct plans: NEVER merge!
+            let oldInfo = normalizedToken(old.info)
+            if !oldInfo.isEmpty && !inInfo.isEmpty && oldInfo != inInfo {
                 continue
             }
             // If both carry explicit plan codes and they differ, they are distinct plans!
-            if let c1 = planCode(of: old, index: codeIdx),
-               let c2 = planCode(of: incoming, index: codeIdx),
-               c1 != c2 {
+            if let col = codeColumn, col.isExplicitPlanCode,
+               let c1 = planCode(of: old, index: col.index),
+               let c2 = planCode(of: incoming, index: col.index),
+               !tokensOrNumericEqual(c1, c2) {
                 continue
             }
             strongMatches.append(idx)
         }
 
-        if strongMatches.count == 1 {
-            return strongMatches[0]
+        if let chosen = chooseBestMatch(strongMatches, lastMatchedPriorIndex: lastMatchedPriorIndex) {
+            return chosen
         }
-        // Use adjacent-row overlap context to break ties when >1 candidate exists
-        if strongMatches.count > 1, let last = lastMatchedPriorIndex,
-           let nextAdjacent = strongMatches.first(where: { $0 == last + 1 }) {
-            return nextAdjacent
+
+        // Priority 3: Adjacent-row overlap context bridge.
+        // 当已连续命中跨页重叠区时，若紧邻下一行因照片边缘轻微虚焦导致秒数丢失（:00 vs :12）或圈号差 1 位，
+        // 只要地面站、卫星身份、通道均相容且开始时间在同一分钟（或同圈号），仍归并到重叠行并标出字段冲突供核对，
+        // 避免残留一条多余的重复行阻断发送。
+        if let last = lastMatchedPriorIndex {
+            let nextIdx = last + 1
+            if nextIdx < priorBoundary && !alreadyMatched.contains(nextIdx) {
+                let old = existing[nextIdx]
+                let sameStation = normalizedStation(old.station) == inStation
+                let sameSat = satellitesMatch(old, incoming)
+                let oldInfo = normalizedToken(old.info)
+                let infoCompatible = oldInfo.isEmpty || inInfo.isEmpty || oldInfo == inInfo
+                let codeCompatible: Bool = {
+                    guard let col = codeColumn, col.isExplicitPlanCode,
+                          let c1 = planCode(of: old, index: col.index),
+                          let c2 = planCode(of: incoming, index: col.index) else { return true }
+                    return tokensOrNumericEqual(c1, c2)
+                }()
+                if sameStation && sameSat && infoCompatible && codeCompatible {
+                    let oldStart = normalizedTimeKey(old.start)
+                    let oldOrbit = normalizedToken(old.orbit)
+                    let orbitCompatible = oldOrbit.isEmpty || inOrbit.isEmpty || tokensOrNumericEqual(oldOrbit, inOrbit)
+                    if oldStart == inStart {
+                        // 开始时间逐秒一致、地面站与卫星均相同，仅圈次在边缘虚焦差 1 位
+                        return nextIdx
+                    }
+                    if orbitCompatible, isCloseSameMinute(oldStart, inStart) {
+                        return nextIdx
+                    }
+                }
+            }
         }
         return nil
+    }
+
+    private static func chooseBestMatch(_ candidates: [Int], lastMatchedPriorIndex: Int?) -> Int? {
+        guard !candidates.isEmpty else { return nil }
+        if candidates.count == 1 { return candidates[0] }
+        if let last = lastMatchedPriorIndex {
+            if let adjacent = candidates.first(where: { $0 == last + 1 }) {
+                return adjacent
+            }
+            if let forward = candidates.first(where: { $0 > last }) {
+                return forward
+            }
+        }
+        // 多页向下翻拍时重叠区域总在上一页末尾，优先匹配最靠近页尾的候选行。
+        return candidates.last
     }
 
     private static func mergeDuplicateRow(
@@ -401,12 +534,14 @@ public enum PassPlanBurstEngine: Sendable {
         var out = existing
         var conflicts: [String] = []
 
-        func mergeField(_ fieldLabel: String, _ a: String, _ b: String, isKeyField: Bool) -> String {
+        func mergeField(_ fieldLabel: String, _ a: String, _ b: String, isKeyField: Bool, isStation: Bool = false) -> String {
             let ca = a.trimmingCharacters(in: .whitespacesAndNewlines)
             let cb = b.trimmingCharacters(in: .whitespacesAndNewlines)
             if ca.isEmpty { return cb }
             if cb.isEmpty { return ca }
-            if normalizedToken(ca) == normalizedToken(cb) {
+            let na = isStation ? normalizedStation(ca) : normalizedToken(ca)
+            let nb = isStation ? normalizedStation(cb) : normalizedToken(cb)
+            if tokensOrNumericEqual(na, nb) {
                 return cb.count > ca.count ? cb : ca
             }
             if isKeyField {
@@ -419,7 +554,7 @@ public enum PassPlanBurstEngine: Sendable {
         out.orbit = mergeField("圈次", existing.orbit, incoming.orbit, isKeyField: true)
         out.satelliteID = mergeField("卫星ID", existing.satelliteID, incoming.satelliteID, isKeyField: true)
         out.satellite = mergeField("卫星", existing.satellite, incoming.satellite, isKeyField: true)
-        out.station = mergeField("地面站", existing.station, incoming.station, isKeyField: true)
+        out.station = mergeField("地面站", existing.station, incoming.station, isKeyField: true, isStation: true)
         out.start = mergeField("数传开始时间", existing.start, incoming.start, isKeyField: true)
         if tableKind == .spreadsheet {
             out.end = ""
@@ -433,6 +568,11 @@ public enum PassPlanBurstEngine: Sendable {
         if incoming.cells.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).count
             > existing.cells.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).count {
             out.cells = incoming.cells
+        }
+
+        // Preserve original photo region if existing lacked one
+        if out.region == nil && incoming.region != nil {
+            out.region = incoming.region
         }
 
         // Preserve emergency/test safety flags conservatively
@@ -464,16 +604,16 @@ public enum PassPlanBurstEngine: Sendable {
         let idA = normalizedToken(a.satelliteID)
         let idB = normalizedToken(b.satelliteID)
         if !idA.isEmpty && !idB.isEmpty {
-            return idA == idB
+            return tokensOrNumericEqual(idA, idB)
         }
         let nameA = normalizedToken(a.satellite)
         let nameB = normalizedToken(b.satellite)
         if !nameA.isEmpty && !nameB.isEmpty {
-            return nameA == nameB
+            return tokensOrNumericEqual(nameA, nameB)
         }
         // Cross-check if one side stored ID in `satellite` column
-        if !idA.isEmpty && !nameB.isEmpty { return idA == nameB }
-        if !nameA.isEmpty && !idB.isEmpty { return nameA == idB }
+        if !idA.isEmpty && !nameB.isEmpty { return tokensOrNumericEqual(idA, nameB) }
+        if !nameA.isEmpty && !idB.isEmpty { return tokensOrNumericEqual(nameA, idB) }
         return false
     }
 
@@ -484,18 +624,43 @@ public enum PassPlanBurstEngine: Sendable {
     }
 
     private static func normalizedHeader(_ s: String) -> String {
-        s.lowercased().filter { !$0.isWhitespace }
+        normalizedToken(s)
+    }
+
+    private static func normalizedStation(_ s: String) -> String {
+        PassPlan.normalizedStationAlias(s).lowercased()
     }
 
     private static func normalizedToken(_ s: String) -> String {
-        s.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .filter { !$0.isWhitespace }
+        let folded = s.folding(options: .widthInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+        let dashes = "-‐‑‒–—―−﹣－"
+        return String(folded.filter { !$0.isWhitespace }.map { dashes.contains($0) ? "-" : $0 }).lowercased()
+    }
+
+    /// 精确相等，或双方均为纯数字时忽略前导零（如 JSON 整数 123 与字符串 "00123"）；含字母编号（如 0BO1 vs 0B01）严禁混淆。
+    private static func tokensOrNumericEqual(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        guard !a.isEmpty, !b.isEmpty,
+              a.unicodeScalars.allSatisfy({ (48...57).contains($0.value) }),
+              b.unicodeScalars.allSatisfy({ (48...57).contains($0.value) }) else {
+            return false
+        }
+        let sa = a.drop(while: { $0 == "0" })
+        let sb = b.drop(while: { $0 == "0" })
+        return (sa.isEmpty ? "0" : String(sa)) == (sb.isEmpty ? "0" : String(sb))
     }
 
     private static func normalizedTimeKey(_ s: String) -> String {
         let norm = PassPlan.normalizedTime(s).trimmingCharacters(in: .whitespacesAndNewlines)
         return norm.isEmpty ? normalizedToken(s) : norm
+    }
+
+    private static func isCloseSameMinute(_ a: String, _ b: String) -> Bool {
+        guard a.count == 19, b.count == 19, a.prefix(16) == b.prefix(16),
+              let secA = Int(a.suffix(2)), let secB = Int(b.suffix(2)) else {
+            return false
+        }
+        return secA == 0 || secB == 0 || abs(secA - secB) <= 5
     }
 
     private static func appendIssue(_ row: PassPlanRow, _ issue: String) -> PassPlanRow {

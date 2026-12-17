@@ -102,9 +102,15 @@ struct PassPlanView: View {
     @State private var blockedReview: BlockedReviewAlert?
     @AppStorage("passPlan.autoAdvanceWeChat") private var autoAdvanceWeChat = true
     @State private var autoAdvanceTask: Task<Void, Never>?
-    @State private var pendingAutoNextOperator: String?
+    @State private var autoAdvanceGeneration = UUID()
+    @State private var autoAdvanceState = PassPlanAutoAdvanceState()
+    @State private var confirmingDedup = false
     @State private var isViewVisible = false
     @State private var scrollTargetOperator: String?
+
+    private var pendingAutoNextOperator: String? {
+        autoAdvanceState.pending?.targetOperator
+    }
 
     private static let collapsedRowLimit = 12
 
@@ -205,6 +211,7 @@ struct PassPlanView: View {
         var excludedRows: [IndexedPassRow] = []
         var unassignedStations: [UnassignedStationSummary] = []
         var sortedRuleNames: [String] = []
+        var removableDuplicateCount: Int = 0
     }
 
     private struct EditingRow: Identifiable {
@@ -443,6 +450,8 @@ struct PassPlanView: View {
             }
         }
 
+        let exactDupRemoved = PassPlanBurstEngine.removingExactDuplicateRows(currentRows, layout: currentLayout).removedCount
+
         return DerivedPlanSnapshot(
             audit: checks,
             grouped: grouped,
@@ -456,7 +465,8 @@ struct PassPlanView: View {
             stripDataByOffset: stripDataMap,
             excludedRows: excluded,
             unassignedStations: unassignedSummaries,
-            sortedRuleNames: Array(Set(currentRules.map(\.name))).sorted()
+            sortedRuleNames: Array(Set(currentRules.map(\.name))).sorted(),
+            removableDuplicateCount: exactDupRemoved
         )
     }
 
@@ -478,6 +488,24 @@ struct PassPlanView: View {
                 prepareOnAppear()
                 loadCloudKeyStatus()
                 refreshDerivedIfNeeded()
+                resumePendingAutoAdvanceIfNeeded()
+            }
+            .onDisappear {
+                // 相机、文档扫描、识别弹窗、行编辑或系统微信分享面板盖在上方时，本页并未退出导航栈；
+                // 绝不误置 isViewVisible=false 或掐断待跳下一家队列。
+                let coveredByModalOrShare = ActivityShare.hasActiveSession
+                    || showingCamera
+                    || showingBurstCamera
+                    || scanning
+                    || confirmingCloudPhoto
+                    || editing != nil
+                    || sharePreview != nil
+                guard !coveredByModalOrShare else { return }
+                isViewVisible = false
+                cancelAutoAdvance()
+                unconfirmedShare = nil
+                lastDispatchedOperator = nil
+                activeSystemShare = nil
             }
             .onChange(of: initial) { _ in prepareOnAppear() }
             .onChange(of: autoScan) { _ in prepareOnAppear() }
@@ -491,13 +519,28 @@ struct PassPlanView: View {
             .onChange(of: store.settings.passPlanCaption) { _ in invalidateAllDelivery() }
             .onChange(of: store.settings.passPlanUrgentCaption) { _ in invalidateAllDelivery() }
             .onChange(of: store.settings.passPlanOriginal) { _ in invalidateAllDelivery() }
+            .onChange(of: renderedSignature) { _ in
+                resumePendingAutoAdvanceIfNeeded()
+            }
             .onChange(of: scenePhase) { phase in
-                if phase == .active, !ActivityShare.hasActiveSession {
+                if phase == .active {
+                    if !ActivityShare.hasActiveSession {
+                        if activeSystemShare != nil {
+                            activeSystemShare = nil
+                        }
+                        ActivityShare.dismissStaleShareSheetIfIdle()
+                    }
+                    resumePendingAutoAdvanceIfNeeded()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                if !ActivityShare.hasActiveSession {
                     if activeSystemShare != nil {
                         activeSystemShare = nil
                     }
                     ActivityShare.dismissStaleShareSheetIfIdle()
                 }
+                resumePendingAutoAdvanceIfNeeded()
             }
             .task(id: renderSignature) { await renderImagesAsync() }
     }
@@ -780,34 +823,10 @@ struct PassPlanView: View {
                 .disabled(reading)
                 .accessibilityIdentifier("passplan.capture.camera")
 
-                PhotosPicker(selection: $pickedPhotos, maxSelectionCount: 12, matching: .images) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Image(systemName: "photo.on.rectangle.angled")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(DS.Palette.accent)
-                            Spacer()
-                        }
-                        Text("从相册选图")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(.primary)
-                        Text("支持单张或按顺序连选多张")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    .padding(DS.Space.s)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
-                            .strokeBorder(DS.Palette.hairline, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(reading)
-                .accessibilityIdentifier("passplan.capture.album")
+                orderedAlbumPickerButton
+                    .buttonStyle(.plain)
+                    .disabled(reading)
+                    .accessibilityIdentifier("passplan.capture.album")
             }
 
             // 辅助功能轻量网格（保留连续快拍、文档扫描、Excel、粘贴表格与地面站配置）
@@ -924,6 +943,72 @@ struct PassPlanView: View {
             }
         }
         .card()
+    }
+
+    @ViewBuilder
+    private var orderedAlbumPickerButton: some View {
+        if #available(iOS 17.0, *) {
+            PhotosPicker(
+                selection: $pickedPhotos,
+                maxSelectionCount: 12,
+                selectionBehavior: .ordered,
+                matching: .images
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
+                        Spacer()
+                    }
+                    Text("从相册选图")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Text("支持单张或按顺序连选多张")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(DS.Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                        .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+                )
+            }
+        } else {
+            PhotosPicker(
+                selection: $pickedPhotos,
+                maxSelectionCount: 12,
+                matching: .images
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
+                        Spacer()
+                    }
+                    Text("从相册选图")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Text("支持单张或按顺序连选多张")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(DS.Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                        .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+                )
+            }
+        }
     }
 
     private func secondaryActionPill(title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -1246,6 +1331,28 @@ struct PassPlanView: View {
                     .font(.caption)
                     .foregroundStyle(DS.Palette.success)
             }
+            if snap.removableDuplicateCount > 0 {
+                HStack(spacing: 8) {
+                    Label("检测到 \(snap.removableDuplicateCount) 条完全重复计划，可核对或一键清理", systemImage: "doc.on.doc.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.Palette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("一键去重") {
+                        confirmingDedup = true
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(DS.Palette.accentFill, in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("passplan.dedup.clean")
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(DS.Palette.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+            }
             if lostCount > 0 {
                 Label("\(lostCount) 条暂未归属到运营商，请在下方先指定归属或点开修改站名。", systemImage: "questionmark.circle.fill")
                     .font(.caption)
@@ -1378,7 +1485,7 @@ struct PassPlanView: View {
         let tint: Color? = urgent ? DS.Palette.danger : (dispatched ? DS.Palette.success : nil)
         let fill = flatSectionFill(tint: tint)
         let border = flatSectionBorder(tint: tint)
-        let shouldAutoContinueFromCard = autoAdvanceWeChat && !dispatched && name == nextUnsentName
+        let shouldAutoContinueFromCard = autoAdvanceWeChat && !dispatched
 
         // 1) 运营商卡片头部（独立圆角顶栏 + ScrollViewReader 锚点）
         HStack(spacing: DS.Space.xs) {
@@ -1940,6 +2047,13 @@ struct PassPlanView: View {
                     problem = nil
                 }
             }
+            .confirmationDialog("一键清理完全重复的计划行？", isPresented: $confirmingDedup, titleVisibility: .visible) {
+                Button("保留每组首条并清理重复", role: .destructive) {
+                    deduplicateExactRows()
+                }
+            } message: {
+                Text("仅清理站名、卫星、圈号、起止时间、通道与状态完全一致的重复行；不同通道或不同时间的计划均会保留。")
+            }
             .alert(item: $pendingRoute) { chosen in
                 Alert(title: Text("仅修改本批归属？"),
                       message: Text("把「\(chosen.station)」仅在本批归给「\(chosen.name)」，不改动运营商对照表。"),
@@ -2128,15 +2242,6 @@ struct PassPlanView: View {
                     Text("只把完整站名「\(newOperatorFor ?? "")」记给这一家；不会影响相似站名。")
                 } else {
                     Text("「\(newOperatorFor.map(PassPlan.suggestedPrefix(of:)) ?? "")」开头的站以后都算这一家")
-                }
-            }
-            .onDisappear {
-                isViewVisible = false
-                cancelAutoAdvance()
-                unconfirmedShare = nil
-                lastDispatchedOperator = nil
-                if !ActivityShare.hasActiveSession {
-                    activeSystemShare = nil
                 }
             }
     }
@@ -2531,6 +2636,7 @@ struct PassPlanView: View {
                 let lost = snap.grouped.all.first { $0.name == PassPlan.unassigned }?.rows.count ?? 0
                 let families = snap.grouped.all.filter { $0.name != PassPlan.unassigned }.count
                 var message = "\(fromDeepSeek ? "DeepSeek " : "")识别出 \(found.count) 条，分成 \(families) 家"
+                if result.mergedDuplicateCount > 0 { message += "（已自动合并 \(result.mergedDuplicateCount) 条跨页重复）" }
                 if excluded > 0 { message += "（已排除 \(excluded) 条 test）" }
                 if lost > 0 { message += "；\(lost) 条待选归属" } else if doubtful > 0 { message += "；\(doubtful) 条标黄待核对" }
                 ToastCenter.shared.show(message, style: doubtful > 0 || lost > 0 ? .warning : .success)
@@ -2617,6 +2723,7 @@ struct PassPlanView: View {
     /// - 关闭面板（×）或点本机操作（拷贝/存图）立刻停止自动连发，绝不误标、绝不循环乱弹。
     private func sendOperator(_ name: String, step: Int, total: Int, useText: Bool, autoContinue: Bool = false) {
         guard !reading, !name.isEmpty else { return }
+        isViewVisible = true
         if activeSystemShare != nil {
             guard !ActivityShare.hasActiveSession else { return }
             activeSystemShare = nil
@@ -2693,8 +2800,19 @@ struct PassPlanView: View {
                     snapshotSignature: snapshotSignature
                 )
             case .cancelled:
-                cancelAutoAdvance()
                 store.passPlan.delivery.reportHandoff(name, completed: false)
+                // 若并非用户在前台点 × 取消，而是弹起瞬间恰逢应用切换离屏：保留本家待弹挂载，回到前台继续自动弹出。
+                if ActivityShare.currentAppState != .active, autoContinue, autoAdvanceWeChat, !isDispatched(name) {
+                    let allNames = currentDerived.grouped.sendable.map(\.name)
+                    scheduleAutoAdvance(
+                        to: name,
+                        allNames: allNames,
+                        useText: useText,
+                        snapshotSignature: snapshotSignature
+                    )
+                } else {
+                    cancelAutoAdvance()
+                }
             }
         }
     }
@@ -2705,54 +2823,91 @@ struct PassPlanView: View {
         useText: Bool,
         snapshotSignature: RenderSignature
     ) {
-        cancelAutoAdvance()
-        pendingAutoNextOperator = nextName
+        autoAdvanceTask?.cancel()
+        autoAdvanceTask = nil
+        autoAdvanceState.arm(
+            PassPlanAutoAdvanceState.Pending(
+                targetOperator: nextName,
+                useText: useText,
+                sourceID: snapshotSignature.sourceID,
+                revision: snapshotSignature.revision,
+                allNames: allNames
+            )
+        )
+        resumePendingAutoAdvanceIfNeeded()
+    }
+
+    /// 事件驱动自动跳下一家：
+    /// - 若用户此时还在微信里（`.background` / `.inactive`）或上一面板仍在释放，绝不超时取消，
+    ///   静待下一次 `didBecomeActiveNotification` / `scenePhase == .active` / `renderedSignature` 唤醒；
+    /// - 回到前台且界面落稳 350ms 后，由纯 Swift `PassPlanAutoAdvanceState` 统一校验并弹出下一家。
+    private func resumePendingAutoAdvanceIfNeeded() {
+        guard autoAdvanceState.pending != nil else { return }
+        autoAdvanceTask?.cancel()
+        let generation = UUID()
+        autoAdvanceGeneration = generation
         autoAdvanceTask = Task { @MainActor in
-            // 1) 等待 App 真正处于前台活跃态、上一分享面板彻底收起且无任何 UIKit 转场动画；
-            let idle = await ActivityShare.waitUntilForegroundAndIdle(maxWaitMs: 3500)
-            guard idle, !Task.isCancelled else {
-                clearAutoAdvanceState()
-                return
-            }
-            // 2) 给界面 450ms 视觉落稳时间（让用户一眼看到已标记上一家、滚动到位，并可随时点「暂停/撤回」）；
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            let stillIdle = await ActivityShare.waitUntilForegroundAndIdle(maxWaitMs: 1500)
-            guard stillIdle,
-                  !Task.isCancelled,
-                  isViewVisible,
-                  autoAdvanceWeChat,
-                  !reading,
-                  editing == nil,
-                  sharePreview == nil,
-                  blockedReview == nil,
-                  unconfirmedShare == nil,
-                  snapshotSignature.sourceID == store.passPlan.sourceID,
-                  snapshotSignature.revision == store.passPlan.revision,
-                  !isDispatched(nextName) else {
-                clearAutoAdvanceState()
-                return
-            }
-            if !useText {
-                guard imagesAreCurrent, images[nextName] != nil else {
-                    clearAutoAdvanceState()
-                    return
+            defer {
+                if autoAdvanceGeneration == generation {
+                    autoAdvanceTask = nil
                 }
             }
-            let nextStep = (allNames.firstIndex(of: nextName) ?? 0) + 1
-            clearAutoAdvanceState()
-            sendOperator(nextName, step: nextStep, total: allNames.count, useText: useText, autoContinue: true)
+            let idle = await ActivityShare.waitUntilForegroundAndIdle(maxWaitMs: 1200)
+            guard !Task.isCancelled, autoAdvanceGeneration == generation else { return }
+            // 尚未回到前台活跃态或分享面板仍忙：保留 autoAdvanceState.pending 挂载，等待下次 didBecomeActive 唤醒！
+            guard idle, ActivityShare.currentAppState == .active else { return }
+
+            // 350ms 视觉落稳窗口（滚动到下一家标题并给用户看清「已发上一家」，可随时点「暂停/撤回」）
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, autoAdvanceGeneration == generation else { return }
+
+            let stillIdle = await ActivityShare.waitUntilForegroundAndIdle(maxWaitMs: 600)
+            guard !Task.isCancelled, autoAdvanceGeneration == generation else { return }
+            guard stillIdle, ActivityShare.currentAppState == .active else { return }
+
+            guard let target = autoAdvanceState.pending?.targetOperator else { return }
+            let decision = autoAdvanceState.evaluate(
+                appState: ActivityShare.currentAppState,
+                isViewVisible: isViewVisible,
+                autoAdvanceEnabled: autoAdvanceWeChat,
+                hasActiveShareSession: ActivityShare.hasActiveSession,
+                isShareSheetBusy: ActivityShare.isBusy,
+                isReading: reading,
+                hasBlockingModal: editing != nil || sharePreview != nil || blockedReview != nil || unconfirmedShare != nil,
+                currentSourceID: store.passPlan.sourceID,
+                currentRevision: store.passPlan.revision,
+                isTargetDispatched: isDispatched(target),
+                imageReady: imagesAreCurrent && images[target] != nil,
+                isRenderingImages: !imagesAreCurrent
+            )
+            switch decision {
+            case .idle, .waitForForeground, .cancel:
+                return
+            case .present(let nextName, let nextStep, let total, let useText):
+                sendOperator(nextName, step: nextStep, total: total, useText: useText, autoContinue: true)
+            }
         }
     }
 
-    private func clearAutoAdvanceState() {
-        pendingAutoNextOperator = nil
-        autoAdvanceTask = nil
-    }
-
     private func cancelAutoAdvance() {
+        autoAdvanceGeneration = UUID()
         autoAdvanceTask?.cancel()
         autoAdvanceTask = nil
-        pendingAutoNextOperator = nil
+        autoAdvanceState.cancel()
+    }
+
+    private func deduplicateExactRows() {
+        guard !reading else { return }
+        let cleaned = PassPlanBurstEngine.removingExactDuplicateRows(store.passPlan.rows, layout: layout)
+        guard cleaned.removedCount > 0 else {
+            ToastCenter.shared.show("当前没有完全重复的计划行", style: .info)
+            return
+        }
+        cancelAutoAdvance()
+        store.passPlan.rows = cleaned.rows
+        store.passPlan.changesRecordedAt = Date()
+        invalidateAllDelivery()
+        ToastCenter.shared.show("已一键清理 \(cleaned.removedCount) 条完全重复计划", style: .success)
     }
 
     private func confirmUnconfirmedShare(_ prompt: UnconfirmedSharePrompt) {

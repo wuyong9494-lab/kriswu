@@ -107,6 +107,44 @@ struct PassPlanBurstCameraView: View {
         }
     }
 
+    @ViewBuilder
+    private var burstAlbumPickerButton: some View {
+        if #available(iOS 17.0, *) {
+            PhotosPicker(
+                selection: $albumSelections,
+                maxSelectionCount: 12,
+                selectionBehavior: .ordered,
+                matching: .images
+            ) {
+                VStack(spacing: 4) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.title3)
+                    Text("相册连选")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(width: 72, height: 52)
+                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        } else {
+            PhotosPicker(
+                selection: $albumSelections,
+                maxSelectionCount: 12,
+                matching: .images
+            ) {
+                VStack(spacing: 4) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.title3)
+                    Text("相册连选")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(width: 72, height: 52)
+                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+    }
+
     private var zoomStrip: some View {
         HStack(spacing: 10) {
             ForEach(controller.zoomPresets, id: \.self) { preset in
@@ -248,21 +286,7 @@ struct PassPlanBurstCameraView: View {
             }
 
             HStack(alignment: .center) {
-                PhotosPicker(
-                    selection: $albumSelections,
-                    maxSelectionCount: 12,
-                    matching: .images
-                ) {
-                    VStack(spacing: 4) {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.title3)
-                        Text("相册连选")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: 72, height: 52)
-                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
+                burstAlbumPickerButton
 
                 Spacer()
 
