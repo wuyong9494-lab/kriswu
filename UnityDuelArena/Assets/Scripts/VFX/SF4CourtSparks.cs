@@ -18,6 +18,7 @@ namespace BladeRift.SF4
             public Color tint;
             public int count;
             public bool active;
+            public SF4FighterController source, incoming;
         }
 
         private readonly Burst[] slots = new Burst[4];
@@ -79,9 +80,27 @@ namespace BladeRift.SF4
             return Vector3.Lerp(a, b, fraction);
         }
 
-        internal void Emit(CourtTouch kind, Vector3 point, float facing, Vector3 blade, bool heavy, bool armored)
+        // The sweep reports a midpoint inside the hurt capsule. Let the
+        // light catch a nearby rising edge while keeping the depth of the
+        // original impact. A wide miss should never pull a flash off the body.
+        internal static Vector3 RisingCutPoint(SF4FighterController atk, Vector3 contactPt, Camera view)
         {
-            float side = facing < 0f ? -1f : 1f;
+            atk.SampleDisplayBlade(out var basePt, out var tipPt);
+            Vector3 edgePt = GuardPoint(basePt, tipPt, contactPt, contactPt, view);
+            if (view != null)
+            {
+                Vector3 eye = view.transform.position, look = view.transform.forward;
+                float depth = Vector3.Dot(edgePt-eye, look);
+                if (depth > .01f && !view.orthographic)
+                    edgePt = eye + (edgePt-eye) * (Vector3.Dot(contactPt-eye, look) / depth);
+            }
+            return (edgePt-contactPt).sqrMagnitude <= .0625f ? edgePt : contactPt;
+        }
+
+        internal void Emit(CourtTouch kind, Vector3 point, SF4FighterController actor, Vector3 blade,
+            bool heavy, bool armored, SF4FighterController incoming, bool risingCut)
+        {
+            float side = actor.Facing < 0f ? -1f : 1f;
             // Express the blade in the striker's frame so reversal also reverses
             // the fan and leaves gravity pointing down.
             float edge = blade.x*blade.x + blade.y*blade.y > .0025f
@@ -132,7 +151,8 @@ namespace BladeRift.SF4
             }
 
             slots[next] = new Burst { kind=kind, point=point, edge=edge, side=side, active=true,
-                speed=speed, heading=heading, tint=tint, count=count };
+                speed=speed, heading=heading, tint=tint, count=count,
+                source = incoming != null || risingCut ? actor : null, incoming = incoming };
             next=(next+1)%slots.Length;
 #if UNITY_EDITOR
             Serial++;
@@ -143,7 +163,7 @@ namespace BladeRift.SF4
 
         internal void Clear()
         {
-            for (int i=0;i<slots.Length;i++) slots[i].active=false;
+            System.Array.Clear(slots, 0, slots.Length);
             next=0;
             vertices.Clear();
             renderer.enabled=false;
@@ -161,6 +181,25 @@ namespace BladeRift.SF4
             {
                 ref Burst b=ref slots[i];
                 if (!b.active) continue;
+                // Use the final display transforms once. After release, the
+                // particles must travel independently of either fighter.
+                if (b.source != null)
+                {
+                    b.source.SampleCrossing(out var a, out var tip);
+                    if (b.incoming != null)
+                    {
+                        b.incoming.SampleCrossing(out var c, out var d);
+                        b.point = GuardPoint(a, tip, c, d, cam);
+                    }
+                    else
+                        b.point = RisingCutPoint(b.source, b.point, cam);
+                    Vector3 axis = tip-a;
+                    b.edge = Mathf.Atan2(axis.y, axis.x*b.side);
+                    b.source = b.incoming = null;
+#if UNITY_EDITOR
+                    if (i == (next+slots.Length-1)%slots.Length) LastPoint = b.point;
+#endif
+                }
                 // Two ticks of expansion, then hold the same pose through hit-stop.
                 b.age = stop ? Mathf.Max(b.age, Mathf.Min(2f/60f,b.age+dt)) : b.age+dt;
                 if (b.age >= .245f) { b.active=false; continue; }

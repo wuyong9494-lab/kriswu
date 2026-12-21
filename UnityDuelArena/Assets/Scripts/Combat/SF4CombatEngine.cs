@@ -6085,7 +6085,7 @@ return;
                 SF4NativeBridge.Instance?.EmitSound("guardBreak",.96f,pan);
             }
             vfxPool?.SpawnCourtContact(broken ? CourtTouch.Break : strong ? CourtTouch.StrongCatch : CourtTouch.Deflect,
-                spark, def, heavy);
+                spark, def, heavy, incoming: kick ? null : atk);
             stageAtmosphere?.TriggerBladeWindImpulse(pt,def.Facing,.65f);
             stageAtmosphere?.TriggerImpactLight(spark, broken ? new Color(1.3f,.32f,.06f) : new Color(1.15f,.72f,.32f), 2.1f, .066f);
             SF4NativeBridge.Instance?.EmitSound("perfectParryRing",.96f,pan);
@@ -6635,7 +6635,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     {
                         Vector3 spark = guardGlint;
                         stageAtmosphere?.TriggerImpactLight(spark, new Color(1.3f,.32f,.06f), 2.8f, .082f);
-                        vfxPool?.SpawnCourtContact(CourtTouch.Break, spark, def, true);
+                        vfxPool?.SpawnCourtContact(CourtTouch.Break, spark, def, true, incoming: data.IsKick ? null : atk);
                     }
                     else
                     {
@@ -6663,7 +6663,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, blockStop) : blockStop;
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0f), heavy, false, isBlock: true);
                     if (CourtActive)
-                        vfxPool?.SpawnCourtContact(CourtTouch.Guard, guardGlint, def, heavy);
+                        vfxPool?.SpawnCourtContact(CourtTouch.Guard, guardGlint, def, heavy, incoming: data.IsKick ? null : atk);
                     else if (wuBlade)
                         vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
                             heavy ? 0.55f : 0.20f, blocked: true, armored: true, shadow: false, finish: false);
@@ -6963,6 +6963,11 @@ if (cornerWallSplat) breaksBlockNow = true;
             def.Health = Mathf.Max(0, def.Health - finalDmg);
             if (newReplyContact && finalDmg > 0) { ++courtReplyHits; hudDirty = true; }
 
+            bool risingCut = CourtActive && wuBlade && data.move == MoveId.WeaponUp;
+            Vector3 strikeGlint = risingCut
+                ? SF4CourtSparks.RisingCutPoint(atk, contactPt, hitFeel != null ? hitFeel.MainCamera : null)
+                : contactPt;
+
             bool willTriggerImpaleFlip = !CourtActive && !suppressChoreo && !armorAbsorbed && atk.Health > 0 && def.Health > 0
                 && atk.Hero == HeroId.WuYong
                 && (data.move == MoveId.WeaponForward || data.move == MoveId.ShogunFierce);
@@ -7017,7 +7022,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 def.IaidoChargeTicks = 0;
                 def.RiposteArmed = false;
                 def.SetImpactContact(contactPt, wuBlade ? Mathf.Lerp(0.55f, 1f, wuWeight)
-                    : (heavy || counterHit || isCrit) ? 1.0f : 0.72f);
+                    : (heavy || counterHit || isCrit) ? 1.0f : 0.72f, strikeGlint);
 
                 // Phase-2 Ultimate Beat 1 pulls a high/perched victim down cleanly so Beats 2-5 connect reliably!
                 if (data.isPhase2Ultimate && atk.MoveHitsLanded == 1 && def.transform.position.y > 0.35f)
@@ -7235,7 +7240,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     bool blunt = data.IsKick || atk.Hero == HeroId.SunDeng || atk.Hero == HeroId.LiuQuanwei;
                     var kind = postureFinish ? CourtTouch.Break : firstReplyEffect ? CourtTouch.Reply :
                         blunt ? CourtTouch.Blunt : CourtTouch.Cut;
-                    vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit, armorTarget);
+                    vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit, armorTarget, risingCut: risingCut);
                 }
                 else if (wuBlade)
                     vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
@@ -7282,7 +7287,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 if (heavy || counterHit || isCrit || data.isShadowSkill || data.isPhase2Ultimate)
                 {
                     if (CourtActive)
-                        stageAtmosphere?.TriggerImpactLight(contactPt, new Color(1.22f,.77f,.4f), 2.8f, .082f);
+                        stageAtmosphere?.TriggerImpactLight(strikeGlint, new Color(1.22f,.77f,.4f), 2.8f, .082f);
                     else
                         stageAtmosphere?.TriggerImpactLight(contactPt, impactCol * 1.6f, (counterHit || isCrit) ? 9.5f : 7.5f, 0.16f);
                 }

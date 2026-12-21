@@ -15,6 +15,7 @@ namespace BladeRift.SF4
     /// - Dedicated sunlit sandstone dust & negative-gravity rising spirit motes (Sun Deng gold / Liu emerald lifesteal).
     /// - Hit-stop bloom-then-freeze synchronizer (2-tick bloom -> lock at peak silhouette -> explode outward with knockback!).
     /// </summary>
+    [DefaultExecutionOrder(200)] // Draw steel after the fighters' LateUpdate.
     public sealed class SF4VFXPool : MonoBehaviour
     {
         private sealed class ActiveInstance
@@ -147,13 +148,22 @@ namespace BladeRift.SF4
         private static readonly int RingTintProp = Shader.PropertyToID("_RingTint");
 
         private SF4CourtSparks courtSparks;
-        private bool courtPaused;
+        private bool courtPaused, courtPending, courtStop;
+        private float courtDelta;
+        private Camera courtCamera;
+
+        private void LateUpdate()
+        {
+            if (!courtPending) return;
+            courtPending = false;
+            if (!courtPaused) courtSparks?.Step(courtDelta, courtCamera, courtStop);
+        }
 
         internal void SpawnCourtContact(CourtTouch kind, Vector3 point, SF4FighterController source,
-            bool heavy = false, bool armored = true)
+            bool heavy = false, bool armored = true, SF4FighterController incoming = null, bool risingCut = false)
         {
             source.SampleCrossing(out var a, out var b);
-            courtSparks?.Emit(kind, point, source.Facing, b-a, heavy, armored);
+            courtSparks?.Emit(kind, point, source, b-a, heavy, armored, incoming, risingCut);
         }
 
 #if UNITY_EDITOR
@@ -1605,7 +1615,16 @@ namespace BladeRift.SF4
         /// </summary>
         public void StepCombatVFX(float unscaledDt, Camera cam, bool hitStopFrozen, bool ultTimeFrozen)
         {
-            if (!courtPaused) courtSparks?.Step(ultTimeFrozen ? 0f : unscaledDt, cam, hitStopFrozen);
+            if (!courtPaused)
+            {
+                courtDelta = ultTimeFrozen ? 0f : unscaledDt;
+                courtCamera = cam;
+                courtStop = hitStopFrozen;
+                courtPending = true;
+                // In a deterministic editor capture both poses have already
+                // been evaluated explicitly and no player loop follows.
+                if (!Application.isPlaying) LateUpdate();
+            }
             if (hitStopFrozen)
             {
                 hitStopBloomTimer += unscaledDt;
@@ -2243,6 +2262,7 @@ namespace BladeRift.SF4
 
         public void ClearAll()
         {
+            courtPending = false;
             courtSparks?.Clear();
             hitStopBloomTimer = 0f;
             sparksPausedForHitStop = false;
