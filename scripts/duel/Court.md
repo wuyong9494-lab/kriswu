@@ -21,6 +21,19 @@
 
 倍率相对各自招式的伤害，实际扣血还受距离、连段和对手状态影响。弹刀只制造机会。追击走完整的起手与命中检测，不能对空白拿伤害。对手崩架时的追击优先于个人反击招式。
 
+## 怎样读懂四个对手
+
+「对决」里的电脑对手和观战中的自动操作共用一套决策。练习木人、录制的影子挑战、远程对手保留各自的输入来源。电脑只读取已发生的动作、距离和当前状态。它能主动出招，没必要等玩家先按键。
+
+- 对吴庸，试着在他退半步后停住，避开立刻追上去吃上切。吴庸反击斩空，才轮到你压近。
+- 对徐骁，注意重剑肩线。能闪开时让他把重劈砸空，避免持续硬挡。
+- 对孙登，在他撤步时进到棍根。给他留出约两米距离，他就有机会先出棍。
+- 对刘泉纬，别在墙角一直站防。近身下段会打破站防，贴得太近还可能被投。
+
+三档难度首次根据对手起手作出应对的时间分别为第 15 至 19、11 至 15、7 至 11 个战斗步。反应只决定一次，即使玩家持续举刀也不会逐帧重新抽取接刃机会。落空后的抢攻单独判断。电脑的选择使用独立随机序列，快照同时保存双方决策。常规战斗伤害不会因为电脑多作了一次选择而消耗一次随机数。
+
+格挡、接刃、强化接刃的准备幅度递增。徐骁和孙登从双肩一起带动武器，刘泉纬抬肩提起护臂。反击进入有效期前撤去准备动作。屏幕两侧架势条在剩余 26% 处设镜像刻线，低于这条线同时显示文字。弹刀后的追击提示读取我方的战斗帧倒计时，命中停顿时不会提前消失。
+
 ## 时间和代价
 
 每秒 60 个战斗步，命中停顿期间暂停倒计时。架势上限 1000。
@@ -50,6 +63,7 @@ Swift 入口为 `DuelSetup.usesCourtRules`。Unity 的标准单人一对一对�
 bash scripts/duel/test_court_tempo.sh
 python3 scripts/duel/verify_court_stances.py build/sf4-screenshots/court.csv --strict
 python3 scripts/duel/verify_court_timing.py build/sf4-screenshots
+python3 scripts/duel/verify_sparring.py build/sf4-screenshots
 python3 scripts/duel/verify_wu_ward.py build/sf4-screenshots/ward.csv
 python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --require-images
 python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
@@ -58,3 +72,7 @@ python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
 - `ward.csv` 记录动画和运行时修正后的实际骨骼、刃口、刀背、刀尖及挂点。对刀招检查刃口运动方向，对踢技检查刀的位置和离地高度。握刀臂和刀尖都必须通过双向检查。
 - `round_*.csv` 验证四人各自的追击、接刃、空放、交锋和旧技能回归。旧版 `samples.csv` 是兼容性测试，不能用于证明新招式全部正确。
 - `front_*.jpg` 使用固定取景以便比较。`live_*.jpg` 保留测试场对局镜头。两者均由 Unity 批处理渲染，不包含 iPhone 触控层。数值检查不能代替观察连续动作、盔甲穿插和实机帧率。
+- `spar_*.csv` 记录两边自由对练的动作、血量、架势和接触结果。每位武者从两个朝向各开一局，每局采样最多 480 帧。录制使用编辑器固定步输入，触控设备、传输延迟和真机散热需要另测。
+- `CourtOpponentTests.cs` 检查近身与远距选择、镜像、同一回合的决策快照恢复，以及同一刀只能尝试接刃一次。程序化样本不能替代玩家胜率与留存统计。
+
+如需查看离线对照页，安装 ImageMagick 7 后运行 `python3 scripts/duel/review_court.py build/sf4-screenshots report.html`。网页内嵌 32 张引擎截图，切换武者和招式即可对照两个朝向。下方的架势曲线和伤害只取自自由交手。
