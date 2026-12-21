@@ -584,6 +584,9 @@ namespace BladeRift.SF4.Editor
                     using var heavyLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
                     heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot");
+                    using var spaceLog = hero==HeroId.WuYong && !defenseOnly
+                        ? new StreamWriter(Path.Combine(dir,$"space_{side}.csv"),false) : null;
+                    spaceLog?.WriteLine("test,t,move,age,stop,rootGap,stride,heelX,gripX,headX,tipX,flashX,sole");
                     // Evaluate the glint after final posing, independently of the
                     // runtime solver. Error is measured on the 640 x 360 image.
                     float BladeDistance(Vector3 p, Vector3 a, Vector3 b)
@@ -641,6 +644,17 @@ namespace BladeRift.SF4.Editor
                         if (hero==HeroId.WuYong && !defenseOnly)
                         {
                             string direction=side>0?"R":"L";
+                            if (key=="forward" || key=="combo")
+                            {
+                                // Project all points before Snapshot replaces the combat camera.
+                                float PixelX(Vector3 a) => cam.WorldToViewportPoint(a).x*640f;
+                                spaceLog.WriteLine(string.Join(",",key,tick,(int)f.CurrentMove,f.MoveAge,engine.HitStopTicks,
+                                    CourtNumber((g.transform.position.x-f.transform.position.x)*side),
+                                    CourtNumber(-side*f.WuStrideForTest),CourtNumber(PixelX(b)),
+                                    CourtNumber(PixelX(grip.position)),CourtNumber(head.x*640f),
+                                    CourtNumber(viewPoint.x*640f),CourtNumber(serial>lastFx?flash.x*640f:-1f),
+                                    CourtNumber(f.GetLowestSoleWorldY())));
+                            }
                             if (serial>lastFx && kind=="Cut" && key!="open" && key!="combo")
                                 SaveCourtFrame(h,Path.Combine(dir,$"live_{direction}_{key}_{tick}.jpg"),rt,img,false,false);
                             if (serial>lastFx && seenFx.Add(kind))

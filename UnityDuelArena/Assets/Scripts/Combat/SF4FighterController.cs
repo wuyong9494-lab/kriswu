@@ -1041,12 +1041,30 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         // give both silhouettes space before grounding the feet. Keep the
         // authoritative roots and weapon sweeps in simulation coordinates.
         private float roomTarget, roomX;
+        private float wuStrideX, wuStrideLimit;
         private Vector3 roomLocal;
         internal bool CanGiveGround => !IsGrappleVictim && !introPoseActive && KnockdownTicks == 0 &&
             transform.position.y < .05f && CurrentMove != MoveId.RollForward && CurrentMove != MoveId.RollBack &&
             CurrentMove != MoveId.ThrowForward && CurrentMove != MoveId.ThrowBack;
+        // Forward and the middle link also advance the hips while the rules
+        // move the root. Keep enough space to read the hand and the guard.
+        // Distances are in world metres. A zero dx means no display room.
+        private float WuStrideTarget()
+        {
+            if (!UseCourtGuard || wuDisplay == null || MoveStartedAirborne ||
+                wuStrideLimit == 0f || IsGrappleVictim || introPoseActive) return 0f;
+            bool forward = CurrentMove == MoveId.WeaponForward;
+            if (!forward && CurrentMove != MoveId.Cross) return 0f;
+
+            float enter = Mathf.SmoothStep(0f, 1f, MoveAge / (forward ? 12f : 10f));
+            float leave = forward ? Mathf.InverseLerp(16f, 36f, MoveAge)
+                                  : Mathf.InverseLerp(13f, 21f, MoveAge);
+            return wuStrideLimit * (forward ? .235f : .19f) * enter * Mathf.SmoothStep(1f, 0f, leave);
+        }
+
         internal void SetDisplayRoom(float dx)
         {
+            wuStrideLimit = dx * Facing > 0f ? -Mathf.Sign(dx) * Mathf.InverseLerp(2f, 1.48f, Mathf.Abs(dx)) : 0f;
             float pressure = Mathf.InverseLerp(1.56f, .92f, Mathf.Abs(dx));
             float reach = Hero == HeroId.LiuQuanwei ? .070f : Hero == HeroId.WuYong ? .115f :
                 Hero == HeroId.SunDeng ? .155f : .140f;
@@ -1054,6 +1072,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         }
 #if UNITY_EDITOR
         public float DisplayRoomForTest => roomX;
+        public float WuStrideForTest => wuStrideX;
 #endif
         private void RemoveDisplayRoom()
         {
@@ -1064,7 +1083,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         public void SnapSimPosition(Vector3 pos)
         {
             RemoveDisplayRoom();
-            roomX = roomTarget = 0f;
+            roomX = roomTarget = wuStrideX = wuStrideLimit = 0f;
             transform.position = pos;
             prevSimPos = pos;
             simPos = pos;
@@ -3459,10 +3478,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
             float landDrop = (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim) ? physicsRig.LandingPelvisDropY : 0f;
             Vector3 mPos = new Vector3(jitterLocalX, groundModelBaseY + landDrop + jitterY, tremorLocalZ);
-            if (IsGrappleVictim || introPoseActive) roomX = 0f;
+            if (IsGrappleVictim || introPoseActive) roomX = wuStrideX = 0f;
             else if (!hitStopFrozenNow)
-                roomX = Mathf.MoveTowards(roomX, roomTarget, 1.25f * Mathf.Clamp(lastVisualDt, 0f, .034f));
-            roomLocal = transform.InverseTransformVector(Vector3.right * roomX);
+            {
+                float roomDt = Mathf.Clamp(lastVisualDt, 0f, .034f);
+                roomX = Mathf.MoveTowards(roomX, roomTarget, 1.25f * roomDt);
+                // Keep a signed world offset through a cancel or turn instead of
+                // flipping the whole correction with the new facing.
+                wuStrideX = Mathf.MoveTowards(wuStrideX, WuStrideTarget(), 2.10f * roomDt);
+            }
+            roomLocal = transform.InverseTransformVector(Vector3.right * (roomX + wuStrideX));
             if (UseCourtGuard && wuDisplay != null && CurrentMove == MoveId.Heavy &&
                 !introPoseActive && !isDownOrDefeated && !IsGrappleVictim && pelvisBone != null &&
                 pelvisBone.parent != null && !MoveStartedAirborne)
@@ -4275,7 +4300,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (contactShadowDisc != null && contactShadowDisc.gameObject.activeSelf)
             {
                 float alt = Mathf.Max(0f, transform.position.y);
-                float footCenterX = transform.position.x + roomX;
+                float footCenterX = transform.position.x + roomX + wuStrideX;
                 float footCenterZ = transform.position.z;
                 float footSpread = 0.55f;
                 if (soleLeftMarker != null && soleRightMarker != null && alt < 0.35f)
