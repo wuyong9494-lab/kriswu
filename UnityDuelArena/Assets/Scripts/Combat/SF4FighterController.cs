@@ -306,85 +306,35 @@ namespace BladeRift.SF4
         public sealed class WuClip
         {
             public float contact;
-            public float[] arm_r, forearm_r, forearm_twist_r, hand_r;
-            public float[] arm_l, forearm_l, forearm_twist_l, hand_l;
         }
 
-        // The arm branches under the clavicles carry skin weights only. Never
-        // look up an unprefixed joint here, even on a partially installed pack.
+        // The visible arms and the body are baked on one timeline. A second
+        // sampler for the arms fights the animated clavicles, especially on turns.
         private sealed class WuDisplayPose
         {
             readonly WuDisplayClips clips;
-            readonly Transform upper, lower, twist, hand, upperL, lowerL, twistL, handL;
             public readonly Transform blade;
 
             public WuDisplayPose(Transform root, WuDisplayClips source)
             {
                 clips = source;
                 foreach (var node in root.GetComponentsInChildren<Transform>(true))
+                    if (node.name == "WuView_weapon_r") { blade = node; break; }
+            }
+
+            public float Contact(string key)
+            {
+                if (blade == null) return 0f;
+                WuClip clip = key switch
                 {
-                    switch (node.name)
-                    {
-                        case "WuView_arm_r": upper = node; break;
-                        case "WuView_forearm_r": lower = node; break;
-                        case "WuView_forearm_twist_r": twist = node; break;
-                        case "WuView_hand_r": hand = node; break;
-                        case "WuView_arm_l": upperL = node; break;
-                        case "WuView_forearm_l": lowerL = node; break;
-                        case "WuView_forearm_twist_l": twistL = node; break;
-                        case "WuView_hand_l": handL = node; break;
-                        case "WuView_weapon_r": blade = node; break;
-                    }
-                }
-            }
-
-            static Quaternion Read(float[] keys, int i)
-            {
-                // Same glTF to Unity X reflection as the asset importer.
-                return new Quaternion(keys[i], -keys[i+1], -keys[i+2], keys[i+3]).normalized;
-            }
-
-            static void Sample(Transform joint, float[] keys, float t)
-            {
-                if (joint == null || keys == null || keys.Length < 8 || keys.Length % 4 != 0) return;
-                int end = keys.Length / 4 - 1;
-                float x = Mathf.Clamp01(t) * end;
-                int i = Mathf.Min(end-1, Mathf.FloorToInt(x));
-                joint.localRotation = Quaternion.Slerp(Read(keys, 4*i), Read(keys, 4*i+4), x-i);
-            }
-
-            public void Drive(string key, MoveFrameData data, float tick)
-            {
-                if (blade == null || upper == null || lower == null || hand == null || twist == null) return;
-                WuClip c;
-                float peak;
-                switch (key)
-                {
-                    case "light1": c = clips.light1; peak = 8f/24f; break;
-                    case "light2": c = clips.light2; peak = 9f/25f; break;
-                    case "heavy": c = clips.heavy; peak = 18f/41f; break;
-                    case "skill2": c = clips.skill2; peak = 18f/44f; break;
-                    case "finisher": c = clips.finisher; peak = .40f; break;
-                    case "weapon_forward": c = clips.weapon_forward; peak = .38f; break;
-                    case "weapon_up": c = clips.weapon_up; peak = .41f; break;
-                    case "weapon_down": c = clips.weapon_down; peak = .39f; break;
-                    case "weapon_back": c = clips.weapon_back; peak = .42f; break;
-                    case "shogun_despotism": c = clips.shogun_despotism; peak = .42f; break;
-                    case "shogun_fierce": c = clips.shogun_fierce; peak = .40f; break;
-                    default: return;
-                }
-                if (c == null) return;
-                if (c.contact > 0f && c.contact < 1f) peak = c.contact;
-                float contact = Mathf.Max(1, data.startup);
-                float t = tick <= contact ? peak * tick / contact :
-                    Mathf.Lerp(peak, 1f, (tick-contact) / Mathf.Max(1f, data.TotalDuration-1-contact));
-                // These are local keys under the animated clavicles. A model-space
-                // override here would counter-rotate the humerus as the torso winds up.
-                Sample(upper,c.arm_r,t);
-                Sample(lower,c.forearm_r,t);
-                Sample(twist,c.forearm_twist_r,t); Sample(hand,c.hand_r,t);
-                Sample(upperL,c.arm_l,t); Sample(lowerL,c.forearm_l,t);
-                Sample(twistL,c.forearm_twist_l,t); Sample(handL,c.hand_l,t);
+                    "light1" => clips.light1, "light2" => clips.light2,
+                    "heavy" => clips.heavy, "finisher" => clips.finisher,
+                    "weapon_forward" => clips.weapon_forward, "weapon_up" => clips.weapon_up,
+                    "weapon_down" => clips.weapon_down, "weapon_back" => clips.weapon_back,
+                    "skill2" => clips.skill2, "shogun_despotism" => clips.shogun_despotism,
+                    "shogun_fierce" => clips.shogun_fierce, _ => null
+                };
+                return clip != null && clip.contact > 0f && clip.contact < 1f ? clip.contact : 0f;
             }
         }
 
@@ -1515,7 +1465,19 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             else
             {
                 // Authentic 2-phase SF4/Tsushima martial-arts curve locking physical strike apex onto active onset & completing full follow-through!
-                targetSec = ComputeSyncedAttackSeconds(resolved, naturalSec, elapsedTicks, data);
+                float peak = wuDisplay?.Contact(primary) ?? 0f;
+                if (peak > 0f)
+                {
+                    // Anchor the real steel edge to the existing startup tick.
+                    // Never move a damage window to compensate for an animation.
+                    float impact = Mathf.Max(1f, data.startup);
+                    float follow = Mathf.Max(1f, data.TotalDuration - 1f - impact);
+                    float phase = elapsedTicks <= impact
+                        ? peak * Mathf.Clamp01(elapsedTicks / impact)
+                        : Mathf.Lerp(peak, 1f, (elapsedTicks - impact) / follow);
+                    targetSec = phase * naturalSec;
+                }
+                else targetSec = ComputeSyncedAttackSeconds(resolved, naturalSec, elapsedTicks, data);
             }
 
             st.wrapMode = WrapMode.ClampForever;
@@ -1532,10 +1494,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 legacyAnim.Play(resolved, PlayMode.StopAll);
                 activeClipName = resolved;
             }
+            if (wuDisplay != null) st.time = Mathf.Clamp(targetSec, 0f, naturalSec * .995f);
             lastClipWasDriven = true;
             legacyAnim.Sample();
-            // MoveAge freezes during hit stop. Keep interpolation on the same clock.
-            wuDisplay?.Drive(primary, data, elapsedTicks);
         }
 
         private float ComputeEffectiveWorldVelX()
@@ -1942,8 +1903,22 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float local = beat < count - 1
                 ? Mathf.Clamp01((rel - beat * spacing) / spacing)
                 : Mathf.Clamp01((rel - beat * spacing) / 22f);
-            float eased = 1f - (1f - local) * (1f - local);
-            DriveClipNormalized(ShunGokuBeatClips[beat], 0.22f + 0.56f * eased, ShunGokuBeatFallbacks[beat]);
+            float peak = wuDisplay?.Contact(ShunGokuBeatClips[beat]) ?? 0f;
+            if (peak > 0f)
+            {
+                float age = rel - beat * spacing;
+                float untilHit = UltimateCatalog.WuYongFirstSlashTick - catchTick;
+                float phase = age <= untilHit
+                    ? peak - (untilHit - age) * .044f
+                    : Mathf.Lerp(peak, beat == count - 1 ? 1f : peak + .115f,
+                        (age - untilHit) / (beat == count-1 ? 20f : spacing-untilHit));
+                DriveClipNormalized(ShunGokuBeatClips[beat], phase, ShunGokuBeatFallbacks[beat]);
+            }
+            else
+            {
+                float eased = 1f - (1f - local) * (1f - local);
+                DriveClipNormalized(ShunGokuBeatClips[beat], .22f + .56f * eased, ShunGokuBeatFallbacks[beat]);
+            }
         }
 
         private void DriveClipNormalized(string primary, float normalized, string fallback)
@@ -1970,12 +1945,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     else
                     {
                         float blendDur = string.Equals(primary, "guard", StringComparison.OrdinalIgnoreCase) ? 0.050f : 0.068f;
+                        if (Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked)
+                            blendDur = 2f / 60f;
                         CapturePoseInertialization(blendDur);
                     }
                 }
                 legacyAnim.Play(resolved, PlayMode.StopAll);
                 activeClipName = resolved;
             }
+            if (wuDisplay != null) st.time = Mathf.Clamp01(normalized) * Mathf.Max(.05f, st.clip.length);
             lastClipWasDriven = true;
             legacyAnim.Sample();
         }
@@ -2527,6 +2505,19 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 }
             }
 
+#if UNITY_EDITOR
+            // Edit-mode fixed ticks run without the player loop. Advance the
+            // actual legacy animation once before additive visual corrections.
+            if (!Application.isPlaying && legacyAnim != null && !string.IsNullOrEmpty(activeClipName))
+            {
+                var editState = legacyAnim[activeClipName];
+                if (editState != null)
+                {
+                    if (!lastClipWasDriven) editState.time += dt * currentAnimSpeed;
+                    legacyAnim.Sample();
+                }
+            }
+#endif
             // Underdamped 2nd-order recoil impulse spring (k=504, c=21.6 -> zeta=0.48):
             // Steps at 0.55x DURING hitstop so the struck body visibly caves/whips into impact during freeze frames!
             float recoilDt = hitStopFrozen ? (dt * 0.55f) : dt;
@@ -3031,7 +3022,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 hasSnapPelvisPos = false;
             }
             poseBlendElapsed = 0f;
-            poseBlendDuration = Mathf.Clamp(durationSec, 0.048f, 0.165f);
+            poseBlendDuration = Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked
+                ? Mathf.Clamp(durationSec, 1f/60f, 2f/60f) : Mathf.Clamp(durationSec, .048f, .165f);
             poseBlendActive = true;
         }
 
@@ -4748,6 +4740,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
             else if (clipChanged)
             {
+#if UNITY_EDITOR
+                if (!Application.isPlaying)
+                {
+                    CapturePoseInertialization(fade);
+                    legacyAnim.Play(resolved, PlayMode.StopAll);
+                    activeClipName = resolved;
+                    lastClipWasDriven = !loop;
+                    return;
+                }
+#endif
                 // Smooth native CrossFade for looping locomotion transitions (idle <-> walk <-> backstep)
                 ClearPoseInertialization(clearRenderedFlag: false);
                 legacyAnim.CrossFade(resolved, fade, PlayMode.StopAll);

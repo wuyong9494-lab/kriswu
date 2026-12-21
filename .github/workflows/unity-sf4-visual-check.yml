@@ -42,7 +42,7 @@ jobs:
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
             clone --depth 1 --branch codex/wu-motion-review https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
           test -s /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip
-          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "e0f3d6c3c77a281a0cc55e7a4e20b02dabfd19b5"
+          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "834de0731d852886ead216069c8e8c61db3ceab2"
           (cd /tmp/duel-private-assets && sha256sum -c SHA256SUMS.txt)
           unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \

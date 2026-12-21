@@ -34,7 +34,16 @@ namespace BladeRift.SF4.Editor
                 throw new InvalidDataException("Wrong Wu view rig");
             var cam=h.Cam;
             var sun=CreateDirLight(h.Root.transform,"Key",Quaternion.Euler(36f,-27f,0f),new Color(1f,.91f,.83f),1.5f,false);
-            ApplyStagePreset(StageThemeId.Sanctuary,sun,cam);
+            cam.allowHDR=true;
+            cam.nearClipPlane=.12f;
+            cam.farClipPlane=180f;
+            SF4ArenaBootstrap.ApplyTsushimaStageLighting(StageThemeId.Sanctuary,sun,cam);
+            var stage = new GameObject("WuMotionStage");
+            stage.transform.SetParent(h.Root.transform,false);
+            var stageAsset=LoadGlbInto(Path.Combine(assets,StageGlbName(StageThemeId.Sanctuary)),stage.transform,
+                isHero:false, legacyAnim:false, out _,out _);
+            stage.transform.position=new Vector3(-5f,0f,0f);
+            stage.transform.rotation=Quaternion.Euler(0f,180f,0f);
             CreateDirLight(h.Root.transform,"Rim",Quaternion.Euler(34f,151f,0f),new Color(.61f,.82f,1f),1.75f,false);
             RenderSettings.ambientMode=AmbientMode.Flat;
             RenderSettings.ambientLight=new Color(.45f,.46f,.49f);
@@ -63,10 +72,12 @@ namespace BladeRift.SF4.Editor
                     bool close=tag.StartsWith("throw")||tag.StartsWith("kick")||tag=="wake";
                     float sep=close?1.14f:tag=="ultimate"?1.65f:tag=="fierce"?1.55f:tag=="ranged"?2.35f:tag=="turn"?1.1f:
                         tag=="walk"||tag.StartsWith("dash")||tag.StartsWith("roll")||tag=="chargeCancel"?2.4f:1.43f;
-                    h.PrepareCleanBout(sep*side,100,0);
+                    h.Engine.TriggerRematch();
+                    h.PrepareCleanBout(sep*side,tag=="ultimate"?100:tag=="fierce"||tag=="despot"||tag=="parry"?60:0,0);
+                    h.Engine.SetRoundTimerTicks(45*60);
                     f.Facing=side;g.Facing=-side;
-                    for(int i=0;i<16;i++) h.Engine.StepDeterministicFixedTick(default,default);
-                    if(tag=="wake") f.KnockdownTicks=21;
+                    for(int i=0;i<20;i++) h.Engine.StepDeterministicFixedTick(default,default);
+                    if(tag=="wake") f.KnockdownInitialTicks=f.KnockdownTicks=21;
                     if(tag=="victory") g.Health=1;
                     int duration=tag=="idle"?135:tag=="combo"?190:tag=="ultimate"||tag=="victory"?190:
                         tag.StartsWith("throw")||tag=="charge"||tag=="forward"||tag=="knockdown"?155:105;
@@ -143,6 +154,7 @@ namespace BladeRift.SF4.Editor
             finally
             {
                 File.WriteAllText(Path.Combine(dir,"samples.csv"),csv.ToString());
+                stageAsset?.Dispose();
                 rt.Release(); UnityEngine.Object.DestroyImmediate(rt);UnityEngine.Object.DestroyImmediate(img);
             }
         }
