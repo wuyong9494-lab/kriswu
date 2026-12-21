@@ -631,6 +631,8 @@ namespace BladeRift.SF4.Editor
                         if (hero==HeroId.WuYong && !defenseOnly)
                         {
                             string direction=side>0?"R":"L";
+                            if (serial>lastFx && kind=="Cut" && key!="open" && key!="combo")
+                                SaveCourtFrame(h,Path.Combine(dir,$"live_{direction}_{key}_{tick}.jpg"),rt,img,false,false);
                             if (serial>lastFx && seenFx.Add(kind))
                                 SaveCourtFrame(h,Path.Combine(dir,$"touch_{direction}_{kind}.png"),rt,img,false,true);
                             if (key=="reply" && tick<72)

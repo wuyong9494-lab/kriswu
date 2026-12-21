@@ -213,4 +213,11 @@ def audit(root):
 
 
 if __name__ == "__main__":
-    sys.exit(audit(Path(sys.argv[1])))
+    root = Path(sys.argv[1])
+    failed = audit(root)
+    # Historical captures lack the contact stream. If one file exists,
+    # require a complete set for all four fighters and both directions.
+    if any(root.glob("fx_*_*.csv")):
+        from verify_court_contacts import audit as audit_contacts
+        failed |= audit_contacts(root)
+    sys.exit(failed)

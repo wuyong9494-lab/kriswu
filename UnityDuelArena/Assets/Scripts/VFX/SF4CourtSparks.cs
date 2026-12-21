@@ -19,6 +19,7 @@ namespace BladeRift.SF4
             public int count;
             public bool active;
             public SF4FighterController source, incoming;
+            public SF4Collision.Capsule cutZone;
         }
 
         private readonly Burst[] slots = new Burst[4];
@@ -80,25 +81,31 @@ namespace BladeRift.SF4
             return Vector3.Lerp(a, b, fraction);
         }
 
-        // The sweep reports a midpoint inside the hurt capsule. Let the
-        // light catch a nearby rising edge while keeping the depth of the
-        // original impact. A wide miss should never pull a flash off the body.
-        internal static Vector3 RisingCutPoint(SF4FighterController atk, Vector3 contactPt, Camera view)
+        // A sweep can register before the render pose is sampled. Place the
+        // glint where the visible blade meets the same struck volume. Never
+        // promote a low hit to a torso/head hit or change the collision point.
+        internal static Vector3 CutPoint(SF4FighterController attacker, Vector3 hit,
+            SF4Collision.Capsule zone, Camera view)
         {
-            atk.SampleDisplayBlade(out var basePt, out var tipPt);
-            Vector3 edgePt = GuardPoint(basePt, tipPt, contactPt, contactPt, view);
-            if (view != null)
+            attacker.SampleDisplayBlade(out var heel, out var tip);
+            Vector3 edge = GuardPoint(heel, tip, zone.a, zone.b, view);
+            if (view != null && !view.orthographic)
             {
                 Vector3 eye = view.transform.position, look = view.transform.forward;
-                float depth = Vector3.Dot(edgePt-eye, look);
-                if (depth > .01f && !view.orthographic)
-                    edgePt = eye + (edgePt-eye) * (Vector3.Dot(contactPt-eye, look) / depth);
+                float depth = Vector3.Dot(edge-eye, look);
+                if (depth > .01f)
+                    edge = eye + (edge-eye) * (Vector3.Dot(zone.a-eye, look) / depth);
             }
-            return (edgePt-contactPt).sqrMagnitude <= .0625f ? edgePt : contactPt;
+            Vector3 axis = zone.b-zone.a;
+            float along = Vector3.Dot(edge-zone.a, axis) / Mathf.Max(.00001f, axis.sqrMagnitude);
+            Vector3 center = zone.a + Mathf.Clamp01(along)*axis;
+            Vector3 offset = edge-center;
+            if (offset.sqrMagnitude > (zone.radius+.32f)*(zone.radius+.32f)) return hit;
+            return center + Vector3.ClampMagnitude(offset, zone.radius);
         }
 
         internal void Emit(CourtTouch kind, Vector3 point, SF4FighterController actor, Vector3 blade,
-            bool heavy, bool armored, SF4FighterController incoming, bool risingCut)
+            bool heavy, bool armored, SF4FighterController incoming, SF4Collision.Capsule cutZone)
         {
             float side = actor.Facing < 0f ? -1f : 1f;
             // Express the blade in the striker's frame so reversal also reverses
@@ -152,7 +159,7 @@ namespace BladeRift.SF4
 
             slots[next] = new Burst { kind=kind, point=point, edge=edge, side=side, active=true,
                 speed=speed, heading=heading, tint=tint, count=count,
-                source = incoming != null || risingCut ? actor : null, incoming = incoming };
+                source = incoming != null || cutZone.radius > 0f ? actor : null, incoming = incoming, cutZone = cutZone };
             next=(next+1)%slots.Length;
 #if UNITY_EDITOR
             Serial++;
@@ -192,7 +199,7 @@ namespace BladeRift.SF4
                         b.point = GuardPoint(a, tip, c, d, cam);
                     }
                     else
-                        b.point = RisingCutPoint(b.source, b.point, cam);
+                        b.point = CutPoint(b.source, b.point, b.cutZone, cam);
                     Vector3 axis = tip-a;
                     b.edge = Mathf.Atan2(axis.y, axis.x*b.side);
                     b.source = b.incoming = null;

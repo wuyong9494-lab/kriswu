@@ -40,6 +40,8 @@ def audit(root):
     errors = []
     totals = Counter()
     matched = 0
+    blade_report = []
+    measured = {"guard": [], "rising cut": []}
     for hero in ("WuYong", "XuXiao", "SunDeng", "LiuQuanwei"):
         cases = {}
         for r in read(root / f"round_{hero}.csv"):
@@ -66,6 +68,28 @@ def audit(root):
                     counts[actual] += 1
                     if vertices <= 0 or not all(0 <= float(r[d]) <= 1 for d in ("x", "y")):
                         errors.append((hero, key, "missing mesh or offscreen"))
+                    # Judge only first-frame contacts on Wu's rendered blade.
+                    # Other attacks may use the foot, staff, forearm or a sweep.
+                    if hero == "WuYong":
+                        distance = float(r["bladePx"])
+                        # A sweep can hit between samples. Rank unsolved offsets
+                        # separately from the guard and rising-cut regression tests.
+                        if actual in {"Cut", "Reply"} and r["key"] != "open":
+                            if not math.isfinite(distance) or distance < 0:
+                                errors.append((hero, key, "invalid blade measurement", distance))
+                            direction = "R" if side == 1 else "L"
+                            pose = f"live_{direction}_{key[1]}_{t}.jpg"
+                            if not (root / pose).is_file():
+                                pose = f"front_{direction}_{key[1]}_impact.jpg"
+                            blade_report.append((distance, side, key[1], t, actual, pose if (root / pose).is_file() else ""))
+                        if actual in {"Guard", "Break", "StrongCatch", "Deflect"}:
+                            measured["guard"].append(distance)
+                            if not 0 <= distance <= 4:
+                                errors.append((hero, key, "glint off guard", distance))
+                        elif actual == "Reply" or (actual == "Cut" and r["key"] == "up"):
+                            measured["rising cut"].append(distance)
+                            if not 0 <= distance <= 12:
+                                errors.append((hero, key, "glint off rising cut", distance))
                 if n and (not math.isfinite(elapsed) or elapsed < 0 or
                           (not fresh and elapsed < age) or (elapsed >= .245 and vertices)):
                     errors.append((hero, key, "invalid age or lingering mesh", elapsed, vertices))
@@ -89,6 +113,18 @@ def audit(root):
             if missing or not seen or not counts:
                 errors.append((hero, side, "missing trace or events", len(missing)))
             print(hero, side, len(seen), "ticks", sum(counts.values()), "contacts including arm checks")
+    with (root / "blade_distance.csv").open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(["distance_px_640x360", "side", "test", "tick", "kind", "pose_reference"])
+        for row in sorted(blade_report, reverse=True):
+            out.writerow(row)
+            if row[0] > 40:
+                print("inspect WuYong blade", row[1], row[2], row[3], round(row[0], 1), "px")
+    for name, values in measured.items():
+        if not values:
+            errors.append(("WuYong", "no contact measurements", name))
+        else:
+            print("WuYong", name, len(values), "contacts, max distance", round(max(values), 2), "px at 640 x 360")
     print("matched", matched, "ticks", sum(totals.values()), "contacts", dict(totals))
     print("contact errors", len(errors), errors[:8])
     return bool(errors)

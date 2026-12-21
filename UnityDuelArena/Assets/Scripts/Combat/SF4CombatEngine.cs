@@ -5932,6 +5932,7 @@ return;
             public Vector3 contactPt;
             // Visual-only data, captured before either fighter reacts to a trade.
             public Vector3 wuNormal;
+            public SF4Collision.Capsule wuContactZone;
             public float wuEdgeAngle;
             public float hitBladeT;
             public MoveFrameData data;
@@ -6319,6 +6320,7 @@ return;
                 // Reconstruct the outward normal from the contact midpoint and its hurt capsule.
                 SF4Collision.GetHurtCapsules(def, out var wuHead, out var wuTorso, out var wuLegs);
                 var zone = hitZone == HitZone.High ? wuHead : (hitZone == HitZone.Low ? wuLegs : wuTorso);
+                res.wuContactZone = zone;
                 Vector3 axis = zone.b - zone.a;
                 float u = Mathf.Clamp01(Vector3.Dot(contactPt - zone.a, axis) / Mathf.Max(1e-6f, axis.sqrMagnitude));
                 Vector3 outward = contactPt - (zone.a + axis * u);
@@ -6963,9 +6965,9 @@ if (cornerWallSplat) breaksBlockNow = true;
             def.Health = Mathf.Max(0, def.Health - finalDmg);
             if (newReplyContact && finalDmg > 0) { ++courtReplyHits; hudDirty = true; }
 
-            bool risingCut = CourtActive && wuBlade && data.move == MoveId.WeaponUp;
-            Vector3 strikeGlint = risingCut
-                ? SF4CourtSparks.RisingCutPoint(atk, contactPt, hitFeel != null ? hitFeel.MainCamera : null)
+            var cutZone = CourtActive && wuBlade ? probe.wuContactZone : default;
+            Vector3 strikeGlint = cutZone.radius > 0f
+                ? SF4CourtSparks.CutPoint(atk, contactPt, cutZone, hitFeel != null ? hitFeel.MainCamera : null)
                 : contactPt;
 
             bool willTriggerImpaleFlip = !CourtActive && !suppressChoreo && !armorAbsorbed && atk.Health > 0 && def.Health > 0
@@ -7240,7 +7242,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     bool blunt = data.IsKick || atk.Hero == HeroId.SunDeng || atk.Hero == HeroId.LiuQuanwei;
                     var kind = postureFinish ? CourtTouch.Break : firstReplyEffect ? CourtTouch.Reply :
                         blunt ? CourtTouch.Blunt : CourtTouch.Cut;
-                    vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit, armorTarget, risingCut: risingCut);
+                    vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit, armorTarget, cutZone: cutZone);
                 }
                 else if (wuBlade)
                     vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,

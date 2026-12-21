@@ -160,10 +160,11 @@ namespace BladeRift.SF4
         }
 
         internal void SpawnCourtContact(CourtTouch kind, Vector3 point, SF4FighterController source,
-            bool heavy = false, bool armored = true, SF4FighterController incoming = null, bool risingCut = false)
+            bool heavy = false, bool armored = true, SF4FighterController incoming = null,
+            SF4Collision.Capsule cutZone = default)
         {
             source.SampleCrossing(out var a, out var b);
-            courtSparks?.Emit(kind, point, source, b-a, heavy, armored, incoming, risingCut);
+            courtSparks?.Emit(kind, point, source, b-a, heavy, armored, incoming, cutZone);
         }
 
 #if UNITY_EDITOR
