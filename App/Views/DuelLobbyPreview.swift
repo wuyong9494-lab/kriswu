@@ -701,7 +701,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             if flourishRemainingTicks > 0 {
                 let elapsed = Self.flourishDurationTicks - flourishRemainingTicks
                 let progress = Float(elapsed) / Float(max(1, Self.flourishDurationTicks))
-                cascadeur.applyShowroomFlourish(progress: progress)
+                cascadeur.applyShowroomFlourish(progress: progress, idleProgress: Float(idleTick) / Float(period))
                 flourishRemainingTicks = max(0, flourishRemainingTicks - 1)
                 idleTick = tick % period
             } else {

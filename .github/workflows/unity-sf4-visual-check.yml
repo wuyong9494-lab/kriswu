@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: blade-ward-check-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[ward]') }}
+  group: blade-ward-check-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[ward]') && 'ward' || contains(github.event.head_commit.message, '[lobby-only]') && 'lobby' || 'court' }}
   cancel-in-progress: true
 
 permissions:
