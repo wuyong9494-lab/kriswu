@@ -28,7 +28,7 @@ namespace BladeRift.SF4.Editor
     /// 2. Renders 14 real 1280x720 URP 14 in-game screenshots matching real-iPhone single-key-light mobile URP pipeline 1:1.
     /// Fails the CI workflow immediately on ANY gameplay, grounding, hitbox, or visual defect.
     /// </summary>
-    public static class SF4VisualSelfCheck
+    public static partial class SF4VisualSelfCheck
     {
         private const int ShotWidth = 1280;
         private const int ShotHeight = 720;

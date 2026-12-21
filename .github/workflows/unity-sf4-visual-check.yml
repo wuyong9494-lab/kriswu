@@ -3,7 +3,7 @@ name: Unity SF4 Visual Self-Check Screenshots
 on:
   push:
     branches:
-      - codex/wumind-flagship-next
+      - codex/wu-motion-review
     paths:
       - 'UnityDuelArena/**'
       - '.github/workflows/unity-sf4-visual-check.yml'
@@ -40,8 +40,10 @@ jobs:
           echo "::add-mask::$AUTH_B64"
           rm -rf /tmp/duel-private-assets /tmp/duel-unpack
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+            clone --depth 1 --branch codex/wu-motion-review https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
           test -s /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip
+          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "e0f3d6c3c77a281a0cc55e7a4e20b02dabfd19b5"
+          (cd /tmp/duel-private-assets && sha256sum -c SHA256SUMS.txt)
           unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
             -exec cp -f {} App/Resources/DuelCharacters/ \;
@@ -50,7 +52,7 @@ jobs:
           test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
           test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
           test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
-          grep -q '"embeddedWeapons": true' App/Resources/DuelCharacters/DuelChar_wuYong.json
+          python3 scripts/verify_wu_stance.py App/Resources/DuelCharacters/DuelChar_wuYong.glb
           WU_SIZE="$(stat -c%s App/Resources/DuelCharacters/DuelChar_wuYong.glb)"
           if [ "$WU_SIZE" -lt 10000000 ]; then
             echo "::error::DuelChar_wuYong.glb is only $WU_SIZE bytes — expected >= 10MB Shogun private model!"
@@ -68,7 +70,7 @@ jobs:
             unity-sf4-visual-2022.3.55f1-
             unity-sf4-ios-2022.3.55f1-
 
-      - name: Render 7 real Unity URP 14 in-game screenshots via Xvfb + OpenGL
+      - name: Capture Wu in both directions at 60 Hz and render sampled URP frames
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -128,7 +130,7 @@ jobs:
                 -batchmode \
                 -force-glcore \
                 -projectPath /workspace/UnityDuelArena \
-                -executeMethod BladeRift.SF4.Editor.SF4VisualSelfCheck.CaptureInGameScreenshots \
+                -executeMethod BladeRift.SF4.Editor.SF4VisualSelfCheck.CaptureWuBouts \
                 -logFile /workspace/build/sf4-screenshots/unity_visual_check.log \
                 -quit
             ' || {
@@ -141,12 +143,16 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
-          ls -lh build/sf4-screenshots/*.png
+          test -s build/sf4-screenshots/samples.csv
+          grep -F '[WuMotion]' build/sf4-screenshots/unity_visual_check.log
+          wc -l build/sf4-screenshots/samples.csv
 
       - name: Upload in-game screenshots artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sf4-unity-ingame-screenshots
-          path: build/sf4-screenshots/
-          retention-days: 7
+          path: |
+            build/sf4-screenshots/*.jpg
+            build/sf4-screenshots/samples.csv
+          retention-days: 1
