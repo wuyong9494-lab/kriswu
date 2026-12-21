@@ -77,6 +77,7 @@ namespace BladeRift.SF4.Editor
             ground?.WriteLine("stage,hero,side,action,tick,shot,rootY,soleL,soleR,bodyX,bodyZ,width,depth,opacity,leftOpacity,rightOpacity,leftError,rightError,bodyU,bodyV,leftU,leftV,rightU,rightV");
             using var report=new StreamWriter(Path.Combine(dir,"framing.csv"),false);
             report.WriteLine("stage,hero,side,shot,width,height,rootX,rootY,headX,headY,tipX,tipY,opponentX,opponentY,cameraZ");
+            bool previousStage=false;
             Take(StageThemeId.Sanctuary,HeroId.WuYong,HeroId.XuXiao,1280,720);
             Take(StageThemeId.BambooShrine,HeroId.WuYong,HeroId.SunDeng,1560,720);
             Take(StageThemeId.CrimsonCliff,HeroId.XuXiao,HeroId.LiuQuanwei,1280,720);
@@ -86,6 +87,10 @@ namespace BladeRift.SF4.Editor
             {
                 string selected = Environment.GetEnvironmentVariable("LOOK_STAGE");
                 if (!string.IsNullOrEmpty(selected) && Array.IndexOf(selected.Split(','), theme.ToString()) < 0) return;
+                // Let the previous harness dispose its stage before reclaiming
+                // orphaned imported textures. Never collect between paired views.
+                if (previousStage) UnityEditor.EditorUtility.UnloadUnusedAssetsImmediate();
+                previousStage=true;
                 using var h=new TestHarness(hero,enemy,assets,withAtmosphere:true);
                 var cam=h.Cam;
                 var f=h.P1;
@@ -158,6 +163,7 @@ namespace BladeRift.SF4.Editor
                         CourtNumber(Opacity(left)),CourtNumber(Opacity(right)),CourtNumber(Error(left,a)),
                         CourtNumber(Error(right,b)),Screen(body),Screen(left),Screen(right)));
                     if (string.IsNullOrEmpty(shot)) return;
+                    ground.Flush();
                     var patches=new[]{body,left,right};
                     var scale=Array.ConvertAll(patches,patch=>patch.localScale);
                     var position=Array.ConvertAll(patches,patch=>patch.position);
