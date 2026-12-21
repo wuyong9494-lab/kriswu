@@ -396,6 +396,87 @@ namespace BladeRift.SF4.Editor
             public void Dispose()=>UnityEngine.Object.DestroyImmediate(mesh);
         }
 
+        // Editor-only depth comparison around the bound right hand. Rasterize
+        // both fighters' skinned geometry in a small crop of the live camera.
+        // This is opaque geometry coverage, independent of colour and sparks.
+        private static void MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
+            SF4FighterController opponent, Transform grip, string action, int tick)
+        {
+            const int samples = 3, size = 72*samples;
+            Vector3 center = camera.WorldToViewportPoint(grip.position);
+            float[] glove = new float[size*size], others = new float[size*size];
+            byte[] occluder = new byte[size*size];
+            var mesh = new Mesh();
+            int hands = 0;
+            try
+            {
+                void Draw(SF4FighterController fighter)
+                {
+                    foreach (var skin in fighter.GetComponentsInChildren<SkinnedMeshRenderer>())
+                    {
+                        if (!skin.enabled || skin.sharedMesh == null) continue;
+                        string tag = (skin.name+" "+skin.sharedMesh.name+" "+
+                            (skin.sharedMaterial != null ? skin.sharedMaterial.name : "")).ToLowerInvariant();
+                        mesh.Clear();
+                        skin.BakeMesh(mesh, false);
+                        var toWorld = skin.localToWorldMatrix;
+                        bool right = fighter == owner && tag.Contains("reed_glove") &&
+                            (tag.Contains("glove_r") || (!tag.Contains("glove_l ") &&
+                            (toWorld.MultiplyPoint3x4(mesh.bounds.center)-grip.position).sqrMagnitude < .04f));
+                        if (right) ++hands;
+                        byte group = (byte)(fighter != owner ? 3 : tag.Contains("flame_legs") ? 2 : 1);
+                        float[] buffer = right ? glove : others;
+                        Vector3[] pts = mesh.vertices;
+                        for (int i=0; i<pts.Length; ++i)
+                        {
+                            Vector3 v = camera.WorldToViewportPoint(toWorld.MultiplyPoint3x4(pts[i]));
+                            pts[i] = new Vector3(size*.5f + (v.x-center.x)*640f*samples,
+                                size*.5f + (v.y-center.y)*360f*samples, v.z>0f ? 1f/v.z : 0f);
+                        }
+                        int[] indices = mesh.triangles;
+                        for (int i=0; i<indices.Length; i+=3)
+                        {
+                            Vector3 a=pts[indices[i]], b=pts[indices[i+1]], c=pts[indices[i+2]];
+                            float x0=Mathf.Min(a.x,Mathf.Min(b.x,c.x)), x1=Mathf.Max(a.x,Mathf.Max(b.x,c.x));
+                            float y0=Mathf.Min(a.y,Mathf.Min(b.y,c.y)), y1=Mathf.Max(a.y,Mathf.Max(b.y,c.y));
+                            if (x0>=size || y0>=size || x1<0f || y1<0f) continue;
+                            Vector3 u=b-a, v=c-a;
+                            float det=u.x*v.y-u.y*v.x;
+                            if (Mathf.Abs(det)<.00001f) continue;
+                            int endX=Mathf.Min(size,Mathf.CeilToInt(x1)), endY=Mathf.Min(size,Mathf.CeilToInt(y1));
+                            for (int y=Mathf.Max(0,(int)y0);y<endY;++y)
+                            for (int x=Mathf.Max(0,(int)x0);x<endX;++x)
+                            {
+                                float dx=x+.5f-a.x, dy=y+.5f-a.y;
+                                float s=(dx*v.y-dy*v.x)/det, t=(dy*u.x-dx*u.y)/det;
+                                if (s<0f || t<0f || s+t>1f) continue;
+                                int k=y*size+x;
+                                float z=a.z+s*u.z+t*v.z;
+                                if (z<=buffer[k]) continue;
+                                buffer[k]=z;
+                                if (!right) occluder[k]=group;
+                            }
+                        }
+                    }
+                }
+                Draw(owner);
+                Draw(opponent);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); }
+
+            int total=0, visible=0, legs=0, enemy=0;
+            for (int i=0; i<glove.Length; ++i)
+            {
+                if (glove[i]<=0f) continue;
+                ++total;
+                if (glove[i]>=others[i]) ++visible;
+                else if (occluder[i]==2) ++legs;
+                else if (occluder[i]==3) ++enemy;
+            }
+            log.WriteLine(string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
+                CourtNumber((1f-center.y)*360f),total,visible,legs,enemy));
+        }
+
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
@@ -584,6 +665,9 @@ namespace BladeRift.SF4.Editor
                     using var heavyLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
                     heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot");
+                    using var gloveLog = hero==HeroId.WuYong && !defenseOnly
+                        ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
+                    gloveLog?.WriteLine("test,t,hands,gripX,gripY,total,visible,legs,opponent");
                     using var spaceLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"space_{side}.csv"),false) : null;
                     spaceLog?.WriteLine("test,t,move,age,stop,rootGap,stride,heelX,gripX,headX,tipX,flashX,sole");
@@ -646,6 +730,9 @@ namespace BladeRift.SF4.Editor
                             string direction=side>0?"R":"L";
                             if (key=="forward" || key=="combo")
                             {
+                                if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
+                                                   : (tick==32 || tick==35 || tick==36 || tick==45 || tick==49))
+                                    MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick);
                                 // Project all points before Snapshot replaces the combat camera.
                                 float PixelX(Vector3 a) => cam.WorldToViewportPoint(a).x*640f;
                                 spaceLog.WriteLine(string.Join(",",key,tick,(int)f.CurrentMove,f.MoveAge,engine.HitStopTicks,

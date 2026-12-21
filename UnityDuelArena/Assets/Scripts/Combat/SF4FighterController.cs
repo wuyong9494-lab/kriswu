@@ -2838,6 +2838,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             Color weaponGlowCol = forgeSteelIndex > 0
                 ? ResolveForgeSteelHdrColor(forgeSteelIndex)
                 : (hasDualStanceAura ? dualStanceAuraColor : SF4HeroCatalog.SignatureHdrColor(Hero));
+            // Neutral steel in the Court. Retain the warning, charge and
+            // parry colours below and leave the green vambraces untouched.
+            if (UseCourtGuard && wuDisplay != null && forgeSteelIndex <= 0 && !hasDualStanceAura)
+            {
+                weaponGlow = .115f;
+                weaponGlowCol = new Color(1.04f, 1.20f, 1.36f, 1f);
+            }
             if (Hero == HeroId.WuYong && IaidoChargeTicks > 0)
             {
                 float chargeFrac = Mathf.Clamp01(IaidoChargeTicks / 30f);

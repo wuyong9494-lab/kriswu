@@ -235,6 +235,10 @@ namespace BladeRift.SF4
                 roughness = hasMRTex ? 1.0f : Mathf.Clamp(roughness, 0.52f, 0.74f);
             }
 
+            // Keep the grain and dark seams in Wu's leather, particularly on
+            // the far hand. Do not tint the shared armour, skin or glove alpha.
+            if (isHero && lower == "reed_glove_leather")
+                baseColor *= new Color(1.18f, 1.24f, 1.26f, 1f);
             mat.SetColor(BaseColorId, baseColor);
             mat.SetFloat(MetallicId, metallic);
             mat.SetFloat(RoughnessId, roughness);
