@@ -603,13 +603,14 @@ public enum PassPlanBurstEngine: Sendable {
         var conflicts: [String] = []
 
         func mergeField(_ fieldLabel: String, _ a: String, _ b: String,
-                        isKeyField: Bool, normalizer: (String) -> String = normalizedToken) -> String {
+                        isKeyField: Bool, normalizer: ((String) -> String)? = nil) -> String {
             let ca = a.trimmingCharacters(in: .whitespacesAndNewlines)
             let cb = b.trimmingCharacters(in: .whitespacesAndNewlines)
             if ca.isEmpty { return cb }
             if cb.isEmpty { return ca }
-            let na = normalizer(ca)
-            let nb = normalizer(cb)
+            let normalize = normalizer ?? Self.normalizedToken
+            let na = normalize(ca)
+            let nb = normalize(cb)
             if tokensOrNumericEqual(na, nb) {
                 return cb.count > ca.count ? cb : ca
             }
