@@ -464,7 +464,7 @@ jobs:
     name: Build, Archive & Distribute Standalone BladeRift (com.kriswu.bladerift)
     needs: [check-preflight, export-unity-ios-project]
     if: ${{ always() && github.repository == 'wuyong9494-lab/kriswu' && needs.check-preflight.result == 'success' && (needs.export-unity-ios-project.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.include_unity == false)) }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 95
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -493,6 +493,7 @@ jobs:
           test -n "$XCODE"
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+          xcrun -sdk iphoneos metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
 
       - name: Patch Unity-iPhone.xcodeproj for first-party subproject archiving
         if: ${{ env.INCLUDE_UNITY == 'true' }}

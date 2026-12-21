@@ -3,7 +3,7 @@
   "bundle_id": "com.kriswu.bladerift",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.0.0",
-  "trigger_seq": 10,
+  "trigger_seq": 11,
   "note": "本次内测加入实时拼刀与四人反击技。进入单人对决，在敌刃落下前轻点「御」弹刀，随后约 0.4 秒内按武器追击。按住「御」可格挡。大厅新增弹刀演练。\n\n请重点试试吴庸摘戴头盔后的后颈衔接、左右朝向接刀与收招，以及四名武者长按下蹲再起身的动作。常用攻击按源动作原速播放，保留命中停顿。",
   "verified_run": "50764639250",
   "verified_source": "6cdd72ed1047bea91f9eda49c13c3a6bbde3b574"
