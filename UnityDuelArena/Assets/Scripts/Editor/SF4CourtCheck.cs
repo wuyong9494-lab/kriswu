@@ -73,6 +73,8 @@ namespace BladeRift.SF4.Editor
             bool reviewImpact=Environment.GetEnvironmentVariable("LOOK_IMPACT")=="1";
             int impactStep=0;
             int.TryParse(Environment.GetEnvironmentVariable("LOOK_IMPACT_FROM"),out int firstImage);
+            if (reviewImpact && (firstImage<0 || firstImage>=560 || (firstImage&1)!=0))
+                throw new ArgumentOutOfRangeException(nameof(firstImage),"Resume on an even step between 0 and 558.");
             using var impact=reviewImpact ? new StreamWriter(Path.Combine(dir,"impact.csv"),false) : null;
             impact?.WriteLine("stage,side,attack,tick,damage,hp,stop,serial,vertices,age,u,v,sweep,bx,by,bz,tx,ty,tz,frame");
             bool reviewWake=Environment.GetEnvironmentVariable("LOOK_WAKE")=="1";
@@ -397,6 +399,7 @@ namespace BladeRift.SF4.Editor
                         impact.Flush();
                     }
                     if (hit<0) throw new InvalidDataException("No blade contact for "+prefix);
+                    Debug.Log($"[SF4VisualSelfCheck] {prefix} contact on {hit}, completed {impactStep}/560 input steps.");
                 }
                 void CaptureJumps()
                 {
