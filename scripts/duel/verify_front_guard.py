@@ -12,6 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ATTACKS = {"jab": 1, "heavy": 4, "up": 6, "down": 7, "forward": 5, "back": 8, "reply": 6}
+KICKS = {"kick": 9, "kickF": 10, "kickU": 11, "kickD": 12, "kickB": 13}
 MIN_VERTICAL = math.cos(math.radians(25))
 
 
@@ -35,7 +36,7 @@ def verify(path, require_images=False):
             return 1
         for row in reader:
             key = row["test"]
-            if key not in ATTACKS and key != "block":
+            if key not in ATTACKS and key not in KICKS and key not in ("combo","block"):
                 continue
             r = {k: float(v) for k, v in row.items() if k not in ("test", "shot")}
             if not all(map(math.isfinite, r.values())):
@@ -44,7 +45,7 @@ def verify(path, require_images=False):
             groups[int(r["side"]), key].append(r)
 
     for side in (1, -1):
-        for key in (*ATTACKS, "block"):
+        for key in (*ATTACKS, *KICKS, "combo", "block"):
             rows = groups[side, key]
             tag = ("R " if side == 1 else "L ") + key
             if not rows or [r["t"] for r in rows] != list(range(len(rows))):
@@ -60,6 +61,8 @@ def verify(path, require_images=False):
             expected = {5} if key == "block" else {1, 2, 3}
             if key in ("reply", "jab"):
                 expected.add(4)
+            if key in KICKS or key == "combo":
+                expected = set()
             if phases != expected:
                 errors.append(f"{tag} photo phases {phases}, expected {expected}")
             for r in rows:
@@ -72,7 +75,39 @@ def verify(path, require_images=False):
                         image = path.parent / shot
                         check(r, image.is_file() and image.stat().st_size > 0, "missing photo")
 
-            if key == "block":
+            if key in KICKS or key == "combo":
+                # A kick connects with the leg. The blade must stay clear of
+                # the floor and ahead of the root but its edge need not lead.
+                combo = key == "combo"
+                ids = []
+                landed = []
+                for r in rows:
+                    move = r["move"]
+                    if move and (not ids or move != ids[-1]):
+                        ids.append(int(move))
+                    check(r, min(r["guardX"], r["tipX"]) > 0, "blade behind root")
+                    check(r, r["tipY"] > 0, "tip below floor")
+                    if combo:
+                        check(r, min(r["guardShoulder"], r["tipShoulder"], r["handShoulder"]) > -.035,
+                              "grip/tip behind shoulder")
+                        check(r, r["bladeUp"] >= -.10, "tip down")
+                    if r["damage"] > 0:
+                        landed.append(int(move))
+                        if combo:
+                            check(r, r["edgeDot"] > 0 and r["travel"] > .001, "back edge or stalled")
+                wanted = [1, 2, 3] if combo else [KICKS[key]]
+                if ids != wanted or (combo and landed != wanted):
+                    errors.append(f"{tag} moves {ids}, contacts {landed}, expected {wanted}")
+                if combo:
+                    guard = [r for r in rows if r["guardHeld"] and r["guarding"]]
+                    if len(guard) < 12 or len(rows) - 1 - guard[-1]["t"] < 12:
+                        errors.append(f"{tag} missing guard or release after finisher")
+                    else:
+                        for r in guard[-5:]:
+                            check(r, r["bladeUp"] >= MIN_VERTICAL, "post-combo guard tilted")
+                    dots = [round(r["edgeDot"],3) for r in rows if r["damage"] > 0]
+                    print(f"{tag:10} combo edge {dots}, held {len(guard)} ticks")
+            elif key == "block":
                 # Evaluate settled guard through first contact. Later recoil is
                 # intentionally distinct from standing guard.
                 contact = next((r["t"] for r in rows if r["blocks"]), -1)

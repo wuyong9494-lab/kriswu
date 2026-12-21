@@ -469,7 +469,8 @@ namespace BladeRift.SF4.Editor
                         g.SampleCrossing(out var ob,out var otip);
                         // Save the unmodified combat view before the fixed framing used for diagnostics.
                         if(armLog!=null && (key=="block" && tick==14 || key=="combo" && (g.Health<lastHp ||
-                            tick==92 || tick==125) || key=="kickD" && tick==33))
+                            tick==92 || tick==125) || key=="kickD" && tick==33 ||
+                            key=="kickB" && (tick==1 || tick==5)))
                         {
                             var file=$"live_{(side>0?"R":"L")}_{key}_{tick}.jpg";
                             SaveCourtFrame(h,Path.Combine(dir,file),rt,img,pics==0,png:false);
