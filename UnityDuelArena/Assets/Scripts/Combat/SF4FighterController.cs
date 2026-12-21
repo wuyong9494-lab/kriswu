@@ -314,12 +314,90 @@ namespace BladeRift.SF4
         {
             readonly WuDisplayClips clips;
             public readonly Transform blade;
+            readonly Transform arm, hand, sleeve;
+            Quaternion previous;
+            bool tracking;
 
             public WuDisplayPose(Transform root, WuDisplayClips source)
             {
                 clips = source;
                 foreach (var node in root.GetComponentsInChildren<Transform>(true))
-                    if (node.name == "WuView_weapon_r") { blade = node; break; }
+                {
+                    if (node.name == "WuView_weapon_r") blade = node;
+                    if (node.name == "WuView_arm_r") arm = node;
+                    if (node.name == "WuView_hand_r") hand = node;
+                    if (node.name == "WuView_biceps_twist_r") sleeve = node;
+                }
+            }
+
+            static float Twist(Quaternion q) =>
+                Mathf.DeltaAngle(0f, 2f * Mathf.Atan2(q.y,q.w) * Mathf.Rad2Deg);
+
+            // Contact clips stay authored. During a fall or a carry transition,
+            // find the closest shoulder swing that clears the stone and keeps
+            // the hand low on a descending carry. No changes to the grip,
+            // elbow hinge, combat sockets, body root or the other arm.
+            public void CarryClearance()
+            {
+                if (arm == null || hand == null || blade == null) return;
+                Vector3 origin = arm.position;
+                Vector3 point = blade.TransformPoint(new Vector3(-.2541094f, -.003329f, -1.5455f));
+                Vector3 h = hand.position;
+                if (point.y > .09f && (h.y < origin.y + .025f || point.y > h.y + .12f || origin.y < .82f))
+                {
+                    tracking = false;
+                    return;
+                }
+                Quaternion parent = arm.parent.rotation;
+                Quaternion local = arm.localRotation;
+                Quaternion inv = Quaternion.Inverse(arm.rotation);
+                Vector3 wristVec = inv * (h - origin);
+                Vector3 tipVec = inv * (point - origin);
+                Vector3 up = Quaternion.Inverse(parent) * Vector3.up;
+                var best = local;
+                float cost = float.MaxValue;
+                float start = Twist(local);
+                void Try(Quaternion q)
+                {
+                    float twist = Twist(q);
+                    q *= Quaternion.AngleAxis(Mathf.Clamp(twist,-66f,66f)-twist,Vector3.up);
+                    Vector3 axis = Quaternion.Inverse(q)*up;
+                    float yTip = Vector3.Dot(tipVec,axis);
+                    float yWrist = Vector3.Dot(wristVec,axis);
+                    float floorError = Mathf.Max(0f, .07f - origin.y - yTip);
+                    float carryError = origin.y < .82f ? 0f :
+                        Mathf.Max(0f, Mathf.Min(yWrist-.024f,.11f+yWrist-yTip));
+                    float distance = 1f - Mathf.Abs(Quaternion.Dot(q,local));
+                    float change = tracking ? 1f-Mathf.Abs(Quaternion.Dot(q,previous)) : 0f;
+                    float value = 250f*(floorError*floorError+carryError*carryError)+distance+.26f*change;
+                    if (value < cost) { cost=value; best=q; }
+                }
+                Try(local);
+                if (tracking) Try(previous);
+                // Coarse shoulder directions followed by a small local search.
+                for (int n=0;n<16;n++)
+                {
+                    float a=n*Mathf.PI/8f;
+                    Vector3 axis = Vector3.Cross(up,Mathf.Abs(up.x)<.8f ? Vector3.right : Vector3.forward).normalized;
+                    axis = axis*Mathf.Cos(a) + Vector3.Cross(up,axis)*Mathf.Sin(a);
+                    for(int angle=10;angle<=120;angle+=10)
+                        Try(Quaternion.AngleAxis(angle,axis)*local);
+                }
+                for(float d=6f;d>=.35f;d*=.5f)
+                {
+                    var q=best;
+                    for(int j=0;j<3;j++)
+                    {
+                        Vector3 axis=j==0 ? Vector3.right : j==1 ? Vector3.forward : Vector3.up;
+                        Try(q*Quaternion.AngleAxis(d,axis));
+                        Try(q*Quaternion.AngleAxis(-d,axis));
+                    }
+                }
+                previous = best;
+                tracking = true;
+                arm.localRotation = best;
+                if (sleeve != null)
+                    sleeve.localRotation *= Quaternion.AngleAxis(-.45f*Mathf.DeltaAngle(start,Twist(best)), Vector3.up);
             }
 
             public float Contact(string key)
@@ -1466,6 +1544,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 // Authentic 2-phase SF4/Tsushima martial-arts curve locking physical strike apex onto active onset & completing full follow-through!
                 float peak = wuDisplay?.Contact(primary) ?? 0f;
+                if (peak > 0f && primary == "heavy") peak += .019f;
                 if (peak > 0f)
                 {
                     // Anchor the real steel edge to the existing startup tick.
@@ -1629,7 +1708,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             // (a) Layer-A 3-Phase Martial-Arts Kinetic Chain: Startup Coil -> Active Snap & Overshoot -> Weapon Settle Spring
             bool applyWeaponSettleNow = false;
-            if (!isDownOrDefeated && CurrentMove != MoveId.None && spineBone != null)
+            // Wu's retimed attacks already include clavicle lead and trunk follow-through.
+            // The generic yaw impulse reverses one direction on the first active tick.
+            if (wuDisplay == null && !isDownOrDefeated && CurrentMove != MoveId.None && spineBone != null)
             {
                 var od = SF4HeroCatalog.FrameData(Hero, CurrentMove, IsBeastForm, MoveChargeTicks);
                 if (!od.IsRoll && !od.IsDash && !od.IsThrow)
@@ -1898,7 +1979,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
 
             // Each beat window starts 2 ticks before its hit so the blade apex lands exactly on the scripted slash
-            float rel = t - catchTick;
+            float anticipation = wuDisplay != null ? 2f : 0f;
+            float rel = t - catchTick + anticipation;
             int beat = Mathf.Clamp(Mathf.FloorToInt(rel / spacing), 0, count - 1);
             float local = beat < count - 1
                 ? Mathf.Clamp01((rel - beat * spacing) / spacing)
@@ -1907,10 +1989,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (peak > 0f)
             {
                 float age = rel - beat * spacing;
-                float untilHit = UltimateCatalog.WuYongFirstSlashTick - catchTick;
+                float untilHit = UltimateCatalog.WuYongFirstSlashTick - catchTick + anticipation;
                 float phase = age <= untilHit
-                    ? peak - (untilHit - age) * .044f
-                    : Mathf.Lerp(peak, beat == count - 1 ? 1f : peak + .115f,
+                    ? peak - (untilHit - age) * .025f
+                    : Mathf.Lerp(peak, beat == count - 1 ? 1f : peak + .047f,
                         (age - untilHit) / (beat == count-1 ? 20f : spacing-untilHit));
                 DriveClipNormalized(ShunGokuBeatClips[beat], phase, ShunGokuBeatFallbacks[beat]);
             }
@@ -1946,7 +2028,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     {
                         float blendDur = string.Equals(primary, "guard", StringComparison.OrdinalIgnoreCase) ? 0.050f : 0.068f;
                         if (Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked)
-                            blendDur = 2f / 60f;
+                            blendDur = MoveAge < UltimateCatalog.WuYongFirstSlashTick ? 2f / 60f : 4f / 60f;
                         CapturePoseInertialization(blendDur);
                     }
                 }
@@ -3023,7 +3105,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
             poseBlendElapsed = 0f;
             poseBlendDuration = Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked
-                ? Mathf.Clamp(durationSec, 1f/60f, 2f/60f) : Mathf.Clamp(durationSec, .048f, .165f);
+                ? Mathf.Clamp(durationSec, 1f/60f, 4f/60f) : Mathf.Clamp(durationSec, .048f, .165f);
             poseBlendActive = true;
         }
 
@@ -3052,6 +3134,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             // Velocity-continuous critically-damped spring decay: preserves angular momentum into the new clip with zero velocity stall!
             float rem = 1f - Mathf.Clamp01(u);
             float snapWeight = rem * rem * (1f + 2.0f * u) * Mathf.Exp(-1.35f * u);
+            if (wuDisplay != null)
+                snapWeight = rem * rem * (1f + 2f * u);
             float velCarrySec = poseBlendElapsed * rem * rem * Mathf.Exp(-2.2f * u) * 0.55f;
             if (snapWeight <= 0.002f)
             {
@@ -3552,6 +3636,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 // Capture kinematic bone velocities for seamless zero-pop ragdoll handoff on future impacts!
                 physicsRig.CaptureKinematicPose();
             }
+
+            if (!introPoseActive) wuDisplay?.CarryClearance();
 
             // 6b. Post-pose combat 3D Weapon Blade Ribbon Trail (exact world-space blade tip after ground-clamp & recoil!)
             if (pendingCombatTrailStep && bladeTrail != null && !(introPoseActive && introTrailEnabled))
