@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate the launched forward cut and second combo strike in the live camera."""
+import argparse
 import csv
 import math
 from pathlib import Path
@@ -11,7 +12,7 @@ def rows(path):
         yield from csv.DictReader(f)
 
 
-def hand_coverage(path, side, data, errors):
+def hand_coverage(path, side, data, errors, check_retraction):
     """Depth samples from both fighters. A positive 2D grip gap can hide a buried hand."""
     expected = {(name, t) for name, ticks in (("forward", (10, 13, 14, 24, 28)),
                                              ("combo", (32, 35, 36, 45, 49))) for t in ticks}
@@ -32,6 +33,19 @@ def hand_coverage(path, side, data, errors):
             continue
         if not (hand["gripX"] == poses[key]["gripX"] and 0 <= float(hand["gripY"]) <= 360):
             errors.append((side, key, "camera or pose mismatch"))
+        if "pitch" in hand:
+            groups = [int(hand[k]) for k in ("details", "top", "weapon", "body", "armor", "other")]
+            if (min(groups) < 0 or visible + legs + enemy + sum(groups) != total or
+                    int(hand["pitch"]) or int(hand["yaw"])):
+                errors.append((side, key, "invalid occluders or diagnostic projection"))
+        if check_retraction and key[0] == "combo":
+            # Check both sides independently. An outward component on the
+            # free shoulder improved the far view but crowded the near grip.
+            floors = {32: (20, 45), 35: (40, 75), 36: (40, 75),
+                      45: (32, 80), 49: (35, 65)}
+            minimum = floors[key[1]][int(side > 0)]
+            if 100 * visible < minimum * total:
+                errors.append((side, key, "lost grip visibility", visible, total))
         if key in (("combo", 45), ("combo", 49)):
             print("WuYong", side, key, f"follow-through glove visible {visible/total:.1%}")
         if key in (("forward", 14), ("combo", 36)):
@@ -63,6 +77,35 @@ def cross_recovery(root, side, arm, errors):
     print(f"WuYong {label} Cross recovery max axial step {max(steps):.2f} deg")
 
 
+def free_shoulder(root, side, arm, errors):
+    samples = list(rows(root / f"free_{side}.csv"))
+    if len(samples) != len(arm) or len(samples) < 55:
+        errors.append((side, "incomplete free shoulder"))
+        return
+    sizes = ("clavicle", "upper", "lower")
+    for field in sizes:
+        lengths = [float(r[field]) for r in samples]
+        if not all(.1 < v < .5 for v in lengths) or max(lengths)-min(lengths) > .001:
+            errors.append((side, field, "length drift"))
+    last = 0.
+    for i, (pose, trace) in enumerate(zip(samples, arm)):
+        if any(pose[k] != trace[k] for k in ("t", "move", "age", "stop")):
+            errors.append((side, i, "free arm out of sync"))
+        turn = float(pose["turn"])
+        if not (0 <= turn <= 24 and abs(turn-last) <= 8.1):
+            errors.append((side, i, "free shoulder step", turn, last))
+        if not 27 <= i <= 51 and turn > .1:
+            errors.append((side, i, "retraction leaked into another swing"))
+        if 36 <= i <= 49 and not float(pose["gap"]) > .18:
+            errors.append((side, i, "shoulder crowded the grip"))
+        if 36 <= i <= 48 and not (22 <= turn <= 24):
+            errors.append((side, i, "lost clearance"))
+        last = turn
+    print("WuYong", side, "free arm length spread in mm",
+          *(round(1000*(max(float(r[k]) for r in samples)-min(float(r[k]) for r in samples)), 3)
+            for k in sizes))
+
+
 def audit(root):
     errors = []
     marks = {}
@@ -72,6 +115,7 @@ def audit(root):
     count = 0
     has_gloves = any(root.glob("glove_*.csv"))
     has_chain = any(root.glob("cross_?_???.jpg"))
+    has_free = any(root.glob("free_*.csv"))
     for side in (1, -1):
         table = root / f"space_{side}.csv"
         if not table.is_file():
@@ -79,7 +123,7 @@ def audit(root):
             continue
         data = list(rows(table))
         if has_gloves or any(r["test"] == "combo" and float(r["stride"]) > .19 for r in data):
-            hand_coverage(root / f"glove_{side}.csv", side, data, errors)
+            hand_coverage(root / f"glove_{side}.csv", side, data, errors, has_free)
         for key, move, hit in (("forward", 5, 14), ("combo", 2, 36)):
             group = side, key
             arm = marks.get(group, [])
@@ -93,6 +137,8 @@ def audit(root):
                 long_recovery = len(samples) > 49 and float(samples[49]["stride"]) > .20
                 if has_chain or long_recovery:
                     cross_recovery(root, side, arm, errors)
+                if has_free:
+                    free_shoulder(root, side, arm, errors)
             previous = 0.
             peak = 0.
             # Compare the fixed exchange against its authored travel. Earlier
@@ -137,5 +183,49 @@ def audit(root):
     return bool(errors)
 
 
+def compare_blades(old, new):
+    """Match both live weapon segments, including the active crossing window."""
+    files = [list(rows(path / "round_WuYong.csv")) for path in (old, new)]
+    if not files[0] or len(files[0]) != len(files[1]):
+        raise ValueError("Need control and candidate recorded in the same mode")
+    peak = 0.
+    for a, b in zip(*files):
+        if any(a[k] != b[k] for k in ("test", "side", "t", "move", "age", "face", "stop",
+                                      "hp", "otherhp", "guard", "myguard", "crossings", "blocks", "deflects")):
+            raise ValueError(f"Changed exchange on side {b['side']} {b['test']} tick {b['t']}")
+        for end in ("b", "t", "ob", "ot"):
+            def pos(r):
+                return tuple(float(r[end+axis]) for axis in "xyz")
+            delta = math.dist(pos(a), pos(b))
+            if not delta <= .0001:
+                raise ValueError(f"Moved weapon {end} on side {b['side']} {b['test']} tick {b['t']}")
+            peak = max(peak, delta)
+    print(f"{len(files[0])} paired weapon samples, maximum change {1000*peak:.4f} mm")
+
+    # The three-hit chain is a ward-only sequence. Check the live grip,
+    # sword base and skinned tip in world space, separately from round data.
+    tracks = [[r for r in rows(path / "ward.csv") if r["test"] == "combo"] for path in (old, new)]
+    if len(tracks[0]) != len(tracks[1]) or not tracks[0]:
+        raise ValueError("Missing combo control")
+    peak = 0.
+    for a, b in zip(*tracks):
+        if any(a[k] != b[k] for k in ("side","t","age","move","stop","damage","face")):
+            raise ValueError("Mismatched combo control")
+        for end in ("w", "h", "b", "t"):
+            def world(r):
+                return tuple(float(r["r"+k])+float(r[end+k]) for k in "xyz")
+            delta = math.dist(world(a), world(b))
+            if not delta <= .0001:
+                raise ValueError(f"Combo {end} moved on side {b['side']} step {b['t']}")
+            peak = max(peak, delta)
+    print(f"{len(tracks[0])} grip and blade samples in combos, maximum change {1000*peak:.4f} mm")
+
+
 if __name__ == "__main__":
-    sys.exit(audit(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--control", type=Path, help="matching capture before a presentation edit that preserves weapon paths")
+    args = parser.parse_args()
+    if args.control:
+        compare_blades(args.control, args.directory)
+    sys.exit(audit(args.directory))

@@ -248,3 +248,16 @@ python3 scripts/duel/verify_wu_plant.py build/sf4-screenshots --require-images -
 python3 scripts/duel/verify_wu_plant.py build/sf4-screenshots --require-images --control path/to/previous-capture
 python3 scripts/duel/verify_wu_camera.py build/sf4-screenshots --control path/to/previous-capture --csv shift.csv
 ```
+
+### 连斩第二刀的空闲侧肩膀
+
+`CaptureDefense` 的 `glove_1.csv` 和 `glove_-1.csv` 将手套遮挡分为身体、上装、武器、装饰、腿部、盔甲、对手及其他蒙皮。身体网格包含左右上臂，不能把所有身体遮挡都算作躯干。起手、命中、续挥、收势分别看第 32、36、45、49 步。在基准版 `70122f0` 中，向左第 49 步的身体遮挡占 56.7%，前腿和裙甲均为零。同一姿态的 11 个附加投影视角都没有改善这一步。实际对局相机保持原设置。
+
+`835945a` 在地面连斩的第二刀期间，让显示骨架上的 `WuView_arm_l` 沿锁骨定长弧线向后回收。局部转角上限 23°。左右朝向共用同一轴线，空闲侧上臂、肘和腕的局部旋转仍取动作片段。该修正不写入共享锁骨、右手、武器或碰撞骨架。固定输入中第 52 步接入第三刀时修正量归零。对照两版手套可见比例。
+
+| 朝向 | 起手 | 命中 | 续挥 | 收势 |
+| --- | --- | --- | --- | --- |
+| 向左 | 11.0% → 26.1% | 36.2% → 49.0% | 30.6% → 37.7% | 22.5% → 40.1% |
+| 向右 | 22.1% → 59.4% | 81.5% → 84.9% | 86.1% → 86.1% | 62.7% → 72.5% |
+
+运行 `python3 scripts/duel/verify_wu_space.py build/sf4-screenshots --control path/to/previous-capture`，两批使用相同录制模式。对照仅适用于应保持武器路径的修改，单测可省略 `--control` 及其目录。常规交手检查双方实战刀段，三连斩另查 `ward.csv` 中的持刀腕、握点、刀根、蒙皮刀尖。武器位置偏差上限 0.1 毫米。`free_*.csv` 检查左肩转角和复位、握点间隔，以及锁骨、上臂、前臂长度波动。已知中间版 `974f624` 右侧起手和收势的可见比例低于限值，检查应拒绝它。遮挡测量忽略材质透明度与特效，向左时握点仍有部分被遮住。
