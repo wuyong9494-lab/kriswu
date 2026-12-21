@@ -301,6 +301,7 @@ if (modernSpTTL > 0) modernSpTTL--;
         // Tactical AI state (human reaction delay + 3x spam habit-counter + corner roll + relative-dir footwork)
         private MoveId lastPlayerMove = MoveId.None;
         private int playerRepeatCount;
+        private readonly SF4CourtOpponent[] courtPlan = new SF4CourtOpponent[2];
         private int aiDecisionCooldown;
         private int aiPlannedRelDir; // +1 toward, -1 away, 0 hold (immune to side-switch inversion!)
         private int aiDecisionSeq;
@@ -2112,6 +2113,7 @@ p2Burnout = burnoutTicks[1] > 0,
             {
                 return bladeClash20.BuildAIClashInput(2, (int)self.Facing, self.GuardMeter, combatRngState ^ (uint)tickCount);
             }
+            if (CourtActive && !IsTrainingSandbox) return PlanCourtInput(0);
             float dist = Mathf.Abs(foe.transform.position.x - self.transform.position.x);
             bool foeAttacking = foe.CurrentMove != MoveId.None;
             bool foeIsLow = foeAttacking
@@ -2342,6 +2344,9 @@ p2Burnout = burnoutTicks[1] > 0,
         {
             bladeClash20.ResetForRound();
             tempo[0] = tempo[1] = default;
+            uint planSeed = combatRngState ^ unchecked((uint)roundNumber * 0x9e3779b9u);
+            courtPlan[0].Reset(planSeed ^ 0x38f4b31u);
+            courtPlan[1].Reset(planSeed ^ 0x9af9725u);
             if (fighters == null) return;
             HideCourtRetainers();
             for (int side = 0; side < fighters.Length; side++)
@@ -8080,6 +8085,54 @@ if (cornerWallSplat) breaksBlockNow = true;
             return inp;
         }
 
+        // Shared by the rival and the optional player-side spectator. Practice
+        // dummies and recorded ghosts keep their own input sources.
+        private FighterInputState PlanCourtInput(int side)
+        {
+            var self = fighters[side];
+            var foe = fighters[1-side];
+            int level = Mathf.Clamp(config.aiDifficulty,0,2);
+            if (matchOver || koSequenceActive || hitStopTicks > 0 || AnyChoreographyActive ||
+                self.IsDefeatedNow || self.StunTicks > 0 || self.KnockdownTicks > 0 || self.DizzyTicks > 0 ||
+                self.CatchTicks > 0 || self.IsGrappleVictim || self.transform.position.y > .05f)
+                return default;
+            if (self.CurrentMove != MoveId.None)
+            {
+                if (self.CourtReply && self.ReplyLanded && self.Hero == HeroId.WuYong && level > 0)
+                    return new FighterInputState { guardHeld = true };
+                bool canLink = self.CurrentMove == MoveId.Jab && level > 0 ||
+                               self.CurrentMove == MoveId.Cross && level > 1;
+                if (canLink && self.MoveConnected && !self.QueuedNextCombo && !moveBlockedLast[side])
+                    return new FighterInputState { weaponPressed = true };
+                return default;
+            }
+            float dx = foe.transform.position.x - self.transform.position.x;
+            int toward = dx >= 0f ? 1 : -1;
+            MoveId move = foe.CurrentMove;
+            var data = move == MoveId.None ? default(MoveFrameData)
+                : SF4HeroCatalog.FrameData(foe.Hero,move,false,0);
+            bool strike = move != MoveId.None && !data.IsDash && !data.IsRoll && !data.IsThrow;
+            bool windup = foe.MoveAge < data.startup + data.active;
+            var view = new SF4CourtOpponent.View {
+                hero = self.Hero, level = level, gap = Mathf.Abs(dx), toward = toward,
+                corner = -self.transform.position.x * toward > ArenaHalfWidth - .72f,
+                posture = self.GuardMeter, enemyPosture = foe.GuardMeter, reply = self.RiposteWindowTicks,
+                full = self.Energy >= 100, catchReady = self.CatchCooldown == 0 && self.GuardLockoutTicks == 0
+                    && burnoutTicks[side] == 0 && whiffRecoveryTicks[side] == 0,
+                enemyGuard = foe.IsGuarding, enemyLowGuard = foe.IsCrouching,
+                enemyOpen = foe.DizzyTicks > 0, enemyAir = foe.transform.position.y > .38f,
+                enemyMove = move, enemyAge = foe.MoveAge, threat = strike && windup,
+                low = data.isLow && !foe.MoveStartedAirborne, kick = data.IsKick,
+                heavy = move == MoveId.Heavy || move == MoveId.Finisher,
+                missed = strike && !windup && !foe.MoveConnected
+            };
+            return courtPlan[side].Choose(in view);
+        }
+
+#if UNITY_EDITOR
+        public FighterInputState SampleCourtLeadForTest() => EvaluateP1SwordSoulAIInput();
+#endif
+
         private FighterInputState EvaluateTacticalAIInput()
         {
             var ai = fighters[1];
@@ -8094,26 +8147,6 @@ if (cornerWallSplat) breaksBlockNow = true;
             if (config.enable20ClashBind && bladeClash20.IsClashBindActive)
             {
                 return bladeClash20.BuildAIClashInput(config.aiDifficulty, (int)ai.Facing, ai.GuardMeter, combatRngState ^ (uint)simTickCount);
-            }
-
-            if (CourtActive && !IsTrainingSandbox && ai.CurrentMove==MoveId.None && ai.StunTicks==0 &&
-                (ai.RiposteWindowTicks==19 || p1.DizzyTicks>24) && dist<1.84f && config.aiDifficulty>0)
-            {
-                outInp.weaponPressed = true;
-                return outInp;
-            }
-            if (CourtActive && !IsTrainingSandbox && ai.CatchCooldown==0 && ai.CurrentMove==MoveId.None &&
-                dist < 1.95f && ai.StunTicks==0 && ai.KnockdownTicks==0 &&
-                p1.CurrentMove!=MoveId.None && p1.MoveAge==5)
-            {
-                // React to a visible tell, never to a buffered or hidden choice.
-                var tell=SF4HeroCatalog.FrameData(p1.Hero,p1.CurrentMove,p1.IsBeastForm,p1.MoveChargeTicks);
-                if (!tell.IsKick && !tell.IsDash && !tell.IsRoll && !tell.IsThrow && tell.startup>=9 &&
-                    (combatRngState ^ (uint)simTickCount)%100u < (uint)(17+config.aiDifficulty*12))
-                {
-                    outInp.shadowPressed=true;
-                    return outInp;
-                }
             }
 
             // Plan C P2: Practice Dojo & Tutorial dummy replaces tactical AI
@@ -8208,6 +8241,8 @@ if (cornerWallSplat) breaksBlockNow = true;
                 aiPendingRollTicks = 0;
                 return outInp;
             }
+
+            if (CourtActive) return PlanCourtInput(1);
 
             // AI 3-Hit Combo Continuation & Hit-Confirm Shadow Cancel (only on true hit confirm!)
             if (ai.CurrentMove != MoveId.None)
@@ -8642,6 +8677,7 @@ if (cornerWallSplat) breaksBlockNow = true;
             {
                 frame = simTickCount,
                 tempoP1 = tempo[0], tempoP2 = tempo[1],
+                planP1 = courtPlan[0], planP2 = courtPlan[1],
                 armedP1 = neutralDeflectArmed[0], armedP2 = neutralDeflectArmed[1],
                 roundNumber = roundNumber,
                 roundTimerTicks = roundTimerTicks,
@@ -8657,6 +8693,7 @@ if (cornerWallSplat) breaksBlockNow = true;
         public void RestoreDeterministicSnapshot(in SF4SimSnapshot snapshot)
         {
             simTickCount = snapshot.frame;
+            courtPlan[0] = snapshot.planP1; courtPlan[1] = snapshot.planP2;
             tempo[0] = snapshot.tempoP1; tempo[1] = snapshot.tempoP2;
             neutralDeflectArmed[0] = snapshot.armedP1; neutralDeflectArmed[1] = snapshot.armedP2;
             roundNumber = snapshot.roundNumber;

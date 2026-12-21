@@ -1576,6 +1576,20 @@ private struct TsushimaBladeBarShape: Shape {
     }
 }
 
+// The guard warning starts at 260 / 1000. Mirror the mark with the fill,
+// so both players can read the same threshold without relying on hue.
+private struct UnityGuardThreshold: Shape {
+    let trailing: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let x = rect.minX + rect.width * (trailing ? 0.74 : 0.26)
+        var path = Path()
+        path.move(to: CGPoint(x: x, y: rect.minY))
+        path.addLine(to: CGPoint(x: x, y: rect.maxY))
+        return path
+    }
+}
+
 /// Zero-GeometryReader Equatable Ghost of Tsushima blade-silhouette gauge bar using GPU-accelerated `scaleEffect`.
 private struct UnityFighterGaugeView: View, Equatable {
     let name: String
@@ -1681,6 +1695,13 @@ private struct UnityFighterGaugeView: View, Equatable {
                 .scaleEffect(x: max(0.0001, guardRatio), y: 1, anchor: anchor)
         }
         .clipShape(shape)
+        .overlay {
+            if courtRules && !postureBroken {
+                let threshold = UnityGuardThreshold(trailing: trailing)
+                threshold.stroke(Color.black.opacity(0.84), lineWidth: 3)
+                threshold.stroke(ivoryInk, lineWidth: 1)
+            }
+        }
         .overlay(shape.stroke(strokeColor, lineWidth: postureBroken ? 1.2 : 0.75))
         .shadow(color: postureBroken ? Color.red.opacity(0.75) : .clear, radius: 4)
         .frame(height: courtRules ? 7 : 5.5)
@@ -1735,13 +1756,15 @@ private struct UnityFighterGaugeView: View, Equatable {
                 .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(red: 1.0, green: 0.78, blue: 0.34), lineWidth: 0.9))
         } else if courtRules {
             let percent = max(0, min(100, (guardMeter + 9) / 10))
-            let value = energy >= 100 ? "势 \(percent)%  ·  影满" : "势 \(percent)%"
-            Text(value)
+            let status = guardMeter < 260 ? "势危" : "架势"
+            let side = trailing ? "对手" : "我方"
+            Text("\(status) \(percent)%" + (energy >= 100 ? "  ·  影满" : ""))
                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                 .foregroundStyle(guardMeter < 260 ? Color(red: 1, green: 0.56, blue: 0.41) : brushedGold)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .accessibilityLabel("架势剩余百分之\(percent)")
+                .accessibilityLabel("\(side)\(name)\(guardMeter < 260 ? "架势告急" : "架势")")
+                .accessibilityValue("剩余百分之\(percent)" + (energy >= 100 ? "，影能已满" : ""))
         } else if beastForm {
             Text("暗影兽")
                 .font(.system(size: 9, weight: .black, design: .serif))
@@ -1783,6 +1806,15 @@ private struct UnityFighterGaugeView: View, Equatable {
                     .rotationEffect(.degrees(45))
             }
         }
+    }
+}
+
+private extension DuelUnityHudSnapshot {
+    // Six live simulation ticks per tenth. Round up so a valid input never
+    // reads zero. Pauses and hit stop freeze this clock automatically.
+    var courtReplyTenths: Int {
+        guard courtRules, !p1PostureBroken, !p2PostureBroken, replyP1 > 0 else { return 0 }
+        return (min(24, replyP1) + 5) / 6
     }
 }
 
@@ -1942,6 +1974,7 @@ struct DuelUnityHudOverlay: View {
     @ObservedObject private var towerStore = DuelRiftTowerStore.shared
     @ObservedObject private var prefs = DuelControlPreferences.shared
     @ObservedObject private var featured = DuelFeaturedCoordinator.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var gamepad = DuelGamepadMenuMonitor()
     @State private var p1DrainRatio: Double = 1.0
     @State private var p2DrainRatio: Double = 1.0
@@ -2117,7 +2150,9 @@ struct DuelUnityHudOverlay: View {
     private var courtReceipt: String? {
         guard snap.courtRules else { return nil }
         switch snap.banner {
-        case "看肩起势 · 迎刃时接", "交锋", "断潮", "沉山", "回澜", "贴身", "强化接刃": return snap.banner
+        // Named techniques are broadcast for either fighter. A personal
+        // counter cue must come from replyP1, not the shared callout.
+        case "看肩起势 · 迎刃时接", "交锋": return snap.banner
         default: return nil
         }
     }
@@ -2145,7 +2180,7 @@ struct DuelUnityHudOverlay: View {
         let probeKey = glyph(modern ? .buttonB : prefs.gamepadRangedButton)
         let kickKey = glyph(modern ? .buttonA : prefs.gamepadKickButton)
         if snap.p2PostureBroken { return "敌已崩架   靠近按 \(attackKey) 处决" }
-        if snap.replyP1 > 0 { return "弹刀成功   按 \(attackKey) 追击「\(DuelCourtArt.route(setup.hero).name)」" }
+        if snap.courtReplyTenths > 0 { return "弹刀成功   按 \(attackKey) 追击「\(DuelCourtArt.route(setup.hero).name)」" }
         let catchState = DuelCourtCatchState(snap)
         return "\(guardKey)点按弹刀／长按格挡  \(attackKey)斩  \(shadowKey)\(catchState.label)  \(probeKey)探步  \(kickKey)踢"
     }
@@ -3296,14 +3331,17 @@ struct DuelUnityHudOverlay: View {
     private var courtHint: String {
         if snap.p2PostureBroken { return "敌已崩架  ·  靠近按武器处决" }
         if snap.p1PostureBroken { return "架势崩解" }
-        if snap.replyP1 > 0 {
-            return "\(DuelCourtArt.route(setup.hero).name)  ·  按武器追击"
+        if snap.courtReplyTenths > 0 {
+            let result = snap.banner.hasPrefix("强接 · ") ? "强接成功" : "弹刀成功"
+            return "\(result)  ·  按武器追击  0.\(snap.courtReplyTenths)秒"
         }
         if let receipt = courtReceipt { return receipt }
         let catchState = DuelCourtCatchState(snap)
         if catchState.active { return catchState.label }
+        if lastCourtBlock > 0 && lastCourtBlock == snap.blockP1 {
+            return snap.p1Guard < 260 ? "格挡  ·  势危，退守回势" : "格挡  ·  落刃时点御可弹刀"
+        }
         if snap.p1Guard < 260 { return "架势告急  ·  脱离压制后长按御回势" }
-        if lastCourtBlock > 0 && lastCourtBlock == snap.blockP1 { return "格挡  ·  落刃时点御可弹刀" }
         if snap.p2Guard < 260 { return "敌方架势将尽  ·  继续施压" }
         if !catchState.ready { return catchState.label }
         if catchState.enhanced { return "影已满  ·  点影强化接刃" }
@@ -3311,7 +3349,9 @@ struct DuelUnityHudOverlay: View {
     }
 
     private var courtHintColor: Color {
-        if snap.p2PostureBroken || snap.replyP1 > 0 { return Color(red: 0.53, green: 1, blue: 0.85) }
+        if snap.p2PostureBroken || snap.courtReplyTenths > 0 {
+            return featured.colorblindPalette.telegraphColor(kind: "counter")
+        }
         if snap.p1PostureBroken || snap.p1Guard < 260 { return Color(red: 1, green: 0.61, blue: 0.45) }
         return Color(red: 0.97, green: 0.86, blue: 0.62)
     }
@@ -3319,8 +3359,19 @@ struct DuelUnityHudOverlay: View {
     @ViewBuilder
     private func tacticalTelemetryPills(isPractice: Bool, isTutorial: Bool, showFrameAdv: Bool) -> some View {
         if snap.courtRules && !snap.isIntroActive && !snap.matchOver {
+            let tenths = snap.courtReplyTenths
             tacticalPill(courtHint, color: courtHintColor)
+                .monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.8)
+                .overlay(alignment: .bottom) {
+                    if tenths > 0 && !reduceMotion {
+                        Capsule().fill(courtHintColor)
+                            .frame(height: 2)
+                            .scaleEffect(x: CGFloat(tenths) / 4, y: 1, anchor: .leading)
+                            .padding(.horizontal, 5)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .accessibilityIdentifier("duel.court.prompt")
             if isPractice {
                 tacticalPill("弹刀 \(snap.deflectP1) · 格挡 \(snap.blockP1)", color: Color.white.opacity(0.92))

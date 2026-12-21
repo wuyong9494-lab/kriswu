@@ -145,6 +145,7 @@ namespace BladeRift.SF4
             staffStretch = 1f;
             smoothedLocalVelX = 0f;
             bodyLeanDeg = 0f;
+            courtWard = 0f;
             weaponSettleAngle = 0f;
             weaponSettleVel = 0f;
             lastWeaponImpulseMoveAge = -1;
@@ -626,6 +627,7 @@ namespace BladeRift.SF4
         private bool lastClipWasDriven;
         private float smoothedLocalVelX;
         private float bodyLeanDeg;
+        private float courtWard;
         private float weaponSettleAngle;
         private float weaponSettleVel;
         private int lastWeaponImpulseMoveAge = -1;
@@ -1115,6 +1117,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             weaponLagVel = 0f;
             smoothedLocalVelX = 0f;
             bodyLeanDeg = 0f;
+            courtWard = 0f;
             weaponSettleAngle = 0f;
             weaponSettleVel = 0f;
             lastWeaponImpulseMoveAge = -1;
@@ -1710,6 +1713,65 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             return amp * Mathf.Exp(-ticksSinceActive / 3.2f) * Mathf.Sin(ticksSinceActive * 0.95f + 0.4f);
         }
 
+        // A visual offset on the sampled guard. The contact spring owns the impact.
+        // Ease out before the first swept attack sample, including fast replies.
+#if UNITY_EDITOR
+        public float CourtWardForTest => courtWard;
+#endif
+        private bool HasCourtWard => UseCourtGuard && !IsBeastForm &&
+            (Hero == HeroId.XuXiao || Hero == HeroId.SunDeng || Hero == HeroId.LiuQuanwei);
+
+        private void StepCourtWard(MoveFrameData move, float dt)
+        {
+            if (!HasCourtWard || introPoseActive || IsDefeatedNow || IsGrappleVictim ||
+                KnockdownTicks > 0 || DizzyTicks > 0 || IsMonkeyPerched || transform.position.y > .08f ||
+                (StunTicks > 0 && !IsGuarding) || (CurrentMove != MoveId.None && !CourtReply))
+            {
+                courtWard = 0f;
+                return;
+            }
+            if (CurrentMove != MoveId.None)
+            {
+                int clearAt = move.startup - 2;
+                if (MoveAge >= clearAt) courtWard = 0f;
+                else if (dt > 0f)
+                {
+                    float left = Mathf.Min(clearAt - MoveAge, Hero == HeroId.XuXiao ? 7 : 5);
+                    courtWard = Mathf.MoveTowards(courtWard, 0f, 60f * dt / left);
+                }
+                return;
+            }
+            if (dt <= 0f) return;
+            float target = CatchTicks > 0 ? (StrongCatch ? 1f : .76f) : IsGuarding ? .54f : 0f;
+            // Keep the weapon ready for the first beat of a successful deflection.
+            if (RiposteWindowTicks >= SF4CourtTempo.ReplyTicks - 2)
+                target = Mathf.Max(target, courtWard);
+            float rate = target > courtWard ? 16f : Hero == HeroId.XuXiao ? 7.5f : 11f;
+            courtWard = Mathf.MoveTowards(courtWard, target, dt * rate);
+        }
+
+        private void ApplyCourtWard(float settle)
+        {
+            float sign = Facing >= 0f ? 1f : -1f;
+            if (Hero == HeroId.LiuQuanwei)
+            {
+                // Lift the bracer toward the centreline. Keep the elbow and fist
+                // angles authored, with the shorter rebound driven at the shoulder.
+                if (upperArmRightBone != null)
+                    ApplyWorldDeltaRotation(upperArmRightBone, sign * (16f * courtWard - .45f * settle), Vector3.forward);
+                return;
+            }
+            if (clavicleLeftBone == null || clavicleRightBone == null) return;
+            // A single rigid rotation about both sockets preserves the staff or
+            // greatsword's two hand contacts, including on the reversed side.
+            Vector3 hinge = (clavicleRightBone.position - clavicleLeftBone.position).normalized;
+            float lift = Hero == HeroId.XuXiao ? -6f * courtWard - .52f * settle
+                                             : 8f * courtWard - .34f * settle;
+            float angle = Mathf.Clamp(lift, -8f, 8f) * sign * Mathf.Clamp(hinge.z * 2f, -1f, 1f);
+            ApplyWorldDeltaRotation(clavicleLeftBone, angle, hinge);
+            ApplyWorldDeltaRotation(clavicleRightBone, angle, hinge);
+        }
+
         private void ApplyPlanCLivingLayer(bool isDownOrDefeated)
         {
             if (introPoseActive || IsGrappleVictim) return;
@@ -1795,7 +1857,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     weaponSettleVel = 0f;
                 }
             }
-            if (applyWeaponSettleNow && forearmRightBone != null && Mathf.Abs(weaponSettleAngle) > 0.05f)
+            // Route the existing rebound through the guard chain once. A separate
+            // forearm kick during recovery would peel one hand away from the grip.
+            if (HasCourtWard && !isDownOrDefeated && (courtWard > 0f || CourtReply))
+            {
+                ApplyCourtWard(applyWeaponSettleNow ? weaponSettleAngle : 0f);
+            }
+            else if (applyWeaponSettleNow && forearmRightBone != null && Mathf.Abs(weaponSettleAngle) > 0.05f)
             {
                 ApplyWorldDeltaRotation(forearmRightBone, weaponSettleAngle, pitchAxis);
             }
@@ -2714,6 +2782,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             MoveFrameData curData = CurrentMove != MoveId.None
                 ? SF4HeroCatalog.FrameData(Hero, CurrentMove, IsBeastForm, MoveChargeTicks)
                 : default;
+            StepCourtWard(curData, hitStopFrozen ? 0f : dt * clampedScale);
             bool unblockableGlowNow = (CurrentMove != MoveId.None && curData.breaksBlock && MoveAge < curData.startup + curData.active)
                 || (Hero == HeroId.WuYong && IaidoChargeTicks >= 16);
             bool shadowEmpowerNow = SF4HeroCatalog.IsShadowMove(CurrentMove) || IsBeastForm || ShadowEmpowerTicks > 0 || MonkeyAuraTicks > 0;

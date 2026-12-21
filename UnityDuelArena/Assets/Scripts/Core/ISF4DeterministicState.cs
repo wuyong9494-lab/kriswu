@@ -43,6 +43,7 @@ namespace BladeRift.SF4
     {
         public int frame;
         public SF4CourtTempo tempoP1, tempoP2;
+        public SF4CourtOpponent planP1, planP2;
         public bool armedP1, armedP2;
         public int roundNumber;
         public int roundTimerTicks;
