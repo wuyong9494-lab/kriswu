@@ -497,19 +497,10 @@ namespace BladeRift.SF4.Editor
         // both fighters' skinned geometry in a small crop of the live camera.
         // This is opaque geometry coverage, independent of colour and sparks.
         private static void MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
-            SF4FighterController opponent, Transform grip, string action, int tick,
-            int pitch = 0, int yaw = 0)
+            SF4FighterController opponent, Transform grip, string action, int tick)
         {
             const int samples = 3, size = 72*samples;
-            // Test viewpoints on the same pose without moving the live camera,
-            // advancing animation or feeding the projection back into gameplay.
-            var ct = camera.transform;
-            Vector3 pivot = ct.position + ct.forward * Mathf.Abs(ct.position.z);
-            var inverseTurn = Quaternion.Inverse(Quaternion.AngleAxis(yaw,Vector3.up) *
-                Quaternion.AngleAxis(pitch,ct.right));
-            Vector3 Project(Vector3 point) => camera.WorldToViewportPoint(
-                pitch==0 && yaw==0 ? point : pivot + inverseTurn*(point-pivot));
-            Vector3 center = Project(grip.position);
+            Vector3 center = camera.WorldToViewportPoint(grip.position);
             float[] glove = new float[size*size], others = new float[size*size];
             byte[] occluder = new byte[size*size];
             var mesh = new Mesh();
@@ -538,7 +529,7 @@ namespace BladeRift.SF4.Editor
                         Vector3[] pts = mesh.vertices;
                         for (int i=0; i<pts.Length; ++i)
                         {
-                            Vector3 v = Project(toWorld.MultiplyPoint3x4(pts[i]));
+                            Vector3 v = camera.WorldToViewportPoint(toWorld.MultiplyPoint3x4(pts[i]));
                             pts[i] = new Vector3(size*.5f + (v.x-center.x)*640f*samples,
                                 size*.5f + (v.y-center.y)*360f*samples, v.z>0f ? 1f/v.z : 0f);
                         }
@@ -584,7 +575,7 @@ namespace BladeRift.SF4.Editor
             }
             log.WriteLine(string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
                 CourtNumber((1f-center.y)*360f),total,visible,hidden[2],hidden[3],
-                hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],pitch,yaw));
+                hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],0,0));
         }
 
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false)
@@ -769,6 +760,10 @@ namespace BladeRift.SF4.Editor
                 var skeleton=f.GetComponentsInChildren<Transform>(true);
                 Transform Bone(string name) => Array.Find(skeleton,x => x.name=="WuView_"+name+"_r");
                 var arm=Bone("arm");var fore=Bone("forearm");var hand=Bone("hand");
+                var freeArm=Array.Find(skeleton,x=>x.name=="WuView_arm_l");
+                var freeFore=Array.Find(skeleton,x=>x.name=="WuView_forearm_l");
+                var freeHand=Array.Find(skeleton,x=>x.name=="WuView_hand_l");
+                var socket=freeArm!=null ? freeArm.localPosition : Vector3.zero;
                 var grip=Bone("weapon");
                 Quaternion previous=Quaternion.identity;
                 float Twist(Quaternion q)=>Mathf.DeltaAngle(0f,2f*Mathf.Atan2(q.y,q.w)*Mathf.Rad2Deg);
@@ -791,9 +786,9 @@ namespace BladeRift.SF4.Editor
                         ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
                     const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
                     gloveLog?.WriteLine(coverageHeader);
-                    using var angles = gloveLog!=null && defenseOnly
-                        ? new StreamWriter(Path.Combine(dir,$"angles_{side}.csv"),false) : null;
-                    angles?.WriteLine(coverageHeader);
+                    using var freeLog = gloveLog!=null
+                        ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
+                    freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
                     using var spaceLog = hero==HeroId.WuYong
                         ? new StreamWriter(Path.Combine(dir,$"space_{side}.csv"),false) : null;
                     spaceLog?.WriteLine("test,t,move,age,stop,rootGap,stride,heelX,gripX,headX,tipX,flashX,sole");
@@ -877,16 +872,17 @@ namespace BladeRift.SF4.Editor
                             {
                                 if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
                                                    : (tick==32 || tick==35 || tick==36 || tick==45 || tick==49))
-                                {
                                     MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick);
-                                    if (angles!=null && (key=="forward" ? tick==14 :
-                                        tick==32 || tick==36 || tick==45 || tick==49))
-                                    {
-                                        foreach (int pitch in new[] {0, 3, 6, 9})
-                                        foreach (int yaw in new[] {-4, 0, 4})
-                                            if (pitch!=0 || yaw!=0)
-                                                MeasureSwordHand(angles,cam,f,g,grip,key,tick,pitch,yaw);
-                                    }
+                                if (key=="combo" && freeArm!=null && freeFore!=null && freeHand!=null)
+                                {
+                                    Vector3 upper=freeFore.position-freeArm.position;
+                                    Vector3 lower=freeHand.position-freeFore.position;
+                                    freeLog.WriteLine(string.Join(",",tick,(int)f.CurrentMove,f.MoveAge,engine.HitStopTicks,
+                                        CourtNumber(Vector3.Distance(freeArm.parent.position,freeArm.position)),
+                                        CourtNumber(upper.magnitude),CourtNumber(lower.magnitude),
+                                        CourtNumber(Vector3.Angle(freeArm.localPosition,socket)),
+                                        CourtNumber(Vector3.Distance(freeArm.position,grip.position)),
+                                        CourtNumber(Vector3.Angle(upper,lower)),CourtPos(freeHand.position)));
                                 }
                                 if (key=="combo" && tick>=30 && tick<=57)
                                     SaveCourtFrame(h,Path.Combine(dir,$"cross_{direction}_{tick:000}.jpg"),rt,img,false,false);

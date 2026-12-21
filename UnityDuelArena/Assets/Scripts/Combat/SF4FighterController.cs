@@ -331,6 +331,9 @@ namespace BladeRift.SF4
             readonly WuDisplayClips clips;
             public readonly Transform blade;
             readonly Transform arm, hand, sleeve, fore, cuff;
+            readonly Transform freeArm;
+            readonly Vector3 freeSocket;
+            float retraction;
             Quaternion previous, previousHand, previousFore;
             bool tracking;
 
@@ -341,6 +344,11 @@ namespace BladeRift.SF4
                 {
                     if (node.name == "WuView_weapon_r") blade = node;
                     if (node.name == "WuView_arm_r") arm = node;
+                    if (node.name == "WuView_arm_l")
+                    {
+                        freeArm = node;
+                        freeSocket = node.localPosition;
+                    }
                     if (node.name == "WuView_forearm_r") fore = node;
                     if (node.name == "WuView_forearm_twist_r") cuff = node;
                     if (node.name == "WuView_hand_r") hand = node;
@@ -394,8 +402,28 @@ namespace BladeRift.SF4
                 tracking=frontActive=true;
             }
 
+            // On the second cut the left deltoid folds across the right glove.
+            // Retract only the display socket on a constant-radius clavicle arc.
+            // Its local axis mirrors with the rig. Leave the shared clavicle and
+            // the captured upper arm, elbow and wrist rotations untouched.
+            void ClearFreeShoulder(SF4FighterController f, float dt)
+            {
+                if (freeArm == null) return;
+                bool cross = f.UseCourtGuard && f.CurrentMove == MoveId.Cross && !f.MoveStartedAirborne &&
+                    !f.IsGrappleVictim && f.KnockdownTicks == 0 && !f.IsDefeatedNow && f.StunTicks == 0;
+                if (!cross && retraction == 0f) return;
+                float target = cross ? Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(2f,9f,f.MoveAge)) *
+                    Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(17f,21f,f.MoveAge)) : 0f;
+                // Ease out through an interrupted swing. Re-sampling during hit
+                // stop always uses the socket origin, never the previous offset.
+                retraction = cross ? target : Mathf.MoveTowards(retraction,0f,15f*dt);
+                freeArm.localPosition = Quaternion.AngleAxis(23f*retraction,
+                    new Vector3(.67f,0f,-.74f)) * freeSocket;
+            }
+
             public void CarryClearance(SF4FighterController f, float dt, bool fastCounter, bool defending)
             {
+                ClearFreeShoulder(f,dt);
                 if (arm == null || hand == null || blade == null || fore == null) return;
                 if (f.UseCourtGuard && !f.IsDefeatedNow && f.KnockdownTicks==0 && !f.IsGrappleVictim &&
                     f.CurrentMove!=MoveId.RollForward && f.CurrentMove!=MoveId.RollBack &&
@@ -494,7 +522,12 @@ namespace BladeRift.SF4
                     sleeve.localRotation *= Quaternion.AngleAxis(-.45f*Mathf.DeltaAngle(start,Twist(best)), Vector3.up);
             }
 
-            public void Reset() => tracking=false;
+            public void Reset()
+            {
+                tracking=false;
+                if (freeArm!=null && retraction>0f) freeArm.localPosition=freeSocket;
+                retraction=0f;
+            }
 
             public float Contact(string key)
             {
