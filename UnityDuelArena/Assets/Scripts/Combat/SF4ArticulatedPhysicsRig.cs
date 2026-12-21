@@ -15,8 +15,8 @@ namespace BladeRift.SF4
     /// 2. Continuous Active-Ragdoll Joint Springs during Live Combat (Idle, Walk, Attack, Block, Land, Hit):
     ///    - Real pelvis acceleration/deceleration inertial spine & head lag + stop-brake knee cushion.
     ///    - Velocity-proportional landing compression (pelvis drop + bilateral knee/thigh shock absorption + weapon dip).
-    ///    - Weapon deflection & blade-clash physical arm/shoulder recoil torque (blades physically bounce off steel!).
-    ///    - Multi-stage coupled kinetic-chain hit whip (pelvis -> spine -> chest -> delayed head whip -> arm fling).
+    ///    - One contact impulse drives a limited hip, thorax, neck and shoulder response.
+    ///      Guard and weapon events share this response and preserve the authored grip.
     /// </summary>
     public sealed class SF4ArticulatedPhysicsRig
     {
@@ -116,32 +116,57 @@ namespace BladeRift.SF4
         public float LastSolvedForearmFlexDeg { get; private set; }
 
         // Continuous Active-Ragdoll 2nd-order Spring-Damper states (live standing/combat physics)
-        private float prevWorldVelX;
+        private float prevLocalVelX, prevWorldVelX;
         private bool hasPrevWorldVel;
         private float accelLeanAngle, accelLeanVel;       // Spine pitch from real acceleration/deceleration
         private float headLagAngle, headLagVel;           // Delayed head inertia opposing spine accel
         private float stopKneeAngle, stopKneeVel;         // Knee bend on sudden deceleration/direction reverse
         private float landDropY, landDropVel;             // Vertical pelvis shock absorber on landing
         private float landKneeAngle, landKneeVel;         // Bilateral knee compression on landing
-        private float weaponDeflectAngle, weaponDeflectVel; // Physical blade recoil bounce off guard/parry/steel
-        private float shoulderDeflectYaw, shoulderDeflectVel;
-        private float chainPelvis, chainPelvisVel;        // Coupled multi-stage hit propagation: pelvis -> spine -> chest -> head
-        private float chainSpine, chainSpineVel;
-        private float chainChest, chainChestVel;
-        private float chainHead, chainHeadVel;
-        private float chainArmFling, chainArmFlingVel;
-        private float chainDirSign = 1f;
+        private Transform clavicleL, clavicleR;
 
+        // Angular offsets are expressed in world degrees. A mid-reaction turn
+        // must not reverse an impulse that has already entered the body.
+        private struct Joint
+        {
+            public float Angle;
+            private float velocity;
+            public bool Moving => Angle != 0f || velocity != 0f;
+
+            public void Kick(float degreesPerSecond)
+            {
+                velocity = Mathf.Clamp(velocity + degreesPerSecond, -510f, 510f);
+            }
+
+            public void Step(float dt, float frequency, float damping, float limit, float target = 0f)
+            {
+                velocity += ((target - Angle) * frequency * frequency - 2f * damping * frequency * velocity) * dt;
+                Angle = Mathf.Clamp(Angle + velocity * dt, -limit, limit);
+                if (Mathf.Abs(Angle) >= limit && Angle * velocity > 0f) velocity = 0f;
+                if (Mathf.Abs(Angle) < 0.012f && Mathf.Abs(velocity) < 0.24f) Angle = velocity = 0f;
+            }
+        }
+
+        private Joint hipPitch, lumbarPitch, chestPitch, chestYaw, neckPitch, shoulderPitch;
+        private Vector3 contactPoint;
+        private float contactWeight, impulse, impulseDir;
+        private int zone;
+        private bool hasContact;
+        public bool HasContactRecoil => impulse > 0f || hipPitch.Moving || lumbarPitch.Moving ||
+            chestPitch.Moving || chestYaw.Moving || neckPitch.Moving || shoulderPitch.Moving;
         public float LandingPelvisDropY => landDropY;
-        public float ActiveHeadWhipDeg => Mathf.Abs(chainHead) + Mathf.Abs(headLagAngle);
-        public float ActiveWeaponDeflectDeg => Mathf.Abs(weaponDeflectAngle);
+        public float ActiveHeadWhipDeg => Mathf.Abs(neckPitch.Angle) + Mathf.Abs(headLagAngle);
+        public float ActiveWeaponDeflectDeg => Mathf.Abs(shoulderPitch.Angle);
 
         public void Bind(
             Transform pelvis, Transform spine, Transform chest, Transform neck, Transform head,
             Transform armL, Transform forearmL, Transform armR, Transform forearmR,
             Transform thighL, Transform calfL, Transform footL,
-            Transform thighR, Transform calfR, Transform footR)
+            Transform thighR, Transform calfR, Transform footR,
+            Transform leftClavicle = null, Transform rightClavicle = null)
         {
+            clavicleL = leftClavicle;
+            clavicleR = rightClavicle;
             bones[N_Pelvis] = pelvis;
             bones[N_Spine] = spine;
             bones[N_Chest] = chest;
@@ -186,19 +211,13 @@ namespace BladeRift.SF4
             ragdollTime = 0f;
             hasKinHistory = false;
             hasPrevWorldVel = false;
-            prevWorldVelX = 0f;
+            prevLocalVelX = prevWorldVelX = 0f;
             accelLeanAngle = accelLeanVel = 0f;
             headLagAngle = headLagVel = 0f;
             stopKneeAngle = stopKneeVel = 0f;
             landDropY = landDropVel = 0f;
             landKneeAngle = landKneeVel = 0f;
-            weaponDeflectAngle = weaponDeflectVel = 0f;
-            shoulderDeflectYaw = shoulderDeflectVel = 0f;
-            chainPelvis = chainPelvisVel = 0f;
-            chainSpine = chainSpineVel = 0f;
-            chainChest = chainChestVel = 0f;
-            chainHead = chainHeadVel = 0f;
-            chainArmFling = chainArmFlingVel = 0f;
+            ClearContact();
             LastSolvedKneeFlexDeg = 0f;
             LastSolvedForearmFlexDeg = 0f;
         }
@@ -225,7 +244,7 @@ namespace BladeRift.SF4
             hasKinHistory = true;
         }
 
-        /// <summary>Injects real vertical landing shock into pelvis + knees + torso + weapon.</summary>
+        /// <summary>Injects vertical landing shock into pelvis, knees and torso.</summary>
         public void InjectLandingImpact(float impactVy)
         {
             float mag = Mathf.Clamp(Mathf.Abs(impactVy) / 11.5f, 0.20f, 1.35f);
@@ -233,59 +252,90 @@ namespace BladeRift.SF4
             landKneeVel = Mathf.Clamp(landKneeVel + 295f * mag, -120f, 440f);
             accelLeanVel = Mathf.Clamp(accelLeanVel + 125f * mag, -260f, 260f);
             headLagVel = Mathf.Clamp(headLagVel - 90f * mag, -260f, 260f);
-            weaponDeflectVel = Mathf.Clamp(weaponDeflectVel + 150f * mag, -340f, 340f);
         }
 
-        /// <summary>Injects physical blade-rebound impulse into attacker/defender weapon arm when hitting guard, armor, or parry.</summary>
+        private void ClearContact()
+        {
+            hipPitch = lumbarPitch = chestPitch = chestYaw = neckPitch = shoulderPitch = default;
+            impulse = 0f;
+            hasContact = false;
+        }
+
+        // The engine can deliver the contact either side of the hit/guard event.
+        // Cache for this visual tick only. Unassociated points expire at Step.
+        public void SetImpactContact(Vector3 worldPt, float intensity)
+        {
+            if (!(worldPt.sqrMagnitude < float.MaxValue) || !(intensity > 0f)) return;
+            contactPoint = worldPt;
+            contactWeight = Mathf.Clamp01(intensity);
+            hasContact = true;
+        }
+
         public void InjectWeaponDeflection(float strength01, float dirSign = 1f)
         {
-            float s = Mathf.Clamp(strength01, 0.25f, 1.6f);
-            weaponDeflectVel = Mathf.Clamp(weaponDeflectVel - 310f * s, -480f, 480f);
-            shoulderDeflectVel = Mathf.Clamp(shoulderDeflectVel - 220f * s * dirSign, -380f, 380f);
-            accelLeanVel = Mathf.Clamp(accelLeanVel - 115f * s, -300f, 300f);
+            InjectPhysicalHitImpulse(3, strength01, dirSign);
         }
 
-        /// <summary>
-        /// Injects localized multi-body impact momentum into the coupled spine/head/arm spring chain.
-        /// Zone: 0=High/Head, 1=Mid, 2=Low/Sweep, 3=Guard, 4=Heavy Gut, 5=Juggle, 6=HyperArmor.
-        /// </summary>
+        // The block flash and blade deflection describe the SAME collision.
+        // On a guard break, a confirmed hit supersedes the block.
         public void InjectPhysicalHitImpulse(int zone, float strength01, float dirSign)
         {
-            float s = Mathf.Clamp(strength01, 0.30f, 1.65f);
-            chainDirSign = dirSign >= 0f ? 1f : -1f;
-            switch (zone)
+            if (!bound || !(strength01 > 0f)) return;
+            if (impulse > 0f && ((this.zone != 3 && zone == 3) ||
+                ((this.zone == 3) == (zone == 3) && strength01 <= impulse))) return;
+            this.zone = zone;
+            impulse = Mathf.Min(strength01, 1.65f);
+            impulseDir = dirSign >= 0f ? 1f : -1f;
+        }
+
+        private void ResolveContact(float deltaV)
+        {
+            Vector3 hip = bones[N_Pelvis].position;
+            Vector3 chest = (bones[N_Chest] != null ? bones[N_Chest] : bones[N_Spine]).position;
+            float span = Mathf.Max(0.34f, bones[N_Head] != null ? bones[N_Head].position.y - hip.y : 0.68f);
+            bool guard = zone == 3, armor = zone == 6;
+            float height = hasContact ? Mathf.Clamp((contactPoint.y - hip.y) / span, -0.7f, 1.15f)
+                : zone == 0 ? 1f : zone == 2 ? -0.45f : guard ? 0.72f : 0.42f;
+            float lateral = hasContact ? Mathf.Clamp((contactPoint.z - chest.z) / (span * 0.32f), -1f, 1f) : 0f;
+            // Horizontal impulse J at lever arm r gives pitch -r.y*J and yaw r.z*J.
+            // The guard spreads most of the load through the shoulder girdle.
+            float kick = impulse * impulseDir * (hasContact ? 0.80f + 0.32f * contactWeight : 1f);
+            // At equal mass, the change in velocity along the incoming impulse
+            // estimates momentum transferred. Ignore motion in the other direction.
+            kick *= 1f + 0.18f * Mathf.Clamp01(deltaV * impulseDir / 5f);
+            float body = kick * (guard ? 0.33f : armor ? 0.23f : 1f);
+            float low = Mathf.Clamp01((0.36f - height) * 1.6f);
+            float high = Mathf.Clamp01((height - 0.54f) * 2.3f);
+            hipPitch.Kick(-body * (65f - 215f * low));
+            lumbarPitch.Kick(-body * (100f + 65f * height - 205f * low));
+            chestPitch.Kick(-body * (155f + 88f * height - 170f * low));
+            chestYaw.Kick(body * 205f * lateral);
+            neckPitch.Kick(-body * (255f + 105f * high - 185f * low));
+            shoulderPitch.Kick(-kick * (guard ? 405f : armor ? 42f : 85f + high * 40f));
+            impulse = 0f;
+        }
+
+        private void StepContact(float dt, bool frozen, bool down, float deltaV)
+        {
+            if (down || IsRagdollActive) { ClearContact(); return; }
+            bool struck = impulse > 0f;
+            if (struck) ResolveContact(deltaV);
+            hasContact = false;
+            if (!HasContactRecoil) return;
+            // One contact sample on entry, then hold the same pose through hit-stop.
+            if (frozen && !struck) return;
+            if (frozen) dt = 1f / 120f;
+            int count = Mathf.CeilToInt(dt * 120f);
+            if (count <= 0) return;
+            float h = dt / count;
+            for (int i = 0; i < count; ++i)
             {
-                case 0: // High / headshot: chest kicks back, head whips violently 3 frames later!
-                    chainSpineVel -= 140f * s;
-                    chainChestVel -= 210f * s;
-                    chainHeadVel -= 380f * s;
-                    chainArmFlingVel += 195f * s;
-                    break;
-                case 2: // Low sweep: pelvis snaps forward-down, arms fling out for balance!
-                    chainPelvisVel += 220f * s;
-                    chainSpineVel += 165f * s;
-                    chainHeadVel -= 140f * s;
-                    chainArmFlingVel += 280f * s;
-                    landDropVel -= 0.72f * s;
-                    break;
-                case 3: // Guard block: weapon arm absorbs shock + knees brace!
-                    weaponDeflectVel -= 260f * s;
-                    chainSpineVel -= 130f * s;
-                    stopKneeVel += 180f * s;
-                    break;
-                case 6: // Hyper Armor: knees sink deeply, torso absorbs impact without flailing!
-                    landDropVel -= 0.58f * s;
-                    landKneeVel += 210f * s;
-                    chainChestVel -= 90f * s;
-                    break;
-                default: // Mid / Heavy gut crumple: pelvis & spine fold, delayed chest/head counter-whip!
-                    chainPelvisVel += 185f * s;
-                    chainSpineVel += 245f * s;
-                    chainChestVel += 170f * s;
-                    chainHeadVel -= 180f * s;
-                    chainArmFlingVel += 235f * s;
-                    landDropVel -= 0.52f * s;
-                    break;
+                hipPitch.Step(h, 16f, 0.73f, 3f);
+                lumbarPitch.Step(h, 19f, 0.68f, 5f, hipPitch.Angle * 0.24f);
+                chestPitch.Step(h, 21f, 0.64f, 7f, lumbarPitch.Angle * 0.30f);
+                chestYaw.Step(h, 19f, 0.72f, 5f);
+                neckPitch.Step(h, 17f, 0.59f, 8f, -chestPitch.Angle * 0.45f);
+                shoulderPitch.Step(h, 25f, 0.63f, 7f);
             }
         }
 
@@ -293,6 +343,7 @@ namespace BladeRift.SF4
         public void ActivateRagdoll(Vector3 rootVelocity, float strikeDirSign, bool lowSweep, bool heavySlam, float floorY = 0f)
         {
             if (!bound) return;
+            ClearContact();
             CaptureRestLengths();
             ragdollFloorY = floorY;
             ragdollImpulseDir = strikeDirSign >= 0f ? 1f : -1f;
@@ -353,12 +404,14 @@ namespace BladeRift.SF4
             float localVx = worldVelX * (facingSign >= 0f ? 1f : -1f);
             if (!hasPrevWorldVel)
             {
-                prevWorldVelX = localVx;
+                prevLocalVelX = localVx;
+                prevWorldVelX = worldVelX;
                 hasPrevWorldVel = true;
             }
-            float accelLocal = Mathf.Clamp((localVx - prevWorldVelX) / clampedDt, -42f, 42f);
-            prevWorldVelX = localVx;
-
+            float accelLocal = Mathf.Clamp((localVx - prevLocalVelX) / clampedDt, -42f, 42f);
+            StepContact(clampedDt, hitStopFrozen, isDownOrDefeated, worldVelX - prevWorldVelX);
+            prevWorldVelX = worldVelX;
+            prevLocalVelX = localVx;
             if (hitStopFrozen) return;
 
             // 1. Real acceleration/deceleration spine lean + opposing head inertial lag + stop-brake knee bend
@@ -376,70 +429,73 @@ namespace BladeRift.SF4
             // 2. Landing impact shock absorber (pelvis drop + bilateral knee flex)
             StepSpring(ref landDropY, ref landDropVel, 0f, 210f, 19.5f, clampedDt, -0.15f, 0.04f);
             StepSpring(ref landKneeAngle, ref landKneeVel, 0f, 195f, 18.0f, clampedDt, -4f, 30f);
-
-            // 3. Weapon deflection bounce (steel-on-steel physical rebound)
-            StepSpring(ref weaponDeflectAngle, ref weaponDeflectVel, 0f, 260f, 19.0f, clampedDt, -26f, 22f);
-            StepSpring(ref shoulderDeflectYaw, ref shoulderDeflectVel, 0f, 230f, 18.0f, clampedDt, -20f, 20f);
-
-            // 4. Coupled 4-stage kinetic-chain hit propagation (pelvis -> spine -> chest -> delayed head whip!)
-            if (isDownOrDefeated)
-            {
-                chainPelvis = chainPelvisVel = 0f;
-                chainSpine = chainSpineVel = 0f;
-                chainChest = chainChestVel = 0f;
-                chainHead = chainHeadVel = 0f;
-                chainArmFling = chainArmFlingVel = 0f;
-            }
-            else
-            {
-                StepSpring(ref chainPelvis, ref chainPelvisVel, 0f, 260f, 19.0f, clampedDt, -22f, 22f);
-                // Spine couples to pelvis velocity for authentic sequential wave delay!
-                float spineTarget = chainPelvis * 0.38f;
-                StepSpring(ref chainSpine, ref chainSpineVel, spineTarget, 220f, 16.5f, clampedDt, -26f, 26f);
-                float chestTarget = chainSpine * 0.45f;
-                StepSpring(ref chainChest, ref chainChestVel, chestTarget, 190f, 15.0f, clampedDt, -28f, 28f);
-                // Head lags behind chest with lower stiffness for unmistakable realistic neck whip!
-                float headTarget = -chainChest * 0.42f;
-                StepSpring(ref chainHead, ref chainHeadVel, headTarget, 155f, 12.5f, clampedDt, -30f, 30f);
-                StepSpring(ref chainArmFling, ref chainArmFlingVel, 0f, 165f, 14.0f, clampedDt, -28f, 32f);
-            }
         }
 
-        /// <summary>Applies continuous Active-Ragdoll joint spring torques on top of the current animated pose.</summary>
+        // Rotate about the line through both hip sockets. The sockets stay
+        // fixed and both thigh world orientations are restored, so the lower
+        // chains and planted soles remain exactly where the clip put them.
+        private float ApplyHipHinge(float angle)
+        {
+            Transform l = bones[N_ThighL], r = bones[N_ThighR], pelvis = bones[N_Pelvis];
+            if (Mathf.Abs(angle) < 0.05f || l == null || r == null) return angle;
+            Vector3 pivot = l.position;
+            Vector3 axis = (r.position - pivot).normalized;
+            float applied = angle * axis.z;
+            if (Mathf.Abs(applied) < 0.05f) return angle;
+            Quaternion a = l.rotation, b = r.rotation;
+            pelvis.RotateAround(pivot, axis, applied);
+            l.rotation = a;
+            r.rotation = b;
+            return angle - applied * axis.z;
+        }
+
+        /// <summary>Apply once to the sampled pose before terrain grounding.</summary>
         public void ApplyActiveSpringsToSkeleton(float facingSign, bool isWuYong, bool isDownOrDefeated, bool introActive, bool isGrappleVictim)
         {
-            if (!bound || introActive || isGrappleVictim || isDownOrDefeated) return;
-            float yawSign = facingSign >= 0f ? 1f : -1f;
-            Vector3 pitchAxis = new Vector3(0f, 0f, facingSign >= 0f ? -1f : 1f);
-            Vector3 rollAxis = new Vector3(yawSign, 0f, 0f);
-            float headCap = isWuYong ? 0.45f : 1.0f;
+            if (!bound || introActive || isGrappleVictim || isDownOrDefeated)
+            {
+                ClearContact();
+                return;
+            }
+            Vector3 pitchAxis = facingSign >= 0f ? Vector3.back : Vector3.forward;
+            float headCap = isWuYong ? 0.45f : 1f;
+            float lower = lumbarPitch.Angle + ApplyHipHinge(hipPitch.Angle);
+            // In a side-on stance the clavicle line can point along the strike.
+            // Transfer the unresolvable pitch to the thorax instead of twisting a wrist.
+            float shoulder = shoulderPitch.Angle;
+            float projection = 0f;
+            if (Mathf.Abs(shoulder) > 0.05f && clavicleL != null && clavicleR != null)
+                projection = (clavicleR.position - clavicleL.position).normalized.z;
+            float upper = chestPitch.Angle + 0.5f * shoulder * (1f - projection * projection);
+            Transform spine = bones[N_Spine], chest = bones[N_Chest];
+            if (chest == null) chest = spine;
 
-            // Spine + Chest + Head inertial lean & coupled hit whip
-            float totalSpinePitch = accelLeanAngle * 0.65f + chainSpine * 0.72f + landKneeAngle * 0.24f;
-            float totalChestPitch = accelLeanAngle * 0.35f + chainChest * 0.78f + landKneeAngle * 0.18f;
-            float totalHeadPitch = headLagAngle * headCap + chainHead * headCap;
+            // Motion and landing remain in facing space. Contact stays in world space.
+            lower += pitchAxis.z * (accelLeanAngle * 0.65f + landKneeAngle * 0.24f);
+            upper += pitchAxis.z * (accelLeanAngle * 0.35f + landKneeAngle * 0.18f);
+            if (spine != null && spine != chest)
+                ApplyWorldDelta(spine, Mathf.Clamp(lower, -12f, 12f), Vector3.forward);
+            else upper += lower;
+            ApplyWorldDelta(chest, Mathf.Clamp(upper, -12f, 12f), Vector3.forward);
+            ApplyWorldDelta(chest, chestYaw.Angle, Vector3.up);
 
-            if (Mathf.Abs(chainPelvis) > 0.1f && bones[N_Pelvis] != null)
+            // Both clavicles turn about their common axis. Every point below
+            // them receives the same rigid transform, even with a two-hand grip.
+            // No upper arm, forearm, wrist, finger or blade rotation is edited.
+            if (Mathf.Abs(shoulder * projection) > 0.05f)
             {
-                ApplyWorldDelta(bones[N_Pelvis], chainPelvis * 0.55f, pitchAxis);
-                ApplyWorldDelta(bones[N_Pelvis], chainPelvis * 0.32f * chainDirSign, Vector3.up);
+                Vector3 axis = (clavicleR.position - clavicleL.position).normalized;
+                float tilt = shoulder * projection;
+                ApplyWorldDelta(clavicleL, tilt, axis);
+                ApplyWorldDelta(clavicleR, tilt, axis);
             }
-            if (Mathf.Abs(totalSpinePitch) > 0.1f && bones[N_Spine] != null)
+            float head = Mathf.Clamp((pitchAxis.z * headLagAngle + neckPitch.Angle) * headCap, -12f * headCap, 12f * headCap);
+            if (bones[N_Neck] != null && bones[N_Neck] != bones[N_Head])
             {
-                ApplyWorldDelta(bones[N_Spine], totalSpinePitch, pitchAxis);
+                ApplyWorldDelta(bones[N_Neck], head * 0.38f, Vector3.forward);
+                head *= 0.62f;
             }
-            if (Mathf.Abs(totalChestPitch) > 0.1f && bones[N_Chest] != null)
-            {
-                ApplyWorldDelta(bones[N_Chest], totalChestPitch, pitchAxis);
-                if (Mathf.Abs(shoulderDeflectYaw) > 0.1f)
-                {
-                    ApplyWorldDelta(bones[N_Chest], shoulderDeflectYaw * 0.45f * yawSign, Vector3.up);
-                }
-            }
-            if (Mathf.Abs(totalHeadPitch) > 0.1f && bones[N_Head] != null)
-            {
-                ApplyWorldDelta(bones[N_Head], totalHeadPitch, pitchAxis);
-            }
+            ApplyWorldDelta(bones[N_Head], head, Vector3.forward);
 
             // Bilateral landing & braking knee shock-absorption (hips sink, thighs pitch up, calves bend cleanly!)
             float totalKnee = Mathf.Clamp(landKneeAngle + stopKneeAngle, 0f, 30f);
@@ -449,27 +505,6 @@ namespace BladeRift.SF4
                 if (bones[N_CalfL] != null) ApplyWorldDelta(bones[N_CalfL], totalKnee, pitchAxis);
                 if (bones[N_ThighR] != null) ApplyWorldDelta(bones[N_ThighR], -totalKnee * 0.52f, pitchAxis);
                 if (bones[N_CalfR] != null) ApplyWorldDelta(bones[N_CalfR], totalKnee, pitchAxis);
-            }
-
-            // Physical weapon arm deflection rebound + hit arm fling
-            if (Mathf.Abs(weaponDeflectAngle) > 0.12f)
-            {
-                if (bones[N_ArmR] != null)
-                {
-                    ApplyWorldDelta(bones[N_ArmR], weaponDeflectAngle * 0.55f, pitchAxis);
-                    ApplyWorldDelta(bones[N_ArmR], shoulderDeflectYaw * 0.55f * yawSign, Vector3.up);
-                }
-                if (bones[N_ForearmR] != null) ApplyWorldDelta(bones[N_ForearmR], weaponDeflectAngle * 0.72f, pitchAxis);
-            }
-            if (Mathf.Abs(chainArmFling) > 0.15f)
-            {
-                if (bones[N_ArmL] != null)
-                {
-                    ApplyWorldDelta(bones[N_ArmL], -chainArmFling * 0.65f, pitchAxis);
-                    ApplyWorldDelta(bones[N_ArmL], -chainArmFling * 0.45f, rollAxis);
-                }
-                if (bones[N_ForearmL] != null) ApplyWorldDelta(bones[N_ForearmL], chainArmFling * 0.55f, pitchAxis);
-                if (bones[N_ArmR] != null) ApplyWorldDelta(bones[N_ArmR], chainArmFling * 0.35f, rollAxis);
             }
         }
 

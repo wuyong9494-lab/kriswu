@@ -5281,11 +5281,10 @@ struct DuelWeaponControls: UIViewRepresentable {
 
     private func updateUnityArenaReadiness(_ view: DuelSourceControlsView, hero: DuelGame.Hero, snap: DuelUnityHudSnapshot?) {
         let courtRules = snap?.courtRules ?? session.setup.usesCourtRules
-        let catching = (snap?.catchP1 ?? 0) > 0
+        view.courtShadowAssist = courtRules
+        let catchState = DuelCourtCatchState(snap)
         let replyTicks = courtRules ? min(24, max(0, snap?.replyP1 ?? 0)) : 0
         let finisher = courtRules && (snap?.p2PostureBroken ?? false)
-        let cooldown = max(0, snap?.catchCooldownP1 ?? 0)
-        let tenths = (cooldown + 5) / 6
         let energy = snap?.p1Energy ?? 0
         let ultReady = snap?.p1UltReady ?? false
         let rangedCdPct = snap?.p1RangedCd ?? 0
@@ -5307,10 +5306,11 @@ struct DuelWeaponControls: UIViewRepresentable {
             sig &*= 1099511628211
         }
         mix(courtRules ? 1 : 0)
-        mix(catching ? 1 : 0)
+        mix(catchState.active ? 1 : 0)
+        mix(catchState.recovering ? 1 : 0)
         mix(replyTicks)
         mix(finisher ? 1 : 0)
-        mix(tenths)
+        mix(catchState.tenths)
         mix(1001) // Distinguish Unity mode from SceneKit mode
         switch hero {
         case .wuYong: mix(1)
@@ -5388,7 +5388,7 @@ struct DuelWeaponControls: UIViewRepresentable {
             } else if replyTicks > 0 {
                 let art = DuelCourtArt.route(hero)
                 dynamicWeaponBadge = art.name
-                dynamicWeaponDesc = "弹反成功，按武器反击。\(art.name) · \(art.effect)"
+                dynamicWeaponDesc = "弹刀成功，按武器追击。\(art.name) · \(art.effect)"
                 dynamicWeaponAccent = shadowIceCyan
                 dynamicWeaponProgress = CGFloat(replyTicks) / 24
             } else if iaidoPct > 0 {
@@ -5448,19 +5448,16 @@ struct DuelWeaponControls: UIViewRepresentable {
                 badgeText: "探步"
             ), for: .ranged)
 
-            let available = !matchOver && !catching && cooldown == 0
-            let enhanced = available && energy >= 100
-            let timer = "\(tenths / 10).\(tenths % 10)"
-            let badge = catching ? "接刃中" : cooldown > 0 ? timer : enhanced ? "↑强化" : "接刃"
-            let hint = catching ? "接刃中" : cooldown > 0 ? "接刃冷却 \(timer) 秒" : enhanced ? "影接刃 · 上加影强化" : "敌刃将至时按影接刃"
+            let available = !matchOver && catchState.ready
+            let enhanced = available && catchState.enhanced
             view.setState(.init(
                 enabled: !matchOver,
                 ready: available,
-                description: hint,
-                accessibilityLabel: "接刃",
+                description: catchState.hint,
+                accessibilityLabel: enhanced ? "强化接刃" : "接刃",
                 accentColor: available ? shadowIceCyan : nil,
-                progress: 1 - CGFloat(min(65, cooldown)) / 65,
-                badgeText: badge,
+                progress: 1 - CGFloat(min(65, catchState.cooldown)) / 65,
+                badgeText: catchState.badge,
                 ultimateReady: enhanced,
                 ultimateAccent: enhanced ? iaidoGold : nil
             ), for: .shadow)

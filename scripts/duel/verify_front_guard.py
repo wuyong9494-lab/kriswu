@@ -11,7 +11,7 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-ATTACKS = {"jab": 1, "heavy": 4, "up": 6, "down": 7, "forward": 5, "back": 8, "reply": 4}
+ATTACKS = {"jab": 1, "heavy": 4, "up": 6, "down": 7, "forward": 5, "back": 8, "reply": 6}
 MIN_VERTICAL = math.cos(math.radians(25))
 
 

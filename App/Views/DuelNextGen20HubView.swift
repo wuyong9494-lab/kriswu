@@ -120,21 +120,21 @@ struct DuelCourtArt {
 
     static func route(_ hero: DuelGame.Hero) -> DuelCourtArt {
         switch hero {
-        case .wuYong: return .init(name: "回锋", effect: "对手硬直更久，贴身追斩")
-        case .gale:   return .init(name: "摧城", effect: "额外削去对手架势")
-        case .ember:  return .init(name: "游龙", effect: "推开对手，回复自身架势")
-        case .liu:    return .init(name: "擒刃", effect: "贴身夺取对手架势")
+        case .wuYong: return .init(name: "断潮", effect: "短斩命中可早转防，落空收招慢")
+        case .gale:   return .init(name: "沉山", effect: "重劈起手慢，受挡也能大削架势")
+        case .ember:  return .init(name: "回澜", effect: "棍梢远强近弱，命中推开对手")
+        case .liu:    return .init(name: "贴身", effect: "快进短打，命中夺取架势")
         }
     }
 
     func coaching(deflects: Int, blocks: Int, breaks: Int) -> String {
         if deflects == 0 {
             return blocks == 0
-                ? "下一局看对手的肩膀，刀刃快碰到你时点一下御。"
-                : "你已挡住进攻。试着在落刃前点一次御，连点会缩短弹反时机。"
+                ? "看准落刃点御。也可点影接刃，满气时自动强化，接住才耗气。"
+                : "你已挡住进攻。下一次落刃前点御弹刀，连点会缩短时机。"
         }
         if breaks == 0 {
-            return "弹反后 0.4 秒内按武器反击。「\(name)」· \(effect)。"
+            return "弹刀后 0.4 秒内按武器使出「\(name)」。\(effect)。"
         }
         if blocks > deflects {
             return "敌人收招时长按御，加快架势恢复。血量越低，恢复越慢。"
@@ -339,15 +339,15 @@ struct DuelNextGen20HubSheet: View {
                     default: Duel20ForgeSection()
                     }
                     if activeTab == 0 {
-                        DisclosureGroup("拼刀 · 弹反与架势") {
+                        DisclosureGroup("拼刀 · 弹刀与架势") {
                             Text("""
-                            看准落刃，轻点御弹反。按下后约 0.12 秒内可弹反，连点会缩短这个时间。长按御可格挡。双方同时挥刀会交锋弹开。
+                            看准落刃轻点御，约 0.12 秒内可弹刀，连点会缩短时机。长按御可格挡，脱离压制后能更快回势。血量越低，恢复越慢。
 
-                            弹反后 0.4 秒内按武器反击。吴庸「回锋」延长硬直，徐骁「摧城」额外削减敌方架势，孙登「游龙」推敌回势，刘泉纬「擒刃」贴身夺势。敌人崩架时，靠近按武器处决。
+                            弹刀后 0.4 秒内按武器追击。吴庸「断潮」短斩命中可早转防，落空收招慢。徐骁「沉山」起手慢，重劈被挡也能大削架势。孙登「回澜」棍梢远强近弱，命中推开对手。刘泉纬「贴身」快进短打，命中夺取架势。
 
-                            脱离压制后，长按御能更快恢复架势。血量越低，恢复越慢。按影接刃的时机更宽，但落空会露出破绽。满气按上＋影可耗尽影能延长接刃时间。
+                            点影接刃，满气时同一键自动强化，接刃时间延长至约 0.43 秒。接住才耗尽影能，额外削去对手 100 点架势。落空保留影能，但会露出破绽。等影键倒计时结束再用。
 
-                            远程键用来探步。点按或前＋远程可前冲，后＋远程可后撤。
+                            远程键可探步。点按或前＋远程前冲，后＋远程后撤。敌人崩架时，靠近按武器处决。
                             """)
                                 .font(.footnote).padding(.top, 6)
                         }

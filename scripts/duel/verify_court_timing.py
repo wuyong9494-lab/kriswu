@@ -7,9 +7,12 @@ from collections import defaultdict
 from pathlib import Path
 
 # Jab startup/active ticks and the distinct response to a successful deflection.
-heroes = {"WuYong": (10, 6, "Heavy"), "XuXiao": (14, 8, "Finisher"),
-          "SunDeng": (12, 6, "WeaponUp"), "LiuQuanwei": (9, 6, "Finisher")}
+heroes = {"WuYong": (10, 6, "WeaponUp"), "XuXiao": (14, 8, "Heavy"),
+          "SunDeng": (12, 6, "WeaponForward"), "LiuQuanwei": (9, 6, "Cross")}
 attacks = "jab heavy up down forward back kick kickF kickB kickU kickD".split()
+allowed = set(("None Jab Cross Finisher Heavy WeaponForward WeaponUp WeaponDown WeaponBack "
+               "Kick KickForward KickUp KickDown KickBack WakeupKick ThrowForward ThrowBack "
+               "RollForward RollBack DashForward DashBack").split())
 events = ("deflects", "blocks", "breaks", "crossings")
 distances = (1.05, 1.30, 1.55, 1.80, 2.05, 4.0)
 
@@ -65,6 +68,10 @@ def timing(sets, side, check):
         check(all(r["held"] == max(0, length-r["t"]) for r in rows), key+" duration")
         check(all(r["cooldown"] == max(0, 65-r["t"]) for r in rows), key+" cooldown")
         check(all(r["move"] == "None" for r in rows), key+" phantom action")
+        check(all(r["shadowIn"] == (r["t"] == 0) and r["verticalIn"] == 0 for r in rows),
+              key+" expected one neutral tap")
+        if key == "full":
+            check(all(r["energy"] == 100 for r in rows), "spent full meter on a miss")
     return samples, round(speed, 5), freezes
 
 
@@ -73,7 +80,8 @@ def exchanges(sets, hero, side, check):
     enemy, enemy_active, _ = heroes["SunDeng" if hero == "XuXiao" else "XuXiao"]
     crossed = []
     damage = 0
-    for key, gap in ([(k, 1.3) for k in ("open", "tap", "shadow", "block", "reply", "break")]
+    loss = {}
+    for key, gap in ([(k, 1.3) for k in ("open", "tap", "shadow", "strong", "block", "reply", "break")]
                      + [("shadow", 4.)] + [("cross", g) for g in distances]):
         rows = sets[side, key, gap]
         attack = max(0, startup-enemy) if key == "cross" else 16 if key == "block" else 0
@@ -95,9 +103,11 @@ def exchanges(sets, hero, side, check):
             require(all(r["guardIn"] for r in rows), "lost guard")
         if key in ("tap", "break", "reply"):
             require([r["t"] for r in rows if r["guardIn"]] == [live-3], "not a single timely tap")
-        if key == "shadow":
+        if key in ("shadow", "strong"):
+            length = 26 if key == "strong" else 15
+            require(all(r["verticalIn"] == 0 for r in rows), "unexpected direction")
             require([r["t"] for r in rows if r["shadowIn"]] == [live-6], "wrong shadow input")
-            require(rows[live-6]["held"] == 15 and rows[live-1]["held"] == 10, "catch not armed")
+            require(rows[live-6]["held"] == length and rows[live-1]["held"] == length-5, "catch not armed")
         if key == "cross":
             require([r["t"] for r in rows if r["weaponIn"]] == [live-startup], "unsynchronized swing")
             require(rows[live-1]["move"] == "Jab" and rows[live-1]["age"] == startup-1,
@@ -106,7 +116,7 @@ def exchanges(sets, hero, side, check):
         # Some separations only produce a body hit, or miss altogether.
         contact = next((r for r in rows if any(r[k] for k in events)), None)
         crossing = key == "cross" and near and contact is not None
-        parry = key in ("tap", "shadow", "break", "reply") and near
+        parry = key in ("tap", "shadow", "strong", "break", "reply") and near
         expected = (int(parry), int(key == "block"), int(key == "break"), int(crossing))
         actual = tuple(last[k] for k in events)
         require(actual == expected, ("event counts", actual, expected))
@@ -133,6 +143,13 @@ def exchanges(sets, hero, side, check):
             require(contact["riposte"] == 24, "wrong response window")
             if key != "break":
                 require(contact["guard"] < first["guard"], "opponent lost no posture")
+        if key in ("shadow", "strong"):
+            loss[key] = first["guard"] - contact["guard"]
+            if key == "strong":
+                require(all(r["energy"] == 100 for r in rows[:contact["t"]]) and contact["energy"] == 0,
+                        "full meter must be spent on contact")
+            else:
+                require(first["energy"] == 0 and contact["energy"] == 10, "normal catch energy")
         if key == "break":
             # A broken opponent starts the dizzy period with a fresh partial bar.
             require(first["guard"] == 25 and contact["dizzy"] == 66, "no posture opening")
@@ -144,8 +161,15 @@ def exchanges(sets, hero, side, check):
                     and action["riposte"] == 0, "wrong or accelerated response")
             measure(rows, key, require)
             damage = first["otherhp"] - last["otherhp"]
+            hit = next((r for r in rows if r["otherhp"] < first["otherhp"]), None)
+            require(damage > 0 and hit and hit["move"] == response, "response did not deal damage")
+            if hero == "LiuQuanwei" and hit:
+                before = rows[hit["t"]-1]
+                require(hit["myguard"] - before["myguard"] == 130 and before["guard"] - hit["guard"] == 130,
+                        "missing posture transfer")
+    check(loss.get("strong", 0) - loss.get("shadow", 0) == 100, ("enhanced posture loss", loss))
     check(bool(crossed), "no real-time crossing")
-    return crossed, damage
+    return crossed, damage, loss.get("shadow"), loss.get("strong")
 
 
 def audit(root):
@@ -163,17 +187,20 @@ def audit(root):
                 check(all(r["hero"] == hero and r["t"] == i for i, r in enumerate(rows)),
                       (key, gap, "wrong trace or missing ticks"))
                 check(all(r["bind"] == 0 for r in rows), (key, gap, "entered modal bind"))
+                check(all(r["legacy"] == 0 and r["move"] in allowed and r["othermove"] in allowed for r in rows),
+                      (key, gap, "legacy move or passive"))
             speed = timing(sets, side, check)
-            crossed, damage = exchanges(sets, hero, side, check)
+            crossed, damage, normal, strong = exchanges(sets, hero, side, check)
             if side == 1:
                 right = crossed
             else:
                 check(right == crossed, ("direction bias", right, crossed))
-            log.append([hero, side, *speed, " / ".join(map(str, crossed)), damage])
+            log.append([hero, side, *speed, " / ".join(map(str, crossed)), damage, normal, strong])
             print(*log[-1])
     with (root / "fight_summary.csv").open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["hero", "side", "source_steps_1x", "peak_speed", "at_limit", "crossings_m", "response_damage"])
+        w.writerow(["hero", "side", "source_steps_1x", "peak_speed", "at_limit", "crossings_m", "response_damage",
+                    "normal_posture_loss", "enhanced_posture_loss"])
         w.writerows(log)
     print("errors", len(errors), errors[:15])
     return bool(errors)

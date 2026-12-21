@@ -93,6 +93,8 @@ final class DuelSourceControlsView: UIView {
     var onShutdown: (() -> Void)?
     let peripheralInput = DuelPeripheralInput()
     private(set) var isShutdown = false
+    // Match-local. Only unclaimed space outside the regular input zones is eligible.
+    var courtShadowAssist = false
     var inputEnabled = true {
         didSet {
             if isShutdown { inputEnabled = false }
@@ -846,7 +848,7 @@ final class DuelSourceControlsView: UIView {
         return inTsushimaSeals ||
             layoutSnapshot.joystickTouch.contains(point) ||
             layoutSnapshot.actionTouch.values.contains { $0.contains(point) } ||
-            isFloatingJoystickCandidate(point)
+            isFloatingJoystickCandidate(point) || isCourtShadowMargin(point)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1068,14 +1070,27 @@ final class DuelSourceControlsView: UIView {
         return accepted
     }
 
+    private func isCourtShadowMargin(_ point: CGPoint) -> Bool {
+        guard courtShadowAssist, state(for: .shadow).enabled,
+              let zone = layoutSnapshot.actionTouch[.shadow],
+              zone.insetBy(dx: -6, dy: -6).contains(point),
+              !layoutSnapshot.deflectTouch.contains(point),
+              !layoutSnapshot.impactTouch.contains(point),
+              !layoutSnapshot.stanceTouch.contains(point),
+              !layoutSnapshot.joystickTouch.contains(point),
+              !layoutSnapshot.actions.contains(where: { $0.key != .shadow && $0.value.contains(point) }) else { return false }
+        return true
+    }
+
     private func action(at point: CGPoint) -> Action? {
         // Source touch rectangles overlap. Resolve overlap by the nearest icon,
         // making a single touch own exactly one action for its entire lifetime.
-        Action.allCases.filter { layoutSnapshot.actionTouch[$0]?.contains(point) == true }
+        let direct = Action.allCases.filter { layoutSnapshot.actionTouch[$0]?.contains(point) == true }
             .min { first, second in
                 guard let a = layoutSnapshot.actions[first], let b = layoutSnapshot.actions[second] else { return false }
                 return hypot(point.x - a.midX, point.y - a.midY) < hypot(point.x - b.midX, point.y - b.midY)
             }
+        return direct ?? (isCourtShadowMargin(point) ? .shadow : nil)
     }
 
     @objc func toggleAccessibilityGuard() -> Bool {

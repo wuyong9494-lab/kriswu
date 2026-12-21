@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: blade-ward-check-${{ github.ref }}
+  group: blade-ward-check-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[ward]') }}
   cancel-in-progress: true
 
 permissions:
@@ -149,16 +149,17 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
+          rc=0
           if [[ "$ENTRY" != CaptureCollar ]]; then
-            python3 scripts/duel/verify_wu_ward.py build/sf4-screenshots/ward.csv
+            python3 scripts/duel/verify_wu_ward.py build/sf4-screenshots/ward.csv || rc=1
+            python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --require-images || rc=1
           fi
-          if [[ "$ENTRY" == CaptureDefense ]]; then exit 0; fi
+          if [[ "$ENTRY" == CaptureDefense ]]; then exit "$rc"; fi
           test "$(wc -l <build/sf4-screenshots/collar.csv)" -eq 25
           if [[ "$ENTRY" == CaptureCollar ]]; then exit 0; fi
           test -s build/sf4-screenshots/court.csv
           grep -F '[Court]' build/sf4-screenshots/unity_visual_check.log
           wc -l build/sf4-screenshots/court.csv
-          rc=0
           python3 scripts/duel/verify_court_stances.py build/sf4-screenshots/court.csv --strict || rc=1
           python3 scripts/duel/verify_court_timing.py build/sf4-screenshots || rc=1
           python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv || rc=1

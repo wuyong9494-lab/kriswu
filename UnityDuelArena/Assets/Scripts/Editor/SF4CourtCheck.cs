@@ -303,11 +303,15 @@ namespace BladeRift.SF4.Editor
             // software renders when CI is checking a physics-only change.
             bool compact = Environment.GetEnvironmentVariable("COURT_COMPACT") == "1";
             int pics=0;
-            void Snapshot(string shot,bool pair=false)
+            void Snapshot(string shot,bool pair=false,bool frontView=false)
             {
-                float cx=pair?(f.transform.position.x+g.transform.position.x)*.5f:f.transform.position.x;
-                cam.transform.position=new Vector3(cx,1.16f,-4.40f);
-                cam.transform.LookAt(new Vector3(cx,1f,0f));
+                // One consistent crop for raised swords, strikes and the vertical guard.
+                // Aiming slightly ahead includes both the high tip and the planted boots.
+                float cx=frontView ? f.transform.position.x+.32f*f.Facing :
+                    pair ? (f.transform.position.x+g.transform.position.x)*.5f : f.transform.position.x;
+                float cy=frontView ? 1.47f : 1f;
+                cam.transform.position=new Vector3(cx,cy+.16f,frontView ? -5.60f : -4.40f);
+                cam.transform.LookAt(new Vector3(cx,cy,0f));
                 cam.fieldOfView=34.8f;
                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,pics==0,png:false);
                 pics++;
@@ -420,7 +424,7 @@ namespace BladeRift.SF4.Editor
                 using var match=new StreamWriter(Path.Combine(dir,$"round_{hero}.csv"),false);
                 match.WriteLine("hero,side,test,gap,t,move,age,source,seconds,held,cooldown,bind,stun,guard,hp,otherhp,"+
                     "bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot,face,othermove,otherage,myguard,riposte,dizzy,"+
-                    "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy");
+                    "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy,verticalIn,legacy");
                 using var armLog=hero==HeroId.WuYong ? new StreamWriter(Path.Combine(dir,"ward.csv"),false) : null;
                 using var steel=armLog!=null ? new CourtSteel(f) : null;
                 armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot,"+
@@ -434,6 +438,10 @@ namespace BladeRift.SF4.Editor
                 Quaternion previous=Quaternion.identity;
                 float Twist(Quaternion q)=>Mathf.DeltaAngle(0f,2f*Mathf.Atan2(q.y,q.w)*Mathf.Rad2Deg);
                 float Flex(Transform x)=>Vector3.Angle(Vector3.up, x.localRotation*Vector3.up);
+                bool LegacyEffect(SF4FighterController x) =>
+                    x.IsBeastForm || x.IsMonkeyPerched || x.IaidoChargeTicks>0 || x.MonkeyAuraTicks>0 ||
+                    x.ShadowEmpowerTicks>0 || x.IsHyperArmored || x.StaffStretch>1.001f ||
+                    x.OniMarkStacks+x.WarSpiritStacks+x.MonkeyComboHits+x.SoulRendStacks>0;
                 var engine=h.Engine;
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
@@ -460,9 +468,12 @@ namespace BladeRift.SF4.Editor
                         f.SampleCrossing(out var b,out var tip);
                         g.SampleCrossing(out var ob,out var otip);
                         string path=photo?$"match_{hero}_{side}_{key}_{tick}.jpg":"";
+                        bool attack=key=="jab"||key=="heavy"||key=="up"||key=="down"||
+                            key=="forward"||key=="back"||key=="reply";
                         if(photo)Snapshot(path,q.weaponPressed||g.CurrentMove!=MoveId.None||
-                            engine.DeflectsForTest>deflects||engine.CrossingsForTest>crossings);
-                        if(armLog!=null)
+                            engine.DeflectsForTest>deflects||engine.CrossingsForTest>crossings,
+                            frontView:armLog!=null && (attack||key=="block"));
+                        if(armLog!=null && key!="strong")
                         {
                             var rot=arm.localRotation;
                             var root=f.transform.position;
@@ -475,8 +486,6 @@ namespace BladeRift.SF4.Editor
                             lastCut=cut;
                             var fd=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks);
                             int age=f.MoveAge;
-                            bool attack=key=="jab"||key=="heavy"||key=="up"||key=="down"||
-                                key=="forward"||key=="back"||key=="reply";
                             // 1 raise, 2 impact, 3 recovery, 4 settled idle, 5 standing guard.
                             int phase=0;
                             if(attack && f.CurrentMove!=MoveId.None)
@@ -495,7 +504,7 @@ namespace BladeRift.SF4.Editor
                                 string tag=phase==1?"raise":phase==2?"impact":phase==3?"recover":phase==4?"idle":"guard";
                                 shot=$"front_{(side>0?"R":"L")}_{key}_{tag}.jpg";
                                 if(photo) File.Copy(Path.Combine(dir,path),Path.Combine(dir,shot),true);
-                                else Snapshot(shot);
+                                else Snapshot(shot,frontView:true);
                             }
                             // All joint positions are world offsets from the root. The wrist
                             // is the hand joint, while the grip socket lies inside the palm.
@@ -523,7 +532,8 @@ namespace BladeRift.SF4.Editor
                             path,(int)f.Facing,g.CurrentMove,g.MoveAge,f.GuardMeter,f.RiposteWindowTicks,g.DizzyTicks,
                             p.guardHeld?1:0,p.shadowPressed?1:0,p.weaponPressed?1:0,q.weaponPressed?1:0,
                             engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,engine.BreaksForTest-breaks,
-                            engine.CrossingsForTest-crossings,engine.HitStopTicks,f.Energy));
+                            engine.CrossingsForTest-crossings,engine.HitStopTicks,f.Energy,p.vertical,
+                            LegacyEffect(f)||LegacyEffect(g)?1:0));
                     }
                     foreach(string key in new[]{"jab","heavy","up","down","forward","back","kick","kickF","kickB","kickU","kickD","probe","retreat","miss","full"})
                     {
@@ -537,7 +547,7 @@ namespace BladeRift.SF4.Editor
                             if(t==0)
                             {
                                 p.moveX=key=="forward"||key=="kickF"?side:key=="back"||key=="kickB"?-side:0;
-                                p.vertical=key=="up"||key=="kickU"||key=="full"?1:key=="down"||key=="kickD"?-1:0;
+                                p.vertical=key=="up"||key=="kickU"?1:key=="down"||key=="kickD"?-1:0;
                                 if(miss)p.shadowPressed=true;
                                 else if(key=="probe" || key=="retreat"){p.rangedPressed=true;p.moveX=key=="retreat"?-side:0;}
                                 else if(key.StartsWith("kick"))p.kickPressed=true;
@@ -560,7 +570,9 @@ namespace BladeRift.SF4.Editor
                     bool photographedCrossing=false;
                     void Exchange(string key,float gap)
                     {
-                        StartExchange(gap);
+                        StartExchange(gap,key=="strong"?100:0);
+                        // Leave room to observe the posture transfer on a landed counter.
+                        if(key=="reply" && hero==HeroId.LiuQuanwei) f.GuardMeter=600;
                         bool cross=key=="cross";
                         int attack=cross?Math.Max(0,jab.startup-incoming.startup):key=="block"?16:0;
                         int active=attack+incoming.startup;
@@ -571,7 +583,7 @@ namespace BladeRift.SF4.Editor
                             FighterInputState p=default,q=default;
                             q.weaponPressed=t==attack;
                             p.guardHeld=key=="block"||((key=="tap"||key=="reply"||key=="break")&&t==active-3);
-                            p.shadowPressed=key=="shadow"&&t==active-6;
+                            p.shadowPressed=(key=="shadow"||key=="strong")&&t==active-6;
                             p.weaponPressed=cross&&t==active-jab.startup;
                             if(key=="reply"&&!replied&&engine.DeflectsForTest>deflects&&engine.HitStopTicks==0)
                             {
@@ -587,15 +599,48 @@ namespace BladeRift.SF4.Editor
                             photographed|=photo;
                             photographedCrossing|=photo&&cross;
                         }
+                        // Continue past the fixed legacy trace only until the
+                        // shorter upward response has returned to a settled idle.
                         if(armLog!=null && key=="reply")
-                            for(int t=active+60;t<active+112;t++)
+                            for(int t=active+60;t<active+92 && rest<16;t++)
                                 { Step(default,default); Trace(key,gap,t,default,default,false,true); }
                     }
                     // The undefended control proves the same attack can actually
                     // hit at this range. Far controls must never deflect or clash.
                     foreach(string key in new[]{"open","tap","shadow","block","reply","break"}) Exchange(key,1.30f);
                     Exchange("shadow",4f);
+                    // Extra full-meter comparison is recorded only in the round trace.
+                    if(!defenseOnly) Exchange("strong",1.30f);
                     foreach(float gap in new[]{1.30f,1.05f,1.55f,1.80f,2.05f,4f}) Exchange("cross",gap);
+                    // Ward-only transition study. Keep one continuous history for
+                    // Jab -> Cross -> Finisher -> held guard -> release. The existing
+                    // block/tap cases cover opponent contact independently.
+                    if(armLog!=null)
+                    {
+                        const float gap=1.43f;
+                        StartExchange(gap);
+                        bool second=false,third=false;
+                        int freeTicks=0;
+                        for(int t=0;t<178 && freeTicks<32;t++)
+                        {
+                            FighterInputState p=default;
+                            p.weaponPressed=t==0;
+                            if(!second && f.CurrentMove==MoveId.Jab && f.MoveAge==14)
+                            {
+                                second=true;
+                                p.weaponPressed=true;
+                            }
+                            if(!third && f.CurrentMove==MoveId.Cross && f.MoveAge==16)
+                            {
+                                third=true;
+                                p.weaponPressed=true;
+                            }
+                            if(t>0 && f.CurrentMove==MoveId.None)
+                                p.guardHeld=++freeTicks<=16;
+                            Step(p,default);
+                            Trace("combo",gap,t,p,default,false,wardOnly:true);
+                        }
+                    }
                     match.Flush();
                 }
                 if(hero==HeroId.WuYong && !defenseOnly) RecordCollar(h,dir,Begin,Step);
