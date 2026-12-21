@@ -3746,7 +3746,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 if (pendingCombatTrailEmit)
                 {
-                    bladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore, UseCourtGuard);
+                    bladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore,
+                        UseCourtGuard, taper: UseCourtGuard && Hero == HeroId.WuYong);
                     SampleDisplayBlade(out Vector3 bPos, out Vector3 tPos);
                     bladeTrail.PushSegment(bPos, tPos);
                     if (leftBladeTrail != null && SampleLeftBladeTip(out Vector3 lbPos, out Vector3 ltPos))

@@ -109,9 +109,19 @@ namespace BladeRift.SF4
         }
 
         private bool tipOnly;
-        public void SetStyle(Color hdrEdgeColor, float lifetimeSec, Color? coreOverride = null, bool narrow = false)
+        private bool tapered;
+        public void SetStyle(Color hdrEdgeColor, float lifetimeSec, Color? coreOverride = null,
+            bool narrow = false, bool taper = false)
         {
             tipOnly = narrow;
+            // This renderer also handles the rider intro. Restore its original
+            // brush when a court round ends or a new intro starts.
+            if (tapered != taper)
+            {
+                tapered = taper;
+                if (material.HasProperty(IsRibbonProp))
+                    material.SetFloat(IsRibbonProp, taper ? 2f : 1f);
+            }
             // Keep HDR edge peak cleanly saturated under true HDR ACES tonemapping
             float maxC = Mathf.Max(1f, Mathf.Max(hdrEdgeColor.r, Mathf.Max(hdrEdgeColor.g, hdrEdgeColor.b)));
             float cap = maxC > 2.65f ? (2.65f / maxC) : 1f;

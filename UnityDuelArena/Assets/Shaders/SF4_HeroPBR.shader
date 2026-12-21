@@ -437,7 +437,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                     half upright = smoothstep(.53h, .91h, abs(safeT.y));
                     half bevel = smoothstep(.025h, .15h, rawSkinLuma);
                     half steel = metalMask * (1.0h - smoothstep(.015h, .065h, chroma));
-                    half response = .29h * upright + (.21h + .16h * upright) * bevel;
+                    // Distinguish the ground bevel from the bright sky seen
+                    // through the arch without bleaching the flat beside it.
+                    half response = .29h * upright + (.21h + .52h * upright) * bevel;
                     // Apply indirect light after the direct specular term.
                     // Raising the atlas albedo also amplifies reflected sun
                     // and erases the separation of the bevel in bright guards.

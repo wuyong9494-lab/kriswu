@@ -77,6 +77,7 @@ jobs:
         # Leave time to retain the finished frames if the software renderer stalls.
         timeout-minutes: 31
         env:
+          LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
           LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || contains(github.event.head_commit.message, '[garden]') && 'Sanctuary,BambooShrine' || '' }}
           ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -89,6 +90,7 @@ jobs:
             -v "$PWD:/workspace" \
             -w /workspace \
             -e COURT_COMPACT=1 \
+            -e LOOK_WAKE="$LOOK_WAKE" \
             -e LOOK_STAGE="$LOOK_STAGE" \
             -e ENTRY="$ENTRY" \
             -e UNITY_LICENSE="$UNITY_LICENSE" \

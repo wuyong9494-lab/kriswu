@@ -70,6 +70,9 @@ namespace BladeRift.SF4.Editor
             string dir=Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
+            bool reviewWake=Environment.GetEnvironmentVariable("LOOK_WAKE")=="1";
+            using var wake=reviewWake ? new StreamWriter(Path.Combine(dir,"wake.csv"),false) : null;
+            wake?.WriteLine("stage,side,tick,age,stop,hp,vertices,samples,baseX,baseY,baseZ,tipX,tipY,tipZ,tipU,tipV,frame");
             using var report=new StreamWriter(Path.Combine(dir,"framing.csv"),false);
             report.WriteLine("stage,hero,side,shot,width,height,rootX,rootY,headX,headY,tipX,tipY,opponentX,opponentY,cameraZ");
             Take(StageThemeId.Sanctuary,HeroId.WuYong,HeroId.XuXiao,1280,720);
@@ -180,6 +183,70 @@ namespace BladeRift.SF4.Editor
                         Project(f.HeadTransform.position),Project(tip),Project(g.HeadTransform.position),CourtNumber(cam.transform.position.z)));
                     report.Flush();
                 }
+                // Old brush, clean scene and live brush use one and the same
+                // mesh, camera and combat tick. Restore all renderer state even
+                // when writing a reference image fails.
+                void CompareWake(SF4BladeRibbonTrail trail, string name)
+                {
+                    var renderer=trail.Root.GetComponent<MeshRenderer>();
+                    var material=renderer.sharedMaterial;
+                    const string mode="_IsRibbonTrail";
+                    if (trail.ActiveVertexCount<4 || !renderer.enabled || !trail.Root.activeInHierarchy ||
+                        !material.HasProperty(mode) || material.GetFloat(mode)!=2f)
+                        throw new InvalidDataException($"Inactive Wu trail on {name}");
+                    try
+                    {
+                        renderer.enabled=false;
+                        SaveCourtFrame(h,Path.Combine(dir,"clean_"+name),target,pixels,false,true);
+                        renderer.enabled=true;
+                        material.SetFloat(mode,1f);
+                        SaveCourtFrame(h,Path.Combine(dir,"wide_"+name),target,pixels,false,true);
+                    }
+                    finally
+                    {
+                        renderer.enabled=true;
+                        material.SetFloat(mode,2f);
+                    }
+                }
+                void Strike(int side)
+                {
+                    Begin(side,1.54f);
+                    int hp=g.Health;
+                    int hit=-1;
+                    bool log=reviewWake && hero==HeroId.WuYong;
+                    for(int t=0;t<55;t++)
+                    {
+                        Step(new FighterInputState {weaponPressed=t==0},default);
+                        bool first=hit<0 && g.Health<hp;
+                        if(first)
+                        {
+                            hit=t;
+                            if(side==1) Frame(side,"contact");
+                            if(!log) break;
+                        }
+                        if(!log) continue;
+                        var trail=f.ActiveBladeTrail;
+                        string name="";
+                        int elapsed=t-hit;
+                        bool sequence=theme==StageThemeId.Sanctuary &&
+                            ((hit<0 && t==9) || (hit>=0 &&
+                             (elapsed==3 || elapsed==8 || elapsed==11 || elapsed==15 || elapsed==23)));
+                        if(first || sequence)
+                        {
+                            name=first && side==1 ? $"look_{theme}_1_contact.png" : $"wake_{theme}_{side}_{t:D2}.png";
+                            if(!first || side!=1)
+                                SaveCourtFrame(h,Path.Combine(dir,name),target,pixels,false,true);
+                            if(first) CompareWake(trail,name);
+                        }
+                        f.SampleDisplayBlade(out var grip,out var point);
+                        var projected=cam.WorldToViewportPoint(point);
+                        wake.WriteLine(string.Join(",",theme,side,t,f.MoveAge,h.Engine.HitStopTicks,g.Health,
+                            trail.ActiveVertexCount,trail.TotalSamplesEmitted,CourtPos(grip),CourtPos(point),
+                            CourtNumber(projected.x),CourtNumber(projected.y),name));
+                    }
+                    if(hit<0) throw new InvalidDataException($"No contact for {hero} facing {side}");
+                    wake?.Flush();
+                }
                 try
                 {
                     foreach(int side in new[]{1,-1})
@@ -202,14 +269,8 @@ namespace BladeRift.SF4.Editor
                             Frame(side,"return");
                         }
                     }
-                    Begin(1,1.54f);
-                    int hp=g.Health;
-                    for(int t=0;t<55;t++)
-                    {
-                        Step(new FighterInputState {weaponPressed=t==0},default);
-                        if(g.Health<hp) { Frame(1,"contact");break; }
-                    }
-                    if(g.Health>=hp) throw new InvalidDataException($"No contact for {hero}");
+                    Strike(1);
+                    if (reviewWake && hero==HeroId.WuYong) Strike(-1);
                     report.Flush();
                 }
                 finally
