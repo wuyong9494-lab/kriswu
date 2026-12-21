@@ -42,6 +42,7 @@ def audit(root):
     matched = 0
     blade_report = []
     depths = []
+    with_markers = False
     measured = {"guard": [], "rising cut": [], "low, back and combo": []}
     for hero in ("WuYong", "XuXiao", "SunDeng", "LiuQuanwei"):
         cases = {}
@@ -79,6 +80,7 @@ def audit(root):
                             if not math.isfinite(distance) or distance < 0:
                                 errors.append((hero, key, "invalid blade measurement", distance))
                             if "axisDistance" in r:
+                                with_markers |= "zoneAX" in r
                                 axis, radius = float(r["axisDistance"]), float(r["zoneRadius"])
                                 if not (0 <= axis < math.inf and 0 < radius < 1):
                                     errors.append((hero, key, "missing struck volume", axis, radius))
@@ -154,6 +156,9 @@ def audit(root):
     if any(root.glob("heavy_motion_*.csv")) or any(root.glob("sweep_?_*.jpg")):
         from verify_wu_heavy import audit as audit_heavy
         failed |= audit_heavy(root)
+    if with_markers or any(root.glob("arc_?_*.jpg")):
+        from verify_wu_depth import audit as audit_depth
+        failed |= audit_depth(root)
     return failed
 
 
