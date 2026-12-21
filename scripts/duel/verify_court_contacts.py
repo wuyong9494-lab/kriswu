@@ -41,6 +41,7 @@ def audit(root):
     totals = Counter()
     matched = 0
     blade_report = []
+    depths = []
     measured = {"guard": [], "rising cut": [], "low, back and combo": []}
     for hero in ("WuYong", "XuXiao", "SunDeng", "LiuQuanwei"):
         cases = {}
@@ -77,6 +78,11 @@ def audit(root):
                         if actual in {"Cut", "Reply"} and r["key"] != "open":
                             if not math.isfinite(distance) or distance < 0:
                                 errors.append((hero, key, "invalid blade measurement", distance))
+                            if "axisDistance" in r:
+                                axis, radius = float(r["axisDistance"]), float(r["zoneRadius"])
+                                if not (0 <= axis < math.inf and 0 < radius < 1):
+                                    errors.append((hero, key, "missing struck volume", axis, radius))
+                                depths.append((side, key[1], t, distance, axis, radius, round(axis - radius, 6)))
                             direction = "R" if side == 1 else "L"
                             pose = f"live_{direction}_{key[1]}_{t}.jpg"
                             if not (root / pose).is_file():
@@ -124,6 +130,18 @@ def audit(root):
             out.writerow(row)
             if row[0] > 40:
                 print("inspect WuYong blade", row[1], row[2], row[3], round(row[0], 1), "px")
+    if depths:
+        # A projected coincidence and a 3D intersection are distinct observations.
+        # This uses the displayed centerline and the original struck capsule only.
+        with (root / "contact3d.csv").open("w", newline="") as f:
+            out = csv.writer(f)
+            out.writerow(["side", "test", "tick", "glint_px", "axisDistance_m", "radius_m", "signedGap_m"])
+            out.writerows(depths)
+        separated = [row for row in depths if row[-1] > 0]
+        print("WuYong 3D intersections", len(depths)-len(separated), "of", len(depths),
+              "largest signed gap", max(row[-1] for row in depths), "m")
+        if len(depths) != 20:
+            errors.append(("WuYong", "incomplete depth samples", len(depths)))
     for name, values in measured.items():
         if len(values) != {"guard": 12, "rising cut": 4, "low, back and combo": 10}[name]:
             errors.append(("WuYong", "unexpected contact count", name, len(values)))
@@ -131,7 +149,12 @@ def audit(root):
             print("WuYong", name, len(values), "contacts, max distance", round(max(values), 2), "px at 640 x 360")
     print("matched", matched, "ticks", sum(totals.values()), "contacts", dict(totals))
     print("contact errors", len(errors), errors[:8])
-    return bool(errors)
+    failed = bool(errors)
+    # Earlier builds did not capture Wu's full heavy recovery or 3D volumes.
+    if any(root.glob("heavy_motion_*.csv")) or any(root.glob("sweep_?_*.jpg")):
+        from verify_wu_heavy import audit as audit_heavy
+        failed |= audit_heavy(root)
+    return failed
 
 
 if __name__ == "__main__":

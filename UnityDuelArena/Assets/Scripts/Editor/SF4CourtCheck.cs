@@ -580,7 +580,7 @@ namespace BladeRift.SF4.Editor
                 foreach (int side in new[]{1,-1})
                 {
                     using var fxLog = new StreamWriter(Path.Combine(dir,$"fx_{hero}_{side}.csv"),false);
-                    fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y,bladePx,otherPx,zoneRadius,axisDistance");
+                    fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y,bladePx,otherPx,zoneRadius,axisDistance,zoneAX,zoneAY,zoneAZ,zoneBX,zoneBY,zoneBZ");
                     using var heavyLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
                     heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot");
@@ -637,7 +637,7 @@ namespace BladeRift.SF4.Editor
                             CourtNumber(h.Vfx.CourtAgeForTest),CourtNumber(flash.x),CourtNumber(flash.y),
                             CourtNumber(serial>lastFx ? BladeDistance(flash,b,tip) : -1f),
                             CourtNumber(serial>lastFx ? BladeDistance(flash,ob,otip) : -1f),
-                            CourtNumber(zone.radius),CourtNumber(axisDistance)));
+                            CourtNumber(zone.radius),CourtNumber(axisDistance),CourtPos(zone.a),CourtPos(zone.b)));
                         if (hero==HeroId.WuYong && !defenseOnly)
                         {
                             string direction=side>0?"R":"L";
@@ -686,6 +686,17 @@ namespace BladeRift.SF4.Editor
                             lastCut=cut;
                             var fd=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks);
                             int age=f.MoveAge;
+                            // The heavy and reply already have full sequences.
+                            // Sample the other slashes around impact using move age
+                            // so hit-stop cannot consume a recovery sample.
+                            if (!defenseOnly && f.CurrentMove!=MoveId.None &&
+                                (key=="jab" || key=="forward" || key=="up" || key=="back" ||
+                                 key=="down" || key=="combo"))
+                            {
+                                int relative=age-fd.startup;
+                                if (relative==-4 || relative==-1 || relative==2 || relative==6)
+                                    SaveCourtFrame(h,Path.Combine(dir,$"arc_{(side>0?"R":"L")}_{key}_{tick}.jpg"),rt,img,false,false);
+                            }
                             // 1 raise, 2 impact, 3 recovery, 4 settled idle, 5 standing guard.
                             int phase=0;
                             if(attack && f.CurrentMove!=MoveId.None)
