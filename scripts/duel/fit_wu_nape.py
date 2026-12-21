@@ -148,9 +148,17 @@ def fit(source, dest):
     for key, data in zip(("POSITION","NORMAL","JOINTS_0","WEIGHTS_0","TEXCOORD_0"),(np,nn,nj,nw,uv)):
         write(n[key], data)
     write(neck["indices"],[(i,) for i in faces])
+    # Every UV duplicate must follow the same joint blend, not just the
+    # representative chosen when ordering the ring. Both use the same skin.
+    seam = {old[i]: j for j, i in enumerate(ring[:-1])}
+    copies = [(i, seam[v]) for i, v in enumerate(old) if v in seam]
+    assert len(copies) == 33
+    skins = [node["skin"] for node in doc["nodes"] if node.get("mesh") in (0, 1)]
+    assert len(skins) == 2 and skins[0] == skins[1]
     for key in ("POSITION","NORMAL","JOINTS_0","WEIGHTS_0"):
         top, bottom = read(h[key]),read(n[key])
-        assert all(top[i]==bottom[7*cols+j] for j,i in enumerate(ring))
+        assert all(top[i] == bottom[7*cols+j] for i,j in copies)
+        assert bottom[7*cols] == bottom[8*cols-1]
     assert all(abs(sum(r)-1)<1e-6 and min(r)>=0 for r in read(n["WEIGHTS_0"]))
     assert max(faces)<len(np)
     doc["asset"].setdefault("extras",{})["wuNeck"] = VERSION

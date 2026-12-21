@@ -1250,10 +1250,10 @@ private struct CourtSignature {
     }
 
     var explanation: String {
-        "弹刀后约 400 毫秒内按「武器」使出「\(title)」，\(reward)。"
+        "弹刀触发「\(title)」，\(reward)。约 400 毫秒内按「武器」反击。"
     }
 
-    static let tactics = "敌人格挡时，进攻仍会消耗对手架势。破势后，主动按「武器」终结。「影」可接刃，时机更宽，落空会露出破绽。「远」可探步。"
+    static let tactics = "敌人格挡时，进攻仍会消耗对手架势。对手崩架后，靠近按「武器」追击。「影」可接刃，时机更宽，落空会露出破绽。「远」可探步。"
 }
 
 /// A single strike on the same monotonic time base as UITouch.timestamp.
