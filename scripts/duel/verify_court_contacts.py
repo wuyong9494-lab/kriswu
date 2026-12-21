@@ -159,6 +159,9 @@ def audit(root):
     if with_markers or any(root.glob("arc_?_*.jpg")):
         from verify_wu_depth import audit as audit_depth
         failed |= audit_depth(root)
+    if any(root.glob("space_*.csv")):
+        from verify_wu_space import audit as audit_space
+        failed |= audit_space(root)
     return failed
 
 
