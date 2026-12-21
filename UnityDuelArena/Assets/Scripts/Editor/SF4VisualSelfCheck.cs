@@ -837,6 +837,9 @@ namespace BladeRift.SF4.Editor
                 if (Shader.GetGlobalFloat("_SF4GlobalWetFloor") > 0.01f)
                     errors.Add("Test 36B WeatherReset FAILED: _SF4GlobalWetFloor not cleared to 0!");
 
+                h.PrepareCleanBout(1.35f);
+                VerifyWuStance(h.P1, errors);
+
                 // 36C. Real Weapon-Bone Segment Sampling + Clash Overload
                 h.PrepareCleanBout(1.35f);
                 h.P1.SampleLiveBladeSegment(out Vector3 b0, out Vector3 t0);
@@ -1014,6 +1017,71 @@ namespace BladeRift.SF4.Editor
             EditorUtility.UnloadUnusedAssetsImmediate();
             System.GC.Collect();
             System.GC.WaitForPendingFinalizers();
+        }
+
+        // Use the imported skin and the actual charge clock. Never read the
+        // unprefixed hit-detection arm as a substitute for the visible arm.
+        private static void VerifyWuStance(SF4FighterController fighter, List<string> errors)
+        {
+            Transform upper = null, hand = null, sword = null;
+            foreach (Transform joint in fighter.GetComponentsInChildren<Transform>(true))
+            {
+                if (joint.name == "WuView_arm_r") upper = joint;
+                if (joint.name == "WuView_hand_r") hand = joint;
+                if (joint.name == "WuView_weapon_r") sword = joint;
+            }
+            if (upper == null && hand == null && sword == null) return; // Public fallback
+            if (upper == null || hand == null || sword == null || sword.parent != hand)
+            {
+                errors.Add("Wu stance: incomplete display chain or detached sword.");
+                return;
+            }
+
+            var savedRotation = fighter.transform.rotation;
+            int savedCharge = fighter.IaidoChargeTicks;
+            try
+            {
+                fighter.ClearIntroPose();
+                foreach (float yaw in new[] { 0f, 180f })
+                {
+                    fighter.transform.rotation = Quaternion.AngleAxis(yaw, Vector3.up) * savedRotation;
+                    fighter.IaidoChargeTicks = 0;
+                    for (int frame = 0; frame <= 122; frame++)
+                    {
+                        if (!fighter.SampleClipNormalizedForTest("idle", frame / 122f))
+                        {
+                            errors.Add("Wu stance: missing idle.");
+                            return;
+                        }
+                        Quaternion q = upper.localRotation;
+                        float roll = Mathf.Abs(Mathf.DeltaAngle(0f, 2f * Mathf.Atan2(q.y, q.w) * Mathf.Rad2Deg));
+                        if (roll > 80f)
+                        {
+                            errors.Add($"Wu stance: rear upper-arm twist {roll:F1} at {frame}, yaw {yaw}.");
+                            break;
+                        }
+                    }
+                    for (int tick = 1; tick <= 40; tick++)
+                    {
+                        fighter.IaidoChargeTicks = tick;
+                        fighter.SyncLocomotionAnimation(0, false, false);
+                        fighter.SampleDisplayBlade(out _, out Vector3 tip);
+                        float lift = hand.position.y - upper.position.y;
+                        float rise = tip.y - hand.position.y;
+                        if ((lift > .08f && rise < .05f) || (tick >= 34 && (lift < .20f || rise < .20f)))
+                        {
+                            errors.Add($"Wu stance: charge tick {tick}, yaw {yaw}, lift={lift:F3}, tip rise={rise:F3}.");
+                            break;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                fighter.transform.rotation = savedRotation;
+                fighter.IaidoChargeTicks = savedCharge;
+                fighter.SampleClipNormalizedForTest("idle", 0f);
+            }
         }
 
         private static void TestHeroFullSuite(HeroId hero, HeroId dummyHero, string assetRoot, bool beastMode, List<string> errors)

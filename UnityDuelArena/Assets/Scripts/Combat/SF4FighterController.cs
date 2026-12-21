@@ -306,7 +306,6 @@ namespace BladeRift.SF4
         public sealed class WuClip
         {
             public float contact;
-            public float[] rootArm;
             public float[] arm_r, forearm_r, forearm_twist_r, hand_r;
             public float[] arm_l, forearm_l, forearm_twist_l, hand_l;
         }
@@ -316,14 +315,12 @@ namespace BladeRift.SF4
         private sealed class WuDisplayPose
         {
             readonly WuDisplayClips clips;
-            readonly Transform model;
             readonly Transform upper, lower, twist, hand, upperL, lowerL, twistL, handL;
             public readonly Transform blade;
 
             public WuDisplayPose(Transform root, WuDisplayClips source)
             {
                 clips = source;
-                model = root;
                 foreach (var node in root.GetComponentsInChildren<Transform>(true))
                 {
                     switch (node.name)
@@ -381,14 +378,9 @@ namespace BladeRift.SF4
                 float contact = Mathf.Max(1, data.startup);
                 float t = tick <= contact ? peak * tick / contact :
                     Mathf.Lerp(peak, 1f, (tick-contact) / Mathf.Max(1f, data.TotalDuration-1-contact));
-                // The display shoulder follows the model, independent of the torso clip's retiming.
-                // The original locomotion/judgement rig is never written here.
-                if (c.rootArm != null && c.rootArm.Length >= 8 && c.rootArm.Length % 4 == 0)
-                {
-                    Sample(upper, c.rootArm, t);
-                    upper.rotation = model.rotation * upper.localRotation;
-                }
-                else Sample(upper, c.arm_r, t);
+                // These are local keys under the animated clavicles. A model-space
+                // override here would counter-rotate the humerus as the torso winds up.
+                Sample(upper,c.arm_r,t);
                 Sample(lower,c.forearm_r,t);
                 Sample(twist,c.forearm_twist_r,t); Sample(hand,c.hand_r,t);
                 Sample(upperL,c.arm_l,t); Sample(lowerL,c.forearm_l,t);

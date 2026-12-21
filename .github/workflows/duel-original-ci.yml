@@ -89,6 +89,13 @@ jobs:
           test -s "App/Resources/DuelCharacters/DuelProp_SpiritOwl.glb" || { echo "Missing DuelProp_SpiritOwl.glb!"; exit 1; }
           test -s "App/Resources/DuelCharacters/DuelEnv_Sunlit.hdr" || { echo "Missing DuelEnv_Sunlit.hdr!"; exit 1; }
           test -s "App/Resources/DuelCharacters/DuelEnv_Shadow.hdr" || { echo "Missing DuelEnv_Shadow.hdr!"; exit 1; }
+          # Test the actual injected assets, before compiling or signing. Public
+          # fallback has no separate Wu display chain and may be skipped.
+          WU_FLAG=""
+          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ] && [ -z "${PACK_URL:-}" ]; then
+            WU_FLAG="--allow-public"
+          fi
+          python3 scripts/verify_wu_stance.py App/Resources/DuelCharacters/DuelChar_wuYong.glb $WU_FLAG
       - name: Static lint, XcodeGen & build-for-testing
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
