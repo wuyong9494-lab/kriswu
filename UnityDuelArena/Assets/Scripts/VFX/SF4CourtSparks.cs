@@ -51,6 +51,34 @@ namespace BladeRift.SF4
             renderer.enabled = false;
         }
 
+        // The collision sweep may be inside the armour even though the rendered
+        // blades meet in front of it. Find their closest projected points and
+        // reconstruct the point on the defending weapon at its actual depth.
+        internal static Vector3 GuardPoint(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Camera cam)
+        {
+            Vector3 Project(Vector3 p)
+            {
+                if (cam == null) return new Vector3(p.x, p.y, 1f);
+                Vector3 v = cam.WorldToViewportPoint(p);
+                return new Vector3(v.x * cam.aspect, v.y, cam.orthographic ? 1f : v.z);
+            }
+
+            Vector3 start = Project(a), end = Project(b);
+            Vector3 other = Project(c);
+            Vector2 u = end - start, v = Project(d) - other, w = start - other;
+            float uu = Vector2.Dot(u, u), vv = Vector2.Dot(v, v);
+            if (uu < 1e-8f || start.z <= 0f || end.z <= 0f) return a;
+            float uv = Vector2.Dot(u, v), uw = Vector2.Dot(u, w), vw = Vector2.Dot(v, w);
+            float det = uu * vv - uv * uv;
+            // A boot has no shaft, and nearly parallel edges have no stable
+            // intersection. Clamping and reprojecting also covers both cases.
+            float s = det > 1e-6f * uu * vv ? Mathf.Clamp01((uv * vw - vv * uw) / det) : 0f;
+            float t = vv > 1e-8f ? Mathf.Clamp01((uv * s + vw) / vv) : 0f;
+            s = Mathf.Clamp((uv * t - uw) / uu, .045f, .96f);
+            float fraction = s * start.z / ((1f - s) * end.z + s * start.z);
+            return Vector3.Lerp(a, b, fraction);
+        }
+
         internal void Emit(CourtTouch kind, Vector3 point, float facing, Vector3 blade, bool heavy, bool armored)
         {
             float side = facing < 0f ? -1f : 1f;
@@ -76,7 +104,7 @@ namespace BladeRift.SF4
                     break;
                 case CourtTouch.Deflect:
                 case CourtTouch.StrongCatch:
-                    tint = new Color(3.1f, 1.48f, .24f);
+                    tint = new Color(3.7f, 1.53f, .12f);
                     heading = .78f;
                     speed = 7.6f;
                     count = kind == CourtTouch.StrongCatch ? 22 : 16;
@@ -155,18 +183,18 @@ namespace BladeRift.SF4
             // Bring the spark out of the plate along the view ray. A fixed -Z
             // offset would visibly slide it sideways on wide phone screens.
             Vector3 towards = cam != null ? (cam.transform.position-b.point).normalized : Vector3.back;
-            Vector3 p = b.point + towards * .39f;
+            Vector3 p = b.point + towards * .58f;
             float t=b.age;
             float glow=Mathf.Clamp01(1f-t/.116f);
             bool parry=b.kind==CourtTouch.Deflect || b.kind==CourtTouch.StrongCatch;
             bool crossed=parry || b.kind==CourtTouch.Crossing || b.kind==CourtTouch.Break;
             bool blunt=b.kind==CourtTouch.Blunt;
             Vector3 along=new Vector3(b.side*Mathf.Cos(b.edge),Mathf.Sin(b.edge),0);
-            Color white=Color.Lerp(b.tint,new Color(3.5f,3.3f,2.7f),.66f);
+            Color white=Color.Lerp(b.tint,new Color(3.5f,3.3f,2.7f),.39f);
             if (glow>0f)
             {
-                float reach=blunt ? .085f : (crossed ? .26f : .18f);
-                float width=(blunt ? .075f : .026f)*glow;
+                float reach=blunt ? .085f : (crossed ? .23f : .15f);
+                float width=(blunt ? .065f : .031f)*glow;
                 Beam(p,along*reach, width,white,glow);
                 if (crossed)
                     Beam(p,new Vector3(-along.y,along.x,0)*.165f,.019f*glow,b.tint,glow);
@@ -193,8 +221,8 @@ namespace BladeRift.SF4
                 if (chip.y<.01f) continue;
                 Vector3 velocity=launch*loss+Vector3.down*(9.81f*t);
                 Vector3 half=velocity*(blunt ? .004f : .009f);
-                Color tint=Color.Lerp(b.tint,white,alpha*.46f);
-                Beam(chip, half, (.0055f+.005f*variation)*(.5f+.5f*alpha),tint,alpha);
+                Color tint=Color.Lerp(b.tint,white,alpha*.22f);
+                Beam(chip, half, (.009f+.006f*variation)*(.5f+.5f*alpha),tint,alpha);
             }
         }
 

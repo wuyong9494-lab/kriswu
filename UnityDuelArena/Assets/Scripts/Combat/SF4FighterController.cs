@@ -1413,11 +1413,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         }
 
         /// <summary>Plan C localized contact burn: world-space strike point + intensity (written to `_ImpactLocalPos`).</summary>
-        public void SetImpactContact(Vector3 worldPt, float intensity)
+        public void SetImpactContact(Vector3 worldPt, float intensity, Vector3? reflection = null)
         {
             if (float.IsNaN(worldPt.x) || float.IsNaN(worldPt.y) || float.IsNaN(worldPt.z)) return;
             physicsRig.SetImpactContact(worldPt, intensity);
-            impactContactPos = worldPt;
+            // Reflection may be on the displayed guard. The physics rig above
+            // always gets the unmodified contact from the collision solver.
+            impactContactPos = reflection ?? worldPt;
             impactContactW = Mathf.Clamp01(Mathf.Max(impactContactW, intensity));
         }
 

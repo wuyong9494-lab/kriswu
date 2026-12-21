@@ -6029,7 +6029,8 @@ return;
             courtCrossings++;
             hitStopTicks = 3;
             hitStopAttackerIdx = -1;
-            vfxPool?.SpawnCourtContact(CourtTouch.Crossing, pt, fighters[0]);
+            Vector3 glint = CourtGuardContact(fighters[0], fighters[1], false);
+            vfxPool?.SpawnCourtContact(CourtTouch.Crossing, glint, fighters[0]);
             SF4NativeBridge.Instance?.EmitSound("blockClang",.90f,0f,1.12f);
             SF4NativeBridge.Instance?.EmitHaptic(3,.64f);
             ShowCallout("交锋",.32f);
@@ -6037,22 +6038,20 @@ return;
             return true;
         }
 
-        // A cosmetic projection only. Keep the resolved hit point for damage,
-        // recoil, cloth and scoring. Ignore stale or distant display bones.
-        private static Vector3 CourtGuardContact(SF4FighterController defender, Vector3 point)
+        // Only called after the engine has accepted a contact.
+        private Vector3 CourtGuardContact(SF4FighterController def, SF4FighterController atk, bool kick)
         {
-            defender.SampleCrossing(out var heel, out var tip);
-            Vector3 shaft = tip - heel;
-            if (shaft.sqrMagnitude < .001f) return point;
-            float along = Mathf.Clamp(Vector3.Dot(point-heel, shaft) / shaft.sqrMagnitude, .08f, .90f);
-            Vector3 spark = heel + shaft * along;
-            return (spark-point).sqrMagnitude <= .22f ? spark : point;
+            def.SampleCrossing(out var a, out var b);
+            atk.SampleCrossing(out var c, out var d);
+            if (kick) c = d = atk.SampleStrikeLimbPosition(true);
+            return SF4CourtSparks.GuardPoint(a, b, c, d, hitFeel != null ? hitFeel.MainCamera : null);
         }
 
-        private void ResolveDeflection(int attacker, int defender, Vector3 pt, bool heavy, float pan)
+        private void ResolveDeflection(int attacker, int defender, Vector3 pt, bool heavy, float pan, bool kick)
         {
             var atk = fighters[attacker];
             var def = fighters[defender];
+            Vector3 spark = CourtGuardContact(def, atk, kick);
             bool assisted = def.CatchTicks > 0;
             bool strong = assisted && def.StrongCatch;
             def.StrongCatch = false;
@@ -6074,7 +6073,7 @@ return;
             def.RiposteWindowTicks = SF4CourtTempo.ReplyTicks;
             def.Energy = strong ? 0 : Mathf.Min(100, def.Energy + (assisted ? 10 : 18));
             def.TriggerGuardImpactFlash();
-            def.SetImpactContact(pt,.54f);
+            def.SetImpactContact(pt, .54f, spark);
             def.InjectWeaponDeflection(.36f, -def.Facing);
             BroadcastClothShockwave(pt, 8f);
             hitStopAttackerIdx = -1;
@@ -6085,7 +6084,6 @@ return;
                 atk.GuardMeter = 420;
                 SF4NativeBridge.Instance?.EmitSound("guardBreak",.96f,pan);
             }
-            Vector3 spark = CourtGuardContact(def, pt);
             vfxPool?.SpawnCourtContact(broken ? CourtTouch.Break : strong ? CourtTouch.StrongCatch : CourtTouch.Deflect,
                 spark, def, heavy);
             stageAtmosphere?.TriggerBladeWindImpulse(pt,def.Facing,.65f);
@@ -6410,7 +6408,7 @@ return;
                 (!data.isLow || def.IsCrouching) && (!data.isOverhead || !def.IsCrouching) &&
                 (CatchWindow(defIdx) || (def.IsGuarding && def.ParryWindowTicks > 0 && neutralDeflectArmed[defIdx])))
             {
-                ResolveDeflection(atkIdx, defIdx, contactPt, heavy, pan);
+                ResolveDeflection(atkIdx, defIdx, contactPt, heavy, pan, data.IsKick);
                 return false;
             }
 
@@ -6569,7 +6567,8 @@ if (cornerWallSplat) breaksBlockNow = true;
                 def.GuardMeter = Mathf.Max(0, def.GuardMeter - drain);
                 def.TriggerGuardImpactFlash();
                 def.BlockSlideTicks = 12;
-                def.SetImpactContact(contactPt, 0.50f);
+                Vector3 guardGlint = CourtActive ? CourtGuardContact(def, atk, data.IsKick) : contactPt;
+                def.SetImpactContact(contactPt, 0.50f, guardGlint);
                 atk.InjectWeaponDeflection(heavy ? 1.05f : 0.68f, -atk.Facing);
                 def.InjectWeaponDeflection(heavy ? 0.48f : 0.28f, -def.Facing);
                 BroadcastClothShockwave(contactPt, heavy ? 7.8f : 4.2f);
@@ -6634,7 +6633,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     stageAtmosphere?.TriggerBladeWindImpulse(contactPt, atk.Facing, 1.55f);
                     if (CourtActive)
                     {
-                        Vector3 spark = CourtGuardContact(def, contactPt);
+                        Vector3 spark = guardGlint;
                         stageAtmosphere?.TriggerImpactLight(spark, new Color(1.3f,.32f,.06f), 2.8f, .082f);
                         vfxPool?.SpawnCourtContact(CourtTouch.Break, spark, def, true);
                     }
@@ -6664,7 +6663,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, blockStop) : blockStop;
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0f), heavy, false, isBlock: true);
                     if (CourtActive)
-                        vfxPool?.SpawnCourtContact(CourtTouch.Guard, CourtGuardContact(def, contactPt), def, heavy);
+                        vfxPool?.SpawnCourtContact(CourtTouch.Guard, guardGlint, def, heavy);
                     else if (wuBlade)
                         vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
                             heavy ? 0.55f : 0.20f, blocked: true, armored: true, shadow: false, finish: false);

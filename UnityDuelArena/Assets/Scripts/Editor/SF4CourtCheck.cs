@@ -580,7 +580,18 @@ namespace BladeRift.SF4.Editor
                 foreach (int side in new[]{1,-1})
                 {
                     using var fxLog = new StreamWriter(Path.Combine(dir,$"fx_{hero}_{side}.csv"),false);
-                    fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y");
+                    fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y,bladePx,otherPx");
+                    // Evaluate the glint after final posing, independently of the
+                    // runtime solver. Error is measured on the 640 x 360 image.
+                    float BladeDistance(Vector3 p, Vector3 a, Vector3 b)
+                    {
+                        Vector2 Pixel(Vector3 v) => new Vector2(v.x*rt.width,v.y*rt.height);
+                        Vector2 u=Pixel(cam.WorldToViewportPoint(a));
+                        Vector2 shaft=Pixel(cam.WorldToViewportPoint(b))-u;
+                        Vector2 delta=Pixel(p)-u;
+                        float t=Mathf.Clamp01(Vector2.Dot(delta,shaft)/Mathf.Max(.001f,shaft.sqrMagnitude));
+                        return (delta-t*shaft).magnitude;
+                    }
                     int lastFx=0;
                     var seenFx=new HashSet<string>();
                     int deflects=0,blocks=0,breaks=0,crossings=0;
@@ -614,7 +625,9 @@ namespace BladeRift.SF4.Editor
                         string kind=h.Vfx.CourtContactForTest;
                         Vector3 flash=serial>0 ? cam.WorldToViewportPoint(h.Vfx.CourtPointForTest) : Vector3.zero;
                         fxLog.WriteLine(string.Join(",",key,CourtNumber(gap),tick,serial,kind,h.Vfx.CourtVerticesForTest,
-                            CourtNumber(h.Vfx.CourtAgeForTest),CourtNumber(flash.x),CourtNumber(flash.y)));
+                            CourtNumber(h.Vfx.CourtAgeForTest),CourtNumber(flash.x),CourtNumber(flash.y),
+                            CourtNumber(serial>lastFx ? BladeDistance(flash,b,tip) : -1f),
+                            CourtNumber(serial>lastFx ? BladeDistance(flash,ob,otip) : -1f)));
                         if (hero==HeroId.WuYong && !defenseOnly)
                         {
                             string direction=side>0?"R":"L";
@@ -908,6 +921,26 @@ namespace BladeRift.SF4.Editor
                         {
                             Step(new FighterInputState {weaponPressed=t==0},default);
                             if(g.Health<beforeHit) { Shot("contact");break; }
+                        }
+                        if (hero==HeroId.WuYong)
+                        {
+                            foreach (int facing in new[]{1,-1})
+                            {
+                                Begin(facing,1.30f);
+                                bool replied=false;
+                                int initial=engine.DeflectsForTest;
+                                int last=h.Vfx.CourtContactCountForTest;
+                                for (int tick=0;tick<incoming.startup+60;tick++)
+                                {
+                                    bool counter=!replied && engine.DeflectsForTest>initial && engine.HitStopTicks==0;
+                                    replied|=counter;
+                                    Step(new FighterInputState { guardHeld=tick==incoming.startup-3, weaponPressed=counter },
+                                         new FighterInputState { weaponPressed=tick==0 });
+                                    if (h.Vfx.CourtContactCountForTest<=last) continue;
+                                    last=h.Vfx.CourtContactCountForTest;
+                                    Shot((facing>0?"R_":"L_")+h.Vfx.CourtContactForTest);
+                                }
+                            }
                         }
                     }
                     finally
