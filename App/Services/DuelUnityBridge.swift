@@ -331,6 +331,9 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     var p1PosX: Float = 0
     var p2PosX: Float = 0
     var clashBindTicks: Int = 0
+    var clashWinsP1 = 0
+    var clashWinsP2 = 0
+    var clashLocked = false
     var p1StyleGrade: Int = 0
     var p1StylePoints: Int = 0
     var p1GhostPacked: Int = 0
@@ -478,7 +481,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case p1FrameAdv, frameAdvSeq, p1HeroStacks, p2HeroStacks, p1IaidoTier, comboTrialStep
         case p1TotalHits, p1TotalDamage
         case p1Burnout, p2Burnout, p1VenomGreyHp, p2VenomGreyHp, p1Modern, p2Modern, p2ControlMode, p1PosX, p2PosX
-        case clashBindTicks, p1StyleGrade, p1StylePoints, p1GhostPacked, p1WarriorOptId, p2WarriorOptId
+        case clashBindTicks, clashWinsP1, clashWinsP2, clashLocked, p1StyleGrade, p1StylePoints, p1GhostPacked, p1WarriorOptId, p2WarriorOptId
         case p1FrameRibbon, p2FrameRibbon
         case masterTrialStage, masterTrialProgress, masterTrialTarget, masterTrialClearedMask
         case weatherAct, riftExecutions, whiffPunishes, sweetspotHits, tutorialBeat
@@ -552,6 +555,9 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         p1PosX = try c.decodeIfPresent(Float.self, forKey: .p1PosX) ?? 0
         p2PosX = try c.decodeIfPresent(Float.self, forKey: .p2PosX) ?? 0
         clashBindTicks = try c.decodeIfPresent(Int.self, forKey: .clashBindTicks) ?? 0
+        clashWinsP1 = try c.decodeIfPresent(Int.self, forKey: .clashWinsP1) ?? 0
+        clashWinsP2 = try c.decodeIfPresent(Int.self, forKey: .clashWinsP2) ?? 0
+        clashLocked = try c.decodeIfPresent(Bool.self, forKey: .clashLocked) ?? false
         p1StyleGrade = try c.decodeIfPresent(Int.self, forKey: .p1StyleGrade) ?? 0
         p1StylePoints = try c.decodeIfPresent(Int.self, forKey: .p1StylePoints) ?? 0
         p1GhostPacked = try c.decodeIfPresent(Int.self, forKey: .p1GhostPacked) ?? 0
@@ -1049,6 +1055,13 @@ final class DuelUnityRuntime: ObservableObject {
         )
         guard let json = encodeJSON(payload) else { return }
         sendMessage(object: "SF4NativeBridge", method: "SetPracticeOptionsJson", message: json)
+    }
+
+    // A tap on the bind banner must not latch the directional guard wire.
+    // Ordinary touch and controller input keep their existing 12 bits.
+    func tapClashDeflect() {
+        guard isArenaMounted, !isMatchPaused, (latestHud?.clashBindTicks ?? 0) > 0 else { return }
+        sendMessage(object: "SF4NativeBridge", method: "PushInputJson", message: "0,0,4096")
     }
 
     func pushInput(_ input: DuelUnityInputPayload) {
@@ -2104,24 +2117,20 @@ struct DuelUnityHudOverlay: View {
                 oneFingerMartialOverlay
             }
 
-            // Interactive thumb-accessible Clash Bind 3-way slow-mo prompt (active during 48f slow-mo blade clash!)
+            // Three-beat bind. No local timer: use the fixed-tick state, including freezes.
             if snap.clashBindTicks > 0 {
                 VStack {
                     Spacer()
                     DuelLiveClashBindPromptBanner(
                         remainingTicks: snap.clashBindTicks,
+                        wins: snap.clashWinsP1, losses: snap.clashWinsP2, locked: snap.clashLocked,
                         onHeavy: {
                             unity.pushInput(DuelUnityInputPayload(
                                 moveX: 0, vertical: 0, weapon: true, heavy: true,
                                 kick: false, ranged: false, shadow: false, guardHeld: false
                             ))
                         },
-                        onDeflect: {
-                            unity.pushInput(DuelUnityInputPayload(
-                                moveX: -1, vertical: 0, weapon: false, heavy: false,
-                                kick: false, ranged: false, shadow: false, guardHeld: true
-                            ))
-                        },
+                        onDeflect: { unity.tapClashDeflect() },
                         onKick: {
                             unity.pushInput(DuelUnityInputPayload(
                                 moveX: 0, vertical: 0, weapon: false, heavy: false,

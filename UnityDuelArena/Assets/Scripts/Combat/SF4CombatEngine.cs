@@ -100,11 +100,13 @@ public bool assistHeld;
             public int ultimateTTL;
 public int impactTTL; public int modernSpTTL, modernSpX, modernSpV;
             public int dashTTL, dashDir;
+            public bool bindDeflect;
 
             public void ClearOneShots()
             {
                 weaponTTL = heavyTTL = kickTTL = rangedTTL = shadowTTL = quickThrowTTL = ultimateTTL = dashTTL = 0;
                 dashDir = 0;
+                bindDeflect = false;
 impactTTL = modernSpTTL = 0;
             }
 
@@ -120,6 +122,7 @@ assistHeld = false;
 
             public void PushInput(FighterInputState inp, int ttl)
             {
+                if (inp.clashDeflectPressed) { bindDeflect = true; return; }
                 moveX = inp.moveX;
                 vertical = inp.vertical;
                 guardHeld = inp.guardHeld;
@@ -162,6 +165,7 @@ if (modernSpTTL > 0) modernSpTTL--;
                     vertical = vertical,
                     guardHeld = guardHeld,
                     weaponHeld = weaponHeld,
+                    clashDeflectPressed = bindDeflect,
                     weaponPressed = weaponTTL > 0,
                     weaponHeldHeavy = heavyTTL > 0,
                     kickPressed = kickTTL > 0,
@@ -699,6 +703,7 @@ if (modernSpTTL > 0) modernSpTTL--;
             hitStopTicks = 0;
             hitStopAttackerIdx = -1;
             clashStandoffTicks = 0;
+            bladeClash20.ResetForRound();
             lastP1FrameAdv = 0;
             frameAdvSeq = 0;
             comboTrialStep = -1;
@@ -777,6 +782,7 @@ if (modernSpTTL > 0) modernSpTTL--;
             hitStopTicks = 0;
             hitStopAttackerIdx = -1;
             clashStandoffTicks = 0;
+            bladeClash20.ResetForRound();
             lastP1FrameAdv = 0;
             frameAdvSeq = 0;
             practiceReversalArmed = false;
@@ -920,6 +926,11 @@ SF4NativeBridge.Instance.OnAuthoritativeSyncAnchor -= HandleAuthoritativeSyncAnc
 
         private void HandleHostInput(FighterInputState inp)
         {
+            if (inp.clashDeflectPressed)
+            {
+                if (bladeClash20.IsClashBindActive) actionBuffers[0].PushInput(inp, 1);
+                return;
+            }
             // Ignore accidental buffered presses during PSO prewarm or the first 0.35s of Round intro!
             bool ignoreOneShots = prewarmFramesRemaining > 0
                 || (hitFeel != null && hitFeel.IsIntroActive && hitFeel.IntroElapsed < 0.35f);
@@ -1285,6 +1296,7 @@ private bool IsModernControls(int idx) => idx == 0 ? config.p1ModernControls : c
             hitStopTicks = 0;
             hitStopAttackerIdx = -1;
             clashStandoffTicks = 0;
+            bladeClash20.ResetForRound();
             lastP1FrameAdv = 0;
             frameAdvSeq = 0;
             practiceReversalArmed = false;
@@ -1330,7 +1342,6 @@ private bool IsModernControls(int idx) => idx == 0 ? config.p1ModernControls : c
             hitStopTicks = 0;
             hitStopAttackerIdx = -1;
             clashStandoffTicks = 0;
-            bladeClash20.ResetForRound();
             fixedCounterArmed[0] = fixedCounterArmed[1] = false;
             neutralDeflectArmed[0] = neutralDeflectArmed[1] = false;
             pendingPhantomSlash.active = false;
@@ -1470,6 +1481,7 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
             hitStopTicks = 0;
             hitStopAttackerIdx = -1;
             clashStandoffTicks = 0;
+            bladeClash20.ResetForRound();
             lastP1FrameAdv = 0;
             frameAdvSeq = 0;
             practiceReversalArmed = false;
@@ -1555,7 +1567,7 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 bool isWinner = matchOver && winnerIndex == i;
                 bool isLoser = (!koIsTimeout && matchOver && winnerIndex >= 0 && winnerIndex != i && fighters[i].Health <= 0)
                     || (koSequenceActive && !koIsTimeout && (koIsDoubleKo || (koWinnerIndex >= 0 && koWinnerIndex != i)));
-                bool frozenForFighter = IsFighterHitStopFrozen(i);
+                bool frozenForFighter = IsFighterHitStopFrozen(i) || bladeClash20.IsClashBindActive;
                 fighters[i].SyncLocomotionAnimation(latestMoveX[i], isWinner, isLoser, 0f, 1f);
                 fighters[i].UpdateVisuals(FixedDt, 0f, frozenForFighter, 1f);
                 fighters[i].ApplyPostAnimationPoseImmediate();
@@ -1810,7 +1822,7 @@ actionBuffers[1].PushInput(aiIn, 2);
                 fixedAccum = Mathf.Min(fixedAccum, FixedDt);
             }
 
-            bool frozen = hitStopTicks > 0 || hitFeel.IsTimeFrozen;
+            bool frozen = hitStopTicks > 0 || hitFeel.IsTimeFrozen || bladeClash20.IsClashBindActive;
             float subframeTicks = (!hitFeel.IsIntroActive && !frozen && !AnyChoreographyActive) ? Mathf.Clamp01(fixedAccum / FixedDt) : 0f;
             float interpAlpha = frozen ? 1f : subframeTicks;
             if (!hitFeel.IsIntroActive && !holdingForPrewarm && !AnyChoreographyActive)
@@ -1828,7 +1840,7 @@ actionBuffers[1].PushInput(aiIn, 2);
                 bool isWinner = matchOver && winnerIndex == i;
                 bool isLoser = (!koIsTimeout && matchOver && winnerIndex >= 0 && winnerIndex != i && fighters[i].Health <= 0)
                     || (koSequenceActive && !koIsTimeout && (koIsDoubleKo || (koWinnerIndex >= 0 && koWinnerIndex != i)));
-                bool frozenForFighter = IsFighterHitStopFrozen(i);
+                bool frozenForFighter = IsFighterHitStopFrozen(i) || bladeClash20.IsClashBindActive;
                 fighters[i].SyncLocomotionAnimation((hitFeel.IsIntroActive || koSequenceActive) ? 0 : latestMoveX[i], isWinner, isLoser, subframeTicks, animScale, unscaledDt);
                 fighters[i].UpdateVisuals(unscaledDt, shadowWorld ? 1f : 0f, frozenForFighter, animScale);
             }
@@ -1998,6 +2010,9 @@ p2Burnout = burnoutTicks[1] > 0,
                 p1PosX = p1 != null ? p1.transform.position.x : 0f,
                 p2PosX = p2 != null ? p2.transform.position.x : 0f,
                 clashBindTicks = bladeClash20.ClashRemainingTicks,
+                clashWinsP1 = bladeClash20.P1Wins,
+                clashWinsP2 = bladeClash20.P2Wins,
+                clashLocked = bladeClash20.P1Locked,
                 p1StyleGrade = ComputeStyleGrade20(stylePoints20[0]),
                 p1StylePoints = stylePoints20[0],
                 p1GhostPacked = neuralGhost20.ExportLearnedHumanProfile().Pack30Bit(),
@@ -2076,7 +2091,8 @@ p2Burnout = burnoutTicks[1] > 0,
                 && a.p1HeroStacks == b.p1HeroStacks && a.p2HeroStacks == b.p2HeroStacks
                 && a.p1IaidoTier == b.p1IaidoTier && a.comboTrialStep == b.comboTrialStep
                 && a.p1TotalHits == b.p1TotalHits && a.p1TotalDamage == b.p1TotalDamage
-                && a.clashBindTicks == b.clashBindTicks && a.p1StyleGrade == b.p1StyleGrade
+                && a.clashBindTicks == b.clashBindTicks && a.clashLocked == b.clashLocked
+                && a.clashWinsP1 == b.clashWinsP1 && a.clashWinsP2 == b.clashWinsP2 && a.p1StyleGrade == b.p1StyleGrade
                 && a.masterTrialStage == b.masterTrialStage && a.masterTrialProgress == b.masterTrialProgress
                 && a.weatherAct == b.weatherAct && a.riftExecutions == b.riftExecutions
                 && a.tutorialBeat == b.tutorialBeat
@@ -2266,6 +2282,32 @@ p2Burnout = burnoutTicks[1] > 0,
             hudDirty = true;
         }
 
+        private bool CatchWindow(int side)
+        {
+            var f = fighters[side];
+            return config.enable20ClashBind && f.Hero == HeroId.WuYong
+                && f.StunTicks == 0 && f.Health > 0 && !f.IsGrappleVictim
+                && f.CurrentMove == MoveId.ShogunDespotism && f.MoveAge >= 4 && f.MoveAge < 18
+                && (fighters[1-side].transform.position.x - f.transform.position.x) * f.Facing > 0f;
+        }
+
+        private bool ActiveBlade(int side)
+        {
+            var f = fighters[side];
+            if (f.StunTicks > 0 || f.Health <= 0 || f.IsGrappleVictim) return false;
+            // The current Liu rig uses the hand as its end effector; do not ring steel on bare fists.
+            if (f.Hero == HeroId.LiuQuanwei) return false;
+            switch (f.CurrentMove)
+            {
+                case MoveId.Jab: case MoveId.Cross: case MoveId.Finisher: case MoveId.Heavy:
+                case MoveId.WeaponForward: case MoveId.WeaponUp: case MoveId.WeaponBack: case MoveId.WeaponDown:
+                case MoveId.ShogunDespotism: case MoveId.ShogunFierce: break;
+                default: return false;
+            }
+            var data = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
+            return f.MoveAge >= data.startup && f.MoveAge < data.startup + data.active;
+        }
+
         private void StepSimulation60HzInternal(FighterInputState p1Input, FighterInputState p2Input)
         {
             tickCount++;
@@ -2369,27 +2411,51 @@ p2Burnout = burnoutTicks[1] > 0,
 
             if (config.enable20ClashBind && bladeClash20.IsClashBindActive)
             {
-                fighters[0].IsGuarding = true;
-                fighters[1].IsGuarding = true;
-                if (simTickCount % 3 == 0)
+                // Hold the intersecting weapon poses and MoveAge. A buffer TTL is not a second tap.
+                actionBuffers[0].ClearOneShots();
+                actionBuffers[1].ClearOneShots();
+                int phase = bladeClash20.Phase;
+                if (phase == SF4BladeClashDirector.Accent - 1)
                 {
-                    vfxPool?.SpawnSparkImpact(bladeClash20.BindMidpoint, new Color(3.4f, 2.3f, 0.85f, 1f), 1.05f, 0.18f, heavy: false);
-                    stageAtmosphere?.TriggerImpactLight(bladeClash20.BindMidpoint, new Color(3.4f, 2.3f, 0.85f, 1f), 6.2f, 0.08f);
-                }
-                if (simTickCount % 5 == 0)
-                {
-                    SF4NativeBridge.Instance?.EmitHaptic(9, 0.58f); // Rhythmic locked-blade vibration!
-                    SF4NativeBridge.Instance?.EmitSound("blockClang", 0.45f, 0f, 1.32f);
+                    var gold = new Color(3.4f, 2.3f, 0.85f, 1f);
+                    vfxPool?.SpawnSparkImpact(bladeClash20.BindMidpoint, gold, 1.05f, 0.18f, heavy: false);
+                    stageAtmosphere?.TriggerImpactLight(bladeClash20.BindMidpoint, gold, 6.2f, 0.08f);
+                    SF4NativeBridge.Instance?.EmitHaptic(9, 0.58f);
+                    SF4NativeBridge.Instance?.EmitSound("blockClang", 0.52f, 0f, 1.22f);
                 }
                 var cRes = bladeClash20.StepClashBind(in p1Input, in p2Input, fighters[0].GuardMeter, fighters[1].GuardMeter);
+                hudDirty = true;
+                if (phase == SF4BladeClashDirector.BeatTicks - 1 && bladeClash20.LastBeatWinner >= 0)
+                {
+                    int winner = bladeClash20.LastBeatWinner;
+                    stageAtmosphere?.TriggerBladeWindImpulse(bladeClash20.BindMidpoint, fighters[winner].Facing, .48f);
+                    SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.52f, 0f, winner == 0 ? 1.28f : .82f);
+                }
                 if (cRes.resolved)
                 {
-                    fighters[0].IsGuarding = false;
-                    fighters[1].IsGuarding = false;
+                    int catcher = cRes.winnerIdx >= 0 && CatchWindow(cRes.winnerIdx) ? cRes.winnerIdx : -1;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        fighters[i].IsGuarding = false;
+                        fighters[i].CurrentMove = MoveId.None;
+                        fighters[i].MoveAge = 0;
+                        fighters[i].MoveHitsLanded = 0;
+                        fighters[i].MoveConnected = false;
+                        fighters[i].QueuedNextCombo = false;
+                        fighters[i].MoveChargeTicks = 0;
+                        fighters[i].Velocity = Vector3.zero;
+                    }
+                    if (catcher >= 0 && cRes.winnerIdx == catcher)
+                    {
+                        fighters[catcher].Energy = Mathf.Min(100, fighters[catcher].Energy + 14);
+                        vfxPool?.SpawnStateRing(bladeClash20.BindMidpoint, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.6f, .18f, 1.10f, .30f);
+                    }
                     if (cRes.winnerIdx >= 0)
                     {
                         int loseIdx = 1 - cRes.winnerIdx;
                         fighters[cRes.winnerIdx].GuardMeter = Mathf.Max(0, fighters[cRes.winnerIdx].GuardMeter - cRes.postureCostWinner);
+                        fighters[loseIdx].Velocity = new Vector3(-fighters[loseIdx].Facing * 2.4f, 0f, 0f);
+                        bladeClash20.TriggerHitPoseImpulse(loseIdx, (int)fighters[cRes.winnerIdx].Facing, false, false, true);
                         fighters[loseIdx].StunTicks = cRes.bonusStunTicks;
                         fighters[loseIdx].StunInitialTicks = cRes.bonusStunTicks;
                         SF4NativeBridge.Instance?.EmitHaptic(3, 1.0f);
@@ -2519,7 +2585,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 if (fi.CurrentMove != MoveId.None)
                 {
                     var d = SF4HeroCatalog.FrameData(fi.Hero, fi.CurrentMove, fi.IsBeastForm, fi.MoveChargeTicks);
-                    if (fi.MoveAge >= d.startup && fi.MoveAge < d.startup + d.active)
+                    if ((fi.MoveAge >= d.startup && fi.MoveAge < d.startup + d.active) || CatchWindow(i))
                     {
                         fi.DriveActiveMoveClip(0f);
                     }
@@ -2527,37 +2593,24 @@ p2Burnout = burnoutTicks[1] > 0,
             }
             if (config.enable20ClashBind)
             {
-                bool w0 = fighters[0].CurrentMove != MoveId.None && fighters[0].CurrentMove != MoveId.Phase2Ultimate;
-                bool w1 = fighters[1].CurrentMove != MoveId.None && fighters[1].CurrentMove != MoveId.Phase2Ultimate;
-                if (w0)
-                {
-                    var d0 = SF4HeroCatalog.FrameData(fighters[0].Hero, fighters[0].CurrentMove, fighters[0].IsBeastForm, fighters[0].MoveChargeTicks);
-                    w0 = !d0.IsKick && !d0.IsThrow && fighters[0].MoveAge >= d0.startup && fighters[0].MoveAge < d0.startup + d0.active;
-                }
-                if (w1)
-                {
-                    var d1 = SF4HeroCatalog.FrameData(fighters[1].Hero, fighters[1].CurrentMove, fighters[1].IsBeastForm, fighters[1].MoveChargeTicks);
-                    w1 = !d1.IsKick && !d1.IsThrow && fighters[1].MoveAge >= d1.startup && fighters[1].MoveAge < d1.startup + d1.active;
-                }
-                fighters[0].SampleLiveBladeSegment(out Vector3 bladeBase0, out Vector3 bladeTip0);
-                fighters[1].SampleLiveBladeSegment(out Vector3 bladeBase1, out Vector3 bladeTip1);
+                bool strike0 = ActiveBlade(0), strike1 = ActiveBlade(1);
+                bool w0 = strike0 || (strike1 && CatchWindow(0));
+                bool w1 = strike1 || (strike0 && CatchWindow(1));
+                fighters[0].SampleDisplayBlade(out Vector3 bladeBase0, out Vector3 bladeTip0);
+                fighters[1].SampleDisplayBlade(out Vector3 bladeBase1, out Vector3 bladeTip1);
                 if (bladeClash20.TryDetectWeaponClashSegments(
                     bladeBase0, bladeTip0, w0,
                     bladeBase1, bladeTip1, w1,
                     out Vector3 clashPt20))
                 {
-                    fighters[0].CurrentMove = MoveId.None;
-                    fighters[1].CurrentMove = MoveId.None;
-                    fighters[0].IsGuarding = true;
-                    fighters[1].IsGuarding = true;
-                    // Flush stale buffered attacks so Clash Bind RPS awaits fresh intentional input!
+                    hitStopAttackerIdx = -1;
                     actionBuffers[0].ClearOneShots();
                     actionBuffers[1].ClearOneShots();
                     hitStopTicks = 4;
                     vfxPool?.SpawnParryBurst(clashPt20);
                     SF4NativeBridge.Instance?.EmitSound("perfectParryRing", 0.96f, 0f, 1.18f);
                     SF4NativeBridge.Instance?.EmitHaptic(11, 0.95f);
-                    ShowCallout("刀剑相格·锷迫合三择！", 0.72f);
+                    ShowCallout("听锋 · 金线合拢时出手", 0.52f);
                     hitFeel?.TriggerDramaticFocus(clashPt20, 0.35f, 0.30f, 1.48f, 0.14f, 0.48f, new Color(1.0f, 0.80f, 0.28f, 1f), 0.84f); hudDirty = true;
                     fighters[0].CommitSimPosition();
                     fighters[1].CommitSimPosition();
@@ -3615,7 +3668,7 @@ p2Burnout = burnoutTicks[1] > 0,
             }
 
             // Wu Yong ShogunDespotism tick-5 telekinetic pull (guarantees Stage-1 Ultimate connects cleanly!)
-            if (f.CurrentMove == MoveId.ShogunDespotism && f.MoveAge == 5)
+            if (!config.enable20ClashBind && f.CurrentMove == MoveId.ShogunDespotism && f.MoveAge == 5)
             {
                 float signedGap = (opp.transform.position.x - f.transform.position.x) * f.Facing;
                 if (signedGap > 0.78f && signedGap <= 2.95f && opp.InvulnTicks == 0)
@@ -4963,6 +5016,12 @@ return;
                     break;
 
                 case MoveId.ShogunDespotism:
+                    if (config.enable20ClashBind)
+                    {
+                        vfxPool?.SpawnStateRing(center, sig * 1.4f, .68f, .16f, .24f);
+                        SF4NativeBridge.Instance?.EmitSound("odachiSlice", .55f, pan, .82f);
+                        break;
+                    }
                     vfxPool?.SpawnStateRing(center, new Color(2.8f, 0.45f, 0.35f, 1f), 0.95f, 0.20f, 0.30f);
                     vfxPool?.SpawnSlash3D(f.transform.position + new Vector3(f.Facing * 0.58f, 1.15f, 0f),
                         Quaternion.Euler(-28f, f.Facing >= 0 ? 0f : 180f, 34f), sig * 1.55f, 1.05f, 0.28f, wide: false);
@@ -5019,7 +5078,9 @@ return;
             vfxPool?.SpawnInkCloud(f.transform.position + Vector3.up * 1.0f, sig * 0.9f, 1.85f, 0.56f);
             stageAtmosphere?.TriggerImpactLight(center, sig * 1.9f, 8.5f, 0.22f);
             hitFeel?.TriggerDramaticFocus(center, 0.30f, 0.24f, 1.2f, 0.12f, 0.58f, sig, 0.62f);
-            ShowCallout(SF4HeroCatalog.ShadowArtBanner(f.Hero, art), 0.85f);
+            if (config.enable20ClashBind && art == MoveId.ShogunDespotism)
+                ShowCallout("听锋 · 架刀迎击", .44f);
+            else ShowCallout(SF4HeroCatalog.ShadowArtBanner(f.Hero, art), 0.85f);
             SF4NativeBridge.Instance?.EmitSound("shadowActivate", 0.92f, pan);
             SF4NativeBridge.Instance?.EmitSound("shadowSubBass", 0.84f, pan);
             SF4NativeBridge.Instance?.EmitHaptic(5, 0.92f); // shadowSurge!
@@ -5918,7 +5979,7 @@ return;
             }
 
             // Wu Yong ShogunDespotism frontal damage absorption (ticks 0..24: absorbs incoming frontal strikes into Shadow Energy!)
-            if (def.Hero == HeroId.WuYong && def.CurrentMove == MoveId.ShogunDespotism && def.MoveAge <= 24
+            if (!config.enable20ClashBind && def.Hero == HeroId.WuYong && def.CurrentMove == MoveId.ShogunDespotism && def.MoveAge <= 24
                 && !data.isPhase2Ultimate && (atk.transform.position.x - def.transform.position.x) * def.Facing >= -0.25f)
             {
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
@@ -6500,7 +6561,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 }
 
                 // Wu Yong ShogunDespotism on-hit pull to 0.88m & high juggle launch!
-                if (data.move == MoveId.ShogunDespotism)
+                if (!config.enable20ClashBind && data.move == MoveId.ShogunDespotism)
                 {
                     float pullX = Mathf.Clamp(atk.transform.position.x + atk.Facing * 0.88f, -ArenaHalfWidth, ArenaHalfWidth);
                     def.transform.position = new Vector3(pullX, def.transform.position.y, 0f);

@@ -127,6 +127,8 @@ namespace BladeRift.SF4
             public float p1PosX;
             public float p2PosX;
             public int clashBindTicks;
+            public int clashWinsP1, clashWinsP2;
+            public bool clashLocked;
             public int p1StyleGrade;
             public int p1StylePoints;
             public int p1GhostPacked;
@@ -287,7 +289,7 @@ namespace BladeRift.SF4
         /// <summary>
         /// Called by SwiftUI host touch/gamepad controller at 60Hz (only on state delta).
         /// Supports zero-GC compact format `"moveX,vertical,bitmask"` AND legacy JSON fallback.
-        /// Bitmask: 0=weapon, 1=weaponHeld, 2=heavy, 3=kick, 4=ranged, 5=shadow, 6=guard, 7=quickThrow, 8=ultimate.
+        /// Bitmask: 0=weapon, 1=weaponHeld, 2=heavy, 3=kick, 4=ranged, 5=shadow, 6=guard, 7=quickThrow, 8=ultimate, 9=assist, 10=impact, 11=modernSpecial, 12=bind deflect tap.
         /// </summary>
         public void PushInputJson(string payload)
         {
@@ -394,7 +396,8 @@ namespace BladeRift.SF4
                 ultimatePressed = (bits & (1 << 8)) != 0,
                 assistHeld = (bits & (1 << 9)) != 0,
                 impactPressed = (bits & (1 << 10)) != 0,
-                modernSpecialPressed = (bits & (1 << 11)) != 0
+                modernSpecialPressed = (bits & (1 << 11)) != 0,
+                clashDeflectPressed = (bits & (1 << 12)) != 0
             };
             return true;
         }

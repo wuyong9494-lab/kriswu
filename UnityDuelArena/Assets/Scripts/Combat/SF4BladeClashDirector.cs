@@ -24,7 +24,11 @@ namespace BladeRift.SF4
 
     public sealed class SF4BladeClashDirector
     {
-        public const int ClashBindDurationTicks = 14;
+        // Half-speed, 60 Hz simulation. A beat is 400 ms on screen.
+        public const int BeatTicks = 12;
+        public const int BeatCount = 3;
+        public const int Accent = 7;
+        public const int ClashBindDurationTicks = BeatTicks * BeatCount;
         public const int ClashCooldownTicksMax = 90;
 
         private Vector3 prevTip0, prevBase0;
@@ -33,8 +37,37 @@ namespace BladeRift.SF4
 
         private int activeBindTicks;
         private int cooldownTicks;
-        private ClashChoice lockedChoice0;
-        private ClashChoice lockedChoice1;
+        private struct Player
+        {
+            public ClashChoice held, pick, previous, lastWin;
+            public int quality, wins;
+            public void Read(in FighterInputState input, int posture, int phase)
+            {
+                ClashChoice command = DecodeChoice(in input, posture);
+                bool fresh = command != ClashChoice.None && command != held;
+                held = command;
+                if (!fresh || pick != ClashChoice.None) return;
+                pick = command;
+                int miss = Math.Abs(phase - Accent);
+                quality = (miss <= 1 ? 4 : miss <= 3 ? 3 : 2) - (command == previous ? 1 : 0);
+            }
+
+            public void EndBeat(bool won)
+            {
+                if (won) { wins++; lastWin = pick; }
+                previous = pick;
+                pick = ClashChoice.None;
+                quality = 0;
+            }
+        }
+
+        private Player left, right;
+        private uint beatSeed;
+        public int Phase => (ClashBindDurationTicks - activeBindTicks) % BeatTicks;
+        public int P1Wins => left.wins;
+        public int P2Wins => right.wins;
+        public bool P1Locked => left.pick != ClashChoice.None;
+        public int LastBeatWinner { get; private set; } = -1;
         private Vector3 bindMidpoint;
 
         private readonly Vector3[] torsoImpulseEuler = new Vector3[2];
@@ -49,37 +82,36 @@ namespace BladeRift.SF4
         public float GetTorsoPitchDeg(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)].x;
         public float GetTorsoYawTwistDeg(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)].y;
 
-        /// <summary>AI selects a fair RPS clash response midway through the 14f bind window.</summary>
+        // Select an action and a single press time without inspecting human input.
         public FighterInputState BuildAIClashInput(int aiDifficulty, int aiFacing, int aiPosture, uint seed)
         {
             var inp = new FighterInputState();
-            // Delay AI choice until after frame 5 of the 14f bind so it never looks instantaneous
-            if (activeBindTicks > 9) return inp;
-            int roll = (int)(seed % 100u);
-            if (aiDifficulty <= 0 && roll < 35) return inp; // Learning AI sometimes hesitates
-            int pick = (int)((seed >> 3) % 3u);
-            if (pick == 0 && aiPosture >= 220)
-            {
-                inp.weaponPressed = true;
-            }
-            else if (pick == 1)
-            {
-                inp.guardHeld = true;
-                inp.moveX = aiFacing;
-            }
-            else
-            {
-                inp.kickPressed = true;
-            }
+            if (!IsClashBindActive) return inp;
+            if (Phase == 0) beatSeed = seed;
+            uint r = unchecked((beatSeed ^ (aiFacing > 0 ? 0xA3C5u : 0xB827u)) * 2654435761u);
+            int spread = aiDifficulty <= 0 ? 4 : aiDifficulty == 1 ? 3 : 2;
+            int press = Accent + (int)((r >> 5) % (uint)(2 * spread + 1)) - spread;
+            if (Phase != press || (aiDifficulty <= 0 && r % 4u == 0)) return inp;
+            int pick = (int)((r >> 18) % 3u);
+            if (pick == 0 && aiPosture >= 220) inp.weaponPressed = true;
+            else if (pick == 1) { inp.guardHeld = true; inp.moveX = aiFacing; }
+            else inp.kickPressed = true;
             return inp;
         }
+
+        private void ClearBeats()
+        {
+            left = right = default;
+            LastBeatWinner = -1;
+            beatSeed = 0;
+        }
+
         public void ResetForRound()
         {
             hasPrevSegments = false;
             activeBindTicks = 0;
             cooldownTicks = 0;
-            lockedChoice0 = ClashChoice.None;
-            lockedChoice1 = ClashChoice.None;
+            ClearBeats();
             torsoImpulseEuler[0] = Vector3.zero;
             torsoImpulseEuler[1] = Vector3.zero;
             armorBattleWorn[0] = false;
@@ -127,7 +159,7 @@ namespace BladeRift.SF4
             Vector3 curBase1, Vector3 curTip1, bool p2InActiveWeaponArc,
             out Vector3 clashPoint)
         {
-            if (!hasPrevSegments)
+            if (!hasPrevSegments || !p1InActiveWeaponArc || !p2InActiveWeaponArc)
             {
                 prevBase0 = curBase0; prevTip0 = curTip0;
                 prevBase1 = curBase1; prevTip1 = curTip1;
@@ -144,12 +176,11 @@ namespace BladeRift.SF4
                     prevBase0, prevTip0, curBase0, curTip0,
                     prevBase1, prevTip1, curBase1, curTip1,
                     out Vector3 mid);
-                if (dist <= 0.34f)
+                if (dist <= 0.21f)
                 {
                     activeBindTicks = ClashBindDurationTicks;
                     cooldownTicks = ClashCooldownTicksMax;
-                    lockedChoice0 = ClashChoice.None;
-                    lockedChoice1 = ClashChoice.None;
+                    ClearBeats();
                     bindMidpoint = mid;
                     clashPoint = mid;
                     triggered = true;
@@ -158,68 +189,59 @@ namespace BladeRift.SF4
 
             prevBase0 = curBase0; prevTip0 = curTip0;
             prevBase1 = curBase1; prevTip1 = curTip1;
+            // Do not sweep from an earlier idle, roll or teleport into a fresh contact.
+            hasPrevSegments = !triggered && p1InActiveWeaponArc && p2InActiveWeaponArc;
             return triggered;
+        }
+
+        private static int Counter(ClashChoice a, ClashChoice b)
+        {
+            if (a == ClashChoice.None || b == ClashChoice.None || a == b) return 0;
+            return (int)a % 3 + 1 == (int)b ? 1 : -1;
         }
 
         public ClashResolutionResult StepClashBind(in FighterInputState p1In, in FighterInputState p2In, int p1Posture, int p2Posture)
         {
             var res = new ClashResolutionResult { winnerIdx = -1 };
-            if (activeBindTicks <= 0) return res;
-
-            if (lockedChoice0 == ClashChoice.None) lockedChoice0 = DecodeChoice(in p1In, p1Posture);
-            if (lockedChoice1 == ClashChoice.None) lockedChoice1 = DecodeChoice(in p2In, p2Posture);
-
+            if (!IsClashBindActive) return res;
+            left.Read(in p1In, p1Posture, Phase);
+            right.Read(in p2In, p2Posture, Phase);
             activeBindTicks--;
-            if (activeBindTicks > 0 && (lockedChoice0 == ClashChoice.None || lockedChoice1 == ClashChoice.None))
-            {
-                return res;
-            }
+            if (Phase != 0) return res;
+
+            int advantage = left.quality - right.quality + Counter(left.pick, right.pick);
+            LastBeatWinner = advantage == 0 ? -1 : advantage > 0 ? 0 : 1;
+            res.p1Choice = left.pick;
+            res.p2Choice = right.pick;
+            left.EndBeat(advantage > 0);
+            right.EndBeat(advantage < 0);
+            if (left.wins < 2 && right.wins < 2 && activeBindTicks > 0) return res;
 
             activeBindTicks = 0;
             res.resolved = true;
-            res.p1Choice = lockedChoice0;
-            res.p2Choice = lockedChoice1;
-
-            if (lockedChoice0 == lockedChoice1)
+            if (left.wins == right.wins)
             {
-                res.winnerIdx = -1;
-                res.calloutZh = "锷迫合·震退均势！";
+                res.calloutZh = "平锋 · 各退一步";
                 return res;
             }
-            if (lockedChoice0 != ClashChoice.None && lockedChoice1 == ClashChoice.None)
-            {
-                res.winnerIdx = 0;
-            }
-            else if (lockedChoice1 != ClashChoice.None && lockedChoice0 == ClashChoice.None)
-            {
-                res.winnerIdx = 1;
-            }
-            else
-            {
-                bool p1Wins =
-                    (lockedChoice0 == ClashChoice.OverpowerSlash && lockedChoice1 == ClashChoice.SidestepDeflect) ||
-                    (lockedChoice0 == ClashChoice.SidestepDeflect && lockedChoice1 == ClashChoice.PommelBreak) ||
-                    (lockedChoice0 == ClashChoice.PommelBreak && lockedChoice1 == ClashChoice.OverpowerSlash);
-                res.winnerIdx = p1Wins ? 0 : 1;
-            }
-
-            ClashChoice winMove = res.winnerIdx == 0 ? lockedChoice0 : lockedChoice1;
+            res.winnerIdx = left.wins > right.wins ? 0 : 1;
+            ClashChoice winMove = res.winnerIdx == 0 ? left.lastWin : right.lastWin;
             switch (winMove)
             {
                 case ClashChoice.OverpowerSlash:
                     res.bonusStunTicks = 24;
                     res.postureCostWinner = 220;
-                    res.calloutZh = "压刃强斩破闪！";
+                    res.calloutZh = "压刀 · 破势";
                     break;
                 case ClashChoice.SidestepDeflect:
                     res.bonusStunTicks = 22;
                     res.postureCostWinner = 0;
-                    res.calloutZh = "卸力侧闪抢背！";
+                    res.calloutZh = "卸力 · 借势";
                     break;
                 default:
                     res.bonusStunTicks = 28;
                     res.postureCostWinner = 120;
-                    res.calloutZh = "柄击破防崩势！";
+                    res.calloutZh = "撞柄 · 崩架";
                     break;
             }
             return res;
@@ -251,7 +273,7 @@ namespace BladeRift.SF4
         {
             if ((inp.weaponHeldHeavy || inp.weaponPressed) && posture >= 220)
                 return ClashChoice.OverpowerSlash;
-            if (inp.guardHeld && inp.moveX != 0)
+            if (inp.clashDeflectPressed || (inp.guardHeld && inp.moveX != 0))
                 return ClashChoice.SidestepDeflect;
             if (inp.kickPressed || inp.impactPressed || inp.modernSpecialPressed)
                 return ClashChoice.PommelBreak;

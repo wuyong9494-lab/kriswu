@@ -115,6 +115,13 @@ struct DuelLiveMartialStyleSealOverlay: View {
 
 struct DuelLiveClashBindPromptBanner: View {
     let remainingTicks: Int
+    let wins: Int
+    let losses: Int
+    let locked: Bool
+    private var elapsed: Int { max(0, 36 - remainingTicks) }
+    private var phase: Int { elapsed % 12 }
+    private var accent: Bool { abs(phase - 7) <= 1 }
+    private var gap: CGFloat { CGFloat(abs(phase - 7)) * 8 }
     var onHeavy: (() -> Void)? = nil
     var onDeflect: (() -> Void)? = nil
     var onKick: (() -> Void)? = nil
@@ -126,21 +133,36 @@ struct DuelLiveClashBindPromptBanner: View {
         if remainingTicks > 0 {
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
-                    Rectangle().fill(gold.opacity(0.65)).frame(width: 24, height: 1)
-                    Text("刀 剑 相 格 · 锷 迫 合")
+                    Text("我  \(wins)").foregroundStyle(gold)
+                    Text("听锋   第\(elapsed / 12 + 1)拍")
                         .font(.system(size: 14, weight: .black, design: .serif))
-                        .tracking(2.5)
-                        .foregroundStyle(gold)
-                    Text("\(remainingTicks)F")
-                        .font(.system(size: 11, weight: .black, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.9))
-                    Rectangle().fill(gold.opacity(0.65)).frame(width: 24, height: 1)
+                        .foregroundStyle(.white)
+                    Text("\(losses)  敌").foregroundStyle(gold)
+                }
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                HStack(spacing: 8) {
+                    ZStack {
+                        Capsule().fill(gold.opacity(0.27)).frame(width: 122, height: 2)
+                        Capsule().fill(gold.opacity(0.35)).frame(width: 20, height: 6)
+                        ForEach([-1, 1], id: \.self) { sign in
+                            Capsule().fill(accent ? .white : gold)
+                                .frame(width: 3, height: 11)
+                                .offset(x: CGFloat(sign) * gap)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                    Text(locked ? "已出手" : accent ? "出手！" : "等合线")
+                        .foregroundStyle(accent ? .white : gold)
+                        .font(.system(size: 11, weight: .bold))
+                        .frame(width: 46)
                 }
                 HStack(spacing: 10) {
-                    clashOptionButton(title: "重斩压刃", subtitle: "克侧闪", accent: cinnabar, action: onHeavy)
-                    clashOptionButton(title: "卸力侧闪", subtitle: "克破防", accent: Color(red: 0.16, green: 0.46, blue: 0.62), action: onDeflect)
+                    clashOptionButton(title: "重斩压刃", subtitle: "克卸力", accent: cinnabar, action: onHeavy)
+                    clashOptionButton(title: "卸力侧闪", subtitle: "克柄击", accent: Color(red: 0.16, green: 0.46, blue: 0.62), action: onDeflect)
                     clashOptionButton(title: "柄击破防", subtitle: "克压刃", accent: Color(red: 0.56, green: 0.40, blue: 0.12), action: onKick)
                 }
+                .disabled(locked)
+                .opacity(locked ? 0.68 : 1)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -274,6 +296,37 @@ struct DuelNextGen20HubSheet: View {
                     case 2: Duel20GhostSection(importText: $importTokenInput, onLaunch: onLaunchBout)
                     case 3: Duel20CupAndChroniclesSection(onLaunch: onLaunchBout)
                     default: Duel20ForgeSection()
+                    }
+                    if activeTab == 0 {
+                        DisclosureGroup("听锋拼刀 · 出招与胜负") {
+                            Text("双方挥刀相交时进入拼刀。吴庸也可以用后或下加影技架刀迎击。每拍金线合拢时按一次，最多三拍，先胜两拍即破势。压刃克卸力，卸力克柄击，柄击克压刃。准点比抢按更有利，连续重复同一招会减力。吴庸架刀获胜回复 14 点影能。")
+                                .font(.footnote).padding(.top, 6)
+                        }
+                        .padding(.horizontal)
+                        DisclosureGroup("角色模型与许可") {
+                            Text("""
+                    《止战之殇》角色身体模型署名 / Character body model credits
+                    徐骁 / xuXiao
+                    作品 / Title  Knight (Final)
+                    作者 / Author  Daniel Gryningstjerna (https://sketchfab.com/dangry)
+                    来源 / Source  https://sketchfab.com/3d-models/knight-final-6234171380f14c77b3d89efe973e9fab
+                    刘泉纬 / liuQuanwei
+                    作品 / Title  Paladin
+                    作者 / Author  DJMaesen (https://sketchfab.com/bumstrum)
+                    来源 / Source  https://sketchfab.com/3d-models/paladin-4f1c320f2cec49dc9bf38c6aad2d8ea9
+                    孙登 / sunDeng
+                    作品 / Title  Viking lamellar armor
+                    作者 / Author  nordwar (https://sketchfab.com/nordwar)
+                    来源 / Source  https://sketchfab.com/3d-models/viking-lamellar-armor-297c2536534c4045aa0be028d10d39d4
+                    三件作品均采用知识共享署名 4.0 国际许可协议。
+                    https://creativecommons.org/licenses/by/4.0/
+                    改动说明  选取上述作品的身体和服装部分，适配比例、几何形状和领口，重新绑定至各角色原有骨架。另对孙登的袖口、护臂与膝部蒙皮权重作了调整。各角色原有头部、颈部连接件、武器和动作保留，权利归各自权利人所有。上述作者未为本游戏背书。
+                    """)
+                            .font(.caption)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding()
                     }
                 }
             }

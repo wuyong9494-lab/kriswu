@@ -720,12 +720,24 @@ namespace BladeRift.SF4.Editor
             {
                 var clashDir = new SF4BladeClashDirector();
                 bool clashed = clashDir.TryDetectWeaponClash(new Vector3(-0.9f, 0f, 0f), 1, true, new Vector3(0.9f, 0f, 0f), -1, true, out _);
-                var rps = clashDir.StepClashBind(
-                    new FighterInputState { weaponHeldHeavy = true },
-                    new FighterInputState { moveX = -1, guardHeld = true },
-                    500, 500);
-                if (!clashed || !rps.resolved || rps.winnerIdx != 0)
-                    errors.Add($"Test 32A SubFrameClashRPS FAILED: clashed={clashed}, resolved={rps.resolved}, winner={rps.winnerIdx}");
+                ClashResolutionResult result = default;
+                for (int t = 0; t < 2 * SF4BladeClashDirector.BeatTicks; t++)
+                {
+                    bool strike = clashDir.Phase == SF4BladeClashDirector.Accent;
+                    result = clashDir.StepClashBind(
+                        new FighterInputState { weaponHeldHeavy = strike },
+                        new FighterInputState { guardHeld = strike, moveX = -1 }, 500, 500);
+                    if (result.resolved && t + 1 < 2 * SF4BladeClashDirector.BeatTicks)
+                        errors.Add("32A resolved before two beats");
+                }
+                if (!clashed || !result.resolved || result.winnerIdx != 0 || clashDir.P1Wins != 2)
+                    errors.Add($"32A bind failed: entered={clashed}, resolved={result.resolved}, winner={result.winnerIdx}");
+
+                clashDir.ResetForRound();
+                clashDir.TryDetectWeaponClash(new Vector3(-.9f, 0f, 0f), 1, true, new Vector3(.9f, 0f, 0f), -1, true, out _);
+                for (int t = 0; t < SF4BladeClashDirector.ClashBindDurationTicks; t++)
+                    result = clashDir.StepClashBind(new FighterInputState { weaponHeldHeavy = true }, default, 500, 500);
+                if (clashDir.P1Wins != 1 || !result.resolved) errors.Add("32B held input scored again");
 
                 var stanceDir = new SF4DualStanceDirector();
                 stanceDir.ConfigureFighter(0, HeroId.XuXiao, 2); // PeiLie IronShield
@@ -3635,16 +3647,16 @@ namespace BladeRift.SF4.Editor
 
             // -----------------------------------------------------------------
             // 39. Ghost of Tsushima Generational Leap Gate (Build 754):
-            //     - Clash Bind window expanded to >= 40 ticks (playable slow-mo RPS)
+            //     - Three half-speed beats with the accent inside each beat
             //     - One-tap neutral Just-Deflect works cleanly without whiff GuardLockout
             //     - Tsushima VFX textures (T_VFX_MapleLeaf & T_VFX_InkCleave) bundled in Resources
             //     - Real Radiance HDRI assets (DuelEnv_*.hdr) parse into 128x128 cubemaps
             //     - Attack follow-through & pelvis Z-range unshackled
             // -----------------------------------------------------------------
             {
-                if (SF4BladeClashDirector.ClashBindDurationTicks < 12 || SF4BladeClashDirector.ClashBindDurationTicks > 24)
+                if (SF4BladeClashDirector.ClashBindDurationTicks != 36 || SF4BladeClashDirector.Accent >= SF4BladeClashDirector.BeatTicks)
                 {
-                    errors.Add($"Test 39A ClashBindDuration FAILED: {SF4BladeClashDirector.ClashBindDurationTicks} ticks (expected 12..24 snappy slow-mo window)!");
+                    errors.Add($"Test 39A ClashBindDuration FAILED: {SF4BladeClashDirector.ClashBindDurationTicks} ticks (expected three 12-tick beats)!");
                 }
                 var mapleTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_MapleLeaf");
                 var inkCleaveTex = Resources.Load<Texture2D>("VFX/Textures/T_VFX_InkCleave");

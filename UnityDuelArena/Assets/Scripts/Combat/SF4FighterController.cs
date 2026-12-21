@@ -297,12 +297,16 @@ namespace BladeRift.SF4
         [Serializable]
         public sealed class WuDisplayClips
         {
-            public WuClip light1, light2, heavy, skill2;
+            public WuClip light1, light2, heavy, skill2, finisher;
+            public WuClip weapon_forward, weapon_up, weapon_down, weapon_back;
+            public WuClip shogun_despotism, shogun_fierce;
         }
 
         [Serializable]
         public sealed class WuClip
         {
+            public float contact;
+            public float[] rootArm;
             public float[] arm_r, forearm_r, forearm_twist_r, hand_r;
             public float[] arm_l, forearm_l, forearm_twist_l, hand_l;
         }
@@ -312,12 +316,14 @@ namespace BladeRift.SF4
         private sealed class WuDisplayPose
         {
             readonly WuDisplayClips clips;
+            readonly Transform model;
             readonly Transform upper, lower, twist, hand, upperL, lowerL, twistL, handL;
             public readonly Transform blade;
 
             public WuDisplayPose(Transform root, WuDisplayClips source)
             {
                 clips = source;
+                model = root;
                 foreach (var node in root.GetComponentsInChildren<Transform>(true))
                 {
                     switch (node.name)
@@ -361,13 +367,29 @@ namespace BladeRift.SF4
                     case "light2": c = clips.light2; peak = 9f/25f; break;
                     case "heavy": c = clips.heavy; peak = 18f/41f; break;
                     case "skill2": c = clips.skill2; peak = 18f/44f; break;
-                    default: return; // Charge, throws and special choreography have separate clips.
+                    case "finisher": c = clips.finisher; peak = .40f; break;
+                    case "weapon_forward": c = clips.weapon_forward; peak = .38f; break;
+                    case "weapon_up": c = clips.weapon_up; peak = .41f; break;
+                    case "weapon_down": c = clips.weapon_down; peak = .39f; break;
+                    case "weapon_back": c = clips.weapon_back; peak = .42f; break;
+                    case "shogun_despotism": c = clips.shogun_despotism; peak = .42f; break;
+                    case "shogun_fierce": c = clips.shogun_fierce; peak = .40f; break;
+                    default: return;
                 }
                 if (c == null) return;
+                if (c.contact > 0f && c.contact < 1f) peak = c.contact;
                 float contact = Mathf.Max(1, data.startup);
                 float t = tick <= contact ? peak * tick / contact :
                     Mathf.Lerp(peak, 1f, (tick-contact) / Mathf.Max(1f, data.TotalDuration-1-contact));
-                Sample(upper,c.arm_r,t); Sample(lower,c.forearm_r,t);
+                // The display shoulder follows the model, independent of the torso clip's retiming.
+                // The original locomotion/judgement rig is never written here.
+                if (c.rootArm != null && c.rootArm.Length >= 8 && c.rootArm.Length % 4 == 0)
+                {
+                    Sample(upper, c.rootArm, t);
+                    upper.rotation = model.rotation * upper.localRotation;
+                }
+                else Sample(upper, c.arm_r, t);
+                Sample(lower,c.forearm_r,t);
                 Sample(twist,c.forearm_twist_r,t); Sample(hand,c.hand_r,t);
                 Sample(upperL,c.arm_l,t); Sample(lowerL,c.forearm_l,t);
                 Sample(twistL,c.forearm_twist_l,t); Sample(handL,c.hand_l,t);
@@ -2869,8 +2891,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         {
             if (wuDisplay != null && wuDisplay.blade != null && weaponBaseMarker != null && weaponTipMarker != null)
             {
-                curBase = wuDisplay.blade.TransformPoint(weaponBaseMarker.localPosition);
-                curTip = wuDisplay.blade.TransformPoint(weaponTipMarker.localPosition);
+                // Measured guard and point in the view socket (glTF X reflected by the importer).
+                curBase = wuDisplay.blade.TransformPoint(new Vector3(-.005f, -.0033f, -.14f));
+                curTip = wuDisplay.blade.TransformPoint(new Vector3(-.2541094f, -.003329f, -1.5455f));
                 return;
             }
             SampleLiveBladeTip(out curBase, out curTip);

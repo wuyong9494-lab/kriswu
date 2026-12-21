@@ -104,7 +104,7 @@ namespace BladeRift.SF4
               public int p2Variant20;
         public bool ghostAiEnabled;     // Enable 30-bit cloned player Ghost Soul AI for P2
               public int ghostProfilePacked;  // 30-bit packed GhostSoulProfile
-        public bool enable20ClashBind;  // Enable 2.0 Sub-Frame Capsule-Sweep 14f Clash Bind RPS
+        public bool enable20ClashBind;  // Three-beat bind on swept weapon contact
         // GOTY 753 additions (JsonUtility zero-defaults -> 100% backward compatible)
         public int forgeSteelIdx;       // 0=百炼乌钢, 1=青霜寒铁, 2=赤霄陨铁, 3=玄金古铜
         public int forgeTrailIdx;       // 0=水墨残影, 1=苍雷电弧, 2=赤焰流火, 3=霜月寒芒
@@ -183,6 +183,7 @@ namespace BladeRift.SF4
         public bool assistHeld;
         public bool impactPressed;
         public bool modernSpecialPressed;
+        public bool clashDeflectPressed; // one-shot on the in-bind HUD only
     }
 
     /// <summary>Shared timing for the counterplay-first Wu Yong 瞬狱杀 (frame data, engine choreography and animation stay in sync).</summary>
