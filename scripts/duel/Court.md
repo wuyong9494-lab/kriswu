@@ -2,13 +2,27 @@
 
 ## 先试三次交手
 
-从大厅进「拼刀练习」，把对手切到「来刀练习」。练习场和正式对局均按实速运行。大厅的慢练只改变教学演示。
+从大厅进「拼刀练习」，把对手切到「定时出刀」。练习场和正式对局均按实速运行。大厅的慢练只改变教学演示。
 
 1. 第一次提前按住「御」。吴庸把刀立在胸前，挡住对方的刀，自己损失架势。看完接触再松手，观察刀有没有绕回身后。
 2. 第二次等对方的肩膀开始带动刀，再在刀落下前轻点「御」。成功弹开后，0.4 秒内按武器追击。故意晚按一次，观察对手能否重新防守。
 3. 第三次改用「接刃」或「影」，两处共用一次输入和同一冷却。满气时自动强化，接住才消耗影能。退远一步让对手挥空，观察冷却和保留的能量。
 
 摇杆、拳脚、主操作键的位置和手柄绑定沿用原布局。原变式键在单挑中作为接刃快捷键。破势键发普通重击。原远程键向前探步，按住后方向再点会后撤。长按御或后退可防守，放开所有输入不会自动格挡。
+
+## 问锋三试
+
+大厅选好双方武者、难度和场景，进入「试炼」里的「问锋三试」。任选一项，手动挑战一局电脑。需要装有 Unity 对战模块的游戏版本。
+
+| 试炼 | 达标条件 | 容易错过的时机 |
+| --- | --- | --- |
+| 听锋 | 两次点御弹刀 | 一直按住会进入格挡。接刃和强化接刃不计入点御次数。 |
+| 回刃 | 弹开对手后，专属追击实际扣血一次 | 要在 0.4 秒内按下武器。普通攻击、被挡和挥空均不得分。孙登一招打中两次也只算一次。 |
+| 摧势 | 打崩一次敌方架势 | 抓住敌人举兵器防守的时机用重击。敌人主动进攻时，找机会点御削势。 |
+
+目标完成得一印。达标后获胜得二印，胜时至少保留六成生命得三印。打平重赛清空当局次数。最佳纪录保存在本机，按所用武者、难度和项目分开。练习、代打、联机和中途退出均不计成绩。
+
+在单人对战里，按下和松开「御」即使都落在同一模拟步之前，也会保留一次按下。长按不会自动反复弹刀。双方贴近时，显示模型按武器长度分别后让，脚底贴地和武器拖尾跟随显示位置。下一次战斗计算前撤销显示偏移，保留原始判定位置。
 
 ## 四名武者如何选择反击
 
@@ -64,6 +78,7 @@ bash scripts/duel/test_court_tempo.sh
 python3 scripts/duel/verify_court_stances.py build/sf4-screenshots/court.csv --strict
 python3 scripts/duel/verify_court_timing.py build/sf4-screenshots
 python3 scripts/duel/verify_sparring.py build/sf4-screenshots
+python3 scripts/duel/test_court_trials.py build/sf4-screenshots
 python3 scripts/duel/verify_wu_ward.py build/sf4-screenshots/ward.csv
 python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --require-images
 python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
@@ -73,6 +88,11 @@ python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
 - `round_*.csv` 验证四人各自的追击、接刃、空放、交锋和旧技能回归。旧版 `samples.csv` 是兼容性测试，不能用于证明新招式全部正确。
 - `front_*.jpg` 使用固定取景以便比较。`live_*.jpg` 保留测试场对局镜头。两者均由 Unity 批处理渲染，不包含 iPhone 触控层。数值检查不能代替观察连续动作、盔甲穿插和实机帧率。
 - `spar_*.csv` 记录两边自由对练的动作、血量、架势和接触结果。每位武者从两个朝向各开一局，每局采样最多 480 帧。录制使用编辑器固定步输入，触控设备、传输延迟和真机散热需要另测。
+- `trial_*.jsonl` 保存开局、反击命中、结算与再试四条 Unity 数据。输入测试在同一战斗步前按下再松开御，命中后缩短剩余时间来检查胜负。Swift 脚本调用生产代码中的解码与计分方法，使用临时偏好存储，不会改动玩家成绩。单独运行不带目录的脚本只验证本地样本。
+- `CourtInputTests.cs` 从真实输入缓冲取样，检查短按、持续按住、松开后再按、停帧和暂停。运行 `test_court_tempo.sh` 时一并执行。
 - `CourtOpponentTests.cs` 检查近身与远距选择、镜像、同一回合的决策快照恢复，以及同一刀只能尝试接刃一次。程序化样本不能替代玩家胜率与留存统计。
 
 如需查看离线对照页，安装 ImageMagick 7 后运行 `python3 scripts/duel/review_court.py build/sf4-screenshots report.html`。网页内嵌 32 张引擎截图，切换武者和招式即可对照两个朝向。下方的架势曲线和伤害只取自自由交手。
+
+
+若要复核贴身距离，在改动前后各运行一次相同的自由交手，再运行 `python3 scripts/duel/review_trials.py 旧采样目录 新采样目录 比对.html`。脚本先逐步核对招式、根节点间距、生命和架势等记录，有差异会停止并列出第一处差异。页面并排展示两次首次接触的相同中心裁切。胸骨横向间距能反映画面拥挤程度，不能证明各部位都没有穿模。
