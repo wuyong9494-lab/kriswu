@@ -112,9 +112,9 @@ namespace BladeRift.SF4.Editor
                 aiDifficulty=1, courtRules=true, enable20ClashBind=true
             });
             int pics=0;
-            void Snapshot(string shot)
+            void Snapshot(string shot,bool pair=false)
             {
-                float cx=f.transform.position.x;
+                float cx=pair?(f.transform.position.x+g.transform.position.x)*.5f:f.transform.position.x;
                 cam.transform.position=new Vector3(cx,1.16f,-4.40f);
                 cam.transform.LookAt(new Vector3(cx,1f,0f));
                 cam.fieldOfView=34.8f;
@@ -226,27 +226,43 @@ namespace BladeRift.SF4.Editor
                     Debug.Log($"[Court] {hero}/{side}/{tag} crouch={duck} guard={block} moves={string.Join(" ",seen)} shots={pics}");
                 }
                 using var match=new StreamWriter(Path.Combine(dir,$"round_{hero}.csv"),false);
-                match.WriteLine("hero,side,test,gap,t,move,age,source,seconds,held,cooldown,bind,wins,them,stun,guard,hp,otherhp,bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot");
-                var bind=h.Engine.ClashForTest;
-                SF4BladeClashDirector.SignatureRoute(hero,out var first,out var second);
+                match.WriteLine("hero,side,test,gap,t,move,age,source,seconds,held,cooldown,bind,stun,guard,hp,otherhp,"+
+                    "bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot,face,othermove,otherage,myguard,riposte,dizzy,"+
+                    "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy");
+                var engine=h.Engine;
+                var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
+                var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
                 foreach (int side in new[]{1,-1})
                 {
-                    void Trace(string key,float gap,int tick,bool photo)
+                    int deflects=0,blocks=0,breaks=0,crossings=0;
+                    void StartExchange(float gap,int energy=0)
+                    {
+                        Begin(side,gap,energy);
+                        deflects=engine.DeflectsForTest;
+                        blocks=engine.BlocksForTest;
+                        breaks=engine.BreaksForTest;
+                        crossings=engine.CrossingsForTest;
+                    }
+                    void Trace(string key,float gap,int tick,FighterInputState p,FighterInputState q,bool photo)
                     {
                         f.SampleCrossing(out var b,out var tip);
                         g.SampleCrossing(out var ob,out var otip);
                         string path=photo?$"match_{hero}_{side}_{key}_{tick}.jpg":"";
-                        if(photo)Snapshot(path);
+                        if(photo)Snapshot(path,q.weaponPressed||g.CurrentMove!=MoveId.None||
+                            engine.DeflectsForTest>deflects||engine.CrossingsForTest>crossings);
                         match.WriteLine(string.Join(",",hero,side,key,CourtNumber(gap),tick,f.CurrentMove,f.MoveAge,
-                            f.SourceClip,CourtNumber(f.SourceSeconds),f.CatchTicks,f.CatchCooldown,bind.RemainingBindTicks,
-                            bind.P1Wins,bind.P2Wins,g.StunTicks,g.GuardMeter,f.Health,g.Health,
-                            CourtPos(b),CourtPos(tip),CourtPos(ob),CourtPos(otip),path));
+                            f.SourceClip,CourtNumber(f.SourceSeconds),f.CatchTicks,f.CatchCooldown,engine.ClashForTest.RemainingBindTicks,
+                            g.StunTicks,g.GuardMeter,f.Health,g.Health,CourtPos(b),CourtPos(tip),CourtPos(ob),CourtPos(otip),
+                            path,(int)f.Facing,g.CurrentMove,g.MoveAge,f.GuardMeter,f.RiposteWindowTicks,g.DizzyTicks,
+                            p.guardHeld?1:0,p.shadowPressed?1:0,p.weaponPressed?1:0,q.weaponPressed?1:0,
+                            engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,engine.BreaksForTest-breaks,
+                            engine.CrossingsForTest-crossings,engine.HitStopTicks,f.Energy));
                     }
                     foreach(string key in new[]{"jab","heavy","up","down","forward","back","kick","kickF","kickB","kickU","kickD","probe","retreat","miss","full"})
                     {
                         bool miss=key=="miss"||key=="full";
                         float gap=miss?4f:1.62f;
-                        Begin(side,gap,key=="full"?100:0);
+                        StartExchange(gap,key=="full"?100:0);
                         bool got=false;
                         for(int t=0;t<80;t++)
                         {
@@ -265,35 +281,47 @@ namespace BladeRift.SF4.Editor
                             bool contact=!got && f.CurrentMove!=MoveId.None &&
                                 f.MoveAge>=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks).startup;
                             got|=contact;
-                            Trace(key,gap,t,contact||miss&&t==10);
+                            Trace(key,gap,t,p,default,contact||miss&&t==10);
                         }
                     }
-                    bool captured=false;
-                    foreach(float gap in new[]{1.55f,1.3f,1.05f,1.8f,2.05f,4f})
+                    // All contacts originate in normal input. Synchronize the two
+                    // startup frames for a clash, never force overlap or a hit.
+                    bool photographedCrossing=false;
+                    void Exchange(string key,float gap)
                     {
-                        Begin(side,gap);
-                        int lead=Math.Max(0,SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab,false,0).startup-7);
-                        bool seen=false;
-                        for(int t=0;t<90;t++)
+                        StartExchange(gap);
+                        bool cross=key=="cross";
+                        int attack=cross?Math.Max(0,jab.startup-incoming.startup):key=="block"?16:0;
+                        int active=attack+incoming.startup;
+                        bool replied=false,photographed=false;
+                        if(key=="break")g.GuardMeter=25;
+                        for(int t=0;t<active+(key=="reply"?60:22);t++)
                         {
                             FighterInputState p=default,q=default;
-                            q.weaponPressed=t==0;
-                            p.shadowPressed=t==lead;
-                            if(bind.IsClashBindActive && bind.Phase==SF4BladeClashDirector.Accent && h.Engine.HitStopTicks==0)
+                            q.weaponPressed=t==attack;
+                            p.guardHeld=key=="block"||((key=="tap"||key=="reply"||key=="break")&&t==active-3);
+                            p.shadowPressed=key=="shadow"&&t==active-6;
+                            p.weaponPressed=cross&&t==active-jab.startup;
+                            if(key=="reply"&&!replied&&engine.DeflectsForTest>deflects&&engine.HitStopTicks==0)
                             {
-                                var pick=bind.P1Wins==0?first:second;
-                                p.weaponPressed=pick==ClashChoice.OverpowerSlash;
-                                p.clashDeflectPressed=pick==ClashChoice.SidestepDeflect;
-                                p.kickPressed=pick==ClashChoice.PommelBreak;
+                                replied=true;
+                                p.weaponPressed=true;
                             }
                             Step(p,q);
-                            bool photo=!captured && bind.IsClashBindActive;
-                            Trace("catch",gap,t,photo);
-                            captured|=photo;
-                            seen|=bind.IsClashBindActive;
-                            if((seen&&!bind.IsClashBindActive)||(!seen&&t>=lead+25)) break;
+                            bool photo=!photographed && (cross ? !photographedCrossing&&engine.CrossingsForTest>crossings :
+                                key=="reply" ? replied&&f.CurrentMove!=MoveId.None&&
+                                    f.MoveAge>=SF4HeroCatalog.FrameData(hero,f.CurrentMove).startup :
+                                engine.DeflectsForTest>deflects||engine.BlocksForTest>blocks);
+                            Trace(key,gap,t,p,q,photo);
+                            photographed|=photo;
+                            photographedCrossing|=photo&&cross;
                         }
                     }
+                    // The undefended control proves the same attack can actually
+                    // hit at this range. Far controls must never deflect or clash.
+                    foreach(string key in new[]{"open","tap","shadow","block","reply","break"}) Exchange(key,1.30f);
+                    Exchange("shadow",4f);
+                    foreach(float gap in new[]{1.30f,1.05f,1.55f,1.80f,2.05f,4f}) Exchange("cross",gap);
                     match.Flush();
                 }
             }

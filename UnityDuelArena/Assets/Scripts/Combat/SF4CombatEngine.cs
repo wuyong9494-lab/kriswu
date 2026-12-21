@@ -228,6 +228,8 @@ if (modernSpTTL > 0) modernSpTTL--;
         private int maxComboP1;
         private int counterHitsP1;
         private int parryCountP1;
+        private int courtDeflects, courtBlocks, courtBreaks, courtCrossings;
+        private readonly SF4CourtTempo[] tempo = new SF4CourtTempo[2];
         private int roundNumber = 1;
         private bool paused;
         private bool matchOver;
@@ -395,6 +397,10 @@ if (modernSpTTL > 0) modernSpTTL--;
         public int WinnerIndex => winnerIndex;
         public int[] Wins => wins;
 #if UNITY_EDITOR
+        public int DeflectsForTest => courtDeflects;
+        public int BlocksForTest => courtBlocks;
+        public int BreaksForTest => courtBreaks;
+        public int CrossingsForTest => courtCrossings;
         public SF4BladeClashDirector ClashForTest => bladeClash20;
 #endif
         public int HitStopTicks => hitStopTicks;
@@ -758,6 +764,7 @@ if (modernSpTTL > 0) modernSpTTL--;
             maxComboP1 = 0;
             counterHitsP1 = 0;
             parryCountP1 = 0;
+            courtDeflects = courtBlocks = courtBreaks = courtCrossings = 0;
             totalHitsP1 = 0;
             totalDamageP1 = 0;
             riftExecutionsP1 = 0;
@@ -1274,6 +1281,7 @@ private bool IsModernControls(int idx) => idx == 0 ? config.p1ModernControls : c
             maxComboP1 = 0;
             counterHitsP1 = 0;
             parryCountP1 = 0;
+            courtDeflects = courtBlocks = courtBreaks = courtCrossings = 0;
             totalHitsP1 = 0;
             totalDamageP1 = 0;
             comboTrialShadowBurstDmg = 0;
@@ -2028,10 +2036,10 @@ p2Burnout = burnoutTicks[1] > 0,
                 clashWinsP2 = bladeClash20.P2Wins,
                 clashLocked = bladeClash20.P1Locked,
                 courtRules = CourtActive,
-                clashLastP1 = (int)bladeClash20.LastP1Choice, clashLastP2 = (int)bladeClash20.LastP2Choice,
-                clashReadP1 = (int)bladeClash20.P1FirstWin, clashReadP2 = (int)bladeClash20.P2FirstWin,
+                deflectP1 = courtDeflects, blockP1 = courtBlocks, breakP1 = courtBreaks,
+                replyP1 = CourtActive ? p1.RiposteWindowTicks : 0,
                 catchP1 = p1.CatchTicks,
-                catchCooldownP1 = Mathf.Max(p1.CatchCooldown,bladeClash20.CooldownTicks),
+                catchCooldownP1 = p1.CatchCooldown,
                 p1StyleGrade = ComputeStyleGrade20(stylePoints20[0]),
                 p1StylePoints = stylePoints20[0],
                 p1GhostPacked = neuralGhost20.ExportLearnedHumanProfile().Pack30Bit(),
@@ -2075,7 +2083,7 @@ p2Burnout = burnoutTicks[1] > 0,
             if (self == null || foe == null) return default;
             if (config.enable20ClashBind && bladeClash20.IsClashBindActive)
             {
-                return bladeClash20.BuildAIClashInput(2, (int)self.Facing, self.GuardMeter, combatRngState ^ (uint)tickCount, 0);
+                return bladeClash20.BuildAIClashInput(2, (int)self.Facing, self.GuardMeter, combatRngState ^ (uint)tickCount);
             }
             float dist = Mathf.Abs(foe.transform.position.x - self.transform.position.x);
             bool foeAttacking = foe.CurrentMove != MoveId.None;
@@ -2110,6 +2118,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 && a.p1HeroStacks == b.p1HeroStacks && a.p2HeroStacks == b.p2HeroStacks
                 && a.p1IaidoTier == b.p1IaidoTier && a.comboTrialStep == b.comboTrialStep
                 && a.p1TotalHits == b.p1TotalHits && a.p1TotalDamage == b.p1TotalDamage
+                && a.deflectP1 == b.deflectP1 && a.blockP1 == b.blockP1 && a.breakP1 == b.breakP1 && a.replyP1 == b.replyP1
                 && a.courtRules == b.courtRules && a.catchP1 == b.catchP1 && a.catchCooldownP1 == b.catchCooldownP1
                 && a.clashBindTicks == b.clashBindTicks && a.clashLocked == b.clashLocked
                 && a.clashWinsP1 == b.clashWinsP1 && a.clashWinsP2 == b.clashWinsP2 && a.p1StyleGrade == b.p1StyleGrade
@@ -2305,6 +2314,7 @@ p2Burnout = burnoutTicks[1] > 0,
         private void ResetCrossing()
         {
             bladeClash20.ResetForRound();
+            tempo[0] = tempo[1] = default;
             if (fighters == null) return;
             foreach (var f in fighters)
             {
@@ -2318,6 +2328,7 @@ p2Burnout = burnoutTicks[1] > 0,
         private void ReadCatch(int i, ref FighterInputState input)
         {
             var f = fighters[i];
+            tempo[i].Tick();
             if (f.CatchCooldown > 0) f.CatchCooldown--;
             if (f.CatchTicks > 0 && --f.CatchTicks == 0)
             {
@@ -2354,7 +2365,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 return;
             }
             if (requested && f.CatchCooldown == 0 && f.GuardLockoutTicks == 0 && burnoutTicks[i]==0 &&
-                whiffRecoveryTicks[i]==0 && bladeClash20.ReadyForBind)
+                whiffRecoveryTicks[i]==0)
             {
                 if (full) f.Energy = 0;
                 f.CatchTicks = full ? 26 : 15;
@@ -2416,7 +2427,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 return;
             }
             simTickCount++;
-            if (simTickCount == 1 && !IsTrainingSandbox && roundNumber == 1
+            if (!CourtActive && simTickCount == 1 && !IsTrainingSandbox && roundNumber == 1
                 && (config.standoffEnabled || config.riftBoss) && !standoffActive && standoffPhase == 0)
             {
                 BeginStandoffDuel();
@@ -2535,8 +2546,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     int catcher = cRes.winnerIdx >= 0 && CatchWindow(cRes.winnerIdx) ? cRes.winnerIdx : -1;
                     for (int i = 0; i < 2; i++)
                     {
-                        fighters[i].CatchTicks = 0;
-                        fighters[i].IsGuarding = fighters[i].IsManualGuarding = false;
+                        fighters[i].IsGuarding = false;
                         fighters[i].CurrentMove = MoveId.None;
                         fighters[i].MoveAge = 0;
                         fighters[i].MoveHitsLanded = 0;
@@ -2548,33 +2558,13 @@ p2Burnout = burnoutTicks[1] > 0,
                     if (catcher >= 0 && cRes.winnerIdx == catcher)
                     {
                         fighters[catcher].Energy = Mathf.Min(100, fighters[catcher].Energy + 14);
-                        vfxPool?.SpawnStateRing(bladeClash20.BindMidpoint, SF4HeroCatalog.SignatureHdrColor(fighters[catcher].Hero) * 1.6f, .18f, 1.10f, .30f);
+                        vfxPool?.SpawnStateRing(bladeClash20.BindMidpoint, SF4HeroCatalog.SignatureHdrColor(HeroId.WuYong) * 1.6f, .18f, 1.10f, .30f);
                     }
                     if (cRes.winnerIdx >= 0)
                     {
                         int loseIdx = 1 - cRes.winnerIdx;
-                        var victor = fighters[cRes.winnerIdx];
-                        var other = fighters[loseIdx];
-                        victor.GuardMeter = Mathf.Clamp(victor.GuardMeter-cRes.postureCostWinner+cRes.postureRefundWinner,0,1000);
-                        other.GuardMeter = Mathf.Max(0,other.GuardMeter-cRes.postureDamageLoser);
-                        if (victor.GuardMeter==0 && burnoutTicks[cRes.winnerIdx]==0) TriggerBurnoutState(cRes.winnerIdx,victor);
-                        if (other.GuardMeter==0 && burnoutTicks[loseIdx]==0) TriggerBurnoutState(loseIdx,other);
-                        other.Velocity = new Vector3(-other.Facing*cRes.knockbackSpeed, 0f, 0f);
-                        if (cRes.signature)
-                        {
-                            var pt = bladeClash20.BindMidpoint;
-                            Color color = SF4HeroCatalog.SignatureHdrColor(victor.Hero)*1.8f;
-                            vfxPool?.SpawnSparkImpact(pt,color,1.35f,.25f,heavy:true);
-                            if (victor.Hero==HeroId.WuYong)
-                                vfxPool?.SpawnSlashGash(pt,victor.Facing>0f?-25f:25f,color,1.6f,.15f,.16f);
-                            else if (victor.Hero==HeroId.XuXiao)
-                                vfxPool?.SpawnGroundFissure(other.transform.position,victor.Facing,color,1.45f,.30f);
-                            else if (victor.Hero==HeroId.SunDeng)
-                                vfxPool?.SpawnStateRing(victor.transform.position+Vector3.up*.09f,color,.28f,1.45f,.23f);
-                            else
-                                vfxPool?.SpawnStateRing(pt,color,.8f,.12f,.20f);
-                            SF4NativeBridge.Instance?.EmitSound("perfectParryRing",.9f,victor.Facing*-.23f,.92f);
-                        }
+                        fighters[cRes.winnerIdx].GuardMeter = Mathf.Max(0, fighters[cRes.winnerIdx].GuardMeter - cRes.postureCostWinner);
+                        fighters[loseIdx].Velocity = new Vector3(-fighters[loseIdx].Facing * 2.4f, 0f, 0f);
                         bladeClash20.TriggerHitPoseImpulse(loseIdx, (int)fighters[cRes.winnerIdx].Facing, false, false, true);
                         fighters[loseIdx].StunTicks = cRes.bonusStunTicks;
                         fighters[loseIdx].StunInitialTicks = cRes.bonusStunTicks;
@@ -2716,14 +2706,13 @@ p2Burnout = burnoutTicks[1] > 0,
                     }
                 }
             }
-            if (config.enable20ClashBind)
+            if (!CourtActive && config.enable20ClashBind)
             {
                 bool strike0 = ActiveBlade(0), strike1 = ActiveBlade(1);
                 bool w0 = strike0 || (strike1 && CatchWindow(0));
                 bool w1 = strike1 || (strike0 && CatchWindow(1));
-                if (CourtActive) bladeClash20.ConfigureHeroes(fighters[0].Hero,fighters[1].Hero);
-                fighters[0].SampleCrossing(out Vector3 bladeBase0, out Vector3 bladeTip0);
-                fighters[1].SampleCrossing(out Vector3 bladeBase1, out Vector3 bladeTip1);
+                fighters[0].SampleDisplayBlade(out Vector3 bladeBase0, out Vector3 bladeTip0);
+                fighters[1].SampleDisplayBlade(out Vector3 bladeBase1, out Vector3 bladeTip1);
                 if (bladeClash20.TryDetectWeaponClashSegments(
                     bladeBase0, bladeTip0, w0,
                     bladeBase1, bladeTip1, w1,
@@ -4581,7 +4570,7 @@ modernMoveScale[idx] = 1f;
                 neutralDeflectArmed[idx] = false;
                 // Holding neutral Guard continuously blocks cleanly; ONLY punish directional Forward Parry whiffs
                 // or released neutral deflect tap-spam so blocking never self-breaks into GuardLockout!
-                if (wasFixed || !input.guardHeld)
+                if (!CourtActive && (wasFixed || !input.guardHeld))
                 {
                     int lockout = wasFixed ? 12 : 8;
                     f.GuardLockoutTicks = Mathf.Max(f.GuardLockoutTicks, lockout);
@@ -4624,7 +4613,16 @@ modernMoveScale[idx] = 1f;
             // High-skill Burnout survival: `→ + Guard` Forward Parry stays available during Burnout (fixes Trial 11!)
             bool fixedForwardParryCmd = (pushingForward || forwardCounterChordTicks[idx] > 0) && freshGuardEdge;
             bool neutralJustDeflectCmd = !pushingForward && !holdingBack && freshGuardEdge && burnoutTicks[idx] == 0;
-            if (f.GuardLockoutTicks == 0 && f.ParryCooldownTicks == 0 && (fixedForwardParryCmd || neutralJustDeflectCmd))
+            if (CourtActive && freshGuardEdge && f.GuardLockoutTicks == 0 && f.CatchTicks == 0)
+            {
+                // A tap survives release for a few frames. A held button cannot re-arm.
+                f.ParryWindowTicks = tempo[idx].GuardPress();
+                neutralDeflectArmed[idx] = true;
+                fixedCounterArmed[idx] = false;
+            }
+            if (CourtActive && neutralDeflectArmed[idx] && f.ParryWindowTicks > 0 && f.GuardLockoutTicks == 0)
+                f.IsGuarding = f.IsManualGuarding = true;
+            if (!CourtActive && f.GuardLockoutTicks == 0 && f.ParryCooldownTicks == 0 && (fixedForwardParryCmd || neutralJustDeflectCmd))
             {
                 f.IsManualGuarding = true;
                 f.IsGuarding = true;
@@ -4637,7 +4635,12 @@ modernMoveScale[idx] = 1f;
             }
             // Regenerate guard posture both when actively advancing (+4/tick) AND when standing neutral (+2/tick)!
             int guardRegen = (idx == 0 && HasPlayerRelic(RelicIronWill) && f.Health * 100 < f.MaxHealth * 35) ? 8 : 4;
-            if (!f.IsGuarding) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + guardRegen);
+            if (CourtActive)
+            {
+                if (f.CatchTicks == 0 && f.ParryWindowTicks == 0 && !input.weaponPressed && !input.kickPressed)
+                    f.GuardMeter = Mathf.Min(1000, f.GuardMeter + tempo[idx].Restore(f.Health, f.MaxHealth, input.guardHeld, pushingForward));
+            }
+            else if (!f.IsGuarding) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + guardRegen);
             else if (!input.guardHeld && input.moveX == 0 && f.StunTicks == 0) f.GuardMeter = Mathf.Min(1000, f.GuardMeter + 2);
 
             // Plan C P1: Liu Quanwei Beast Void Nova Exit from neutral (`Down + Guard + Shadow`, 35 energy!)
@@ -4727,7 +4730,7 @@ return;
             }
 
             // Plan C: Perfect Parry Riposte (`精准弹反「一闪反击」` — Weapon inside 18-tick riposte window fires 5f guaranteed-crit counter!)
-            if (f.RiposteWindowTicks > 0 && input.weaponPressed)
+            if ((f.RiposteWindowTicks > 0 || (CourtActive && opp.DizzyTicks > 0)) && input.weaponPressed)
             {
                 upChordGrace[idx] = 0;
                 actionBuffers[idx].weaponTTL = 0;
@@ -4739,7 +4742,15 @@ return;
                     HeroId.SunDeng => MoveId.WeaponUp,
                     _ => MoveId.Finisher
                 };
+                if (CourtActive && opp.DizzyTicks > 0 && f.Hero == HeroId.SunDeng)
+                    riposteMove = MoveId.Finisher;
                 StartMove(idx, f, riposteMove);
+                if (CourtActive)
+                {
+                    // Do not skip the startup, force a crit or guarantee contact.
+                    hudDirty = true;
+                    return;
+                }
                 f.RiposteArmed = true;
                 var rd = SF4HeroCatalog.FrameData(f.Hero, riposteMove, f.IsBeastForm, 0);
                 f.MoveAge = Mathf.Max(0, rd.startup - 5);
@@ -5720,6 +5731,7 @@ return;
             var data = SF4HeroCatalog.FrameData(f.Hero, move, f.IsBeastForm, chargeTicks);
             f.CurrentMove = move;
             f.MoveAge = 0;
+            if (CourtActive) { f.RiposteWindowTicks = f.ParryWindowTicks = 0; f.CatchTicks = 0; }
             f.MoveChargeTicks = chargeTicks;
             f.MoveConnected = false;
             f.MoveHitsLanded = 0;
@@ -5817,6 +5829,108 @@ return;
             ShowCallout("极限闪避 · 破绽！", 0.72f);
         }
 
+        private void StopCourtSwing(int side, int stun, float speed)
+        {
+            var f = fighters[side];
+            f.CurrentMove = MoveId.None;
+            f.MoveAge = f.MoveChargeTicks = f.MoveHitsLanded = 0;
+            f.QueuedNextCombo = f.MoveConnected = f.RiposteArmed = false;
+            f.IsManualGuarding = f.IsGuarding = false;
+            f.RiposteWindowTicks = f.ParryWindowTicks = f.CatchTicks = 0;
+            f.StunTicks = f.StunInitialTicks = stun;
+            f.Velocity = Vector3.right * (-f.Facing * speed);
+            riftImpactArmed[side] = false;
+            riftArmorCharges[side] = 0;
+            modernMoveScale[side] = 1f;
+            actionBuffers[side].ClearOneShots();
+            tempo[side].Pressure();
+            f.InjectWeaponDeflection(.86f, -f.Facing);
+        }
+
+        private bool TryLiveCrossing(in StrikeProbeResult a, in StrikeProbeResult b)
+        {
+            // Both techniques must be in active frames. Use the stage plane for
+            // shaft intersections, or the two confirmed simultaneous hit probes.
+            fighters[0].SampleCrossing(out var h0, out var t0);
+            fighters[1].SampleCrossing(out var h1, out var t1);
+            if ((t0 - h0).sqrMagnitude < .0001f || (t1 - h1).sqrMagnitude < .0001f) return false;
+            float depth = (h0.z + t0.z + h1.z + t1.z) * .25f;
+            h0.z = t0.z = h1.z = t1.z = depth;
+            float gap = SF4BladeClashDirector.SubFrameCapsuleSweepDistance(h0, t0, h0, t0, h1, t1, h1, t1, out var pt);
+            if (gap > .16f)
+            {
+                if (!a.valid || !b.valid) return false;
+                pt = (a.contactPt + b.contactPt) * .5f;
+            }
+            for (int side = 0; side < 2; side++)
+            {
+                StopCourtSwing(side, 6, 1.15f);
+                fighters[side].GuardMeter = Mathf.Max(1, fighters[side].GuardMeter - 48);
+            }
+            courtCrossings++;
+            hitStopTicks = 3;
+            hitStopAttackerIdx = -1;
+            vfxPool?.SpawnSparkImpact(pt, new Color(1.9f,2.1f,2.4f), 1.12f, .13f, heavy: false);
+            SF4NativeBridge.Instance?.EmitSound("blockClang",.90f,0f,1.12f);
+            SF4NativeBridge.Instance?.EmitHaptic(3,.64f);
+            ShowCallout("交锋",.32f);
+            hudDirty = true;
+            return true;
+        }
+
+        private void ResolveDeflection(int attacker, int defender, Vector3 pt, bool heavy, float pan)
+        {
+            var atk = fighters[attacker];
+            var def = fighters[defender];
+            bool assisted = def.CatchTicks > 0;
+            tempo[defender].Deflected(def.Hero, heavy, assisted, def.GuardMeter, atk.GuardMeter,
+                out int gain, out int damage, out int stun, out float push, out string label);
+            def.GuardMeter += gain;
+            atk.GuardMeter -= damage;
+            bool broken = atk.GuardMeter == 0;
+            StopCourtSwing(attacker, broken ? SF4CourtTempo.BreakTicks : stun, broken ? .4f : push);
+            if (defender == 0)
+            {
+                parryCountP1++;
+                courtDeflects++;
+                if (broken) courtBreaks++;
+            }
+            def.CatchTicks = def.ParryWindowTicks = def.ParryCooldownTicks = 0;
+            neutralDeflectArmed[defender] = fixedCounterArmed[defender] = false;
+            def.RiposteWindowTicks = SF4CourtTempo.ReplyTicks;
+            def.Energy = Mathf.Min(100, def.Energy + (assisted ? 10 : 18));
+            def.TriggerGuardImpactFlash();
+            def.SetImpactContact(pt,.54f);
+            def.InjectWeaponDeflection(.36f, -def.Facing);
+            BroadcastClothShockwave(pt, 8f);
+            hitStopAttackerIdx = -1;
+            hitStopTicks = broken ? 6 : 3;
+            if (broken)
+            {
+                atk.DizzyTicks = SF4CourtTempo.BreakTicks;
+                atk.GuardMeter = 420;
+                vfxPool?.SpawnGuardBreakShatter(pt,def.Facing);
+                SF4NativeBridge.Instance?.EmitSound("guardBreak",.96f,pan);
+            }
+            Color tint = SF4HeroCatalog.SignatureHdrColor(def.Hero)*1.4f;
+            if (def.Hero == HeroId.WuYong)
+                vfxPool?.SpawnSlashGash(pt,def.Facing>0f?-25f:25f,tint,1.2f,.1f,.13f);
+            else if (def.Hero == HeroId.XuXiao)
+                vfxPool?.SpawnGroundFissure(atk.transform.position,def.Facing,tint,1.12f,.30f);
+            else if (def.Hero == HeroId.SunDeng)
+                vfxPool?.SpawnStateRing(def.transform.position+Vector3.up*.09f,tint,.28f,1.28f,.20f);
+            else
+                vfxPool?.SpawnStateRing(pt,tint,.75f,.10f,.16f);
+            stageAtmosphere?.TriggerBladeWindImpulse(pt,def.Facing,.65f);
+            stageAtmosphere?.TriggerImpactLight(pt,new Color(1.45f,.92f,.44f),5f,.08f);
+            vfxPool?.SpawnParryBurst(pt);
+            SF4NativeBridge.Instance?.EmitSound("perfectParryRing",.96f,pan);
+            SF4NativeBridge.Instance?.EmitHaptic(3,broken ? 1f : .83f);
+            ShowCallout(label,.43f);
+            AddMartialStyle20(defender, MoveId.None, assisted ? 150 : 235, true);
+            hudDirty = true;
+        }
+
         private void ResolveStrikesSymmetric()
         {
             if (koSequenceActive || matchOver || AnyChoreographyActive) return;
@@ -5827,6 +5941,7 @@ return;
             ProbeStrikeHit(0, 1, out StrikeProbeResult p0);
             ProbeStrikeHit(1, 0, out StrikeProbeResult p1);
 
+            if (CourtActive && ActiveBlade(0) && ActiveBlade(1) && TryLiveCrossing(p0, p1)) return;
             if (p0.perchEvaded)
             {
                 fighters[1].Energy = Mathf.Min(100, fighters[1].Energy + 14);
@@ -6121,13 +6236,24 @@ return;
                 return false;
             }
 
+            // Resolve a timed defence only on a validated offensive contact.
+            // Throws already returned above. A low sweep still requires low defence.
+            if (CourtActive && def.CurrentMove == MoveId.None && def.StunTicks == 0 &&
+                def.DizzyTicks == 0 && def.KnockdownTicks == 0 && !data.IsThrow &&
+                (!data.isLow || def.IsCrouching) && (!data.isOverhead || !def.IsCrouching) &&
+                (CatchWindow(defIdx) || (def.IsGuarding && def.ParryWindowTicks > 0 && neutralDeflectArmed[defIdx])))
+            {
+                ResolveDeflection(atkIdx, defIdx, contactPt, heavy, pan);
+                return false;
+            }
+
             // Fixed Directional Skill-Counter (`→ + Guard` 迎刃识破) + One-Tap Neutral Tsushima Just-Deflect (`御`)!
             bool isSkillOrHeavyStrike = data.isShadowSkill || data.isPhase2Ultimate || heavy;
             bool fixedCounterHit = (!breaksBlockNow || (fixedCounterArmed[defIdx] && data.isShadowSkill && !data.IsThrow))
                 && def.IsGuarding && def.ParryWindowTicks > 0 && fixedCounterArmed[defIdx];
             bool neutralDeflectHit = !fixedCounterHit && !breaksBlockNow && !data.isPhase2Ultimate && !data.IsThrow
                 && def.IsGuarding && def.ParryWindowTicks > 0 && !fixedCounterArmed[defIdx];
-            if (fixedCounterHit || neutralDeflectHit)
+            if (!CourtActive && (fixedCounterHit || neutralDeflectHit))
             {
                 if (probe.isChain) propsDirector?.CancelChain(atkIdx);
                 bool wasFixedCounter = fixedCounterHit;
@@ -6238,6 +6364,12 @@ if (cornerWallSplat) breaksBlockNow = true;
                 int baseDrain = (data.move == MoveId.Heavy || data.move == MoveId.Finisher) ? 420
                     : (data.isPhase2Ultimate ? Mathf.Max(150, 680 / Mathf.Max(1, probe.allowedHits)) : (data.isShadowSkill ? 320 : 145));
                 int rawDrain = lowBlockedByCrouch ? 0 : baseDrain;
+                if (CourtActive)
+                {
+                    tempo[defIdx].Pressure();
+                    if (defIdx == 0) courtBlocks++;
+                    rawDrain = lowBlockedByCrouch ? 80 : heavy ? 285 : 160;
+                }
                 float crimsonEdgeMult = (atkIdx == 0 && HasPlayerRelic(RelicCrimsonEdge)) ? 1.50f : 1.0f;
                 float flameSynMult = (atkIdx == 0 && HasPlayerSynergy(SynergyFlame)) ? 1.35f : 1.0f;
                 float defMetaGuardScale = (defIdx == 0) ? (10000f / config.EffectivePlayerMetaGuardBps) : 1.0f;
@@ -6276,7 +6408,7 @@ if (cornerWallSplat) breaksBlockNow = true;
 
                 // Authentic Block Chip Damage (10% normal weapon / 22% shadow empowered / 0% crouch-low-block or Rift chip-immune, NEVER kills!)
                 bool chipImmune = defIdx == 0 && ((config.riftModifierMask & 4) != 0 || HasPlayerRelic(RelicSteelBastion) || HasPlayerRelic(RelicVampiricGuard));
-                int chipDmg = (lowBlockedByCrouch || data.IsKick || chipImmune)
+                int chipDmg = (CourtActive || lowBlockedByCrouch || data.IsKick || chipImmune)
                     ? 0
                     : Mathf.RoundToInt(data.damage * (atk.ShadowEmpowerTicks > 0 || data.isShadowSkill ? 0.22f : 0.10f));
                 if (chipDmg > 0 && def.Health > 1)
@@ -6284,7 +6416,7 @@ if (cornerWallSplat) breaksBlockNow = true;
 
                     def.Health = Mathf.Max(1, def.Health - chipDmg);
                 }
-                    if (burnoutTicks[defIdx] > 0 && def.Health > 1) { def.Health = Mathf.Max(1, def.Health - 25); }
+                    if (!CourtActive && burnoutTicks[defIdx] > 0 && def.Health > 1) { def.Health = Mathf.Max(1, def.Health - 25); }
                 if (defIdx == 0 && HasPlayerRelic(RelicVampiricGuard) && vampiricGuardCdTicks == 0 && def.GuardMeter > 0)
                 {
                     vampiricGuardCdTicks = 12;
@@ -6318,8 +6450,9 @@ if (cornerWallSplat) breaksBlockNow = true;
                     }
                     def.IsGuarding = false;
                     // GOTY Sprint 1: 1.10s Stagger Breakdown ("架势崩解") -> Heavy triggers Cinematic Deathblow (or defender Shadow Bursts out!)
+                    if (CourtActive && atkIdx == 0) courtBreaks++;
                     def.StunTicks = 66;
-                    TriggerBurnoutState(defIdx, def);
+                    if (!CourtActive) TriggerBurnoutState(defIdx, def);
                     def.StunInitialTicks = 66;
                     def.DizzyTicks = 66;
                     def.GuardMeter = 420;
@@ -6482,6 +6615,7 @@ if (cornerWallSplat) breaksBlockNow = true;
             bool triggerRiftExecution = !armorAbsorbed && !data.IsThrow && !data.isPhase2Ultimate
                 && (atk.RiposteArmed
                     || (def.DizzyTicks > 0 && (heavy || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isShadowSkill)));
+            if (CourtActive) { tempo[defIdx].Pressure(); def.RiposteWindowTicks = def.CatchTicks = 0; }
             if (triggerRiftExecution)
             {
                 bool wasPostureBroken = def.DizzyTicks > 0;
@@ -7788,8 +7922,14 @@ if (cornerWallSplat) breaksBlockNow = true;
                 return bladeClash20.BuildAIClashInput(config.aiDifficulty, (int)ai.Facing, ai.GuardMeter, combatRngState ^ (uint)simTickCount);
             }
 
+            if (CourtActive && !IsTrainingSandbox && ai.CurrentMove==MoveId.None && ai.StunTicks==0 &&
+                (ai.RiposteWindowTicks==19 || p1.DizzyTicks>24) && dist<1.84f && config.aiDifficulty>0)
+            {
+                outInp.weaponPressed = true;
+                return outInp;
+            }
             if (CourtActive && !IsTrainingSandbox && ai.CatchCooldown==0 && ai.CurrentMove==MoveId.None &&
-                bladeClash20.ReadyForBind && dist < 1.95f && ai.StunTicks==0 && ai.KnockdownTicks==0 &&
+                dist < 1.95f && ai.StunTicks==0 && ai.KnockdownTicks==0 &&
                 p1.CurrentMove!=MoveId.None && p1.MoveAge==5)
             {
                 // React to a visible tell, never to a buffered or hidden choice.

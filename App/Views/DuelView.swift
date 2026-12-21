@@ -5282,6 +5282,8 @@ struct DuelWeaponControls: UIViewRepresentable {
     private func updateUnityArenaReadiness(_ view: DuelSourceControlsView, hero: DuelGame.Hero, snap: DuelUnityHudSnapshot?) {
         let courtRules = snap?.courtRules ?? session.setup.usesCourtRules
         let catching = (snap?.catchP1 ?? 0) > 0
+        let replyTicks = courtRules ? min(24, max(0, snap?.replyP1 ?? 0)) : 0
+        let finisher = courtRules && (snap?.p2PostureBroken ?? false)
         let cooldown = max(0, snap?.catchCooldownP1 ?? 0)
         let tenths = (cooldown + 5) / 6
         let energy = snap?.p1Energy ?? 0
@@ -5306,6 +5308,8 @@ struct DuelWeaponControls: UIViewRepresentable {
         }
         mix(courtRules ? 1 : 0)
         mix(catching ? 1 : 0)
+        mix(replyTicks)
+        mix(finisher ? 1 : 0)
         mix(tenths)
         mix(1001) // Distinguish Unity mode from SceneKit mode
         switch hero {
@@ -5377,7 +5381,17 @@ struct DuelWeaponControls: UIViewRepresentable {
         var dynamicWeaponAccent: UIColor? = (shadowActive || beastForm) ? ultColor : nil
         var dynamicWeaponProgress: CGFloat = 1.0
         if !matchOver {
-            if iaidoPct > 0 {
+            if finisher {
+                dynamicWeaponBadge = "处决"
+                dynamicWeaponDesc = "敌方架势崩解，靠近按武器处决"
+                dynamicWeaponAccent = legionCrimsonGold
+            } else if replyTicks > 0 {
+                let art = DuelCourtArt.route(hero)
+                dynamicWeaponBadge = art.name
+                dynamicWeaponDesc = "弹反成功，按武器反击。\(art.name) · \(art.effect)"
+                dynamicWeaponAccent = shadowIceCyan
+                dynamicWeaponProgress = CGFloat(replyTicks) / 24
+            } else if iaidoPct > 0 {
                 dynamicWeaponBadge = iaidoPct >= 100 ? "居合满" : "居合"
                 dynamicWeaponDesc = iaidoPct >= 100 ? "松手释放居合破防暴击斩！" : "居合蓄力 \(iaidoPct)%"
                 dynamicWeaponAccent = iaidoPct >= 100 ? iaidoGold : throwAmber

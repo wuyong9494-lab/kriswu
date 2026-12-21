@@ -1,4 +1,7 @@
 import SwiftUI
+import UIKit
+import QuartzCore
+
 struct DuelHomeView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var music = DuelMusicLease(scene: .lobby)
@@ -1029,13 +1032,13 @@ private struct DuelLobbyViewportView: View {
                             .font(.system(size: tight ? 26 : 34, weight: .heavy, design: .serif))
                             .tracking(4)
                         Spacer(minLength: 0)
-                        Text(solo ? "拼刀演练" : "编队")
+                        Text(solo ? "弹刀演练" : "编队")
                             .font(.system(size: 13, weight: .medium, design: .serif))
                             .foregroundStyle(gold)
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(gold)
                     }
                     if solo {
-                        Text("\(signature.title)    \(signature.route)  ·  \(signature.reward)")
+                        Text("弹刀  ·  \(signature.title)    \(signature.reward)")
                             .font(.system(size: tight ? 13 : 15, weight: .medium, design: .serif))
                             .foregroundStyle(gold)
                             .accessibilityIdentifier("duel.lobby.signature")
@@ -1220,31 +1223,9 @@ private struct CourtBlade: Shape {
     }
 }
 
-private enum CourtReply: String, CaseIterable {
-    case press = "压", yield = "卸", strike = "撞"
-
-    var input: String {
-        switch self {
-        case .press: return "出刀"
-        case .yield: return "防守"
-        case .strike: return "踢击"
-        }
-    }
-
-    var beats: Self {
-        switch self {
-        case .press: return .yield
-        case .yield: return .strike
-        case .strike: return .press
-        }
-    }
-}
-
 private struct CourtSignature {
     let slot: Int
     let title: String
-    let first: CourtReply
-    let second: CourtReply
     let reward: String
 
     init(_ hero: DuelGame.Hero) {
@@ -1252,139 +1233,332 @@ private struct CourtSignature {
         case .wuYong:
             slot = 0
             title = "回锋"
-            first = .yield
-            second = .press
-            reward = "打断追击"
+            reward = "延长破绽，近身追击"
         case .gale:
             slot = 1
             title = "摧城"
-            first = .press
-            second = .strike
-            reward = "削减架势"
+            reward = "重挫对手架势"
         case .ember:
             slot = 2
             title = "游龙"
-            first = .strike
-            second = .yield
-            reward = "拉开回气"
+            reward = "回稳架势，击退对手"
         case .liu:
             slot = 3
             title = "擒刃"
-            first = .yield
-            second = .strike
-            reward = "贴身夺势"
+            reward = "贴身夺取架势"
         }
     }
 
-    var route: String { "\(first.rawValue) → \(second.rawValue)" }
+    var explanation: String {
+        "弹刀后约 400 毫秒内按「武器」使出「\(title)」，\(reward)。"
+    }
+
+    static let tactics = "敌人格挡时，进攻仍会消耗对手架势。破势后，主动按「武器」终结。「影」可接刃，时机更宽，落空会露出破绽。「远」可探步。"
 }
 
-private struct CourtDrill {
-    enum Result { case win, tie, loss }
-    private(set) var last: Result?
-    private(set) var wins = 0
-    private(set) var losses = 0
-    private(set) var turns = 0
-    var finished: Bool { wins == 2 || losses == 2 || turns == 3 }
+/// A single strike on the same monotonic time base as UITouch.timestamp.
+/// Timing is independent of SwiftUI updates, animation rate and display refresh.
+private struct CourtStrike {
+    enum Outcome { case approaching, hit, late, released, blocked, deflected, countered }
+    let start: TimeInterval
+    let impact: TimeInterval
+    let windowOpens: TimeInterval
+    let deadline: TimeInterval
+    private(set) var guardDown: TimeInterval?
+    private(set) var guardUp: TimeInterval?
+    private(set) var counter: TimeInterval?
 
-    func answer(for signature: CourtSignature) -> CourtReply { wins == 0 ? signature.first : signature.second }
+    init(start: TimeInterval, windup: TimeInterval, slow: Bool) {
+        let scale = slow ? 2.0 : 1.0
+        self.start = start
+        impact = start + windup * scale
+        windowOpens = impact - 7.0 / 60.0 * scale
+        deadline = impact + 24.0 / 60.0 * scale
+    }
 
-    mutating func play(_ move: CourtReply, for signature: CourtSignature) {
-        guard !finished else { return }
-        let opponent = answer(for: signature).beats
-        turns += 1
-        if move.beats == opponent {
-            wins += 1
-            last = .win
-        } else if move == opponent {
-            last = .tie
-        } else {
-            losses += 1
-            last = .loss
+    mutating func defend(_ down: Bool, at time: TimeInterval) {
+        guard time >= start && time <= deadline else { return }
+        if down {
+            // One press per strike. Repeated taps cannot refresh a mistimed guard.
+            if guardDown == nil { guardDown = time }
+        } else if let guardDown, time >= guardDown && guardUp == nil {
+            guardUp = time
+        }
+    }
+
+    mutating func attack(at time: TimeInterval) {
+        guard time <= deadline, outcome(at: time) == .deflected else { return }
+        counter = time
+    }
+
+    func outcome(at time: TimeInterval) -> Outcome {
+        guard time >= impact else { return .approaching }
+        guard let guardDown else { return .hit }
+        if guardDown > impact { return .late }
+        if guardDown >= windowOpens { return counter == nil ? .deflected : .countered }
+        return (guardUp ?? .infinity) >= impact ? .blocked : .released
+    }
+
+    func feedback(at time: TimeInterval, title: String) -> String {
+        let ms = Int((abs((guardDown ?? impact) - impact) * 1000).rounded())
+        let lead = ms == 0 ? "正中" : "提前 \(ms) 毫秒"
+        switch outcome(at: time) {
+        case .approaching:
+            if let guardDown {
+                if guardDown >= windowOpens { return "迎刀" }
+                return guardUp == nil ? "按住防守，等刀落下" : "松手过早"
+            }
+            return time < windowOpens ? "看准金线" : "防守"
+        case .hit: return time < deadline ? "来刀已至" : "未防守，再试一次"
+        case .late: return "未挡住  ·  晚了 \(max(1, ms)) 毫秒"
+        case .released: return "过早松手  ·  \(lead)按下"
+        case .blocked: return "格挡  ·  \(lead)，再晚些按"
+        case .deflected:
+            return time < deadline ? "弹刀  ·  按武器反击" : "弹刀  ·  \(lead)"
+        case .countered:
+            let delay = Int((((counter ?? impact) - impact) * 1000).rounded())
+            return "\(title)  ·  \(lead)弹刀，\(delay) 毫秒反击"
         }
     }
 }
 
-/// A short, untimed counter-reading lesson. This never sends a battle input,
-/// touches stored progress or awards any currency.
+/// Capture the down edge, including taps released before contact. A SwiftUI
+/// Button normally fires on release and would misjudge a held guard.
+private struct CourtTouchPad: UIViewRepresentable {
+    let title: String
+    let identifier: String
+    let onTouch: (Bool, TimeInterval) -> Void
+
+    final class Pad: UIControl {
+        var onTouch: ((Bool, TimeInterval) -> Void)?
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            onTouch?(true, touch.timestamp)
+            return true
+        }
+
+        override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+            onTouch?(false, touch?.timestamp ?? CACurrentMediaTime())
+        }
+
+        override func cancelTracking(with event: UIEvent?) {
+            onTouch?(false, event?.timestamp ?? CACurrentMediaTime())
+        }
+
+        override func accessibilityActivate() -> Bool {
+            let now = CACurrentMediaTime()
+            onTouch?(true, now)
+            onTouch?(false, now)
+            return true
+        }
+    }
+
+    func makeUIView(context: Context) -> Pad {
+        let pad = Pad()
+        pad.isAccessibilityElement = true
+        pad.accessibilityTraits = .button
+        return pad
+    }
+
+    func updateUIView(_ pad: Pad, context: Context) {
+        pad.accessibilityLabel = title
+        pad.accessibilityIdentifier = identifier
+        pad.onTouch = onTouch
+    }
+}
+
 private struct CourtLesson: View {
     let hero: DuelGame.Hero
     let dismiss: () -> Void
-    @State private var round = CourtDrill()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var strike: CourtStrike?
+    @State private var running = false
+    @State private var slow = UIAccessibility.isVoiceOverRunning
+    @AccessibilityFocusState private var focusedPad: String?
     private var signature: CourtSignature { CourtSignature(hero) }
-    private var wins: Int { round.wins }
-    private var finished: Bool { round.finished }
-    private var answer: CourtReply { round.answer(for: signature) }
     private let gold = Color(red: 0.95, green: 0.8, blue: 0.54)
+    private let jade = Color(red: 0.56, green: 0.9, blue: 0.79)
+    private let ink = Color(red: 0.026, green: 0.066, blue: 0.076)
 
-    private func respond(_ move: CourtReply) {
-        guard !finished else { return }
-        round.play(move, for: signature)
-        DuelHapticsEngine.shared.play(.uiTick)
+    private func start() {
+        strike = CourtStrike(start: CACurrentMediaTime(), windup: .random(in: 1.16...1.62), slow: slow)
+        running = true
     }
 
-    private var prompt: String {
-        if finished {
-            return wins == 2 ? "「\(signature.title)」生效，\(signature.reward)" : "再来一轮，试试 \(signature.route)"
-        }
-        if round.last == .loss { return "这一拍失手了。用「\(answer.rawValue)」克「\(answer.beats.rawValue)」。" }
-        if round.last == .tie { return "同招相持。下一拍试试「\(answer.rawValue)」。" }
-        return "对手出「\(answer.beats.rawValue)」，你怎么接？"
+    private func reset() {
+        strike = nil
+        running = false
+    }
+
+    private func trackStrike() async {
+        guard let attempt = strike else { return }
+        if UIAccessibility.isVoiceOverRunning { focusedPad = "guard" }
+        do {
+            // A light warning affords reaction time even with Reduce Motion.
+            let warning = attempt.windowOpens - (slow ? 0.25 : 0.13)
+            try await waitUntil(warning)
+            guard strike?.start == attempt.start else { return }
+            DuelHapticsEngine.shared.play(.uiTick)
+            try await waitUntil(attempt.impact)
+            guard let current = strike, current.start == attempt.start else { return }
+            switch current.outcome(at: attempt.impact) {
+            case .deflected, .countered:
+                DuelHapticsEngine.shared.play(.perfectParry)
+                if UIAccessibility.isVoiceOverRunning { focusedPad = "weapon" }
+            case .blocked: DuelHapticsEngine.shared.play(.blockParry)
+            default: DuelHapticsEngine.shared.play(.lightTap)
+            }
+            try await waitUntil(attempt.deadline)
+            guard let result = strike, result.start == attempt.start else { return }
+            running = false
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement,
+                                     argument: result.feedback(at: result.deadline, title: signature.title))
+            }
+        } catch { /* Leaving the lesson or restarting cancels the old cue. */ }
+    }
+
+    private func waitUntil(_ target: TimeInterval) async throws {
+        let seconds = max(0, target - CACurrentMediaTime())
+        try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 15) {
-                    HStack {
-                        Text("\(hero.name) · \(signature.title)    \(signature.route)")
-                            .font(.system(.headline, design: .serif))
-                        Spacer()
-                        Text("\(wins) / 2 胜").monospacedDigit()
-                    }
-                    .foregroundStyle(gold)
-                    Text(prompt).font(.system(.title3, design: .serif).bold())
-                        .multilineTextAlignment(.center)
-                        .accessibilityAddTraits(.updatesFrequently)
-                    if finished {
-                        Button("重新演练") { round = CourtDrill() }
-                            .frame(minHeight: 56).buttonStyle(.borderedProminent)
-                    } else {
-                        HStack(spacing: 12) {
-                            ForEach(CourtReply.allCases, id: \.self) { move in
-                                Button { respond(move) } label: {
-                                    VStack(spacing: 4) {
-                                        Text(move.rawValue).font(.system(.title, design: .serif).bold())
-                                        Text(move.input).font(.subheadline)
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 76)
-                                    .background(gold.opacity(0.09))
-                                    .overlay(Rectangle().stroke(gold.opacity(0.55), lineWidth: 0.8))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("duel.lesson.\(move.rawValue)")
-                            }
-                        }
-                    }
-                    Text("压克卸　·　卸克撞　·　撞克压")
-                        .foregroundStyle(gold)
-                    Text("两刃相交，最多拼三拍。先胜两拍破势，按顺序赢下指定的两拍可触发专技，中间可以隔一拍。这里不限时，实战要踩准节拍。")
-                        .font(.callout).lineSpacing(4).foregroundStyle(.secondary)
+            VStack(spacing: 7) {
+                Text(slow ? "慢练  ·  落刀前 233 毫秒内按防守" : "实速  ·  落刀前 117 毫秒内按防守")
+                    .font(.subheadline).foregroundStyle(gold)
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !running)) { _ in
+                    readout(at: CACurrentMediaTime())
                 }
-                .padding(.horizontal, 22).padding(.vertical, 14)
-                .frame(maxWidth: 650)
+                controls
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(reduceMotion || UIAccessibility.isVoiceOverRunning
+                             ? "轻震后稍等一瞬，按「防守」弹刀。提前按住只能格挡，松手过早会中招。"
+                             : "刀锋滑入金色区间时按「防守」弹刀。提前按住只能格挡，松手过早会中招。")
+                        Text("\(hero.name)  ·  \(signature.explanation)").foregroundStyle(jade)
+                        Text(CourtSignature.tactics)
+                        Text("慢练只在这里放慢来刀，弹刀与反击时间窗均加倍。").foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 7)
+                }
             }
-            .frame(maxWidth: .infinity)
-            .background(Color(red: 0.026, green: 0.066, blue: 0.076).ignoresSafeArea())
-            .navigationTitle("拼刀演练")
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .frame(maxWidth: 660)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ink.ignoresSafeArea())
+            .navigationTitle("弹刀演练")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", action: dismiss)
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(slow ? "切至实速" : "切至慢练") {
+                        reset()
+                        slow.toggle()
+                    }
+                    .accessibilityIdentifier("duel.lesson.speed")
                 }
+                ToolbarItem(placement: .confirmationAction) { Button("完成", action: dismiss) }
             }
         }
         .preferredColorScheme(.dark)
+        .task(id: strike?.start) { await trackStrike() }
+        .onChange(of: scenePhase) { if $0 != .active { reset() } }
+    }
+
+    private func readout(at now: TimeInterval) -> some View {
+        let preview = CourtStrike(start: 0, windup: 1.4, slow: slow)
+        let attempt = strike ?? preview
+        let instant = strike == nil ? preview.start : (running ? now : attempt.deadline)
+        let result = attempt.outcome(at: instant)
+        let success = result == .deflected || result == .countered
+        let text = strike == nil ? "开练后，每次迎一刀" : attempt.feedback(at: instant, title: signature.title)
+        return VStack(spacing: 5) {
+            Text(text)
+                .font(.system(size: 20, weight: .bold, design: .serif))
+                .lineLimit(1).minimumScaleFactor(0.62).monospacedDigit()
+                .foregroundStyle(success ? jade : .white)
+                .accessibilityIdentifier("duel.lesson.result")
+            meter(attempt, now: instant, success: success)
+        }
+    }
+
+    private func meter(_ attempt: CourtStrike, now: TimeInterval, success: Bool) -> some View {
+        GeometryReader { proxy in
+            let width = max(0, proxy.size.width - 12)
+            let duration = attempt.deadline - attempt.start
+            let hit = width * CGFloat((attempt.impact - attempt.start) / duration)
+            let open = width * CGFloat((attempt.windowOpens - attempt.start) / duration)
+            let position = width * CGFloat(min(1, max(0, (now - attempt.start) / duration)))
+            let inWindow = now >= attempt.windowOpens && now <= attempt.impact
+            ZStack(alignment: .leading) {
+                Rectangle().fill(.white.opacity(0.18)).frame(height: 2)
+                Rectangle().fill(gold.opacity(inWindow ? 1 : 0.54))
+                    .frame(width: hit - open, height: 11).offset(x: open)
+                Rectangle().fill(jade.opacity(success ? 0.65 : 0.12))
+                    .frame(width: width - hit, height: 6).offset(x: hit)
+                Rectangle().fill(.white).frame(width: 2, height: 26).offset(x: hit - 1)
+                if !reduceMotion {
+                    Rectangle().fill(success ? jade : .white)
+                        .frame(width: 8, height: 8).rotationEffect(.degrees(45))
+                        .shadow(color: gold, radius: 4)
+                        .offset(x: (success ? position : min(position, hit)) - 4)
+                }
+                if let pressed = attempt.guardDown {
+                    let x = width * CGFloat((pressed - attempt.start) / duration)
+                    Rectangle().fill(success ? jade : gold)
+                        .frame(width: 3, height: 19).offset(x: x - 1.5)
+                }
+            }
+            .frame(width: width, height: 26)
+            .padding(.horizontal, 6)
+        }
+        .frame(height: 26)
+        .accessibilityHidden(true)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            Button(action: start) {
+                Text(strike == nil ? "开练" : "再来")
+                    .frame(minWidth: 70, minHeight: 50)
+                    .background(gold, in: CourtBlade())
+                    .foregroundStyle(ink)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("duel.lesson.start")
+            pad("防守", id: "guard", active: running && strike?.guardDown != nil && strike?.guardUp == nil) { down, time in
+                strike?.defend(down, at: time)
+            }
+            pad("武器", id: "weapon", active: strike?.counter != nil) { down, time in
+                guard down, strike?.counter == nil else { return }
+                strike?.attack(at: time)
+                if strike?.counter != nil { DuelHapticsEngine.shared.play(.katanaSharp) }
+            }
+        }
+        .font(.system(size: 18, weight: .semibold, design: .serif))
+    }
+
+    private func pad(_ title: String, id: String, active: Bool,
+                     onTouch: @escaping (Bool, TimeInterval) -> Void) -> some View {
+        Text(title)
+            .foregroundStyle(active ? jade : gold)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background((active ? jade : gold).opacity(active ? 0.2 : 0.07))
+            .overlay(Rectangle().stroke(active ? jade : gold.opacity(0.65), lineWidth: 1))
+            .accessibilityHidden(true)
+            .overlay {
+                CourtTouchPad(title: title, identifier: "duel.lesson.\(id)", onTouch: onTouch)
+                    .accessibilityFocused($focusedPad, equals: id)
+            }
+            .accessibilityHidden(!running)
+            .allowsHitTesting(running)
+            .opacity(running ? 1 : 0.62)
     }
 }
 
@@ -1909,10 +2083,10 @@ private struct DuelLobbySkillHelpView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(usesOriginalWeapons ?
                  "摇杆移动，后拉防御。" :
-                 "单挑时两刃相交，出刀压刃、防守卸力、踢击柄撞。压克卸、卸克撞、撞克压。")
+                 "来刀命中前轻按「防守」弹刀，提前按住则格挡。" + CourtSignature.tactics)
                 .foregroundStyle(.white.opacity(0.78))
             Text(usesOriginalWeapons ?
-                 (catalogIdentity?.intendedIdentity(for: hero)?.skillHelp ?? "人物就绪后显示招式说明。") : "\(CourtSignature(hero).title)　\(CourtSignature(hero).route)　\(CourtSignature(hero).reward)")
+                 (catalogIdentity?.intendedIdentity(for: hero)?.skillHelp ?? "人物就绪后显示招式说明。") : CourtSignature(hero).explanation)
                 .foregroundStyle(.white.opacity(0.68))
                 .accessibilityIdentifier("duel.skillHelp")
         }

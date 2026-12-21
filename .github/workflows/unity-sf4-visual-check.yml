@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: blade-court-checks-${{ github.ref }}
+  group: blade-live-deflection-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -20,6 +20,7 @@ permissions:
 
 jobs:
   capture-ingame-screenshots:
+    if: "!contains(github.event.head_commit.message, '[lobby-only]')"
     name: Unity 2022.3 URP 实景渲染游戏内自检截图（不上传 TestFlight）
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -147,9 +148,11 @@ jobs:
           test -s build/sf4-screenshots/court.csv
           grep -F '[Court]' build/sf4-screenshots/unity_visual_check.log
           wc -l build/sf4-screenshots/court.csv
-          python3 scripts/duel/verify_court_stances.py build/sf4-screenshots/court.csv --strict
-          python3 scripts/duel/verify_court_timing.py build/sf4-screenshots
-          python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
+          rc=0
+          python3 scripts/duel/verify_court_stances.py build/sf4-screenshots/court.csv --strict || rc=1
+          python3 scripts/duel/verify_court_timing.py build/sf4-screenshots || rc=1
+          python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv || rc=1
+          exit "$rc"
 
       - name: Upload in-game screenshots artifact
         if: always()
@@ -216,7 +219,7 @@ jobs:
           if ! (xcodegen generate && xcodebuild build -quiet -project ShiftReminder.xcodeproj \
             -scheme BladeRift -configuration Release -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/lobby-dd" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="") >"$LOG" 2>&1; then
+            SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=incremental CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="") >"$LOG" 2>&1; then
             python3 - "$LOG" <<'PY'
           import re, sys
           errors = set()

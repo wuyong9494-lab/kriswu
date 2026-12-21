@@ -130,7 +130,7 @@ namespace BladeRift.SF4
             public int clashWinsP1, clashWinsP2;
             public bool clashLocked;
             public bool courtRules;
-            public int clashLastP1, clashLastP2, clashReadP1, clashReadP2;
+            public int deflectP1, blockP1, breakP1, replyP1;
             public int catchP1, catchCooldownP1;
             public int p1StyleGrade;
             public int p1StylePoints;

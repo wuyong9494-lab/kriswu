@@ -113,38 +113,39 @@ struct DuelLiveMartialStyleSealOverlay: View {
     }
 }
 
-// Matches SF4BladeClashDirector.SignatureRoute. Only resolved inputs may appear in the HUD.
+// The engine owns the timing and decides which fighter actually deflected.
 struct DuelCourtArt {
     let name: String
-    let opener: Int
-    let finish: Int
     let effect: String
 
     static func route(_ hero: DuelGame.Hero) -> DuelCourtArt {
         switch hero {
-        case .wuYong: return .init(name: "回锋", opener: 2, finish: 1, effect: "延长硬直，贴身追斩")
-        case .gale:   return .init(name: "摧城", opener: 1, finish: 3, effect: "崩架，额外削去敌方架势")
-        case .ember:  return .init(name: "游龙", opener: 3, finish: 2, effect: "推开对手，回复架势")
-        case .liu:    return .init(name: "擒刃", opener: 2, finish: 3, effect: "贴身夺取对手架势")
+        case .wuYong: return .init(name: "回锋", effect: "对手硬直更久，贴身追斩")
+        case .gale:   return .init(name: "摧城", effect: "额外削去对手架势")
+        case .ember:  return .init(name: "游龙", effect: "推开对手，回复自身架势")
+        case .liu:    return .init(name: "擒刃", effect: "贴身夺取对手架势")
         }
     }
 
-    static func mark(_ choice: Int) -> String {
-        switch choice {
-        case 1: return "压"
-        case 2: return "卸"
-        case 3: return "撞"
-        default: return "空"
+    func coaching(deflects: Int, blocks: Int, breaks: Int) -> String {
+        if deflects == 0 {
+            return blocks == 0
+                ? "下一局看对手的肩膀，刀刃快碰到你时点一下御。"
+                : "你已挡住进攻。试着在落刃前点一次御，连点会缩短弹反时机。"
         }
+        if breaks == 0 {
+            return "弹反后 0.4 秒内按武器反击。「\(name)」· \(effect)。"
+        }
+        if blocks > deflects {
+            return "敌人收招时长按御，加快架势恢复。血量越低，恢复越慢。"
+        }
+        return "已破敌架势 \(breaks) 次。看见敌方崩架，靠近按武器处决。"
     }
-
-    var sequence: String { Self.mark(opener) + "→" + Self.mark(finish) }
 }
 
+// Legacy clash mode only. Court play continues in real time on the ordinary controls.
 struct DuelLiveClashBindPromptBanner: View {
     let snap: DuelUnityHudSnapshot
-    let hero: DuelGame.Hero
-    let opponent: DuelGame.Hero
     let onHeavy: () -> Void
     let onDeflect: () -> Void
     let onKick: () -> Void
@@ -157,30 +158,24 @@ struct DuelLiveClashBindPromptBanner: View {
     private let jade = Color(red: 0.52, green: 0.93, blue: 0.83)
     private let vermilion = Color(red: 1, green: 0.64, blue: 0.52)
 
-    // A missed opener leaves the ordinary win available. A draw preserves the route.
-    private var read: String {
-        let art = DuelCourtArt.route(hero)
-        let rival = DuelCourtArt.route(opponent)
-        let beat = elapsed / 12 + 1
-        let danger = snap.courtRules && snap.clashReadP2 == rival.opener
-        let prefix = danger ? "防敌" + DuelCourtArt.mark(rival.finish) : "第\(beat)拍"
-        guard snap.courtRules else { return "听锋   " + prefix }
-        if snap.clashReadP1 == art.opener {
-            return prefix + "   " + art.name + " · " + DuelCourtArt.mark(art.finish)
+    private func mark(_ choice: Int) -> String {
+        switch choice {
+        case 1: return "压"
+        case 2: return "卸"
+        case 3: return "撞"
+        default: return "空"
         }
-        if snap.clashReadP1 != 0 || beat == 3 { return prefix + "   争胜" }
-        return prefix + "   " + art.name + " " + art.sequence
     }
 
     var body: some View {
         VStack(spacing: 5) {
             HStack(spacing: 4) {
-                Text("我 \(snap.clashWinsP1)" + (elapsed >= 12 ? "  上拍" + DuelCourtArt.mark(snap.clashLastP1) : ""))
+                Text("我 \(snap.clashWinsP1)")
                     .foregroundStyle(jade)
                 Spacer(minLength: 1)
-                Text(read).font(.system(size: 14, weight: .black, design: .serif)).foregroundStyle(gold)
+                Text("听锋   第\(elapsed / 12 + 1)拍").font(.system(size: 14, weight: .black, design: .serif)).foregroundStyle(gold)
                 Spacer(minLength: 1)
-                Text((elapsed >= 12 ? "上拍" + DuelCourtArt.mark(snap.clashLastP2) + "  " : "") + "\(snap.clashWinsP2) 敌")
+                Text("\(snap.clashWinsP2) 敌")
                     .foregroundStyle(vermilion)
             }
             .font(.system(size: 12, weight: .bold))
@@ -222,10 +217,8 @@ struct DuelLiveClashBindPromptBanner: View {
 
     private func option(_ choice: Int, color: Color, action: @escaping () -> Void) -> some View {
         let blocked = choice == 1 && snap.p1Guard < 220
-        let title = DuelCourtArt.mark(choice)
-        let hint = blocked ? "势不足" : "克" + DuelCourtArt.mark(choice % 3 + 1)
-        let art = DuelCourtArt.route(hero)
-        let finish = snap.courtRules && snap.clashReadP1 == art.opener && art.finish == choice && !blocked
+        let title = mark(choice)
+        let hint = blocked ? "势不足" : "克" + mark(choice % 3 + 1)
         return Button {
             DuelHapticsEngine.shared.play(.uiTick, intensity: 0.85)
             action()
@@ -235,8 +228,8 @@ struct DuelLiveClashBindPromptBanner: View {
                 Text(hint).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
             }
             .frame(width: 102, height: 42)
-            .background(color.opacity(finish ? 0.32 : 0.11), in: RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(color.opacity(finish ? 1 : 0.62), lineWidth: finish ? 2 : 0.8))
+            .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(color.opacity(0.62), lineWidth: 0.8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -346,8 +339,16 @@ struct DuelNextGen20HubSheet: View {
                     default: Duel20ForgeSection()
                     }
                     if activeTab == 0 {
-                        DisclosureGroup("听锋拼刀 · 出招与胜负") {
-                            Text("单人对决中，远程键改为探步。点按或前＋远程可前冲，后＋远程可后撤。挥刀相交或在敌刃将至时按影接刃，进入拼刀。普通接刃不耗能，满气时按上＋影可耗尽影能延长接刃时间。每拍金线合拢时按一次，压克卸、卸克撞、撞克压。准点有利，连用同招减力。先胜两拍或三拍后胜数多者破势。按顺序赢下两拍可施展绝技，中间平或负仍可接续。吴庸卸→压回锋，徐骁压→撞摧城，孙登撞→卸游龙，刘泉纬卸→撞擒刃。")
+                        DisclosureGroup("拼刀 · 弹反与架势") {
+                            Text("""
+                            看准落刃，轻点御弹反。按下后约 0.12 秒内可弹反，连点会缩短这个时间。长按御可格挡。双方同时挥刀会交锋弹开。
+
+                            弹反后 0.4 秒内按武器反击。吴庸「回锋」延长硬直，徐骁「摧城」额外削减敌方架势，孙登「游龙」推敌回势，刘泉纬「擒刃」贴身夺势。敌人崩架时，靠近按武器处决。
+
+                            脱离压制后，长按御能更快恢复架势。血量越低，恢复越慢。按影接刃的时机更宽，但落空会露出破绽。满气按上＋影可耗尽影能延长接刃时间。
+
+                            远程键用来探步。点按或前＋远程可前冲，后＋远程可后撤。
+                            """)
                                 .font(.footnote).padding(.top, 6)
                         }
                         .padding(.horizontal)

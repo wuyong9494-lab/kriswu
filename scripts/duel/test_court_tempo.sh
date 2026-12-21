@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the production C# bind resolver with Mono. Set MONO_ROOT for a custom Mono install.
+# Runs the production C# deflection rules with Mono. Set MONO_ROOT for a custom Mono install.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 src="$here/../../UnityDuelArena/Assets/Scripts"
@@ -20,5 +20,5 @@ fi
     printf '}\n'
 } > "$scratch/Types.cs"
 "${compiler[@]}" -langversion:latest -out:"$scratch/ClashTests.exe" \
-    "$src/Combat/SF4BladeClashDirector.cs" "$scratch/Types.cs" "$here/BladeClashRouteTests.cs"
+    "$src/Combat/SF4CourtTempo.cs" "$scratch/Types.cs" "$here/CourtTempoTests.cs"
 "${runtime[@]}" "$scratch/ClashTests.exe"

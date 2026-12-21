@@ -1,74 +1,181 @@
 #!/usr/bin/env python3
-"""Run on the output folder of CaptureCourt. No Unity or third party dependencies."""
+"""Verify fixed-tick CaptureCourt traces. No Unity or third-party dependencies."""
 import csv
+import math
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-heroes = {"WuYong":33, "XuXiao":26, "SunDeng":22, "LiuQuanwei":26}
+# Jab startup/active ticks and the distinct response to a successful deflection.
+heroes = {"WuYong": (10, 6, "Heavy"), "XuXiao": (14, 8, "Finisher"),
+          "SunDeng": (12, 6, "WeaponUp"), "LiuQuanwei": (9, 6, "Finisher")}
 attacks = "jab heavy up down forward back kick kickF kickB kickU kickD".split()
+events = ("deflects", "blocks", "breaks", "crossings")
+distances = (1.05, 1.30, 1.55, 1.80, 2.05, 4.0)
+
+
+def read_traces(path):
+    sets = defaultdict(list)
+    with path.open() as src:
+        for row in csv.DictReader(src):
+            for k, v in row.items():
+                if k not in ("hero", "test", "source", "shot", "move", "othermove"):
+                    row[k] = float(v) if "." in v else int(v)
+                    if not math.isfinite(row[k]):
+                        raise ValueError(f"{path}: invalid {k}={v}")
+            sets[row["side"], row["test"], row["gap"]].append(row)
+    return sets
+
+
+def measure(rows, key, check):
+    """Allow source limits and hitstop, never accelerated playback or skipped ticks."""
+    samples, speed, freezes = 0, 0, 0
+    for a, b in zip(rows, rows[1:]):
+        if a["move"] == "None" or a["move"] != b["move"] or a["source"] != b["source"]:
+            continue
+        elapsed = b["age"] - a["age"]
+        delta = 60 * (b["seconds"] - a["seconds"])
+        speed = max(speed, delta)
+        check(elapsed in (0, 1) and -.0002 <= delta <= elapsed + .0002,
+              (key, a["t"], a["move"], elapsed, round(delta, 4)))
+        if elapsed == 1 and delta < .0002:
+            freezes += 1
+        if .9998 <= delta <= 1.0002:
+            samples += 1
+    check(samples > 1, key+" no natural-speed samples")
+    return samples, speed, freezes
+
+
+def timing(sets, side, check):
+    samples, speed, freezes = 0, 0, 0
+    for key in attacks:
+        rows = sets[side, key, 1.62]
+        check(len(rows) == 80, key+" incomplete")
+        check(any(r["move"] != "None" for r in rows), key+" did not start")
+        count, peak, stopped = measure(rows, key, check)
+        samples += count
+        speed = max(speed, peak)
+        freezes += stopped
+    for key, wanted in (("probe", "DashForward"), ("retreat", "DashBack")):
+        rows = sets[side, key, 1.62]
+        check(len(rows) == 80 and any(r["move"] == wanted for r in rows), key+" wrong step")
+    for key, length in (("miss", 15), ("full", 26)):
+        rows = sets[side, key, 4.]
+        check(len(rows) == 80, key+" incomplete")
+        check(all(r["held"] == max(0, length-r["t"]) for r in rows), key+" duration")
+        check(all(r["cooldown"] == max(0, 65-r["t"]) for r in rows), key+" cooldown")
+        check(all(r["move"] == "None" for r in rows), key+" phantom action")
+    return samples, round(speed, 5), freezes
+
+
+def exchanges(sets, hero, side, check):
+    startup, active, response = heroes[hero]
+    enemy, enemy_active, _ = heroes["SunDeng" if hero == "XuXiao" else "XuXiao"]
+    crossed = []
+    damage = 0
+    for key, gap in ([(k, 1.3) for k in ("open", "tap", "shadow", "block", "reply", "break")]
+                     + [("shadow", 4.)] + [("cross", g) for g in distances]):
+        rows = sets[side, key, gap]
+        attack = max(0, startup-enemy) if key == "cross" else 16 if key == "block" else 0
+        live = attack + enemy
+        near = gap < 4
+
+        def require(ok, reason):
+            check(ok, (key, gap, reason))
+
+        require(len(rows) == live + (60 if key == "reply" else 22), "incomplete exchange")
+        if len(rows) <= live:
+            continue
+        first, last = rows[0], rows[-1]
+        require(first["face"] == side, "wrong facing")
+        require([r["t"] for r in rows if r["otherIn"]] == [attack], "expected one opposing jab")
+        require(rows[attack]["othermove"] == "Jab", "jab failed to launch")
+        require(rows[live-1]["otherage"] == enemy-1, "unexpected incoming startup")
+        if key == "block":
+            require(all(r["guardIn"] for r in rows), "lost guard")
+        if key in ("tap", "break", "reply"):
+            require([r["t"] for r in rows if r["guardIn"]] == [live-3], "not a single timely tap")
+        if key == "shadow":
+            require([r["t"] for r in rows if r["shadowIn"]] == [live-6], "wrong shadow input")
+            require(rows[live-6]["held"] == 15 and rows[live-1]["held"] == 10, "catch not armed")
+        if key == "cross":
+            require([r["t"] for r in rows if r["weaponIn"]] == [live-startup], "unsynchronized swing")
+            require(rows[live-1]["move"] == "Jab" and rows[live-1]["age"] == startup-1,
+                    "jab not synchronized")
+        # Both blades must be in the active part of their swings to cross.
+        # Some separations only produce a body hit, or miss altogether.
+        contact = next((r for r in rows if any(r[k] for k in events)), None)
+        crossing = key == "cross" and near and contact is not None
+        parry = key in ("tap", "shadow", "break", "reply") and near
+        expected = (int(parry), int(key == "block"), int(key == "break"), int(crossing))
+        actual = tuple(last[k] for k in events)
+        require(actual == expected, ("event counts", actual, expected))
+        if key == "open":
+            require(last["hp"] < first["hp"], "unguarded control did not take a hit")
+        if key != "open" and (key != "cross" or crossing or not near):
+            require(last["hp"] == first["hp"], "unexpected P1 damage")
+            if key != "reply":
+                require(last["otherhp"] == first["otherhp"], "unexpected P2 damage")
+        if not contact:
+            continue
+        window = min(active, enemy_active) if key == "cross" else enemy_active
+        require(live <= contact["t"] < live + window, ("not on contact", contact["t"], live))
+        require(contact["otherhp"] == first["otherhp"], "free counter damage")
+        if crossing:
+            crossed.append(gap)
+            require(contact["myguard"] < first["myguard"] and contact["guard"] < first["guard"],
+                    "clash did not cost both fighters posture")
+            require(last["stun"] == last["stop"] == 0, "clash did not release")
+        if key == "block":
+            require(contact["myguard"] < first["myguard"], "guard held at no posture cost")
+            require(contact["riposte"] == 0, "held guard awarded a riposte")
+        if parry:
+            require(contact["riposte"] == 24, "wrong response window")
+            if key != "break":
+                require(contact["guard"] < first["guard"], "opponent lost no posture")
+        if key == "break":
+            # A broken opponent starts the dizzy period with a fresh partial bar.
+            require(first["guard"] == 25 and contact["dizzy"] == 66, "no posture opening")
+        if key == "reply":
+            inputs = [r for r in rows if r["weaponIn"]]
+            require(len(inputs) == 1 and inputs[0]["t"] > contact["t"], "not one weapon response")
+            action = next((r for r in rows if r["move"] != "None"), None)
+            require(action and action["move"] == response and action["age"] == 0
+                    and action["riposte"] == 0, "wrong or accelerated response")
+            measure(rows, key, require)
+            damage = first["otherhp"] - last["otherhp"]
+    check(bool(crossed), "no real-time crossing")
+    return crossed, damage
 
 
 def audit(root):
-    errors, history, log = [], {}, []
-    for hero, stun in heroes.items():
-        sets = defaultdict(list)
-        with (root / ("round_" + hero + ".csv")).open() as src:
-            for row in csv.DictReader(src):
-                sets[int(row["side"]), row["test"], float(row["gap"])].append(row)
-        for side in [1, -1]:
+    errors, log = [], []
+    for hero in heroes:
+        sets = read_traces(root / ("round_" + hero + ".csv"))
+        for side in (1, -1):
             def check(ok, reason):
                 if not ok:
                     errors.append((hero, side, reason))
-            successes = []
-            samples, speed, freezes = 0, 0, 0
-            for key in attacks:
-                rows = sets[side,key,1.62]
-                check(len(rows)==80, key+" incomplete")
-                check(any(r["move"]!="None" for r in rows), key+" did not start")
-                measured = 0
-                for a,b in zip(rows, rows[1:]):
-                    if a["move"]=="None" or a["move"]!=b["move"] or a["source"]!=b["source"]:
-                        continue
-                    elapsed = int(b["age"])-int(a["age"])
-                    if elapsed < 0: continue
-                    delta = 60*(float(b["seconds"])-float(a["seconds"]))
-                    speed = max(speed,delta)
-                    if delta < -.0002 or delta > elapsed+.0002:
-                        check(False,(key,a["t"],a["move"],elapsed,round(delta,4)))
-                    if elapsed==1 and delta<.0002:
-                        freezes += 1
-                    if .9998 <= delta <= 1.0002:
-                        measured += 1
-                        samples += 1
-                check(measured > 1, key+" no natural-speed samples")
-            for key, wanted in (("probe","DashForward"),("retreat","DashBack")):
-                check(any(r["move"]==wanted for r in sets[side,key,1.62]),key+" wrong step")
-            for key, length in (("miss",15),("full",26)):
-                rows=sets[side,key,4.]
-                check(rows and max(int(r["held"]) for r in rows)==length,key+" length")
-                check(rows and int(rows[-1]["cooldown"])==0,key+" cooldown")
-                check(all(r["bind"]=="0" and r["move"]=="None" for r in rows),key+" phantom action")
-            for gap in [1.05,1.3,1.55,1.8,2.05,4.0]:
-                rows=sets[side,"catch",gap]
-                check(bool(rows),"missing catch test")
-                if not rows or not any(int(r["bind"]) for r in rows): continue
-                last=rows[-1]
-                check(gap<4, "phantom crossing")
-                check(last["wins"]=="2" and int(last["stun"])==stun,("missing signature",gap,last["wins"],last["stun"]))
-                check(last["hp"]==rows[0]["hp"] and last["otherhp"]==rows[0]["otherhp"],("free damage",gap))
-                successes.append(gap)
-            check(bool(successes),"no interception")
-            history[hero,side]=successes
-            if side==-1:
-                check(history[hero,1]==successes,"direction bias")
-            log.append([hero,side,samples,round(speed,5),freezes," / ".join(map(str,successes))])
+
+            for (orientation, key, gap), rows in sets.items():
+                if orientation != side:
+                    continue
+                check(all(r["hero"] == hero and r["t"] == i for i, r in enumerate(rows)),
+                      (key, gap, "wrong trace or missing ticks"))
+                check(all(r["bind"] == 0 for r in rows), (key, gap, "entered modal bind"))
+            speed = timing(sets, side, check)
+            crossed, damage = exchanges(sets, hero, side, check)
+            if side == 1:
+                right = crossed
+            else:
+                check(right == crossed, ("direction bias", right, crossed))
+            log.append([hero, side, *speed, " / ".join(map(str, crossed)), damage])
             print(*log[-1])
-    with (root/"fight_summary.csv").open("w") as f:
-        w=csv.writer(f)
-        w.writerow(["hero","side","source_steps_1x","peak_speed","at_limit","interceptions_m"])
+    with (root / "fight_summary.csv").open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["hero", "side", "source_steps_1x", "peak_speed", "at_limit", "crossings_m", "response_damage"])
         w.writerows(log)
-    print("errors",len(errors),errors[:10])
+    print("errors", len(errors), errors[:15])
     return bool(errors)
 
 
