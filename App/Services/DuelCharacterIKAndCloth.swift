@@ -27,47 +27,77 @@ final class DuelFootIKSolver {
         }
     }
 
-    /// Applies bounded analytical two-bone leg adjustment so grounded soles plant solidly on `groundY`
-    /// without hyperextending knees or overriding airborne jumps / rolls / knockdowns.
-    func solveGroundContact(groundY: Float = 0.002, facingSign: Float, blendWeight: Float = 1.0,
-                            crouchFlexionScale: Float = 1.0) {
-        guard blendWeight > 0.01, !chains.isEmpty else { return }
-        let bendAxis = SIMD3<Float>(0, 0, facingSign >= 0 ? 1.0 : -1.0)
-        let flex = max(1.0, min(2.0, crouchFlexionScale))
+    /// Leave enough room for both knees even in a wide or already low stance.
+    /// Measure on the freshly sampled pose before lowering the common root.
+    func supportedDrop(requested: Float, groundY: Float) -> Float {
+        guard chains.count == 2, requested > 0 else { return 0 }
+        var drop = requested
+        for chain in chains {
+            let hip = chain.hip.simdWorldPosition
+            let knee = chain.knee.simdWorldPosition
+            let ankle = chain.ankle.simdWorldPosition
+            let length = simd_distance(hip, knee) + simd_distance(knee, ankle)
+            let correction = groundY - chain.soleMarker.simdWorldPosition.y
+            guard length.isFinite, length > 0.3, correction.isFinite, abs(correction) < 0.11 else { return 0 }
+            drop = min(drop, hip.y - ankle.y - correction - 0.48 * length)
+        }
+        return max(0, drop)
+    }
 
+    /// Transport each leg's authored bend plane to the new hip-to-ankle axis.
+    /// The two boots can point in different directions even when facing right.
+    func solveGroundContact(groundY: Float = 0.002, facingSign: Float, blendWeight: Float = 1.0,
+                            crouchDrop: Float = 0) {
+        guard blendWeight > 0.01 else { return }
         for chain in chains {
             let soleY = chain.soleMarker.simdWorldPosition.y
-            guard soleY.isFinite else { continue }
-            let errorY = groundY - soleY
-            // Only lock feet within the grounded contact band (never pull up mid-kick/high-step legs!).
-            guard abs(errorY) > 0.004, soleY < groundY + 0.11, soleY > groundY - (0.14 * flex) else { continue }
+            let error = groundY - soleY
+            guard error.isFinite, abs(error) > 0.0005,
+                  error > -0.11, error < 0.14 + crouchDrop else { continue }
 
-            let hipPos = chain.hip.simdWorldPosition
-            let kneePos = chain.knee.simdWorldPosition
-            let anklePos = chain.ankle.simdWorldPosition
-            let upperLen = simd_distance(hipPos, kneePos)
-            let lowerLen = simd_distance(kneePos, anklePos)
-            guard upperLen > 0.15, lowerLen > 0.15 else { continue }
+            let hip = chain.hip.simdWorldPosition
+            let knee = chain.knee.simdWorldPosition
+            let ankle = chain.ankle.simdWorldPosition
+            let upper = knee - hip
+            let lower = ankle - knee
+            let a = simd_length(upper)
+            let b = simd_length(lower)
+            let current = ankle - hip
+            guard a > 0.15, b > 0.15, simd_length_squared(current) > 0.04 else { continue }
 
-            let curTarget = anklePos - hipPos
-            let curDist = max(0.10, min(upperLen + lowerLen - 0.015, simd_length(curTarget)))
-            let desiredAnkle = SIMD3<Float>(anklePos.x, anklePos.y + errorY, anklePos.z)
-            let newDist = max(0.10, min(upperLen + lowerLen - 0.015, simd_distance(hipPos, desiredAnkle)))
+            var target = current
+            target.y += error * min(1, blendWeight)
+            let distance = simd_length(target)
+            guard distance.isFinite, distance > 0.10 else { continue }
+            let axis = target / distance
+            let originalAxis = simd_normalize(current)
+            let transport = simd_quatf(from: originalAxis, to: axis)
+            var pole = transport.act(upper - originalAxis * simd_dot(upper, originalAxis))
+            if simd_length_squared(pole) < 0.000025 {
+                // Only a straight leg has no measurable knee pole.
+                let forward = SIMD3<Float>(facingSign >= 0 ? 1 : -1, 0, 0)
+                pole = forward - axis * simd_dot(forward, axis)
+            }
+            guard simd_length_squared(pole) > 0.000001 else { continue }
 
-            // Law of cosines for upper-leg & knee flexion delta
-            let cosHipOld = max(-1.0, min(1.0, (upperLen * upperLen + curDist * curDist - lowerLen * lowerLen) / (2.0 * upperLen * curDist)))
-            let cosHipNew = max(-1.0, min(1.0, (upperLen * upperLen + newDist * newDist - lowerLen * lowerLen) / (2.0 * upperLen * newDist)))
-            let cosKneeOld = max(-1.0, min(1.0, (upperLen * upperLen + lowerLen * lowerLen - curDist * curDist) / (2.0 * upperLen * lowerLen)))
-            let cosKneeNew = max(-1.0, min(1.0, (upperLen * upperLen + lowerLen * lowerLen - newDist * newDist) / (2.0 * upperLen * lowerLen)))
-
-            let maxHip = 0.22 * flex
-            let maxKnee = 0.26 * flex
-            let hipDelta = max(-maxHip, min(maxHip, (acos(cosHipNew) - acos(cosHipOld)) * blendWeight))
-            let kneeDelta = max(-maxKnee, min(maxKnee, (acos(cosKneeOld) - acos(cosKneeNew)) * blendWeight))
-
-            Self.applyWorldDelta(node: chain.hip, angle: hipDelta, worldAxis: bendAxis)
-            Self.applyWorldDelta(node: chain.knee, angle: -kneeDelta, worldAxis: bendAxis)
+            let reach = min((a + b) * 0.9998, max(abs(a - b) + 0.01, (a + b) * 0.43, distance))
+            let along = (a * a - b * b + reach * reach) / (2 * reach)
+            let out = sqrt(max(0, a * a - along * along))
+            let newUpper = axis * along + simd_normalize(pole) * out
+            let newLower = axis * reach - newUpper
+            let hipSwing = simd_quatf(from: upper / a, to: simd_normalize(newUpper))
+            let kneeSwing = simd_quatf(from: hipSwing.act(lower / b), to: simd_normalize(newLower))
+            guard hipSwing.angle < 0.90, kneeSwing.angle < 1.45 else { continue }
+            let originalFoot = chain.ankle.simdWorldOrientation
+            Self.setWorldOrientation(hipSwing * chain.hip.simdWorldOrientation, on: chain.hip)
+            Self.setWorldOrientation(kneeSwing * chain.knee.simdWorldOrientation, on: chain.knee)
+            Self.setWorldOrientation(originalFoot, on: chain.ankle)
         }
+    }
+
+    private static func setWorldOrientation(_ value: simd_quatf, on node: SCNNode) {
+        guard let parent = node.parent else { return }
+        node.simdOrientation = simd_normalize(parent.simdWorldOrientation.inverse * value)
     }
 
     /// Seats a fighter astride a warhorse saddle (thighs pitched forward, knees splayed around barrel, shins dropped into stirrups).

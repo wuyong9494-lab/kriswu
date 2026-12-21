@@ -113,89 +113,137 @@ struct DuelLiveMartialStyleSealOverlay: View {
     }
 }
 
-struct DuelLiveClashBindPromptBanner: View {
-    let remainingTicks: Int
-    let wins: Int
-    let losses: Int
-    let locked: Bool
-    private var elapsed: Int { max(0, 36 - remainingTicks) }
-    private var phase: Int { elapsed % 12 }
-    private var accent: Bool { abs(phase - 7) <= 1 }
-    private var gap: CGFloat { CGFloat(abs(phase - 7)) * 8 }
-    var onHeavy: (() -> Void)? = nil
-    var onDeflect: (() -> Void)? = nil
-    var onKick: (() -> Void)? = nil
+// Matches SF4BladeClashDirector.SignatureRoute. Only resolved inputs may appear in the HUD.
+struct DuelCourtArt {
+    let name: String
+    let opener: Int
+    let finish: Int
+    let effect: String
 
-    private let gold = Color(red: 0.95, green: 0.80, blue: 0.42)
-    private let cinnabar = Color(red: 0.72, green: 0.16, blue: 0.14)
-
-    var body: some View {
-        if remainingTicks > 0 {
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    Text("我  \(wins)").foregroundStyle(gold)
-                    Text("听锋   第\(elapsed / 12 + 1)拍")
-                        .font(.system(size: 14, weight: .black, design: .serif))
-                        .foregroundStyle(.white)
-                    Text("\(losses)  敌").foregroundStyle(gold)
-                }
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                HStack(spacing: 8) {
-                    ZStack {
-                        Capsule().fill(gold.opacity(0.27)).frame(width: 122, height: 2)
-                        Capsule().fill(gold.opacity(0.35)).frame(width: 20, height: 6)
-                        ForEach([-1, 1], id: \.self) { sign in
-                            Capsule().fill(accent ? .white : gold)
-                                .frame(width: 3, height: 11)
-                                .offset(x: CGFloat(sign) * gap)
-                        }
-                    }
-                    .accessibilityHidden(true)
-                    Text(locked ? "已出手" : accent ? "出手！" : "等合线")
-                        .foregroundStyle(accent ? .white : gold)
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 46)
-                }
-                HStack(spacing: 10) {
-                    clashOptionButton(title: "重斩压刃", subtitle: "克卸力", accent: cinnabar, action: onHeavy)
-                    clashOptionButton(title: "卸力侧闪", subtitle: "克柄击", accent: Color(red: 0.16, green: 0.46, blue: 0.62), action: onDeflect)
-                    clashOptionButton(title: "柄击破防", subtitle: "克压刃", accent: Color(red: 0.56, green: 0.40, blue: 0.12), action: onKick)
-                }
-                .disabled(locked)
-                .opacity(locked ? 0.68 : 1)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(
-                LinearGradient(
-                    colors: [Color.black.opacity(0.86), Color(red: 0.16, green: 0.05, blue: 0.05).opacity(0.92), Color.black.opacity(0.86)],
-                    startPoint: .leading, endPoint: .trailing
-                ),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(gold.opacity(0.75), lineWidth: 1.1))
+    static func route(_ hero: DuelGame.Hero) -> DuelCourtArt {
+        switch hero {
+        case .wuYong: return .init(name: "回锋", opener: 2, finish: 1, effect: "延长硬直，贴身追斩")
+        case .gale:   return .init(name: "摧城", opener: 1, finish: 3, effect: "崩架，额外削去敌方架势")
+        case .ember:  return .init(name: "游龙", opener: 3, finish: 2, effect: "推开对手，回复架势")
+        case .liu:    return .init(name: "擒刃", opener: 2, finish: 3, effect: "贴身夺取对手架势")
         }
     }
 
-    private func clashOptionButton(title: String, subtitle: String, accent: Color, action: (() -> Void)?) -> some View {
-        Button {
-            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.85)
-            action?()
-        } label: {
-            VStack(spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .black, design: .serif))
-                    .foregroundStyle(.white)
-                Text(subtitle)
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(gold.opacity(0.92))
+    static func mark(_ choice: Int) -> String {
+        switch choice {
+        case 1: return "压"
+        case 2: return "卸"
+        case 3: return "撞"
+        default: return "空"
+        }
+    }
+
+    var sequence: String { Self.mark(opener) + "→" + Self.mark(finish) }
+}
+
+struct DuelLiveClashBindPromptBanner: View {
+    let snap: DuelUnityHudSnapshot
+    let hero: DuelGame.Hero
+    let opponent: DuelGame.Hero
+    let onHeavy: () -> Void
+    let onDeflect: () -> Void
+    let onKick: () -> Void
+
+    private var elapsed: Int { max(0, 36 - snap.clashBindTicks) }
+    private var phase: Int { elapsed % 12 }
+    private var accent: Bool { abs(phase - 7) <= 1 }
+    private var gap: CGFloat { CGFloat(abs(phase - 7)) * 8 }
+    private let gold = Color(red: 0.97, green: 0.84, blue: 0.56)
+    private let jade = Color(red: 0.52, green: 0.93, blue: 0.83)
+    private let vermilion = Color(red: 1, green: 0.64, blue: 0.52)
+
+    // A missed opener leaves the ordinary win available. A draw preserves the route.
+    private var read: String {
+        let art = DuelCourtArt.route(hero)
+        let rival = DuelCourtArt.route(opponent)
+        let beat = elapsed / 12 + 1
+        let danger = snap.courtRules && snap.clashReadP2 == rival.opener
+        let prefix = danger ? "防敌" + DuelCourtArt.mark(rival.finish) : "第\(beat)拍"
+        guard snap.courtRules else { return "听锋   " + prefix }
+        if snap.clashReadP1 == art.opener {
+            return prefix + "   " + art.name + " · " + DuelCourtArt.mark(art.finish)
+        }
+        if snap.clashReadP1 != 0 || beat == 3 { return prefix + "   争胜" }
+        return prefix + "   " + art.name + " " + art.sequence
+    }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 4) {
+                Text("我 \(snap.clashWinsP1)" + (elapsed >= 12 ? "  上拍" + DuelCourtArt.mark(snap.clashLastP1) : ""))
+                    .foregroundStyle(jade)
+                Spacer(minLength: 1)
+                Text(read).font(.system(size: 14, weight: .black, design: .serif)).foregroundStyle(gold)
+                Spacer(minLength: 1)
+                Text((elapsed >= 12 ? "上拍" + DuelCourtArt.mark(snap.clashLastP2) + "  " : "") + "\(snap.clashWinsP2) 敌")
+                    .foregroundStyle(vermilion)
             }
-            .frame(minWidth: 86, minHeight: 42)
-            .padding(.horizontal, 8)
-            .background(accent.opacity(0.88), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(gold.opacity(0.72), lineWidth: 0.95))
+            .font(.system(size: 12, weight: .bold))
+            .lineLimit(1).minimumScaleFactor(0.86)
+            HStack(spacing: 10) {
+                ZStack {
+                    Capsule().fill(gold.opacity(0.28)).frame(width: 122, height: 2)
+                    Capsule().fill(accent ? jade.opacity(0.82) : gold.opacity(0.36)).frame(width: 20, height: 6)
+                    ForEach([-1, 1], id: \.self) { sign in
+                        Capsule().fill(accent ? Color.white : gold)
+                            .frame(width: 3, height: 12)
+                            .offset(x: CGFloat(sign) * gap)
+                    }
+                }
+                .accessibilityHidden(true)
+                Text(snap.clashLocked ? "已出手" : accent ? "出手！" : "合线出招")
+                    .foregroundStyle(accent ? Color.white : gold)
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 50)
+            }
+            HStack(spacing: 10) {
+                option(1, color: vermilion, action: onHeavy)
+                option(2, color: jade, action: onDeflect)
+                option(3, color: gold, action: onKick)
+            }
+            .disabled(snap.clashLocked)
+            .opacity(snap.clashLocked ? 0.64 : 1)
+        }
+        .frame(width: 326)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(
+            LinearGradient(colors: [Color(red: 0.05, green: 0.14, blue: 0.16, opacity: 0.92), Color.black.opacity(0.92)],
+                           startPoint: .top, endPoint: .bottom),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(gold.opacity(0.61), lineWidth: 0.8))
+    }
+
+    private func option(_ choice: Int, color: Color, action: @escaping () -> Void) -> some View {
+        let blocked = choice == 1 && snap.p1Guard < 220
+        let title = DuelCourtArt.mark(choice)
+        let hint = blocked ? "势不足" : "克" + DuelCourtArt.mark(choice % 3 + 1)
+        let art = DuelCourtArt.route(hero)
+        let finish = snap.courtRules && snap.clashReadP1 == art.opener && art.finish == choice && !blocked
+        return Button {
+            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.85)
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 22, weight: .black, design: .serif)).foregroundStyle(color)
+                Text(hint).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+            }
+            .frame(width: 102, height: 42)
+            .background(color.opacity(finish ? 0.32 : 0.11), in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(color.opacity(finish ? 1 : 0.62), lineWidth: finish ? 2 : 0.8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(blocked)
+        .opacity(blocked ? 0.58 : 1)
+        .accessibilityLabel(title + "，" + hint)
+        .accessibilityIdentifier("duel.unity.clash.\(choice)")
     }
 }
 
@@ -299,7 +347,7 @@ struct DuelNextGen20HubSheet: View {
                     }
                     if activeTab == 0 {
                         DisclosureGroup("听锋拼刀 · 出招与胜负") {
-                            Text("双方挥刀相交时进入拼刀。吴庸也可以用后或下加影技架刀迎击。每拍金线合拢时按一次，最多三拍，先胜两拍即破势。压刃克卸力，卸力克柄击，柄击克压刃。准点比抢按更有利，连续重复同一招会减力。吴庸架刀获胜回复 14 点影能。")
+                            Text("单人对决中，远程键改为探步。点按或前＋远程可前冲，后＋远程可后撤。挥刀相交或在敌刃将至时按影接刃，进入拼刀。普通接刃不耗能，满气时按上＋影可耗尽影能延长接刃时间。每拍金线合拢时按一次，压克卸、卸克撞、撞克压。准点有利，连用同招减力。先胜两拍或三拍后胜数多者破势。按顺序赢下两拍可施展绝技，中间平或负仍可接续。吴庸卸→压回锋，徐骁压→撞摧城，孙登撞→卸游龙，刘泉纬卸→撞擒刃。")
                                 .font(.footnote).padding(.top, 6)
                         }
                         .padding(.horizontal)

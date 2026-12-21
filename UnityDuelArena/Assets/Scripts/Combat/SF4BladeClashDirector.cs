@@ -19,6 +19,10 @@ namespace BladeRift.SF4
         public ClashChoice p2Choice;
         public int bonusStunTicks;
         public int postureCostWinner;
+        public int postureRefundWinner;
+        public int postureDamageLoser;
+        public float knockbackSpeed;
+        public bool signature;
         public string calloutZh;
     }
 
@@ -39,7 +43,10 @@ namespace BladeRift.SF4
         private int cooldownTicks;
         private struct Player
         {
-            public ClashChoice held, pick, previous, lastWin;
+            public ClashChoice held, pick, previous, firstWin, lastWin;
+            public bool planned;
+            public int pressTick;
+            public ClashChoice plannedChoice;
             public int quality, wins;
             public void Read(in FighterInputState input, int posture, int phase)
             {
@@ -54,7 +61,14 @@ namespace BladeRift.SF4
 
             public void EndBeat(bool won)
             {
-                if (won) { wins++; lastWin = pick; }
+                // A tied or lost beat reveals information without erasing the first mark.
+                if (won)
+                {
+                    if (wins == 0) firstWin = pick;
+                    lastWin = pick;
+                    wins++;
+                }
+                planned = false;
                 previous = pick;
                 pick = ClashChoice.None;
                 quality = 0;
@@ -62,7 +76,48 @@ namespace BladeRift.SF4
         }
 
         private Player left, right;
-        private uint beatSeed;
+        private HeroId leftHero, rightHero;
+        private bool hasHeroes;
+        public ClashChoice LastP1Choice => left.previous;
+        public ClashChoice LastP2Choice => right.previous;
+        public ClashChoice P1FirstWin => left.firstWin;
+        public ClashChoice P2FirstWin => right.firstWin;
+
+        // A change of form during the freeze cannot rewrite the opponent's counter.
+        public void ConfigureHeroes(HeroId p1, HeroId p2)
+        {
+            if (IsClashBindActive) return;
+            leftHero = p1;
+            rightHero = p2;
+            hasHeroes = true;
+        }
+
+        public static void SignatureRoute(HeroId hero, out ClashChoice open, out ClashChoice finish)
+        {
+            switch (hero)
+            {
+                case HeroId.WuYong:
+                    open = ClashChoice.SidestepDeflect;
+                    finish = ClashChoice.OverpowerSlash;
+                    break;
+                case HeroId.XuXiao:
+                    open = ClashChoice.OverpowerSlash;
+                    finish = ClashChoice.PommelBreak;
+                    break;
+                case HeroId.SunDeng:
+                    open = ClashChoice.PommelBreak;
+                    finish = ClashChoice.SidestepDeflect;
+                    break;
+                case HeroId.LiuQuanwei:
+                    open = ClashChoice.SidestepDeflect;
+                    finish = ClashChoice.PommelBreak;
+                    break;
+                default:
+                    open = finish = ClashChoice.None;
+                    break;
+            }
+        }
+
         public int Phase => (ClashBindDurationTicks - activeBindTicks) % BeatTicks;
         public int P1Wins => left.wins;
         public int P2Wins => right.wins;
@@ -74,6 +129,8 @@ namespace BladeRift.SF4
         private readonly bool[] armorBattleWorn = new bool[2];
 
         public bool IsClashBindActive => activeBindTicks > 0;
+        public bool ReadyForBind => cooldownTicks == 0 && activeBindTicks == 0;
+        public int CooldownTicks => cooldownTicks;
         public int RemainingBindTicks => activeBindTicks;
         public Vector3 BindMidpoint => bindMidpoint;
         public bool IsArmorBattleWorn(int idx) => armorBattleWorn[Mathf.Clamp(idx, 0, 1)];
@@ -82,32 +139,71 @@ namespace BladeRift.SF4
         public float GetTorsoPitchDeg(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)].x;
         public float GetTorsoYawTwistDeg(int idx) => torsoImpulseEuler[Mathf.Clamp(idx, 0, 1)].y;
 
-        // Select an action and a single press time without inspecting human input.
-        public FighterInputState BuildAIClashInput(int aiDifficulty, int aiFacing, int aiPosture, uint seed)
+        private static ClashChoice CounterTo(ClashChoice choice)
         {
-            var inp = new FighterInputState();
-            if (!IsClashBindActive) return inp;
-            if (Phase == 0) beatSeed = seed;
-            uint r = unchecked((beatSeed ^ (aiFacing > 0 ? 0xA3C5u : 0xB827u)) * 2654435761u);
-            int spread = aiDifficulty <= 0 ? 4 : aiDifficulty == 1 ? 3 : 2;
-            int press = Accent + (int)((r >> 5) % (uint)(2 * spread + 1)) - spread;
-            if (Phase != press || (aiDifficulty <= 0 && r % 4u == 0)) return inp;
-            int pick = (int)((r >> 18) % 3u);
-            if (pick == 0 && aiPosture >= 220) inp.weaponPressed = true;
-            else if (pick == 1) { inp.guardHeld = true; inp.moveX = aiFacing; }
-            else inp.kickPressed = true;
-            return inp;
+            if (choice == ClashChoice.OverpowerSlash) return ClashChoice.PommelBreak;
+            if (choice == ClashChoice.PommelBreak) return ClashChoice.SidestepDeflect;
+            return ClashChoice.OverpowerSlash;
+        }
+
+        // Plan once per side per beat. Neither a later human tap nor the order
+        // of the two AI calls can alter the decision. Only revealed marks count.
+        public FighterInputState BuildAIClashInput(int aiDifficulty, int aiFacing, int aiPosture, uint seed, int aiIndex = 1)
+        {
+            var input = new FighterInputState();
+            if (!IsClashBindActive) return input;
+            bool p1 = aiIndex == 0;
+            ref Player cpu = ref (p1 ? ref left : ref right);
+            if (!cpu.planned)
+            {
+                var foe = p1 ? right : left;
+                int beat = (ClashBindDurationTicks - activeBindTicks) / BeatTicks;
+                uint r = unchecked((seed ^ (p1 ? 0xA3C5u : 0xB827u) ^ ((uint)beat * 0x85EBCA6Bu)) * 2654435761u);
+                r ^= r >> 16;
+                int spread = aiDifficulty <= 0 ? 4 : aiDifficulty == 1 ? 3 : 2;
+                cpu.pressTick = Accent + (int)((r >> 5) % (uint)(2 * spread + 1)) - spread;
+                var choice = (ClashChoice)(1 + (int)((r >> 18) % 3u));
+                if (hasHeroes)
+                {
+                    SignatureRoute(p1 ? leftHero : rightHero, out var opener, out var finisher);
+                    SignatureRoute(p1 ? rightHero : leftHero, out var theirOpener, out var theirFinisher);
+                    int roll = (int)((r >> 9) % 100u);
+                    // The rival may threaten a finisher, then bait its counter.
+                    // Always leave a chance to play outside the obvious line.
+                    bool threat = foe.firstWin != ClashChoice.None && foe.firstWin == theirOpener;
+                    if (aiDifficulty >= 1 && threat && roll < (aiDifficulty >= 2 ? 36 : 20))
+                        choice = CounterTo(theirFinisher);
+                    else if (cpu.firstWin == opener && roll >= 36 && roll < 80)
+                        choice = finisher;
+                    else if (cpu.wins == 0 && cpu.previous != opener && roll >= 45 && roll < 75)
+                        choice = opener;
+                    else if (aiDifficulty >= 2 && foe.previous != ClashChoice.None && roll >= 80)
+                        choice = CounterTo(foe.previous);
+                }
+                if (choice == ClashChoice.OverpowerSlash && aiPosture < 220)
+                    choice = (r & 1u) == 0 ? ClashChoice.SidestepDeflect : ClashChoice.PommelBreak;
+                cpu.plannedChoice = aiDifficulty <= 0 && r % 4u == 0 ? ClashChoice.None : choice;
+                cpu.planned = true;
+            }
+            if (Phase != cpu.pressTick) return input;
+            switch (cpu.plannedChoice)
+            {
+                case ClashChoice.OverpowerSlash: input.weaponPressed = true; break;
+                case ClashChoice.SidestepDeflect: input.guardHeld = true; input.moveX = aiFacing < 0 ? -1 : 1; break;
+                case ClashChoice.PommelBreak: input.kickPressed = true; break;
+            }
+            return input;
         }
 
         private void ClearBeats()
         {
             left = right = default;
             LastBeatWinner = -1;
-            beatSeed = 0;
         }
 
         public void ResetForRound()
         {
+            hasHeroes = false;
             hasPrevSegments = false;
             activeBindTicks = 0;
             cooldownTicks = 0;
@@ -159,6 +255,10 @@ namespace BladeRift.SF4
             Vector3 curBase1, Vector3 curTip1, bool p2InActiveWeaponArc,
             out Vector3 clashPoint)
         {
+            // An absent attachment often reports a zero-length line at the
+            // character origin. Do not turn that fallback into a clash.
+            if (p1InActiveWeaponArc && !(Vector3.Distance(curBase0, curTip0) > .01f)) p1InActiveWeaponArc = false;
+            if (p2InActiveWeaponArc && !(Vector3.Distance(curBase1, curTip1) > .01f)) p2InActiveWeaponArc = false;
             if (!hasPrevSegments || !p1InActiveWeaponArc || !p2InActiveWeaponArc)
             {
                 prevBase0 = curBase0; prevTip0 = curTip0;
@@ -170,7 +270,7 @@ namespace BladeRift.SF4
             if (cooldownTicks > 0) cooldownTicks--;
 
             bool triggered = false;
-            if (activeBindTicks == 0 && cooldownTicks == 0 && p1InActiveWeaponArc && p2InActiveWeaponArc)
+            if (ReadyForBind && p1InActiveWeaponArc && p2InActiveWeaponArc)
             {
                 float dist = SubFrameCapsuleSweepDistance(
                     prevBase0, prevTip0, curBase0, curTip0,
@@ -225,7 +325,9 @@ namespace BladeRift.SF4
                 return res;
             }
             res.winnerIdx = left.wins > right.wins ? 0 : 1;
-            ClashChoice winMove = res.winnerIdx == 0 ? left.lastWin : right.lastWin;
+            var winner = res.winnerIdx == 0 ? left : right;
+            ClashChoice winMove = winner.lastWin;
+            res.knockbackSpeed = 2.4f;
             switch (winMove)
             {
                 case ClashChoice.OverpowerSlash:
@@ -244,7 +346,53 @@ namespace BladeRift.SF4
                     res.calloutZh = "撞柄 · 崩架";
                     break;
             }
+            if (hasHeroes && winner.wins == 2)
+            {
+                var hero = res.winnerIdx == 0 ? leftHero : rightHero;
+                SignatureRoute(hero, out var opener, out var finisher);
+                if (winner.firstWin == opener && winner.lastWin == finisher)
+                {
+                    int ownGuard = res.winnerIdx == 0 ? p1Posture : p2Posture;
+                    int theirGuard = res.winnerIdx == 0 ? p2Posture : p1Posture;
+                    RewardRoute(ref res, hero, ownGuard, theirGuard);
+                }
+            }
             return res;
+        }
+
+        // No automatic damage. Two winning commands buy a different opening
+        // for the player's next real attack. The base command still pays its cost.
+        private static void RewardRoute(ref ClashResolutionResult res, HeroId hero, int ownGuard, int theirGuard)
+        {
+            res.signature = true;
+            switch (hero)
+            {
+                case HeroId.WuYong:
+                    res.calloutZh = "回锋 · 追斩";
+                    res.knockbackSpeed = .85f;
+                    res.bonusStunTicks = 33;
+                    break;
+                case HeroId.XuXiao:
+                    res.calloutZh = "摧城 · 破架";
+                    res.knockbackSpeed = 3.35f;
+                    res.postureDamageLoser = Mathf.Clamp(theirGuard, 0, 270);
+                    res.bonusStunTicks = 26;
+                    break;
+                case HeroId.SunDeng:
+                    res.calloutZh = "游龙 · 回势";
+                    res.knockbackSpeed = 6.6f;
+                    res.postureRefundWinner = Mathf.Clamp(1000 - ownGuard, 0, 190);
+                    res.bonusStunTicks = 22;
+                    break;
+                case HeroId.LiuQuanwei:
+                    res.calloutZh = "擒刃 · 夺势";
+                    res.knockbackSpeed = .8f;
+                    res.bonusStunTicks = 26;
+                    res.postureCostWinner = 0;
+                    res.postureDamageLoser = Mathf.Min(Mathf.Clamp(theirGuard, 0, 150), Mathf.Clamp(1000 - ownGuard, 0, 150));
+                    res.postureRefundWinner = res.postureDamageLoser;
+                    break;
+            }
         }
 
         public void TriggerHitPoseImpulse(int defenderIdx, int attackerFacing, bool highHit, bool lowHit, bool heavyHit)

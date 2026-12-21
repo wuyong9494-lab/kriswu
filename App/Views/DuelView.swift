@@ -5280,6 +5280,10 @@ struct DuelWeaponControls: UIViewRepresentable {
     }
 
     private func updateUnityArenaReadiness(_ view: DuelSourceControlsView, hero: DuelGame.Hero, snap: DuelUnityHudSnapshot?) {
+        let courtRules = snap?.courtRules ?? session.setup.usesCourtRules
+        let catching = (snap?.catchP1 ?? 0) > 0
+        let cooldown = max(0, snap?.catchCooldownP1 ?? 0)
+        let tenths = (cooldown + 5) / 6
         let energy = snap?.p1Energy ?? 0
         let ultReady = snap?.p1UltReady ?? false
         let rangedCdPct = snap?.p1RangedCd ?? 0
@@ -5300,6 +5304,9 @@ struct DuelWeaponControls: UIViewRepresentable {
             sig ^= UInt64(bitPattern: Int64(v))
             sig &*= 1099511628211
         }
+        mix(courtRules ? 1 : 0)
+        mix(catching ? 1 : 0)
+        mix(tenths)
         mix(1001) // Distinguish Unity mode from SceneKit mode
         switch hero {
         case .wuYong: mix(1)
@@ -5414,6 +5421,37 @@ struct DuelWeaponControls: UIViewRepresentable {
             progress: 1.0,
             badgeText: kickWakeupActive ? "起身踢" : "踢技"
         ), for: .kick)
+
+        if courtRules {
+            // This slot uses normal movement recovery, never the ranged cooldown.
+            view.setState(.init(
+                enabled: !matchOver,
+                ready: !matchOver,
+                description: "轻按前冲，按住后方向再点按可后撤",
+                accessibilityLabel: "探步",
+                accentColor: matchOver ? nil : iaidoGold,
+                progress: 1,
+                badgeText: "探步"
+            ), for: .ranged)
+
+            let available = !matchOver && !catching && cooldown == 0
+            let enhanced = available && energy >= 100
+            let timer = "\(tenths / 10).\(tenths % 10)"
+            let badge = catching ? "接刃中" : cooldown > 0 ? timer : enhanced ? "↑强化" : "接刃"
+            let hint = catching ? "接刃中" : cooldown > 0 ? "接刃冷却 \(timer) 秒" : enhanced ? "影接刃 · 上加影强化" : "敌刃将至时按影接刃"
+            view.setState(.init(
+                enabled: !matchOver,
+                ready: available,
+                description: hint,
+                accessibilityLabel: "接刃",
+                accentColor: available ? shadowIceCyan : nil,
+                progress: 1 - CGFloat(min(65, cooldown)) / 65,
+                badgeText: badge,
+                ultimateReady: enhanced,
+                ultimateAccent: enhanced ? iaidoGold : nil
+            ), for: .shadow)
+            return
+        }
 
         let monkeyPerched = (hero == .ember && perchPct > 0 && !matchOver)
         let rangedReady = (rangedCdPct == 0 && !matchOver) || monkeyPerched

@@ -105,18 +105,63 @@ namespace BladeRift.SF4.Editor
             var rt=new RenderTexture(640,360,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
             rt.Create();
             var img=new Texture2D(rt.width,rt.height,TextureFormat.RGB24,false);
+            h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
+                playerHero=hero, opponentHero=g.Hero, glbRootPath=assets, stageTheme=StageThemeId.Sanctuary,
+                aiDifficulty=1, courtRules=true, enable20ClashBind=true
+            });
             int pics=0;
+            void Snapshot(string shot)
+            {
+                float cx=f.transform.position.x;
+                cam.transform.position=new Vector3(cx,1.16f,-4.40f);
+                cam.transform.LookAt(new Vector3(cx,1f,0f));
+                cam.fieldOfView=34.8f;
+                // No player-loop skinning pass between Camera.Render calls
+                // in batch mode. Invalidate the previous GPU skin buffers.
+                foreach(var sk in h.Root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    if (!sk.enabled || !sk.gameObject.activeInHierarchy || sk.sharedMesh==null) continue;
+                    sk.forceMatrixRecalculationPerRender=true;
+                    var mesh=sk.sharedMesh;
+                    var bounds=sk.localBounds;
+                    sk.sharedMesh=null;
+                    sk.sharedMesh=mesh;
+                    sk.localBounds=bounds;
+                }
+                var active=RenderTexture.active;
+                cam.targetTexture=rt;if(pics==0)cam.Render();cam.Render();RenderTexture.active=rt;
+                img.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);img.Apply(false);
+                File.WriteAllBytes(Path.Combine(dir,shot),img.EncodeToJPG(83));
+                cam.targetTexture=null;
+                RenderTexture.active=active;
+                pics++;
+            }
+            void Step(FighterInputState p,FighterInputState q)
+            {
+                for(int wall=0;wall<120;wall++)
+                {
+                    h.HitFeel.Step(1f/60f, f.transform.position, f.Facing, f.Hero,
+                        g.transform.position,g.Facing,g.Hero,SF4HeroCatalog.IsShadowMove(f.CurrentMove),
+                        hitStopActive:h.Engine.HitStopTicks>0);
+                    if(!h.HitFeel.IsTimeFrozen) break;
+                }
+                h.Engine.StepDeterministicFixedTick(p,q);
+            }
+            void Begin(int side,float gap,int energy=0)
+            {
+                h.Engine.TriggerRematch();
+                h.PrepareCleanBout(gap*side,energy);
+                h.Engine.SetRoundTimerTicks(45*60);
+                f.Facing=side;
+                g.Facing=-side;
+                for(int i=0;i<20;i++) Step(default, default);
+            }
             try
             {
                 foreach (int side in new[] {1,-1})
                 foreach (string tag in new[] {"hold","guard","walk","rollF","rollB","low","repeat"})
                 {
-                    h.Engine.TriggerRematch();
-                    h.PrepareCleanBout(3.8f*side);
-                    h.Engine.SetRoundTimerTicks(45*60);
-                    f.Facing=side;
-                    g.Facing=-side;
-                    for(int i=0;i<20;i++) h.Engine.StepDeterministicFixedTick(default, default);
+                    Begin(side,3.8f);
                     var left=new CourtLeg(f.ThighLeftTransform,f.KneeLeftTransform,f.FootLeftTransform,"SF4_Sole_L",side);
                     var right=new CourtLeg(f.ThighRightTransform,f.KneeRightTransform,f.FootRightTransform,"SF4_Sole_R",side);
                     var prevL=f.FootLeftTransform.rotation;
@@ -160,14 +205,7 @@ namespace BladeRift.SF4.Editor
                                 snap |= tick==14||tick==194||tick==200;
                                 break;
                         }
-                        for (int wall=0;wall<120;wall++)
-                        {
-                            h.HitFeel.Step(1f/60f, f.transform.position, f.Facing, f.Hero,
-                                g.transform.position,g.Facing,g.Hero,SF4HeroCatalog.IsShadowMove(f.CurrentMove),
-                                hitStopActive:h.Engine.HitStopTicks>0);
-                            if (!h.HitFeel.IsTimeFrozen) break;
-                        }
-                        h.Engine.StepDeterministicFixedTick(p,default);
+                        Step(p,default);
                         seen.Add(f.CurrentMove);
                         if (f.IsCrouching) duck++;
                         if (f.IsGuarding) block++;
@@ -175,29 +213,7 @@ namespace BladeRift.SF4.Editor
                         if(snap)
                         {
                             shot=$"court_{hero}_{(side==1?"R":"L")}_{tag}_{tick:000}.jpg";
-                            float cx=f.transform.position.x;
-                            cam.transform.position=new Vector3(cx,1.16f,-4.40f);
-                            cam.transform.LookAt(new Vector3(cx,1f,0f));
-                            cam.fieldOfView=34.8f;
-                            // No player-loop skinning pass between Camera.Render calls
-                            // in batch mode. Invalidate the previous GPU skin buffers.
-                            foreach(var sk in h.Root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                            {
-                                if (!sk.enabled || !sk.gameObject.activeInHierarchy || sk.sharedMesh==null) continue;
-                                sk.forceMatrixRecalculationPerRender=true;
-                                var mesh=sk.sharedMesh;
-                                var bounds=sk.localBounds;
-                                sk.sharedMesh=null;
-                                sk.sharedMesh=mesh;
-                                sk.localBounds=bounds;
-                            }
-                            var active=RenderTexture.active;
-                            cam.targetTexture=rt;if(pics==0)cam.Render();cam.Render();RenderTexture.active=rt;
-                            img.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);img.Apply(false);
-                            File.WriteAllBytes(Path.Combine(dir,shot),img.EncodeToJPG(83));
-                            cam.targetTexture=null;
-                            RenderTexture.active=active;
-                            pics++;
+                            Snapshot(shot);
                         }
                         csv.WriteLine(string.Join(",",hero,tag,side,tick,(int)f.Facing,f.CurrentMove,f.MoveAge,
                             p.vertical<0?1:0,p.guardHeld?1:0,f.IsCrouching?1:0,f.IsGuarding?1:0,
@@ -206,6 +222,77 @@ namespace BladeRift.SF4.Editor
                     }
                     csv.Flush();
                     Debug.Log($"[Court] {hero}/{side}/{tag} crouch={duck} guard={block} moves={string.Join(" ",seen)} shots={pics}");
+                }
+                using var match=new StreamWriter(Path.Combine(dir,$"round_{hero}.csv"),false);
+                match.WriteLine("hero,side,test,gap,t,move,age,source,seconds,held,cooldown,bind,wins,them,stun,guard,hp,otherhp,bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot");
+                var bind=h.Engine.ClashForTest;
+                SF4BladeClashDirector.SignatureRoute(hero,out var first,out var second);
+                foreach (int side in new[]{1,-1})
+                {
+                    void Trace(string key,float gap,int tick,bool photo)
+                    {
+                        f.SampleCrossing(out var b,out var tip);
+                        g.SampleCrossing(out var ob,out var otip);
+                        string path=photo?$"match_{hero}_{side}_{key}_{tick}.jpg":"";
+                        if(photo)Snapshot(path);
+                        match.WriteLine(string.Join(",",hero,side,key,CourtNumber(gap),tick,f.CurrentMove,f.MoveAge,
+                            f.SourceClip,CourtNumber(f.SourceSeconds),f.CatchTicks,f.CatchCooldown,bind.RemainingBindTicks,
+                            bind.P1Wins,bind.P2Wins,g.StunTicks,g.GuardMeter,f.Health,g.Health,
+                            CourtPos(b),CourtPos(tip),CourtPos(ob),CourtPos(otip),path));
+                    }
+                    foreach(string key in new[]{"jab","heavy","up","down","forward","back","kick","kickF","kickB","kickU","kickD","probe","retreat","miss","full"})
+                    {
+                        bool miss=key=="miss"||key=="full";
+                        float gap=miss?4f:1.62f;
+                        Begin(side,gap,key=="full"?100:0);
+                        bool got=false;
+                        for(int t=0;t<80;t++)
+                        {
+                            FighterInputState p=default;
+                            if(t==0)
+                            {
+                                p.moveX=key=="forward"||key=="kickF"?side:key=="back"||key=="kickB"?-side:0;
+                                p.vertical=key=="up"||key=="kickU"||key=="full"?1:key=="down"||key=="kickD"?-1:0;
+                                if(miss)p.shadowPressed=true;
+                                else if(key=="probe" || key=="retreat"){p.rangedPressed=true;p.moveX=key=="retreat"?-side:0;}
+                                else if(key.StartsWith("kick"))p.kickPressed=true;
+                                else if(key=="heavy")p.weaponHeldHeavy=true;
+                                else p.weaponPressed=true;
+                            }
+                            Step(p,default);
+                            bool contact=!got && f.CurrentMove!=MoveId.None &&
+                                f.MoveAge>=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks).startup;
+                            got|=contact;
+                            Trace(key,gap,t,contact||miss&&t==10);
+                        }
+                    }
+                    bool captured=false;
+                    foreach(float gap in new[]{1.55f,1.3f,1.05f,1.8f,2.05f,4f})
+                    {
+                        Begin(side,gap);
+                        int lead=Math.Max(0,SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab,false,0).startup-7);
+                        bool seen=false;
+                        for(int t=0;t<90;t++)
+                        {
+                            FighterInputState p=default,q=default;
+                            q.weaponPressed=t==0;
+                            p.shadowPressed=t==lead;
+                            if(bind.IsClashBindActive && bind.Phase==SF4BladeClashDirector.Accent && h.Engine.HitStopTicks==0)
+                            {
+                                var pick=bind.P1Wins==0?first:second;
+                                p.weaponPressed=pick==ClashChoice.OverpowerSlash;
+                                p.clashDeflectPressed=pick==ClashChoice.SidestepDeflect;
+                                p.kickPressed=pick==ClashChoice.PommelBreak;
+                            }
+                            Step(p,q);
+                            bool photo=!captured && bind.IsClashBindActive;
+                            Trace("catch",gap,t,photo);
+                            captured|=photo;
+                            seen|=bind.IsClashBindActive;
+                            if((seen&&!bind.IsClashBindActive)||(!seen&&t>=lead+25)) break;
+                        }
+                    }
+                    match.Flush();
                 }
             }
             finally

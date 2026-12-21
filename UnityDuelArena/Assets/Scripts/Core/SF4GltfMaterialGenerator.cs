@@ -23,6 +23,9 @@ namespace BladeRift.SF4
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
+        private static readonly int UseLobbyLookId = Shader.PropertyToID("_UseLobbyLook");
+        private static readonly int LobbySurfaceId = Shader.PropertyToID("_LobbySurface");
+        private static readonly int NormalYSignId = Shader.PropertyToID("_NormalYSign");
         private static readonly int BumpScaleId = Shader.PropertyToID("_BumpScale");
         private static readonly int HasNormalMapId = Shader.PropertyToID("_HasNormalMap");
         private static readonly int MetallicGlossMapId = Shader.PropertyToID("_MetallicGlossMap");
@@ -151,8 +154,25 @@ namespace BladeRift.SF4
             bool isBeast = isHero && lower.Contains("beast");
             bool isShogunDarkLacquer = isHero && (lower.Contains("shogun_body") || lower.Contains("shogun_tie") || lower.Contains("shogun_hat"));
             bool isMonkeyPillar = lower.Contains("monkey_pillar") || lower.Contains("pillar");
-            bool isXuXiaoPlate = isHero && lower.Contains("legion_king_arm");
-            bool isXuXiaoSurcoat = isHero && lower.Contains("legion_king_cloak");
+            // Match DuelCascadeurCharacter.applySF4PBRCalibration. Only these legacy
+            // maps store smoothness in G. Body and Flame armor use ordinary glTF roughness.
+            bool isPacked = isHero && hasMRTex && (
+                lower.StartsWith("mat_shogun_") || lower.StartsWith("mat_legion_king_")
+                || lower.StartsWith("mat_emperor_") || lower.StartsWith("mat_monkey_king_")
+                || lower.StartsWith("mat_monkey_pillar"));
+            bool isWeapon = lower.Contains("wpn") || lower.Contains("staff") || lower.Contains("pillar");
+            bool isCloak = lower.Contains("cloak") || lower.Contains("tie");
+            bool isEmperorCloak = isPacked && lower.Contains("emperor_cloak");
+            if (isPacked)
+            {
+                float metalMax = isWeapon ? 0.30f : (lower.Contains("legion") && !isCloak ? 0.32f : 0.38f);
+                mat.SetVector(LobbySurfaceId, new Vector4(isBeast ? 2f : 1f,
+                    isWeapon ? 0.12f : 0.14f, metalMax, isCloak ? 1f : 0f));
+            }
+            else if (isHero && hasMRTex && (lower.StartsWith("flame_") || lower.StartsWith("body_")))
+            {
+                mat.SetVector(LobbySurfaceId, new Vector4(-1f, 0f, 0f, 0f));
+            }
             bool isWarhorseHideOrLeather = isHero && (lower == "main" || lower == "reins");
             bool isStageFloor = !isHero && (
                 lower.Contains("floor") || lower.Contains("slate") || lower.Contains("basalt")
@@ -164,32 +184,10 @@ namespace BladeRift.SF4
                 // Keep human portraits warm and naturally matte: NEVER double-multiply an existing ORM roughness map!
                 metallic = Mathf.Min(metallic, 0.02f);
                 roughness = hasMRTex ? 1.0f : Mathf.Clamp(roughness, 0.62f, 0.76f);
-                bool isDarkHeadFactor = lower.StartsWith("material.") && baseColor.r < 0.96f;
-                bool isSunDengNeck = lower.Contains("sundeng_neck");
-                bool isLiuHead = lower.StartsWith("material.") && !isDarkHeadFactor;
-                if (isDarkHeadFactor)
-                {
-                    baseColor = new Color(1.18f, 1.14f, 1.08f, baseColor.a);
-                }
-                else if (isSunDengNeck)
-                {
-                    baseColor = new Color(1.16f, 1.12f, 1.06f, baseColor.a);
-                }
-                else if (isLiuHead)
-                {
-                    baseColor = new Color(1.02f, 0.98f, 0.94f, baseColor.a);
-                }
-                else
-                {
-                    baseColor = new Color(
-                        Mathf.Min(1.00f, baseColor.r * 0.97f),
-                        baseColor.g * 0.94f,
-                        baseColor.b * 0.90f,
-                        baseColor.a
-                    );
-                }
+                // Keep the original linear baseColorFactor, including portraits with
+                // a non-white tint. The same texture and factor are used in the lobby.
             }
-            else if (isBeast)
+            else if (isBeast && !isPacked)
             {
                 // Luminous obsidian-indigo Shadow Beast: sculpted anatomy & natural chitin response (zero ORM double-multiply!)
                 baseColor = new Color(
@@ -200,7 +198,7 @@ namespace BladeRift.SF4
                 );
                 roughness = hasMRTex ? 0.92f : Mathf.Clamp(roughness * 0.72f, 0.28f, 0.56f);
             }
-            else if (isShogunDarkLacquer)
+            else if (isShogunDarkLacquer && !isPacked)
             {
                 // Preserve authentic lacquer & steel ORM contrast without wet-chrome double multiplication!
                 baseColor = new Color(
@@ -211,7 +209,7 @@ namespace BladeRift.SF4
                 );
                 roughness = hasMRTex ? 1.0f : Mathf.Clamp(roughness, 0.34f, 0.58f);
             }
-            else if (isMonkeyPillar)
+            else if (isMonkeyPillar && !isPacked)
             {
                 // Rich antiqued bronze-gold relief on the Pillar
                 baseColor = new Color(baseColor.r * 0.96f, baseColor.g * 0.84f, baseColor.b * 0.58f, baseColor.a);
@@ -241,16 +239,27 @@ namespace BladeRift.SF4
                 {
                     appliedST = true;
                     mat.SetFloat(HasNormalMapId, 1f);
-                    mat.SetFloat(BumpScaleId, Mathf.Clamp(gltfMaterial.NormalTexture.scale, 0.1f, 2.2f));
+                    float normalScale = gltfMaterial.NormalTexture.scale;
+                    if (isPacked)
+                        normalScale = Mathf.Max(normalScale, isWeapon ? 1.28f : (isCloak ? 1.06f : 1.22f));
+                    mat.SetFloat(BumpScaleId, Mathf.Clamp(normalScale, 0.1f, 2.2f));
+                    if (isHero && (lower.Contains("monkey_king_staff") || lower.Contains("legion_king_cloak")
+                        || lower.Contains("tripo_mat_2d054047")))
+                        mat.SetFloat(NormalYSignId, -1f);
                 }
             }
 
-            if (gltfMaterial.OcclusionTexture != null && gltfMaterial.OcclusionTexture.index >= 0)
+            if (gltfMaterial.OcclusionTexture != null && gltfMaterial.OcclusionTexture.index >= 0
+                && AssignTexture(mat, OcclusionMapId, gltfMaterial.OcclusionTexture.index, gltf, applyST: false))
             {
-                if (AssignTexture(mat, OcclusionMapId, gltfMaterial.OcclusionTexture.index, gltf, applyST: false))
-                {
-                    mat.SetFloat(OcclusionStrengthId, Mathf.Clamp01(gltfMaterial.OcclusionTexture.strength));
-                }
+                mat.SetFloat(OcclusionStrengthId, Mathf.Clamp(gltfMaterial.OcclusionTexture.strength,
+                    0f, isEmperorCloak ? 0.38f : 1f));
+            }
+            else if (isPacked)
+            {
+                // Reuse the loaded map for baked occlusion if the exporter omitted its binding.
+                mat.SetTexture(OcclusionMapId, mat.GetTexture(MetallicGlossMapId));
+                mat.SetFloat(OcclusionStrengthId, isEmperorCloak ? 0.38f : 0.80f);
             }
 
             Color emissive = ReadSafeEmissive(gltfMaterial);
@@ -261,7 +270,7 @@ namespace BladeRift.SF4
             if (!isWarhorseGold && gltfMaterial.EmissiveTexture != null && gltfMaterial.EmissiveTexture.index >= 0)
             {
                 AssignTexture(mat, EmissionMapId, gltfMaterial.EmissiveTexture.index, gltf, applyST: false);
-                Color linearEm = hasEmissiveColor ? emissive * (isFireOrLantern ? 1.50f : 1.10f) : Color.white;
+                Color linearEm = hasEmissiveColor ? emissive * (isHero ? 1f : (isFireOrLantern ? 1.50f : 1.10f)) : Color.white;
                 // Upload true linear HDR emissive directly via SetVector (avoids Material.SetColor double-gamma crushing!)
                 mat.SetVector(EmissionColorId, new Vector4(linearEm.r, linearEm.g, linearEm.b, 1f));
             }
@@ -296,14 +305,16 @@ namespace BladeRift.SF4
             mat.SetFloat("_PaladinArmorMode", 0.0f);
             mat.SetFloat("_PreserveOutwardNormal", isWarhorseOutward ? 1.0f : 0.0f);
             mat.SetFloat(IsStageId, isHero ? 0.0f : 1.0f);
+            mat.SetFloat(UseLobbyLookId, isHero ? 1.0f : 0.0f);
             mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);
 
             // Sculptural SF4 hero enhancements (subtle in normal combat; crisp rim surges during Shadow World)
             if (isHero)
             {
                 mat.SetFloat(SkinWrapId, isSkin ? 0.34f : 0.0f);
-                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : (isMonkeyPillar ? 0.34f : 0.32f));
-                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.40f);
+                // Let glints follow the normal map; don't bake grey lines into dark metal.
+                mat.SetFloat(EdgeWearId, isSkin ? 0.0f : 0.08f);
+                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.20f);
                 mat.SetFloat(RimIntensityId, isSkin ? 0.02f : (isBeast ? 0.22f : 0.16f));
             }
             else

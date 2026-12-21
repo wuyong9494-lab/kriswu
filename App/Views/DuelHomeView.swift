@@ -1,5 +1,4 @@
 import SwiftUI
-/// stacked, scrollable layout instead of clipping the side panels.
 struct DuelHomeView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var music = DuelMusicLease(scene: .lobby)
@@ -14,6 +13,7 @@ struct DuelHomeView: View {
     @State private var stageSelection = DuelStageSelection.fixed(.sanctuary)
     @State private var heroTalents: [DuelGame.Hero: DuelHeroTalentLoadout] = [:]
     @State private var showingTalentSheet = false
+    @State private var detail: CourtDetail?
     fileprivate struct SelectedMatch: Identifiable {
         let setup: DuelSetup
         let index: DuelWeaponAssetIndex?
@@ -103,7 +103,8 @@ struct DuelHomeView: View {
             onOpenNetworkEntry: openNetworkEntry,
             onStartCouch2P: startCouchTwoPlayer,
             onStartRemoteQuick: { startRemoteOnlineMatch(inviteFriend: false) },
-            onStartRemoteInvite: { startRemoteOnlineMatch(inviteFriend: true) }
+            onStartRemoteInvite: { startRemoteOnlineMatch(inviteFriend: true) },
+            detail: $detail
         )
         .modifier(
             DuelLobbyPrewarmModifier(
@@ -217,12 +218,16 @@ struct DuelHomeView: View {
     }
 
     private func handleLobbyGamepad(_ action: DuelGamepadMenuAction) {
-        guard match == nil, !showingNetworkEntry else { return }
+        guard match == nil, !showingNetworkEntry, detail == nil, !showingTalentSheet, !showingHeroPreview,
+              !showingOpeningRelicDraft, !showingAsyncDojoSheet, activeVersusSelectEntry == nil else { return }
         switch action {
-        case .up:
-            if let next = DuelGamepadListNavigation.step(in: choices, current: hero, delta: -1) { hero = next }
-        case .down:
-            if let next = DuelGamepadListNavigation.step(in: choices, current: hero, delta: 1) { hero = next }
+        case .up, .down:
+            let delta: Int
+            if case .up = action { delta = -1 } else { delta = 1 }
+            if let next = DuelGamepadListNavigation.step(in: choices, current: hero, delta: delta) {
+                if next == selectedOpponent { opponentHero = hero }
+                hero = next
+            }
         case .left:
             let opps = roster.opponents(for: hero)
             if let next = DuelGamepadListNavigation.step(in: opps, current: selectedOpponent, delta: -1) { opponentHero = next }
@@ -483,19 +488,6 @@ struct DuelHomeView: View {
 }
 
 private enum DuelLobbyCopy {
-    static func detail(
-        for hero: DuelGame.Hero,
-        usesOriginalWeapons: Bool,
-        catalogIdentity: DuelLobbyIdentitySnapshot?
-    ) -> String {
-        guard usesOriginalWeapons else { return hero.style }
-        guard let identity = catalogIdentity?.intendedIdentity(for: hero) else { return "人物准备中" }
-        if hero == .liu, let personal = catalogIdentity?.displaysSerpentPersonalHead {
-            return identity.weaponTitle + (personal ? " · 本人面容" : " · 原装头盔")
-        }
-        return identity.weaponTitle
-    }
-
     static func readinessMessage(
         for hero: DuelGame.Hero,
         catalogLoadFailed: Bool,
@@ -508,14 +500,6 @@ private enum DuelLobbyCopy {
             return "大厅资源未能载入，请返回后重试"
         }
         return catalogIdentity?.unavailableMessage(for: hero) ?? "人物准备中"
-    }
-
-    static func activeTalentCount(
-        for target: DuelGame.Hero,
-        in heroTalents: [DuelGame.Hero: DuelHeroTalentLoadout]
-    ) -> Int {
-        let loadout = heroTalents[target] ?? .standard
-        return (0..<3).reduce(0) { $0 + (loadout[tier: $1] == .none ? 0 : 1) }
     }
 }
 
@@ -555,6 +539,7 @@ private struct DuelLobbySurfaceHostView: View {
     let onStartCouch2P: () -> Void
     let onStartRemoteQuick: () -> Void
     let onStartRemoteInvite: () -> Void
+    @Binding var detail: CourtDetail?
 
     var body: some View {
         DuelLobbyViewportView(
@@ -563,7 +548,6 @@ private struct DuelLobbySurfaceHostView: View {
             difficulty: $difficulty,
             matchFormat: $matchFormat,
             stageSelection: $stageSelection,
-            heroTalents: heroTalents,
             showingTalentSheet: $showingTalentSheet,
             showingHeroPreview: $showingHeroPreview,
             bgmMuted: $bgmMuted,
@@ -592,7 +576,8 @@ private struct DuelLobbySurfaceHostView: View {
             onOpenNetworkEntry: onOpenNetworkEntry,
             onStartCouch2P: onStartCouch2P,
             onStartRemoteQuick: onStartRemoteQuick,
-            onStartRemoteInvite: onStartRemoteInvite
+            onStartRemoteInvite: onStartRemoteInvite,
+            detail: $detail
         )
         .coordinateSpace(name: "duel.lobby.layout")
         .sheet(isPresented: $showingHeroPreview) {
@@ -628,9 +613,8 @@ private struct DuelLobbySurfaceHostView: View {
                 showroomRegion = nil
                 return
             }
-            // The header is confined to the side columns. Its empty center
-            // continues to the top of the full-screen stage, so do not sacrifice
-            // that space and shrink the fighter merely to clear the bottom rail.
+            // Track the unobstructed 3D area. The name and the scroll-free
+            // selector sit outside it, and the header is open over the fighter.
             let clear = CGRect(x: center.minX, y: stage.minY,
                                width: center.width, height: center.maxY - stage.minY)
             showroomRegion = CGRect(x: (clear.minX - stage.minX) / stage.width,
@@ -650,7 +634,6 @@ private struct DuelLobbyViewportView: View {
     @Binding var difficulty: DuelGame.Difficulty
     @Binding var matchFormat: DuelMatchFormat
     @Binding var stageSelection: DuelStageSelection
-    let heroTalents: [DuelGame.Hero: DuelHeroTalentLoadout]
     @Binding var showingTalentSheet: Bool
     @Binding var showingHeroPreview: Bool
     @Binding var bgmMuted: Bool
@@ -681,149 +664,727 @@ private struct DuelLobbyViewportView: View {
     let onStartRemoteQuick: () -> Void
     let onStartRemoteInvite: () -> Void
 
-    private var lobbyEdgeScrim: LinearGradient {
-        let leftAlpha: Double = usesOriginalWeapons ? 0.32 : 0.34
-        let rightAlpha: Double = usesOriginalWeapons ? 0.34 : 0.54
-        let leftClear: CGFloat = usesOriginalWeapons ? 0.28 : 0.16
-        let rightClear: CGFloat = usesOriginalWeapons ? 0.68 : 0.68
-        return LinearGradient(
-            stops: [
-                .init(color: Color.black.opacity(leftAlpha), location: 0),
-                .init(color: Color.clear, location: leftClear),
-                .init(color: Color.clear, location: rightClear),
-                .init(color: Color.black.opacity(rightAlpha), location: 1)
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var controls = DuelControlPreferences.shared
+    @ObservedObject private var tower = DuelRiftTowerStore.shared
+    @ObservedObject private var eco = DuelEsportsEcosystemStore.shared
+    @ObservedObject private var remote = DuelRemoteOnlineService.shared
+    @State private var section: CourtSection = .bout
+    @State private var wantsVersus = false
+    @Binding var detail: CourtDetail?
+
+    private let ink = Color(red: 0.026, green: 0.066, blue: 0.076)
+    private let paper = Color(red: 0.99, green: 0.95, blue: 0.84)
+    private let gold = Color(red: 0.95, green: 0.8, blue: 0.54)
+    private let seal = Color(red: 0.72, green: 0.17, blue: 0.11)
+
+    private var signature: CourtSignature { CourtSignature(hero) }
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            let stacked = size.width < 568 || size.height < 284 || size.width <= size.height || dynamicTypeSize.isAccessibilitySize
+            ZStack {
+                ink.ignoresSafeArea()
+                if UIDevice.current.userInterfaceIdiom == .phone && size.width <= size.height {
+                    DuelLobbyOrientationWaitView(bronze: bronze, onDismiss: onDismiss)
+                } else if stacked {
+                    stackedCourt
+                } else {
+                    landscapeCourt(size)
+                }
+            }
+            .foregroundStyle(paper)
+            .tint(gold)
+            .buttonStyle(.plain)
+        }
+        .sheet(item: $detail, onDismiss: {
+            if wantsVersus {
+                wantsVersus = false
+                NotificationCenter.default.post(name: Notification.Name("br20.openSolo8Warriors"), object: nil)
+            }
+        }) { page in
+            detailView(page)
+        }
+        .onAppear { syncHero(hero) }
+        .onChange(of: hero) { next in syncHero(next) }
     }
 
-    private var lobbyBottomMistScrim: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: Color.black.opacity(0.32), location: 0.0),
-                .init(color: Color.clear, location: 0.18),
-                .init(color: Color.clear, location: 0.72),
-                .init(color: Color.black.opacity(0.68), location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
+    private func syncHero(_ next: DuelGame.Hero) {
+        // Keep touch and controller selections on the same actor. Do not erase
+        // the exact variant selected in the forge when its base hero matches.
+        let selected = DuelEsportsEcosystemStore.warriorOption(forId: eco.selectedP1WarriorId)
+        let slot = CourtSignature(next).slot
+        if selected.baseHeroSlot != slot {
+            eco.applyP1Warrior(DuelEsportsEcosystemStore.warriorOption(forId: slot * 4 + (selected.id % 2)))
+        }
+    }
+
+    @ViewBuilder private func detailView(_ page: CourtDetail) -> some View {
+        switch page {
+        case .rules:
+            CourtLesson(hero: hero, dismiss: { detail = nil })
+        case .settings, .display:
+            DuelSettingsAndStoreSheet(
+                initialTab: page == .display ? .gamepadTV : .controls,
+                onDismiss: { detail = nil }
+            )
+        case .match:
+            DuelLobbyMatchConfigSheetView(
+                hero: hero, opponentHero: $opponentHero, difficulty: $difficulty,
+                matchFormat: $matchFormat, stageSelection: $stageSelection,
+                roster: roster, selectedOpponent: selectedOpponent, activeSquad: activeSquad,
+                bronze: bronze, usesOriginalWeapons: usesOriginalWeapons,
+                catalogIdentity: catalogIdentity, onCycleSquadReserve: onCycleSquadReserve,
+                onDismiss: { detail = nil }
+            )
+        case .forge:
+            DuelNextGen20HubSheet(onLaunchBout: {
+                let picked = DuelEsportsEcosystemStore.warriorOption(forId: eco.selectedP1WarriorId)
+                if let next = choices.first(where: { CourtSignature($0).slot == picked.baseHeroSlot }) {
+                    hero = next
+                }
+                wantsVersus = true
+                detail = nil
+            })
+        }
+    }
+
+    private var courtyard: some View {
+        DuelLobbyStageView(
+            hero: hero, previewStageTheme: previewStageTheme,
+            usesOriginalWeapons: usesOriginalWeapons, roster: roster,
+            hasShowroom: hasShowroom, isLobbyActive: isLobbyActive && !showingHeroPreview,
+            verifiedIndex: verifiedIndex, preparedLobbyStage: preparedLobbyStage,
+            visibleRegion: showroomRegion, catalogLoadFailed: catalogLoadFailed,
+            stageLoadFailed: stageLoadFailed, catalogIdentity: $catalogIdentity, displayedHero: $displayedHero
         )
+        .background(DuelLobbyFrameReader(region: .stage))
+    }
+
+    private func landscapeCourt(_ size: CGSize) -> some View {
+        let tight = size.height < 345 || size.width < 670
+        let side: CGFloat = tight ? 12 : min(38, size.width * 0.031)
+        let panelWidth = min(358, max(221, size.width * 0.327))
+        return ZStack {
+            courtyard.ignoresSafeArea()
+            // Tone the text margins only. Keep the fighter free of tint.
+            LinearGradient(stops: [
+                .init(color: ink.opacity(0.94), location: 0),
+                .init(color: ink.opacity(0.58), location: 0.12),
+                .init(color: .clear, location: 0.24),
+                .init(color: .clear, location: 0.49),
+                .init(color: ink.opacity(0.86), location: 0.65),
+                .init(color: ink.opacity(0.98), location: 1)
+            ], startPoint: .leading, endPoint: .trailing)
+                .ignoresSafeArea().allowsHitTesting(false)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    masthead
+                    Spacer(minLength: 0)
+                    utilities
+                }
+                .background(alignment: .top) {
+                    LinearGradient(colors: [ink.opacity(0.8), .clear], startPoint: .top, endPoint: .bottom)
+                        .ignoresSafeArea(edges: .top).allowsHitTesting(false)
+                }
+                HStack(spacing: side) {
+                    characterColumn(height: size.height - 54)
+                    VStack(spacing: tight ? 2 : 10) {
+                        if remote.isSearching { searchStatus } else { tabs }
+                        menuContent(tight: tight)
+                    }
+                    .frame(width: panelWidth)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("duel.lobby.actions")
+                }
+            }
+            .padding(.horizontal, side)
+            .padding(.bottom, tight ? 3 : 9)
+        }
+    }
+
+    private var stackedCourt: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                HStack {
+                    masthead
+                    Spacer(minLength: 1)
+                    utilities
+                }
+                ZStack {
+                    courtyard
+                    characterColumn(height: 290)
+                }
+                .frame(height: 290)
+                tabs
+                menuContent(tight: false)
+                if remote.isSearching { searchStatus }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 20)
+        }
+    }
+
+    private var masthead: some View {
+        HStack(spacing: 10) {
+            if DuelBrandIdentity.showsDismissButton { DuelLobbyCloseButton(onDismiss: onDismiss) }
+            CourtMonogram()
+                .fill(LinearGradient(colors: [paper, bronze], startPoint: .top, endPoint: .bottom))
+                .frame(width: 31, height: 31)
+                .accessibilityHidden(true)
+            Text(DuelBrandIdentity.displayTitle)
+                .font(.system(size: 20, weight: .bold, design: .serif))
+                .tracking(3).lineLimit(1).minimumScaleFactor(0.65)
+        }
+        .shadow(color: .black.opacity(0.65), radius: 4, y: 2)
+    }
+
+    private var utilities: some View {
+        HStack(spacing: 0) {
+            utility(bgmMuted ? "speaker.slash" : "speaker.wave.2", label: bgmMuted ? "开启战乐" : "静音战乐",
+                    id: "bgmToggle") { bgmMuted.toggle() }
+            utility(hasGamepad ? "gamecontroller.fill" : "tv", label: hasGamepad ? "手柄已连接，上下换武者，左右换对手，A 开战，X 练习，Y 联机，打开投屏设置" : "手柄与投屏",
+                    id: "gamepadTVButton") { detail = .display }
+            utility("slider.horizontal.3", label: "操控、画质与录像", id: "settingsButton") { detail = .settings }
+        }
+        .fixedSize()
+    }
+
+    private func utility(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(paper)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("duel.lobby.\(id)")
+    }
+
+    private func characterColumn(height: CGFloat) -> some View {
+        let weapon = DuelBrandIdentity.identity(for: hero).zhWeapon
+        let nameSize = min(57, max(29, (height - 126) / 3.4))
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    HStack(alignment: .top, spacing: 5) {
+                        Text(hero.name.map { String($0) }.joined(separator: "\n"))
+                            .font(.system(size: nameSize, weight: .heavy, design: .serif))
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(0)
+                            .minimumScaleFactor(0.65)
+                            .accessibilityLabel(hero.name)
+                            .accessibilityIdentifier("duel.lobby.selectedHero")
+                        Text(weapon.map { String($0) }.joined(separator: "\n"))
+                            .font(.system(size: 12, weight: .bold, design: .serif))
+                            .foregroundStyle(paper)
+                            .padding(.horizontal, 4).padding(.vertical, 7)
+                            .background(seal, in: RoundedRectangle(cornerRadius: 2))
+                            .overlay(RoundedRectangle(cornerRadius: 2).inset(by: 2).stroke(paper.opacity(0.57), lineWidth: 0.6))
+                            .accessibilityLabel(weapon)
+                            .accessibilityIdentifier("duel.lobby.weaponIdentity")
+                    }
+                    .id(hero)
+                    .transition(.opacity)
+                    .shadow(color: .black.opacity(0.72), radius: 5, y: 2)
+                    headgear
+                }
+                .frame(width: nameSize + 38)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: hero)
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(DuelLobbyFrameReader(region: .center))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            rosterStrip
+        }
+    }
+
+    private var headgear: some View {
+        let worn = controls.isHeadgearWorn(for: hero)
+        let action = DuelHeroHeadgear.pauseButtonLabel(for: hero, worn: worn)
+        return Button {
+            controls.toggleHeadgear(for: hero)
+            DuelHapticsEngine.shared.play(.uiTick)
+        } label: {
+            Text(action)
+                .font(.system(size: 13, weight: .medium, design: .serif))
+                .foregroundStyle(gold).lineLimit(1).minimumScaleFactor(0.72)
+                .padding(.horizontal, 6).padding(.vertical, 5)
+                .background(ink.opacity(0.8))
+                .overlay(Rectangle().stroke(bronze.opacity(0.6), lineWidth: 0.6))
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("\(hero.name) · \(action)")
+        .accessibilityIdentifier("duel.lobby.headgearToggle")
+    }
+
+    private var rosterStrip: some View {
+        HStack(spacing: 0) {
+            ForEach(choices, id: \.self) { choice in
+                let selected = choice == hero
+                Button {
+                    guard hero != choice else { return }
+                    DuelHapticsEngine.shared.play(.uiTick)
+                    if choice == selectedOpponent { opponentHero = hero }
+                    hero = choice
+                } label: {
+                    Text(choice.name)
+                        .font(.system(size: 16, weight: selected ? .bold : .regular, design: .serif))
+                        .tracking(2).lineLimit(1).minimumScaleFactor(0.72)
+                        .foregroundStyle(selected ? paper : paper.opacity(0.75))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(alignment: .top) {
+                            if selected {
+                                LinearGradient(colors: [bronze.opacity(0.34), .clear],
+                                               startPoint: .top, endPoint: .bottom)
+                                    .overlay(alignment: .top) { Rectangle().fill(gold).frame(height: 1.5) }
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .disabled(!roster.isAvailable(choice))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("duel.hero.\(choice.rawValue)")
+            }
+        }
+        .frame(maxWidth: 510)
+        .background(ink.opacity(0.78))
+        .overlay(alignment: .top) { Rectangle().fill(bronze.opacity(0.35)).frame(height: 0.5) }
+        .background(DuelLobbyFrameReader(region: .rail))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("duel.lobby.roster")
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 0) {
+            ForEach(CourtSection.allCases, id: \.self) { tab in
+                let active = tab == section
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { section = tab }
+                    DuelHapticsEngine.shared.play(.uiTick)
+                } label: {
+                    Text(tab.rawValue)
+                        .font(.system(size: 15, weight: active ? .bold : .medium, design: .serif))
+                        .tracking(1).foregroundStyle(active ? gold : paper.opacity(0.67))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .overlay(alignment: .bottom) {
+                            if active {
+                                Rectangle().fill(gold).frame(height: 1)
+                                    .overlay { Rectangle().fill(gold).frame(width: 5, height: 5).rotationEffect(.degrees(45)) }
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityIdentifier("duel.lobby.section.\(tab.rawValue)")
+            }
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(bronze.opacity(0.36)).frame(height: 0.5) }
+    }
+
+    @ViewBuilder private func menuContent(tight: Bool) -> some View {
+        if section == .bout {
+            duelPanel(tight: tight)
+        } else {
+            ScrollView {
+                VStack(spacing: 0) {
+                    switch section {
+                    case .bout: EmptyView()
+                    case .trials: trials
+                    case .multiplayer: multiplayer
+                    case .equipment: equipment
+                    }
+                }
+            }
+            .frame(minHeight: 194)
+            .id(section)
+        }
+    }
+
+    private var difficultyName: String {
+        switch difficulty {
+        case .learning: return "入门"
+        case .challenging: return "进阶"
+        case .master: return "大师"
+        }
+    }
+
+    private func duelPanel(tight: Bool) -> some View {
+        let solo = matchFormat == .solo1v1
+        return VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            Button {
+                if solo { detail = .rules } else { detail = .match }
+            } label: {
+                VStack(alignment: .leading, spacing: tight ? 3 : 7) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(solo ? "交锋" : "车轮战")
+                            .font(.system(size: tight ? 26 : 34, weight: .heavy, design: .serif))
+                            .tracking(4)
+                        Spacer(minLength: 0)
+                        Text(solo ? "拼刀演练" : "编队")
+                            .font(.system(size: 13, weight: .medium, design: .serif))
+                            .foregroundStyle(gold)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(gold)
+                    }
+                    if solo {
+                        Text("\(signature.title)    \(signature.route)  ·  \(signature.reward)")
+                            .font(.system(size: tight ? 13 : 15, weight: .medium, design: .serif))
+                            .foregroundStyle(gold)
+                            .accessibilityIdentifier("duel.lobby.signature")
+                    } else {
+                        Text(activeSquad.map(\.name).joined(separator: "   ·   ")).foregroundStyle(gold)
+                    }
+                }
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .frame(maxWidth: .infinity, minHeight: tight ? 54 : 74, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("duel.lobby.clashLesson")
+            Spacer(minLength: 0)
+            matchSettings
+            Button {
+                DuelHapticsEngine.shared.play(.uiTick, intensity: 0.9)
+                onStart(.versus)
+            } label: {
+                HStack(spacing: 10) {
+                    Text("入阵")
+                        .font(.system(size: 21, weight: .heavy, design: .serif))
+                        .tracking(7)
+                    Image(systemName: "arrow.right").font(.system(size: 16, weight: .medium))
+                }
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity, minHeight: tight ? 45 : 54)
+                .background {
+                    let blade = CourtBlade()
+                    blade.fill(LinearGradient(colors: [bronze, gold, paper.opacity(0.96), gold],
+                                              startPoint: .bottomLeading, endPoint: .topTrailing))
+                        .overlay { blade.stroke(paper.opacity(0.83), lineWidth: 1) }
+                        .overlay { blade.stroke(ink.opacity(0.45), lineWidth: 0.7).padding(4) }
+                }
+                .opacity(canStart ? 1 : 0.44)
+                .contentShape(Rectangle())
+            }
+            .disabled(!canStart)
+            .accessibilityLabel("入阵，\(hero.name)对\(selectedOpponent.name)，\(difficultyName)")
+            .accessibilityIdentifier("duel.start")
+            HStack(spacing: 0) {
+                Button { onStart(.practice) } label: {
+                    Text("练习").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                    .accessibilityIdentifier("duel.practice")
+                Rectangle().fill(bronze.opacity(0.4)).frame(width: 1, height: 12)
+                Button { onStart(.tutorial) } label: {
+                    Text("教学").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                    .accessibilityIdentifier("duel.tutorial")
+            }
+            .font(.system(size: 15, weight: .medium, design: .serif))
+            .foregroundStyle(paper.opacity(0.9))
+            .disabled(!canStart)
+        }
+    }
+
+    private var matchSettings: some View {
+        Button { detail = .match } label: {
+            HStack(spacing: 8) {
+                Text("对 \(selectedOpponent.name)").fontWeight(.semibold)
+                Spacer(minLength: 0)
+                Text(difficultyName).foregroundStyle(gold)
+                Text(stageSelection.title).foregroundStyle(paper.opacity(0.78))
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .font(.system(size: 14, design: .serif))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("备战，对手\(selectedOpponent.name)，\(difficultyName)，\(stageSelection.title)")
+        .accessibilityIdentifier("duel.lobby.matchConfig")
+    }
+
+    @ViewBuilder private var trials: some View {
+        let run = tower.activeRun
+        let resume = run?.hero == hero && run?.isDefeated == false && run?.isCompleted == false
+        menuItem(resume ? "续战第\(run?.currentFloor ?? 1)重" : "闯塔", "square.stack.3d.up",
+                 id: "duel.lobby.riftTower", action: onStartRiftTower)
+        menuItem("每日试炼", "sun.max", id: "duel.lobby.dailyRift") {
+            NotificationCenter.default.post(name: Notification.Name("br20.startDailyRift"), object: nil)
+        }
+        menuItem("踢馆", "flag", id: "duel.lobby.asyncDojo") {
+            NotificationCenter.default.post(name: Notification.Name("br20.openAsyncDojo"), object: nil)
+        }
+        menuItem("宗师选将", "person.3", id: "duel.lobby.soloWarriors") {
+            NotificationCenter.default.post(name: Notification.Name("br20.openSolo8Warriors"), object: nil)
+        }
+    }
+
+    @ViewBuilder private var multiplayer: some View {
+        menuItem("同屏双人", "gamecontroller", id: "duel.lobby.couch2p", action: onStartCouch2P)
+        menuItem("局域网房间", "network", id: "duel.network.enter", action: onOpenNetworkEntry)
+        menuItem("排位匹配", "trophy", id: "duel.lobby.remoteQuick", action: onStartRemoteQuick)
+        menuItem("邀请好友", "person.badge.plus", id: "duel.lobby.remoteInvite", action: onStartRemoteInvite)
+    }
+
+    @ViewBuilder private var equipment: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<2, id: \.self) { index in
+                let option = DuelEsportsEcosystemStore.warriorOption(forId: signature.slot * 4 + index)
+                let active = eco.selectedP1WarriorId == option.id
+                Button { eco.applyP1Warrior(option) } label: {
+                    Text(option.stanceZh)
+                        .font(.system(size: 14, weight: .semibold, design: .serif))
+                        .lineLimit(1).minimumScaleFactor(0.72)
+                        .foregroundStyle(active ? gold : paper.opacity(0.63))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(active ? bronze.opacity(0.14) : .clear)
+                }
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        menuItem("天赋", "sparkles", id: "duel.lobby.talents") { showingTalentSheet = true }
+        menuItem("锻造与赏金", "hammer", id: "duel.lobby.forgeHub") { detail = .forge }
+        menuItem("检视武者", "viewfinder", id: "duel.lobby.openHeroPreview") { showingHeroPreview = true }
+    }
+
+    private func menuItem(_ title: String, _ icon: String, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            DuelHapticsEngine.shared.play(.uiTick)
+            action()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).frame(width: 24).foregroundStyle(gold)
+                Text(title).font(.system(size: 17, weight: .medium, design: .serif))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(bronze)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .overlay(alignment: .bottom) { Rectangle().fill(bronze.opacity(0.22)).frame(height: 0.5) }
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier(id)
+        .disabled(!canStart && section != .equipment)
+    }
+
+    private var searchStatus: some View {
+        HStack {
+            ProgressView().tint(gold)
+            Text(remote.statusText.isEmpty ? "搜索对手中" : remote.statusText).lineLimit(1)
+            Button("取消") { remote.disconnect() }.frame(minHeight: 44).foregroundStyle(gold)
+        }
+        .font(.caption)
+    }
+}
+
+private enum CourtSection: String, CaseIterable {
+    case bout = "对决", trials = "试炼", multiplayer = "联机", equipment = "武备"
+}
+
+private enum CourtDetail: String, Identifiable {
+    case rules, match, forge, settings, display
+    var id: String { rawValue }
+}
+
+private struct CourtMonogram: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
+        }
+        p.move(to: pt(0.54,0)); p.addLine(to: pt(0.57,0.16)); p.addLine(to: pt(0.55,0.7))
+        p.addLine(to: pt(0.91,0.67)); p.addLine(to: pt(1,0.76)); p.addLine(to: pt(0.01,0.84))
+        p.addLine(to: pt(0.1,0.73)); p.addLine(to: pt(0.44,0.71)); p.addLine(to: pt(0.45,0.19)); p.closeSubpath()
+        p.move(to: pt(0,0.12)); p.addLine(to: pt(0.4,0.4)); p.addLine(to: pt(0.4,0.56)); p.closeSubpath()
+        p.move(to: pt(1,0.04)); p.addLine(to: pt(0.63,0.47)); p.addLine(to: pt(0.63,0.32)); p.closeSubpath()
+        p.move(to: pt(0.45,0.86)); p.addLine(to: pt(0.55,0.85)); p.addLine(to: pt(0.5,1)); p.closeSubpath()
+        return p
+    }
+}
+
+private struct CourtBlade: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + 14, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX - 14, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private enum CourtReply: String, CaseIterable {
+    case press = "压", yield = "卸", strike = "撞"
+
+    var input: String {
+        switch self {
+        case .press: return "出刀"
+        case .yield: return "防守"
+        case .strike: return "踢击"
+        }
+    }
+
+    var beats: Self {
+        switch self {
+        case .press: return .yield
+        case .yield: return .strike
+        case .strike: return .press
+        }
+    }
+}
+
+private struct CourtSignature {
+    let slot: Int
+    let title: String
+    let first: CourtReply
+    let second: CourtReply
+    let reward: String
+
+    init(_ hero: DuelGame.Hero) {
+        switch hero {
+        case .wuYong:
+            slot = 0
+            title = "回锋"
+            first = .yield
+            second = .press
+            reward = "打断追击"
+        case .gale:
+            slot = 1
+            title = "摧城"
+            first = .press
+            second = .strike
+            reward = "削减架势"
+        case .ember:
+            slot = 2
+            title = "游龙"
+            first = .strike
+            second = .yield
+            reward = "拉开回气"
+        case .liu:
+            slot = 3
+            title = "擒刃"
+            first = .yield
+            second = .strike
+            reward = "贴身夺势"
+        }
+    }
+
+    var route: String { "\(first.rawValue) → \(second.rawValue)" }
+}
+
+private struct CourtDrill {
+    enum Result { case win, tie, loss }
+    private(set) var last: Result?
+    private(set) var wins = 0
+    private(set) var losses = 0
+    private(set) var turns = 0
+    var finished: Bool { wins == 2 || losses == 2 || turns == 3 }
+
+    func answer(for signature: CourtSignature) -> CourtReply { wins == 0 ? signature.first : signature.second }
+
+    mutating func play(_ move: CourtReply, for signature: CourtSignature) {
+        guard !finished else { return }
+        let opponent = answer(for: signature).beats
+        turns += 1
+        if move.beats == opponent {
+            wins += 1
+            last = .win
+        } else if move == opponent {
+            last = .tie
+        } else {
+            losses += 1
+            last = .loss
+        }
+    }
+}
+
+/// A short, untimed counter-reading lesson. This never sends a battle input,
+/// touches stored progress or awards any currency.
+private struct CourtLesson: View {
+    let hero: DuelGame.Hero
+    let dismiss: () -> Void
+    @State private var round = CourtDrill()
+    private var signature: CourtSignature { CourtSignature(hero) }
+    private var wins: Int { round.wins }
+    private var finished: Bool { round.finished }
+    private var answer: CourtReply { round.answer(for: signature) }
+    private let gold = Color(red: 0.95, green: 0.8, blue: 0.54)
+
+    private func respond(_ move: CourtReply) {
+        guard !finished else { return }
+        round.play(move, for: signature)
+        DuelHapticsEngine.shared.play(.uiTick)
+    }
+
+    private var prompt: String {
+        if finished {
+            return wins == 2 ? "「\(signature.title)」生效，\(signature.reward)" : "再来一轮，试试 \(signature.route)"
+        }
+        if round.last == .loss { return "这一拍失手了。用「\(answer.rawValue)」克「\(answer.beats.rawValue)」。" }
+        if round.last == .tie { return "同招相持。下一拍试试「\(answer.rawValue)」。" }
+        return "对手出「\(answer.beats.rawValue)」，你怎么接？"
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            // An iPad split or Stage Manager window can be wider than tall while
-            // still too narrow for both side panels and the fixed action rail.
-            let wide = geometry.size.width > geometry.size.height && !dynamicTypeSize.isAccessibilitySize
-                && (UIDevice.current.userInterfaceIdiom == .phone || geometry.size.width >= 600)
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.055, green: 0.065, blue: 0.085),
-                                        Color(red: 0.16, green: 0.13, blue: 0.11)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .ignoresSafeArea()
-                if UIDevice.current.userInterfaceIdiom == .phone && geometry.size.width <= geometry.size.height {
-                    // UIKit rotates asynchronously. Never expose a portrait lobby
-                    // or mount its expensive showroom before landscape geometry.
-                    DuelLobbyOrientationWaitView(bronze: bronze, onDismiss: onDismiss)
-                } else if wide {
-                    DuelLobbyStageView(
-                        hero: hero,
-                        previewStageTheme: previewStageTheme,
-                        usesOriginalWeapons: usesOriginalWeapons,
-                        roster: roster,
-                        hasShowroom: hasShowroom,
-                        isLobbyActive: isLobbyActive,
-                        verifiedIndex: verifiedIndex,
-                        preparedLobbyStage: preparedLobbyStage,
-                        visibleRegion: showroomRegion,
-                        catalogLoadFailed: catalogLoadFailed,
-                        stageLoadFailed: stageLoadFailed,
-                        catalogIdentity: $catalogIdentity,
-                        displayedHero: $displayedHero
-                    )
-                    .background(DuelLobbyFrameReader(region: .stage))
-                    .ignoresSafeArea()
-                    // Subtle outer ink vignettes frame floating typography while keeping the 3D hero courtyard completely open.
-                    lobbyEdgeScrim
-                        .ignoresSafeArea().allowsHitTesting(false)
-                    if !usesOriginalWeapons {
-                        lobbyBottomMistScrim
-                            .ignoresSafeArea().allowsHitTesting(false)
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 15) {
+                    HStack {
+                        Text("\(hero.name) · \(signature.title)    \(signature.route)")
+                            .font(.system(.headline, design: .serif))
+                        Spacer()
+                        Text("\(wins) / 2 胜").monospacedDigit()
                     }
-                    DuelLobbyLandscapeView(
-                        width: geometry.size.width,
-                        hero: $hero,
-                        opponentHero: $opponentHero,
-                        difficulty: $difficulty,
-                        matchFormat: $matchFormat,
-                        stageSelection: $stageSelection,
-                        heroTalents: heroTalents,
-                        showingTalentSheet: $showingTalentSheet,
-                        bgmMuted: $bgmMuted,
-                        usesOriginalWeapons: usesOriginalWeapons,
-                        roster: roster,
-                        choices: choices,
-                        selectedOpponent: selectedOpponent,
-                        activeSquad: activeSquad,
-                        canStart: canStart,
-                        hasShowroom: hasShowroom,
-                        verifiedIndex: verifiedIndex,
-                        catalogIdentity: catalogIdentity,
-                        catalogLoadFailed: catalogLoadFailed,
-                        stageLoadFailed: stageLoadFailed,
-                        hasGamepad: hasGamepad,
-                        bronze: bronze,
-                        onDismiss: onDismiss,
-                        onCycleSquadReserve: onCycleSquadReserve,
-                        onStart: onStart,
-                        onStartRiftTower: onStartRiftTower,
-                        onOpenNetworkEntry: onOpenNetworkEntry,
-                        onStartCouch2P: onStartCouch2P,
-                        onStartRemoteQuick: onStartRemoteQuick,
-                        onStartRemoteInvite: onStartRemoteInvite
-                    )
-                } else {
-                    DuelLobbyStackedScrollView(
-                        viewportHeight: geometry.size.height,
-                        hero: $hero,
-                        opponentHero: $opponentHero,
-                        difficulty: $difficulty,
-                        matchFormat: $matchFormat,
-                        stageSelection: $stageSelection,
-                        heroTalents: heroTalents,
-                        showingTalentSheet: $showingTalentSheet,
-                        showingHeroPreview: $showingHeroPreview,
-                        catalogIdentity: $catalogIdentity,
-                        displayedHero: $displayedHero,
-                        usesOriginalWeapons: usesOriginalWeapons,
-                        roster: roster,
-                        choices: choices,
-                        selectedOpponent: selectedOpponent,
-                        previewStageTheme: previewStageTheme,
-                        activeSquad: activeSquad,
-                        canStart: canStart,
-                        hasShowroom: hasShowroom,
-                        isLobbyActive: isLobbyActive,
-                        verifiedIndex: verifiedIndex,
-                        preparedLobbyStage: preparedLobbyStage,
-                        catalogLoadFailed: catalogLoadFailed,
-                        stageLoadFailed: stageLoadFailed,
-                        bronze: bronze,
-                        onDismiss: onDismiss,
-                        onCycleSquadReserve: onCycleSquadReserve,
-                        onStart: onStart,
-                        onStartRiftTower: onStartRiftTower,
-                        onOpenNetworkEntry: onOpenNetworkEntry,
-                        onStartCouch2P: onStartCouch2P,
-                        onStartRemoteQuick: onStartRemoteQuick,
-                        onStartRemoteInvite: onStartRemoteInvite
-                    )
+                    .foregroundStyle(gold)
+                    Text(prompt).font(.system(.title3, design: .serif).bold())
+                        .multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.updatesFrequently)
+                    if finished {
+                        Button("重新演练") { round = CourtDrill() }
+                            .frame(minHeight: 56).buttonStyle(.borderedProminent)
+                    } else {
+                        HStack(spacing: 12) {
+                            ForEach(CourtReply.allCases, id: \.self) { move in
+                                Button { respond(move) } label: {
+                                    VStack(spacing: 4) {
+                                        Text(move.rawValue).font(.system(.title, design: .serif).bold())
+                                        Text(move.input).font(.subheadline)
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 76)
+                                    .background(gold.opacity(0.09))
+                                    .overlay(Rectangle().stroke(gold.opacity(0.55), lineWidth: 0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("duel.lesson.\(move.rawValue)")
+                            }
+                        }
+                    }
+                    Text("压克卸　·　卸克撞　·　撞克压")
+                        .foregroundStyle(gold)
+                    Text("两刃相交，最多拼三拍。先胜两拍破势，按顺序赢下指定的两拍可触发专技，中间可以隔一拍。这里不限时，实战要踩准节拍。")
+                        .font(.callout).lineSpacing(4).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 22).padding(.vertical, 14)
+                .frame(maxWidth: 650)
+            }
+            .frame(maxWidth: .infinity)
+            .background(Color(red: 0.026, green: 0.066, blue: 0.076).ignoresSafeArea())
+            .navigationTitle("拼刀演练")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成", action: dismiss)
                 }
             }
-            .foregroundStyle(.white)
-            .tint(bronze)
         }
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -893,1168 +1454,6 @@ private struct DuelLobbyStageView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("duel.lobby.showroom")
-    }
-}
-
-private struct DuelLobbyLandscapeView: View {
-    let width: CGFloat
-    @Binding var hero: DuelGame.Hero
-    @Binding var opponentHero: DuelGame.Hero
-    @Binding var difficulty: DuelGame.Difficulty
-    @Binding var matchFormat: DuelMatchFormat
-    @Binding var stageSelection: DuelStageSelection
-    let heroTalents: [DuelGame.Hero: DuelHeroTalentLoadout]
-    @Binding var showingTalentSheet: Bool
-    @Binding var bgmMuted: Bool
-    let usesOriginalWeapons: Bool
-    let roster: DuelLocalRoster
-    let choices: [DuelGame.Hero]
-    let selectedOpponent: DuelGame.Hero
-    let activeSquad: [DuelGame.Hero]
-    let canStart: Bool
-    let hasShowroom: Bool
-    let verifiedIndex: DuelWeaponAssetIndex?
-    let catalogIdentity: DuelLobbyIdentitySnapshot?
-    let catalogLoadFailed: Bool
-    let stageLoadFailed: Bool
-    let hasGamepad: Bool
-    let bronze: Color
-    let onDismiss: () -> Void
-    let onCycleSquadReserve: (Int) -> Void
-    let onStart: (DuelGame.Mode) -> Void
-    let onStartRiftTower: () -> Void
-    let onOpenNetworkEntry: () -> Void
-    let onStartCouch2P: () -> Void
-    let onStartRemoteQuick: () -> Void
-    let onStartRemoteInvite: () -> Void
-
-    private static func syncEsportsStoreHero(_ h: DuelGame.Hero) {
-        let baseId: Int
-        switch h {
-        case .wuYong: baseId = 0
-        case .gale: baseId = 4
-        case .ember: baseId = 8
-        case .liu: baseId = 12
-        }
-        let store = DuelEsportsEcosystemStore.shared
-        let curStance = store.selectedP1WarriorId % 2
-        store.applyP1Warrior(DuelEsportsEcosystemStore.warriorOption(forId: baseId + curStance))
-    }
-
-    var body: some View {
-        let legacyWidth = min(198, max(154, width * 0.215))
-        let leftRailWidth: CGFloat = usesOriginalWeapons ? legacyWidth : 74
-        let rightRailWidth: CGFloat = usesOriginalWeapons ? legacyWidth : min(244, max(214, width * 0.285))
-        VStack(spacing: usesOriginalWeapons ? 10 : 4) {
-            DuelLobbyLandscapeHeaderView(
-                sideWidth: max(leftRailWidth, 160),
-                hasGamepad: hasGamepad,
-                usesOriginalWeapons: usesOriginalWeapons,
-                bronze: bronze,
-                bgmMuted: $bgmMuted,
-                onDismiss: onDismiss
-            )
-            HStack(alignment: .center, spacing: 10) {
-                ScrollView {
-                    VStack(alignment: usesOriginalWeapons ? .leading : .center, spacing: usesOriginalWeapons ? 8 : 5) {
-                        if usesOriginalWeapons {
-                            DuelLobbySectionTitleView(title: "选择武者", bronze: bronze)
-                        }
-                        ForEach(choices, id: \.self) { choice in
-                            if usesOriginalWeapons {
-                                DuelLobbyHeroRowButton(
-                                    choice: choice,
-                                    selected: hero == choice,
-                                    usesOriginalWeapons: usesOriginalWeapons,
-                                    roster: roster,
-                                    catalogIdentity: catalogIdentity,
-                                    catalogLoadFailed: catalogLoadFailed,
-                                    stageLoadFailed: stageLoadFailed,
-                                    verifiedIndex: verifiedIndex,
-                                    hasShowroom: hasShowroom,
-                                    bronze: bronze,
-                                    onSelect: { hero = choice }
-                                )
-                            } else {
-                                DuelLobbyHeroMedallionButton(
-                                    choice: choice,
-                                    selected: hero == choice,
-                                    available: roster.isAvailable(choice),
-                                    bronze: bronze,
-                                    onSelect: {
-                                        DuelHapticsEngine.shared.play(.uiTick)
-                                        hero = choice
-                                        Self.syncEsportsStoreHero(choice)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .scrollIndicators(.hidden)
-                .accessibilityIdentifier("duel.lobby.roster")
-                .frame(width: leftRailWidth)
-                // The empty center deliberately remains hit-test transparent so players freely inspect the 3D warrior.
-                Color.clear
-                    .frame(minWidth: 32, maxHeight: .infinity)
-                    .background(DuelLobbyFrameReader(region: .center))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                ScrollView {
-                    DuelLobbyActionsCardView(
-                        hero: hero,
-                        opponentHero: $opponentHero,
-                        difficulty: $difficulty,
-                        matchFormat: $matchFormat,
-                        stageSelection: $stageSelection,
-                        heroTalents: heroTalents,
-                        showingTalentSheet: $showingTalentSheet,
-                        usesOriginalWeapons: usesOriginalWeapons,
-                        roster: roster,
-                        selectedOpponent: selectedOpponent,
-                        activeSquad: activeSquad,
-                        canStart: canStart,
-                        catalogIdentity: catalogIdentity,
-                        bronze: bronze,
-                        onCycleSquadReserve: onCycleSquadReserve,
-                        onStartRiftTower: onStartRiftTower,
-                        onOpenNetworkEntry: onOpenNetworkEntry,
-                        onStartCouch2P: onStartCouch2P,
-                        onStartRemoteQuick: onStartRemoteQuick,
-                        onStartRemoteInvite: onStartRemoteInvite
-                    )
-                }
-                .scrollIndicators(.hidden)
-                .accessibilityIdentifier("duel.lobby.actions")
-                .frame(width: rightRailWidth)
-            }
-            .frame(maxHeight: .infinity)
-            DuelLobbyBottomRailView(
-                hero: hero,
-                selectedOpponent: selectedOpponent,
-                difficulty: difficulty,
-                matchFormat: matchFormat,
-                usesOriginalWeapons: usesOriginalWeapons,
-                canStart: canStart,
-                catalogIdentity: catalogIdentity,
-                bronze: bronze,
-                onStart: onStart
-            )
-        }
-        .padding(.horizontal, 14).padding(.top, 5).padding(.bottom, 6)
-        .onAppear {
-            Self.syncEsportsStoreHero(hero)
-        }
-    }
-}
-
-private struct DuelLobbyLandscapeHeaderView: View {
-    let sideWidth: CGFloat
-    let hasGamepad: Bool
-    let usesOriginalWeapons: Bool
-    let bronze: Color
-    @Binding var bgmMuted: Bool
-    let onDismiss: () -> Void
-    @State private var showingSettingsSheet = false
-    @State private var settingsInitialTab: DuelSettingsAndStoreSheet.Tab = .controls
-
-    private let ricePaper = Color(red: 0.98, green: 0.95, blue: 0.88)
-    private let vermilion = Color(red: 0.78, green: 0.14, blue: 0.10)
-
-    var body: some View {
-        HStack(alignment: .center) {
-            HStack(spacing: 8) {
-                if DuelBrandIdentity.showsDismissButton {
-                    DuelLobbyCloseButton(onDismiss: onDismiss)
-                }
-                if !usesOriginalWeapons {
-                    Text("殇")
-                        .font(.system(size: 13, weight: .black, design: .serif))
-                        .foregroundStyle(ricePaper)
-                        .frame(width: 24, height: 24)
-                        .background(vermilion.opacity(0.92), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(bronze.opacity(0.88), lineWidth: 1.0))
-                        .shadow(color: vermilion.opacity(0.45), radius: 5)
-                        .accessibilityHidden(true)
-
-                    Text(DuelBrandIdentity.displayTitle)
-                        .font(.system(size: 20, weight: .black, design: .serif))
-                        .tracking(4.0)
-                        .foregroundStyle(ricePaper)
-                        .shadow(color: .black.opacity(0.75), radius: 4, y: 1)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-
-                    Rectangle()
-                        .fill(bronze.opacity(0.45))
-                        .frame(width: 1, height: 13)
-                        .accessibilityHidden(true)
-
-                    Text("END OF WAR")
-                        .font(.system(size: 9.5, weight: .bold, design: .serif))
-                        .tracking(2.4)
-                        .foregroundStyle(bronze.opacity(0.88))
-                        .lineLimit(1)
-                        .accessibilityHidden(true)
-                } else {
-                    Text(DuelBrandIdentity.displayTitle).font(.title3.weight(.semibold)).tracking(2)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                }
-            }
-            .frame(minWidth: sideWidth, alignment: .leading)
-            Spacer()
-            HStack(spacing: 6) {
-                if hasGamepad {
-                    HStack(spacing: 4) {
-                        Image(systemName: "gamecontroller.fill")
-                        Text("手柄").lineLimit(1)
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.42), in: Capsule())
-                    .overlay(Capsule().stroke(bronze.opacity(0.42), lineWidth: 0.8))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("手柄已连接 · ↑↓武者 ←→对手 A开战 X练习 Y联机")
-                    .accessibilityIdentifier("duel.lobby.gamepadBadge")
-                }
-                if usesOriginalWeapons || ProcessInfo.processInfo.arguments.contains("-duel-legacy-controls") {
-                    Text(DuelSourceMusic.temporaryLobbyNotice).font(.caption2)
-                        .accessibilityIdentifier("duel.lobby.musicProvenance")
-                } else {
-                    Button {
-                        bgmMuted.toggle()
-                        DuelHapticsEngine.shared.play(.uiTick)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: bgmMuted ? "speaker.slash.fill" : "waveform")
-                            Text(bgmMuted ? "静音" : "战乐").lineLimit(1)
-                        }
-                        .font(.system(size: 10.5, weight: .semibold, design: .serif))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(.black.opacity(0.44), in: Capsule())
-                        .overlay(Capsule().stroke(bronze.opacity(0.36), lineWidth: 0.8))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(bgmMuted ? "取消战乐静音" : "静音原创东方战乐")
-                    .accessibilityIdentifier("duel.lobby.bgmToggle")
-
-                    Button {
-                        DuelHapticsEngine.shared.play(.uiTick)
-                        settingsInitialTab = .gamepadTV
-                        showingSettingsSheet = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "tv")
-                            Text("投屏").lineLimit(1)
-                        }
-                        .font(.system(size: 10.5, weight: .semibold, design: .serif))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(.black.opacity(0.44), in: Capsule())
-                        .overlay(Capsule().stroke(bronze.opacity(0.36), lineWidth: 0.8))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("手柄键位与电视投屏设置")
-                    .accessibilityIdentifier("duel.lobby.gamepadTVButton")
-
-                    Button {
-                        DuelHapticsEngine.shared.play(.uiTick)
-                        settingsInitialTab = .controls
-                        showingSettingsSheet = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5.5)
-                            .background(.black.opacity(0.44), in: Capsule())
-                            .overlay(Capsule().stroke(bronze.opacity(0.36), lineWidth: 0.8))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("操控画质与典藏外观设置")
-                    .accessibilityIdentifier("duel.lobby.settingsButton")
-                }
-            }
-            .foregroundStyle(bronze)
-            .fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(1)
-        }
-        .sheet(isPresented: $showingSettingsSheet) {
-            DuelSettingsAndStoreSheet(initialTab: settingsInitialTab, onDismiss: { showingSettingsSheet = false })
-        }
-    }
-}
-
-private struct DuelLobbyActionsCardView: View {
-    let hero: DuelGame.Hero
-    @Binding var opponentHero: DuelGame.Hero
-    @Binding var difficulty: DuelGame.Difficulty
-    @Binding var matchFormat: DuelMatchFormat
-    @Binding var stageSelection: DuelStageSelection
-    let heroTalents: [DuelGame.Hero: DuelHeroTalentLoadout]
-    @Binding var showingTalentSheet: Bool
-    let usesOriginalWeapons: Bool
-    let roster: DuelLocalRoster
-    let selectedOpponent: DuelGame.Hero
-    let activeSquad: [DuelGame.Hero]
-    let canStart: Bool
-    let catalogIdentity: DuelLobbyIdentitySnapshot?
-    let bronze: Color
-    let onCycleSquadReserve: (Int) -> Void
-    let onStartRiftTower: () -> Void
-    let onOpenNetworkEntry: () -> Void
-    let onStartCouch2P: () -> Void
-    let onStartRemoteQuick: () -> Void
-    let onStartRemoteInvite: () -> Void
-
-    @ObservedObject private var towerStore = DuelRiftTowerStore.shared
-    @ObservedObject private var eco = DuelEsportsEcosystemStore.shared
-    @ObservedObject private var remoteService = DuelRemoteOnlineService.shared
-    @State private var showingMatchConfigSheet = false
-    @State private var showingForgeHub = false
-    @State private var pendingHubLaunch = false
-
-    private let ricePaper = Color(red: 0.98, green: 0.95, blue: 0.88)
-    private let obsidian = Color(red: 0.05, green: 0.055, blue: 0.075)
-    private let vermilion = Color(red: 0.76, green: 0.15, blue: 0.11)
-
-    private var claimableBountyCount: Int {
-        eco.bounties.filter { !$0.claimed && $0.progress >= $0.targetCount }.count
-    }
-
-    var body: some View {
-        Group {
-            if usesOriginalWeapons {
-                legacyActionsCard
-            } else {
-                flagshipCommandDock
-            }
-        }
-        .sheet(isPresented: $showingMatchConfigSheet) {
-            DuelLobbyMatchConfigSheetView(
-                hero: hero,
-                opponentHero: $opponentHero,
-                difficulty: $difficulty,
-                matchFormat: $matchFormat,
-                stageSelection: $stageSelection,
-                roster: roster,
-                selectedOpponent: selectedOpponent,
-                activeSquad: activeSquad,
-                bronze: bronze,
-                usesOriginalWeapons: usesOriginalWeapons,
-                catalogIdentity: catalogIdentity,
-                onCycleSquadReserve: onCycleSquadReserve,
-                onDismiss: { showingMatchConfigSheet = false }
-            )
-        }
-        .sheet(isPresented: $showingForgeHub, onDismiss: {
-            if pendingHubLaunch {
-                pendingHubLaunch = false
-                NotificationCenter.default.post(name: Notification.Name("br20.openSolo8Warriors"), object: nil)
-            }
-        }) {
-            DuelNextGen20HubSheet(onLaunchBout: {
-                let opt = DuelEsportsEcosystemStore.warriorOption(forId: eco.selectedP1WarriorId)
-                let mapped: DuelGame.Hero = opt.baseHeroSlot == 0 ? .wuYong : (opt.baseHeroSlot == 1 ? .gale : (opt.baseHeroSlot == 2 ? .ember : .liu))
-                NotificationCenter.default.post(name: Notification.Name("br20.syncLobbyHero"), object: mapped)
-                pendingHubLaunch = true
-                showingForgeHub = false
-            })
-        }
-    }
-
-    /// Clean, zero-scroll eastern martial-arts command dock — every pillar visible at a glance without clutter.
-    private var flagshipCommandDock: some View {
-        let activeRun = towerStore.activeRun
-        let resumable = activeRun != nil && activeRun?.isCompleted == false && activeRun?.isDefeated == false && activeRun?.hero == hero
-        let mastery = towerStore.progress.masteryLevel(for: hero)
-        let synergyCount = resumable ? DuelRiftTower.activeSynergies(for: activeRun?.relics ?? []).count : 0
-        let dojoCleared = eco.defeatedDojoIds.count
-        let dojoTotal = DuelEsportsEcosystemStore.asyncDojoLadder.count
-        let talentCount = DuelLobbyCopy.activeTalentCount(for: hero, in: heroTalents)
-
-        return VStack(spacing: 6) {
-            // 1. Flagship Pillar A Hero Scroll: 无尽刀途 · 水墨肉鸽
-            Button {
-                DuelHapticsEngine.shared.play(.uiTick, intensity: 0.85)
-                onStartRiftTower()
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "flame.fill")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.36))
-                            .accessibilityHidden(true)
-                        Text("无尽刀途 · 水墨肉鸽")
-                            .font(.system(size: 13.5, weight: .black, design: .serif))
-                            .tracking(0.8)
-                            .foregroundStyle(ricePaper)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                        Spacer(minLength: 2)
-                        Text("Lv.\(mastery)")
-                            .font(.system(size: 9.5, weight: .black, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
-                    }
-                    Text(resumable
-                         ? "续战第\(activeRun?.currentFloor ?? 1)重 · 秘卷×\(activeRun?.relics.count ?? 0)\(synergyCount > 0 ? " · 共鸣×\(synergyCount)" : "")"
-                         : "开局择卷 · 4流派共鸣 · 荣耀 \(towerStore.progress.honorTokens)")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
-                .background(
-                    LinearGradient(
-                        colors: [vermilion.opacity(0.92), Color(red: 0.28, green: 0.07, blue: 0.06, opacity: 0.94)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color(red: 0.96, green: 0.80, blue: 0.44).opacity(0.88), lineWidth: 1.15)
-                )
-                .shadow(color: vermilion.opacity(0.32), radius: 8, y: 3)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canStart)
-            .accessibilityLabel("进入无尽刀途水墨肉鸽主玩法")
-            .accessibilityIdentifier("duel.lobby.riftTower")
-
-            // 2. 2x2 Flagship Modes Grid (每日奇遇 / 刀魂道场 / 宗师选将 / 局域网联机)
-            HStack(spacing: 6) {
-                modeTile(
-                    icon: "sun.max.fill",
-                    iconColor: Color(red: 1.0, green: 0.82, blue: 0.36),
-                    title: "每日奇遇",
-                    subtitle: "全服同种",
-                    accentBorder: bronze.opacity(0.55),
-                    accessibilityLabel: "挑战全服同种子每日刀道奇遇",
-                    accessibilityID: "duel.lobby.dailyRift",
-                    disabled: !canStart
-                ) {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    NotificationCenter.default.post(name: Notification.Name("br20.startDailyRift"), object: nil)
-                }
-
-                modeTile(
-                    icon: "shield.lefthalf.filled",
-                    iconColor: Color(red: 0.98, green: 0.44, blue: 0.32),
-                    title: "刀魂道场",
-                    subtitle: "踢馆 \(dojoCleared)/\(dojoTotal)",
-                    accentBorder: vermilion.opacity(0.75),
-                    accessibilityLabel: "打开剑魂道场异步踢馆与武馆永久心法，当前已踢破 \(dojoCleared) 馆",
-                    accessibilityID: "duel.lobby.asyncDojo",
-                    disabled: !canStart
-                ) {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    NotificationCenter.default.post(name: Notification.Name("br20.openAsyncDojo"), object: nil)
-                }
-            }
-
-            HStack(spacing: 6) {
-                modeTile(
-                    icon: "person.3.sequence.fill",
-                    iconColor: bronze,
-                    title: "宗师选将",
-                    subtitle: "流派全览",
-                    accentBorder: bronze.opacity(0.38),
-                    accessibilityLabel: "打开宗师选将与流派全览",
-                    accessibilityID: "duel.lobby.soloWarriors",
-                    disabled: !canStart
-                ) {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    NotificationCenter.default.post(name: Notification.Name("br20.openSolo8Warriors"), object: nil)
-                }
-
-                modeTile(
-                    icon: "person.2.fill",
-                    iconColor: Color(red: 0.54, green: 0.88, blue: 1.0),
-                    title: "局域网联机",
-                    subtitle: "同网对战",
-                    accentBorder: bronze.opacity(0.38),
-                    accessibilityLabel: "进入局域网联机对战房间",
-                    accessibilityID: "duel.network.enter",
-                    disabled: !canStart
-                ) {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    onOpenNetworkEntry()
-                }
-            }
-
-            // 3. 3-Pill PVP Strip (同屏2P | 排位匹配 | 好友房)
-            HStack(spacing: 5) {
-                compactPill(title: "同屏2P", highlight: true, a11yLabel: "开启双人同屏对战", a11yID: "duel.lobby.couch2p") {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    onStartCouch2P()
-                }
-                compactPill(title: "排位匹配", highlight: false, a11yLabel: "远程跨网排位匹配", a11yID: "duel.lobby.remoteQuick") {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    onStartRemoteQuick()
-                }
-                compactPill(title: "好友房", highlight: false, a11yLabel: "邀请好友远程对战", a11yID: "duel.lobby.remoteInvite") {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    onStartRemoteInvite()
-                }
-            }
-
-            if remoteService.isSearching {
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.70)
-                    Text(remoteService.statusText.isEmpty ? "搜索对手中..." : remoteService.statusText)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Button("取消") { remoteService.disconnect() }
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.45))
-                        .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(obsidian.opacity(0.84), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-
-            // 4. 3-Pill Prep & Forge Strip (备战[对手/难度/舞台] | 天赋 | 锻造)
-            HStack(spacing: 5) {
-                Button {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    showingMatchConfigSheet = true
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "mountain.2.fill")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(bronze)
-                            .accessibilityHidden(true)
-                        Text(matchFormat == .squad3v3 ? "备战·3v3" : "备战")
-                            .font(.system(size: 10.5, weight: .heavy, design: .serif))
-                            .foregroundStyle(ricePaper)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6.5)
-                    .background(obsidian.opacity(0.72), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(bronze.opacity(0.36), lineWidth: 0.8))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("备战配置：对手 \(selectedOpponent.name)，难度 \(difficulty.rawValue)，舞台 \(stageSelection.title)")
-                .accessibilityIdentifier("duel.lobby.matchConfig")
-
-                Button {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    showingTalentSheet = true
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(bronze)
-                            .accessibilityHidden(true)
-                        Text(talentCount == 0 ? "天赋" : "天赋\(talentCount)/3")
-                            .font(.system(size: 10.5, weight: .heavy, design: .serif))
-                            .foregroundStyle(ricePaper)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6.5)
-                    .background(talentCount > 0 ? bronze.opacity(0.24) : obsidian.opacity(0.72), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(bronze.opacity(talentCount > 0 ? 0.72 : 0.36), lineWidth: 0.8))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("配置 \(hero.name) 的武者天赋，当前已选 \(talentCount) 项")
-                .accessibilityIdentifier("duel.lobby.talents")
-
-                Button {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    showingForgeHub = true
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "hammer.fill")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(bronze)
-                            .accessibilityHidden(true)
-                        Text("锻造")
-                            .font(.system(size: 10.5, weight: .heavy, design: .serif))
-                            .foregroundStyle(ricePaper)
-                            .lineLimit(1)
-                        if claimableBountyCount > 0 {
-                            Circle()
-                                .fill(Color(red: 1.0, green: 0.32, blue: 0.24))
-                                .frame(width: 5, height: 5)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6.5)
-                    .background(obsidian.opacity(0.72), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(bronze.opacity(0.36), lineWidth: 0.8))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("打开兵刃锻造与宗师赏金殿")
-                .accessibilityIdentifier("duel.lobby.forgeHub")
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func modeTile(
-        icon: String,
-        iconColor: Color,
-        title: String,
-        subtitle: String,
-        accentBorder: Color,
-        accessibilityLabel: String,
-        accessibilityID: String,
-        disabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Image(systemName: icon)
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(iconColor)
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .font(.system(size: 11.5, weight: .black, design: .serif))
-                        .foregroundStyle(ricePaper)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.84)
-                }
-                Text(subtitle)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(bronze.opacity(0.86))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(obsidian.opacity(0.76), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(accentBorder, lineWidth: 0.9))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.50 : 1)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityIdentifier(accessibilityID)
-    }
-
-    private func compactPill(title: String, highlight: Bool, a11yLabel: String, a11yID: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 10, weight: .black, design: .serif))
-                .foregroundStyle(highlight ? .black : ricePaper.opacity(0.90))
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(
-                    highlight ? bronze.opacity(0.92) : obsidian.opacity(0.72),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(highlight ? bronze : bronze.opacity(0.32), lineWidth: 0.8)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(a11yLabel)
-        .accessibilityIdentifier(a11yID)
-    }
-
-    private var legacyActionsCard: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            DuelLobbyDifficultyPickerView(difficulty: $difficulty, bronze: bronze)
-            DuelLobbyOpponentPickerView(
-                hero: hero,
-                roster: roster,
-                selectedOpponent: selectedOpponent,
-                opponentHero: $opponentHero,
-                bronze: bronze
-            )
-            DuelLobbyNetworkEntryButtonView(
-                hero: hero,
-                selectedOpponent: selectedOpponent,
-                usesOriginalWeapons: usesOriginalWeapons,
-                canStart: canStart,
-                onOpenNetworkEntry: onOpenNetworkEntry,
-                onStartCouch2P: onStartCouch2P,
-                onStartRemoteQuick: onStartRemoteQuick,
-                onStartRemoteInvite: onStartRemoteInvite
-            )
-            Divider().overlay(bronze.opacity(0.35))
-            DuelLobbySkillHelpView(
-                hero: hero,
-                usesOriginalWeapons: usesOriginalWeapons,
-                catalogIdentity: catalogIdentity
-            )
-        }
-        .padding(12)
-        .background(.black.opacity(0.48), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(bronze.opacity(0.28), lineWidth: 0.9))
-    }
-}
-
-private struct DuelLobbyBottomRailView: View {
-    let hero: DuelGame.Hero
-    let selectedOpponent: DuelGame.Hero
-    let difficulty: DuelGame.Difficulty
-    let matchFormat: DuelMatchFormat
-    let usesOriginalWeapons: Bool
-    let canStart: Bool
-    let catalogIdentity: DuelLobbyIdentitySnapshot?
-    let bronze: Color
-    let onStart: (DuelGame.Mode) -> Void
-
-    @ObservedObject private var eco = DuelEsportsEcosystemStore.shared
-    @ObservedObject private var controlPrefs = DuelControlPreferences.shared
-    private let ricePaper = Color(red: 0.98, green: 0.95, blue: 0.88)
-
-    private var difficultyShort: String {
-        switch difficulty {
-        case .learning: return "初练"
-        case .challenging: return "进阶"
-        case .master: return "大师"
-        }
-    }
-
-    private var stancePair: (DuelWarriorVariantOption, DuelWarriorVariantOption) {
-        let baseId: Int
-        switch hero {
-        case .wuYong: baseId = 0
-        case .gale: baseId = 4
-        case .ember: baseId = 8
-        case .liu: baseId = 12
-        }
-        return (
-            DuelEsportsEcosystemStore.warriorOption(forId: baseId),
-            DuelEsportsEcosystemStore.warriorOption(forId: baseId + 1)
-        )
-    }
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            if usesOriginalWeapons {
-                DuelLobbySelectedIdentityView(
-                    hero: hero,
-                    usesOriginalWeapons: usesOriginalWeapons,
-                    catalogIdentity: catalogIdentity,
-                    bronze: bronze
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                floatingHeroSignaturePlate
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            DuelLobbyPracticeButtonView(canStart: canStart, onPractice: { onStart(.practice) })
-            DuelLobbyTutorialButtonView(canStart: canStart, onTutorial: { onStart(.tutorial) })
-            DuelLobbyStartButtonView(
-                usesOriginalWeapons: usesOriginalWeapons,
-                matchFormat: matchFormat,
-                canStart: canStart,
-                bronze: bronze,
-                opponentName: selectedOpponent.name,
-                difficultyLabel: difficultyShort,
-                onStart: { onStart(.versus) }
-            )
-        }
-        .padding(.horizontal, usesOriginalWeapons ? 14 : 4)
-        .padding(.vertical, usesOriginalWeapons ? 8 : 2)
-        .background {
-            if usesOriginalWeapons {
-                LinearGradient(
-                    colors: [Color.black.opacity(0.56), Color.black.opacity(0.76)],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(alignment: .top) { Rectangle().fill(bronze.opacity(0.55)).frame(height: 1) }
-            }
-        }
-        .background(DuelLobbyFrameReader(region: .rail))
-    }
-
-    private var floatingHeroSignaturePlate: some View {
-        let pair = stancePair
-        let isStanceB = (eco.selectedP1WarriorId % 2) == 1
-        let headgearWorn = controlPrefs.isHeadgearWorn(for: hero)
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(hero.name)
-                    .font(.system(size: 22, weight: .black, design: .serif))
-                    .tracking(2.0)
-                    .foregroundStyle(ricePaper)
-                    .shadow(color: .black.opacity(0.85), radius: 5, y: 1)
-                    .accessibilityIdentifier("duel.lobby.selectedHero")
-
-                Text(DuelLobbyCopy.detail(for: hero, usesOriginalWeapons: false, catalogIdentity: catalogIdentity))
-                    .font(.system(size: 11, weight: .bold, design: .serif))
-                    .foregroundStyle(bronze)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("duel.lobby.weaponIdentity")
-            }
-
-            HStack(spacing: 5) {
-                inlineStanceChip(option: pair.0, prefix: "壹式", active: !isStanceB)
-                inlineStanceChip(option: pair.1, prefix: "贰式", active: isStanceB)
-                inlineHeadgearChip(worn: headgearWorn)
-            }
-        }
-    }
-
-    private func inlineHeadgearChip(worn: Bool) -> some View {
-        let title = hero == .wuYong ? "头盔" : DuelHeroHeadgear.title(for: hero)
-        let action = hero == .wuYong ? (worn ? "摘下头盔" : "戴上头盔")
-            : DuelHeroHeadgear.shortActionLabel(for: hero, worn: worn)
-        return Button {
-            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.78)
-            controlPrefs.toggleHeadgear(for: hero)
-        } label: {
-            HStack(spacing: 3.5) {
-                Image(systemName: worn ? "theatermasks.fill" : "person.crop.circle")
-                    .font(.system(size: 9.5, weight: .bold))
-                Text(action)
-                    .font(.system(size: 10, weight: .bold, design: .serif))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(worn ? ricePaper : bronze)
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 3.5)
-            .background(
-                worn ? Color(red: 0.22, green: 0.14, blue: 0.08).opacity(0.84) : Color.black.opacity(0.62),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().stroke(worn ? bronze.opacity(0.82) : bronze.opacity(0.45), lineWidth: 0.9)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("duel.lobby.headgearToggle")
-        .accessibilityLabel("\(worn ? "摘下" : "戴上")\(hero.name)的\(title)")
-    }
-
-    private func inlineStanceChip(option: DuelWarriorVariantOption, prefix: String, active: Bool) -> some View {
-        Button {
-            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.72)
-            eco.applyP1Warrior(option)
-        } label: {
-            Text("\(prefix)·\(option.stanceZh)")
-                .font(.system(size: 10, weight: active ? .black : .semibold, design: .serif))
-                .foregroundStyle(active ? .black : ricePaper.opacity(0.82))
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .background(
-                    active ? bronze : Color.black.opacity(0.54),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule().stroke(active ? bronze : bronze.opacity(0.38), lineWidth: 0.8)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("切换\(hero.name)流派：\(prefix) \(option.stanceZh)")
-        .accessibilityAddTraits(active ? .isSelected : [])
-    }
-}
-
-private struct DuelLobbyStackedScrollView: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let viewportHeight: CGFloat
-    @Binding var hero: DuelGame.Hero
-    @Binding var opponentHero: DuelGame.Hero
-    @Binding var difficulty: DuelGame.Difficulty
-    @Binding var matchFormat: DuelMatchFormat
-    @Binding var stageSelection: DuelStageSelection
-    let heroTalents: [DuelGame.Hero: DuelHeroTalentLoadout]
-    @Binding var showingTalentSheet: Bool
-    @Binding var showingHeroPreview: Bool
-    @Binding var catalogIdentity: DuelLobbyIdentitySnapshot?
-    @Binding var displayedHero: DuelGame.Hero?
-    let usesOriginalWeapons: Bool
-    let roster: DuelLocalRoster
-    let choices: [DuelGame.Hero]
-    let selectedOpponent: DuelGame.Hero
-    let previewStageTheme: DuelStageTheme
-    let activeSquad: [DuelGame.Hero]
-    let canStart: Bool
-    let hasShowroom: Bool
-    let isLobbyActive: Bool
-    let verifiedIndex: DuelWeaponAssetIndex?
-    let preparedLobbyStage: DuelStageAsset.PreparedAutumnLobby?
-    let catalogLoadFailed: Bool
-    let stageLoadFailed: Bool
-    let bronze: Color
-    let onDismiss: () -> Void
-    let onCycleSquadReserve: (Int) -> Void
-    let onStart: (DuelGame.Mode) -> Void
-    let onStartRiftTower: () -> Void
-    let onOpenNetworkEntry: () -> Void
-    let onStartCouch2P: () -> Void
-    let onStartRemoteQuick: () -> Void
-    let onStartRemoteInvite: () -> Void
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                if DuelBrandIdentity.showsDismissButton {
-                    HStack {
-                        DuelLobbyCloseButton(onDismiss: onDismiss)
-                        Spacer()
-                    }
-                }
-                let previewHeight = min(viewportHeight * 0.47, 380)
-                if !dynamicTypeSize.isAccessibilitySize {
-                    DuelLobbyCompactShowroomView(
-                        height: previewHeight,
-                        hero: hero,
-                        previewStageTheme: previewStageTheme,
-                        usesOriginalWeapons: usesOriginalWeapons,
-                        roster: roster,
-                        hasShowroom: hasShowroom,
-                        isLobbyActive: isLobbyActive,
-                        verifiedIndex: verifiedIndex,
-                        preparedLobbyStage: preparedLobbyStage,
-                        catalogLoadFailed: catalogLoadFailed,
-                        stageLoadFailed: stageLoadFailed,
-                        bronze: bronze,
-                        catalogIdentity: $catalogIdentity,
-                        displayedHero: $displayedHero
-                    )
-                }
-                DuelLobbyStackedActionsView(
-                    hero: $hero,
-                    opponentHero: $opponentHero,
-                    difficulty: $difficulty,
-                    matchFormat: $matchFormat,
-                    stageSelection: $stageSelection,
-                    heroTalents: heroTalents,
-                    showingTalentSheet: $showingTalentSheet,
-                    showingHeroPreview: $showingHeroPreview,
-                    usesOriginalWeapons: usesOriginalWeapons,
-                    roster: roster,
-                    choices: choices,
-                    selectedOpponent: selectedOpponent,
-                    activeSquad: activeSquad,
-                    canStart: canStart,
-                    hasShowroom: hasShowroom,
-                    verifiedIndex: verifiedIndex,
-                    catalogIdentity: catalogIdentity,
-                    catalogLoadFailed: catalogLoadFailed,
-                    stageLoadFailed: stageLoadFailed,
-                    bronze: bronze,
-                    onCycleSquadReserve: onCycleSquadReserve,
-                    onStart: onStart,
-                    onStartRiftTower: onStartRiftTower,
-                    onOpenNetworkEntry: onOpenNetworkEntry,
-                    onStartCouch2P: onStartCouch2P,
-                    onStartRemoteQuick: onStartRemoteQuick,
-                    onStartRemoteInvite: onStartRemoteInvite
-                )
-            }
-            .padding(16)
-        }
-        .accessibilityIdentifier("duel.lobby.actions")
-    }
-}
-
-private struct DuelLobbyCompactShowroomView: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let height: CGFloat
-    let hero: DuelGame.Hero
-    let previewStageTheme: DuelStageTheme
-    let usesOriginalWeapons: Bool
-    let roster: DuelLocalRoster
-    let hasShowroom: Bool
-    let isLobbyActive: Bool
-    let verifiedIndex: DuelWeaponAssetIndex?
-    let preparedLobbyStage: DuelStageAsset.PreparedAutumnLobby?
-    let catalogLoadFailed: Bool
-    let stageLoadFailed: Bool
-    let bronze: Color
-    @Binding var catalogIdentity: DuelLobbyIdentitySnapshot?
-    @Binding var displayedHero: DuelGame.Hero?
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            DuelLobbyStageView(
-                hero: hero,
-                previewStageTheme: previewStageTheme,
-                usesOriginalWeapons: usesOriginalWeapons,
-                roster: roster,
-                hasShowroom: hasShowroom,
-                isLobbyActive: isLobbyActive,
-                verifiedIndex: verifiedIndex,
-                preparedLobbyStage: preparedLobbyStage,
-                visibleRegion: nil,
-                catalogLoadFailed: catalogLoadFailed,
-                stageLoadFailed: stageLoadFailed,
-                catalogIdentity: $catalogIdentity,
-                displayedHero: $displayedHero
-            )
-            if !dynamicTypeSize.isAccessibilitySize {
-                DuelLobbySelectedIdentityView(
-                    hero: hero,
-                    usesOriginalWeapons: usesOriginalWeapons,
-                    catalogIdentity: catalogIdentity,
-                    bronze: bronze
-                )
-                .padding(16)
-                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                .padding(12)
-            }
-        }
-        .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-private struct DuelLobbyStackedActionsView: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Binding var hero: DuelGame.Hero
-    @Binding var opponentHero: DuelGame.Hero
-    @Binding var difficulty: DuelGame.Difficulty
-    @Binding var matchFormat: DuelMatchFormat
-    @Binding var stageSelection: DuelStageSelection
-    let heroTalents: [DuelGame.Hero: DuelHeroTalentLoadout]
-    @Binding var showingTalentSheet: Bool
-    @Binding var showingHeroPreview: Bool
-    let usesOriginalWeapons: Bool
-    let roster: DuelLocalRoster
-    let choices: [DuelGame.Hero]
-    let selectedOpponent: DuelGame.Hero
-    let activeSquad: [DuelGame.Hero]
-    let canStart: Bool
-    let hasShowroom: Bool
-    let verifiedIndex: DuelWeaponAssetIndex?
-    let catalogIdentity: DuelLobbyIdentitySnapshot?
-    let catalogLoadFailed: Bool
-    let stageLoadFailed: Bool
-    let bronze: Color
-    let onCycleSquadReserve: (Int) -> Void
-    let onStart: (DuelGame.Mode) -> Void
-    let onStartRiftTower: () -> Void
-    let onOpenNetworkEntry: () -> Void
-    let onStartCouch2P: () -> Void
-    let onStartRemoteQuick: () -> Void
-    let onStartRemoteInvite: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(DuelBrandIdentity.displayTitle).font(DS.Font.title).accessibilityAddTraits(.isHeader)
-            if !usesOriginalWeapons {
-                DuelLobbyRiftTowerButtonView(
-                    hero: hero,
-                    canStart: canStart,
-                    bronze: bronze,
-                    onStartRiftTower: onStartRiftTower
-                )
-            }
-            DuelLobbySectionTitleView(title: "选择武者", bronze: bronze)
-            ForEach(choices, id: \.self) { choice in
-                DuelLobbyHeroRowButton(
-                    choice: choice,
-                    selected: hero == choice,
-                    usesOriginalWeapons: usesOriginalWeapons,
-                    roster: roster,
-                    catalogIdentity: catalogIdentity,
-                    catalogLoadFailed: catalogLoadFailed,
-                    stageLoadFailed: stageLoadFailed,
-                    verifiedIndex: verifiedIndex,
-                    hasShowroom: hasShowroom,
-                    bronze: bronze,
-                    onSelect: { hero = choice }
-                )
-            }
-            if dynamicTypeSize.isAccessibilitySize {
-                DuelLobbySelectedIdentityView(
-                    hero: hero,
-                    usesOriginalWeapons: usesOriginalWeapons,
-                    catalogIdentity: catalogIdentity,
-                    bronze: bronze
-                )
-                Button { showingHeroPreview = true } label: {
-                    Label("查看武者外观", systemImage: "rotate.3d")
-                        .font(.system(size: 13, weight: .bold, design: .serif))
-                        .foregroundStyle(Color(red: 0.96, green: 0.92, blue: 0.84))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(
-                            Color(red: 0.08, green: 0.07, blue: 0.07).opacity(0.86),
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(bronze.opacity(0.55), lineWidth: 0.9)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("duel.lobby.openHeroPreview")
-            }
-            DuelLobbyDifficultyPickerView(difficulty: $difficulty, bronze: bronze)
-            if !usesOriginalWeapons {
-                DuelLobbyMatchFormatPickerView(
-                    matchFormat: $matchFormat,
-                    activeSquad: activeSquad,
-                    bronze: bronze,
-                    onCycleSquadReserve: onCycleSquadReserve
-                )
-            }
-            DuelLobbyOpponentPickerView(
-                hero: hero,
-                roster: roster,
-                selectedOpponent: selectedOpponent,
-                opponentHero: $opponentHero,
-                bronze: bronze
-            )
-            if !usesOriginalWeapons {
-                DuelLobbyStagePickerView(stageSelection: $stageSelection, bronze: bronze)
-                DuelLobbyTalentsButtonView(
-                    hero: hero,
-                    talentCount: DuelLobbyCopy.activeTalentCount(for: hero, in: heroTalents),
-                    bronze: bronze,
-                    onOpenTalents: { showingTalentSheet = true }
-                )
-            }
-            DuelLobbyStartButtonView(
-                usesOriginalWeapons: usesOriginalWeapons,
-                matchFormat: matchFormat,
-                canStart: canStart,
-                bronze: bronze,
-                onStart: { onStart(.versus) }
-            )
-            DuelLobbyPracticeButtonView(canStart: canStart, onPractice: { onStart(.practice) })
-            DuelLobbyTutorialButtonView(canStart: canStart, onTutorial: { onStart(.tutorial) })
-            DuelLobbyNetworkEntryButtonView(
-                hero: hero,
-                selectedOpponent: selectedOpponent,
-                usesOriginalWeapons: usesOriginalWeapons,
-                canStart: canStart,
-                onOpenNetworkEntry: onOpenNetworkEntry,
-                onStartCouch2P: onStartCouch2P,
-                onStartRemoteQuick: onStartRemoteQuick,
-                onStartRemoteInvite: onStartRemoteInvite
-            )
-            DuelLobbySkillHelpView(
-                hero: hero,
-                usesOriginalWeapons: usesOriginalWeapons,
-                catalogIdentity: catalogIdentity
-            )
-        }
-        .padding(16)
-        .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -2216,29 +1615,6 @@ private struct DuelLobbyFrameReader: View {
     }
 }
 
-private struct DuelLobbySelectedIdentityView: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let hero: DuelGame.Hero
-    let usesOriginalWeapons: Bool
-    let catalogIdentity: DuelLobbyIdentitySnapshot?
-    let bronze: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(hero.name).font(.headline).foregroundStyle(bronze)
-                .accessibilityIdentifier("duel.lobby.selectedHero")
-            Text(DuelLobbyCopy.detail(for: hero, usesOriginalWeapons: usesOriginalWeapons, catalogIdentity: catalogIdentity))
-                .font(.caption).foregroundStyle(.white.opacity(0.8))
-                .accessibilityIdentifier("duel.lobby.weaponIdentity")
-            if !dynamicTypeSize.isAccessibilitySize {
-                Text(usesOriginalWeapons ? "拖动旋转 · 双指缩放" : "拖动旋转 · 轻触演武")
-                    .font(.caption2).foregroundStyle(.white.opacity(0.65))
-                    .accessibilityIdentifier("duel.lobby.gestureHelp")
-            }
-        }
-    }
-}
-
 private struct DuelLobbySectionTitleView: View {
     let title: String
     let bronze: Color
@@ -2249,78 +1625,6 @@ private struct DuelLobbySectionTitleView: View {
 }
 
 /// Ghost of Tsushima crimson-gold Hanko kanji seal medallion for the open live 3D courtyard lobby.
-private struct DuelLobbyHeroMedallionButton: View {
-    let choice: DuelGame.Hero
-    let selected: Bool
-    let available: Bool
-    let bronze: Color
-    let onSelect: () -> Void
-
-    private var hankoChar: String {
-        switch choice {
-        case .wuYong: return "庸"
-        case .gale: return "骁"
-        case .ember: return "登"
-        case .liu: return "刘"
-        }
-    }
-
-    private let cinnabar = Color(red: 0.76, green: 0.15, blue: 0.11)
-
-    var body: some View {
-        let sealFg: Color = selected ? Color(red: 0.99, green: 0.95, blue: 0.86) : bronze.opacity(0.92)
-        let sealBg: Color = selected ? cinnabar.opacity(0.94) : Color(red: 0.06, green: 0.06, blue: 0.08).opacity(0.74)
-        let sealStroke: Color = selected ? bronze : bronze.opacity(0.32)
-        let sealLineWidth: CGFloat = selected ? 1.4 : 0.8
-        let sealShadow: Color = selected ? cinnabar.opacity(0.55) : .clear
-        let nameWeight: Font.Weight = selected ? .black : .bold
-        let nameFg: Color = selected ? Color(red: 0.98, green: 0.94, blue: 0.82) : .white.opacity(0.78)
-        let cardBg: Color = selected ? Color.black.opacity(0.52) : Color.black.opacity(0.24)
-        let cardStroke: Color = selected ? bronze.opacity(0.72) : Color.white.opacity(0.10)
-        let cardLineWidth: CGFloat = selected ? 1.0 : 0.6
-        let a11yValue: String = !available ? "人物准备中" : (selected ? "已选择" : "未选择")
-        let a11yTraits: AccessibilityTraits = (selected && available) ? .isSelected : []
-
-        return Button(action: onSelect) {
-            VStack(spacing: 2) {
-                Text(hankoChar)
-                    .font(.system(size: 14.5, weight: .black, design: .serif))
-                    .foregroundStyle(sealFg)
-                    .frame(width: 28, height: 28)
-                    .background(sealBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(sealStroke, lineWidth: sealLineWidth)
-                    )
-                    .shadow(color: sealShadow, radius: 5)
-
-                Text(choice.name)
-                    .font(.system(size: 10, weight: nameWeight, design: .serif))
-                    .foregroundStyle(nameFg)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-            }
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .padding(.vertical, 2.5)
-            .padding(.horizontal, 4)
-            .background(cardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(cardStroke, lineWidth: cardLineWidth)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!available)
-        .opacity(available ? 1 : 0.50)
-        .accessibilityLabel("\(choice.name)，\(choice.style)")
-        .accessibilityValue(a11yValue)
-        .accessibilityAddTraits(a11yTraits)
-        .accessibilityIdentifier("duel.hero.\(choice.rawValue)")
-    }
-}
-
-/// Clean Zero-Form modal sheet for opponent, difficulty, 3v3 squad reserves, 4 dynamic 3D stages, and hero move details.
 private struct DuelLobbyMatchConfigSheetView: View {
     let hero: DuelGame.Hero
     @Binding var opponentHero: DuelGame.Hero
@@ -2378,74 +1682,6 @@ private struct DuelLobbyMatchConfigSheetView: View {
             }
         }
         .preferredColorScheme(.dark)
-    }
-}
-
-private struct DuelLobbyHeroRowButton: View {
-    let choice: DuelGame.Hero
-    let selected: Bool
-    let usesOriginalWeapons: Bool
-    let roster: DuelLocalRoster
-    let catalogIdentity: DuelLobbyIdentitySnapshot?
-    let catalogLoadFailed: Bool
-    let stageLoadFailed: Bool
-    let verifiedIndex: DuelWeaponAssetIndex?
-    let hasShowroom: Bool
-    let bronze: Color
-    let onSelect: () -> Void
-
-    var body: some View {
-        let available = roster.isAvailable(choice)
-        let readiness = DuelLobbyCopy.readinessMessage(
-            for: choice,
-            catalogLoadFailed: catalogLoadFailed,
-            stageLoadFailed: stageLoadFailed,
-            verifiedIndex: verifiedIndex,
-            hasShowroom: hasShowroom,
-            catalogIdentity: catalogIdentity
-        )
-        let detailText = DuelLobbyCopy.detail(
-            for: choice,
-            usesOriginalWeapons: usesOriginalWeapons,
-            catalogIdentity: catalogIdentity
-        )
-        Button(action: onSelect) {
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 1).fill(selected ? bronze : .white.opacity(0.25))
-                    .frame(width: 3)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(choice.name).font(.headline)
-                    Text(usesOriginalWeapons && !available ? readiness : detailText)
-                        .font(.caption).foregroundStyle(.white.opacity(0.78))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if selected {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(bronze)
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(10)
-            .frame(minHeight: 52)
-            .background(
-                LinearGradient(
-                    colors: selected
-                        ? [bronze.opacity(0.32), Color(red: 0.16, green: 0.12, blue: 0.06).opacity(0.88)]
-                        : [Color.black.opacity(0.62), Color(red: 0.09, green: 0.10, blue: 0.13).opacity(0.52)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: RoundedRectangle(cornerRadius: 8)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 8)
-                .stroke(selected ? bronze : .white.opacity(0.18), lineWidth: selected ? 1.5 : 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!available)
-        .opacity(available ? 1 : 0.55)
-        .accessibilityValue(!available ? readiness : selected ? "已选择" : "未选择")
-        .accessibilityAddTraits(selected && available ? .isSelected : [])
-        .accessibilityIdentifier("duel.hero.\(choice.rawValue)")
     }
 }
 
@@ -2664,182 +1900,6 @@ private struct DuelLobbyStagePickerView: View {
     }
 }
 
-private struct DuelLobbyTalentsButtonView: View {
-    let hero: DuelGame.Hero
-    let talentCount: Int
-    let bronze: Color
-    let onOpenTalents: () -> Void
-
-    var body: some View {
-        Button(action: onOpenTalents) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.caption.bold())
-                    .foregroundStyle(bronze)
-                Text("\(hero.name) · 武者天赋")
-                    .font(.caption.weight(.bold))
-                Spacer()
-                Text(talentCount == 0 ? "经典" : "已配 \(talentCount)/3")
-                    .font(.caption2.weight(.heavy))
-                    .foregroundStyle(talentCount > 0 ? bronze : .white.opacity(0.65))
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(bronze.opacity(talentCount > 0 ? 0.65 : 0.28), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("duel.lobby.talents")
-    }
-}
-
-private struct DuelLobbyStartButtonView: View {
-    let usesOriginalWeapons: Bool
-    let matchFormat: DuelMatchFormat
-    let canStart: Bool
-    let bronze: Color
-    var opponentName: String? = nil
-    var difficultyLabel: String? = nil
-    let onStart: () -> Void
-
-    private var subtitleText: String {
-        if !usesOriginalWeapons && matchFormat == .squad3v3 {
-            if let opp = opponentName { return "3v3 车轮 · \(opp)" }
-            return "3v3 车轮战"
-        }
-        if let opp = opponentName, let diff = difficultyLabel {
-            return "vs \(opp) · \(diff)"
-        }
-        return "三局两胜"
-    }
-
-    var body: some View {
-        Button {
-            DuelHapticsEngine.shared.play(.uiTick, intensity: 0.9)
-            onStart()
-        } label: {
-            VStack(spacing: 1) {
-                Text("拔 刀 开 战")
-                    .font(.system(size: 15.5, weight: .black, design: .serif))
-                    .tracking(2.0)
-                Text(subtitleText)
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(bronze)
-                    .lineLimit(1)
-            }
-            .frame(minWidth: 122, minHeight: 44)
-            .padding(.horizontal, 12)
-            .foregroundStyle(Color(red: 0.99, green: 0.95, blue: 0.86))
-            .background(
-                LinearGradient(
-                    colors: [Color(red: 0.78, green: 0.16, blue: 0.12), Color(red: 0.42, green: 0.08, blue: 0.07)],
-                    startPoint: .top, endPoint: .bottom
-                ),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(bronze.opacity(0.90), lineWidth: 1.2))
-            .shadow(color: Color(red: 0.65, green: 0.12, blue: 0.10).opacity(0.45), radius: 7, x: 0, y: 2)
-        }
-        .buttonStyle(.plain)
-        .disabled(!canStart)
-        .opacity(canStart ? 1 : 0.55)
-        .accessibilityLabel("开始对决")
-        .accessibilityIdentifier("duel.start")
-    }
-}
-
-private struct DuelLobbyPracticeButtonView: View {
-    let canStart: Bool
-    let onPractice: () -> Void
-
-    private let bronze = Color(red: 0.86, green: 0.70, blue: 0.42)
-
-    var body: some View {
-        Button {
-            DuelHapticsEngine.shared.play(.uiTick)
-            onPractice()
-        } label: {
-            Text("演武")
-                .font(.system(size: 13, weight: .black, design: .serif))
-                .tracking(1.2)
-                .foregroundStyle(Color(red: 0.96, green: 0.92, blue: 0.82))
-                .frame(minWidth: 66, minHeight: 44)
-                .padding(.horizontal, 10)
-                .background(Color(red: 0.06, green: 0.065, blue: 0.085).opacity(0.80), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(bronze.opacity(0.44), lineWidth: 0.95))
-        }
-        .buttonStyle(.plain)
-        .disabled(!canStart)
-        .opacity(canStart ? 1 : 0.50)
-        .accessibilityLabel("练习场")
-        .accessibilityIdentifier("duel.practice")
-    }
-}
-
-private struct DuelLobbyTutorialButtonView: View {
-    let canStart: Bool
-    let onTutorial: () -> Void
-
-    private let bronze = Color(red: 0.86, green: 0.70, blue: 0.42)
-
-    var body: some View {
-        Button {
-            DuelHapticsEngine.shared.play(.uiTick)
-            onTutorial()
-        } label: {
-            Text("教学")
-                .font(.system(size: 13, weight: .black, design: .serif))
-                .tracking(1.2)
-                .foregroundStyle(Color(red: 0.96, green: 0.92, blue: 0.82))
-                .frame(minWidth: 66, minHeight: 44)
-                .padding(.horizontal, 10)
-                .background(Color(red: 0.06, green: 0.065, blue: 0.085).opacity(0.80), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(bronze.opacity(0.44), lineWidth: 0.95))
-        }
-        .buttonStyle(.plain)
-        .disabled(!canStart)
-        .opacity(canStart ? 1 : 0.50)
-        .accessibilityLabel("操作教学")
-        .accessibilityIdentifier("duel.tutorial")
-    }
-}
-
-private struct DuelLobbyNetworkEntryButtonView: View {
-    let hero: DuelGame.Hero
-    let selectedOpponent: DuelGame.Hero
-    let usesOriginalWeapons: Bool
-    let canStart: Bool
-    let onOpenNetworkEntry: () -> Void
-    let onStartCouch2P: () -> Void
-    let onStartRemoteQuick: () -> Void
-    let onStartRemoteInvite: () -> Void
-
-    private let bronze = Color(red: 0.86, green: 0.70, blue: 0.42)
-
-    var body: some View {
-        let legacyGaleBlocked = usesOriginalWeapons && (hero == .gale || selectedOpponent == .gale)
-        Button {
-            DuelHapticsEngine.shared.play(.uiTick)
-            onOpenNetworkEntry()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(bronze)
-                Text(usesOriginalWeapons ? "双人选角 · 联机对战" : "局域网联机")
-                    .font(.system(size: 11, weight: .heavy, design: .serif))
-                    .foregroundStyle(Color(red: 0.96, green: 0.92, blue: 0.82))
-            }
-            .frame(maxWidth: .infinity, minHeight: usesOriginalWeapons ? 36 : 30)
-            .background(Color.black.opacity(0.50), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(bronze.opacity(0.38), lineWidth: 0.85))
-        }
-        .buttonStyle(.plain)
-        .disabled(!canStart || legacyGaleBlocked)
-        .opacity((!canStart || legacyGaleBlocked) ? 0.50 : 1)
-        .accessibilityIdentifier("duel.network.enter")
-    }
-}
-
 private struct DuelLobbySkillHelpView: View {
     let hero: DuelGame.Hero
     let usesOriginalWeapons: Bool
@@ -2848,11 +1908,11 @@ private struct DuelLobbySkillHelpView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(usesOriginalWeapons ?
-                 "左侧摇杆移动；持续向远离对手的方向后拉可防御，松开解除。配合右侧武器与踢击出招。暗影满能量且冷却结束后可施放。" :
-                 "原版八方向摇杆 + 四键（武器 / 踢击 / 远程 / 暗影）；站立不动或后退自动防御，贴身前/后+武器施放破防投技，长按武器重击。")
+                 "摇杆移动，后拉防御。" :
+                 "单挑时两刃相交，出刀压刃、防守卸力、踢击柄撞。压克卸、卸克撞、撞克压。")
                 .foregroundStyle(.white.opacity(0.78))
             Text(usesOriginalWeapons ?
-                 (catalogIdentity?.intendedIdentity(for: hero)?.skillHelp ?? "人物就绪后显示招式说明。") : hero.skillHelp)
+                 (catalogIdentity?.intendedIdentity(for: hero)?.skillHelp ?? "人物就绪后显示招式说明。") : "\(CourtSignature(hero).title)　\(CourtSignature(hero).route)　\(CourtSignature(hero).reward)")
                 .foregroundStyle(.white.opacity(0.68))
                 .accessibilityIdentifier("duel.skillHelp")
         }
@@ -2982,121 +2042,6 @@ private struct DuelLobbyAudioGamepadModifier: ViewModifier {
                 let visible = musicVisible && matchID == nil && !showingNetworkEntry
                 DuelAdaptiveBGM.shared.setMode(visible ? .lobby : .stopped, paused: muted)
             }
-    }
-}
-
-private struct DuelLobbyRiftTowerButtonView: View {
-    @ObservedObject private var towerStore = DuelRiftTowerStore.shared
-    @ObservedObject private var eco = DuelEsportsEcosystemStore.shared
-    let hero: DuelGame.Hero
-    let canStart: Bool
-    let bronze: Color
-    let onStartRiftTower: () -> Void
-
-    var body: some View {
-        let activeRun = towerStore.activeRun
-        let resumable = activeRun != nil && activeRun?.isCompleted == false && activeRun?.isDefeated == false && activeRun?.hero == hero
-        let mastery = towerStore.progress.masteryLevel(for: hero)
-        let highest = towerStore.progress.highestFloorCleared
-        let synergyCount = resumable ? DuelRiftTower.activeSynergies(for: activeRun?.relics ?? []).count : 0
-        let dojoTotal = DuelEsportsEcosystemStore.asyncDojoLadder.count
-        let dojoCleared = eco.defeatedDojoIds.count
-        VStack(spacing: 5) {
-            Button(action: onStartRiftTower) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "flame.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.30))
-                            .accessibilityHidden(true)
-                        Text("无尽刀途 · 水墨肉鸽")
-                            .font(.system(size: 12.5, weight: .black, design: .serif))
-                            .foregroundStyle(Color(red: 0.99, green: 0.96, blue: 0.90))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                        Spacer(minLength: 0)
-                        Text("Lv.\(mastery)")
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(Color.black)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Color(red: 0.96, green: 0.82, blue: 0.44), in: Capsule())
-                    }
-                    Text(resumable
-                         ? "续战第\(activeRun?.currentFloor ?? 1)重 · 秘卷×\(activeRun?.relics.count ?? 0)\(synergyCount > 0 ? " · 共鸣×\(synergyCount)" : "")"
-                         : (highest > 0 ? "4流派共鸣 · 最高第\(highest)重 · 荣耀 \(towerStore.progress.honorTokens)" : "9重肉鸽构筑 · 4大流派共鸣 · 荣耀 \(towerStore.progress.honorTokens)"))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(
-                    LinearGradient(
-                        colors: [Color(red: 0.56, green: 0.14, blue: 0.10, opacity: 0.88),
-                                 Color(red: 0.22, green: 0.08, blue: 0.06, opacity: 0.90)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 8)
-                )
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(red: 0.96, green: 0.80, blue: 0.42).opacity(0.85), lineWidth: 1.2))
-            }
-            .buttonStyle(.plain)
-            .disabled(!canStart)
-            .accessibilityLabel("进入无尽刀途水墨肉鸽主玩法")
-            .accessibilityIdentifier("duel.lobby.riftTower")
-
-            HStack(spacing: 5) {
-                Button {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    NotificationCenter.default.post(name: Notification.Name("br20.startDailyRift"), object: nil)
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "sun.max.fill")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.36))
-                            .accessibilityHidden(true)
-                        Text("每日奇遇")
-                            .font(.system(size: 10, weight: .black, design: .serif))
-                            .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.84))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5.5)
-                    .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(bronze.opacity(0.62), lineWidth: 0.85))
-                }
-                .buttonStyle(.plain)
-                .disabled(!canStart)
-                .accessibilityLabel("挑战全服同种子每日刀道奇遇")
-                .accessibilityIdentifier("duel.lobby.dailyRift")
-
-                Button {
-                    DuelHapticsEngine.shared.play(.uiTick)
-                    NotificationCenter.default.post(name: Notification.Name("br20.openAsyncDojo"), object: nil)
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Color(red: 0.96, green: 0.42, blue: 0.32))
-                            .accessibilityHidden(true)
-                        Text("道场心法 \(dojoCleared)/\(dojoTotal)")
-                            .font(.system(size: 10, weight: .black, design: .serif))
-                            .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.84))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.80)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5.5)
-                    .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(bronze.opacity(0.62), lineWidth: 0.85))
-                }
-                .buttonStyle(.plain)
-                .disabled(!canStart)
-                .accessibilityLabel("打开剑魂道场异步踢馆与武馆永久心法，当前已踢破 \(dojoCleared) 馆")
-                .accessibilityIdentifier("duel.lobby.asyncDojo")
-            }
-        }
     }
 }
 

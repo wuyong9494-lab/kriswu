@@ -7,6 +7,14 @@ import GameController
 import UnityFramework
 #endif
 
+extension DuelSetup {
+    // Keep team, tower, scripted, local PvP and network sessions on their own rules.
+    var usesCourtRules: Bool {
+        mode == .versus && matchFormat == .solo1v1 && !originalWeapons
+            && towerFloor == nil && p2ControlMode == 0
+    }
+}
+
 /// Launch payload serialized to Unity `SF4NativeBridge.LaunchMatchJson`.
 struct DuelUnityLaunchPayload: Encodable, Sendable {
     let playerHero: Int
@@ -40,6 +48,7 @@ var localPlayerSeat: Int = 0
     var ghostAiEnabled: Bool = false
     var ghostProfilePacked: Int = 0
     var enable20ClashBind: Bool = true
+    let courtRules: Bool
     var forgeSteelIdx: Int = 0
     var forgeTrailIdx: Int = 0
     var forgeChimeIdx: Int = 0
@@ -112,6 +121,7 @@ var localPlayerSeat: Int = 0
         self.ghostAiEnabled = ghostAiEnabled
         self.ghostProfilePacked = ghostProfilePacked
         self.enable20ClashBind = enable20ClashBind
+        self.courtRules = setup.usesCourtRules && p2ControlMode == 0 && enable20ClashBind
         self.forgeSteelIdx = forgeSteelIdx
         self.forgeTrailIdx = forgeTrailIdx
         self.forgeChimeIdx = forgeChimeIdx
@@ -334,6 +344,13 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     var clashWinsP1 = 0
     var clashWinsP2 = 0
     var clashLocked = false
+    var clashLastP1 = 0
+    var clashLastP2 = 0
+    var clashReadP1 = 0
+    var clashReadP2 = 0
+    var catchP1 = 0
+    var catchCooldownP1 = 0
+    var courtRules = false
     var p1StyleGrade: Int = 0
     var p1StylePoints: Int = 0
     var p1GhostPacked: Int = 0
@@ -482,6 +499,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case p1TotalHits, p1TotalDamage
         case p1Burnout, p2Burnout, p1VenomGreyHp, p2VenomGreyHp, p1Modern, p2Modern, p2ControlMode, p1PosX, p2PosX
         case clashBindTicks, clashWinsP1, clashWinsP2, clashLocked, p1StyleGrade, p1StylePoints, p1GhostPacked, p1WarriorOptId, p2WarriorOptId
+        case clashLastP1, clashLastP2, clashReadP1, clashReadP2, catchP1, catchCooldownP1, courtRules
         case p1FrameRibbon, p2FrameRibbon
         case masterTrialStage, masterTrialProgress, masterTrialTarget, masterTrialClearedMask
         case weatherAct, riftExecutions, whiffPunishes, sweetspotHits, tutorialBeat
@@ -558,6 +576,13 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         clashWinsP1 = try c.decodeIfPresent(Int.self, forKey: .clashWinsP1) ?? 0
         clashWinsP2 = try c.decodeIfPresent(Int.self, forKey: .clashWinsP2) ?? 0
         clashLocked = try c.decodeIfPresent(Bool.self, forKey: .clashLocked) ?? false
+        clashLastP1 = try c.decodeIfPresent(Int.self, forKey: .clashLastP1) ?? 0
+        clashLastP2 = try c.decodeIfPresent(Int.self, forKey: .clashLastP2) ?? 0
+        clashReadP1 = try c.decodeIfPresent(Int.self, forKey: .clashReadP1) ?? 0
+        clashReadP2 = try c.decodeIfPresent(Int.self, forKey: .clashReadP2) ?? 0
+        catchP1 = try c.decodeIfPresent(Int.self, forKey: .catchP1) ?? 0
+        catchCooldownP1 = try c.decodeIfPresent(Int.self, forKey: .catchCooldownP1) ?? 0
+        courtRules = try c.decodeIfPresent(Bool.self, forKey: .courtRules) ?? false
         p1StyleGrade = try c.decodeIfPresent(Int.self, forKey: .p1StyleGrade) ?? 0
         p1StylePoints = try c.decodeIfPresent(Int.self, forKey: .p1StylePoints) ?? 0
         p1GhostPacked = try c.decodeIfPresent(Int.self, forKey: .p1GhostPacked) ?? 0
@@ -1562,6 +1587,7 @@ private struct UnityFighterGaugeView: View, Equatable {
     let wins: Int
     let roundsToWin: Int
     let ultReady: Bool
+    let courtRules: Bool
     let shadowActive: Bool
     let beastForm: Bool
     let reviveReady: Bool
@@ -1576,14 +1602,14 @@ private struct UnityFighterGaugeView: View, Equatable {
         let guardRatio = min(1.0, max(0.0, Double(guardMeter) / 1000.0))
         let guardDanger = postureBroken || guardMeter < 260
         let hpCritical = hpRatio < 0.28 && hpRatio > 0.0
-        let shadowSkillReady = energy >= 50
+        let shadowSkillReady = energy >= (courtRules ? 100 : 50)
         let anchor: UnitPoint = trailing ? .trailing : .leading
         VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
             HStack(spacing: 6) {
                 if trailing {
                     statusChips
                     roundSeals
-                    if reviveReady { reviveSigil }
+                    if !courtRules && reviveReady { reviveSigil }
                 }
                 Text(name)
                     .font(.system(size: 13, weight: .black, design: .serif))
@@ -1593,7 +1619,7 @@ private struct UnityFighterGaugeView: View, Equatable {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 if !trailing {
-                    if reviveReady { reviveSigil }
+                    if !courtRules && reviveReady { reviveSigil }
                     roundSeals
                     statusChips
                 }
@@ -1724,7 +1750,7 @@ private struct UnityFighterGaugeView: View, Equatable {
                 .background(Color(red: 0.06, green: 0.20, blue: 0.30).opacity(0.88), in: RoundedRectangle(cornerRadius: 3))
                 .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(red: 0.44, green: 0.88, blue: 1.0).opacity(0.60), lineWidth: 0.7))
         } else if ultReady {
-            Text("奥义满")
+            Text(courtRules ? "强化接刃" : "奥义满")
                 .font(.system(size: 9, weight: .black, design: .serif))
                 .foregroundStyle(Color(red: 1.0, green: 0.90, blue: 0.46))
                 .padding(.horizontal, 5)
@@ -1753,11 +1779,23 @@ private struct UnityFighterGaugeView: View, Equatable {
 
 private struct UnityMoveListQuickOverlay: View {
     let hero: DuelGame.Hero
+    let courtRules: Bool
     let onClose: () -> Void
 
     private let brushedGold = Color(red: 0.92, green: 0.78, blue: 0.44)
 
     private var moves: [(String, String)] {
+        if courtRules {
+            let art = DuelCourtArt.route(hero)
+            return [
+                ("探步 · 远程键", "点按或前＋远程可前冲，后＋远程可后撤"),
+                ("接刃 · 影", "敌刃将至时按影，或挥刀相交进入拼刀"),
+                ("满气 · 上＋影", "耗尽影能延长接刃时间，普通接刃不耗能"),
+                ("压 / 卸 / 撞", "点拼刀三键，或按攻 / 防加左右方向 / 踢"),
+                ("三拍定胜负", "金线合拢时出招，压克卸、卸克撞、撞克压"),
+                ("\(art.name) · \(art.sequence)", "按此顺序赢两拍，\(art.effect)")
+            ]
+        }
         switch hero {
         case .wuYong:
             return [
@@ -1829,7 +1867,7 @@ private struct UnityMoveListQuickOverlay: View {
                         Spacer(minLength: 0)
                     }
                 }
-                Text("剑道核心：落刃轻点【御】完美招架 / 【→前+御】迎刃识破反制奥义并开必暴一闪 · 长按【御】或【←后】稳守 · 右弧【破势/变式】一键瞬发")
+                Text(courtRules ? "每拍只收一次出招，连用同招会减力。胜拍可隔开，先赢两拍即决胜，三拍后比胜数。架势低于 220 时不能压刀。" : "剑道核心：落刃轻点【御】完美招架 / 【→前+御】迎刃识破反制奥义并开必暴一闪 · 长按【御】或【←后】稳守 · 右弧【破势/变式】一键瞬发")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Color(red: 0.92, green: 0.86, blue: 0.72).opacity(0.78))
                     .padding(.top, 4)
@@ -2019,6 +2057,31 @@ struct DuelUnityHudOverlay: View {
         Bundle.main.bundleIdentifier == "com.kriswu.bladerift"
     }
 
+    // Keep combat messages in the existing tactical row in the standalone build.
+    // Read the engine's resolved callout instead of guessing a winner from the inputs.
+    private var courtReceipt: String? {
+        guard snap.courtRules, snap.clashBindTicks == 0 else { return nil }
+        switch snap.banner {
+        case "看肩起势 · 迎刃时接": return snap.banner
+        case "回锋 · 追斩", "摧城 · 破架", "游龙 · 回势", "擒刃 · 夺势",
+             "压刀 · 破势", "卸力 · 借势", "撞柄 · 崩架", "平锋 · 各退一步":
+            let me = DuelCourtArt.mark(snap.clashLastP1)
+            let them = DuelCourtArt.mark(snap.clashLastP2)
+            return "我\(me) \(snap.clashWinsP1)–\(snap.clashWinsP2) 敌\(them)   \(snap.banner)"
+        default: return nil
+        }
+    }
+
+    private func gamepadHint(_ family: DuelPeripheralInput.GamepadGlyphFamily) -> String {
+        guard snap.courtRules else { return family.quickHintLine }
+        let pad = family == .playStation
+        let guardKey = family == .xbox ? "LB" : "L1"
+        if snap.clashBindTicks > 0 {
+            return pad ? "□ 压    L1＋左右 卸    ✕ 撞" : "X 压    \(guardKey)＋左右 卸    A 撞"
+        }
+        return pad ? "□斩  △接刃  上＋△强化  ○探步  ✕踢  L1防" : "X斩  Y接刃  上＋Y强化  B探步  A踢  \(guardKey)防"
+    }
+
     private var hudBaseZStack: some View {
         ZStack {
             // Full-screen color-coded radial screen-edge impact strobe (zero Unity GPU pass cost!)
@@ -2069,7 +2132,7 @@ struct DuelUnityHudOverlay: View {
 
             // Keep round/interaction prompts; suppress decorative attack callouts in BladeRift.
             // The underlying banner event still drives the original ink slash and edge flash.
-            if !snap.banner.isEmpty && (!suppressDecorativeCombatText
+            if !snap.banner.isEmpty && courtReceipt == nil && (!suppressDecorativeCombatText
                 || snap.isIntroActive || snap.standoffActive
                 || isRoundEndFinisherBanner(snap.banner)
                 || snap.banner.contains("试炼通关") || snap.banner.contains("试炼达成")
@@ -2099,7 +2162,7 @@ struct DuelUnityHudOverlay: View {
                 if family != .none {
                     VStack {
                         Spacer()
-                        Text(family.quickHintLine)
+                        Text(gamepadHint(family))
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .foregroundStyle(Color(red: 0.96, green: 0.91, blue: 0.78).opacity(0.86))
                             .padding(.horizontal, 10)
@@ -2118,12 +2181,11 @@ struct DuelUnityHudOverlay: View {
             }
 
             // Three-beat bind. No local timer: use the fixed-tick state, including freezes.
-            if snap.clashBindTicks > 0 {
+            if snap.clashBindTicks > 0 && !isPauseModalVisible && !isMatchOver {
                 VStack {
                     Spacer()
                     DuelLiveClashBindPromptBanner(
-                        remainingTicks: snap.clashBindTicks,
-                        wins: snap.clashWinsP1, losses: snap.clashWinsP2, locked: snap.clashLocked,
+                        snap: snap, hero: setup.hero, opponent: setup.opponentHero,
                         onHeavy: {
                             unity.pushInput(DuelUnityInputPayload(
                                 moveX: 0, vertical: 0, weapon: true, heavy: true,
@@ -2185,7 +2247,7 @@ struct DuelUnityHudOverlay: View {
             }
 
             if showingMoveList {
-                UnityMoveListQuickOverlay(hero: setup.hero) {
+                UnityMoveListQuickOverlay(hero: setup.hero, courtRules: snap.courtRules) {
                     showingMoveList = false
                 }
             }
@@ -2383,7 +2445,7 @@ struct DuelUnityHudOverlay: View {
                 .accessibilityIdentifier("duel.unity.deathblowPrompt")
                 .padding(.bottom, 118)
             }
-        } else if snap.p1PostureBroken && snap.p1Energy >= 60 {
+        } else if !snap.courtRules && snap.p1PostureBroken && snap.p1Energy >= 60 {
             VStack {
                 Spacer()
                 Button {
@@ -2419,17 +2481,18 @@ struct DuelUnityHudOverlay: View {
             HStack {
                 Spacer()
                 VStack(spacing: 8) {
-                    if snap.p1Energy >= 50 || snap.p1UltReady {
+                    if snap.courtRules ? (snap.catchCooldownP1 <= 0 && snap.catchP1 <= 0 && snap.clashBindTicks == 0) : (snap.p1Energy >= 50 || snap.p1UltReady) {
+                        let label = snap.courtRules ? "接刃" : (snap.p1UltReady ? "◆ 奥义爆发" : "▲ 暗影武技")
                         Button {
                             DuelHapticsEngine.shared.play(.uiTick)
                             unity.pushInput(DuelUnityInputPayload(
                                 moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
                                 heavy: false, kick: false, ranged: false,
-                                shadow: !snap.p1UltReady, guardHeld: false,
-                                ultimate: snap.p1UltReady
+                                shadow: snap.courtRules || !snap.p1UltReady, guardHeld: false,
+                                ultimate: !snap.courtRules && snap.p1UltReady
                             ))
                         } label: {
-                            Text(snap.p1UltReady ? "◆ 奥义爆发" : "▲ 暗影武技")
+                            Text(label)
                                 .font(.system(size: 12, weight: .black, design: .serif))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 14)
@@ -2437,7 +2500,7 @@ struct DuelUnityHudOverlay: View {
                                 .background(Color(red: 0.96, green: 0.80, blue: 0.38), in: Capsule())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(snap.p1UltReady ? "一指奥义爆发" : "一指暗影武技")
+                        .accessibilityLabel("一指" + label)
                         .accessibilityIdentifier("duel.unity.oneFinger.shadow")
                     }
 
@@ -2873,7 +2936,8 @@ struct DuelUnityHudOverlay: View {
                 energy: snap.p1Energy,
                 wins: snap.p1Wins,
                 roundsToWin: max(1, setup.roundsToWin),
-                ultReady: snap.p1UltReady,
+                ultReady: snap.courtRules ? snap.p1Energy >= 100 : snap.p1UltReady,
+                courtRules: snap.courtRules,
                 shadowActive: snap.p1ShadowActive,
                 beastForm: snap.p1BeastForm,
                 reviveReady: snap.p1ReviveReady,
@@ -2948,7 +3012,8 @@ struct DuelUnityHudOverlay: View {
                 energy: snap.p2Energy,
                 wins: snap.p2Wins,
                 roundsToWin: max(1, setup.roundsToWin),
-                ultReady: snap.p2UltReady,
+                ultReady: snap.courtRules ? snap.p2Energy >= 100 : snap.p2UltReady,
+                courtRules: snap.courtRules,
                 shadowActive: snap.p2ShadowActive,
                 beastForm: snap.p2BeastForm,
                 reviveReady: snap.p2ReviveReady,
@@ -2966,7 +3031,7 @@ struct DuelUnityHudOverlay: View {
         let isPractice = setup.mode == .practice
         let isTutorial = setup.mode == .tutorial
         let showFrameAdv = isPractice && snap.frameAdvSeq > 0
-        let hasTactical = snap.p1IaidoPct > 0 || snap.p1PerchPct > 0 || snap.p1WakeupReady
+        let hasTactical = snap.courtRules || snap.p1IaidoPct > 0 || snap.p1PerchPct > 0 || snap.p1WakeupReady
             || snap.p1HeroStacks > 0 || showFrameAdv || setup.towerFloor != nil || isPractice || isTutorial
         if hasTactical {
             VStack(alignment: .leading, spacing: 5) {
@@ -3092,7 +3157,7 @@ struct DuelUnityHudOverlay: View {
             HStack(spacing: 4) {
                 Image(systemName: showingPracticeDrawer ? "chevron.up" : "slider.horizontal.3")
                     .font(.system(size: 9, weight: .bold))
-                Text(showingPracticeDrawer ? "收起道场" : "道场 · \(practiceDummyMode.title)")
+                Text(showingPracticeDrawer ? "收起道场" : "道场 · \(practiceDummyTitle(practiceDummyMode))")
                     .font(.system(size: 10, weight: .black, design: .rounded))
             }
             .foregroundStyle(toggleFg)
@@ -3102,10 +3167,12 @@ struct DuelUnityHudOverlay: View {
             .overlay(Capsule().stroke(goldAccent.opacity(0.65), lineWidth: 0.9))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("宗师道场设置，当前假人模式：\(practiceDummyMode.title)")
+        .accessibilityLabel("宗师道场设置，当前假人模式：\(practiceDummyTitle(practiceDummyMode))")
         .accessibilityIdentifier("duel.unity.practice.toggle")
 
-        if let trial = activePracticeTrial {
+        if snap.courtRules {
+            practiceCourtToggle
+        } else if let trial = activePracticeTrial {
             practiceComboTrialButton(trial: trial)
         }
     }
@@ -3153,14 +3220,19 @@ struct DuelUnityHudOverlay: View {
 
     @ViewBuilder
     private func tacticalTelemetryPills(isPractice: Bool, isTutorial: Bool, showFrameAdv: Bool) -> some View {
-        if isPractice || isTutorial {
+        if snap.courtRules && snap.clashBindTicks == 0 && !snap.isIntroActive && !snap.matchOver {
+            let art = DuelCourtArt.route(setup.hero)
+            let hint = snap.catchP1 > 0 ? "接刃中" : snap.catchCooldownP1 > 0 ? "回气" : snap.p1Energy >= 100 ? "↑影强化" : "影·接刃"
+            tacticalPill(courtReceipt ?? "\(art.name)  \(art.sequence)   ·   远·探步   \(hint)", color: Color(red: 0.94, green: 0.84, blue: 0.57))
+        }
+        if (isPractice && !snap.courtRules) || isTutorial {
             tacticalPill("命中 \(snap.p1TotalHits) · 伤害 \(snap.p1TotalDamage)", color: Color.white.opacity(0.86))
         }
         if snap.p1IaidoPct > 0 {
             let tierLabel = snap.p1IaidoTier >= 3 ? "居合·极意" : (snap.p1IaidoTier == 2 ? "居合·二阶" : "居合蓄力")
             tacticalPill("\(tierLabel) \(snap.p1IaidoPct)%", color: Color(red: 1.0, green: 0.78, blue: 0.28))
         }
-        if snap.p1PerchPct > 0 {
+        if !snap.courtRules && snap.p1PerchPct > 0 {
             tacticalPill("腾云攀棍 \(snap.p1PerchPct)%", color: Color(red: 1.0, green: 0.86, blue: 0.38))
         }
         if snap.p1HeroStacks > 0 {
@@ -3202,11 +3274,41 @@ struct DuelUnityHudOverlay: View {
         ("宗师终极连", "打出3连击宗师连段")
     ]
 
+    private var practiceCourtToggle: some View {
+        Button {
+            let enter = !snap.courtRules
+            let trial = activePracticeTrial
+            if enter && (snap.masterTrialStage != 0 || selectedMasterTrialStage != 0) {
+                selectedMasterTrialStage = 0
+                unity.sendNextGen20Command("TRIAL_STAGE:0")
+            }
+            practiceDummyMode = enter ? .counterAttack : (trial?.dummyMode ?? .stand)
+            unity.sendPracticeOptions(
+                dummyMode: practiceDummyMode, autoShadow: practiceAutoShadow,
+                comboTrialId: enter ? 0 : (trial?.stageIndex ?? 1), resetPositions: true
+            )
+            showingPracticeDrawer = false
+            DuelHapticsEngine.shared.play(.uiTick)
+        } label: {
+            Text(snap.courtRules ? "返回试炼" : "拼刀研习")
+                .font(.system(size: 11, weight: .bold, design: .serif))
+                .foregroundStyle(Color.black)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color(red: 0.94, green: 0.80, blue: 0.44), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("duel.unity.practice.court")
+    }
+
     private var practiceDrawerBar: some View {
-        let currentTrialId = activePracticeTrial?.stageIndex ?? 1
+        let currentTrialId = snap.courtRules ? 0 : (activePracticeTrial?.stageIndex ?? 1)
         return VStack(alignment: .leading, spacing: 5) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
+                    if !snap.courtRules && setup.p2ControlMode == 0 && snap.p2ControlMode == 0 {
+                        practiceCourtToggle
+                    }
                     Text("打桩假人")
                         .font(.system(size: 10, weight: .heavy, design: .rounded))
                         .foregroundStyle(Color(red: 0.92, green: 0.80, blue: 0.54))
@@ -3217,7 +3319,7 @@ struct DuelUnityHudOverlay: View {
                     practiceAutoShadowButton(trialId: currentTrialId)
                     practiceResetPosButton(trialId: currentTrialId)
                     practiceTakeover10sButton
-                    if setup.hero == .liu {
+                    if !snap.courtRules && setup.hero == .liu {
                         practiceBeastButton(trialId: currentTrialId)
                     }
                 }
@@ -3234,7 +3336,7 @@ struct DuelUnityHudOverlay: View {
                         palette: DuelFeaturedCoordinator.shared.colorblindPalette
                     )
                 }
-                masterTrialDojoStrip
+                if !snap.courtRules { masterTrialDojoStrip }
             }
         }
     }
@@ -3303,7 +3405,12 @@ struct DuelUnityHudOverlay: View {
         .buttonStyle(.plain)
     }
 
+    private func practiceDummyTitle(_ dummy: DuelPracticeDummyMode) -> String {
+        snap.courtRules && dummy == .counterAttack ? "定时出刀" : dummy.title
+    }
+
     private func practiceDummyButton(dummy: DuelPracticeDummyMode, trialId: Int) -> some View {
+        let title = practiceDummyTitle(dummy)
         let active = practiceDummyMode == dummy
         let fg: Color = active ? .black : Color.white.opacity(0.88)
         let bg: Color = active ? Color(red: 0.94, green: 0.80, blue: 0.44) : Color.black.opacity(0.72)
@@ -3318,7 +3425,7 @@ struct DuelUnityHudOverlay: View {
                 comboTrialId: trialId
             )
         } label: {
-            Text(dummy.title)
+            Text(title)
                 .font(.system(size: 10, weight: .bold, design: .rounded))
                 .foregroundStyle(fg)
                 .padding(.horizontal, 7)
@@ -3327,7 +3434,7 @@ struct DuelUnityHudOverlay: View {
                 .overlay(Capsule().stroke(Color.white.opacity(borderOpacity), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("假人模式：\(dummy.title)")
+        .accessibilityLabel("假人模式：\(title)")
         .accessibilityIdentifier("duel.unity.practice.dummy.\(dummy.rawValue)")
     }
 

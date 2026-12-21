@@ -33,6 +33,7 @@ namespace BladeRift.SF4
         private LiftGammaGain liftGammaGain;
 
         private static readonly int GlobalShadowWorldProp = Shader.PropertyToID("_SF4GlobalShadowWorld");
+        private static readonly int FighterExposureProp = Shader.PropertyToID("_SF4FighterExposure");
         private static readonly int GlobalInkFlashProp = Shader.PropertyToID("_SF4GlobalInkFlash");
 
         private float shadowWorldBlend;
@@ -125,6 +126,9 @@ namespace BladeRift.SF4
 
         private Light keySunLight;
         private float baseKeySunIntensity = 1.78f;
+        private const float LobbyExposure = 0.06f; // DuelFighterLook.exposure
+        private const float StageSaturation = 10f;
+        private const float StageContrast = 14f;
         private float stageBaseExposure = -0.06f;
         private float smoothedLethalTension;
 
@@ -189,9 +193,7 @@ namespace BladeRift.SF4
             liftGammaGain.gain.Override(new Vector4(1.02f, 1.01f, 0.98f, 0.000f));
 
             colorAdjust = profile.Add<ColorAdjustments>(true);
-            colorAdjust.postExposure.Override(stageBaseExposure);
-            colorAdjust.contrast.Override(14f);
-            colorAdjust.saturation.Override(10f);
+            ApplyNeutralGrade();
 
             postVolume.sharedProfile = profile;
         }
@@ -259,11 +261,21 @@ namespace BladeRift.SF4
                     liftGammaGain.gain.Override(new Vector4(1.02f, 1.01f, 0.97f, 0.000f));
                     break;
             }
-            if (colorAdjust != null)
-            {
-                lastExposure = stageBaseExposure;
-                colorAdjust.postExposure.Override(stageBaseExposure);
-            }
+            ApplyNeutralGrade();
+        }
+
+        private void ApplyNeutralGrade()
+        {
+            if (colorAdjust == null) return;
+            lastExposure = stageBaseExposure;
+            lastSaturation = StageSaturation;
+            lastContrast = StageContrast;
+            colorAdjust.postExposure.Override(lastExposure);
+            colorAdjust.saturation.Override(lastSaturation);
+            colorAdjust.contrast.Override(lastContrast);
+            // EVs compose multiplicatively in linear light. Compensate only the
+            // baseline, never the temporary exposure from clashes or Shadow World.
+            Shader.SetGlobalFloat(FighterExposureProp, Mathf.Pow(2f, LobbyExposure - stageBaseExposure) - 1f);
         }
 
         public void SetDepthOfFieldForCameraDistance(float camDistToFighters)
@@ -336,7 +348,7 @@ namespace BladeRift.SF4
             if (bloom != null) { lastBloomIntensity = 0.50f; bloom.intensity.Override(0.50f); lastBloomThreshold = 1.02f; bloom.threshold.Override(1.02f); }
             if (chroma != null) { lastChroma = 0f; chroma.intensity.Override(0f); }
             if (vignette != null) { lastVignette = 0.14f; vignette.intensity.Override(0.14f); lastVignetteColor = Color.black; vignette.color.Override(Color.black); }
-            if (colorAdjust != null) { lastSaturation = 12f; colorAdjust.saturation.Override(12f); lastContrast = 11f; colorAdjust.contrast.Override(11f); lastExposure = stageBaseExposure; colorAdjust.postExposure.Override(stageBaseExposure); }
+            ApplyNeutralGrade();
             lastDofStart = -1f;
             SetDepthOfFieldForCameraDistance(smoothedCamZ);
         }
@@ -805,8 +817,8 @@ namespace BladeRift.SF4
             Color baseVigCol = hbPulse > 0.02f ? Color.Lerp(Color.black, new Color(0.68f, 0.06f, 0.08f, 1f), hbPulse * 0.58f) : Color.black;
             Color inkVigCol = Color.Lerp(baseVigCol, new Color(0.82f, 0.08f, 0.05f, 1f), inkFlashW * 0.80f);
             Color nextVigCol = Color.Lerp(inkVigCol, edgeFlashColor, Mathf.Clamp01(edgeFlashWeight * 0.68f));
-            float nextSat = Mathf.Lerp(Mathf.Lerp(10f, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -96f, starkW);
-            float nextCon = 14f + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 58f;
+            float nextSat = Mathf.Lerp(Mathf.Lerp(StageSaturation, -30f, shadowWorldBlend) - (koCinematicActive ? 8f : 0f), -96f, starkW);
+            float nextCon = StageContrast + shadowWorldBlend * 10f + impactPulse * 8f + (koCinematicActive ? 6f : 0f) + smoothedLethalTension * 2.5f + starkW * 58f;
             float nextExp = stageBaseExposure - shadowWorldBlend * 0.04f + impactPulse * 0.12f + inkFlashW * 0.10f;
 
             if (bloom != null)
@@ -1076,6 +1088,7 @@ namespace BladeRift.SF4
 
         private void OnDestroy()
         {
+            Shader.SetGlobalFloat(FighterExposureProp, 0f);
             Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
             if (postVolume != null && postVolume.sharedProfile != null)
             {

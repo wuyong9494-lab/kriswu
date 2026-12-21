@@ -181,6 +181,102 @@ struct DuelLobbyPreview: UIViewRepresentable {
     }
 }
 
+/// Baseline for the showroom and the native arena. Keep the showroom's light
+/// levels and change only colors and rim strength with the selected scenery.
+@MainActor
+enum DuelFighterLook {
+    static let environmentIntensity: CGFloat = 1.12
+    static let exposure: CGFloat = 0.06
+    static let contrast: CGFloat = 0.13
+    static let saturation: CGFloat = 1.04
+    static let headAmbient: CGFloat = 230
+    static let headKey: CGFloat = 460
+    static let headFill: CGFloat = 340
+    static let headAmbientColor = UIColor(red: 0.96, green: 0.94, blue: 0.92, alpha: 1)
+    static let headFillColor = UIColor(red: 0.95, green: 0.94, blue: 0.96, alpha: 1)
+    static let headKeyAngles = SCNVector3(-0.24, -0.28, 0)
+    static let headFillAngles = SCNVector3(-0.16, 0.30, 0)
+    static let fillAngles = SCNVector3(-0.26, 0.52, 0)
+    static let rimAngles = SCNVector3(-0.36, 2.55, 0)
+
+    static func configure(_ camera: SCNCamera, for theme: DuelStageTheme) {
+        camera.wantsHDR = true
+        camera.wantsExposureAdaptation = false
+        camera.exposureOffset = exposure
+        camera.contrast = contrast
+        camera.saturation = saturation
+        camera.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: theme)
+        camera.colorGrading.intensity = 0.78
+    }
+
+    static func aimKey(_ key: SCNNode, at target: SCNVector3) {
+        // Keep the showroom's light direction, while centering the arena's
+        // orthographic shadow frustum on the fighting lane.
+        let pitch: Float = -0.52, yaw: Float = -0.44, distance: Float = 8
+        key.eulerAngles = SCNVector3(pitch, yaw, 0)
+        key.position = SCNVector3(target.x + distance * sin(yaw) * cos(pitch),
+                                  target.y - distance * sin(pitch),
+                                  target.z + distance * cos(yaw) * cos(pitch))
+    }
+
+    struct StageLightPalette {
+        let keyColor: UIColor
+        let keyIntensity: CGFloat = 2150
+        let fillColor: UIColor
+        let fillIntensity: CGFloat = 380
+        let rimColor: UIColor
+        let rimIntensity: CGFloat
+        let ambientColor: UIColor
+        let ambientIntensity: CGFloat = 235
+        let headKeyColor: UIColor
+    }
+
+    static func palette(for theme: DuelStageTheme) -> StageLightPalette {
+        switch theme {
+        case .sanctuary:
+            // Goldilocks Ghost of Tsushima Golden-Hour Courtyard: sculpted shadows + clear face (neither overbright nor dark!)
+            return StageLightPalette(
+                keyColor: UIColor(red: 1.0, green: 0.87, blue: 0.64, alpha: 1),
+                fillColor: UIColor(red: 0.50, green: 0.64, blue: 0.84, alpha: 1),
+                rimColor: UIColor(red: 1.0, green: 0.80, blue: 0.52, alpha: 1),
+                rimIntensity: 1320,
+                ambientColor: UIColor(red: 0.60, green: 0.64, blue: 0.72, alpha: 1),
+                headKeyColor: UIColor(red: 1.0, green: 0.91, blue: 0.78, alpha: 1)
+            )
+        case .bambooShrine:
+            // Balanced Moonlit Emerald Bamboo Courtyard: crisp silver-moon key + misty jade fill
+            return StageLightPalette(
+                keyColor: UIColor(red: 0.82, green: 0.93, blue: 1.0, alpha: 1),
+                fillColor: UIColor(red: 0.38, green: 0.60, blue: 0.70, alpha: 1),
+                rimColor: UIColor(red: 0.62, green: 0.92, blue: 1.0, alpha: 1),
+                rimIntensity: 1380,
+                ambientColor: UIColor(red: 0.44, green: 0.58, blue: 0.68, alpha: 1),
+                headKeyColor: UIColor(red: 0.93, green: 0.97, blue: 1.0, alpha: 1)
+            )
+        case .crimsonCliff:
+            // Balanced Sunset Cliff: warm golden-vermilion key + twilight bounce with rich shadows
+            return StageLightPalette(
+                keyColor: UIColor(red: 1.0, green: 0.70, blue: 0.44, alpha: 1),
+                fillColor: UIColor(red: 0.48, green: 0.44, blue: 0.66, alpha: 1),
+                rimColor: UIColor(red: 1.0, green: 0.60, blue: 0.32, alpha: 1),
+                rimIntensity: 1400,
+                ambientColor: UIColor(red: 0.58, green: 0.46, blue: 0.46, alpha: 1),
+                headKeyColor: UIColor(red: 1.0, green: 0.86, blue: 0.72, alpha: 1)
+            )
+        case .frostBridge:
+            // Balanced Alpine Snow Bridge: clean winter light preserving white armor & snow plank grain
+            return StageLightPalette(
+                keyColor: UIColor(red: 0.94, green: 0.97, blue: 1.0, alpha: 1),
+                fillColor: UIColor(red: 0.48, green: 0.68, blue: 0.92, alpha: 1),
+                rimColor: UIColor(red: 0.80, green: 0.95, blue: 1.0, alpha: 1),
+                rimIntensity: 1320,
+                ambientColor: UIColor(red: 0.56, green: 0.68, blue: 0.82, alpha: 1),
+                headKeyColor: UIColor(red: 0.96, green: 0.98, blue: 1.0, alpha: 1)
+            )
+        }
+    }
+}
+
 @MainActor
 final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
     private let verifiedIndex: DuelWeaponAssetIndex?
@@ -234,75 +330,6 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
              "9ff998118a69b1d089694e97b2623cf6d6fb81e64451a8462dddaff756b6a09f":
             return Self.equippedPedestalBaselineY
         default: return -0.14
-        }
-    }
-
-    private struct StageLightPalette {
-        let keyColor: UIColor
-        let keyIntensity: CGFloat
-        let fillColor: UIColor
-        let fillIntensity: CGFloat
-        let rimColor: UIColor
-        let rimIntensity: CGFloat
-        let ambientColor: UIColor
-        let ambientIntensity: CGFloat
-        let headKeyColor: UIColor
-    }
-
-    private static func stageLightPalette(for theme: DuelStageTheme) -> StageLightPalette {
-        switch theme {
-        case .sanctuary:
-            // Goldilocks Ghost of Tsushima Golden-Hour Courtyard: sculpted shadows + clear face (neither overbright nor dark!)
-            return StageLightPalette(
-                keyColor: UIColor(red: 1.0, green: 0.87, blue: 0.64, alpha: 1),
-                keyIntensity: 2220,
-                fillColor: UIColor(red: 0.50, green: 0.64, blue: 0.84, alpha: 1),
-                fillIntensity: 410,
-                rimColor: UIColor(red: 1.0, green: 0.80, blue: 0.52, alpha: 1),
-                rimIntensity: 1320,
-                ambientColor: UIColor(red: 0.60, green: 0.64, blue: 0.72, alpha: 1),
-                ambientIntensity: 245,
-                headKeyColor: UIColor(red: 1.0, green: 0.91, blue: 0.78, alpha: 1)
-            )
-        case .bambooShrine:
-            // Balanced Moonlit Emerald Bamboo Courtyard: crisp silver-moon key + misty jade fill
-            return StageLightPalette(
-                keyColor: UIColor(red: 0.82, green: 0.93, blue: 1.0, alpha: 1),
-                keyIntensity: 2080,
-                fillColor: UIColor(red: 0.38, green: 0.60, blue: 0.70, alpha: 1),
-                fillIntensity: 380,
-                rimColor: UIColor(red: 0.62, green: 0.92, blue: 1.0, alpha: 1),
-                rimIntensity: 1380,
-                ambientColor: UIColor(red: 0.44, green: 0.58, blue: 0.68, alpha: 1),
-                ambientIntensity: 225,
-                headKeyColor: UIColor(red: 0.93, green: 0.97, blue: 1.0, alpha: 1)
-            )
-        case .crimsonCliff:
-            // Balanced Sunset Cliff: warm golden-vermilion key + twilight bounce with rich shadows
-            return StageLightPalette(
-                keyColor: UIColor(red: 1.0, green: 0.70, blue: 0.44, alpha: 1),
-                keyIntensity: 2260,
-                fillColor: UIColor(red: 0.48, green: 0.44, blue: 0.66, alpha: 1),
-                fillIntensity: 370,
-                rimColor: UIColor(red: 1.0, green: 0.60, blue: 0.32, alpha: 1),
-                rimIntensity: 1400,
-                ambientColor: UIColor(red: 0.58, green: 0.46, blue: 0.46, alpha: 1),
-                ambientIntensity: 230,
-                headKeyColor: UIColor(red: 1.0, green: 0.86, blue: 0.72, alpha: 1)
-            )
-        case .frostBridge:
-            // Balanced Alpine Snow Bridge: clean winter light preserving white armor & snow plank grain
-            return StageLightPalette(
-                keyColor: UIColor(red: 0.94, green: 0.97, blue: 1.0, alpha: 1),
-                keyIntensity: 2040,
-                fillColor: UIColor(red: 0.48, green: 0.68, blue: 0.92, alpha: 1),
-                fillIntensity: 400,
-                rimColor: UIColor(red: 0.80, green: 0.95, blue: 1.0, alpha: 1),
-                rimIntensity: 1320,
-                ambientColor: UIColor(red: 0.56, green: 0.68, blue: 0.82, alpha: 1),
-                ambientIntensity: 245,
-                headKeyColor: UIColor(red: 0.96, green: 0.98, blue: 1.0, alpha: 1)
-            )
         }
     }
 
@@ -365,33 +392,27 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
         if let envURL = DuelEnvironmentAssetCache.bundledHDRURL(named: stageTheme.hdrResourceName)
             ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
             world.lightingEnvironment.contents = envURL
-            world.lightingEnvironment.intensity = 1.12
+            world.lightingEnvironment.intensity = DuelFighterLook.environmentIntensity
         }
         if let cam = cameraNode?.camera {
-            cam.wantsHDR = true
-            cam.wantsExposureAdaptation = false
-            cam.exposureOffset = 0.06
-            cam.contrast = 0.13
-            cam.saturation = 1.04
+            DuelFighterLook.configure(cam, for: stageTheme)
             cam.bloomIntensity = 0.15
             cam.bloomThreshold = 1.32
             cam.bloomBlurRadius = 4.6
             cam.vignettingPower = 1.18
             cam.vignettingIntensity = 0.24
-            cam.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: stageTheme)
-            cam.colorGrading.intensity = 0.78
             if stage == nil {
                 cam.wantsDepthOfField = false
             }
         }
-        let palette = Self.stageLightPalette(for: stageTheme)
+        let palette = DuelFighterLook.palette(for: stageTheme)
         let ambient = SCNNode(); ambient.light = SCNLight(); ambient.light?.type = .ambient
-        ambient.light?.intensity = stage == nil ? palette.ambientIntensity : 235
+        ambient.light?.intensity = palette.ambientIntensity
         ambient.light?.color = palette.ambientColor
         ambient.light?.categoryBitMask = DuelLightingCategory.world
         world.rootNode.addChildNode(ambient); ambientLightNode = ambient
         let key = SCNNode(); key.light = SCNLight(); key.light?.type = .directional
-        key.light?.intensity = stage == nil ? palette.keyIntensity : 2150; key.light?.color = palette.keyColor
+        key.light?.intensity = palette.keyIntensity; key.light?.color = palette.keyColor
         key.light?.categoryBitMask = DuelLightingCategory.world
         if stage == nil {
             key.light?.castsShadow = true
@@ -405,46 +426,42 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             key.light?.orthographicScale = 3.6
             key.light?.zNear = 1.0
             key.light?.zFar = 22.0
-            // Balanced front-3/4 Tsushima sunlight carving hero face, armor & soft courtyard shadows!
-            key.position = SCNVector3(4.7 - 3.6, 6.8, -0.35 + 4.4)
-            key.look(at: SCNVector3(4.7, 0.8, -0.35), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
-        } else {
-            key.eulerAngles = SCNVector3(-0.52, -0.44, 0)
         }
+        DuelFighterLook.aimKey(key, at: SCNVector3(4.7, 0.8, -0.35))
         world.rootNode.addChildNode(key); keyLightNode = key
 
         // Balanced portrait lights so all 4 real faces keep clear features AND natural cheekbone modeling!
         let headAmbient = SCNNode(); headAmbient.light = SCNLight(); headAmbient.light?.type = .ambient
-        headAmbient.light?.intensity = 230
-        headAmbient.light?.color = UIColor(red: 0.96, green: 0.94, blue: 0.92, alpha: 1)
+        headAmbient.light?.intensity = DuelFighterLook.headAmbient
+        headAmbient.light?.color = DuelFighterLook.headAmbientColor
         headAmbient.light?.categoryBitMask = DuelLightingCategory.characterHead
         world.rootNode.addChildNode(headAmbient)
 
         let headKey = SCNNode(); headKey.light = SCNLight(); headKey.light?.type = .directional
         headKey.light?.castsShadow = false
-        headKey.light?.intensity = 460
+        headKey.light?.intensity = DuelFighterLook.headKey
         headKey.light?.color = palette.headKeyColor
         headKey.light?.categoryBitMask = DuelLightingCategory.characterHead
-        headKey.eulerAngles = SCNVector3(-0.24, -0.28, 0)
+        headKey.eulerAngles = DuelFighterLook.headKeyAngles
         world.rootNode.addChildNode(headKey); headKeyLightNode = headKey
 
         let headFill = SCNNode(); headFill.light = SCNLight(); headFill.light?.type = .directional
         headFill.light?.castsShadow = false
-        headFill.light?.intensity = 340
-        headFill.light?.color = UIColor(red: 0.95, green: 0.94, blue: 0.96, alpha: 1)
+        headFill.light?.intensity = DuelFighterLook.headFill
+        headFill.light?.color = DuelFighterLook.headFillColor
         headFill.light?.categoryBitMask = DuelLightingCategory.characterHead
-        headFill.eulerAngles = SCNVector3(-0.16, 0.30, 0)
+        headFill.eulerAngles = DuelFighterLook.headFillAngles
         world.rootNode.addChildNode(headFill)
 
         let rim = SCNNode(); rim.light = SCNLight(); rim.light?.type = .directional
         rim.light?.intensity = palette.rimIntensity; rim.light?.color = palette.rimColor
         rim.light?.categoryBitMask = DuelLightingCategory.world
-        rim.eulerAngles = SCNVector3(-0.36, 2.55, 0); world.rootNode.addChildNode(rim); rimLightNode = rim
+        rim.eulerAngles = DuelFighterLook.rimAngles; world.rootNode.addChildNode(rim); rimLightNode = rim
         let fill = SCNNode(); fill.light = SCNLight(); fill.light?.type = .directional
         // Restrained cool sky-bounce fill preserves 3D armor depth without highlight blowout or shadow crush!
-        fill.light?.intensity = stage == nil ? palette.fillIntensity : 380; fill.light?.color = palette.fillColor
+        fill.light?.intensity = palette.fillIntensity; fill.light?.color = palette.fillColor
         fill.light?.categoryBitMask = DuelLightingCategory.world
-        fill.eulerAngles = SCNVector3(-0.26, 0.52, 0); world.rootNode.addChildNode(fill); fillLightNode = fill
+        fill.eulerAngles = DuelFighterLook.fillAngles; world.rootNode.addChildNode(fill); fillLightNode = fill
         for name in [UIScreen.didConnectNotification, UIScreen.didDisconnectNotification,
                      UIScreen.modeDidChangeNotification, UIScreen.capturedDidChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(updateDisplayBudget), name: name, object: nil)
@@ -457,13 +474,16 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
     }
 
     func setStageTheme(_ theme: DuelStageTheme) {
-        guard stage == nil, theme != activeStageTheme, let liveScene = scene else { return }
+        guard theme != activeStageTheme, let liveScene = scene else { return }
         activeStageTheme = theme
-        let sky = Self.lobbySkyColor(for: theme)
-        backgroundColor = sky
-        liveScene.background.contents = sky
-        liveScene.fogColor = sky
-        let palette = Self.stageLightPalette(for: theme)
+        if stage == nil {
+            let sky = Self.lobbySkyColor(for: theme)
+            backgroundColor = sky
+            liveScene.background.contents = sky
+            liveScene.fogColor = sky
+            loadStageBackdrop(theme: theme, into: liveScene)
+        }
+        let palette = DuelFighterLook.palette(for: theme)
         ambientLightNode?.light?.color = palette.ambientColor
         ambientLightNode?.light?.intensity = palette.ambientIntensity
         keyLightNode?.light?.color = palette.keyColor
@@ -477,8 +497,9 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             ?? DuelEnvironmentAssetCache.bundledHDRURL(named: "DuelEnv_Sunlit") {
             liveScene.lightingEnvironment.contents = envURL
         }
-        cameraNode?.camera?.colorGrading.contents = DuelCinematicPostProcess.colorGradingLUT(for: theme)
-        loadStageBackdrop(theme: theme, into: liveScene)
+        if let camera = cameraNode?.camera {
+            DuelFighterLook.configure(camera, for: theme)
+        }
         setNeedsDisplay()
     }
 

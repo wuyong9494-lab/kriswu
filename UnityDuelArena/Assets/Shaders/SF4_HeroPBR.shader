@@ -26,6 +26,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _RimPower ("Rim Power", Range(1.2, 6.0)) = 3.6
         _RimIntensity ("Rim Intensity", Range(0, 2.0)) = 0.0
         _IsStage ("Is Stage Environment", Float) = 0.0
+        [HideInInspector] _UseLobbyLook ("Use fighter lighting", Float) = 0.0
+        [HideInInspector] _LobbySurface ("Fighter map layout, metal min/max, cloak", Vector) = (0,0,0,0)
+        [HideInInspector] _NormalYSign ("Tangent normal Y convention", Float) = 1.0
         _FloorSheen ("Stage Floor Wet/Worn Specular Glaze", Range(0, 1)) = 0.0
 
         [Header(Combat Dynamic Flash)]
@@ -55,6 +58,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         TEXTURE2D(_OcclusionMap);     SAMPLER(sampler_OcclusionMap);
         TEXTURE2D(_EmissionMap);      SAMPLER(sampler_EmissionMap);
 
+        float _SF4FighterExposure;
         float _SF4GlobalShadowWorld;
         float _SF4GlobalWetFloor;
         float _SF4GlobalInkFlash;
@@ -82,6 +86,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _RimPower;
             float  _RimIntensity;
             float  _IsStage;
+            float  _UseLobbyLook;
+            float4 _LobbySurface;
+            float  _NormalYSign;
             float  _FloorSheen;
             float  _ImpactFlash;
             float  _ShadowWorldBlend;
@@ -157,6 +164,42 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 return OUT;
             }
 
+            // Same material response as DuelCascadeurCharacter.applySF4PBRCalibration.
+            // Profile 0 is unadjusted glTF, -1 is standard armor, 1/2 use packed smoothness.
+            void ApplyLobbySurface(inout half3 color, inout half metallic, inout half roughness,
+                                   half ao, half normalY)
+            {
+                half profile = (half)_LobbySurface.x;
+                if (profile < -0.5h)
+                {
+                    roughness = lerp(max(roughness, 0.78h), clamp(roughness, 0.15h, 0.36h),
+                        smoothstep(0.22h, 0.62h, metallic));
+                }
+                else if (profile > 1.5h)
+                {
+                    metallic = 0.0h;
+                    roughness = saturate(lerp(0.82h, 0.94h, 1.0h - roughness) + (1.0h - ao) * 0.05h);
+                    half cavity = lerp(0.44h, 0.92h, smoothstep(0.08h, 0.86h, ao));
+                    color = max(color * half3(0.56h, 0.62h, 0.88h) * cavity, half3(0.032h, 0.036h, 0.068h))
+                        + half3(0.024h, 0.026h, 0.052h) * saturate(normalY) * ao;
+                }
+                else if (profile > 0.5h)
+                {
+                    half r = 1.0h - roughness;
+                    half cloak = (half)_LobbySurface.w;
+                    metallic = smoothstep(0.24h, 0.68h, metallic);
+                    half metalR = lerp((half)_LobbySurface.y, (half)_LobbySurface.z, smoothstep(0.18h, 0.84h, r));
+                    half leather = (1.0h - smoothstep(0.45h, 0.70h, r)) * (1.0h - cloak);
+                    half clothR = lerp(lerp(0.78h, 0.82h, cloak), lerp(0.93h, 0.95h, cloak), smoothstep(0.22h, 0.78h, r));
+                    half leatherR = lerp(0.44h, 0.60h, saturate((r - 0.30h) / 0.38h));
+                    roughness = saturate(lerp(lerp(clothR, leatherR, leather), metalR, metallic)
+                        + (1.0h - ao) * lerp(0.05h, 0.14h, metallic));
+                    half luma = dot(color, half3(0.2126h, 0.7152h, 0.0722h));
+                    color = lerp(luma.xxx, color, lerp(0.92h, 0.96h, metallic));
+                    color *= lerp(lerp(0.96h, 0.88h, smoothstep(0.32h, 0.82h, luma)), 1.0h, metallic);
+                }
+            }
+
             half4 frag(Varyings IN, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target
             {
                 half4 albedoTex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv) * (half4)_BaseColor;
@@ -185,6 +228,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 // Always sample normal map & compute screen-space derivatives outside divergent control flow (Metal safety!)
                 half3 rawN = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, IN.uv).rgb * 2.0h - 1.0h;
+                rawN.y *= (half)_NormalYSign;
                 rawN.xy *= (half)_BumpScale;
                 rawN.z = max(0.05h, rawN.z);
                 half3 nTS = (half3)SafeNormalize(rawN);
@@ -230,6 +274,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half useNormal = ((_HasNormalMap > 0.5) && (hasVertexTan || hasCotan) && (dot(mappedN, geoN) > 0.05h)) ? 1.0h : 0.0h;
                 half3 N = (half3)SafeNormalize(lerp(geoN, mappedN, useNormal));
 
+                ApplyLobbySurface(albedoTex.rgb, metallic, roughness, ao, N.y);
+
                 // Stage floor wet/worn stone specular glaze (dynamically intensified during Act 2 Monsoon Rain & Act 3 Rift!)
                 half liveWet = saturate((half)_SF4GlobalWetFloor) * step(0.5h, (half)_IsStage);
                 half effSheen = max((half)_FloorSheen, liveWet);
@@ -246,12 +292,14 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Preserve genuine authored PBR albedo/metallic/roughness (no runtime PaladinArmorMode color overwrite!)
                 half metalMask = smoothstep(0.30h, 0.70h, metallic);
                 // Separate dark hair pixels baked inside head materials so hair NEVER gets skin wrap or grey grazing static!
-                half rawSkinLuma = dot(albedoTex.rgb, half3(0.299h, 0.587h, 0.114h));
-                half isHairMask = isSkinMask * smoothstep(0.24h, 0.07h, rawSkinLuma);
-                half pureSkinMask = isSkinMask * (1.0h - isHairMask);
-                // Enforce natural dielectric skin roughness (>= 0.56) and matte hair (>= 0.78) to eliminate waxy plastic shine!
-                roughness = lerp(roughness, max(roughness, 0.56h), pureSkinMask);
-                roughness = lerp(roughness, max(roughness, 0.78h), isHairMask);
+                half3 col = albedoTex.rgb;
+                half rawSkinLuma = dot(col, half3(0.2126h, 0.7152h, 0.0722h));
+                half chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+                half pureSkinMask = isSkinMask * smoothstep(0.07h, 0.22h, rawSkinLuma)
+                    * smoothstep(0.08h, 0.30h, (col.r - col.b) * 3.8h) * (1.0h - smoothstep(0.68h, 0.90h, chroma));
+                half isHairMask = isSkinMask * (1.0h - smoothstep(0.07h, 0.24h, rawSkinLuma));
+                half portraitR = lerp(0.42h, clamp(roughness, 0.54h, 0.68h), pureSkinMask);
+                roughness = lerp(roughness, portraitR, isSkinMask);
                 half smoothness = saturate(1.0h - clamp(roughness, 0.12h, 0.95h));
 
                 // Unconditional screen-space derivatives (NEVER inside a pixel-varying branch!)
@@ -260,8 +308,6 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half curvature = saturate((length(dNdx) + length(dNdy)) * 3.2h);
                 half edgeWear = curvature * metalMask * (half)_EdgeWearStrength * ao;
                 half3 albedo = albedoTex.rgb * lerp(1.0h, 0.76h, wetPatch * 0.58h) + edgeWear * half3(0.14h, 0.16h, 0.19h);
-                // Deepen dark hair slightly for rich obsidian sheen under MSAA
-                albedo = lerp(albedo, albedo * half3(0.76h, 0.74h, 0.72h), isHairMask * 0.55h);
 
                 // GOTY Sprint 2: Progressive combat sweat sheen on skin + exposed bright steel scratches on damaged armor (zero extra textures!)
                 half dmgAmt = (half)saturate(_BattleDamage) * (1.0h - step(0.5h, (half)_IsStage));
@@ -304,8 +350,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 surf.albedo = albedo;
                 surf.metallic = saturate(metallic + armorScratch * 0.35h);
                 surf.smoothness = smoothness;
-                surf.occlusion = lerp(effHeroAO, effHeroAO * 0.45h, isHairMask);
+                surf.occlusion = effHeroAO;
                 surf.emission = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, IN.uv).rgb * (half3)_EmissionColor.rgb;
+                surf.emission += albedo * half3(0.032h, 0.026h, 0.022h) * pureSkinMask;
                 surf.alpha = 1.0h;
 
                 half4 lit = UniversalFragmentPBR(inputData, surf);
@@ -359,6 +406,10 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 weatherSkyRefl = lerp(lerp((half3)unity_AmbientSky.rgb, (half3)mainLight.color, 0.50h), (half3)_SF4GlobalWeatherTint.rgb, saturate((half)_SF4GlobalWeatherTint.w));
                 lit.rgb += weatherSkyRefl * floorGlaze * lerp(0.48h, 0.88h, liveWet);
 
+                // Offset only the neutral stage EV on the fighter. Leave combat flashes,
+                // Shadow World pulses, ink transitions and the environment untouched.
+                lit.rgb *= 1.0h + (half)_UseLobbyLook * (half)_SF4FighterExposure;
+
                 // Natural sun/moon rim silhouette in normal combat; electric blazing edge ONLY in Shadow World / Shadow Arts!
                 half rimPow = max(1.2h, (half)_RimPower);
                 half fresnel = pow(fresnelBase, rimPow);
@@ -403,7 +454,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half sunAlign = pow(max(1e-4h, saturate(dot(-V, (half3)mainLight.direction))), 5.0h);
                 half3 hazeCol = lerp((half3)unity_FogColor.rgb * 1.35h, (half3)mainLight.color * 0.68h, sunAlign * 0.56h);
                 hazeCol = lerp(hazeCol, half3(0.03h, 0.07h, 0.14h), stageShadowDim * 0.88h);
-                lit.rgb = lerp(lit.rgb, hazeCol, aerialMist * 0.70h);
+                // A wider camera must not wash out skin and armor in the playable lane.
+                lit.rgb = lerp(lit.rgb, hazeCol, aerialMist * 0.70h * (1.0h - (half)_UseLobbyLook));
 
                 // ABD Signature Pillar B: Kurosawa Sumi-e Rice-Paper & Vermilion Ink Flash (`水墨朱砂一闪`)
                 // Transforms deflects, guard-breaks & deathblows into stark high-contrast monochrome woodblock + vermilion edge!

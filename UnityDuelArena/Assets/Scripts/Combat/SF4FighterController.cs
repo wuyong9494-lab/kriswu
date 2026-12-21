@@ -58,6 +58,19 @@ namespace BladeRift.SF4
         public bool IsGuarding { get; set; }
         public bool IsManualGuarding { get; set; }
         public bool IsCrouching { get; set; }
+        public int CatchTicks { get; set; }
+        public int CatchCooldown { get; set; }
+        public void SampleCrossing(out Vector3 from, out Vector3 to)
+        {
+            // Liu catches on the armoured forearm. Do not extend an invisible sword.
+            if (Hero == HeroId.LiuQuanwei && forearmRightBone != null && weaponBaseBone != null)
+            {
+                from = forearmRightBone.position;
+                to = weaponBaseBone.position;
+                return;
+            }
+            SampleDisplayBlade(out from, out to);
+        }
         public bool IsMonkeyPerched { get; set; }
         public int MonkeyPerchTicks { get; set; }
         public int MonkeyPerchRiseTicks { get; set; }
@@ -512,6 +525,11 @@ namespace BladeRift.SF4
         private float recoilVel;
         private int recoilZone = 1; // 0=High(Headshot), 1=Mid(Torso Crunch), 2=Low(Sweep), 3=Guard
         private float crouchBlend;
+        private bool crouchPlanted;
+        private Vector3 crouchLeft, crouchRight;
+        private float crouchFacing;
+        public float SourceSeconds { get; private set; }
+        public string SourceClip => activeClipName;
         private Vector3 prevWeaponBase;
         private Vector3 prevWeaponTip;
         private bool hasPrevBladeSample;
@@ -1058,6 +1076,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             staffStretch = 1f;
             staffStretchVisual = 1f;
             crouchBlend = 0f;
+            crouchPlanted = false;
             desiredLocomotionClip = "";
             materialStateInitialized = false;
             pendingCombatTrailEmit = false;
@@ -1489,7 +1508,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 return;
             }
 
-            if (moveX != 0 && !IsCrouching)
+            if (moveX != 0 && !IsCrouching && CatchTicks==0)
             {
                 bool movingForward = (moveX > 0 && Facing > 0f) || (moveX < 0 && Facing < 0f);
                 string moveClip = movingForward ? "walk" : "backstep";
@@ -1501,6 +1520,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 return;
             }
 
+            if (CatchTicks > 0)
+            {
+                desiredLocomotionClip = "guard";
+                DriveClipNormalized("guard", .055f, "idle");
+                return;
+            }
             bool manualGuardActive = IsGuarding && IsManualGuarding && GuardLockoutTicks == 0;
             if (manualGuardActive)
             {
@@ -1559,37 +1584,19 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 float u = Mathf.Clamp01(elapsedTicks / totalTicks);
                 targetSec = (0.05f + 0.70f * u) * naturalSec;
             }
-            else if (data.IsThrow)
-            {
-                // Drive the actual clinch -> overhead heave -> ground slam span (0.72s..2.28s on 2.5s+ GLB throw clips)
-                float u = Mathf.Clamp01(elapsedTicks / totalTicks);
-                float startSec = naturalSec > 1.8f ? Mathf.Min(0.72f, naturalSec * 0.24f) : naturalSec * 0.12f;
-                float endSec = naturalSec > 1.8f ? Mathf.Min(2.28f, naturalSec * 0.90f) : naturalSec * 0.92f;
-                targetSec = Mathf.Lerp(startSec, endSec, u);
-            }
-            else if (IsBeastForm && CurrentMove == MoveId.Ranged)
-            {
-                // Beast skill1 is 6.93s — slice cleanly over fast dart cast 0.06..0.24!
-                float u = Mathf.Clamp01(elapsedTicks / totalTicks);
-                targetSec = (0.06f + 0.18f * u) * naturalSec;
-            }
             else
             {
-                // Authentic 2-phase SF4/Tsushima martial-arts curve locking physical strike apex onto active onset & completing full follow-through!
+                // Use a real-time excerpt around the contact, never squeeze the
+                // whole capture into a shorter gameplay window.
                 float peak = wuDisplay?.Contact(primary) ?? 0f;
                 if (peak > 0f && primary == "heavy") peak += .019f;
-                if (peak > 0f)
-                {
-                    // Anchor the real steel edge to the existing startup tick.
-                    // Never move a damage window to compensate for an animation.
-                    float impact = Mathf.Max(1f, data.startup);
-                    float follow = Mathf.Max(1f, data.TotalDuration - 1f - impact);
-                    float phase = elapsedTicks <= impact
-                        ? peak * Mathf.Clamp01(elapsedTicks / impact)
-                        : Mathf.Lerp(peak, 1f, (elapsedTicks - impact) / follow);
-                    targetSec = phase * naturalSec;
-                }
-                else targetSec = ComputeSyncedAttackSeconds(resolved, naturalSec, elapsedTicks, data);
+                float contact;
+                if (peak > 0f) contact = peak * naturalSec;
+                else if (clipTiming.TryGetValue(resolved, out ClipTimingMeta meta) && meta.hasPeak
+                         && meta.strikePeakSec > .04f && meta.strikePeakSec < naturalSec-.02f)
+                    contact = meta.strikePeakSec;
+                else contact = naturalSec * data.startup / totalTicks;
+                targetSec = Mathf.Clamp(contact + (elapsedTicks - data.startup) / 60f, 0f, naturalSec);
             }
 
             st.wrapMode = WrapMode.ClampForever;
@@ -1606,7 +1613,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 legacyAnim.Play(resolved, PlayMode.StopAll);
                 activeClipName = resolved;
             }
-            if (wuDisplay != null) st.time = Mathf.Clamp(targetSec, 0f, naturalSec * .995f);
+            st.time = SourceSeconds = Mathf.Clamp(targetSec, 0f, st.clip.length);
             lastClipWasDriven = true;
             legacyAnim.Sample();
         }
@@ -1618,71 +1625,6 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float dx = simPos.x - prevSimPos.x;
             if (Mathf.Abs(dx) > 0.45f) return 0f;
             return Mathf.Clamp(dx * 60f, -12f, 12f);
-        }
-
-        private float ComputeSyncedAttackSeconds(string clipName, float naturalSec, float elapsedTicks, MoveFrameData data)
-        {
-            float elapsedSec = elapsedTicks / 60f;
-            float moveSec = Mathf.Max(0.28f, data.TotalDuration / 60f);
-            bool isBigSpecial = data.isShadowSkill || data.isPhase2Ultimate;
-            int firstSlice = Mathf.Max(1, data.active / Mathf.Max(1, data.hitCount));
-            float targetApexSec = Mathf.Max(0.16f, (Mathf.Max(1, data.startup) + Mathf.Min(2.2f, firstSlice * 0.45f)) / 60f);
-
-            float minLeadIn = 0f;
-            if (Hero == HeroId.XuXiao && (data.move == MoveId.Finisher || data.move == MoveId.WeaponBack)) minLeadIn = 0.14f;
-            else if (data.IsThrow) minLeadIn = 0.10f;
-
-            float maxRate = isBigSpecial ? 1.48f : 1.38f;
-            if (!clipTiming.TryGetValue(clipName, out ClipTimingMeta meta) || !meta.hasPeak ||
-                meta.strikePeakSec <= 0.04f || meta.strikePeakSec >= naturalSec - 0.02f)
-            {
-                float rate = Mathf.Clamp(naturalSec / moveSec, 0.86f, maxRate);
-                return Mathf.Min(naturalSec, minLeadIn + elapsedSec * rate);
-            }
-
-            float peakSec = meta.strikePeakSec;
-            // Tsushima Follow-Through Unshackling: allow full swing arc & recovery completion instead of truncating at 47%!
-            float targetEndSec = Mathf.Min(naturalSec * 0.96f, Mathf.Max(meta.followThroughEndSec, peakSec + 0.48f));
-            float maxWindupRate = isBigSpecial ? 1.65f : 1.55f;
-            float minWindupRate = 0.86f;
-            float maxTrimFrac = isBigSpecial ? 0.38f : 0.36f;
-
-            float leadInSec = minLeadIn;
-            float windupRate = Mathf.Max(0.1f, peakSec - leadInSec) / targetApexSec;
-            if (windupRate > maxWindupRate)
-            {
-                leadInSec = Mathf.Max(minLeadIn, Mathf.Min(peakSec * maxTrimFrac, peakSec - maxWindupRate * targetApexSec));
-                windupRate = Mathf.Min(maxWindupRate, Mathf.Max(0.1f, peakSec - leadInSec) / targetApexSec);
-            }
-            else if (windupRate < minWindupRate)
-            {
-                windupRate = minWindupRate;
-                leadInSec = Mathf.Max(minLeadIn, Mathf.Max(0f, peakSec - minWindupRate * targetApexSec));
-            }
-
-            if (elapsedSec <= targetApexSec)
-            {
-                // GOTY Sprint 1 — 3-Stage Weapon-Weight Hit-Acceleration Curve:
-                // Heavy Greatsword (0.66x) / Katana & Heavy (0.72x) / Agile (0.76x) coiled anticipation -> explosive snap landing EXACTLY on apex!
-                float u = Mathf.Clamp01(elapsedSec / Mathf.Max(1e-4f, targetApexSec));
-                float coilSlope = Hero == HeroId.XuXiao ? 0.66f
-                    : ((data.move == MoveId.Heavy || data.move == MoveId.Finisher || isBigSpecial) ? 0.70f
-                        : (Hero == HeroId.WuYong ? 0.72f : 0.76f));
-                float f = SCurveWindup(u, coilSlope);
-                return Mathf.Clamp(leadInSec + f * targetApexSec * windupRate, 0f, naturalSec);
-            }
-
-            float apexSample = Mathf.Min(naturalSec, leadInSec + targetApexSec * windupRate);
-            float tailClipSec = Mathf.Max(0.16f, Mathf.Max(targetEndSec, apexSample + 0.32f) - apexSample);
-            float tailSimSec = Mathf.Max(0.18f, moveSec - targetApexSec);
-            float maxTailRate = isBigSpecial ? 2.25f : (data.hitCount > 1 ? 2.10f : 1.95f);
-            float tailRate = Mathf.Clamp(tailClipSec / tailSimSec, 0.90f, maxTailRate);
-            // Stage 3 — Decelerated Penetration Follow-Through: blade lingers through target weight before smooth stance return!
-            float tailU = Mathf.Clamp01((elapsedSec - targetApexSec) / tailSimSec);
-            float followSlope = Hero == HeroId.XuXiao ? 0.70f
-                : ((data.move == MoveId.Heavy || data.move == MoveId.Finisher || isBigSpecial) ? 0.74f : 0.78f);
-            float remappedTail = SCurveFollowThrough(tailU, followSlope) * tailSimSec;
-            return Mathf.Clamp(apexSample + remappedTail * tailRate, 0f, naturalSec);
         }
 
         /// <summary>
@@ -2070,7 +2012,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 legacyAnim.Play(resolved, PlayMode.StopAll);
                 activeClipName = resolved;
             }
-            if (wuDisplay != null) st.time = Mathf.Clamp01(normalized) * Mathf.Max(.05f, st.clip.length);
+            st.time = SourceSeconds = Mathf.Clamp01(normalized) * st.clip.length;
             lastClipWasDriven = true;
             legacyAnim.Sample();
         }
@@ -2320,6 +2262,28 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         }
 
         float dt = Mathf.Clamp(lastVisualDt > 0f ? lastVisualDt : (1f / 60f), 0.001f, 0.05f);
+        if (crouchBlend > .0001f && !isDownOrDefeated && !IsGrappleVictim)
+        {
+            // Keep the support polygon from the start of the hold. Targets live
+            // in fighter space, so pushes and side changes move both boots together.
+            if (!crouchPlanted || Facing != crouchFacing)
+            {
+                crouchLeft = transform.InverseTransformPoint(soleLeftMarker.position);
+                crouchRight = transform.InverseTransformPoint(soleRightMarker.position);
+                crouchFacing = Facing;
+                crouchPlanted = true;
+            }
+            footLockLActive = footLockRActive = walkSoleFloorPrimed = false;
+            legGroundIkBlend = 1f;
+            float t = Mathf.SmoothStep(0f,1f,crouchBlend);
+            float room = Mathf.Min(AvailableDrop(thighLeftBone,kneeLeftBone,footLeftBone),
+                                   AvailableDrop(thighRightBone,kneeRightBone,footRightBone));
+            modelRoot.position -= Vector3.up * (t * room);
+            PlantCrouchLeg(thighLeftBone,kneeLeftBone,footLeftBone,soleLeftMarker,crouchLeft,t);
+            PlantCrouchLeg(thighRightBone,kneeRightBone,footRightBone,soleRightMarker,crouchRight,t);
+            return;
+        }
+        crouchPlanted = false;
         bool groundedLocomotion = !introPoseActive && !isDownOrDefeated && !IsGrappleVictim && !IsMonkeyPerched
             && CurrentMove == MoveId.None && StunTicks == 0 && KnockdownTicks == 0
             && IaidoChargeTicks == 0 && DarkIncarnationReviveTicks == 0
@@ -2431,16 +2395,34 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         SolveTwoBoneLegIK(thighRightBone, kneeRightBone, footRightBone, soleRightMarker, lockDeltaXR, desiredRY, legGroundIkBlend, forwardHint);
     }
 
+    private static float AvailableDrop(Transform hip, Transform knee, Transform foot)
+    {
+        float length = Vector3.Distance(hip.position,knee.position)+Vector3.Distance(knee.position,foot.position);
+        // Keep hips clear of the boot even in the lowest guard pose.
+        return Mathf.Min(.32f, .31f * length, Mathf.Max(0f,hip.position.y-foot.position.y-.30f*length));
+    }
+
+    private void PlantCrouchLeg(Transform hip, Transform knee, Transform foot, Transform sole,
+                                Vector3 anchor, float amount)
+    {
+        Vector3 toward = transform.TransformPoint(anchor)-sole.position;
+        toward.y = 0f;
+        toward = Vector3.ClampMagnitude(toward,.15f)*amount;
+        Vector3 pole = Vector3.ProjectOnPlane(foot.position-hip.position,Vector3.up);
+        if (pole.sqrMagnitude < .0025f) pole = transform.forward;
+        SolveTwoBoneLegIK(hip,knee,foot,sole,toward.x,.002f,1f,pole.normalized,toward.z,true);
+    }
+
     private static void SolveTwoBoneLegIK(
         Transform thigh, Transform knee, Transform foot, Transform sole,
-        float deltaX, float targetSoleY, float weight, Vector3 forwardKneeFallback)
+        float deltaX, float targetSoleY, float weight, Vector3 forwardKneeFallback, float deltaZ = 0f, bool planted = false)
     {
         Vector3 hipPos = thigh.position;
         Vector3 kneePos = knee.position;
         Vector3 anklePos = foot.position;
         float deltaY = (targetSoleY - sole.position.y) * weight;
         float dx = deltaX * weight;
-        if (Mathf.Abs(deltaY) < 0.0015f && Mathf.Abs(dx) < 0.002f) return;
+        if (Mathf.Abs(deltaY) < 0.0015f && Mathf.Abs(dx) < 0.002f && Mathf.Abs(deltaZ) < .002f) return;
 
         float lenUpper = Vector3.Distance(hipPos, kneePos);
         float lenLower = Vector3.Distance(kneePos, anklePos);
@@ -2451,7 +2433,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         float curDist = curChain.magnitude;
         if (curDist < 0.05f) return;
 
-        Vector3 targetAnkle = anklePos + new Vector3(dx, deltaY, 0f);
+        Vector3 targetAnkle = anklePos + new Vector3(dx, deltaY, deltaZ);
         Vector3 tgtChain = targetAnkle - hipPos;
         float minReach = Mathf.Abs(lenUpper - lenLower) + 0.025f;
         float maxReach = (lenUpper + lenLower) * 0.994f;
@@ -2482,9 +2464,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         Quaternion thighDelta = Quaternion.FromToRotation(oldUpper, newUpper);
         thighDelta.ToAngleAxis(out float thighAng, out Vector3 thighAxis);
         if (thighAng > 180f) { thighAng = 360f - thighAng; thighAxis = -thighAxis; }
-        if (thighAng > 26f && thighAxis.sqrMagnitude > 1e-4f)
+        float thighLimit = planted ? 54f : 26f;
+        if (thighAng > thighLimit && thighAxis.sqrMagnitude > 1e-4f)
         {
-            thighDelta = Quaternion.AngleAxis(26f, thighAxis.normalized);
+            thighDelta = Quaternion.AngleAxis(thighLimit, thighAxis.normalized);
         }
         thigh.rotation = thighDelta * thigh.rotation;
 
@@ -2496,13 +2479,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             Quaternion kneeDelta = Quaternion.FromToRotation(oldLower, newLower);
             kneeDelta.ToAngleAxis(out float kneeAng, out Vector3 kneeAxis);
             if (kneeAng > 180f) { kneeAng = 360f - kneeAng; kneeAxis = -kneeAxis; }
-            if (kneeAng > 32f && kneeAxis.sqrMagnitude > 1e-4f)
+            float kneeLimit = planted ? 89f : 32f;
+            if (kneeAng > kneeLimit && kneeAxis.sqrMagnitude > 1e-4f)
             {
-                kneeDelta = Quaternion.AngleAxis(32f, kneeAxis.normalized);
+                kneeDelta = Quaternion.AngleAxis(kneeLimit, kneeAxis.normalized);
             }
             knee.rotation = kneeDelta * knee.rotation;
         }
-        foot.rotation = Quaternion.Slerp(foot.rotation, savedFootRot, 0.88f);
+        foot.rotation = planted ? savedFootRot : Quaternion.Slerp(foot.rotation, savedFootRot, 0.88f);
     }
 
     public float GetLowestSoleWorldY()
@@ -2689,8 +2673,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 impactFlashWeight = Mathf.MoveTowards(impactFlashWeight, 0f, dt * 5.8f);
             }
 
-            float targetCrouch = (!introPoseActive && !IsDefeatedNow && KnockdownTicks == 0 && IsCrouching && CurrentMove == MoveId.None) ? 1f : 0f;
-            crouchBlend = Mathf.MoveTowards(crouchBlend, targetCrouch, dt * 14f);
+            bool canPlant = !introPoseActive && !IsDefeatedNow && !IsGrappleVictim && !IsMonkeyPerched
+                && transform.position.y < .045f && KnockdownTicks == 0 && StunTicks == 0
+                && DarkIncarnationReviveTicks == 0 && IaidoChargeTicks == 0 && CurrentMove == MoveId.None;
+            // Never drag a planted knee along with a roll, launch or low cut.
+            if (!canPlant) crouchBlend = 0f;
+            else if (!hitStopFrozen) crouchBlend = Mathf.MoveTowards(crouchBlend, IsCrouching ? 1f : 0f, dt * 6.5f);
 
             // Ghost of Tsushima Natural Visual State Signals: ZERO plastic cyan idle glow; burnished gold Hyper Armor; crisp crimson Unblockable!
             bool hyperArmorNow = IsHyperArmored;
@@ -3287,16 +3275,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
 
             // 4. Manual Crouch full-body squat (thigh/knee flexion + upper-body tuck; sole ground-clamp plants boots flush at Y=0!)
-            if (crouchBlend > 0.01f)
+            if (crouchBlend > 0f)
             {
-                Vector3 pitchAxis = new Vector3(0f, 0f, Facing >= 0f ? -1f : 1f);
-                if (thighLeftBone != null) ApplyWorldDeltaRotation(thighLeftBone, -28f * crouchBlend, pitchAxis);
-                if (kneeLeftBone != null) ApplyWorldDeltaRotation(kneeLeftBone, 52f * crouchBlend, pitchAxis);
-                if (thighRightBone != null) ApplyWorldDeltaRotation(thighRightBone, -28f * crouchBlend, pitchAxis);
-                if (kneeRightBone != null) ApplyWorldDeltaRotation(kneeRightBone, 52f * crouchBlend, pitchAxis);
-                if (spineBone != null) ApplyWorldDeltaRotation(spineBone, 24f * crouchBlend, pitchAxis);
-                if (chestBone != null) ApplyWorldDeltaRotation(chestBone, 12f * crouchBlend, pitchAxis);
-                if (headBone != null) ApplyWorldDeltaRotation(headBone, -20f * crouchBlend, pitchAxis);
+                // Torso attitude only. The knees are solved after root grounding.
+                Vector3 pitchAxis = Facing >= 0f ? Vector3.back : Vector3.forward;
+                float tuck = Mathf.SmoothStep(0f,1f,crouchBlend);
+                if (spineBone != null) ApplyWorldDeltaRotation(spineBone, 9f*tuck, pitchAxis);
+                if (chestBone != null && spineBone!=chestBone) ApplyWorldDeltaRotation(chestBone, 5f*tuck, pitchAxis);
+                if (headBone != null) ApplyWorldDeltaRotation(headBone, -11f*tuck, pitchAxis);
             }
 
             if ((Mathf.Abs(hitPosePitch20Deg) > 0.05f || Mathf.Abs(hitPoseYaw20Deg) > 0.05f) && KnockdownTicks == 0 && !IsDefeatedNow && !IsGrappleVictim)

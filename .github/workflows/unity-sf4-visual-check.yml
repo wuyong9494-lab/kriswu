@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: unity-sf4-visual-check-${{ github.ref }}
+  group: unity-court-and-hall-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -156,4 +156,113 @@ jobs:
           path: |
             build/sf4-screenshots/*.jpg
             build/sf4-screenshots/*.csv
+          retention-days: 1
+  standalone-lobby:
+    name: BladeRift standalone lobby on iPhone Simulator
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Select stable Xcode 26+ and XcodeGen
+        run: |
+          set -euo pipefail
+          XCODE=$( (ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9]*.app 2>/dev/null || true) | (grep -vi beta || true) | sort -V | tail -1 )
+          test -n "$XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          xcrun -sdk iphonesimulator metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Verify and inject pinned four-hero pack
+        env:
+          PRIVATE_ASSETS_TOKEN: ${{ secrets.DUEL_PRIVATE_ASSETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "${PRIVATE_ASSETS_TOKEN:-}"
+          AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$AUTH_B64"
+          STAGE=$(mktemp -d "$RUNNER_TEMP/lobby-pack.XXXXXX")
+          trap 'rm -rf "$STAGE"' EXIT
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
+            clone -q --depth 1 --branch codex/wu-motion-review https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git "$STAGE/pack"
+          unset AUTH_B64 PRIVATE_ASSETS_TOKEN
+          test "$(git -C "$STAGE/pack" rev-parse HEAD)" = "834de0731d852886ead216069c8e8c61db3ceab2"
+          (cd "$STAGE/pack" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)
+          unzip -qo "$STAGE/pack/duel-all4-new-heroes-pack.zip" -d "$STAGE/unpack"
+          DEST=App/Resources/DuelCharacters
+          find "$STAGE/unpack" -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) -exec cp -f {} "$DEST/" \;
+          test -s "$DEST/DuelChar_liuQuanwei_beast.glb"
+          test -s "$DEST/DuelProp_MonkeyPillar.glb"
+          test -s "$DEST/DuelProp_LegionChain.glb"
+          test "$(stat -f %z "$DEST/DuelChar_wuYong.glb")" -ge 10000000
+          python3 scripts/verify_wu_stance.py "$DEST/DuelChar_wuYong.glb" >/dev/null
+
+      - name: Build unsigned native simulator app
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/lobby-build.log"
+          trap 'rm -f "$LOG"' EXIT
+          if ! (xcodegen generate && xcodebuild build -quiet -project ShiftReminder.xcodeproj \
+            -scheme BladeRift -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/lobby-dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="") >"$LOG" 2>&1; then
+            python3 - "$LOG" <<'PY'
+          import re, sys
+          errors = set()
+          for line in open(sys.argv[1], errors='replace'):
+              m = re.search(r'(?:(\w+\.(?:swift|metal|m|mm):\d+(?::\d+)?): )?(?:fatal )?error: (.+)', line)
+              if not m: continue
+              reason = re.sub(r'/[^\s]+|\S+://\S+|[A-Za-z0-9_+=-]{40,}', '[redacted]', m[2])
+              item = (m[1] or 'build') + ' ' + re.sub(r'[\x00-\x1f]', '', reason)[:300]
+              if item not in errors: print('Compile error |', item)
+              errors.add(item)
+              if len(errors) >= 40: break
+          PY
+            echo "::error::Standalone simulator build failed."
+            exit 1
+          fi
+
+      - name: Launch real DuelHomeView and capture native lobby
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/lobby-dd/Build/Products/Release-iphonesimulator/BladeRift.app"
+          test -x "$APP/BladeRift"
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
+          import json,re,sys
+          candidates = [(tuple(map(int,rt.split("iOS-")[-1].split("-"))), "Pro" in d["name"], d["udid"])
+              for rt,devs in json.load(sys.stdin)["devices"].items() if re.search(r"\.iOS-[\d-]+$",rt)
+              for d in devs if d["name"].startswith("iPhone")]
+          print(max(candidates)[2])')
+          trap 'xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true' EXIT
+          xcrun simctl bootstatus "$DEVICE" -b >/dev/null
+          xcrun simctl install "$DEVICE" "$APP"
+          # BladeRiftApp starts directly at the landscape lobby with Wu selected.
+          PID=$(xcrun simctl launch "$DEVICE" com.kriswu.bladerift -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN | awk '{print $NF}')
+          [[ "$PID" =~ ^[0-9]+$ ]]
+          OUT="$RUNNER_TEMP/lobby-frames"
+          mkdir -p "$OUT"
+          for i in 1 2 3; do
+            sleep 12
+            kill -0 "$PID" || { echo "::error::BladeRift exited before capture."; exit 1; }
+            SRC="$RUNNER_TEMP/screen-$i.png"
+            xcrun simctl io "$DEVICE" screenshot "$SRC" >/dev/null 2>&1
+            W=$(sips -g pixelWidth "$SRC" | awk '/pixelWidth:/ {print $2}')
+            H=$(sips -g pixelHeight "$SRC" | awk '/pixelHeight:/ {print $2}')
+            ROT=0
+            if (( W < H )); then ROT=90; fi
+            sips -r "$ROT" -s format jpeg -s formatOptions 94 "$SRC" --out "$OUT/lobby-$i.jpg" >/dev/null
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bladerift-lobby-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lobby-frames/lobby-*.jpg
+          if-no-files-found: error
           retention-days: 1

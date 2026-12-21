@@ -104,6 +104,7 @@ namespace BladeRift.SF4
               public int p2Variant20;
         public bool ghostAiEnabled;     // Enable 30-bit cloned player Ghost Soul AI for P2
               public int ghostProfilePacked;  // 30-bit packed GhostSoulProfile
+        public bool courtRules; // Solo and the explicit free practice session only
         public bool enable20ClashBind;  // Three-beat bind on swept weapon contact
         // GOTY 753 additions (JsonUtility zero-defaults -> 100% backward compatible)
         public int forgeSteelIdx;       // 0=百炼乌钢, 1=青霜寒铁, 2=赤霄陨铁, 3=玄金古铜
