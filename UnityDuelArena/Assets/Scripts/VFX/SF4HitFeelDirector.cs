@@ -41,6 +41,8 @@ namespace BladeRift.SF4
         private float chromaPulse;
         private float shakeAmp;
         private float shakeAge;
+        private Vector2 cutKick;
+        private float cutAge;
         private Vector2 shakeDir = Vector2.right;
         private float rollKick;
         // Plan C stark high-contrast freeze frame + Dutch-angle roll (guard break / parry / crit / riposte / execution)
@@ -299,6 +301,7 @@ namespace BladeRift.SF4
 
         public void ResetAllTransientState()
         {
+            cutKick = Vector2.zero;
             introActive = false;
             introElapsed = 0f;
             koCinematicActive = false;
@@ -392,27 +395,34 @@ namespace BladeRift.SF4
         public float IntroElapsed => introElapsed;
         public float ActiveIntroDuration => activeIntroDuration;
 
-        /// <summary>
-        /// Phase-locked directional impact punch: resets `shakeAge = 0` so Frame 0 kicks 100% along `dir`,
-        /// decays exponentially (`0.72^tick`), and NEVER overwrites a deeper active Ultimate slow-mo!
-        /// </summary>
-        public void TriggerImpact(Vector2 dir, bool heavy, bool isCritOrCounter, bool isBlock = false, Color? edgeTint = null)
+        public void TriggerImpact(Vector2 dir, bool heavy, bool isCritOrCounter, bool isBlock = false,
+            Color? edgeTint = null, bool courtCut = false)
         {
-            float newAmp = isBlock
-                ? 0.044f
-                : (isCritOrCounter ? 0.215f : (heavy ? 0.172f : 0.082f));
-            float currentEnv = shakeAmp * Mathf.Pow(0.72f, shakeAge * 60f);
-            if (newAmp >= currentEnv * 0.85f)
+            if (courtCut && !isBlock && !isCritOrCounter)
             {
-                shakeDir = dir.sqrMagnitude > 0.01f ? dir.normalized : Vector2.right;
-                shakeAmp = newAmp;
-                shakeAge = 0f;
+                // One stroke along the contact direction. No RGB split on a plain cut.
+                cutKick = dir.normalized * (heavy ? 1f : .5f);
+                cutAge = 0f;
             }
-            float dirSign = dir.x >= 0f ? 1f : -1f;
-            rollKick = dirSign * (isBlock ? 0.45f : (isCritOrCounter ? 2.65f : (heavy ? 1.75f : 0.88f)));
-            fovPunch = Mathf.Max(fovPunch, isBlock ? 0.48f : (isCritOrCounter ? 3.25f : (heavy ? 2.15f : 0.98f)));
+            else
+            {
+                cutKick = Vector2.zero;
+                float newAmp = isBlock
+                    ? 0.044f
+                    : (isCritOrCounter ? 0.215f : (heavy ? 0.172f : 0.082f));
+                float currentEnv = shakeAmp * Mathf.Pow(0.72f, shakeAge * 60f);
+                if (newAmp >= currentEnv * 0.85f)
+                {
+                    shakeDir = dir.sqrMagnitude > 0.01f ? dir.normalized : Vector2.right;
+                    shakeAmp = newAmp;
+                    shakeAge = 0f;
+                }
+                float dirSign = dir.x >= 0f ? 1f : -1f;
+                rollKick = dirSign * (isBlock ? 0.45f : (isCritOrCounter ? 2.65f : (heavy ? 1.75f : 0.88f)));
+                fovPunch = Mathf.Max(fovPunch, isBlock ? 0.48f : (isCritOrCounter ? 3.25f : (heavy ? 2.15f : 0.98f)));
+                chromaPulse = Mathf.Max(chromaPulse, isBlock ? 0.10f : (isCritOrCounter ? 0.74f : (heavy ? 0.46f : 0.18f)));
+            }
             impactPulse = Mathf.Max(impactPulse, isBlock ? 0.22f : (isCritOrCounter ? 0.95f : (heavy ? 0.68f : 0.34f)));
-            chromaPulse = Mathf.Max(chromaPulse, isBlock ? 0.10f : (isCritOrCounter ? 0.74f : (heavy ? 0.46f : 0.18f)));
             if (edgeTint.HasValue)
             {
                 edgeFlashColor = edgeTint.Value;
@@ -1196,12 +1206,32 @@ namespace BladeRift.SF4
                 camPos.y += (shakeDir.y * 0.55f + 0.45f) * env * Mathf.Sin(ageTicks * 1.9f + 0.45f) * 0.52f;
             }
 
+            // Critically damped response, peaking at 28 ms. Use elapsed real time
+            // throughout hit-stop so the camera doesn't speed up when it ends.
+            float cutRoll = 0f;
+            if (cutKick != Vector2.zero)
+            {
+                cutAge += dt;
+                if (!court || cutAge >= .30f)
+                    cutKick = Vector2.zero;
+                else
+                {
+                    float t = 36f * cutAge;
+                    float pulse = t * Mathf.Exp(1f - t);
+                    Vector2 impulse = cutKick * pulse;
+                    camPos.x += .052f * impulse.x;
+                    camPos.y += .03f * impulse.y;
+                    cutRoll = .36f * impulse.x;
+                    fov -= .68f * Mathf.Abs(impulse.x);
+                }
+            }
+
             camPos.x = Mathf.Clamp(camPos.x, -5.2f, 5.2f);
             camPos.y = Mathf.Max(0.45f, camPos.y);
 
             MainCamera.transform.position = camPos;
             MainCamera.transform.LookAt(lookAt, Vector3.up);
-            float totalRoll = rollKick + dutchRoll;
+            float totalRoll = rollKick + dutchRoll + cutRoll;
             if (Mathf.Abs(totalRoll) > 0.01f)
             {
                 MainCamera.transform.Rotate(0f, 0f, totalRoll, Space.Self);

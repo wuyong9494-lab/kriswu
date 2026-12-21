@@ -7245,7 +7245,12 @@ if (cornerWallSplat) breaksBlockNow = true;
                 // screen, with a stable horizontal sign for glancing or overhead contact.
                 Vector2 viewImpulse = new Vector2(atk.Facing, data.launches ? 0.45f : 0.12f);
                 if (wuBlade) viewImpulse.y = Mathf.Clamp(viewImpulse.y - 0.35f * probe.wuNormal.y, -0.35f, 0.65f);
-                hitFeel?.TriggerImpact(viewImpulse, heavy, counterHit || isCrit, isBlock: false, edgeTint: impactCol);
+                // Keep the dedicated response for trades, counters, replies and posture finishes.
+                bool plainCut = CourtActive && wuBlade && finalDmg > 0 && def.Health > 0 &&
+                    !deferKo && !postureFinish && !atk.CourtReply && !atk.RiposteArmed &&
+                    !atk.IaidoPerfectRelease && !data.isShadowSkill && !data.isPhase2Ultimate;
+                hitFeel?.TriggerImpact(viewImpulse, heavy, counterHit || isCrit,
+                    edgeTint: impactCol, courtCut: plainCut);
                 if (counterHit || isCrit || atk.RiposteArmed || atk.IaidoPerfectRelease)
                 {
                     hitFeel?.TriggerStarkFrame(atk.Facing, 0.22f);
