@@ -105,3 +105,23 @@ python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
 - 带 `[look]` 的 Unity 检查执行 `CaptureLook`，以两种横屏比例渲染 28 张图。四张地图都拍双向待机、双向格挡和一次命中，吴庸作为首位武者的两张地图还拍双向上踢和前斩收招。使用场景光照、天气、正式材质与游戏相机。该批次不包括原生 HUD、触控或设备热管理。
 - 在有 ImageMagick 7 的机器上，对场景采样目录运行 `python3 scripts/duel/verify_framing.py build/sf4-screenshots --sky` 可额外检查天守圣殿顶部连续近黑区域。该检查面向已知的天空网格上沿露空问题，复查时仍需看原始 PNG。
 - 投影坐标的原点在左下角。头部骨骼不含头盔外沿，根节点不代表鞋底，单点在画内也不能证明整把武器没有被场景或原生 UI 遮挡。
+
+### 竹林和圣殿的场景资源
+
+实际对局读取 `App/Resources/DuelCharacters/DuelStage_BambooShrine.glb` 与 `DuelStage_Sanctuary.glb`。仓库已包含可运行的资源。若要调整门楼、枝叶或石拱，使用 Python 3.10 及以上和 NumPy，先把重制结果写入单独的目录。
+
+```sh
+python3 scripts/duel/build_garden_stages.py build/garden
+python3 ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py build/garden/DuelStage_BambooShrine.glb --stage --strict
+python3 ArtPipeline/OriginalIP/verify_sf4_pbr_quality.py build/garden/DuelStage_Sanctuary.glb --stage --strict
+```
+
+默认从 Git 的 `fb50661` 读取原始场景。浅克隆可用 `--source` 指定含两份原始 GLB 的文件夹。工具校验输入文件摘要，保留节点、材质绑定、贴图、对局地面和天空，并重新计算修改过的几何切线。新场景的竹叶贴图 U=1 对应枝条根部，顶点风动也以这个方向为准。
+
+仅需复拍这两张地图时，Unity 检查支持提交标签 `[look] [garden] [unity-only]`，本地等价设置为 `LOOK_STAGE=Sanctuary,BambooShrine` 后运行 `CaptureLook`。以下检查要求两张图共 18 个机位，包含正反待机、格挡、上踢和前斩收招，以及正向命中。
+
+```sh
+python3 scripts/duel/verify_framing.py build/sf4-screenshots --stage Sanctuary --stage BambooShrine --sky
+```
+
+新竹林为 18,320 个三角面，圣殿为 24,080 个。两个场景分别有 8 和 9 个 glTF 图元。三角面数量比原版高，真机需要在相同画质档位持续交手，并记录 GPU 帧耗时、温升与降档情况。单次批量截图无法验证叶片运动的连续性或 Metal 开销。
