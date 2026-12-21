@@ -4,7 +4,7 @@ run-name: Build & Deliver BladeRift (com.kriswu.bladerift)
 on:
   push:
     branches:
-      - codex/wumind-flagship-next
+      - codex/wu-arm-fit-internal
     paths:
       - '.github/releases/bladerift-ios.json'
   workflow_dispatch:
@@ -388,7 +388,9 @@ jobs:
           AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$AUTH_B64"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+            clone --depth 1 --branch codex/wu-arm-fit-internal https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "80cf5e1f6dd7fb48dcf7bc461ceab59014edbb6c"
+          (cd /tmp/duel-private-assets && shasum -a 256 -c SHA256SUMS.txt)
           unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
             -exec cp -f {} App/Resources/DuelCharacters/ \;
@@ -398,6 +400,9 @@ jobs:
             python3 ArtPipeline/CommercialAssetKit/verify_commercial_asset_gate.py UnityDuelArena/Assets/CommercialPacks
           fi
           rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          for ext in glb json; do
+            test -s "App/Resources/DuelCharacters/DuelChar_wuYong.$ext"
+          done
           test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
           test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
           test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
@@ -584,11 +589,16 @@ jobs:
           AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$AUTH_B64"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone --depth 1 https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+            clone --depth 1 --branch codex/wu-arm-fit-internal https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "80cf5e1f6dd7fb48dcf7bc461ceab59014edbb6c"
+          (cd /tmp/duel-private-assets && shasum -a 256 -c SHA256SUMS.txt)
           unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
             -exec cp -f {} App/Resources/DuelCharacters/ \;
           rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          for ext in glb json; do
+            test -s "App/Resources/DuelCharacters/DuelChar_wuYong.$ext"
+          done
           test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
           test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
           test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
@@ -703,6 +713,14 @@ jobs:
           test ! -s bladerift-concurrency.log || { echo "::error::Concurrency warnings found in BladeRift Release archive"; exit 1; }
 
           APP_BUNDLE="build/BladeRift.xcarchive/Products/Applications/BladeRift.app"
+          WU_FILE=$(find "$APP_BUNDLE" -type f -name 'DuelChar_wuYong.json' -print -quit)
+          test -n "$WU_FILE"
+          test "$(shasum -a 256 "$WU_FILE" | cut -c1-64)" = "f0fdac6af3409e5192228020365a26af3a10dba43709ae3446b6ab58fa421f08"
+          echo "Verified archived Wu json for internal build"
+          WU_FILE=$(find "$APP_BUNDLE" -type f -name 'DuelChar_wuYong.glb' -print -quit)
+          test -n "$WU_FILE"
+          test "$(shasum -a 256 "$WU_FILE" | cut -c1-64)" = "fccfce837283eb0417abfa177b211868acfa9ab5e528a7a475f6014c533e6e19"
+          echo "Verified archived Wu glb for internal build"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
           if [ "$INCLUDE_UNITY" = "true" ]; then
             otool -L "$APP_BUNDLE/BladeRift" | grep -q '@rpath/UnityFramework.framework/UnityFramework' || { echo "::error::BladeRift binary did NOT link UnityFramework!"; exit 1; }
@@ -727,7 +745,7 @@ jobs:
             <key>uploadSymbols</key><true/>
             <key>stripSwiftSymbols</key><true/>
             <key>manageAppVersionAndBuildNumber</key><false/>
-            <key>testFlightInternalTestingOnly</key><false/>
+            <key>testFlightInternalTestingOnly</key><true/>
           </dict>
           </plist>
           EOF
@@ -841,54 +859,7 @@ jobs:
 
           groups = asc("GET", f"/v1/apps/{app_id}/betaGroups?limit=50")["data"]
           internal_groups = [g for g in groups if g["attributes"].get("isInternalGroup")]
-          external_groups = [g for g in groups if not g["attributes"].get("isInternalGroup")]
-          if not internal_groups:
-              print("No internal betaGroup found on new ASC app -> creating default Internal Testing group...")
-              try:
-                  created = asc("POST", "/v1/betaGroups", {
-                      "data": {
-                          "type": "betaGroups",
-                          "attributes": {
-                              "name": "内部测试组",
-                              "isInternalGroup": True,
-                              "hasAccessToAllBuilds": True,
-                          },
-                          "relationships": {
-                              "app": {"data": {"type": "apps", "id": app_id}},
-                          },
-                      }
-                  })
-                  new_group = created.get("data")
-                  if new_group:
-                      internal_groups = [new_group]
-                      print(f"Created internal betaGroup: {new_group['id']}")
-                      try:
-                          users = asc("GET", "/v1/users?limit=20").get("data", [])
-                          for u in users:
-                              email = u.get("attributes", {}).get("username")
-                              first = u.get("attributes", {}).get("firstName") or "Tester"
-                              last = u.get("attributes", {}).get("lastName") or "Team"
-                              if not email:
-                                  continue
-                              try:
-                                  asc("POST", "/v1/betaTesters", {
-                                      "data": {
-                                          "type": "betaTesters",
-                                          "attributes": {"email": email, "firstName": first, "lastName": last},
-                                          "relationships": {
-                                              "betaGroups": {"data": [{"type": "betaGroups", "id": new_group["id"]}]}
-                                          },
-                                      }
-                                  })
-                                  print(f"Added internal tester to 内部测试组: {email}")
-                              except urllib.error.HTTPError as ue:
-                                  print(f"betaTesters add note for {email}: HTTP {ue.code} {ue.read().decode('utf-8', 'replace')[:220]}")
-                      except Exception as ue:
-                          print(f"Auto-adding ASC users to internal group note: {ue}")
-              except urllib.error.HTTPError as ge:
-                  print(f"Auto-create internal betaGroup note: HTTP {ge.code} {ge.read().decode('utf-8', 'replace')[:300]}")
-          print(f"Found betaGroups: internal={[g['attributes'].get('name') for g in internal_groups]}, external={[g['attributes'].get('name') for g in external_groups]}")
-
+          print(f"Existing internal groups: {len(internal_groups)}")
           def group_has_build(gid):
               gbuilds = asc("GET", f"/v1/betaGroups/{gid}/builds?limit=50").get("data", [])
               return any(x["id"] == build_id for x in gbuilds)
@@ -908,37 +879,7 @@ jobs:
                   linked_internal.append(name)
 
           verified_external = []
-          for g in external_groups:
-              name = g["attributes"].get("name")
-              if not group_has_build(g["id"]):
-                  for retry in range(3):
-                      try:
-                          asc("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
-                          break
-                      except urllib.error.HTTPError as e:
-                          if e.code == 409 and group_has_build(g["id"]):
-                              break
-                          time.sleep(10)
-              if group_has_build(g["id"]):
-                  verified_external.append(name)
-
-          ACTIVE_EXT_STATES = ("IN_BETA_TESTING", "BETA_APPROVED", "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW")
           review_submission_state = None
-          if external_groups:
-              time.sleep(10)
-              beta_detail = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
-              if beta_detail.get("externalBuildState") not in ACTIVE_EXT_STATES:
-                  try:
-                      sub_resp = asc("POST", "/v1/betaAppReviewSubmissions", {
-                          "data": {
-                              "type": "betaAppReviewSubmissions",
-                              "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
-                          }
-                      })
-                      review_submission_state = sub_resp.get("data", {}).get("attributes", {}).get("betaReviewState")
-                  except urllib.error.HTTPError as e:
-                      print(f"betaAppReviewSubmissions note: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:400]}")
-
           beta_detail = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
           url = f"https://appstoreconnect.apple.com/apps/{app_id}/testflight/ios/{build_id}"
           print(json.dumps({

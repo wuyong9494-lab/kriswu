@@ -5583,6 +5583,9 @@ return;
             public bool perfectEvaded;
             public HitZone hitZone;
             public Vector3 contactPt;
+            // Visual-only data, captured before either fighter reacts to a trade.
+            public Vector3 wuNormal;
+            public float wuEdgeAngle;
             public float hitBladeT;
             public MoveFrameData data;
             public int curSlice;
@@ -5844,6 +5847,21 @@ return;
             res.isChain = isChain;
             res.hitZone = hitZone;
             res.contactPt = contactPt;
+            if (atk.Hero == HeroId.WuYong && !data.IsKick && !data.IsThrow && data.move != MoveId.Ranged)
+            {
+                // Reconstruct the outward normal from the contact midpoint and its hurt capsule.
+                SF4Collision.GetHurtCapsules(def, out var wuHead, out var wuTorso, out var wuLegs);
+                var zone = hitZone == HitZone.High ? wuHead : (hitZone == HitZone.Low ? wuLegs : wuTorso);
+                Vector3 axis = zone.b - zone.a;
+                float u = Mathf.Clamp01(Vector3.Dot(contactPt - zone.a, axis) / Mathf.Max(1e-6f, axis.sqrMagnitude));
+                Vector3 outward = contactPt - (zone.a + axis * u);
+                res.wuNormal = outward.sqrMagnitude > 1e-6f ? outward.normalized : new Vector3(-atk.Facing, 0f, 0f);
+                // Unlike SampleBladeSegment, this read doesn't advance the collision sweep.
+                atk.SampleDisplayBlade(out var wuRoot, out var wuTip);
+                Vector3 edge = wuTip - wuRoot;
+                res.wuEdgeAngle = edge.x * edge.x + edge.y * edge.y > 0.0025f
+                    ? Mathf.Atan2(edge.y, edge.x) * Mathf.Rad2Deg : -18f * atk.Facing;
+            }
             res.hitBladeT = hitBladeT;
             res.data = data;
             res.allowedHits = allowedHits;
@@ -5857,6 +5875,7 @@ return;
             var data = probe.data;
             HitZone hitZone = probe.hitZone;
             Vector3 contactPt = probe.contactPt;
+            bool wuBlade = probe.wuNormal.sqrMagnitude > 0.5f;
 
             // 3-Stage Grapple / Throw entry (clinch with 12-tick reactive Throw Tech window -> overhead hoist/suplex -> ground slam!)
             if (probe.isThrow)
@@ -6146,7 +6165,11 @@ if (cornerWallSplat) breaksBlockNow = true;
                     int blockStop = Mathf.Clamp(Mathf.RoundToInt(data.hitStop * 0.58f), 3, 6);
                     hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, blockStop) : blockStop;
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0f), heavy, false, isBlock: true);
-                    vfxPool?.SpawnSparkImpact(contactPt, new Color(1.5f, 1.9f, 2.5f, 1f), heavy ? 1.30f : 1.05f, 0.24f, heavy: false, new Vector3(atk.Facing, 0.12f, 0f));
+                    if (wuBlade)
+                        vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
+                            heavy ? 0.55f : 0.20f, blocked: true, armored: true, shadow: false, finish: false);
+                    else
+                        vfxPool?.SpawnSparkImpact(contactPt, new Color(1.5f, 1.9f, 2.5f, 1f), heavy ? 1.30f : 1.05f, 0.24f, heavy: false, new Vector3(atk.Facing, 0.12f, 0f));
                     RecordHitPopup(defIdx, chipDmg, kind: 6, contactPt); // Steel-blue "格挡" feedback popup!
                     SF4NativeBridge.Instance?.EmitSound("blockClang", heavy ? 0.90f : 0.82f, pan, heavy ? 0.92f : 1.04f);
                     if (atk.Hero == HeroId.SunDeng && !data.IsKick)
@@ -6253,7 +6276,7 @@ if (cornerWallSplat) breaksBlockNow = true;
             }
             if (!armorAbsorbed && !data.IsThrow)
             {
-                if (atk.Hero == HeroId.WuYong && (data.move == MoveId.Heavy || data.move == MoveId.WeaponForward || data.move == MoveId.Finisher || atk.RiposteArmed))
+                if (!wuBlade && atk.Hero == HeroId.WuYong && (data.move == MoveId.Heavy || data.move == MoveId.WeaponForward || data.move == MoveId.Finisher || atk.RiposteArmed))
                 {
                     Vector3 hiltPt = atk.RightWeaponTransform != null ? atk.RightWeaponTransform.position : contactPt;
                     vfxPool?.SpawnIaidoSakuraFlash(hiltPt, contactPt, atk.Facing);
@@ -6363,7 +6386,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     def.OniMarkStacks = 0;
                     Color oniCol = new Color(3.4f, 0.42f, 0.30f, 1f);
                     vfxPool?.SpawnStateRing(contactPt, oniCol, 0.22f, 1.85f, 0.30f);
-                    vfxPool?.SpawnSparkImpact(contactPt, oniCol, 1.55f, 0.32f, true, new Vector3(atk.Facing, 0.3f, 0f));
+                    if (!wuBlade) vfxPool?.SpawnSparkImpact(contactPt, oniCol, 1.55f, 0.32f, true, new Vector3(atk.Facing, 0.3f, 0f));
                     heroLoopCallout = "鬼印·爆！";
                 }
                 else if (atk.Hero == HeroId.SunDeng)
@@ -6399,6 +6422,9 @@ if (cornerWallSplat) breaksBlockNow = true;
             }
 
             finalDmg += bonusLoopDmg;
+            // Scale only the visual response. Save the strongest beat for the end of a combo.
+            float wuWeight = wuBlade ? Mathf.Clamp01((finalDmg - 120f) / 500f
+                + (heavy || counterHit || isCrit ? 0.20f : 0f)) * (isFinalHitOfMove ? 1f : 0.55f) : 0f;
             def.Health = Mathf.Max(0, def.Health - finalDmg);
 
             bool willTriggerImpaleFlip = !suppressChoreo && !armorAbsorbed && atk.Health > 0 && def.Health > 0
@@ -6454,7 +6480,8 @@ if (cornerWallSplat) breaksBlockNow = true;
                 def.MonkeyPerchRiseTicks = 0;
                 def.IaidoChargeTicks = 0;
                 def.RiposteArmed = false;
-                def.SetImpactContact(contactPt, (heavy || counterHit || isCrit) ? 1.0f : 0.72f);
+                def.SetImpactContact(contactPt, wuBlade ? Mathf.Lerp(0.55f, 1f, wuWeight)
+                    : (heavy || counterHit || isCrit) ? 1.0f : 0.72f);
 
                 // Phase-2 Ultimate Beat 1 pulls a high/perched victim down cleanly so Beats 2-5 connect reliably!
                 if (data.isPhase2Ultimate && atk.MoveHitsLanded == 1 && def.transform.position.y > 0.35f)
@@ -6519,7 +6546,8 @@ if (cornerWallSplat) breaksBlockNow = true;
                 {
                     def.Velocity = new Vector3(atk.Facing * kbScalar, launchY, 0f);
                     def.TriggerHitRecoil(atk.Facing, heavy || counterHit || isCrit, hitZone == HitZone.High, hitZone == HitZone.Low);
-                    BroadcastClothShockwave(contactPt, (heavy || counterHit || isCrit || data.isPhase2Ultimate) ? 10.5f : 5.5f);
+                    BroadcastClothShockwave(contactPt, wuBlade ? Mathf.Lerp(3.5f, 10.5f, wuWeight)
+                        : (heavy || counterHit || isCrit || data.isPhase2Ultimate) ? 10.5f : 5.5f);
                     if (causesKnockdown)
                     {
                         def.TriggerRagdollKnockdown(def.Velocity, atk.Facing, hitZone == HitZone.Low, heavy || counterHit || isCrit);
@@ -6643,20 +6671,27 @@ if (cornerWallSplat) breaksBlockNow = true;
                     hitStopAttackerIdx = -1;
                 }
 
-                // Never overwrite Phase-2 Ultimate 0.22x slow-mo by passing isCritOrCounter only for real Crits/Counters!
-                hitFeel?.TriggerImpact(new Vector2(atk.Facing, data.launches ? 0.45f : 0.12f), heavy, counterHit || isCrit, isBlock: false, edgeTint: impactCol);
+                // Keep the original stop and recoil. Project the inward impulse onto the
+                // screen, with a stable horizontal sign for glancing or overhead contact.
+                Vector2 viewImpulse = new Vector2(atk.Facing, data.launches ? 0.45f : 0.12f);
+                if (wuBlade) viewImpulse.y = Mathf.Clamp(viewImpulse.y - 0.35f * probe.wuNormal.y, -0.35f, 0.65f);
+                hitFeel?.TriggerImpact(viewImpulse, heavy, counterHit || isCrit, isBlock: false, edgeTint: impactCol);
                 if (counterHit || isCrit || atk.RiposteArmed || atk.IaidoPerfectRelease)
                 {
                     hitFeel?.TriggerStarkFrame(atk.Facing, 0.22f);
                 }
-                vfxPool?.SpawnSparkImpact(contactPt, impactCol, heavy || isCrit ? 1.80f : 1.25f, heavy || isCrit ? 0.38f : 0.28f, heavy || counterHit || isCrit, new Vector3(atk.Facing, data.launches ? 0.35f : 0.10f, 0f));
+                if (wuBlade)
+                    vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
+                        wuWeight, false, armorTarget, data.isShadowSkill, isFinalHitOfMove);
+                else
+                    vfxPool?.SpawnSparkImpact(contactPt, impactCol, heavy || isCrit ? 1.80f : 1.25f, heavy || isCrit ? 0.38f : 0.28f, heavy || counterHit || isCrit, new Vector3(atk.Facing, data.launches ? 0.35f : 0.10f, 0f));
 
                 // Plan C 4x3 Impact Matrix: weapon class (katana / greatsword / staff / claw / kick) x target material (flesh / armor)
                 int weaponClass = data.IsKick ? 4
                     : (atk.Hero == HeroId.SunDeng ? 2
                     : (atk.Hero == HeroId.XuXiao ? 1
                     : (atk.Hero == HeroId.LiuQuanwei && atk.IsBeastForm ? 3 : 0)));
-                if (!data.IsKick && !probe.isChain && weaponClass != 2)
+                if (!wuBlade && !data.IsKick && !probe.isChain && weaponClass != 2)
                 {
                     // Directional blade/weapon slash gash directly across impact contact point (greatsword = wider cleave, claw = curved rake)
                     float gashAng = data.move == MoveId.WeaponUp ? (atk.Facing >= 0 ? 46f : -46f)
@@ -6681,7 +6716,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     // Kick: tight compression ring at the boot contact
                     vfxPool?.SpawnShockwaveDistortion(contactPt, new Color(2.2f, 1.9f, 1.6f, 1f), heavy ? 1.10f : 0.78f, 0.032f, 0.18f);
                 }
-                if (armorTarget)
+                if (armorTarget && !wuBlade)
                 {
                     // Lacquered plate / steel armor: hard reflected steel-white chips bounce back toward the attacker
                     vfxPool?.SpawnSparkImpact(contactPt, new Color(2.6f, 2.5f, 2.3f, 1f), heavy ? 0.95f : 0.70f, 0.18f, false, new Vector3(-atk.Facing, 0.35f, 0f));
@@ -6711,7 +6746,12 @@ if (cornerWallSplat) breaksBlockNow = true;
 
                 if (data.isPhase2Ultimate || data.isShadowSkill)
                 {
-                    SpawnHeroUltimateBeatVFX(atk, def, contactPt, atk.MoveHitsLanded, isFinalHitOfMove, pan);
+                    if (wuBlade && data.isShadowSkill)
+                    {
+                        if (isFinalHitOfMove) SF4NativeBridge.Instance?.EmitSound("shunGokuSlash", 0.96f, pan);
+                    }
+                    else
+                        SpawnHeroUltimateBeatVFX(atk, def, contactPt, atk.MoveHitsLanded, isFinalHitOfMove, pan);
                 }
                 else if (isFinalHitOfMove && data.knocksDown)
                 {

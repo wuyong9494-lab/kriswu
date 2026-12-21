@@ -127,6 +127,17 @@ final class DuelCascadeurCharacterAsset {
     private static func findBundled(prefix: String, hero: DuelGame.Hero, ext: String, bundle: Bundle) -> URL? {
         for key in resourceKeys(for: hero) {
             let name = prefix + key
+            // The native Wu model and its embedded-weapon metadata ship as one pair.
+            // An older cached pack may still contain the separate-weapon rig after an update.
+            if hero == .wuYong, prefix == "DuelChar_", bundle.bundleIdentifier == "com.kriswu.bladerift" {
+                for folder: String? in ["DuelCharacters", nil] {
+                    if let body = bundle.url(forResource: name, withExtension: "glb", subdirectory: folder),
+                       let config = bundle.url(forResource: name, withExtension: "json", subdirectory: folder) {
+                        if ext == "glb" { return body }
+                        if ext == "json" { return config }
+                    }
+                }
+            }
             if let url = DuelOnDemandAssetPackStore.resolveAssetURL(name: name, ext: ext, bundle: bundle) {
                 return url
             }
@@ -1329,6 +1340,7 @@ final class DuelCascadeurCharacterInstance {
     private var lastTintAlternateForm = false
     private var lastTintFaceBrightState = false
     private var headgearPivotNode: SCNNode?
+    private var fittedWuHead: (helmet: SCNNode, portrait: SCNNode)?
     private var headgearBaseScale = SCNVector3(1, 1, 1)
     private var headgearIsVisible = true
     private var lastTintBodyMultiply: UIColor?
@@ -1635,7 +1647,12 @@ final class DuelCascadeurCharacterInstance {
                 }
                 return false
             }
-            let isHeadMesh = nodeLooksHead || hasSkinMat
+            // The closed helmet shares Flame_Top's metal material. The older
+            // keyword heuristic also mistakes the gloves' "Calfskin" for skin.
+            let isWuGear = combinedNames.contains { name in
+                name == "wu_headgear" || name == "wu_helmet" || name == "reed_glove_l" || name == "reed_glove_r"
+            }
+            let isHeadMesh = !isWuGear && (nodeLooksHead || hasSkinMat)
             if isHeadMesh {
                 node.castsShadow = false
                 node.categoryBitMask = DuelLightingCategory.characterHead
@@ -1900,6 +1917,13 @@ final class DuelCascadeurCharacterInstance {
         }
         if let hIdx = asset.headNodeIndex, instance.nodes.indices.contains(hIdx) {
             attachHeadShadowProxy(instance.nodes[hIdx], in: modelContainer, scale: baseScale)
+        }
+        if asset.hero == .wuYong,
+           let helmet = instance.nodes.first(where: { $0.name == "Wu_Headgear" }),
+           let portrait = instance.nodes.first(where: { $0.name == "WuYong_HighResHead" }) {
+            fittedWuHead = (helmet, portrait)
+            setHeadgearVisible(headgearIsVisible, animated: false)
+        } else if let hIdx = asset.headNodeIndex, instance.nodes.indices.contains(hIdx) {
             let pivot = Self.attachSculptedLobbyHeadgear(
                 headBone: instance.nodes[hIdx],
                 in: modelContainer,
@@ -1993,6 +2017,16 @@ final class DuelCascadeurCharacterInstance {
     /// so players can inspect the full likeness head underneath at any time.
     func setHeadgearVisible(_ worn: Bool, animated: Bool = true) {
         headgearIsVisible = worn
+        if let fitted = fittedWuHead {
+            // Both meshes share the same skeleton. Leave the neck and bones visible.
+            // Switch together, without scaling skinned vertices or queuing a delayed hide.
+            SCNTransaction.begin()
+            SCNTransaction.disableActions = true
+            fitted.helmet.isHidden = !worn
+            fitted.portrait.isHidden = worn
+            SCNTransaction.commit()
+            return
+        }
         guard let pivot = headgearPivotNode else { return }
         let shouldShow = worn && !showingAlternateForm
         pivot.removeAction(forKey: "duel.headgear.toggle")

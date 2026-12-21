@@ -120,7 +120,7 @@ public enum DuelHeroHeadgear {
     /// Signature headgear display title for each warrior (removable to reveal full personal head).
     public static func title(for hero: DuelGame.Hero) -> String {
         switch hero {
-        case .wuYong: return "斗笠鬼面"
+        case .wuYong: return "头盔"
         case .gale: return "玄铁重盔"
         case .ember: return "蒙面战带"
         case .liu: return "幽冥鬼面"

@@ -164,6 +164,7 @@ namespace BladeRift.SF4
             public string alternateFormFile = "";
             public float facingYawOffsetDeg = 0f;
             public string bladeBone = "";
+            public WuDisplayClips wuView;
             public float[] bladeBaseOffset;
             public float[] bladeTipOffset;
             public WeaponSocketConfig rightWeapon;
@@ -291,6 +292,87 @@ namespace BladeRift.SF4
         private SF4HeadgearRig headgearRig;
         private SF4HumanoidMocapDriver humanoidDriver;
         private HeroRigMetadata savedRigMeta;
+        private WuDisplayPose wuDisplay;
+
+        [Serializable]
+        public sealed class WuDisplayClips
+        {
+            public WuClip light1, light2, heavy, skill2;
+        }
+
+        [Serializable]
+        public sealed class WuClip
+        {
+            public float[] arm_r, forearm_r, forearm_twist_r, hand_r;
+            public float[] arm_l, forearm_l, forearm_twist_l, hand_l;
+        }
+
+        // The arm branches under the clavicles carry skin weights only. Never
+        // look up an unprefixed joint here, even on a partially installed pack.
+        private sealed class WuDisplayPose
+        {
+            readonly WuDisplayClips clips;
+            readonly Transform upper, lower, twist, hand, upperL, lowerL, twistL, handL;
+            public readonly Transform blade;
+
+            public WuDisplayPose(Transform root, WuDisplayClips source)
+            {
+                clips = source;
+                foreach (var node in root.GetComponentsInChildren<Transform>(true))
+                {
+                    switch (node.name)
+                    {
+                        case "WuView_arm_r": upper = node; break;
+                        case "WuView_forearm_r": lower = node; break;
+                        case "WuView_forearm_twist_r": twist = node; break;
+                        case "WuView_hand_r": hand = node; break;
+                        case "WuView_arm_l": upperL = node; break;
+                        case "WuView_forearm_l": lowerL = node; break;
+                        case "WuView_forearm_twist_l": twistL = node; break;
+                        case "WuView_hand_l": handL = node; break;
+                        case "WuView_weapon_r": blade = node; break;
+                    }
+                }
+            }
+
+            static Quaternion Read(float[] keys, int i)
+            {
+                // Same glTF to Unity X reflection as the asset importer.
+                return new Quaternion(keys[i], -keys[i+1], -keys[i+2], keys[i+3]).normalized;
+            }
+
+            static void Sample(Transform joint, float[] keys, float t)
+            {
+                if (joint == null || keys == null || keys.Length < 8 || keys.Length % 4 != 0) return;
+                int end = keys.Length / 4 - 1;
+                float x = Mathf.Clamp01(t) * end;
+                int i = Mathf.Min(end-1, Mathf.FloorToInt(x));
+                joint.localRotation = Quaternion.Slerp(Read(keys, 4*i), Read(keys, 4*i+4), x-i);
+            }
+
+            public void Drive(string key, MoveFrameData data, float tick)
+            {
+                if (blade == null || upper == null || lower == null || hand == null || twist == null) return;
+                WuClip c;
+                float peak;
+                switch (key)
+                {
+                    case "light1": c = clips.light1; peak = 8f/24f; break;
+                    case "light2": c = clips.light2; peak = 9f/25f; break;
+                    case "heavy": c = clips.heavy; peak = 18f/41f; break;
+                    case "skill2": c = clips.skill2; peak = 18f/44f; break;
+                    default: return; // Charge, throws and special choreography have separate clips.
+                }
+                if (c == null) return;
+                float contact = Mathf.Max(1, data.startup);
+                float t = tick <= contact ? peak * tick / contact :
+                    Mathf.Lerp(peak, 1f, (tick-contact) / Mathf.Max(1f, data.TotalDuration-1-contact));
+                Sample(upper,c.arm_r,t); Sample(lower,c.forearm_r,t);
+                Sample(twist,c.forearm_twist_r,t); Sample(hand,c.hand_r,t);
+                Sample(upperL,c.arm_l,t); Sample(lowerL,c.forearm_l,t);
+                Sample(twistL,c.forearm_twist_l,t); Sample(handL,c.hand_l,t);
+            }
+        }
 
         private readonly List<Renderer> heroRenderers = new();
         private readonly List<Material> activeUniqueMaterials = new();
@@ -485,6 +567,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             Hero = hero;
             SideIndex = sideIndex;
             savedRigMeta = rigMeta;
+            wuDisplay = hero == HeroId.WuYong && rigMeta?.wuView != null
+                ? new WuDisplayPose(loadedModel.transform, rigMeta.wuView) : null;
             // 1.5x HP pool: longer, more tactical rounds (no more 3-combo deaths) while ultimates stay ~17-20% of a bar.
             BaseMaxHealth = hero switch
             {
@@ -1436,6 +1520,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
             lastClipWasDriven = true;
             legacyAnim.Sample();
+            // MoveAge freezes during hit stop. Keep interpolation on the same clock.
+            wuDisplay?.Drive(primary, data, elapsedTicks);
         }
 
         private float ComputeEffectiveWorldVelX()
@@ -2777,6 +2863,19 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         /// <summary>Public live world-space weapon segment (base -> tip) for true weapon-bone clash detection.</summary>
         public void SampleLiveBladeSegment(out Vector3 curBase, out Vector3 curTip) => SampleLiveBladeTip(out curBase, out curTip);
 
+        // Trails and contact glints follow the rendered sword. Collision history and
+        // the live parry sweep continue to read the original weapon markers.
+        public void SampleDisplayBlade(out Vector3 curBase, out Vector3 curTip)
+        {
+            if (wuDisplay != null && wuDisplay.blade != null && weaponBaseMarker != null && weaponTipMarker != null)
+            {
+                curBase = wuDisplay.blade.TransformPoint(weaponBaseMarker.localPosition);
+                curTip = wuDisplay.blade.TransformPoint(weaponTipMarker.localPosition);
+                return;
+            }
+            SampleLiveBladeTip(out curBase, out curTip);
+        }
+
         private void SampleLiveBladeTip(out Vector3 curBase, out Vector3 curTip)
         {
             if (weaponBaseMarker != null && weaponTipMarker != null)
@@ -3315,7 +3414,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (introTrailEnabled && bladeTrail != null)
                 {
                     bladeTrail.SetStyle(introTrailColor, 0.36f);
-                    SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);
+                    SampleDisplayBlade(out Vector3 bPos, out Vector3 tPos);
                     bladeTrail.PushSegment(bPos, tPos);
                     bladeTrail.StepAndRebuild(lastVisualDt);
                 }
@@ -3325,7 +3424,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (introPoseActive && introTrailEnabled && bladeTrail != null)
             {
                 bladeTrail.SetStyle(introTrailColor, 0.34f);
-                SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);
+                SampleDisplayBlade(out Vector3 bPos, out Vector3 tPos);
                 bladeTrail.PushSegment(bPos, tPos);
                 bladeTrail.StepAndRebuild(lastVisualDt);
             }
@@ -3453,7 +3552,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (pendingCombatTrailEmit)
                 {
                     bladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore);
-                    SampleLiveBladeTip(out Vector3 bPos, out Vector3 tPos);
+                    SampleDisplayBlade(out Vector3 bPos, out Vector3 tPos);
                     bladeTrail.PushSegment(bPos, tPos);
                     if (leftBladeTrail != null && SampleLeftBladeTip(out Vector3 lbPos, out Vector3 ltPos))
                     {

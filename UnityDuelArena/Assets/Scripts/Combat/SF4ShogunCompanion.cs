@@ -222,7 +222,7 @@ namespace BladeRift.SF4
                     smr.localBounds = staticBounds;
                 }
                 string rn = r.name.ToLowerInvariant();
-                bool isPortraitHead = rn.Contains("highreshead") || rn.Contains("cleanhead")
+                bool isPortraitHead = rn == "wu_headgear" || rn.Contains("highreshead") || rn.Contains("cleanhead")
                     || rn.Contains("portrait") || rn.Contains("head_donor") || rn.Contains("hair")
                     || rn.Contains("neck_bridge") || rn.Contains("wuyong_neck");
                 if (!isPortraitHead && r.sharedMaterial != null)

@@ -1716,7 +1716,9 @@ private struct DuelLobbyBottomRailView: View {
     }
 
     private func inlineHeadgearChip(worn: Bool) -> some View {
-        let title = DuelHeroHeadgear.title(for: hero)
+        let title = hero == .wuYong ? "头盔" : DuelHeroHeadgear.title(for: hero)
+        let action = hero == .wuYong ? (worn ? "摘下头盔" : "戴上头盔")
+            : DuelHeroHeadgear.shortActionLabel(for: hero, worn: worn)
         return Button {
             DuelHapticsEngine.shared.play(.uiTick, intensity: 0.78)
             controlPrefs.toggleHeadgear(for: hero)
@@ -1724,7 +1726,7 @@ private struct DuelLobbyBottomRailView: View {
             HStack(spacing: 3.5) {
                 Image(systemName: worn ? "theatermasks.fill" : "person.crop.circle")
                     .font(.system(size: 9.5, weight: .bold))
-                Text(DuelHeroHeadgear.shortActionLabel(for: hero, worn: worn))
+                Text(action)
                     .font(.system(size: 10, weight: .bold, design: .serif))
                     .lineLimit(1)
             }

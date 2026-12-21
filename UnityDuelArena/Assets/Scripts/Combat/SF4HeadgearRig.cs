@@ -72,6 +72,8 @@ namespace BladeRift.SF4
         {
             CleanupHeadgearOnly();
             authoredHeadgearNodes.Clear();
+            wuPortrait = null;
+            fittedHelmet = false;
             swayNodes.Clear();
             swayBaseLocalRots.Clear();
 
@@ -208,7 +210,7 @@ namespace BladeRift.SF4
         {
             isWorn = worn;
             targetVisualWeight = IsEffectivelyVisible ? 1f : 0f;
-            if (instant)
+            if (instant || fittedHelmet)
             {
                 currentVisualWeight = targetVisualWeight;
                 ApplyVisibilityImmediate(IsEffectivelyVisible);
@@ -276,6 +278,7 @@ namespace BladeRift.SF4
 
         private void SetNodesActive(bool active)
         {
+            if (fittedHelmet && wuPortrait != null) wuPortrait.SetActive(!active);
             if (pivotRoot != null) pivotRoot.gameObject.SetActive(active);
             for (int i = 0; i < authoredHeadgearNodes.Count; i++)
             {
@@ -283,12 +286,27 @@ namespace BladeRift.SF4
             }
         }
 
+        private GameObject wuPortrait;
+        private bool fittedHelmet;
+
         private void DetectAuthoredHeadgear(Transform modelRoot)
         {
             foreach (Transform t in modelRoot.GetComponentsInChildren<Transform>(true))
             {
                 if (t == null || t == modelRoot) continue;
                 string lower = t.name.ToLowerInvariant();
+                if (hero == HeroId.WuYong)
+                {
+                    // Toggle mesh nodes only. The head joint and collar remain live.
+                    if (lower == "wuyong_highreshead" || lower == "headdonortop")
+                        wuPortrait = t.gameObject;
+                    if (lower == "wu_headgear")
+                    {
+                        fittedHelmet = true;
+                        authoredHeadgearNodes.Add(t.gameObject);
+                        continue;
+                    }
+                }
                 bool isExplicitHeadgear = lower.StartsWith("headgear_", StringComparison.Ordinal)
                     || lower.StartsWith("sf4_headgear", StringComparison.Ordinal)
                     || lower.Contains("kasa_hat")
@@ -319,7 +337,7 @@ namespace BladeRift.SF4
                     || n.StartsWith("SF4_ZeroDollarGear_", StringComparison.Ordinal))
                     return true;
                 string lower = n.ToLowerInvariant();
-                if (lower.StartsWith("headgear_", StringComparison.Ordinal)
+                if (lower == "wu_headgear" || lower.StartsWith("headgear_", StringComparison.Ordinal)
                     || lower.StartsWith("sf4_headgear", StringComparison.Ordinal)
                     || lower.Contains("kasa_hat")
                     || lower.Contains("war_helm")

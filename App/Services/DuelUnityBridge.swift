@@ -2000,6 +2000,12 @@ struct DuelUnityHudOverlay: View {
             }
     }
 
+    // Standalone BladeRift: keep combat readable without changing hit events,
+    // frame data, haptics, slash effects, or the embedded duty app's HUD.
+    private var suppressDecorativeCombatText: Bool {
+        Bundle.main.bundleIdentifier == "com.kriswu.bladerift"
+    }
+
     private var hudBaseZStack: some View {
         ZStack {
             // Full-screen color-coded radial screen-edge impact strobe (zero Unity GPU pass cost!)
@@ -2048,8 +2054,13 @@ struct DuelUnityHudOverlay: View {
             .opacity(snap.cinematicLetterbox ? 0.08 : 1.0)
             .animation(.easeInOut(duration: 0.18), value: snap.cinematicLetterbox)
 
-            // Callout banner: lock intro & combat banners strictly to upper sky lane so letters NEVER obscure faces or warhorses!
-            if !snap.banner.isEmpty {
+            // Keep round/interaction prompts; suppress decorative attack callouts in BladeRift.
+            // The underlying banner event still drives the original ink slash and edge flash.
+            if !snap.banner.isEmpty && (!suppressDecorativeCombatText
+                || snap.isIntroActive || snap.standoffActive
+                || isRoundEndFinisherBanner(snap.banner)
+                || snap.banner.contains("试炼通关") || snap.banner.contains("试炼达成")
+                || snap.banner == "已重置站位") {
                 VStack {
                     calloutBanner(snap.banner)
                         .id(snap.banner)
@@ -2208,7 +2219,8 @@ struct DuelUnityHudOverlay: View {
                 .rotationEffect(.degrees(-14))
                 .shadow(color: Color(red: 0.94, green: 0.12, blue: 0.08).opacity(0.85), radius: 14)
 
-            if !inkSlashLabel.isEmpty {
+            // Retain the brush slash itself, without large Chinese characters over the fighters.
+            if !suppressDecorativeCombatText && !inkSlashLabel.isEmpty {
                 Text(inkSlashLabel)
                     .font(.system(size: 36, weight: .black, design: .serif))
                     .tracking(6)
@@ -2561,13 +2573,27 @@ struct DuelUnityHudOverlay: View {
         }
         let jitterX = Double((newSeq % 5) - 2) * 0.018
         let jitterY = Double((newSeq % 3) - 1) * 0.022
-        appendPopup(
-            id: newSeq * 2,
-            text: label,
-            kind: snap.hitKind,
-            normX: min(0.88, max(0.12, snap.hitScreenX + jitterX)),
-            normY: min(0.76, max(0.20, snap.hitScreenY + jitterY))
-        )
+        // In BladeRift, damage remains numeric and color-coded. A zero-damage
+        // block/break needs no popup; impact feedback and tutorial telemetry below still run.
+        if !suppressDecorativeCombatText || snap.hitDmg > 0 {
+            let displayLabel: String
+            if suppressDecorativeCombatText {
+                switch snap.hitKind {
+                case 5: displayLabel = "+\(snap.hitDmg)"
+                case 6: displayLabel = "-\(snap.hitDmg)"
+                default: displayLabel = "\(snap.hitDmg)"
+                }
+            } else {
+                displayLabel = label
+            }
+            appendPopup(
+                id: newSeq * 2,
+                text: displayLabel,
+                kind: snap.hitKind,
+                normX: min(0.88, max(0.12, snap.hitScreenX + jitterX)),
+                normY: min(0.76, max(0.20, snap.hitScreenY + jitterY))
+            )
+        }
         triggerImpactEdgeFlash(kind: snap.hitKind, damage: snap.hitDmg)
         if snap.hitKind == 4 {
             triggerKurosawaInkSlash(label: "破 势")

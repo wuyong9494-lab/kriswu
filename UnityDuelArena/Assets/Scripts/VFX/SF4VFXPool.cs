@@ -1452,6 +1452,35 @@ namespace BladeRift.SF4
         }
 
         // ── 四极武道 · 四角色专属高品级打击与招式特效 ──────────────────────────────
+        // Wu's edge takes one flash and one streak from the existing pools. Both
+        // stay at the resolved contact, even when the camera or fighter switches sides.
+        public void SpawnWuContact(Vector3 point, Vector3 normal, float edgeAngle, float weight,
+            bool blocked, bool armored, bool shadow, bool finish)
+        {
+            float w = Mathf.Clamp01(weight);
+            var steel = new Color(1.45f, 2.1f, 2.6f, 1f);
+            var jade = new Color(0.42f, 2.55f, 1.62f, 1f);
+            var warm = new Color(2.70f, 1.58f, 0.52f, 1f);
+            Color tint = blocked ? steel : shadow ? jade : warm;
+            Color core = Color.Lerp(new Color(2.6f, 2.48f, 2.16f, 1f), tint, 0.42f);
+            float size = blocked ? 0.32f : Mathf.Lerp(0.36f, 0.86f, w);
+            SpawnFlipbook(flashCorePool, point + Vector3.back * 0.34f, core,
+                size * 0.26f, size, 0.105f + 0.065f * w, Vector3.zero, randomRoll: true);
+
+            // Armor sheds small reflected chips. Soft targets get a short, dimmer spray.
+            Vector3 spray = normal + new Vector3(0f, 0.32f, -0.18f);
+            if (spray.x * spray.x + spray.z * spray.z < 0.001f) spray.z = -0.1f;
+            int chips = blocked ? 9 : Mathf.RoundToInt(Mathf.Lerp(5f, 16f, w)) + (armored ? 4 : 0);
+            EmitDirectionalSparks(point, spray, false, chips, 2.8f, 5.2f + 3.6f * w,
+                armored ? new Color(0.95f, 0.97f, 1f, 1f) : new Color(1f, 0.92f, 0.69f, 1f),
+                NormalizeToUnitColor(tint), 0.016f, 0.028f + 0.018f * w, 0.105f, 0.21f + 0.11f * w);
+            if (blocked) return;
+
+            SpawnSlashGash(point, edgeAngle, core, 0.55f + 0.87f * w, 0.09f + 0.07f * w, 0.12f + 0.075f * w);
+            if (finish && (shadow || w > 0.62f))
+                SpawnShockwaveDistortion(point, tint, 0.58f + 0.65f * w, 0.018f + 0.018f * w, 0.18f);
+        }
+
         public void SpawnIaidoSakuraFlash(Vector3 hiltPos, Vector3 slashPt, float facing)
         {
             Color silverWhite = new Color(2.90f, 2.75f, 2.55f, 1f);
