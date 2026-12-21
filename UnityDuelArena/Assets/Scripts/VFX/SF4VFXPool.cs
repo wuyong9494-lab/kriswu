@@ -168,6 +168,9 @@ namespace BladeRift.SF4
         }
 
 #if UNITY_EDITOR
+        public void CompareCutForTest(Camera cam,int mode) => courtSparks.CompareCut(cam,mode);
+        public float CourtSweepForTest => courtSparks.LastSweep;
+        public bool CourtSteelCutForTest => courtSparks.LastSteelCut;
         public int CourtContactCountForTest => courtSparks?.Serial ?? 0;
         public string CourtContactForTest => CourtContactCountForTest == 0 ? "" : courtSparks.LastKind.ToString();
         public Vector3 CourtPointForTest => courtSparks?.LastPoint ?? Vector3.zero;

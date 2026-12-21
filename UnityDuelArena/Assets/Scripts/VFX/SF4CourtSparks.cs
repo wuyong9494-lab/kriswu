@@ -17,7 +17,8 @@ namespace BladeRift.SF4
             public float age, speed, heading, side, edge;
             public Color tint;
             public int count;
-            public bool active;
+            public bool active, steelCut;
+            public float sweep;
             public SF4FighterController source, incoming;
             public SF4Collision.Capsule cutZone;
         }
@@ -31,6 +32,16 @@ namespace BladeRift.SF4
         private readonly List<Color> colors = new(640);
         private readonly List<int> indices = new(1536);
 #if UNITY_EDITOR
+        private bool control;
+        internal float LastSweep => slots[(next+slots.Length-1)%slots.Length].sweep;
+        internal bool LastSteelCut => slots[(next+slots.Length-1)%slots.Length].steelCut;
+        internal void CompareCut(Camera cam, int mode)
+        {
+            // 0 live, 1 original, 2 no sparks. Redraw at the same particle age.
+            if (mode==2) { renderer.enabled=false; return; }
+            control=mode==1;
+            Step(0f,cam,false);
+        }
         public int Serial { get; private set; }
         public CourtTouch LastKind { get; private set; }
         public Vector3 LastPoint { get; private set; }
@@ -160,6 +171,7 @@ namespace BladeRift.SF4
 
             slots[next] = new Burst { kind=kind, point=point, edge=edge, side=side, active=true,
                 speed=speed, heading=heading, tint=tint, count=count,
+                steelCut = kind==CourtTouch.Cut && actor.Hero==HeroId.WuYong && cutZone.radius>0f,
                 source = incoming != null || cutZone.radius > 0f ? actor : null, incoming = incoming, cutZone = cutZone };
             next=(next+1)%slots.Length;
 #if UNITY_EDITOR
@@ -203,6 +215,16 @@ namespace BladeRift.SF4
                         b.point = CutPoint(b.source, b.point, b.cutZone, cam);
                     Vector3 axis = tip-a;
                     b.edge = Mathf.Atan2(axis.y, axis.x*b.side);
+                    if (b.steelCut)
+                    {
+                        var trail=b.source.ActiveBladeTrail;
+                        Vector3 motion=trail!=null ? trail.CutTravel(b.point) : Vector3.zero;
+                        // Lock once at impact. Very short or edge-on histories
+                        // use the downward normal in the striker's own frame.
+                        b.sweep=motion.x*motion.x+motion.y*motion.y > .0001f
+                            ? Mathf.Atan2(motion.y, motion.x*b.side)
+                            : b.edge-Mathf.PI*.5f;
+                    }
                     b.source = b.incoming = null;
 #if UNITY_EDITOR
                     if (i == (next+slots.Length-1)%slots.Length) LastPoint = b.point;
@@ -236,6 +258,10 @@ namespace BladeRift.SF4
             bool parry=b.kind==CourtTouch.Deflect || b.kind==CourtTouch.StrongCatch;
             bool crossed=parry || b.kind==CourtTouch.Crossing || b.kind==CourtTouch.Break;
             bool blunt=b.kind==CourtTouch.Blunt;
+            bool steelCut=b.steelCut;
+#if UNITY_EDITOR
+            if (control) steelCut=false;
+#endif
             Vector3 along=new Vector3(b.side*Mathf.Cos(b.edge),Mathf.Sin(b.edge),0);
             Color white=Color.Lerp(b.tint,new Color(3.5f,3.3f,2.7f),.39f);
             if (glow>0f)
@@ -245,9 +271,16 @@ namespace BladeRift.SF4
                 Beam(p,along*reach, width,white,glow);
                 if (crossed)
                     Beam(p,new Vector3(-along.y,along.x,0)*.165f,.019f*glow,b.tint,glow);
-                Beam(p,Vector3.right*(.15f*glow),.14f*glow,b.tint,.39f*glow);
+                // Keep the blade centre readable over light armour. Most of
+                // the light now travels away from the wrist with the filings.
+                Beam(p,Vector3.right*(.15f*glow),.14f*glow,b.tint,(steelCut ? .22f : .39f)*glow);
             }
 
+            if (steelCut)
+            {
+                DrawFilings(b,p,t);
+                return;
+            }
             const float drag=4.8f;
             float loss=Mathf.Exp(-drag*t);
             for (int i=0;i<b.count;i++)
@@ -273,16 +306,49 @@ namespace BladeRift.SF4
             }
         }
 
+        // A few chips exit against the cut. The leading point is hot and
+        // the tail stretches along the instantaneous velocity, not the blade.
+        // Gravity and linear drag use the same analytic solution at any FPS.
+        private void DrawFilings(Burst b,Vector3 p,float t)
+        {
+            const float drag=7.2f;
+            float loss=Mathf.Exp(-drag*t);
+            float flight=(1f-loss)/drag;
+            float drop=9.81f*(t-flight)/drag;
+            Color amber=new Color(3.25f,.82f,.12f);
+            Color hot=new Color(4.85f,2.38f,.76f);
+            for (int i=0;i<b.count;i++)
+            {
+                float u=Mathf.Repeat(.618034f*i+.31f,1f);
+                float variation=Mathf.Repeat(.414214f*i+.22f,1f);
+                float life=.088f+.111f*variation;
+                if (t>=life) continue;
+                bool ricochet=i%3==0;
+                float angle=b.sweep+(u-.5f)*1.83f+(ricochet ? Mathf.PI : 0f);
+                float speed=b.speed*(1.09f+1.33f*variation)*(ricochet ? .91f : 1f);
+                Vector3 v=new Vector3(b.side*Mathf.Cos(angle)*speed,Mathf.Sin(angle)*speed,
+                    (Mathf.Repeat(i*.293f,1f)-.62f)*1.7f);
+                Vector3 head=p+v*flight+Vector3.down*drop;
+                if (head.y<.01f) continue;
+                Vector3 velocity=v*loss+Vector3.down*(9.81f*flight);
+                float fade=1f-t/life;
+                float tail=Mathf.Min(t,.008f+.005f*variation);
+                Color tint=Color.Lerp(amber,hot,fade*fade);
+                Beam(head,velocity*tail,(.0065f+.0038f*variation)*(.55f+.45f*fade),
+                    tint,fade,.19f);
+            }
+        }
+
         // Vertex alpha feathers each diamond into a taper at both ends. No
         // procedural texture uploads, per-hit renderers or material instances.
-        private void Beam(Vector3 p, Vector3 half, float width, Color color, float alpha)
+        private void Beam(Vector3 p, Vector3 half, float width, Color color, float alpha, float nose=1f)
         {
             int first=vertices.Count;
             Vector3 cross=new Vector3(-half.y,half.x,0f).normalized*width;
             vertices.Add(p);
             vertices.Add(p-half);
             vertices.Add(p+cross);
-            vertices.Add(p+half);
+            vertices.Add(p+half*nose);
             vertices.Add(p-cross);
             color.a=alpha;
             colors.Add(color);

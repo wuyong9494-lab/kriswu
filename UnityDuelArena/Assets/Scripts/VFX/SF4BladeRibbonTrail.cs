@@ -175,6 +175,19 @@ namespace BladeRift.SF4
             TotalSamplesEmitted++;
         }
 
+        // Read the display sweep at the part of the blade that touched the
+        // target. Sampling collision history here would advance the next hit test.
+        internal Vector3 CutTravel(Vector3 contact)
+        {
+            if (sampleCount < 2 || samples[0].age > .05f || samples[1].age > .10f)
+                return Vector3.zero;
+            var now = samples[0];
+            var then = samples[1];
+            Vector3 axis = now.tipPos - now.basePos;
+            float t = Mathf.Clamp01(Vector3.Dot(contact-now.basePos, axis) / Mathf.Max(.0001f, axis.sqrMagnitude));
+            return Vector3.Lerp(now.basePos-then.basePos, now.tipPos-then.tipPos, t);
+        }
+
         public void Clear()
         {
             sampleCount = 0;

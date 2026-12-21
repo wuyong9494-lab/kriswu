@@ -79,6 +79,7 @@ jobs:
         # Leave time to retain the finished frames if the software renderer stalls.
         timeout-minutes: ${{ contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
         env:
+          LOOK_IMPACT: ${{ contains(github.event.head_commit.message, '[impact]') && '1' || '0' }}
           LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
           LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
           LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || contains(github.event.head_commit.message, '[garden]') && 'Sanctuary,BambooShrine' || '' }}
@@ -93,6 +94,7 @@ jobs:
             -v "$PWD:/workspace" \
             -w /workspace \
             -e COURT_COMPACT=1 \
+            -e LOOK_IMPACT="$LOOK_IMPACT" \
             -e LOOK_HDR_PAIR="$LOOK_HDR_PAIR" \
             -e LOOK_WAKE="$LOOK_WAKE" \
             -e LOOK_STAGE="$LOOK_STAGE" \
@@ -161,6 +163,10 @@ jobs:
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
           if [[ "$ENTRY" == CaptureLook ]]; then
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
+            if [[ "$LOOK_IMPACT" == 1 ]]; then
+              python3 scripts/duel/verify_wu_impact.py build/sf4-screenshots
+              exit 0
+            fi
             extra=()
             if [[ -n "$LOOK_STAGE" ]]; then
               IFS=, read -ra selected <<< "$LOOK_STAGE"

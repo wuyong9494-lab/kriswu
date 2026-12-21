@@ -70,10 +70,13 @@ namespace BladeRift.SF4.Editor
             string dir=Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
+            bool reviewImpact=Environment.GetEnvironmentVariable("LOOK_IMPACT")=="1";
+            using var impact=reviewImpact ? new StreamWriter(Path.Combine(dir,"impact.csv"),false) : null;
+            impact?.WriteLine("stage,side,attack,tick,damage,hp,stop,serial,vertices,age,u,v,sweep,bx,by,bz,tx,ty,tz,frame");
             bool reviewWake=Environment.GetEnvironmentVariable("LOOK_WAKE")=="1";
             using var wake=reviewWake ? new StreamWriter(Path.Combine(dir,"wake.csv"),false) : null;
             wake?.WriteLine("stage,side,tick,age,stop,hp,vertices,samples,baseX,baseY,baseZ,tipX,tipY,tipZ,tipU,tipV,frame");
-            using var ground=reviewWake ? null : new StreamWriter(Path.Combine(dir,"ground.csv"),false);
+            using var ground=reviewWake || reviewImpact ? null : new StreamWriter(Path.Combine(dir,"ground.csv"),false);
             ground?.WriteLine("stage,hero,side,action,tick,shot,rootY,soleL,soleR,bodyX,bodyZ,width,depth,opacity,leftOpacity,rightOpacity,leftError,rightError,bodyU,bodyV,leftU,leftV,rightU,rightV");
             using var report=new StreamWriter(Path.Combine(dir,"framing.csv"),false);
             report.WriteLine("stage,hero,side,shot,width,height,rootX,rootY,headX,headY,tipX,tipY,opponentX,opponentY,cameraZ");
@@ -85,6 +88,7 @@ namespace BladeRift.SF4.Editor
 
             void Take(StageThemeId theme,HeroId hero,HeroId enemy,int width,int height)
             {
+                if (reviewImpact && hero!=HeroId.WuYong) return;
                 string selected = Environment.GetEnvironmentVariable("LOOK_STAGE");
                 if (!string.IsNullOrEmpty(selected) && Array.IndexOf(selected.Split(','), theme.ToString()) < 0) return;
                 // Let the previous harness dispose its stage before reclaiming
@@ -333,6 +337,62 @@ namespace BladeRift.SF4.Editor
                     if(hit<0) throw new InvalidDataException($"No contact for {hero} facing {side}");
                     wake?.Flush();
                 }
+                void CaptureImpact(int side,bool heavy)
+                {
+                    Begin(side,heavy ? 1.62f : 1.54f);
+                    int hp=g.Health,hit=-1;
+                    string attack=heavy ? "heavy" : "jab";
+                    string prefix=$"cut_{theme}_{side}_{attack}_";
+                    for (int t=0;t<(heavy ? 84 : 56);t++)
+                    {
+                        Step(new FighterInputState {weaponPressed=!heavy&&t==0,weaponHeldHeavy=heavy&&t==0},default);
+                        int damage=hp-g.Health;
+                        hp=g.Health;
+                        var fx=h.Vfx;
+                        if (damage>0)
+                        {
+                            if (hit>=0 || !fx.CourtSteelCutForTest || fx.CourtVerticesForTest==0)
+                                throw new InvalidDataException($"Missing or repeated steel contact {prefix}{t}");
+                            hit=t;
+                        }
+                        int age=hit<0 ? -1 : t-hit;
+                        string frame="";
+                        Vector3 xy=hit<0 ? Vector3.zero : cam.WorldToViewportPoint(fx.CourtPointForTest);
+                        f.SampleDisplayBlade(out var heel,out var tip);
+                        string file=prefix+t.ToString("D2");
+                        if ((t&1)==0)
+                        {
+                            frame=file+".jpg";
+                            SaveCourtFrame(h,Path.Combine(dir,frame),target,pixels,count++==0,false);
+                        }
+                        // One lossless set at contact. For motion comparisons replay
+                        // only the particle geometry; never step the simulation twice.
+                        if (age>=0 && fx.CourtVerticesForTest>0 && ((t&1)==0 || age==0))
+                        {
+                            try
+                            {
+                                if (age==0)
+                                {
+                                    SaveCourtFrame(h,Path.Combine(dir,file+".png"),target,pixels,false,true);
+                                    fx.CompareCutForTest(cam,2);
+                                    SaveCourtFrame(h,Path.Combine(dir,"clean_"+file+".png"),target,pixels,false,true);
+                                }
+                                fx.CompareCutForTest(cam,1);
+                                if (age==0)
+                                    SaveCourtFrame(h,Path.Combine(dir,"old_"+file+".png"),target,pixels,false,true);
+                                if (frame!="")
+                                    SaveCourtFrame(h,Path.Combine(dir,"old_"+frame),target,pixels,false,false);
+                            }
+                            finally { fx.CompareCutForTest(cam,0); }
+                        }
+                        impact.WriteLine(string.Join(",",theme,side,attack,t,damage,hp,h.Engine.HitStopTicks,
+                            fx.CourtContactCountForTest,fx.CourtVerticesForTest,CourtNumber(fx.CourtAgeForTest),
+                            CourtNumber(xy.x),CourtNumber(xy.y),CourtNumber(fx.CourtSweepForTest),
+                            CourtPos(heel),CourtPos(tip),frame));
+                        impact.Flush();
+                    }
+                    if (hit<0) throw new InvalidDataException("No blade contact for "+prefix);
+                }
                 void CaptureJumps()
                 {
                     if (ground==null) return;
@@ -363,6 +423,12 @@ namespace BladeRift.SF4.Editor
                 bool earlyJumps=theme==StageThemeId.FrostBridge;
                 try
                 {
+                    if (reviewImpact)
+                    {
+                        foreach (bool heavy in new[]{false,true})
+                            foreach (int face in new[]{1,-1}) CaptureImpact(face,heavy);
+                        return;
+                    }
                     if (earlyJumps) CaptureJumps();
                     foreach(int side in new[]{1,-1})
                     {
