@@ -36,6 +36,16 @@ def audit(root):
                 errors.append((label, t, "missing or mislabeled frame"))
             if not all(math.isfinite(float(pose[k])) for k in ("headGap", "torsoGap", "sole")):
                 errors.append((label, t, "non-finite position"))
+            if "inclination" in pose:
+                dx, dy, dz = (float(bone["head"+c]) - float(bone["ch"+c]) for c in "xyz")
+                lean = math.degrees(math.atan2(math.hypot(dx, dz), dy))
+                pitch = math.degrees(math.atan2(dx * int(side), dy))
+                if not abs(float(pose["inclination"]) - lean) <= .01:
+                    errors.append((label, t, "torso log mismatch"))
+                if 8 <= int(pose["age"]) <= 25 and int(bone["move"]) == 4:
+                    if not (0 < pitch < 44 and 20 < lean <= 49 and float(bone["heady"]) >= 1.05
+                            and float(bone["sy"]) > float(bone["chy"])):
+                        errors.append((label, t, "heavy torso folded", pitch, lean, bone["heady"]))
             hp, serial = int(pose["opponentHP"]), int(event["serial"])
             if prev_hp - hp != int(bone["damage"]):
                 errors.append((label, t, "damage disagreement"))

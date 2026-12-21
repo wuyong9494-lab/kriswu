@@ -538,6 +538,15 @@ namespace BladeRift.SF4.Editor
                 h.Engine.StepDeterministicFixedTick(p,q);
                 h.HitFeel.FitFinalPoseForCapture();
             }
+            FighterInputState ChainInput(int tick,ref bool second,ref bool third)
+            {
+                var p=new FighterInputState {weaponPressed=tick==0};
+                if (!second && f.CurrentMove==MoveId.Jab && f.MoveAge==14)
+                    second=p.weaponPressed=true;
+                if (!third && f.CurrentMove==MoveId.Cross && f.MoveAge==16)
+                    third=p.weaponPressed=true;
+                return p;
+            }
             void Begin(int side,float gap,int energy=0)
             {
                 h.Engine.TriggerRematch();
@@ -664,7 +673,7 @@ namespace BladeRift.SF4.Editor
                     fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y,bladePx,otherPx,zoneRadius,axisDistance,zoneAX,zoneAY,zoneAZ,zoneBX,zoneBY,zoneBZ");
                     using var heavyLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
-                    heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot");
+                    heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot,inclination");
                     using var gloveLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
                     gloveLog?.WriteLine("test,t,hands,gripX,gripY,total,visible,legs,opponent");
@@ -733,6 +742,8 @@ namespace BladeRift.SF4.Editor
                                 if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
                                                    : (tick==32 || tick==35 || tick==36 || tick==45 || tick==49))
                                     MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick);
+                                if (key=="combo" && tick>=30 && tick<=57)
+                                    SaveCourtFrame(h,Path.Combine(dir,$"cross_{direction}_{tick:000}.jpg"),rt,img,false,false);
                                 // Project all points before Snapshot replaces the combat camera.
                                 float PixelX(Vector3 a) => cam.WorldToViewportPoint(a).x*640f;
                                 spaceLog.WriteLine(string.Join(",",key,tick,(int)f.CurrentMove,f.MoveAge,engine.HitStopTicks,
@@ -753,7 +764,8 @@ namespace BladeRift.SF4.Editor
                                 heavyLog.WriteLine(string.Join(",",tick,f.MoveAge,engine.HitStopTicks,
                                     CourtNumber((g.PelvisTransform.position.x-f.HeadTransform.position.x)*side),
                                     CourtNumber((g.ChestTransform.position.x-f.ChestTransform.position.x)*side),
-                                    CourtNumber(f.GetLowestSoleWorldY()),g.Health,frameName));
+                                    CourtNumber(f.GetLowestSoleWorldY()),g.Health,frameName,
+                                    CourtNumber(Vector3.Angle(f.HeadTransform.position-f.ChestTransform.position,Vector3.up))));
                             }
                             if (key=="reply" && tick<72)
                                 SaveCourtFrame(h,Path.Combine(dir,$"sequence_{direction}_{tick:000}.jpg"),rt,img,false,false);
@@ -938,18 +950,7 @@ namespace BladeRift.SF4.Editor
                         int freeTicks=0;
                         for(int t=0;t<178 && freeTicks<32;t++)
                         {
-                            FighterInputState p=default;
-                            p.weaponPressed=t==0;
-                            if(!second && f.CurrentMove==MoveId.Jab && f.MoveAge==14)
-                            {
-                                second=true;
-                                p.weaponPressed=true;
-                            }
-                            if(!third && f.CurrentMove==MoveId.Cross && f.MoveAge==16)
-                            {
-                                third=true;
-                                p.weaponPressed=true;
-                            }
+                            var p=ChainInput(t,ref second,ref third);
                             if(t>0 && f.CurrentMove==MoveId.None)
                                 p.guardHeld=++freeTicks<=16;
                             Step(p,default);
@@ -1037,6 +1038,13 @@ namespace BladeRift.SF4.Editor
                     h.HitFeel.ApplyStageColorGrading(StageThemeId.Sanctuary);
                     SetTrial(false);
                     var hd=new RenderTexture(1280,720,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                    // Keep the 360p diagnostics unchanged. Use the live environment
+                    // and the same multisampling request as CaptureLook here.
+                    var atmo=new GameObject("CourtStageAtmosphere").AddComponent<SF4StageAtmosphere>();
+                    atmo.transform.SetParent(h.Root.transform,false);
+                    atmo.ConfigureForStage(StageThemeId.Sanctuary,assets);
+                    atmo.SimulateParticlesForCapture(1.45f);
+                    hd.antiAliasing=2;
                     hd.Create();
                     var rgb=new Texture2D(hd.width,hd.height,TextureFormat.RGB24,false);
                     void Shot(string name,bool warm=false) =>
@@ -1059,6 +1067,20 @@ namespace BladeRift.SF4.Editor
                         {
                             foreach (int facing in new[]{1,-1})
                             {
+                                string prefix=facing>0?"R_":"L_";
+                                Begin(facing,1.62f);
+                                for (int tick=0;tick<=37;tick++)
+                                {
+                                    Step(new FighterInputState {weaponHeldHeavy=tick==0},default);
+                                    if (tick==12 || tick==22 || tick==37) Shot(prefix+"heavy_"+tick);
+                                }
+                                Begin(facing,1.43f);
+                                bool second=false,third=false;
+                                for (int tick=0;tick<=49;tick++)
+                                {
+                                    Step(ChainInput(tick,ref second,ref third),default);
+                                    if (tick==36 || tick==45 || tick==49) Shot(prefix+"combo_"+tick);
+                                }
                                 Begin(facing,1.30f);
                                 bool replied=false;
                                 int initial=engine.DeflectsForTest;

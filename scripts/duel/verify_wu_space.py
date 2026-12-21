@@ -79,9 +79,13 @@ def audit(root):
                 if not (-1e-5 <= stride <= limit + .00001 and abs(stride-previous) <= .03501):
                     errors.append((group, t, "stride discontinuity", previous, stride))
                 peak = max(peak, abs(stride-previous))
-                previous = stride
                 if int(r["move"]) != move and abs(stride) > 1e-5:
-                    errors.append((group, t, "stride outside move", r["move"], stride))
+                    # Only the first steps of a chained Finisher can inherit
+                    # the residual Cross offset. Never add new travel here.
+                    if not (key == "combo" and int(r["move"]) == 3 and int(r["age"]) <= 4
+                            and previous > 0 and abs(previous - stride - .035) <= .00001):
+                        errors.append((group, t, "stride outside move", r["move"], stride))
+                previous = stride
                 if not all(0 <= float(r[k]) <= 640 for k in ("gripX", "tipX", "heelX", "headX")):
                     errors.append((group, t, "marker off screen"))
                 if not abs(float(r["sole"])) <= .01 or not 0 < float(r["rootGap"]) < math.inf:

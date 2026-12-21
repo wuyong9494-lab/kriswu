@@ -1058,7 +1058,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             float enter = Mathf.SmoothStep(0f, 1f, MoveAge / (forward ? 12f : 10f));
             float leave = forward ? Mathf.InverseLerp(16f, 36f, MoveAge)
-                                  : Mathf.InverseLerp(12f, 19f, MoveAge);
+                                  // Carry the cut past the opponent before closing the gap.
+                                  // The bounded return finishes during the next wind-up on a chain.
+                                  : Mathf.InverseLerp(16f, 24f, MoveAge);
             return wuStrideLimit * (forward ? .235f : .27f) * enter * Mathf.SmoothStep(1f, 0f, leave);
         }
 
@@ -3321,6 +3323,30 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
         }
 
+        // The ground heavy was captured with a deep lateral fold. Measure it in
+        // 3D since both the rib cage and the shoulders turn during the cut.
+        // An angular ceiling is stable when the same pose is evaluated twice.
+        private void ShapeWuHeavy()
+        {
+            if (wuDisplay == null || !UseCourtGuard || CurrentMove != MoveId.Heavy ||
+                MoveAge <= 2 || MoveAge >= 39 || MoveStartedAirborne || IsGrappleVictim ||
+                introPoseActive || KnockdownTicks > 0 || IsDefeatedNow || StunTicks > 0 ||
+                spineBone == null || chestBone == null || headBone == null) return;
+
+            Vector3 torso = headBone.position - chestBone.position;
+            Vector3 axis = Vector3.Cross(torso, Vector3.up);
+            if (axis.sqrMagnitude < 1e-6f || torso.y <= 0f) return;
+            float limit = 32f + Mathf.SmoothStep(0f, 12f, Mathf.InverseLerp(6f, 13f, MoveAge))
+                              + Mathf.SmoothStep(0f, 4f, Mathf.InverseLerp(13f, 22f, MoveAge))
+                              + Mathf.SmoothStep(0f, 24f, Mathf.InverseLerp(25f, 39f, MoveAge));
+            float lift = Vector3.Angle(torso, Vector3.up) - limit;
+            if (lift <= .05f) return;
+            // Keep the pelvis, knee bend, off hand and neck on the source clip.
+            // The sword arm is solved later against the resulting clavicle.
+            ApplyWorldDeltaRotation(spineBone, lift * .56f, axis);
+            ApplyWorldDeltaRotation(chestBone, lift * .44f, axis);
+        }
+
         private void SnapshotCleanAnimPose()
         {
             if (poseBlendBones == null || poseCleanAnimRots == null) return;
@@ -3348,6 +3374,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             // 0. Layer-A 0-GC Skeletal Pose Inertialization (runs BEFORE clamps/recoil/living-layer/grounding-IK so feet stay 100% grounded!)
             ApplyPoseInertialization();
+            // Include the shaped torso in any transition out of this clip.
+            ShapeWuHeavy();
             // Snapshot clean post-inertializer animation rotations BEFORE procedural recoil/crouch/IK so hit recoil NEVER double-stacks!
             SnapshotCleanAnimPose();
 
