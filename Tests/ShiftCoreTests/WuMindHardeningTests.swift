@@ -615,4 +615,120 @@ final class WuMindHardeningTests: XCTestCase {
         XCTAssertEqual(cleaned.removedCount, 1)
         XCTAssertEqual(cleaned.rows.count, 3)
     }
+
+    func testPassPlanDedupIgnoresVolatileAuxiliaryColumnsAndMatchesNormalizedExactDuplicates() {
+        let layoutWithVolatile = PassPlan.Layout(slots: [
+            .init(label: "序号", column: nil, x: 0.05),
+            .init(label: "No.", column: nil, x: 0.10),
+            .init(label: "圈号", column: .orbit, x: 0.18),
+            .init(label: "卫星ID", column: .satelliteID, x: 0.28),
+            .init(label: "卫星名称", column: .satellite, x: 0.38),
+            .init(label: "地面站", column: .station, x: 0.50),
+            .init(label: "数传开始时间", column: .start, x: 0.64),
+            .init(label: "创建时间", column: nil, x: 0.78),
+            .init(label: "数传信息", column: .info, x: 0.88),
+            .init(label: "状态", column: .status, x: 0.96),
+        ])
+        let rules = [PassPlan.OperatorRule(name: "驭星", prefixes: ["航天驭星"])]
+
+        let r1 = PassPlanRow(
+            orbit: "0456", satelliteID: "JL1GF03D-01", satellite: "高分03D", station: "航天驭星_喀什-01",
+            start: "2026-12-20 09:05:12", info: "通道1:900M", status: "等待数传",
+            cells: ["18", "18", "0456", "JL1GF03D-01", "高分03D", "航天驭星_喀什-01", "2026-12-20 09:05:12", "2026-12-19 10:00:00", "通道1:900M", "等待数传"]
+        )
+        let r2 = PassPlanRow(
+            orbit: "456", satelliteID: "JL1GF03D01", satellite: "高分03D", station: "航天驭星－喀什-1",
+            start: "2026-12-20 09:05:12", info: "通道1:900M", status: "等待数传",
+            cells: ["1", "1", "456", "JL1GF03D01", "高分03D", "航天驭星－喀什-1", "2026-12-20 09:05:12", "2026-12-19 11:30:00", "通道1:900M", "等待数传"]
+        )
+        let diffChan = PassPlanRow(
+            orbit: "456", satelliteID: "JL1GF03D01", satellite: "高分03D", station: "航天驭星-喀什-01",
+            start: "2026-12-20 09:05:12", info: "通道2:900M", status: "等待数传",
+            cells: ["2", "2", "456", "JL1GF03D01", "高分03D", "航天驭星-喀什-01", "2026-12-20 09:05:12", "2026-12-19 11:30:00", "通道2:900M", "等待数传"]
+        )
+
+        let audit = PassPlan.reviewIssues([r1, r2, diffChan], format: .recognizedContent, rules: rules, layout: layoutWithVolatile)
+        XCTAssertTrue(audit[0]?.contains(where: { $0.category == .duplicate }) == true)
+        XCTAssertTrue(audit[1]?.contains(where: { $0.category == .duplicate }) == true)
+        XCTAssertNil(audit[2], "不同通道绝不能被误标为重复")
+
+        let cleaned = PassPlanBurstEngine.removingExactDuplicateRows([r1, r2, diffChan], layout: layoutWithVolatile)
+        XCTAssertEqual(cleaned.removedCount, 1)
+        XCTAssertEqual(cleaned.rows.count, 2)
+
+        // 明确计划编号不同时绝不能误合并
+        let explicitCodeLayout = PassPlan.Layout(slots: [
+            .init(label: "计划编号", column: nil, x: 0.10),
+            .init(label: "圈号", column: .orbit, x: 0.22),
+            .init(label: "卫星名称", column: .satellite, x: 0.36),
+            .init(label: "地面站", column: .station, x: 0.52),
+            .init(label: "数传开始时间", column: .start, x: 0.72),
+            .init(label: "状态", column: .status, x: 0.90),
+        ])
+        let codeA = PassPlanRow(orbit: "10", satellite: "星A", station: "喀什-1", start: "2026-12-20 12:00:00", status: "等待数传",
+                                cells: ["P-1", "10", "星A", "喀什-1", "2026-12-20 12:00:00", "等待数传"])
+        let codeB = PassPlanRow(orbit: "10", satellite: "星A", station: "喀什-1", start: "2026-12-20 12:00:00", status: "等待数传",
+                                cells: ["P-2", "10", "星A", "喀什-1", "2026-12-20 12:00:00", "等待数传"])
+        let codeCleaned = PassPlanBurstEngine.removingExactDuplicateRows([codeA, codeB], layout: explicitCodeLayout)
+        XCTAssertEqual(codeCleaned.removedCount, 0)
+        XCTAssertEqual(codeCleaned.rows.count, 2)
+    }
+
+    func testPassPlanBurstEngineMultiTierOverlapHandlesFirstRowDriftOrbitAndStationTyposAndChannelUnits() {
+        let layout = PassPlan.Layout(slots: [
+            .init(label: "圈号", column: .orbit, x: 0.10),
+            .init(label: "卫星ID", column: .satelliteID, x: 0.24),
+            .init(label: "卫星名称", column: .satellite, x: 0.38),
+            .init(label: "地面站", column: .station, x: 0.52),
+            .init(label: "数传开始时间", column: .start, x: 0.70),
+            .init(label: "数传信息", column: .info, x: 0.88),
+        ])
+
+        let p1 = PassPlanBurstEngine.PageInput(
+            pageIndex: 0,
+            rows: [
+                // 1. First-row overlap with dropped seconds (:00 vs :18)
+                PassPlanRow(orbit: "201", satelliteID: "JL1GF03D-01", satellite: "高分03D", station: "航天驭星-喀什01",
+                            start: "2026-12-20 09:15:00", info: "通道1:900M"),
+                // 2. Minute-boundary 1s drift (:59 vs :00) + satellite hyphen drift + channel unit drift (M vs Mbps)
+                PassPlanRow(orbit: "202", satelliteID: "GF-02", satellite: "高分02", station: "密云-02",
+                            start: "2026-12-20 09:15:59", info: "通道1:900M"),
+                // 3. Exact-second 1-digit orbit OCR typo (2018 vs 2013)
+                PassPlanRow(orbit: "2018", satelliteID: "SAT-X", satellite: "星X", station: "三亚-01",
+                            start: "2026-12-20 10:00:12", info: "通道1"),
+                // 4. Exact-second 1-char station OCR typo (驭星 vs 取星)
+                PassPlanRow(orbit: "204", satelliteID: "SAT-Y", satellite: "星Y", station: "航天驭星-喀什01",
+                            start: "2026-12-20 11:00:05", info: "通道1"),
+            ],
+            layout: layout,
+            hasOwnHeader: true
+        )
+
+        let p2 = PassPlanBurstEngine.PageInput(
+            pageIndex: 1,
+            rows: [
+                PassPlanRow(orbit: "201", satelliteID: "JL1GF03D01", satellite: "高分03D", station: "航天驭星_喀什1",
+                            start: "2026-12-20 09:15:18", info: "通道1:900Mbps"),
+                PassPlanRow(orbit: "202", satelliteID: "GF02", satellite: "高分02", station: "密云-2",
+                            start: "2026-12-20 09:16:00", info: "通道1:900Mbps"),
+                PassPlanRow(orbit: "2013", satelliteID: "SAT-X", satellite: "星X", station: "三亚-1",
+                            start: "2026-12-20 10:00:12", info: "通道1"),
+                PassPlanRow(orbit: "204", satelliteID: "SAT-Y", satellite: "星Y", station: "航天取星-喀什01",
+                            start: "2026-12-20 11:00:05", info: "通道1"),
+                // Safety guards: different station number (喀什-02) & different channel (通道2) MUST BOTH be kept!
+                PassPlanRow(orbit: "204", satelliteID: "SAT-Y", satellite: "星Y", station: "航天驭星-喀什02",
+                            start: "2026-12-20 11:00:05", info: "通道1"),
+                PassPlanRow(orbit: "204", satelliteID: "SAT-Y", satellite: "星Y", station: "航天驭星-喀什01",
+                            start: "2026-12-20 11:00:05", info: "通道2"),
+            ],
+            layout: nil,
+            hasOwnHeader: false
+        )
+
+        let res = PassPlanBurstEngine.processBurstPages([p1, p2])
+        XCTAssertEqual(res.mergedDuplicateCount, 4, "4 条跨页重复行应全部准确归并")
+        XCTAssertEqual(res.rows.count, 6, "4 条归并后 + 2 条不同站/不同通道保护行")
+        XCTAssertTrue((res.rows[2].recognitionIssues ?? []).contains(where: { $0.contains("圈次不一致") }))
+        XCTAssertTrue((res.rows[3].recognitionIssues ?? []).contains(where: { $0.contains("地面站不一致") }))
+    }
 }

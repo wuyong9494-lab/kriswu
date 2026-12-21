@@ -73,8 +73,7 @@ struct PassPlanView: View {
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var lastCloudImage: UIImage?
     @State private var capturedPages: [UIImage] = []
-    @State private var pendingPhoto: PendingPhoto?
-    @State private var confirmingCloudPhoto = false
+    @State private var pendingPhotoSheet: PendingPhotoSheet?
     @State private var showingCloudKey = false
     @State private var cloudKeyConfigured = false
     @State private var preferCloudRecognition = true
@@ -148,14 +147,33 @@ struct PassPlanView: View {
         let issues: String
     }
 
-    private enum PendingPhoto {
-        case album([PhotosPickerItem])
-        case capture([UIImage])
+    private struct PendingPhotoSheet: Identifiable {
+        enum Payload {
+            case album([PhotosPickerItem])
+            case capture([UIImage], allowContinueNativeCamera: Bool)
+        }
+
+        let id = UUID()
+        let payload: Payload
 
         var count: Int {
-            switch self {
+            switch payload {
             case .album(let items): return items.count
-            case .capture(let images): return images.count
+            case .capture(let images, _): return images.count
+            }
+        }
+
+        var allowContinueNativeCamera: Bool {
+            switch payload {
+            case .album: return false
+            case .capture(_, let allow): return allow
+            }
+        }
+
+        var capturedImages: [UIImage] {
+            switch payload {
+            case .album: return []
+            case .capture(let images, _): return images
             }
         }
     }
@@ -498,7 +516,7 @@ struct PassPlanView: View {
                     || showingCamera
                     || showingBurstCamera
                     || scanning
-                    || confirmingCloudPhoto
+                    || pendingPhotoSheet != nil
                     || editing != nil
                     || sharePreview != nil
                 guard !coveredByModalOrShare else { return }
@@ -2089,15 +2107,15 @@ struct PassPlanView: View {
 
     private var captureContent: some View {
         reviewContent
-            .fullScreenCover(isPresented: $scanning, onDismiss: handleCapturedPhotoDismiss) {
+            .fullScreenCover(isPresented: $scanning, onDismiss: { handleCapturedPhotoDismiss(allowContinueNativeCamera: false) }) {
                 DocumentScanner { pages in acceptCapturedPages(pages) }
                     .ignoresSafeArea()
             }
-            .fullScreenCover(isPresented: $showingCamera, onDismiss: handleCapturedPhotoDismiss) {
+            .fullScreenCover(isPresented: $showingCamera, onDismiss: { handleCapturedPhotoDismiss(allowContinueNativeCamera: true) }) {
                 CameraPicker { image in capturedPages.append(image) }
                     .ignoresSafeArea()
             }
-            .fullScreenCover(isPresented: $showingBurstCamera, onDismiss: handleCapturedPhotoDismiss) {
+            .fullScreenCover(isPresented: $showingBurstCamera, onDismiss: { handleCapturedPhotoDismiss(allowContinueNativeCamera: false) }) {
                 PassPlanBurstCameraView { pages in acceptCapturedPages(pages) }
             }
             .onChange(of: pickedPhotos) { items in
@@ -2106,76 +2124,74 @@ struct PassPlanView: View {
                 guard !reading else { return }
                 handleSelectedAlbumItems(items)
             }
-            .sheet(isPresented: $confirmingCloudPhoto, onDismiss: {
-                // 仅当用户直接下滑关闭未点选动作时清理缓存（各操作按钮已自行消费 pendingPhoto）
-                if pendingPhoto != nil {
-                    pendingPhoto = nil
-                    capturedPages = []
-                }
-            }) {
-                recognitionModeSheet
-                    .presentationDetents([.height(370), .medium])
+            .sheet(item: $pendingPhotoSheet) { sheet in
+                recognitionModeSheet(for: sheet)
+                    .presentationDetents([.height(sheet.allowContinueNativeCamera ? 430 : 370), .medium])
                     .presentationDragIndicator(.visible)
             }
     }
 
-    /// 独立高对比度识别方式选择面板：替代会随 App 主题色/液态玻璃发淡的系统 confirmationDialog，
-    /// 无论切换任意主题色或深浅模式，「用 DeepSeek 高精 OCR + AI 分析」均保持高对比度清晰可读。
-    private var recognitionModeSheet: some View {
-        let count = pendingPhoto?.count ?? 0
-        let isCapture: Bool = {
-            if case .capture = pendingPhoto { return true }
-            return false
-        }()
+    /// 独立高对比度识别方式选择面板：使用 `.sheet(item:)` 绑定不可变载荷，
+    /// 彻底修复首次拍完照 SwiftUI 读取旧 `nil` 状态导致漏掉「继续用原相机拍下一张」按钮的问题。
+    private func recognitionModeSheet(for sheet: PendingPhotoSheet) -> some View {
+        let count = sheet.count
+        let allowContinue = sheet.allowContinueNativeCamera
+        let useCloudPrimary = preferCloudRecognition && cloudKeyConfigured
         return ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("已准备 \(count) 张照片 · 选择识别方式")
+                    Text(allowContinue ? "已拍 \(count) 张照片 · 选择下一步" : "已准备 \(count) 张照片 · 选择操作")
                         .font(DS.Font.headline)
                         .foregroundStyle(.primary)
-                    Text("DeepSeek 模式先调用官方高精 OCR 逐字读取全分辨率中文与表格，再结合原图和地面站词表复核应急角标与黄色警告。")
+                    Text(useCloudPrimary
+                         ? "DeepSeek 模式先调用官方高精 OCR 逐字读取全分辨率中文与表格，再结合原图和地面站词表复核应急角标与黄色警告。"
+                         : "可继续用原相机拍下一页，或直接开始本机离线识别（多页自动沿用表头并去重）。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Button {
-                    confirmingCloudPhoto = false
-                    processCloudPhoto()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.subheadline.weight(.bold))
-                        Text("用 DeepSeek 高精 OCR + AI 分析（\(count) 张）")
-                            .font(.subheadline.weight(.bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(
-                        LinearGradient(
-                            colors: [DS.Palette.accentFill, DS.Palette.accentFill.blended(with: .black, 0.16)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                    )
-                }
-                .buttonStyle(PressableStyle())
-                .accessibilityIdentifier("passplan.confirm.deepseek")
-
-                if isCapture {
+                if useCloudPrimary {
                     Button {
-                        confirmingCloudPhoto = false
-                        continueNativeCameraCapture()
+                        pendingPhotoSheet = nil
+                        processCloudPhoto(sheet)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.subheadline.weight(.bold))
+                            Text("用 DeepSeek 高精 OCR + AI 分析（\(count) 张）")
+                                .font(.subheadline.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            LinearGradient(
+                                colors: [DS.Palette.accentFill, DS.Palette.accentFill.blended(with: .black, 0.16)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityIdentifier("passplan.confirm.deepseek")
+
+                    if allowContinue {
+                        continueCameraButton(count: count, keeping: sheet.capturedImages)
+                    }
+
+                    Button {
+                        pendingPhotoSheet = nil
+                        processLocalPendingPhoto(sheet)
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "camera.fill")
+                            Image(systemName: "iphone.gen3")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(DS.Palette.accent)
-                            Text("继续用原相机拍下一张（已拍 \(count) 张）")
+                                .foregroundStyle(.secondary)
+                            Text("改用本机离线识别（不联网）")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                         }
@@ -2188,34 +2204,68 @@ struct PassPlanView: View {
                         )
                     }
                     .buttonStyle(PressableStyle())
-                }
-
-                Button {
-                    confirmingCloudPhoto = false
-                    processLocalPendingPhoto()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "iphone.gen3")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text("改用本机离线识别（不联网）")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                } else {
+                    Button {
+                        pendingPhotoSheet = nil
+                        processLocalPendingPhoto(sheet)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "iphone.gen3")
+                                .font(.subheadline.weight(.bold))
+                            Text("开始本机离线识别（\(count) 张）")
+                                .font(.subheadline.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            LinearGradient(
+                                colors: [DS.Palette.accentFill, DS.Palette.accentFill.blended(with: .black, 0.16)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                        )
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                            .strokeBorder(DS.Palette.hairline, lineWidth: 1)
-                    )
+                    .buttonStyle(PressableStyle())
+
+                    if allowContinue {
+                        continueCameraButton(count: count, keeping: sheet.capturedImages)
+                    }
+
+                    if cloudKeyConfigured {
+                        Button {
+                            pendingPhotoSheet = nil
+                            processCloudPhoto(sheet)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DS.Palette.accent)
+                                Text("改用 DeepSeek 高精 OCR + AI 分析（\(count) 张）")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                                    .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityIdentifier("passplan.confirm.deepseek")
+                    }
                 }
-                .buttonStyle(PressableStyle())
 
                 Button {
-                    pendingPhoto = nil
+                    pendingPhotoSheet = nil
                     capturedPages = []
-                    confirmingCloudPhoto = false
                 } label: {
                     Text("取消")
                         .font(.subheadline.weight(.semibold))
@@ -2228,6 +2278,31 @@ struct PassPlanView: View {
             .padding(DS.Space.m)
         }
         .background(DS.Palette.background.ignoresSafeArea())
+    }
+
+    private func continueCameraButton(count: Int, keeping images: [UIImage]) -> some View {
+        Button {
+            pendingPhotoSheet = nil
+            continueNativeCameraCapture(keeping: images)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "camera.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DS.Palette.accent)
+                Text("继续用原相机拍下一张（已拍 \(count) 张）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                    .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier("passplan.confirm.continueCamera")
     }
 
     private var editingContent: some View {
@@ -2349,13 +2424,11 @@ struct PassPlanView: View {
         showingBurstCamera = true
     }
 
-    private func continueNativeCameraCapture() {
-        if case .capture(let existing) = pendingPhoto {
-            capturedPages = existing
-        }
-        pendingPhoto = nil
+    private func continueNativeCameraCapture(keeping existing: [UIImage]) {
+        capturedPages = existing
+        pendingPhotoSheet = nil
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 120_000_000)
+            try? await Task.sleep(nanoseconds: 200_000_000)
             showingCamera = true
         }
     }
@@ -2364,15 +2437,19 @@ struct PassPlanView: View {
         capturedPages = pages
     }
 
-    private func handleCapturedPhotoDismiss() {
+    private func handleCapturedPhotoDismiss(allowContinueNativeCamera: Bool) {
         let pages = capturedPages
         guard !pages.isEmpty else { return }
         capturedPages = []
         guard !reading else { return }
         loadCloudKeyStatus()
-        if preferCloudRecognition && cloudKeyConfigured {
-            pendingPhoto = .capture(pages)
-            confirmingCloudPhoto = true
+        if allowContinueNativeCamera || (preferCloudRecognition && cloudKeyConfigured) {
+            Task { @MainActor in
+                await Task.yield()
+                pendingPhotoSheet = PendingPhotoSheet(
+                    payload: .capture(pages, allowContinueNativeCamera: allowContinueNativeCamera)
+                )
+            }
         } else {
             processLocalPhotos(pages)
         }
@@ -2382,8 +2459,7 @@ struct PassPlanView: View {
         guard !items.isEmpty else { return }
         loadCloudKeyStatus()
         if preferCloudRecognition && cloudKeyConfigured {
-            pendingPhoto = .album(items)
-            confirmingCloudPhoto = true
+            pendingPhotoSheet = PendingPhotoSheet(payload: .album(items))
         } else {
             processLocalAlbumItems(items)
         }
@@ -2411,9 +2487,7 @@ struct PassPlanView: View {
         return list
     }
 
-    private func processCloudPhoto() {
-        guard let item = pendingPhoto else { return }
-        pendingPhoto = nil
+    private func processCloudPhoto(_ sheet: PendingPhotoSheet) {
         capturedPages = []
         guard let key = Keychain.get(.deepSeekPlanAPIKey), !key.isEmpty else {
             showingCloudKey = true
@@ -2424,7 +2498,7 @@ struct PassPlanView: View {
         readBatch(fromDeepSeek: true) {
             let images: [UIImage]
             do {
-                switch item {
+                switch sheet.payload {
                 case .album(let selectedItems):
                     readingStage = "正在载入 \(selectedItems.count) 张图片…"
                     var loaded: [UIImage] = []
@@ -2437,7 +2511,7 @@ struct PassPlanView: View {
                     }
                     guard !loaded.isEmpty else { throw DeepSeekPlanPhoto.Failure.unreadable }
                     images = loaded
-                case .capture(let captured):
+                case .capture(let captured, _):
                     guard !captured.isEmpty else { throw DeepSeekPlanPhoto.Failure.unreadable }
                     images = captured
                 }
@@ -2480,14 +2554,12 @@ struct PassPlanView: View {
         }
     }
 
-    private func processLocalPendingPhoto() {
-        guard let item = pendingPhoto else { return }
-        pendingPhoto = nil
+    private func processLocalPendingPhoto(_ sheet: PendingPhotoSheet) {
         capturedPages = []
-        switch item {
+        switch sheet.payload {
         case .album(let selectedItems):
             processLocalAlbumItems(selectedItems)
-        case .capture(let captured):
+        case .capture(let captured, _):
             processLocalPhotos(captured)
         }
     }
@@ -2658,7 +2730,7 @@ struct PassPlanView: View {
                 let lost = snap.grouped.all.first { $0.name == PassPlan.unassigned }?.rows.count ?? 0
                 let families = snap.grouped.all.filter { $0.name != PassPlan.unassigned }.count
                 var message = "\(fromDeepSeek ? "DeepSeek " : "")识别出 \(found.count) 条，分成 \(families) 家"
-                if result.mergedDuplicateCount > 0 { message += "（已自动合并 \(result.mergedDuplicateCount) 条跨页重复）" }
+                if result.mergedDuplicateCount > 0 { message += "（已自动合并 \(result.mergedDuplicateCount) 条重复）" }
                 if excluded > 0 { message += "（已排除 \(excluded) 条 test）" }
                 if lost > 0 { message += "；\(lost) 条待选归属" } else if doubtful > 0 { message += "；\(doubtful) 条标黄待核对" }
                 ToastCenter.shared.show(message, style: doubtful > 0 || lost > 0 ? .warning : .success)

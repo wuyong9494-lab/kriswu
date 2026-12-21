@@ -297,10 +297,11 @@ public enum DeepSeekPlanReader {
         }
         let batch = PassPlanBurstEngine.processBurstPages(pageInputs)
         guard !batch.rows.isEmpty else { throw Failure.incompleteTable }
+        let intraPageMerged = pageReadings.compactMap { $0?.mergedDuplicateCount }.reduce(0, +)
         return PassPlan.Reading(
             rows: batch.rows,
             layout: batch.layout,
-            mergedDuplicateCount: batch.mergedDuplicateCount
+            mergedDuplicateCount: intraPageMerged + batch.mergedDuplicateCount
         )
     }
 
@@ -953,7 +954,12 @@ public enum DeepSeekPlanReader {
             rows.append(row)
         }
         guard !rows.isEmpty else { throw Failure.incompleteTable }
-        return PassPlan.Reading(rows: rows, layout: layout)
+        let deduped = PassPlanBurstEngine.mergeBurstPages([rows], layout: layout, tableKind: tableKind)
+        return PassPlan.Reading(
+            rows: deduped.rows,
+            layout: layout,
+            mergedDuplicateCount: deduped.mergedCount
+        )
     }
 
     private struct ParsedTime {

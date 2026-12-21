@@ -99,7 +99,22 @@ public enum PassPlanBurstEngine: Sendable {
 
     public static func isPlanCodeHeader(_ label: String) -> Bool {
         let t = normalizedHeader(label)
-        return t.contains("计划编号") || t.contains("任务编号") || t.contains("计划id") || t.contains("任务id") || t == "编号"
+        return t.contains("计划编号") || t.contains("任务编号") || t.contains("计划id") || t.contains("任务id")
+            || t.contains("计划号") || t.contains("任务号") || t.contains("作业编号")
+            || t.contains("计划编码") || t.contains("任务编码") || t == "编号"
+    }
+
+    /// 判断列是否为会随截图/页码变化而不代表任务身份差异的辅助列（序号、行号、创建时间、裸「编号」等）。
+    /// 明确的「计划编号/任务编号/计划号」等保留在去重键里，不被忽略。
+    public static func isVolatileAuxiliaryHeader(_ label: String) -> Bool {
+        if isCreatedTimeHeader(label) { return true }
+        let t = normalizedHeader(label)
+        if t.contains("计划编号") || t.contains("任务编号") || t.contains("计划id") || t.contains("任务id")
+            || t.contains("计划号") || t.contains("任务号") || t.contains("作业编号")
+            || t.contains("计划编码") || t.contains("任务编码") {
+            return false
+        }
+        return t == "序号" || t == "no" || t == "no." || t == "#" || t == "行号" || t == "index" || t == "编号"
     }
 
     public static func planCodeColumnIndex(in layout: PassPlan.Layout?) -> Int? {
@@ -278,9 +293,14 @@ public enum PassPlanBurstEngine: Sendable {
         )
     }
 
-    /// Deduplicates overlapping rows across consecutive burst photos:
+    /// Deduplicates overlapping rows across consecutive burst photos and unambiguous exact duplicates on the same page:
     /// - Priority 1: `计划编号` (plan code cell)
-    /// - Priority 2: `(satellite/satelliteID, station, orbit/圈次, startTime)` reinforced by adjacent-row overlap
+    /// - Priority 2A: Strong composite key `(satellite, station, orbit, startTime)` + compatible channel
+    /// - Priority 2B: Exact-second physical uniqueness `(station, satellite, exact startTime)` catching 1-digit orbit OCR typos
+    /// - Priority 2C: Same-orbit close-time match (`<= 5s` or dropped seconds) catching first-row / non-adjacent overlaps
+    /// - Priority 2D: Exact-second 1-char station OCR typo match with matching orbit & satellite
+    /// - Priority 3: Adjacent-row overlap context bridge
+    /// - Same-page pass: only removes unambiguous exact duplicates via `exactDuplicateKey` (same exclusion status)
     /// - NEVER deduplicates by `startTime` alone (same `startTime`, different `station` -> BOTH kept!)
     /// - Merges confirmed duplicates keeping clearer/more-complete fields; flags key-field conflicts `"待核对"`.
     public static func mergeBurstPages(
@@ -297,6 +317,7 @@ public enum PassPlanBurstEngine: Sendable {
             let priorBoundary = result.count
             var matchedPriorIndices = Set<Int>()
             var lastMatchedPriorIndex: Int? = nil
+            var samePageExactKeys: [ExactDuplicateKey: Int] = [:]
 
             for row in page {
                 if let matchIdx = findCrossPageDuplicateIndex(
@@ -319,12 +340,72 @@ public enum PassPlanBurstEngine: Sendable {
                         conflictCount += 1
                     }
                     result[matchIdx] = merged.row
+                    if let key = exactDuplicateKey(for: result[matchIdx], layout: layout),
+                       samePageExactKeys[key] == nil {
+                        samePageExactKeys[key] = matchIdx
+                    }
+                } else if let key = exactDuplicateKey(for: row, layout: layout),
+                          let existingIdx = samePageExactKeys[key],
+                          PassPlan.isExcludedFromSending(result[existingIdx]) == PassPlan.isExcludedFromSending(row) {
+                    mergedCount += 1
+                    let merged = mergeDuplicateRow(
+                        existing: result[existingIdx],
+                        incoming: row,
+                        tableKind: tableKind
+                    )
+                    if merged.hadConflict {
+                        conflictCount += 1
+                    }
+                    result[existingIdx] = merged.row
                 } else {
+                    let insertedIdx = result.count
                     result.append(row)
+                    if let key = exactDuplicateKey(for: row, layout: layout) {
+                        samePageExactKeys[key] = insertedIdx
+                    }
                 }
             }
         }
         return (result, mergedCount, conflictCount)
+    }
+
+    public struct ExactDuplicateKey: Hashable, Sendable {
+        public let station: String
+        public let satellite: String
+        public let orbit: String
+        public let start: String
+        public let end: String
+        public let info: String
+        public let status: String
+        public let otherCells: [String]
+    }
+
+    /// 构造统一的归一化精确去重键（忽略 `序号` / `No.` / `行号` / `创建时间` / 裸 `编号` 等易变辅助列，
+    /// 保留明确 `计划编号`、不同通道与状态差异；`test` 行及关键字段缺失行返回 `nil`）。
+    public static func exactDuplicateKey(for row: PassPlanRow, layout: PassPlan.Layout? = nil) -> ExactDuplicateKey? {
+        if PassPlan.isExcludedFromSending(row) { return nil }
+        let station = normalizedStationForDedup(row.station)
+        let rawSat = row.satelliteID.isEmpty ? row.satellite : row.satelliteID
+        let satellite = satelliteCompactKey(rawSat)
+        let normStart = normalizedTimeKey(row.start)
+        let normEnd = normalizedTimeKey(row.end)
+        guard !station.isEmpty, !satellite.isEmpty, PassPlan.isValidTime(normStart) else { return nil }
+        let validEnd = PassPlan.isValidTime(normEnd) && normEnd > normStart
+        guard normEnd.isEmpty || validEnd else { return nil }
+        let other = layout?.slots.enumerated().compactMap { i, slot -> String? in
+            guard slot.column == nil, !isVolatileAuxiliaryHeader(slot.label) else { return nil }
+            return row.cells.indices.contains(i) ? normalizedToken(row.cells[i]) : ""
+        } ?? []
+        return ExactDuplicateKey(
+            station: station,
+            satellite: satellite,
+            orbit: normalizedNumericToken(row.orbit),
+            start: normStart,
+            end: normEnd,
+            info: normalizedToken(row.info),
+            status: normalizedToken(row.status),
+            otherCells: other
+        )
     }
 
     /// 一键清理完全重复行（使用与 `PassPlan.reviewIssues` 相同的重复判定口径，仅对可发送行去重，
@@ -333,55 +414,24 @@ public enum PassPlanBurstEngine: Sendable {
         _ rows: [PassPlanRow],
         layout: PassPlan.Layout? = nil
     ) -> (rows: [PassPlanRow], removedCount: Int) {
-        struct ExactKey: Hashable {
-            let station: String
-            let satellite: String
-            let orbit: String
-            let start: String
-            let end: String
-            let info: String
-            let status: String
-            let otherCells: [String]
-        }
-
         var kept: [PassPlanRow] = []
         kept.reserveCapacity(rows.count)
-        var seenKeyToOutputIndex: [ExactKey: Int] = [:]
+        var seenKeyToOutputIndex: [ExactDuplicateKey: Int] = [:]
         var removedCount = 0
 
         for row in rows {
-            if PassPlan.isExcludedFromSending(row) {
+            guard let key = exactDuplicateKey(for: row, layout: layout) else {
                 kept.append(row)
                 continue
             }
-            let station = PassPlan.normalizedStationAlias(row.station)
-            let satellite = row.satelliteID.isEmpty ? row.satellite : row.satelliteID
-            guard !station.isEmpty, !satellite.isEmpty, PassPlan.isValidTime(row.start) else {
-                kept.append(row)
-                continue
-            }
-            let validEnd = PassPlan.isValidTime(row.end) && row.end > row.start
-            guard row.end.isEmpty || validEnd else {
-                kept.append(row)
-                continue
-            }
-            let other = layout?.slots.enumerated().compactMap { i, slot in
-                slot.column == nil && row.cells.indices.contains(i) ? row.cells[i] : nil
-            } ?? []
-            let key = ExactKey(
-                station: station,
-                satellite: satellite,
-                orbit: row.orbit,
-                start: row.start,
-                end: row.end,
-                info: row.info,
-                status: row.status,
-                otherCells: other
-            )
             if let existingIdx = seenKeyToOutputIndex[key] {
                 // 保留原图切片或字段更完整的那一条
                 if kept[existingIdx].region == nil && row.region != nil {
                     kept[existingIdx].region = row.region
+                }
+                if row.cells.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).count
+                    > kept[existingIdx].cells.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).count {
+                    kept[existingIdx].cells = row.cells
                 }
                 removedCount += 1
             } else {
@@ -403,6 +453,8 @@ public enum PassPlanBurstEngine: Sendable {
         guard let idx = planCodeColumnIndex(in: layout), let label = layout?.slots[idx].label else { return nil }
         let t = normalizedHeader(label)
         let explicit = t.contains("计划编号") || t.contains("任务编号") || t.contains("计划id") || t.contains("任务id")
+            || t.contains("计划号") || t.contains("任务号") || t.contains("作业编号")
+            || t.contains("计划编码") || t.contains("任务编码")
         return PlanCodeColumn(index: idx, isExplicitPlanCode: explicit)
     }
 
@@ -416,16 +468,28 @@ public enum PassPlanBurstEngine: Sendable {
     ) -> Int? {
         guard priorBoundary > 0 else { return nil }
 
+        let inStart = normalizedTimeKey(incoming.start)
+        let inStation = normalizedStationForDedup(incoming.station)
+        let inOrbit = normalizedToken(incoming.orbit)
+        let inCode = codeColumn.flatMap { planCode(of: incoming, index: $0.index) }
+
+        func codeCompatible(_ old: PassPlanRow) -> Bool {
+            guard let col = codeColumn, col.isExplicitPlanCode,
+                  let c1 = planCode(of: old, index: col.index),
+                  let c2 = inCode else { return true }
+            return tokensOrNumericEqual(c1, c2)
+        }
+
         // Priority 1: Exact `计划编号` match across previous pages
-        if let col = codeColumn, let incomingCode = planCode(of: incoming, index: col.index) {
+        if let col = codeColumn, let incomingCode = inCode {
             let candidates = (0..<priorBoundary).filter { idx in
                 guard !alreadyMatched.contains(idx),
                       let oldCode = planCode(of: existing[idx], index: col.index),
                       tokensOrNumericEqual(oldCode, incomingCode) else { return false }
                 // 裸「编号」列偶尔是逐页重置的 1..500 序号：需至少满足开始时间/卫星/地面站之一相符，防止吞掉续页数据。
                 if !col.isExplicitPlanCode, let n = Int(incomingCode), (1...500).contains(n) {
-                    let sameStart = normalizedTimeKey(existing[idx].start) == normalizedTimeKey(incoming.start)
-                    let sameStation = normalizedStation(existing[idx].station) == normalizedStation(incoming.station)
+                    let sameStart = normalizedTimeKey(existing[idx].start) == inStart
+                    let sameStation = normalizedStationForDedup(existing[idx].station) == inStation
                     let sameSat = satellitesMatch(existing[idx], incoming)
                     return sameStart || sameStation || sameSat
                 }
@@ -436,73 +500,77 @@ public enum PassPlanBurstEngine: Sendable {
             }
         }
 
-        // Priority 2: Composite key `(satellite, station, orbit, startTime)` (respecting parallel channel `info`)
-        // STRICT RULE: NEVER match on `startTime` alone! Station AND satellite (or satelliteID) MUST match!
-        let inStart = normalizedTimeKey(incoming.start)
-        let inStation = normalizedStation(incoming.station)
-        let inOrbit = normalizedToken(incoming.orbit)
-        let inInfo = normalizedToken(incoming.info)
+        // Priority 2: Composite key checks (STRICT RULE: NEVER match on `startTime` alone!)
         guard !inStart.isEmpty, !inStation.isEmpty else { return nil }
 
         var strongMatches: [Int] = []
+        var exactSecondOrbitTypoMatches: [Int] = []
+        var sameOrbitCloseTimeMatches: [Int] = []
+        var exactSecondStationTypoMatches: [Int] = []
+
         for idx in 0..<priorBoundary where !alreadyMatched.contains(idx) {
             let old = existing[idx]
-            // Must match start time AND station (width/dash-normalized) strictly
-            guard normalizedTimeKey(old.start) == inStart,
-                  normalizedStation(old.station) == inStation else { continue }
-            // Must match satellite identity (satelliteID or satellite name)
+            guard codeCompatible(old) else { continue }
             guard satellitesMatch(old, incoming) else { continue }
-            // If both carry orbit/圈次, they MUST match (tolerating pure-numeric leading zeros like 0456 == 456)
+            guard channelsCompatible(old.info, incoming.info) else { continue }
+
+            let oldStart = normalizedTimeKey(old.start)
+            let oldStation = normalizedStationForDedup(old.station)
             let oldOrbit = normalizedToken(old.orbit)
-            if !oldOrbit.isEmpty && !inOrbit.isEmpty && !tokensOrNumericEqual(oldOrbit, inOrbit) {
-                continue
+            let exactStart = oldStart == inStart
+            let exactStation = oldStation == inStation
+            let orbitsPresentAndMatch = !oldOrbit.isEmpty && !inOrbit.isEmpty && tokensOrNumericEqual(oldOrbit, inOrbit)
+            let orbitCompatible = oldOrbit.isEmpty || inOrbit.isEmpty || orbitsPresentAndMatch
+
+            if exactStart && exactStation {
+                if orbitCompatible {
+                    // Priority 2A: exact time + station + satellite + compatible orbit & channel
+                    strongMatches.append(idx)
+                } else if PassPlan.isValidTime(inStart) {
+                    // Priority 2B: exact-second physical uniqueness catches 1-digit orbit OCR typo on ANY overlapping row
+                    exactSecondOrbitTypoMatches.append(idx)
+                }
+            } else if exactStation && orbitsPresentAndMatch && isCloseStartTime(oldStart, inStart) {
+                // Priority 2C: same orbit + station + satellite with dropped seconds / <=5s drift (including first row!)
+                sameOrbitCloseTimeMatches.append(idx)
+            } else if exactStart && PassPlan.isValidTime(inStart) && orbitsPresentAndMatch
+                && stationsRoughlyMatch(old.station, incoming.station) {
+                // Priority 2D: exact-second same orbit & satellite with 1-char station OCR typo (e.g. 驭星 vs 取星)
+                exactSecondStationTypoMatches.append(idx)
             }
-            // Parallel channels at the same station/time (e.g. 通道1 vs 通道2) are distinct plans: NEVER merge!
-            let oldInfo = normalizedToken(old.info)
-            if !oldInfo.isEmpty && !inInfo.isEmpty && oldInfo != inInfo {
-                continue
-            }
-            // If both carry explicit plan codes and they differ, they are distinct plans!
-            if let col = codeColumn, col.isExplicitPlanCode,
-               let c1 = planCode(of: old, index: col.index),
-               let c2 = planCode(of: incoming, index: col.index),
-               !tokensOrNumericEqual(c1, c2) {
-                continue
-            }
-            strongMatches.append(idx)
         }
 
         if let chosen = chooseBestMatch(strongMatches, lastMatchedPriorIndex: lastMatchedPriorIndex) {
             return chosen
         }
+        if let chosen = chooseBestMatch(exactSecondOrbitTypoMatches, lastMatchedPriorIndex: lastMatchedPriorIndex) {
+            return chosen
+        }
+        if let chosen = chooseBestMatch(sameOrbitCloseTimeMatches, lastMatchedPriorIndex: lastMatchedPriorIndex) {
+            return chosen
+        }
+        if let chosen = chooseBestMatch(exactSecondStationTypoMatches, lastMatchedPriorIndex: lastMatchedPriorIndex) {
+            return chosen
+        }
 
         // Priority 3: Adjacent-row overlap context bridge.
         // 当已连续命中跨页重叠区时，若紧邻下一行因照片边缘轻微虚焦导致秒数丢失（:00 vs :12）或圈号差 1 位，
-        // 只要地面站、卫星身份、通道均相容且开始时间在同一分钟（或同圈号），仍归并到重叠行并标出字段冲突供核对，
+        // 只要地面站、卫星身份、通道均相容且开始时间接近（或同圈号），仍归并到重叠行并标出字段冲突供核对，
         // 避免残留一条多余的重复行阻断发送。
         if let last = lastMatchedPriorIndex {
             let nextIdx = last + 1
             if nextIdx < priorBoundary && !alreadyMatched.contains(nextIdx) {
                 let old = existing[nextIdx]
-                let sameStation = normalizedStation(old.station) == inStation
+                let sameStation = normalizedStationForDedup(old.station) == inStation
                 let sameSat = satellitesMatch(old, incoming)
-                let oldInfo = normalizedToken(old.info)
-                let infoCompatible = oldInfo.isEmpty || inInfo.isEmpty || oldInfo == inInfo
-                let codeCompatible: Bool = {
-                    guard let col = codeColumn, col.isExplicitPlanCode,
-                          let c1 = planCode(of: old, index: col.index),
-                          let c2 = planCode(of: incoming, index: col.index) else { return true }
-                    return tokensOrNumericEqual(c1, c2)
-                }()
-                if sameStation && sameSat && infoCompatible && codeCompatible {
+                if sameStation && sameSat && channelsCompatible(old.info, incoming.info) && codeCompatible(old) {
                     let oldStart = normalizedTimeKey(old.start)
                     let oldOrbit = normalizedToken(old.orbit)
                     let orbitCompatible = oldOrbit.isEmpty || inOrbit.isEmpty || tokensOrNumericEqual(oldOrbit, inOrbit)
                     if oldStart == inStart {
-                        // 开始时间逐秒一致、地面站与卫星均相同，仅圈次在边缘虚焦差 1 位
                         return nextIdx
                     }
-                    if orbitCompatible, isCloseSameMinute(oldStart, inStart) {
+                    if orbitCompatible, isCloseStartTime(oldStart, inStart) {
                         return nextIdx
                     }
                 }
@@ -534,13 +602,14 @@ public enum PassPlanBurstEngine: Sendable {
         var out = existing
         var conflicts: [String] = []
 
-        func mergeField(_ fieldLabel: String, _ a: String, _ b: String, isKeyField: Bool, isStation: Bool = false) -> String {
+        func mergeField(_ fieldLabel: String, _ a: String, _ b: String,
+                        isKeyField: Bool, normalizer: (String) -> String = normalizedToken) -> String {
             let ca = a.trimmingCharacters(in: .whitespacesAndNewlines)
             let cb = b.trimmingCharacters(in: .whitespacesAndNewlines)
             if ca.isEmpty { return cb }
             if cb.isEmpty { return ca }
-            let na = isStation ? normalizedStation(ca) : normalizedToken(ca)
-            let nb = isStation ? normalizedStation(cb) : normalizedToken(cb)
+            let na = normalizer(ca)
+            let nb = normalizer(cb)
             if tokensOrNumericEqual(na, nb) {
                 return cb.count > ca.count ? cb : ca
             }
@@ -552,14 +621,19 @@ public enum PassPlanBurstEngine: Sendable {
         }
 
         out.orbit = mergeField("圈次", existing.orbit, incoming.orbit, isKeyField: true)
-        out.satelliteID = mergeField("卫星ID", existing.satelliteID, incoming.satelliteID, isKeyField: true)
-        out.satellite = mergeField("卫星", existing.satellite, incoming.satellite, isKeyField: true)
-        out.station = mergeField("地面站", existing.station, incoming.station, isKeyField: true, isStation: true)
-        out.start = mergeField("数传开始时间", existing.start, incoming.start, isKeyField: true)
+        out.satelliteID = mergeField("卫星ID", existing.satelliteID, incoming.satelliteID,
+                                     isKeyField: true, normalizer: satelliteCompactKey)
+        out.satellite = mergeField("卫星", existing.satellite, incoming.satellite,
+                                   isKeyField: true, normalizer: satelliteCompactKey)
+        out.station = mergeField("地面站", existing.station, incoming.station,
+                                 isKeyField: true, normalizer: normalizedStationForDedup)
+        out.start = mergeField("数传开始时间", existing.start, incoming.start,
+                               isKeyField: true, normalizer: normalizedTimeKey)
         if tableKind == .spreadsheet {
             out.end = ""
         } else {
-            out.end = mergeField("数传结束时间", existing.end, incoming.end, isKeyField: true)
+            out.end = mergeField("数传结束时间", existing.end, incoming.end,
+                                 isKeyField: true, normalizer: normalizedTimeKey)
         }
         out.info = mergeField("数传信息", existing.info, incoming.info, isKeyField: false)
         out.status = mergeField("状态", existing.status, incoming.status, isKeyField: true)
@@ -601,13 +675,13 @@ public enum PassPlanBurstEngine: Sendable {
     }
 
     private static func satellitesMatch(_ a: PassPlanRow, _ b: PassPlanRow) -> Bool {
-        let idA = normalizedToken(a.satelliteID)
-        let idB = normalizedToken(b.satelliteID)
+        let idA = satelliteCompactKey(a.satelliteID)
+        let idB = satelliteCompactKey(b.satelliteID)
         if !idA.isEmpty && !idB.isEmpty {
             return tokensOrNumericEqual(idA, idB)
         }
-        let nameA = normalizedToken(a.satellite)
-        let nameB = normalizedToken(b.satellite)
+        let nameA = satelliteCompactKey(a.satellite)
+        let nameB = satelliteCompactKey(b.satellite)
         if !nameA.isEmpty && !nameB.isEmpty {
             return tokensOrNumericEqual(nameA, nameB)
         }
@@ -631,10 +705,127 @@ public enum PassPlanBurstEngine: Sendable {
         PassPlan.normalizedStationAlias(s).lowercased()
     }
 
+    /// 去重专用地面站归一化：统一全角、空白、破折号及下划线为 `-`，并移除末尾数字编号前导零（如 `喀什-01` → `喀什-1`）。
+    public static func normalizedStationForDedup(_ s: String) -> String {
+        let base = normalizedStation(s).replacingOccurrences(of: "_", with: "-")
+        guard !base.isEmpty else { return "" }
+        let chars = Array(base)
+        var split = chars.count
+        while split > 0, let ascii = chars[split - 1].asciiValue, (48...57).contains(ascii) {
+            split -= 1
+        }
+        guard split < chars.count else { return base }
+        let prefix = String(chars[..<split])
+        let digits = String(chars[split...])
+        let stripped = digits.drop(while: { $0 == "0" })
+        return prefix + (stripped.isEmpty ? "0" : String(stripped))
+    }
+
+    private static func trailingDigits(of s: String) -> String {
+        let chars = Array(s)
+        var split = chars.count
+        while split > 0, let ascii = chars[split - 1].asciiValue, (48...57).contains(ascii) {
+            split -= 1
+        }
+        return split < chars.count ? String(chars[split...]) : ""
+    }
+
+    /// 精确匹配，或（长度 ≥ 4、末尾数字编号一致、编辑距离 == 1）容忍长站名 OCR 单字错识（如 `航天驭星-喀什01` vs `航天取星-喀什01`）。
+    private static func stationsRoughlyMatch(_ a: String, _ b: String) -> Bool {
+        let na = normalizedStationForDedup(a)
+        let nb = normalizedStationForDedup(b)
+        guard !na.isEmpty, !nb.isEmpty else { return false }
+        if na == nb { return true }
+        guard na.count >= 4, nb.count >= 4 else { return false }
+        let digitsA = trailingDigits(of: na)
+        let digitsB = trailingDigits(of: nb)
+        if !digitsA.isEmpty || !digitsB.isEmpty {
+            guard digitsA == digitsB else { return false }
+        }
+        return editDistanceIsOne(Array(na), Array(nb))
+    }
+
+    private static func editDistanceIsOne(_ a: [Character], _ b: [Character]) -> Bool {
+        if a.count == b.count {
+            var diffs = 0
+            for (x, y) in zip(a, b) where x != y {
+                diffs += 1
+                if diffs > 1 { return false }
+            }
+            return diffs == 1
+        }
+        let shorter = a.count < b.count ? a : b
+        let longer = a.count < b.count ? b : a
+        guard longer.count == shorter.count + 1 else { return false }
+        var i = 0
+        var j = 0
+        var skipped = false
+        while i < shorter.count {
+            if shorter[i] == longer[j] {
+                i += 1
+            } else {
+                guard !skipped else { return false }
+                skipped = true
+            }
+            j += 1
+        }
+        return true
+    }
+
+    /// 卫星标识归一化：去除连字符与下划线（如 `JL1GF03D-01` == `JL1GF03D01`），严禁混淆 `0BO1` 与 `0B01`。
+    private static func satelliteCompactKey(_ s: String) -> String {
+        normalizedToken(s).filter { $0 != "-" && $0 != "_" }
+    }
+
+    /// 通道兼容性检查：不同通道（如 `通道1` vs `通道2`）绝不合并；同通道的单位/写法差异（如 `通道1:900M` vs `通道1:900Mbps`）兼容合并。
+    private static func channelsCompatible(_ a: String, _ b: String) -> Bool {
+        let na = normalizedToken(a)
+        let nb = normalizedToken(b)
+        if na.isEmpty || nb.isEmpty || na == nb { return true }
+        let markersA = channelMarkers(in: na)
+        let markersB = channelMarkers(in: nb)
+        if !markersA.isEmpty && !markersB.isEmpty {
+            return markersA == markersB
+        }
+        let ua = stripRateUnits(na)
+        let ub = stripRateUnits(nb)
+        if ua == ub { return true }
+        if markersA.isEmpty && markersB.isEmpty {
+            return ua.contains(ub) || ub.contains(ua)
+        }
+        return false
+    }
+
+    private static func channelMarkers(in normalized: String) -> Set<String> {
+        let pattern = #"通道\d+|信道\d+|ch\d+|[ab]通道|[左右]旋"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return [] }
+        let ns = normalized as NSString
+        var markers = Set<String>()
+        for match in regex.matches(in: normalized, range: NSRange(location: 0, length: ns.length)) {
+            markers.insert(ns.substring(with: match.range))
+        }
+        return markers
+    }
+
+    private static func stripRateUnits(_ s: String) -> String {
+        s.replacingOccurrences(of: #"(mbps|kbps|gbps|bps|mhz|ghz|m)"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "：", with: ":")
+    }
+
     private static func normalizedToken(_ s: String) -> String {
         let folded = s.folding(options: .widthInsensitive, locale: Locale(identifier: "en_US_POSIX"))
         let dashes = "-‐‑‒–—―−﹣－"
         return String(folded.filter { !$0.isWhitespace }.map { dashes.contains($0) ? "-" : $0 }).lowercased()
+    }
+
+    private static func normalizedNumericToken(_ s: String) -> String {
+        let t = normalizedToken(s)
+        guard !t.isEmpty,
+              t.unicodeScalars.allSatisfy({ (48...57).contains($0.value) }) else {
+            return t
+        }
+        let stripped = t.drop(while: { $0 == "0" })
+        return stripped.isEmpty ? "0" : String(stripped)
     }
 
     /// 精确相等，或双方均为纯数字时忽略前导零（如 JSON 整数 123 与字符串 "00123"）；含字母编号（如 0BO1 vs 0B01）严禁混淆。
@@ -653,6 +844,31 @@ public enum PassPlanBurstEngine: Sendable {
     private static func normalizedTimeKey(_ s: String) -> String {
         let norm = PassPlan.normalizedTime(s).trimmingCharacters(in: .whitespacesAndNewlines)
         return norm.isEmpty ? normalizedToken(s) : norm
+    }
+
+    private static func isCloseStartTime(_ a: String, _ b: String) -> Bool {
+        if isCloseSameMinute(a, b) { return true }
+        guard let da = parseStandardDate(a), let db = parseStandardDate(b) else { return false }
+        return abs(da.timeIntervalSince(db)) <= 5.0
+    }
+
+    private static func parseStandardDate(_ s: String) -> Date? {
+        guard s.count == 19 else { return nil }
+        let chars = Array(s)
+        guard chars[4] == "-", chars[7] == "-", chars[10] == " ", chars[13] == ":", chars[16] == ":" else {
+            return nil
+        }
+        guard let year = Int(String(chars[0..<4])),
+              let month = Int(String(chars[5..<7])),
+              let day = Int(String(chars[8..<10])),
+              let hour = Int(String(chars[11..<13])),
+              let minute = Int(String(chars[14..<16])),
+              let second = Int(String(chars[17..<19])) else {
+            return nil
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        return cal.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second))
     }
 
     private static func isCloseSameMinute(_ a: String, _ b: String) -> Bool {
