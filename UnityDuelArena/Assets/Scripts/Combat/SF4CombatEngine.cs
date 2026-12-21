@@ -1649,7 +1649,8 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                     || (koSequenceActive && !koIsTimeout && (koIsDoubleKo || (koWinnerIndex >= 0 && koWinnerIndex != i)));
                 bool frozenForFighter = IsFighterHitStopFrozen(i) || bladeClash20.IsClashBindActive;
                 fighters[i].SyncLocomotionAnimation(latestMoveX[i], isWinner, isLoser, 0f, 1f);
-                fighters[i].UpdateVisuals(FixedDt, 0f, frozenForFighter, 1f);
+                fighters[i].UpdateVisuals(FixedDt, 0f, frozenForFighter, 1f,
+                    landedCut: frozenForFighter && LandedWuCut(i));
                 fighters[i].ApplyPostAnimationPoseImmediate();
                 fighters[i].StepSecondaryClothImmediate(frozenForFighter ? 0f : FixedDt);
             }
@@ -1923,7 +1924,8 @@ actionBuffers[1].PushInput(aiIn, 2);
                     || (koSequenceActive && !koIsTimeout && (koIsDoubleKo || (koWinnerIndex >= 0 && koWinnerIndex != i)));
                 bool frozenForFighter = IsFighterHitStopFrozen(i) || bladeClash20.IsClashBindActive;
                 fighters[i].SyncLocomotionAnimation((hitFeel.IsIntroActive || koSequenceActive) ? 0 : latestMoveX[i], isWinner, isLoser, subframeTicks, animScale, unscaledDt);
-                fighters[i].UpdateVisuals(unscaledDt, shadowWorld ? 1f : 0f, frozenForFighter, animScale);
+                fighters[i].UpdateVisuals(unscaledDt, shadowWorld ? 1f : 0f, frozenForFighter, animScale,
+                    landedCut: frozenForFighter && LandedWuCut(i));
             }
 
             // Suppress HUD emit while prewarming so SwiftUI loading veil stays cleanly over prewarm quads!
@@ -2474,6 +2476,17 @@ p2Burnout = burnoutTicks[1] > 0,
                 && f.StunTicks == 0 && f.Health > 0 && !f.IsGrappleVictim
                 && f.CurrentMove == MoveId.ShogunDespotism && f.MoveAge >= 4 && f.MoveAge < 18
                 && (fighters[1-side].transform.position.x - f.transform.position.x) * f.Facing > 0f;
+        }
+
+        // The early-thaw attacker index is unset on a normal light cut.
+        // Use the actual hit confirm, shared by the runtime and fixed-tick
+        // renderer. A parry, blade crossing or blocked cut is not a hit here.
+        private bool LandedWuCut(int side)
+        {
+            var f = fighters[side];
+            return hitStopTicks > 0 && CourtActive && f.Hero == HeroId.WuYong &&
+                f.MoveConnected && f.MoveHitsLanded > 0 && !moveBlockedLast[side] &&
+                !f.IsGuarding && ActiveBlade(side);
         }
 
         private bool ActiveBlade(int side)

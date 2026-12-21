@@ -584,6 +584,7 @@ namespace BladeRift.SF4
         private bool hasPrevBladeSample;
         private float currentAnimSpeed = 1f;
         private bool hitStopFrozenNow;
+        private bool holdCutOnStop;
         private float tremorPhase;
         private float groundModelBaseY;
         private float statePulseTime;
@@ -2675,8 +2676,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             return Mathf.Atan2(backComp, upComp) * Mathf.Rad2Deg;
         }
 
-        public void UpdateVisuals(float dt, float shadowWorldBlend, bool hitStopFrozen, float animTimeScale)
+        public void UpdateVisuals(float dt, float shadowWorldBlend, bool hitStopFrozen, float animTimeScale,
+            bool landedCut = false)
         {
+            holdCutOnStop = hitStopFrozen && landedCut;
             bool enteringHitStop = hitStopFrozen && !wasHitStopFrozen;
             wasHitStopFrozen = hitStopFrozen;
             hitStopFrozenNow = hitStopFrozen;
@@ -3508,7 +3511,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
             else
             {
-                tremorWorldX = hitStopFrozenNow ? Mathf.Cos(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
+                // A planted cut already has a directional camera impulse.
+                // Alternating the entire model here moves both soles and pulls
+                // the tip away from its frozen trail. Keep explicit recoil above.
+                bool tremble = hitStopFrozenNow && (victimTremor || !holdCutOnStop);
+                tremorWorldX = tremble ? Mathf.Cos(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
             }
             float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
             float landDrop = (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim) ? physicsRig.LandingPelvisDropY : 0f;

@@ -745,6 +745,9 @@ namespace BladeRift.SF4.Editor
                     "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy,verticalIn,legacy,ward,precision,replyHits,breakCredit");
                 using var armLog=hero==HeroId.WuYong ? new StreamWriter(Path.Combine(dir,"ward.csv"),false) : null;
                 using var steel=armLog!=null ? new CourtSteel(f) : null;
+                using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
+                plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
+                    "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
                 armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot,"+
                     "move,age,start,active,total,face,phase,guardShoulder,tipShoulder,handShoulder,bladeUp,"+
                     "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
@@ -817,6 +820,25 @@ namespace BladeRift.SF4.Editor
                         var ground=cam.WorldToViewportPoint(f.transform.position);
                         var head=cam.WorldToViewportPoint(f.HeadTransform.position);
                         var enemyHead=cam.WorldToViewportPoint(g.HeadTransform.position);
+                        // Sample before any diagnostic camera reposition. World
+                        // positions distinguish foot sliding from lens motion.
+                        if (plant!=null && (key=="jab" || key=="heavy"))
+                        {
+                            f.SampleDisplayBlade(out _,out var point);
+                            var xy=cam.WorldToViewportPoint(point);
+                            string file="";
+                            if (defenseOnly && (key=="jab" ? tick>=6 && tick<=22 : tick>=17 && tick<=38))
+                            {
+                                file=$"plant_{key}_{(side>0?"R":"L")}_{tick:000}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
+                            }
+                            plant.WriteLine(string.Join(",",side,key,tick,f.MoveAge,engine.HitStopTicks,
+                                engine.IsFighterHitStopFrozen(0)?1:0,f.Health,g.Health,CourtPos(f.transform.position),
+                                CourtPos(f.FootLeftTransform.position),CourtPos(f.FootRightTransform.position),
+                                CourtNumber(f.GetLowestSoleWorldY()),CourtPos(hand.position),CourtPos(point),
+                                CourtPos(cam.transform.position),CourtNumber(xy.x),CourtNumber(xy.y),
+                                CourtPos(g.ChestTransform.position),file));
+                        }
                         int serial=h.Vfx.CourtContactCountForTest;
                         string kind=h.Vfx.CourtContactForTest;
                         Vector3 flash=serial>0 ? cam.WorldToViewportPoint(h.Vfx.CourtPointForTest) : Vector3.zero;
