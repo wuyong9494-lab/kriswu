@@ -635,8 +635,8 @@ namespace BladeRift.SF4
             {
                 case StageThemeId.BambooShrine:
                     // Warm Japanese amber stone lanterns cutting dramatically against cool blue moonlight!
-                    AddStagePointLight("SF4_LanternLight_L", new Vector3(-2.65f, 1.72f, 2.55f), new Color(1.00f, 0.58f, 0.18f), 4.6f, 7.6f);
-                    AddStagePointLight("SF4_LanternLight_R", new Vector3( 2.65f, 1.72f, 2.55f), new Color(1.00f, 0.58f, 0.18f), 4.6f, 7.6f);
+                    AddStagePointLight("SF4_LanternLight_L", new Vector3(-2.65f, 1.72f, 2.55f), new Color(1.00f, 0.51f, 0.14f), 6.2f, 7.6f);
+                    AddStagePointLight("SF4_LanternLight_R", new Vector3( 2.65f, 1.72f, 2.55f), new Color(1.00f, 0.51f, 0.14f), 6.2f, 7.6f);
                     break;
                 case StageThemeId.CrimsonCliff:
                     // Roaring war-camp braziers casting warm molten glow across basalt and steel!
@@ -1006,9 +1006,9 @@ namespace BladeRift.SF4
                 case StageThemeId.BambooShrine:
                     main.startLifetime = new ParticleSystem.MinMaxCurve(3.8f, 6.5f);
                     main.startSpeed = new ParticleSystem.MinMaxCurve(0.08f, 0.28f);
-                    main.startSize = new ParticleSystem.MinMaxCurve(0.045f, 0.095f);
-                    main.startColor = new Color(0.45f, 0.96f, 0.82f, 0.90f);
-                    hdrMatTint = new Color(2.1f, 2.3f, 2.1f, 1f);
+                    main.startSize = new ParticleSystem.MinMaxCurve(0.022f, 0.058f);
+                    main.startColor = new Color(1f, 0.78f, 0.37f, 0.72f);
+                    hdrMatTint = new Color(2.2f, 1.56f, 0.80f, 1f);
                     emission.rateOverTime = 22f;
                     vel.x = new ParticleSystem.MinMaxCurve(-0.24f, 0.24f);
                     vel.y = new ParticleSystem.MinMaxCurve(0.06f, 0.28f);
@@ -1044,7 +1044,7 @@ namespace BladeRift.SF4
                 default: // Sanctuary: sunlit golden dust motes + rising temple embers
                     main.startLifetime = new ParticleSystem.MinMaxCurve(3.6f, 6.2f);
                     main.startSpeed = new ParticleSystem.MinMaxCurve(0.08f, 0.28f);
-                    main.startSize = new ParticleSystem.MinMaxCurve(0.036f, 0.078f);
+                    main.startSize = new ParticleSystem.MinMaxCurve(0.023f, 0.052f);
                     main.startColor = new Color(1.00f, 0.66f, 0.28f, 0.80f);
                     hdrMatTint = new Color(2.6f, 1.85f, 1.15f, 1f);
                     emission.rateOverTime = 24f;

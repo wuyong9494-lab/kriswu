@@ -360,6 +360,13 @@ namespace BladeRift.SF4
         public static void ApplyTsushimaStageLighting(StageThemeId theme, Light sun, Camera cam)
         {
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            // Linear indirect light from lanterns or the open side of the court.
+            // Independent of the environment tint and of both fighters' facing.
+            Vector4 bounce = theme == StageThemeId.BambooShrine ? new Vector4(.40f,.185f,.072f,0f)
+                : theme == StageThemeId.CrimsonCliff ? new Vector4(.105f,.17f,.29f,0f)
+                : theme == StageThemeId.FrostBridge ? new Vector4(.25f,.145f,.077f,0f)
+                : new Vector4(.145f,.175f,.225f,0f);
+            Shader.SetGlobalVector("_DuelLaneBounce", bounce);
             if (sun != null)
             {
                 RenderSettings.sun = sun;
@@ -373,7 +380,7 @@ namespace BladeRift.SF4
                     if (sun != null)
                     {
                         sun.transform.rotation = Quaternion.Euler(36f, -36f, 0f);
-                        sun.color = new Color(0.80f, 0.92f, 1.00f);
+                        sun.color = new Color(0.90f, 0.94f, 1.00f);
                         sun.intensity = 1.68f;
                         sun.shadowStrength = 0.74f;
                     }

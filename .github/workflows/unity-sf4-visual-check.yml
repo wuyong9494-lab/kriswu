@@ -150,8 +150,8 @@ jobs:
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
           if [[ "$ENTRY" == CaptureLook ]]; then
-            test "$(wc -l <build/sf4-screenshots/framing.csv)" -eq 21
-            test "$(find build/sf4-screenshots -name 'look_*.png' | wc -l)" -eq 20
+            test "$(wc -l <build/sf4-screenshots/framing.csv)" -eq 29
+            test "$(find build/sf4-screenshots -name 'look_*.png' | wc -l)" -eq 28
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
             cat build/sf4-screenshots/framing.csv
             exit 0

@@ -118,6 +118,7 @@ namespace BladeRift.SF4.Editor
                         if(!h.HitFeel.IsTimeFrozen) break;
                     }
                     h.Engine.StepDeterministicFixedTick(a,b);
+                    h.HitFeel.FitFinalPoseForCapture();
                 }
                 void Begin(int side,float gap)
                 {
@@ -148,6 +149,19 @@ namespace BladeRift.SF4.Editor
                         Frame(side,"stance");
                         for(int t=0;t<32;t++) Step(new FighterInputState {guardHeld=true},default);
                         Frame(side,"guard");
+                        if (hero == HeroId.WuYong)
+                        {
+                            // Strike and follow-through are sampled at the high blade arcs
+                            // measured in the mirrored 60 Hz ward trace, including hit stop.
+                            Begin(side,1.62f);
+                            for(int t=0;t<=24;t++)
+                                Step(new FighterInputState {kickPressed=t==0,vertical=t==0?1:0},default);
+                            Frame(side,"rise");
+                            Begin(side,1.62f);
+                            for(int t=0;t<=60;t++)
+                                Step(new FighterInputState {weaponPressed=t==0,moveX=t==0?side:0},default);
+                            Frame(side,"return");
+                        }
                     }
                     Begin(1,1.54f);
                     int hp=g.Health;

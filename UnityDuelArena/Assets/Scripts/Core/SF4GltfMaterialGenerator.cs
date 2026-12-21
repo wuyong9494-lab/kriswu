@@ -89,6 +89,8 @@ namespace BladeRift.SF4
                 var unlitMat = new UnityEngine.Material(unlitShader) { name = matName };
                 Color baseCol = ReadSafeBaseColor(gltfMaterial.PbrMetallicRoughness);
                 unlitMat.SetColor(BaseColorId, baseCol);
+                if (!isHero && (lower.Contains("sky") || lower.Contains("panorama")) && unlitMat.HasProperty("_SkyBackdrop"))
+                    unlitMat.SetFloat("_SkyBackdrop", 1f);
                 if (gltfMaterial.PbrMetallicRoughness?.BaseColorTexture != null)
                 {
                     AssignTexture(unlitMat, BaseMapId, gltfMaterial.PbrMetallicRoughness.BaseColorTexture.index, gltf, applyST: true);

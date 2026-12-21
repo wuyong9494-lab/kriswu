@@ -127,7 +127,7 @@ namespace BladeRift.SF4
         private Light keySunLight;
         private float baseKeySunIntensity = 1.78f;
         private const float LobbyExposure = 0.06f; // DuelFighterLook.exposure
-        private const float StageSaturation = 10f;
+        private const float StageSaturation = 2f;
         private const float StageContrast = 8f;
         private float stageBaseExposure = -0.06f;
         private float smoothedLethalTension;
@@ -184,7 +184,7 @@ namespace BladeRift.SF4
 
             splitToning = profile.Add<SplitToning>(true);
             splitToning.shadows.Override(new Color(0.40f, 0.48f, 0.64f, 1f));
-            splitToning.highlights.Override(new Color(0.86f, 0.70f, 0.48f, 1f));
+            splitToning.highlights.Override(new Color(0.76f, 0.64f, 0.50f, 1f));
             splitToning.balance.Override(-4f);
 
             liftGammaGain = profile.Add<LiftGammaGain>(true);
@@ -226,17 +226,17 @@ namespace BladeRift.SF4
             {
                 case StageThemeId.BambooShrine:
                     stageBaseExposure = -0.08f;
-                    splitToning.shadows.Override(new Color(0.28f, 0.42f, 0.60f, 1f));
-                    splitToning.highlights.Override(new Color(0.80f, 0.76f, 0.62f, 1f));
+                    splitToning.shadows.Override(new Color(0.435f, 0.48f, 0.55f, 1f));
+                    splitToning.highlights.Override(new Color(0.71f, 0.63f, 0.51f, 1f));
                     splitToning.balance.Override(-12f);
-                    liftGammaGain.lift.Override(new Vector4(0.97f, 1.00f, 1.04f, 0.000f));
-                    liftGammaGain.gamma.Override(new Vector4(0.99f, 1.01f, 1.02f, 0.000f));
+                    liftGammaGain.lift.Override(new Vector4(1f, 1f, 1.012f, 0.000f));
+                    liftGammaGain.gamma.Override(new Vector4(1.02f, 1f, 1f, 0.000f));
                     liftGammaGain.gain.Override(new Vector4(0.98f, 1.01f, 1.03f, 0.000f));
                     break;
                 case StageThemeId.CrimsonCliff:
                     stageBaseExposure = -0.02f;
                     splitToning.shadows.Override(new Color(0.36f, 0.34f, 0.48f, 1f));
-                    splitToning.highlights.Override(new Color(0.92f, 0.68f, 0.44f, 1f));
+                    splitToning.highlights.Override(new Color(0.78f, 0.63f, 0.48f, 1f));
                     splitToning.balance.Override(2f);
                     liftGammaGain.lift.Override(new Vector4(1.00f, 0.99f, 1.02f, 0.000f));
                     liftGammaGain.gamma.Override(new Vector4(1.01f, 1.00f, 0.99f, 0.000f));
@@ -244,7 +244,7 @@ namespace BladeRift.SF4
                     break;
                 case StageThemeId.FrostBridge:
                     stageBaseExposure = -0.20f;
-                    splitToning.shadows.Override(new Color(0.32f, 0.44f, 0.62f, 1f));
+                    splitToning.shadows.Override(new Color(0.41f, 0.46f, 0.56f, 1f));
                     splitToning.highlights.Override(new Color(0.80f, 0.85f, 0.92f, 1f));
                     splitToning.balance.Override(-12f);
                     liftGammaGain.lift.Override(new Vector4(0.98f, 1.00f, 1.04f, 0.000f));
@@ -254,7 +254,7 @@ namespace BladeRift.SF4
                 default: // Sanctuary autumn golden hour (Goldilocks balanced Ghost of Tsushima contrast & warmth!)
                     stageBaseExposure = -0.06f;
                     splitToning.shadows.Override(new Color(0.40f, 0.48f, 0.64f, 1f));
-                    splitToning.highlights.Override(new Color(0.86f, 0.70f, 0.48f, 1f));
+                    splitToning.highlights.Override(new Color(0.76f, 0.64f, 0.50f, 1f));
                     splitToning.balance.Override(-4f);
                     liftGammaGain.lift.Override(new Vector4(0.99f, 1.00f, 1.02f, 0.000f));
                     liftGammaGain.gamma.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.000f));

@@ -64,6 +64,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         float _SF4GlobalWetFloor;
         float _SF4GlobalInkFlash;
         float4 _SF4GlobalWeatherTint;
+        float4 _DuelLaneBounce;
 
         // Shared byte-identical float32 UnityPerMaterial CBUFFER across all passes for 100% URP 14 SRP Batcher compatibility
         CBUFFER_START(UnityPerMaterial)
@@ -209,8 +210,8 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             {
                 // Stage meshes are authored behind the z=0 fighting lane. Bias
                 // their mip level with world depth so a dolly never changes focus.
-                half backdrop = (half)smoothstep(1.15, 5.8, IN.positionWS.z) * step(0.5h, (half)_IsStage);
-                half4 albedoTex = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv, backdrop * 1.15h) * (half4)_BaseColor;
+                half backdrop = (half)smoothstep(.75, 4.6, IN.positionWS.z) * step(0.5h, (half)_IsStage);
+                half4 albedoTex = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv, backdrop * 1.70h) * (half4)_BaseColor;
                 albedoTex.rgb *= IN.tint;
                 // Compile-time _ALPHATEST_ON preserves Apple Metal TBDR Hardware Early-Z (HSR) on 100% of opaque pixels!
                 #ifdef _ALPHATEST_ON
@@ -236,7 +237,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 geoN = (half3)SafeNormalize(lerp(vfaceN, geoN, preserveOutward));
 
                 // Always sample normal map & compute screen-space derivatives outside divergent control flow (Metal safety!)
-                half3 rawN = SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, IN.uv, backdrop * 1.4h).rgb * 2.0h - 1.0h;
+                half3 rawN = SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, IN.uv, backdrop * 1.85h).rgb * 2.0h - 1.0h;
                 rawN.y *= (half)_NormalYSign;
                 rawN.xy *= (half)_BumpScale;
                 rawN.z = max(0.05h, rawN.z);
@@ -364,7 +365,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 SurfaceData surf = (SurfaceData)0;
                 surf.albedo = albedo;
                 surf.metallic = saturate(metallic + armorScratch * 0.35h);
-                surf.smoothness = smoothness;
+                // Broad reflections in the distance prevent leaf cards and the
+                // tops of stone blocks from sparkling through the silhouette.
+                surf.smoothness = lerp(smoothness, min(smoothness,.26h), backdrop);
                 surf.occlusion = effHeroAO;
                 surf.emission = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, IN.uv).rgb * (half3)_EmissionColor.rgb;
                 surf.emission += albedo * half3(0.032h, 0.026h, 0.022h) * pureSkinMask;
@@ -386,6 +389,10 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // of the cloth instead of adding a flat grey shadow floor.
                 half3 fillBounce = albedo * (1.0h - metallic * .40h) * coolSkyFill *
                     (.18h + .62h * fillNdl) * effHeroAO * isHeroMask;
+                half bounceWeight = saturate(.48h - .42h * geoN.z + .18h * geoN.y);
+                half3 laneLight = (half3)_DuelLaneBounce.rgb * bounceWeight * effHeroAO * isHeroMask;
+                // Retain the red lacquer in moonlight and a cool shadow edge at sunset.
+                fillBounce += (albedo * (1.0h - .36h * metallic) + .016h * metalMask) * laneLight;
                 lit.rgb += fillBounce * lerp(1.0h, 0.42h, saturate((half)_SF4GlobalShadowWorld));
 
                 // Sculpted Ghost of Tsushima Skin SSS: warm reddish subsurface glow strictly along the shadowed light terminator!
@@ -476,8 +483,10 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // A wider camera must not wash out skin and armor in the playable lane.
                 half depthMask = (half)backdrop * nonEmissiveMask;
                 half wallLuma = dot(lit.rgb, half3(.2126h,.7152h,.0722h));
-                lit.rgb = lerp(lit.rgb, wallLuma.xxx, .24h * depthMask);
-                lit.rgb = lerp(lit.rgb, hazeCol, saturate(aerialMist * .73h + .085h) * depthMask);
+                lit.rgb = lerp(lit.rgb, wallLuma.xxx, .32h * depthMask);
+                // Compress bright scenery behind the lane without reducing lamp emission.
+                lit.rgb /= 1.0h + depthMask * (.19h + .65h * wallLuma);
+                lit.rgb = lerp(lit.rgb, hazeCol, saturate(aerialMist * .86h + .105h) * depthMask);
 
                 // ABD Signature Pillar B: Kurosawa Sumi-e Rice-Paper & Vermilion Ink Flash (`水墨朱砂一闪`)
                 // Transforms deflects, guard-breaks & deathblows into stark high-contrast monochrome woodblock + vermilion edge!
