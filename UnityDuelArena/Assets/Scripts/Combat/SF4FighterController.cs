@@ -417,8 +417,9 @@ namespace BladeRift.SF4
                 // Ease out through an interrupted swing. Re-sampling during hit
                 // stop always uses the socket origin, never the previous offset.
                 retraction = cross ? target : Mathf.MoveTowards(retraction,0f,15f*dt);
-                freeArm.localPosition = Quaternion.AngleAxis(23f*retraction,
-                    new Vector3(.67f,0f,-.74f)) * freeSocket;
+                // Sweep toward the trailing hip. A second, lateral component
+                // pushed the pauldron back in front of the grip on the near side.
+                freeArm.localPosition = Quaternion.AngleAxis(23f*retraction,Vector3.right) * freeSocket;
             }
 
             public void CarryClearance(SF4FighterController f, float dt, bool fastCounter, bool defending)
