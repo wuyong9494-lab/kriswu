@@ -339,7 +339,7 @@ namespace BladeRift.SF4
             // find the closest shoulder swing that clears the stone and keeps
             // the hand low on a descending carry. No changes to the grip,
             // elbow hinge, combat sockets, body root or the other arm.
-            public void CarryClearance(float dt)
+            public void CarryClearance(float dt, bool fastCounter)
             {
                 if (arm == null || hand == null || blade == null || fore == null) return;
                 // Guard outcomes, airborne attacks and the ragdoll hand-off can
@@ -356,7 +356,8 @@ namespace BladeRift.SF4
                 }
                 previousHand=hand.localRotation;
                 previousFore=fore.localRotation;
-                float limit = 43f * speed;
+                // A riposte has only five ticks to clear the parry pose.
+                float limit = (fastCounter ? 54f : 43f) * speed;
                 float permitted = 1f - Mathf.Cos(limit*.5f*Mathf.Deg2Rad);
                 Vector3 origin = arm.position;
                 Vector3 point = blade.TransformPoint(new Vector3(-.2541094f, -.003329f, -1.5455f));
@@ -1979,7 +1980,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         }
 
         // 瞬狱杀 per-beat sword swings: rising cut -> uppercut -> cross cut -> back cut -> finishing iaido
-        private static readonly string[] ShunGokuBeatClips = { "light1", "weapon_up", "light2", "weapon_back", "finisher" };
+        // Exit and entry swings must be neighbours. The old high-to-cross
+        // pair demanded a 177 degree upper-arm change inside one flash step.
+        private static readonly string[] ShunGokuBeatClips = { "shogun_despotism", "weapon_down", "light1", "weapon_forward", "finisher" };
         private static readonly string[] ShunGokuBeatFallbacks = { "light2", "light1", "light1", "light2", "heavy" };
 
         private void DriveShunGokuSatsuClip(float t)
@@ -3157,7 +3160,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 poseBlendElapsed += stepDt;
             }
 
-            float u = poseBlendDuration > 0.001f ? (poseBlendElapsed / poseBlendDuration) : 1f;
+            float duration = wuDisplay != null && RiposteArmed && CurrentMove == MoveId.Heavy
+                ? Mathf.Min(poseBlendDuration, 3f/60f) : poseBlendDuration;
+            float u = duration > 0.001f ? poseBlendElapsed / duration : 1f;
             if (u >= 1f)
             {
                 poseBlendActive = false;
@@ -3670,7 +3675,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 physicsRig.CaptureKinematicPose();
             }
 
-            if (!introPoseActive) wuDisplay?.CarryClearance(lastVisualDt);
+            if (!introPoseActive) wuDisplay?.CarryClearance(lastVisualDt, RiposteArmed && CurrentMove == MoveId.Heavy);
 
             // 6b. Post-pose combat 3D Weapon Blade Ribbon Trail (exact world-space blade tip after ground-clamp & recoil!)
             if (pendingCombatTrailStep && bladeTrail != null && !(introPoseActive && introTrailEnabled))
