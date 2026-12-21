@@ -117,9 +117,13 @@ namespace BladeRift.SF4.Editor
                     playerHero=hero, opponentHero=enemy, glbRootPath=assets, stageTheme=theme,
                     aiDifficulty=1, courtRules=true, enable20ClashBind=true
                 });
-                var target=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                // URP inherits the target's format for the camera colour buffer.
+                // Keep lighting and bloom in HDR until after the ACES pass.
+                var target=new RenderTexture(width,height,24,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear);
                 target.antiAliasing=2;
-                target.Create();
+                if (!target.Create()) throw new InvalidOperationException("Failed to create HDR camera target");
+                bool compare=Environment.GetEnvironmentVariable("LOOK_HDR_PAIR")=="1";
+                RenderTexture legacyTarget=null;
                 var pixels=new Texture2D(width,height,TextureFormat.RGB24,false);
                 int count=0;
                 void Step(FighterInputState a,FighterInputState b)
@@ -222,6 +226,16 @@ namespace BladeRift.SF4.Editor
                         finally { Shader.SetGlobalVector("_DuelLaneBounce",lane); }
                     }
                     SaveCourtFrame(h,Path.Combine(dir,shot),target,pixels,count++==0 && !pair,true);
+                    if (compare && (name=="stance" || name=="guard" || name=="contact"))
+                    {
+                        if (legacyTarget==null)
+                        {
+                            legacyTarget=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                            legacyTarget.antiAliasing=2;
+                            if (!legacyTarget.Create()) throw new InvalidOperationException("Failed to create control target");
+                        }
+                        SaveCourtFrame(h,Path.Combine(dir,"ldr_"+shot),legacyTarget,pixels,false,true);
+                    }
                     if (pair)
                     {
                         // Positions along the curved blade in the bound socket.
@@ -378,6 +392,11 @@ namespace BladeRift.SF4.Editor
                 finally
                 {
                     cam.targetTexture=null;
+                    if (legacyTarget!=null)
+                    {
+                        legacyTarget.Release();
+                        UnityEngine.Object.DestroyImmediate(legacyTarget);
+                    }
                     target.Release();
                     UnityEngine.Object.DestroyImmediate(target);
                     UnityEngine.Object.DestroyImmediate(pixels);
@@ -441,12 +460,22 @@ namespace BladeRift.SF4.Editor
             var cam=h.Cam;
             var active=RenderTexture.active;
             var previous=cam.targetTexture;
+            var previousWrite=GL.sRGBWrite;
+            RenderTexture display=null;
             try
             {
                 cam.targetTexture=target;
                 if(warmup) cam.Render();
                 cam.Render();
-                RenderTexture.active=target;
+                if (target.format==RenderTextureFormat.ARGBHalf)
+                {
+                    // Resolve into the same sRGB byte format used by PNG and JPG.
+                    display=RenderTexture.GetTemporary(target.width,target.height,0,
+                        RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                    GL.sRGBWrite=true;
+                    Graphics.Blit(target,display);
+                }
+                RenderTexture.active=display!=null ? display : target;
                 pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
                 pixels.Apply(false);
                 File.WriteAllBytes(path,png ? pixels.EncodeToPNG() : pixels.EncodeToJPG(83));
@@ -455,6 +484,8 @@ namespace BladeRift.SF4.Editor
             {
                 cam.targetTexture=previous;
                 RenderTexture.active=active;
+                GL.sRGBWrite=previousWrite;
+                if (display!=null) RenderTexture.ReleaseTemporary(display);
             }
         }
 

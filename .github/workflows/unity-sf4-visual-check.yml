@@ -79,6 +79,7 @@ jobs:
         # Leave time to retain the finished frames if the software renderer stalls.
         timeout-minutes: ${{ contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
         env:
+          LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
           LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
           LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || contains(github.event.head_commit.message, '[garden]') && 'Sanctuary,BambooShrine' || '' }}
           ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
@@ -92,6 +93,7 @@ jobs:
             -v "$PWD:/workspace" \
             -w /workspace \
             -e COURT_COMPACT=1 \
+            -e LOOK_HDR_PAIR="$LOOK_HDR_PAIR" \
             -e LOOK_WAKE="$LOOK_WAKE" \
             -e LOOK_STAGE="$LOOK_STAGE" \
             -e ENTRY="$ENTRY" \
