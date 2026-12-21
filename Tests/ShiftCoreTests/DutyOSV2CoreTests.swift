@@ -508,7 +508,49 @@ final class DutyOSV2CoreTests: XCTestCase {
         )
         XCTAssertEqual(skippedToday.map(\.id), ["task-deadline-2026-12-16"])
 
-        // 4. 校验 64 条系统通知红线（42 主提醒 + 7 过境 + 7 任务截止 + 3 系统提醒 = 59 <= 64）
+        // 4. 校验 64 条系统通知红线（40 主提醒 + 7 过境 + 7 任务截止 + 3 系统提醒 = 57 <= 64）
+        XCTAssertEqual(NotificationPlanner.maxPending, 40)
         XCTAssertLessThanOrEqual(NotificationPlanner.maxPending + 7 + 7 + 3, 64)
+    }
+
+    func testTaskDeadlineComponentsAndBoundary() {
+        let day = d(2026, 12, 21)
+        let deadline = ClockTime(hour: 17, minute: 20)
+
+        // 1. 即使传入佛历与指定时区，触发组件也固定为公历、保留时区且 second == 0
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let comps = NotificationPlanner.taskDeadlineComponents(for: day, at: deadline, calendar: buddhist)
+        XCTAssertEqual(comps.calendar?.identifier, .gregorian)
+        XCTAssertEqual(comps.timeZone?.identifier, "Asia/Shanghai")
+        XCTAssertEqual(comps.year, 2026)
+        XCTAssertEqual(comps.month, 12)
+        XCTAssertEqual(comps.day, 21)
+        XCTAssertEqual(comps.hour, 17)
+        XCTAssertEqual(comps.minute, 20)
+        XCTAssertEqual(comps.second, 0)
+
+        // 2. 1 秒边界：17:19:59 仍登记今天，17:20:00 整点跳过今天
+        let oneSecondBefore = cal.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 17, minute: 19, second: 59))!
+        let exactDeadline = cal.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 17, minute: 20, second: 0))!
+        let pending: [DayKey: [String]] = [day: ["核对遥测清单"], day.adding(days: 1, calendar: cal): ["明日待办"]]
+
+        let plannedBefore = NotificationPlanner.planTaskDeadlineReminders(
+            at: deadline,
+            pendingByDay: pending,
+            now: oneSecondBefore,
+            days: 7,
+            calendar: cal
+        )
+        XCTAssertEqual(plannedBefore.map(\.id), ["task-deadline-2026-12-21", "task-deadline-2026-12-22"])
+
+        let plannedExact = NotificationPlanner.planTaskDeadlineReminders(
+            at: deadline,
+            pendingByDay: pending,
+            now: exactDeadline,
+            days: 7,
+            calendar: cal
+        )
+        XCTAssertEqual(plannedExact.map(\.id), ["task-deadline-2026-12-22"])
     }
 }

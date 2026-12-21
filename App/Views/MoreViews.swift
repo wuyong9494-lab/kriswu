@@ -139,10 +139,36 @@ struct TaskChecklistCard: View {
                         }
                     }
                     if day == .today, !allDone, store.settings.taskDeadlineReminder, store.role != .manager {
-                        Label("未全部勾选将在每日 \(store.settings.taskDeadlineReminderTime.text) 自动提醒点击完成任务", systemImage: "bell.badge")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 2)
+                        let timeText = store.settings.taskDeadlineReminderTime.text
+                        let todayFire = day.date(calendar: .app,
+                                                 hour: store.settings.taskDeadlineReminderTime.hour,
+                                                 minute: store.settings.taskDeadlineReminderTime.minute)
+                        if store.isTaskDeadlineNotificationDenied {
+                            Label("通知权限已关闭，今日 \(timeText) 提醒不会弹出", systemImage: "bell.slash")
+                                .font(.caption2)
+                                .foregroundStyle(DS.Palette.warning)
+                                .padding(.top, 2)
+                        } else if let err = store.taskDeadlineLastError {
+                            Label("今日提醒登记异常：\(err)", systemImage: "exclamationmark.triangle")
+                                .font(.caption2)
+                                .foregroundStyle(DS.Palette.warning)
+                                .padding(.top, 2)
+                        } else if todayFire <= Date() {
+                            Label("已过今日 \(timeText) 提醒时间，请记得勾选完成", systemImage: "bell")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                        } else if store.taskDeadlineTodayTriggerDate != nil {
+                            Label("已登记今日 \(timeText) 自动提醒点击完成任务", systemImage: "bell.badge")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                        } else {
+                            Label("未全部勾选将在今日 \(timeText) 自动提醒点击完成任务", systemImage: "bell.badge")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                        }
                     }
                 }
             }

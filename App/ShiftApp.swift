@@ -70,6 +70,7 @@ struct ShiftApp: App {
                 WuMindStore.shared.flushSave()
                 WuMindAgentCoordinator.shared.saveToDisk()
                 if !AppAccountManager.shared.isExternalRestricted {
+                    store.flushPendingRemindersForBackground()
                     BackgroundRefresh.schedule(notBefore: store.nextBackgroundSync)
                     // 工作留痕的面容 ID 锁：退到后台就重新锁上
                     WorkLogStore.shared.unlocked = false
@@ -102,6 +103,8 @@ struct ShiftApp: App {
         let assertion = BackgroundAssertion()
         assertion.begin { store.cancelRunningSync() }
         defer { assertion.end() }
+        // 立刻核对/补登今日未完成任务提醒，不等后续网络同步
+        await store.scheduleTaskDeadlineReminder()
         // 到点的微信先发（几秒钟），再做费时的同步：和后台刷新一样，同步慢也不耽误微信
         await store.sendDueWeChatReminders()
         await store.refreshHolidaysIfNeeded()
@@ -1149,8 +1152,9 @@ enum ScreenCatalog {
 final class BackgroundAssertion {
     private var id = UIBackgroundTaskIdentifier.invalid
 
-    func begin(onExpire: @escaping @MainActor () -> Void) {
-        id = UIApplication.shared.beginBackgroundTask(withName: "foreground-sync") { [weak self] in
+    func begin(name: String = "foreground-sync", onExpire: @escaping @MainActor () -> Void) {
+        if id != .invalid { end() }
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             MainActor.assumeIsolated {
                 onExpire()
                 self?.end()

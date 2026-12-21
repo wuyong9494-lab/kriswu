@@ -40,10 +40,44 @@ extension AppStore {
         await NotificationService.schedulePlanReminder(at: time, sentDay: settings.passPlanSentDay)
     }
 
-    /// 每日未完成任务清单自动提醒（默认 17:20）：只为有待办且尚未全部勾选完成的日期登记，勾完即自动撤销。
+    /// 立即异步触发一次任务截止提醒重排（零防抖，串行合并并发触发源）。
+    func scheduleTaskDeadlineReminderNow() {
+        Task { @MainActor [weak self] in
+            await self?.scheduleTaskDeadlineReminder()
+        }
+    }
+
+    /// 每日未完成任务清单自动提醒（默认 17:20）：
+    /// 串行合并所有触发源（改时间、勾任务、同步、前台恢复），并持有后台任务保护，确保锁屏/切走前完成登记。
     func scheduleTaskDeadlineReminder() async {
+        guard !persistenceBlocked else { return }
+        taskDeadlineNeedsRerun = true
+        if let existing = taskDeadlineTask {
+            await existing.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            let assertion = BackgroundAssertion()
+            assertion.begin(name: "task-deadline-reminder") { [weak self] in
+                self?.taskDeadlineNeedsRerun = false
+            }
+            defer {
+                assertion.end()
+                self?.taskDeadlineTask = nil
+            }
+            while let self, self.taskDeadlineNeedsRerun {
+                self.taskDeadlineNeedsRerun = false
+                await self.performTaskDeadlineScheduleOnce()
+            }
+        }
+        taskDeadlineTask = task
+        await task.value
+    }
+
+    private func performTaskDeadlineScheduleOnce() async {
         guard settings.taskDeadlineReminder, !Self.isDemo, role != .manager else {
-            await NotificationService.scheduleTaskDeadlineReminders([])
+            let result = await NotificationService.scheduleTaskDeadlineReminders([], calendar: .app)
+            applyTaskDeadlineStatus(result)
             return
         }
         let today = DayKey.today
@@ -64,11 +98,58 @@ extension AppStore {
             days: 7,
             calendar: .app
         )
-        await NotificationService.scheduleTaskDeadlineReminders(planned, timeSensitive: settings.dutyTimeSensitive)
+        let result = await NotificationService.scheduleTaskDeadlineReminders(
+            planned,
+            timeSensitive: settings.dutyTimeSensitive,
+            calendar: .app
+        )
+        applyTaskDeadlineStatus(result)
+    }
+
+    /// 回读系统当前待触发的任务截止提醒状态（用于设置页/前台校验）。
+    func refreshTaskDeadlineStatus() async {
+        let result = await NotificationService.pendingTaskDeadlineStatus(calendar: .app)
+        applyTaskDeadlineStatus(result, preserveExistingErrorWhenEmpty: true)
+    }
+
+    /// App 进入后台时，立即冲刷尚未完成的防抖提醒重排与在途任务截止提醒，避免被系统提前挂起丢提醒。
+    func flushPendingRemindersForBackground() {
+        guard !Self.isDemo, !persistenceBlocked else { return }
+        let hasDebounce = debounceTask != nil
+        let hasRunning = taskDeadlineTask != nil || taskDeadlineNeedsRerun || rescheduleTask != nil
+        guard hasDebounce || hasRunning else { return }
+        if hasDebounce {
+            debounceTask?.cancel()
+            debounceTask = nil
+        }
+        backgroundFlushTask?.cancel()
+        backgroundFlushTask = Task { @MainActor [weak self] in
+            let assertion = BackgroundAssertion()
+            assertion.begin(name: "background-reminder-flush") { [weak self] in
+                self?.backgroundFlushTask?.cancel()
+            }
+            defer {
+                self?.backgroundFlushTask = nil
+                assertion.end()
+            }
+            if hasDebounce {
+                await self?.scheduleTaskDeadlineReminder()
+                await self?.schedulePlanReminder()
+                await self?.rescheduleNotifications()
+            } else {
+                await self?.taskDeadlineTask?.value
+                await self?.rescheduleTask?.value
+            }
+        }
     }
 
     func performReschedule() async {
         guard !persistenceBlocked else { return }
+        if !Self.isDemo {
+            applyPendingTaskToggles(notifyWidget: false, rescheduleTaskReminder: false)
+        }
+        // 最先登记今日未完成任务提醒，避免被慢速语音合成、日历同步或 64 条系统配额挤掉
+        await scheduleTaskDeadlineReminder()
         // 小组件、日历要用「下次遥测」：先在后台算好，下面直接取
         await warmRotation()
         if role == .manager {
@@ -107,7 +188,6 @@ extension AppStore {
         updateWidget()
         await scheduleMeetingReminder()
         await schedulePlanReminder()
-        await scheduleTaskDeadlineReminder()
         // TestFlight 版不需要 SideStore 续签提醒
         await NotificationService.scheduleSigningReminder(expiry: SigningInfo.isTestFlight ? nil : SigningInfo.expirationDate)
         // App 一直没机会运行（后台刷新被系统停掉）时，到点由系统弹出提醒
@@ -243,9 +323,9 @@ extension AppStore {
     }
 
     /// 小组件上勾过的任务批量合并进来（单次存盘、单次刷新小组件）
-    func applyPendingTaskToggles(notifyWidget: Bool = true) {
+    func applyPendingTaskToggles(notifyWidget: Bool = true, rescheduleTaskReminder: Bool = true) {
         let pending = PendingTaskToggles.takeAll()
         guard !pending.isEmpty else { return }
-        applyPendingTaskTogglesBatch(pending, notifyWidget: notifyWidget)
+        applyPendingTaskTogglesBatch(pending, notifyWidget: notifyWidget, rescheduleTaskReminder: rescheduleTaskReminder)
     }
 }
