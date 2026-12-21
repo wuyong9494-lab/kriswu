@@ -102,6 +102,7 @@ struct DuelHomeView: View {
             onDismiss: { dismiss() },
             onCycleSquadReserve: { cycleSquadReserve(slot: $0) },
             onStart: { start($0) },
+            onStartCourtTrial: startCourtTrial,
             onStartRiftTower: { startRiftTower() },
             onOpenNetworkEntry: openNetworkEntry,
             onStartCouch2P: startCouchTwoPlayer,
@@ -402,6 +403,32 @@ struct DuelHomeView: View {
                                        talents: [p0Talent, p1Talent],
                                        squadRosters: squads,
                                        stageTheme: resolvedStage) else { return }
+        presentLocalMatch(setup)
+    }
+
+    private func startCourtTrial(_ trial: DuelCourtTrial) {
+        // Always resolve the opponent and validate resources again after dismissing
+        // the picker. Trial rules never inherit a squad, tower, or remote session.
+        let remote = DuelRemoteOnlineService.shared
+        guard match == nil, !showingNetworkEntry, activeVersusSelectEntry == nil,
+              !showingOpeningRelicDraft, !showingAsyncDojoSheet, !showingHeroPreview, !showingTalentSheet,
+              !remote.isSearching, !remote.isConnected, !usesOriginalWeapons,
+              let base = roster.setup(hero: hero, preferredOpponent: opponentHero, difficulty: difficulty,
+                                      mode: .versus, matchFormat: .solo1v1, stageTheme: stageSelection.resolve()),
+              base.hero != base.opponentHero, base.supportsUnityArenaRenderer else { return }
+        let setup = DuelSetup(
+            hero: base.hero, difficulty: base.difficulty, mode: .versus, originalWeapons: false,
+            opponentHero: base.opponentHero, stageTheme: base.stageTheme,
+            roundsToWin: 1, courtTrial: trial
+        )
+        let eco = DuelEsportsEcosystemStore.shared
+        eco.activeDojoRivalId = nil
+        eco.p1AutoPilotLaunch = false
+        eco.ghostChallengeEnabled = false
+        presentLocalMatch(setup)
+    }
+
+    private func presentLocalMatch(_ setup: DuelSetup) {
         let selected = SelectedMatch(setup: setup, index: verifiedIndex?.reservingShowroomModel(for: setup.hero))
         releaseShowroomPreparation()
         match = selected
@@ -537,6 +564,7 @@ private struct DuelLobbySurfaceHostView: View {
     let onDismiss: () -> Void
     let onCycleSquadReserve: (Int) -> Void
     let onStart: (DuelGame.Mode) -> Void
+    let onStartCourtTrial: (DuelCourtTrial) -> Void
     let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
     let onStartCouch2P: () -> Void
@@ -575,6 +603,7 @@ private struct DuelLobbySurfaceHostView: View {
             onDismiss: onDismiss,
             onCycleSquadReserve: onCycleSquadReserve,
             onStart: onStart,
+            onStartCourtTrial: onStartCourtTrial,
             onStartRiftTower: onStartRiftTower,
             onOpenNetworkEntry: onOpenNetworkEntry,
             onStartCouch2P: onStartCouch2P,
@@ -661,6 +690,7 @@ private struct DuelLobbyViewportView: View {
     let onDismiss: () -> Void
     let onCycleSquadReserve: (Int) -> Void
     let onStart: (DuelGame.Mode) -> Void
+    let onStartCourtTrial: (DuelCourtTrial) -> Void
     let onStartRiftTower: () -> Void
     let onOpenNetworkEntry: () -> Void
     let onStartCouch2P: () -> Void
@@ -675,6 +705,7 @@ private struct DuelLobbyViewportView: View {
     @State private var section: CourtSection = .bout
     @State private var wantsVersus = false
     @State private var wantsPractice = false
+    @State private var pendingTrial: DuelCourtTrial?
     @Binding var detail: CourtDetail?
 
     private let ink = Color(red: 0.026, green: 0.066, blue: 0.076)
@@ -703,7 +734,10 @@ private struct DuelLobbyViewportView: View {
             .buttonStyle(.plain)
         }
         .sheet(item: $detail, onDismiss: {
-            if wantsPractice {
+            if let trial = pendingTrial {
+                pendingTrial = nil
+                if canStartCourtTrial { onStartCourtTrial(trial) }
+            } else if wantsPractice {
                 wantsPractice = false
                 if canStart { onStart(.practice) }
             } else if wantsVersus {
@@ -729,6 +763,16 @@ private struct DuelLobbyViewportView: View {
 
     @ViewBuilder private func detailView(_ page: CourtDetail) -> some View {
         switch page {
+        case .courtTrials:
+            CourtTrialSheet(
+                hero: hero, opponent: selectedOpponent, difficulty: difficulty,
+                difficultyName: difficultyName, stage: stageSelection, available: canStartCourtTrial,
+                dismiss: { detail = nil }, choose: { trial in
+                    guard canStartCourtTrial, pendingTrial == nil else { return }
+                    pendingTrial = trial
+                    detail = nil
+                }
+            )
         case .rules:
             CourtLesson(hero: hero, canPractice: canStart, dismiss: { detail = nil }, practice: {
                 wantsPractice = true
@@ -1120,9 +1164,24 @@ private struct DuelLobbyViewportView: View {
         .accessibilityIdentifier("duel.lobby.matchConfig")
     }
 
+    private var canStartCourtTrial: Bool {
+        isLobbyActive && canStart && !usesOriginalWeapons && selectedOpponent != hero
+            && !remote.isSearching && !remote.isConnected && DuelUnityRuntime.shared.shouldUseUnityRenderer
+    }
+
     @ViewBuilder private var trials: some View {
         let run = tower.activeRun
         let resume = run?.hero == hero && run?.isDefeated == false && run?.isCompleted == false
+        menuItem("问锋三试", "seal", id: "duel.lobby.courtTrials") { detail = .courtTrials }
+            .disabled(!canStartCourtTrial)
+            .accessibilityHint(canStartCourtTrial ? "任选一项单局试炼" : "需要启用 Unity 单人对战")
+        if !DuelUnityRuntime.shared.shouldUseUnityRenderer {
+            Text("问锋三试需启用 Unity 单人对战")
+                .font(.footnote)
+                .foregroundStyle(gold)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+        }
         menuItem(resume ? "续战第\(run?.currentFloor ?? 1)重" : "闯塔", "square.stack.3d.up",
                  id: "duel.lobby.riftTower", action: onStartRiftTower)
         menuItem("每日试炼", "sun.max", id: "duel.lobby.dailyRift") {
@@ -1204,8 +1263,120 @@ private enum CourtSection: String, CaseIterable {
 }
 
 private enum CourtDetail: String, Identifiable {
-    case rules, match, forge, settings, display
+    case rules, match, forge, settings, display, courtTrials
     var id: String { rawValue }
+}
+
+private struct CourtTrialSheet: View {
+    let hero: DuelGame.Hero
+    let opponent: DuelGame.Hero
+    let difficulty: DuelGame.Difficulty
+    let difficultyName: String
+    let stage: DuelStageSelection
+    let available: Bool
+    let dismiss: () -> Void
+    let choose: (DuelCourtTrial) -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private let ink = Color(red: 0.026, green: 0.066, blue: 0.076)
+    private let gold = Color(red: 0.95, green: 0.8, blue: 0.54)
+    private let paper = Color(red: 0.99, green: 0.95, blue: 0.84)
+    private let seals = "完成目标得一印，达标并获胜得二印，若还剩至少 60% 生命则得三印。"
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("\(hero.name)  对  \(opponent.name)（电脑）    ·    \(difficultyName)    ·    \(stage.title)")
+                        .font(.system(.subheadline, design: .serif).weight(.semibold))
+                        .foregroundStyle(gold)
+                        .accessibilityIdentifier("duel.trials.match")
+                    Text("单局定胜负，任选一试。\(seals)")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("duel.trials.scoring")
+                    VStack(spacing: 0) {
+                        ForEach(DuelCourtTrial.allCases) { trial in
+                            Divider().overlay(gold.opacity(0.35))
+                            trialButton(trial)
+                        }
+                        Divider().overlay(gold.opacity(0.35))
+                    }
+                    Text(available ? "个人最佳按武者与难度分别记录。" : "当前无法开启单人对局。")
+                        .font(.footnote).foregroundStyle(paper.opacity(0.77))
+                }
+                .frame(maxWidth: 700, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+            }
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(paper)
+            .background(ink.ignoresSafeArea())
+            .navigationTitle("问锋三试")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("返回", action: dismiss)
+                        .accessibilityIdentifier("duel.trials.close")
+                }
+            }
+        }
+        .tint(gold)
+        .preferredColorScheme(.dark)
+    }
+
+    private func trialButton(_ trial: DuelCourtTrial) -> some View {
+        let score = trial.best(hero: hero, difficulty: difficulty)
+        return Button {
+            choose(trial)
+        } label: {
+            HStack(spacing: 12) {
+                if !textSize.isAccessibilitySize {
+                    Image(systemName: trial.symbol)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(gold)
+                        .frame(width: 30)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(trial.title)
+                        .font(.system(.headline, design: .serif))
+                    Text(trial.task)
+                        .font(.subheadline)
+                        .foregroundStyle(paper.opacity(0.83))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if textSize.isAccessibilitySize { scoreLabel(score) }
+                }
+                Spacer(minLength: 0)
+                if !textSize.isAccessibilitySize { scoreLabel(score) }
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(gold)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!available)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(trial.title)，\(trial.task)")
+        .accessibilityValue("\(hero.name)，\(difficultyName)，个人最佳 \(score) 印，共三印")
+        .accessibilityHint("开始一局手动对战")
+        .accessibilityIdentifier("duel.trials.\(trial.rawValue)")
+    }
+
+    private func scoreLabel(_ score: Int) -> some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { index in
+                    Image(systemName: index < score ? "seal.fill" : "seal")
+                        .foregroundStyle(gold.opacity(index < score ? 1 : 0.5))
+                }
+            }
+            .font(.caption)
+            Text("最佳 \(score) 印").font(.caption.monospacedDigit()).foregroundStyle(gold)
+        }
+        .fixedSize()
+    }
 }
 
 private struct CourtMonogram: Shape {

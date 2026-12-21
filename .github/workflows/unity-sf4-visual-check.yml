@@ -175,6 +175,7 @@ jobs:
             build/sf4-screenshots/*.jpg
             build/sf4-screenshots/*.png
             build/sf4-screenshots/*.csv
+            build/sf4-screenshots/*.jsonl
           retention-days: 1
   standalone-lobby:
     if: "!contains(github.event.head_commit.message, '[unity-only]')"

@@ -229,6 +229,7 @@ if (modernSpTTL > 0) modernSpTTL--;
         private int counterHitsP1;
         private int parryCountP1;
         private int courtDeflects, courtBlocks, courtBreaks, courtCrossings;
+        private int courtPrecise, courtReplyHits;
         private readonly SF4CourtTempo[] tempo = new SF4CourtTempo[2];
         private int roundNumber = 1;
         private bool paused;
@@ -398,6 +399,8 @@ if (modernSpTTL > 0) modernSpTTL--;
         public int WinnerIndex => winnerIndex;
         public int[] Wins => wins;
 #if UNITY_EDITOR
+        public int PreciseForTest => courtPrecise;
+        public int ReplyHitsForTest => courtReplyHits;
         public int DeflectsForTest => courtDeflects;
         public int BlocksForTest => courtBlocks;
         public int BreaksForTest => courtBreaks;
@@ -541,6 +544,7 @@ if (modernSpTTL > 0) modernSpTTL--;
 
         public void SetP1AutoPilot(bool enabled)
         {
+            if (config.courtTrial && enabled) return;
             if (p1AutoPilotActive == enabled) return;
             p1AutoPilotActive = enabled;
             hudDirty = true;
@@ -673,6 +677,10 @@ if (modernSpTTL > 0) modernSpTTL--;
                     : (opp.transform.position + Vector3.up * 1.56f);
                 fighters[i].LookTarget = headPt;
                 fighters[i].HasLookTarget = true;
+                var self = fighters[i];
+                bool free = CourtActive && !AnyChoreographyActive && !koSequenceActive && !matchOver &&
+                    self.CanGiveGround && opp.CanGiveGround;
+                self.SetDisplayRoom(free ? opp.transform.position.x - self.transform.position.x : 0f);
             }
         }
 
@@ -771,7 +779,7 @@ if (modernSpTTL > 0) modernSpTTL--;
             maxComboP1 = 0;
             counterHitsP1 = 0;
             parryCountP1 = 0;
-            courtDeflects = courtBlocks = courtBreaks = courtCrossings = 0;
+            courtDeflects = courtBlocks = courtBreaks = courtCrossings = courtPrecise = courtReplyHits = 0;
             totalHitsP1 = 0;
             totalDamageP1 = 0;
             riftExecutionsP1 = 0;
@@ -893,7 +901,7 @@ if (modernSpTTL > 0) modernSpTTL--;
                 fighters[1]?.SetBeastPrewarmVisible(true, prewarmCam);
             }
 
-            p1AutoPilotActive = cfg.p1AutoPilot;
+            p1AutoPilotActive = cfg.p1AutoPilot && !cfg.courtTrial;
             p1SwordSoulGhost.LoadGhostCode(cfg.p1GhostProfilePacked > 0 ? cfg.p1GhostProfilePacked : 0x1A96A59E);
 
             if (!bridgeSubscribed && SF4NativeBridge.Instance != null)
@@ -1289,7 +1297,7 @@ private bool IsModernControls(int idx) => idx == 0 ? config.p1ModernControls : c
             maxComboP1 = 0;
             counterHitsP1 = 0;
             parryCountP1 = 0;
-            courtDeflects = courtBlocks = courtBreaks = courtCrossings = 0;
+            courtDeflects = courtBlocks = courtBreaks = courtCrossings = courtPrecise = courtReplyHits = 0;
             totalHitsP1 = 0;
             totalDamageP1 = 0;
             comboTrialShadowBurstDmg = 0;
@@ -2065,6 +2073,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 clashLocked = bladeClash20.P1Locked,
                 courtRules = CourtActive,
                 deflectP1 = courtDeflects, blockP1 = courtBlocks, breakP1 = courtBreaks,
+                precisionP1 = CourtActive ? courtPrecise : 0, replyHitsP1 = CourtActive ? courtReplyHits : 0,
                 replyP1 = CourtActive ? p1.RiposteWindowTicks : 0,
                 catchP1 = p1.CatchTicks,
                 catchCooldownP1 = p1.CatchCooldown,
@@ -2147,6 +2156,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 && a.p1HeroStacks == b.p1HeroStacks && a.p2HeroStacks == b.p2HeroStacks
                 && a.p1IaidoTier == b.p1IaidoTier && a.comboTrialStep == b.comboTrialStep
                 && a.p1TotalHits == b.p1TotalHits && a.p1TotalDamage == b.p1TotalDamage
+                && a.precisionP1 == b.precisionP1 && a.replyHitsP1 == b.replyHitsP1
                 && a.deflectP1 == b.deflectP1 && a.blockP1 == b.blockP1 && a.breakP1 == b.breakP1 && a.replyP1 == b.replyP1
                 && a.courtRules == b.courtRules && a.catchP1 == b.catchP1 && a.catchCooldownP1 == b.catchCooldownP1
                 && a.clashBindTicks == b.clashBindTicks && a.clashLocked == b.clashLocked
@@ -6018,6 +6028,7 @@ return;
             {
                 parryCountP1++;
                 courtDeflects++;
+                if (!assisted && !p1AutoPilotActive) ++courtPrecise;
                 if (broken) courtBreaks++;
             }
             def.CatchTicks = def.ParryWindowTicks = def.ParryCooldownTicks = 0;
@@ -6744,6 +6755,10 @@ if (cornerWallSplat) breaksBlockNow = true;
             bool triggerRiftExecution = !CourtActive && !armorAbsorbed && !data.IsThrow && !data.isPhase2Ultimate
                 && (atk.RiposteArmed
                     || (def.DizzyTicks > 0 && (heavy || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isShadowSkill)));
+            // Count a landed response only after HP is actually removed.
+            // A two-hit staff follow-up earns one credit, even on hit stop.
+            bool newReplyContact = CourtActive && atkIdx == 0 && atk.CourtReply && !atk.ReplyLanded
+                && !p1AutoPilotActive && def.Health > 0;
             if (CourtActive)
             {
                 tempo[defIdx].Pressure();
@@ -6913,6 +6928,7 @@ if (cornerWallSplat) breaksBlockNow = true;
             float wuWeight = wuBlade ? Mathf.Clamp01((finalDmg - 120f) / 500f
                 + (heavy || counterHit || isCrit ? 0.20f : 0f)) * (isFinalHitOfMove ? 1f : 0.55f) : 0f;
             def.Health = Mathf.Max(0, def.Health - finalDmg);
+            if (newReplyContact && finalDmg > 0) { ++courtReplyHits; hudDirty = true; }
 
             bool willTriggerImpaleFlip = !CourtActive && !suppressChoreo && !armorAbsorbed && atk.Health > 0 && def.Health > 0
                 && atk.Hero == HeroId.WuYong
@@ -7808,7 +7824,14 @@ if (cornerWallSplat) breaksBlockNow = true;
                 // Double KO / Draw: grant both a round unless both would reach targetWins (in which case play Final Tiebreaker Round!)
                 if (bothOnMatchPoint)
                 {
-                    roundNumber++;
+                    // A drawn trial is replayed from zero. Never combine two
+                    // rounds of manual inputs for a single-round objective.
+                    if (CourtActive && config.courtTrial)
+                    {
+                        roundNumber = 1;
+                        courtDeflects = courtBlocks = courtBreaks = courtCrossings = courtPrecise = courtReplyHits = 0;
+                    }
+                    else roundNumber++;
                     roundGongPlayed = false;
                     ResetRoundPositions(resetForms: false);
                     hitFeel?.StartRoundIntro(roundNumber);
@@ -8678,6 +8701,8 @@ if (cornerWallSplat) breaksBlockNow = true;
                 frame = simTickCount,
                 tempoP1 = tempo[0], tempoP2 = tempo[1],
                 planP1 = courtPlan[0], planP2 = courtPlan[1],
+                deflections = courtDeflects, blocks = courtBlocks, breaks = courtBreaks,
+                crossings = courtCrossings, precise = courtPrecise, replyHits = courtReplyHits,
                 armedP1 = neutralDeflectArmed[0], armedP2 = neutralDeflectArmed[1],
                 roundNumber = roundNumber,
                 roundTimerTicks = roundTimerTicks,
@@ -8693,6 +8718,9 @@ if (cornerWallSplat) breaksBlockNow = true;
         public void RestoreDeterministicSnapshot(in SF4SimSnapshot snapshot)
         {
             simTickCount = snapshot.frame;
+            courtDeflects = snapshot.deflections; courtBlocks = snapshot.blocks;
+            courtBreaks = snapshot.breaks; courtCrossings = snapshot.crossings;
+            courtPrecise = snapshot.precise; courtReplyHits = snapshot.replyHits;
             courtPlan[0] = snapshot.planP1; courtPlan[1] = snapshot.planP2;
             tempo[0] = snapshot.tempoP1; tempo[1] = snapshot.tempoP2;
             neutralDeflectArmed[0] = snapshot.armedP1; neutralDeflectArmed[1] = snapshot.armedP2;

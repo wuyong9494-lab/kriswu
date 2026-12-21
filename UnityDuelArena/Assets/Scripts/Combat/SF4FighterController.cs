@@ -1037,8 +1037,34 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
         }
 
+        // The attack clips already advance the hips. At point-blank range,
+        // give both silhouettes space before grounding the feet. Keep the
+        // authoritative roots and weapon sweeps in simulation coordinates.
+        private float roomTarget, roomX;
+        private Vector3 roomLocal;
+        internal bool CanGiveGround => !IsGrappleVictim && !introPoseActive && KnockdownTicks == 0 &&
+            transform.position.y < .05f && CurrentMove != MoveId.RollForward && CurrentMove != MoveId.RollBack &&
+            CurrentMove != MoveId.ThrowForward && CurrentMove != MoveId.ThrowBack;
+        internal void SetDisplayRoom(float dx)
+        {
+            float pressure = Mathf.InverseLerp(1.56f, .92f, Mathf.Abs(dx));
+            float reach = Hero == HeroId.LiuQuanwei ? .070f : Hero == HeroId.WuYong ? .115f :
+                Hero == HeroId.SunDeng ? .155f : .140f;
+            roomTarget = dx == 0f ? 0f : -Mathf.Sign(dx) * reach * Mathf.SmoothStep(0f, 1f, pressure);
+        }
+#if UNITY_EDITOR
+        public float DisplayRoomForTest => roomX;
+#endif
+        private void RemoveDisplayRoom()
+        {
+            if (roomLocal.sqrMagnitude > 0f && modelRoot != null) modelRoot.localPosition -= roomLocal;
+            roomLocal = Vector3.zero;
+        }
+
         public void SnapSimPosition(Vector3 pos)
         {
+            RemoveDisplayRoom();
+            roomX = roomTarget = 0f;
             transform.position = pos;
             prevSimPos = pos;
             simPos = pos;
@@ -1079,6 +1105,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         public void RestoreSimPosition()
         {
+            RemoveDisplayRoom();
             if (renderInterpolatedThisFrame && hasSimPos)
             {
                 transform.position = simPos;
@@ -3455,6 +3482,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
             float landDrop = (!introPoseActive && !isDownOrDefeated && !IsGrappleVictim) ? physicsRig.LandingPelvisDropY : 0f;
             Vector3 mPos = new Vector3(jitterLocalX, groundModelBaseY + landDrop + jitterY, tremorLocalZ);
+            if (IsGrappleVictim || introPoseActive) roomX = 0f;
+            else if (!hitStopFrozenNow)
+                roomX = Mathf.MoveTowards(roomX, roomTarget, 1.25f * Mathf.Clamp(lastVisualDt, 0f, .034f));
+            roomLocal = transform.InverseTransformVector(Vector3.right * roomX);
+            mPos += roomLocal;
             modelRoot.localPosition = mPos;
 
             if (IsGrappleVictim)

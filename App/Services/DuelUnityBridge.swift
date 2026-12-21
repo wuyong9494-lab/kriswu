@@ -48,6 +48,7 @@ var localPlayerSeat: Int = 0
     var ghostProfilePacked: Int = 0
     var enable20ClashBind: Bool = true
     let courtRules: Bool
+    let courtTrial: Bool
     var forgeSteelIdx: Int = 0
     var forgeTrailIdx: Int = 0
     var forgeChimeIdx: Int = 0
@@ -90,47 +91,49 @@ var localPlayerSeat: Int = 0
         p1HideHeadgear: Bool = false,
         p2HideHeadgear: Bool = false
     ) {
+        let trial = setup.courtTrial != nil
+        self.courtTrial = trial
         self.playerHero = Self.unityHeroIndex(setup.hero)
         self.opponentHero = Self.unityHeroIndex(setup.opponentHero)
         self.stageTheme = Self.unityStageIndex(setup.stageTheme)
         self.aiDifficulty = Self.unityDifficultyIndex(setup.difficulty)
         self.tvCast60Mode = tvCast60Mode
         self.glbRootPath = Bundle.main.resourceURL?.path ?? ""
-        self.p1TalentPacked = Int(setup.talents.indices.contains(0) ? setup.talents[0].packedByte : 0)
-        self.p2TalentPacked = Int(setup.talents.indices.contains(1) ? setup.talents[1].packedByte : 0)
-        self.riftFloor = setup.towerFloor?.floor ?? 0
-        self.riftBoss = setup.towerFloor?.isBoss ?? false
-        self.enemyHealthBps = setup.enemyHealthBps
-        self.enemyDamageBps = setup.enemyDamageBps
-        self.riftModifierMask = Self.computeRiftModifierMask(setup: setup) | extraRiftModifierMask
+        self.p1TalentPacked = trial ? 0 : (Int(setup.talents.indices.contains(0) ? setup.talents[0].packedByte : 0))
+        self.p2TalentPacked = trial ? 0 : (Int(setup.talents.indices.contains(1) ? setup.talents[1].packedByte : 0))
+        self.riftFloor = trial ? 0 : (setup.towerFloor?.floor ?? 0)
+        self.riftBoss = trial ? false : (setup.towerFloor?.isBoss ?? false)
+        self.enemyHealthBps = trial ? 10000 : setup.enemyHealthBps
+        self.enemyDamageBps = trial ? 10000 : setup.enemyDamageBps
+        self.riftModifierMask = trial ? 0 : (Self.computeRiftModifierMask(setup: setup) | extraRiftModifierMask)
         self.practiceMode = setup.mode == .practice
         self.tutorialMode = setup.mode == .tutorial
         self.practiceDummyMode = Int((setup.mode == .practice && setup.usesCourtRules ? DuelPracticeDummyMode.counterAttack : practiceDummyMode).rawValue)
         self.showFrameAdvantage = showFrameAdvantage || setup.mode == .practice
         self.comboTrialId = setup.mode == .practice && !setup.usesCourtRules ? max(1, comboTrialId) : 0
         self.roundsToWin = setup.roundsToWin
-        self.initialPlayerHealthRatioBps = setup.initialPlayerHealthRatioBps
-        self.playerRelicMask = Self.computePlayerRelicMask(setup.playerRelics)
+        self.initialPlayerHealthRatioBps = trial ? 10000 : setup.initialPlayerHealthRatioBps
+        self.playerRelicMask = trial ? 0 : (Self.computePlayerRelicMask(setup.playerRelics))
         self.p1ModernControls = p1ModernControls
         self.p2ModernControls = p2ModernControls
-        self.p2ControlMode = p2ControlMode
-        self.localPlayerSeat = localPlayerSeat
-        self.p1Variant20 = p1Variant20
-        self.p2Variant20 = p2Variant20
-        self.ghostAiEnabled = ghostAiEnabled
-        self.ghostProfilePacked = ghostProfilePacked
-        self.enable20ClashBind = enable20ClashBind
-        self.courtRules = setup.usesCourtRules && enable20ClashBind
+        self.p2ControlMode = trial ? 0 : p2ControlMode
+        self.localPlayerSeat = trial ? 0 : localPlayerSeat
+        self.p1Variant20 = trial ? 0 : p1Variant20
+        self.p2Variant20 = trial ? 0 : p2Variant20
+        self.ghostAiEnabled = !trial && ghostAiEnabled
+        self.ghostProfilePacked = trial ? 0 : ghostProfilePacked
+        self.enable20ClashBind = trial || enable20ClashBind
+        self.courtRules = setup.usesCourtRules && (trial || enable20ClashBind)
         self.forgeSteelIdx = forgeSteelIdx
         self.forgeTrailIdx = forgeTrailIdx
         self.forgeChimeIdx = forgeChimeIdx
         self.masterTrialStage = setup.usesCourtRules ? 0 : masterTrialStage
         self.proMotion120 = proMotion120
-        self.standoffEnabled = standoffEnabled ?? (setup.towerFloor?.isBoss ?? false)
-        self.p1AutoPilot = p1AutoPilot
-        self.p1GhostProfilePacked = p1GhostProfilePacked
-        self.p1MetaDamageBps = p1MetaDamageBps
-        self.p1MetaGuardBps = p1MetaGuardBps
+        self.standoffEnabled = trial ? false : (standoffEnabled ?? (setup.towerFloor?.isBoss ?? false))
+        self.p1AutoPilot = !trial && p1AutoPilot
+        self.p1GhostProfilePacked = trial ? 0 : p1GhostProfilePacked
+        self.p1MetaDamageBps = trial ? 10000 : p1MetaDamageBps
+        self.p1MetaGuardBps = trial ? 10000 : p1MetaGuardBps
         self.p1HideHeadgear = p1HideHeadgear
         self.p2HideHeadgear = p2HideHeadgear
     }
@@ -343,6 +346,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     var clashWinsP1 = 0
     var clashWinsP2 = 0
     var clashLocked = false
+    var precisionP1 = 0
+    var replyHitsP1 = 0
     var deflectP1 = 0
     var blockP1 = 0
     var breakP1 = 0
@@ -498,7 +503,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case p1TotalHits, p1TotalDamage
         case p1Burnout, p2Burnout, p1VenomGreyHp, p2VenomGreyHp, p1Modern, p2Modern, p2ControlMode, p1PosX, p2PosX
         case clashBindTicks, clashWinsP1, clashWinsP2, clashLocked, p1StyleGrade, p1StylePoints, p1GhostPacked, p1WarriorOptId, p2WarriorOptId
-        case deflectP1, blockP1, breakP1, replyP1, catchP1, catchCooldownP1, courtRules
+        case precisionP1, replyHitsP1, deflectP1, blockP1, breakP1, replyP1, catchP1, catchCooldownP1, courtRules
         case p1FrameRibbon, p2FrameRibbon
         case masterTrialStage, masterTrialProgress, masterTrialTarget, masterTrialClearedMask
         case weatherAct, riftExecutions, whiffPunishes, sweetspotHits, tutorialBeat
@@ -575,6 +580,8 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         clashWinsP1 = try c.decodeIfPresent(Int.self, forKey: .clashWinsP1) ?? 0
         clashWinsP2 = try c.decodeIfPresent(Int.self, forKey: .clashWinsP2) ?? 0
         clashLocked = try c.decodeIfPresent(Bool.self, forKey: .clashLocked) ?? false
+        precisionP1 = try c.decodeIfPresent(Int.self, forKey: .precisionP1) ?? 0
+        replyHitsP1 = try c.decodeIfPresent(Int.self, forKey: .replyHitsP1) ?? 0
         deflectP1 = try c.decodeIfPresent(Int.self, forKey: .deflectP1) ?? 0
         blockP1 = try c.decodeIfPresent(Int.self, forKey: .blockP1) ?? 0
         breakP1 = try c.decodeIfPresent(Int.self, forKey: .breakP1) ?? 0
@@ -608,6 +615,37 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     }
 }
 
+// Unity can deliver its winner callback before the last HUD packet. Only a
+// fresh match with a complete final score can award a trial result.
+private struct CourtTrialAttempt {
+    private var started = false
+    private var invalid = false
+
+    mutating func accept(_ hud: DuelUnityHudSnapshot) -> Bool {
+        if !started {
+            // Reject trailing victory packets when the player immediately retries.
+            guard !hud.matchOver, hud.roundNumber == 1, hud.p1Wins == 0, hud.p2Wins == 0,
+                  hud.precisionP1 == 0, hud.replyHitsP1 == 0, hud.breakP1 == 0 else { return false }
+            started = true
+        }
+        if hud.p1AutoPilotActive || hud.p2ControlMode != 0 || !hud.courtRules ||
+            hud.standoffActive || hud.masterTrialStage != 0 {
+            invalid = true
+        }
+        return true
+    }
+
+    func canScore(_ hud: DuelUnityHudSnapshot, setup: DuelSetup) -> Bool {
+        guard started, !invalid, setup.courtTrial != nil, setup.mode == .versus,
+              setup.usesCourtRules, setup.p2ControlMode == 0, setup.localPlayerSeat == 0,
+              setup.towerFloor == nil, hud.courtRules, !hud.p1AutoPilotActive, hud.p2ControlMode == 0,
+              hud.matchOver, hud.roundNumber == 1, hud.p1MaxHp > 0, hud.p2MaxHp > 0,
+              hud.winnerIndex == 0 || hud.winnerIndex == 1 else { return false }
+        let wins = hud.winnerIndex == 0 ? hud.p1Wins : hud.p2Wins
+        return wins > 0 && wins == setup.roundsToWin
+    }
+}
+
 /// Manages optional Unity-as-a-Library (`UnityFramework.xcframework`) runtime lifecycle.
 /// When `UnityFramework` is not embedded (e.g. standard SceneKit CI builds), `isFrameworkAvailable`
 /// returns `false` and the app seamlessly runs the native SceneKit engine with zero overhead.
@@ -636,6 +674,11 @@ final class DuelUnityRuntime: ObservableObject {
     private var matchEpoch: Int = 0
     private var recordedOutcomeEpoch: Int = -1
     private var activeSetup: DuelSetup?
+    private var trialAttempt = CourtTrialAttempt()
+    fileprivate var trialScored: Bool {
+        guard let setup = activeSetup, let hud = latestHud else { return false }
+        return trialAttempt.canScore(hud, setup: setup)
+    }
     private var pendingLaunchPayload: DuelUnityLaunchPayload?
     private var coldBootRetryTask: Task<Void, Never>?
     private var lastSentInputWire: String?
@@ -933,6 +976,10 @@ final class DuelUnityRuntime: ObservableObject {
         let dailyModMask = (isTowerRun && tower.activeRun?.isDailyChallenge == true)
             ? DuelRiftTower.dailyChallenge().modifierMask
             : 0
+        if setup.courtTrial != nil {
+            pendingP2ControlMode = 0
+            pendingLocalSeat = 0
+        }
         let payload = DuelUnityLaunchPayload(
             setup: setup,
             tvCast60Mode: tvCast60Mode,
@@ -964,6 +1011,7 @@ final class DuelUnityRuntime: ObservableObject {
         matchEpoch &+= 1
         let epoch = matchEpoch
         recordedOutcomeEpoch = -1
+        trialAttempt = CourtTrialAttempt()
         activeSetup = setup
         coldBootRetryTask?.cancel()
         coldBootRetryTask = nil
@@ -1068,7 +1116,7 @@ final class DuelUnityRuntime: ObservableObject {
         resetPositions: Bool = false,
         toggleBeastForm: Bool = false
     ) {
-        guard isArenaMounted else { return }
+        guard activeSetup?.courtTrial == nil, isArenaMounted else { return }
         let payload = PracticeOptionsPayload(
             dummyMode: Int(dummyMode.rawValue),
             fillShadow: fillShadow,
@@ -1104,7 +1152,7 @@ final class DuelUnityRuntime: ObservableObject {
     private var remoteSyncTickCounter: Int = 0
 
     func pushP2Input(_ input: DuelUnityInputPayload) {
-        guard isArenaMounted, !isMatchPaused else { return }
+        guard activeSetup?.courtTrial == nil, isArenaMounted, !isMatchPaused else { return }
         let wire = input.compactWireString
         if !input.hasOneShotButtons && wire == lastSentP2InputWire { return }
         lastSentP2InputWire = wire
@@ -1112,23 +1160,24 @@ final class DuelUnityRuntime: ObservableObject {
     }
 
     func pushRawWire(_ wire: String, seat: Int) {
-        guard isArenaMounted, !isMatchPaused else { return }
+        guard activeSetup?.courtTrial == nil, isArenaMounted, !isMatchPaused else { return }
         sendMessage(object: "SF4NativeBridge", method: seat == 0 ? "PushInputJson" : "PushP2InputJson", message: wire)
     }
 
     func syncControlModeToUnity(p2Mode: Int? = nil) {
         let p1Mod = DuelControlPreferences.shared.controlStyle == .modern ? 1 : 0
         let p2Mod = DuelControlPreferences.shared.p2ControlStyle == .modern ? 1 : 0
-        let mode = p2Mode ?? pendingP2ControlMode
+        let mode = activeSetup?.courtTrial == nil ? (p2Mode ?? pendingP2ControlMode) : 0
         sendMessage(object: "SF4NativeBridge", method: "SetControlModeJson", message: "\(p1Mod),\(p2Mod),\(mode)")
     }
 
     func sendNextGen20Command(_ cmd: String) {
+        guard activeSetup?.courtTrial == nil else { return }
         sendMessage(object: "SF4NativeBridge", method: "SetControlModeJson", message: cmd)
     }
 
     func setP1AutoPilot(_ enabled: Bool) {
-        guard isArenaMounted else { return }
+        guard isArenaMounted, !enabled || activeSetup?.courtTrial == nil else { return }
         sendMessage(object: "SF4NativeBridge", method: "SetP1AutoPilot", message: enabled ? "1" : "0")
     }
 
@@ -1138,7 +1187,7 @@ final class DuelUnityRuntime: ObservableObject {
     }
 
     func pushRemoteSyncAnchor(_ anchor: String) {
-        guard isArenaMounted else { return }
+        guard activeSetup?.courtTrial == nil, isArenaMounted else { return }
         sendMessage(object: "SF4NativeBridge", method: "PushRemoteSyncAnchor", message: anchor)
     }
 
@@ -1173,6 +1222,7 @@ final class DuelUnityRuntime: ObservableObject {
         guard isArenaMounted else { return }
         matchEpoch &+= 1
         recordedOutcomeEpoch = -1
+        trialAttempt = CourtTrialAttempt()
         latestHud = nil
         lastMatchWinnerIndex = nil
         isMatchPaused = false
@@ -1262,10 +1312,13 @@ final class DuelUnityRuntime: ObservableObject {
         pendingLaunchPayload = nil
         coldBootRetryTask?.cancel()
         coldBootRetryTask = nil
+        if activeSetup?.courtTrial != nil {
+            guard recordedOutcomeEpoch != matchEpoch, trialAttempt.accept(snapshot) else { return }
+        }
         if latestHud != snapshot {
             latestHud = snapshot
         }
-        if pendingP2ControlMode == 2 && pendingLocalSeat == 0 {
+        if activeSetup?.courtTrial == nil && pendingP2ControlMode == 2 && pendingLocalSeat == 0 {
             remoteSyncTickCounter += 1
             if remoteSyncTickCounter >= 4 {
                 remoteSyncTickCounter = 0
@@ -1320,6 +1373,7 @@ final class DuelUnityRuntime: ObservableObject {
         }
         // Unified single off-main-thread CoreHaptics engine (no dual CHHapticEngine contention)
         DuelHapticsEngine.shared.play(pattern, intensity: intensity)
+        guard activeSetup?.courtTrial == nil else { return }
         if style == 3 {
             DuelFeaturedCoordinator.shared.reportAchievement(.firstFixedParry)
         } else if style == 4 {
@@ -1377,7 +1431,7 @@ final class DuelUnityRuntime: ObservableObject {
     }
 
     fileprivate func handleMatchFinished(winnerIndex: Int) {
-        guard isArenaMounted else { return }
+        guard isArenaMounted, activeSetup?.courtTrial == nil else { return }
         lastMatchWinnerIndex = winnerIndex
         if isMatchPaused {
             isMatchPaused = false
@@ -1389,6 +1443,12 @@ final class DuelUnityRuntime: ObservableObject {
     private func recordMatchOutcomeIfNeeded(winnerIndex: Int) {
         guard recordedOutcomeEpoch != matchEpoch, let setup = activeSetup else { return }
         recordedOutcomeEpoch = matchEpoch
+        if let trial = setup.courtTrial {
+            if let final = latestHud, trialScored {
+                trial.record(final, hero: setup.hero, difficulty: setup.difficulty)
+            }
+            return
+        }
         let localSeat = (pendingP2ControlMode == 2) ? pendingLocalSeat : 0
         let won = (winnerIndex == localSeat)
         let hud = latestHud
@@ -3170,7 +3230,7 @@ struct DuelUnityHudOverlay: View {
 
     @ViewBuilder
     private var controlModeAndStatusRow: some View {
-        if !snap.isIntroActive {
+        if !snap.isIntroActive && setup.courtTrial == nil {
             HStack(spacing: 6) {
                 DuelLiveTouchStanceAnd2PPalette(
                     p1OptionId: snap.p1WarriorOptId,
@@ -3359,6 +3419,9 @@ struct DuelUnityHudOverlay: View {
     @ViewBuilder
     private func tacticalTelemetryPills(isPractice: Bool, isTutorial: Bool, showFrameAdv: Bool) -> some View {
         if snap.courtRules && !snap.isIntroActive && !snap.matchOver {
+            if let trial = setup.courtTrial {
+                trialProgress(trial)
+            }
             let tenths = snap.courtReplyTenths
             tacticalPill(courtHint, color: courtHintColor)
                 .monospacedDigit()
@@ -4101,7 +4164,9 @@ struct DuelUnityHudOverlay: View {
                     .frame(width: 24, height: 0.8)
             }
 
-            if isMatchOver {
+            if let trial = setup.courtTrial {
+                trialSummary(trial)
+            } else if isMatchOver {
                 if snap.courtRules { courtRecap } else { matchOverSixAxisGrid }
             }
 
@@ -4405,7 +4470,7 @@ struct DuelUnityHudOverlay: View {
                     .accessibilityIdentifier("duel.unity.tower.restart")
                 }
             } else {
-                if isMatchOver && setup.mode == .versus {
+                if isMatchOver && setup.mode == .versus && setup.courtTrial == nil {
                     tsushimaModalButton(title: "3秒回放接管演练", systemImage: "gobackward.5", style: .steelAccent) {
                         session.resume()
                         unity.setMatchPaused(false)
@@ -4415,11 +4480,11 @@ struct DuelUnityHudOverlay: View {
                     .accessibilityIdentifier("duel.unity.takeover3s")
                 }
                 tsushimaModalButton(
-                    title: "再来一局",
+                    title: setup.courtTrial == nil ? "再来一局" : "再试一次",
                     style: isMatchOver ? .crimsonGold : .darkLacquer,
                     action: triggerRematch
                 )
-                .accessibilityLabel("再来一局")
+                .accessibilityLabel(setup.courtTrial == nil ? "再来一局" : "再试一次")
                 .accessibilityIdentifier("duel.unity.rematch")
             }
 
@@ -4427,6 +4492,53 @@ struct DuelUnityHudOverlay: View {
                 .accessibilityLabel("返回大厅")
                 .accessibilityIdentifier("duel.unity.exit")
         }
+    }
+
+    private func trialProgress(_ trial: DuelCourtTrial) -> some View {
+        let count = trial.progress(snap)
+        let done = count >= trial.target
+        return Label("\(trial.task)  \(count)/\(trial.target)", systemImage: done ? "checkmark.seal.fill" : trial.symbol)
+            .font(.system(size: 11, weight: .bold, design: .serif).monospacedDigit())
+            .foregroundStyle(done ? Color(red: 0.60, green: 0.97, blue: 0.83) : Color(red: 0.99, green: 0.86, blue: 0.57))
+            .lineLimit(1).minimumScaleFactor(0.76)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
+            .accessibilityIdentifier("duel.trial.progress")
+            .allowsHitTesting(false)
+    }
+
+    private func trialSummary(_ trial: DuelCourtTrial) -> some View {
+        let scored = unity.trialScored
+        let seals = scored ? trial.seals(snap) : 0
+        let best = trial.best(hero: setup.hero, difficulty: setup.difficulty)
+        let difficulty = setup.difficulty == .master ? "大师" : (setup.difficulty == .challenging ? "进阶" : "初练")
+        let feedback = !isMatchOver ? "达标获一印，取胜再得一印，胜时保留六成血量得三印"
+            : !scored ? "本次未计成绩，请手动完成整场试炼"
+            : seals == 0 ? "尚未达标，下一局再试"
+            : seals == 1 ? "已达标，下次同时取胜可获二印"
+            : seals == 2 ? "取胜时保留六成血量可获三印" : "三印俱全"
+        return VStack(spacing: 5) {
+            HStack(spacing: 8) {
+                Text("\(trial.title) · \(setup.hero.name) · \(difficulty)")
+                if isMatchOver && scored {
+                    HStack(spacing: 4) {
+                        ForEach(0..<3, id: \.self) { index in
+                            Image(systemName: index < seals ? "seal.fill" : "seal")
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("本局获得\(seals)印")
+                }
+                Text("最佳 \(best) 印")
+            }
+            .foregroundStyle(Color(red: 0.98, green: 0.83, blue: 0.53))
+            Text("\(trial.task)  \(trial.progress(snap))/\(trial.target)   ·   \(feedback)")
+                .foregroundStyle(Color.white.opacity(0.9))
+                .multilineTextAlignment(.center)
+                .lineLimit(2).minimumScaleFactor(0.8)
+        }
+        .font(.system(size: 12, weight: .semibold, design: .serif))
+        .accessibilityIdentifier("duel.trial.summary")
     }
 
     private var courtRecap: some View {
@@ -4520,21 +4632,25 @@ struct DuelUnityHudOverlay: View {
                 }
                 .accessibilityLabel("切换现代或经典操控模式")
 
-                tsushimaUtilityButton(title: "对峙一闪", systemImage: "bolt.horizontal.fill") {
-                    session.resume()
-                    unity.setMatchPaused(false)
-                    unity.sendNextGen20Command("START_STANDOFF")
+                if setup.courtTrial == nil {
+                    tsushimaUtilityButton(title: "对峙一闪", systemImage: "bolt.horizontal.fill") {
+                        session.resume()
+                        unity.setMatchPaused(false)
+                        unity.sendNextGen20Command("START_STANDOFF")
+                    }
+                    .accessibilityLabel("开启对峙一闪开局")
                 }
-                .accessibilityLabel("开启对峙一闪开局")
             }
 
             HStack(spacing: 6) {
-                tsushimaUtilityButton(title: "3秒复盘", systemImage: "gobackward.5") {
-                    session.resume()
-                    unity.setMatchPaused(false)
-                    unity.sendNextGen20Command("TAKEOVER_3S")
+                if setup.courtTrial == nil {
+                    tsushimaUtilityButton(title: "3秒复盘", systemImage: "gobackward.5") {
+                        session.resume()
+                        unity.setMatchPaused(false)
+                        unity.sendNextGen20Command("TAKEOVER_3S")
+                    }
+                    .accessibilityLabel("3秒回放接管演练")
                 }
-                .accessibilityLabel("3秒回放接管演练")
 
                 tsushimaUtilityButton(title: "出招表", systemImage: "list.bullet.rectangle") {
                     showingMoveList = true

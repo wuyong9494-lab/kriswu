@@ -295,10 +295,11 @@ namespace BladeRift.SF4.Editor
             var rt=new RenderTexture(640,360,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
             rt.Create();
             var img=new Texture2D(rt.width,rt.height,TextureFormat.RGB24,false);
-            h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
+            void SetTrial(bool active) => h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
                 playerHero=hero, opponentHero=g.Hero, glbRootPath=assets, stageTheme=StageThemeId.Sanctuary,
-                aiDifficulty=1, courtRules=true, enable20ClashBind=true
+                aiDifficulty=1, courtRules=true, enable20ClashBind=true, courtTrial=active, roundsToWin=active ? 1 : 2
             });
+            SetTrial(false);
             // Always retain every tick. Optional contact sheets can omit redundant
             // software renders when CI is checking a physics-only change.
             bool compact = Environment.GetEnvironmentVariable("COURT_COMPACT") == "1";
@@ -421,10 +422,11 @@ namespace BladeRift.SF4.Editor
                     csv.Flush();
                     Debug.Log($"[Court] {hero}/{side}/{tag} crouch={duck} guard={block} moves={string.Join(" ",seen)} shots={pics}");
                 }
+                SetTrial(true);
                 using var match=new StreamWriter(Path.Combine(dir,$"round_{hero}.csv"),false);
                 match.WriteLine("hero,side,test,gap,t,move,age,source,seconds,held,cooldown,bind,stun,guard,hp,otherhp,"+
                     "bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot,face,othermove,otherage,myguard,riposte,dizzy,"+
-                    "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy,verticalIn,legacy,ward");
+                    "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy,verticalIn,legacy,ward,precision,replyHits,breakCredit");
                 using var armLog=hero==HeroId.WuYong ? new StreamWriter(Path.Combine(dir,"ward.csv"),false) : null;
                 using var steel=armLog!=null ? new CourtSteel(f) : null;
                 armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot,"+
@@ -542,7 +544,8 @@ namespace BladeRift.SF4.Editor
                             p.guardHeld?1:0,p.shadowPressed?1:0,p.weaponPressed?1:0,q.weaponPressed?1:0,
                             engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,engine.BreaksForTest-breaks,
                             engine.CrossingsForTest-crossings,engine.HitStopTicks,f.Energy,p.vertical,
-                            LegacyEffect(f)||LegacyEffect(g)?1:0,CourtNumber(f.CourtWardForTest)));
+                            LegacyEffect(f)||LegacyEffect(g)?1:0,CourtNumber(f.CourtWardForTest),
+                            engine.LastHudSnapshot.precisionP1,engine.LastHudSnapshot.replyHitsP1,engine.LastHudSnapshot.breakP1));
                     }
                     foreach(string key in new[]{"jab","heavy","up","down","forward","back","kick","kickF","kickB","kickU","kickD","probe","retreat","miss","full"})
                     {
@@ -654,8 +657,37 @@ namespace BladeRift.SF4.Editor
                 }
                 if (!defenseOnly)
                 {
+                    // Export the actual Unity packets consumed by native scoring.
+                    // Resolve the match via the clock after a real parry and reply.
+                    using var trial = new StreamWriter(Path.Combine(dir,$"trial_{hero}.jsonl"),false);
+                    void Packet() => trial.WriteLine(JsonUtility.ToJson(engine.LastHudSnapshot));
+                    Begin(1,1.30f);
+                    engine.SetP1AutoPilot(true);
+                    Packet();
+                    bool sent=false;
+                    for (int t=0;t<100;t++)
+                    {
+                        FighterInputState p=default,q=default;
+                        q.weaponPressed=t==0;
+                        p.guardHeld=t==incoming.startup-3;
+                        if(!sent && engine.DeflectsForTest>0 && engine.HitStopTicks==0)
+                            sent=p.weaponPressed=true;
+                        Step(p,q);
+                    }
+                    Packet();
+                    engine.SetRoundTimerTicks(2);
+                    for(int t=0;t<220 && !engine.IsMatchOver;t++) Step(default,default);
+                    Packet();
+                    var end=engine.LastHudSnapshot;
+                    Begin(1,1.30f);
+                    Packet();
+                    if(!end.matchOver || end.winnerIndex!=0 || end.p1Wins!=1 || end.p1AutoPilotActive ||
+                        end.precisionP1!=1 || end.replyHitsP1!=1 || engine.LastHudSnapshot.precisionP1!=0 ||
+                        engine.LastHudSnapshot.replyHitsP1!=0 || engine.LastHudSnapshot.matchOver)
+                        Debug.LogError($"[Court] {hero} invalid trial result: {end.p1Wins}, {end.precisionP1}, {end.replyHitsP1}");
+                    SetTrial(false);
                     using var duel = new StreamWriter(Path.Combine(dir,$"spar_{hero}.csv"),false);
-                    duel.WriteLine("side,t,gap,a,b,hp,otherhp,posture,otherposture,blocks,parries,clashes,catch,legacy");
+                    duel.WriteLine("side,t,gap,a,b,hp,otherhp,posture,otherposture,blocks,parries,clashes,catch,legacy,room,torso");
                     foreach (int side in new[] { 1, -1 })
                     {
                         Begin(side,3.45f);
@@ -672,7 +704,9 @@ namespace BladeRift.SF4.Editor
                             duel.WriteLine(string.Join(",",side,t,CourtNumber(gap),f.CurrentMove,g.CurrentMove,
                                 f.Health,g.Health,f.GuardMeter,g.GuardMeter,engine.BlocksForTest-block,
                                 engine.DeflectsForTest-def,engine.CrossingsForTest-crossed,
-                                a.shadowPressed||b.shadowPressed ? 1:0,LegacyEffect(f)||LegacyEffect(g)?1:0));
+                                a.shadowPressed||b.shadowPressed ? 1:0,LegacyEffect(f)||LegacyEffect(g)?1:0,
+                                CourtNumber((g.DisplayRoomForTest-f.DisplayRoomForTest)*side),
+                                CourtNumber((g.ChestTransform.position.x-f.ChestTransform.position.x)*side)));
                             if (!recorded && (f.Health+g.Health<oldHp || engine.DeflectsForTest>def ||
                                 engine.BlocksForTest>block || engine.CrossingsForTest>crossed))
                             {

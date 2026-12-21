@@ -95,6 +95,12 @@ def exchanges(sets, hero, side, check):
         if len(rows) <= live:
             continue
         first, last = rows[0], rows[-1]
+        for r in rows:
+            require(r["precision"] == (r["deflects"] if key in ("tap","break","reply") else 0),
+                    "manual parry credit")
+            require(r["replyHits"] == int(key == "reply" and r["otherhp"] < first["otherhp"]),
+                    "unconfirmed or duplicate reply credit")
+            require(r["breakCredit"] == r["breaks"], "wrong posture break credit")
         require(first["face"] == side, "wrong facing")
         require([r["t"] for r in rows if r["otherIn"]] == [attack], "expected one opposing jab")
         require(rows[attack]["othermove"] == "Jab", "jab failed to launch")
