@@ -33,12 +33,17 @@ def audit(root):
                 continue
             previous = 0.
             peak = 0.
+            # Compare the fixed exchange against its authored travel. Earlier
+            # captures used a shorter step on Cross and no hand depth test.
+            cross_travel = .27 if float(samples[hit]["stride"]) > .19 else .19
+            limit = .235 if key == "forward" else cross_travel
+            if abs(float(samples[hit]["stride"]) - limit) > .0001:
+                errors.append((group, "wrong impact stride", samples[hit]["stride"]))
             for t, (r, bone) in enumerate(zip(samples, arm)):
                 if int(r["t"]) != t or any(r[k] != bone[k] for k in ("t", "age", "move", "stop")):
                     errors.append((group, t, "mismatched ticks"))
                 stride = float(r["stride"])
                 # Limit per-step correction at 60 Hz and allow for decimal rounding.
-                limit = .235 if key == "forward" else .190
                 if not (-1e-5 <= stride <= limit + .00001 and abs(stride-previous) <= .03501):
                     errors.append((group, t, "stride discontinuity", previous, stride))
                 peak = max(peak, abs(stride-previous))
