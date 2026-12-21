@@ -397,7 +397,7 @@ namespace BladeRift.SF4.Editor
                 isHero:false, legacyAnim:false, out _,out _);
             stage.transform.position=new Vector3(-5f,0f,0f);
             stage.transform.rotation=Quaternion.Euler(0f,180f,0f);
-            CreateDirLight(h.Root.transform,"Rim",Quaternion.Euler(34f,151f,0f),new Color(.61f,.82f,1f),1.75f,false);
+            var rim=CreateDirLight(h.Root.transform,"Rim",Quaternion.Euler(34f,151f,0f),new Color(.61f,.82f,1f),1.75f,false);
             RenderSettings.ambientMode=AmbientMode.Flat;
             RenderSettings.ambientLight=new Color(.45f,.46f,.49f);
             cam.clearFlags=CameraClearFlags.SolidColor;
@@ -438,6 +438,7 @@ namespace BladeRift.SF4.Editor
                     if(!h.HitFeel.IsTimeFrozen) break;
                 }
                 h.Engine.StepDeterministicFixedTick(p,q);
+                h.HitFeel.FitFinalPoseForCapture();
             }
             void Begin(int side,float gap,int energy=0)
             {
@@ -543,7 +544,8 @@ namespace BladeRift.SF4.Editor
                 armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot,"+
                     "move,age,start,active,total,face,phase,guardShoulder,tipShoulder,handShoulder,bladeUp,"+
                     "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
-                    "cx,cy,cz,nx,ny,nz,damage,edgeDot,travel,bindError,guardHeld,guarding,stop,px,py,pz,pw,headx,heady,headz,chx,chy,chz");
+                    "cx,cy,cz,nx,ny,nz,damage,edgeDot,travel,bindError,guardHeld,guarding,stop,px,py,pz,pw,headx,heady,headz,chx,chy,chz,"+
+                    "camZ,fov,viewTipX,viewTipY,viewRootY,viewHeadY,otherHeadY");
                 var skeleton=f.GetComponentsInChildren<Transform>(true);
                 Transform Bone(string name) => Array.Find(skeleton,x => x.name=="WuView_"+name+"_r");
                 var arm=Bone("arm");var fore=Bone("forearm");var hand=Bone("hand");
@@ -580,6 +582,12 @@ namespace BladeRift.SF4.Editor
                     {
                         f.SampleCrossing(out var b,out var tip);
                         g.SampleCrossing(out var ob,out var otip);
+                        var viewPoint=cam.WorldToViewportPoint(tip);
+                        var camZ=cam.transform.position.z;
+                        var fov=cam.fieldOfView;
+                        var ground=cam.WorldToViewportPoint(f.transform.position);
+                        var head=cam.WorldToViewportPoint(f.HeadTransform.position);
+                        var enemyHead=cam.WorldToViewportPoint(g.HeadTransform.position);
                         // Save the unmodified combat view before the fixed framing used for diagnostics.
                         if(armLog!=null && (key=="block" && tick==14 || key=="combo" && (g.Health<lastHp ||
                             tick==92 || tick==125) || key=="kickD" && tick==33 ||
@@ -644,7 +652,9 @@ namespace BladeRift.SF4.Editor
                                 damage,CourtNumber(Vector3.Dot(edge,travel.normalized)),CourtNumber(travel.magnitude),
                                 CourtNumber(Vector3.Distance(point,tip)),p.guardHeld?1:0,f.IsGuarding?1:0,engine.HitStopTicks,
                                 CourtNumber(basis.x),CourtNumber(basis.y),CourtNumber(basis.z),CourtNumber(basis.w),
-                                CourtPos(f.HeadTransform.position-root),CourtPos(f.ChestTransform.position-root)));
+                                CourtPos(f.HeadTransform.position-root),CourtPos(f.ChestTransform.position-root),
+                                CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y),
+                                CourtNumber(ground.y),CourtNumber(head.y),CourtNumber(enemyHead.y)));
                             previous=rot;
                         }
                         if(wardOnly) return;
@@ -833,6 +843,44 @@ namespace BladeRift.SF4.Editor
                     }
                 }
                 if(hero==HeroId.WuYong && !defenseOnly) RecordCollar(h,dir,Begin,Step);
+                if(!defenseOnly)
+                {
+                    // Preserve the diagnostic captures above. Record a second pass with
+                    // the stage light, the gameplay lens and no artificial inspection rim.
+                    rim.gameObject.SetActive(false);
+                    SF4ArenaBootstrap.ApplyTsushimaStageLighting(StageThemeId.Sanctuary,sun,cam);
+                    SF4ArenaBootstrap.ConfigureStageShadows(stage.transform);
+                    h.HitFeel.SetKeySunLight(sun,sun.intensity);
+                    h.HitFeel.ApplyGraphicsTier(2);
+                    h.HitFeel.ApplyStageColorGrading(StageThemeId.Sanctuary);
+                    SetTrial(false);
+                    var hd=new RenderTexture(1280,720,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                    hd.Create();
+                    var rgb=new Texture2D(hd.width,hd.height,TextureFormat.RGB24,false);
+                    void Shot(string name,bool warm=false) =>
+                        SaveCourtFrame(h,Path.Combine(dir,$"duel_{hero}_{name}.png"),hd,rgb,warm,true);
+                    try
+                    {
+                        Begin(1,3.24f);
+                        for(int t=0;t<45;t++) Step(default,default);
+                        Shot("stance",true);
+                        for(int t=0;t<32;t++) Step(new FighterInputState {guardHeld=true},default);
+                        Shot("guard");
+                        Begin(1,1.54f);
+                        int beforeHit=g.Health;
+                        for(int t=0;t<55;t++)
+                        {
+                            Step(new FighterInputState {weaponPressed=t==0},default);
+                            if(g.Health<beforeHit) { Shot("contact");break; }
+                        }
+                    }
+                    finally
+                    {
+                        hd.Release();
+                        UnityEngine.Object.DestroyImmediate(hd);
+                        UnityEngine.Object.DestroyImmediate(rgb);
+                    }
+                }
             }
             finally
             {

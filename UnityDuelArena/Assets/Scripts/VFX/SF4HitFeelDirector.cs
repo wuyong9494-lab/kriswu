@@ -856,35 +856,47 @@ namespace BladeRift.SF4
         private bool frameCourt;
         private Vector3 trackedPosition;
 
-        // Animation, IK and hit recoil all finish after Step. If a high kick
-        // takes the point past the safe area between two samples, back up
-        // along the optical axis, preserving yaw, camera shake and roll.
-        private void ProtectFinalPose(ScriptableRenderContext context, Camera cam)
+        // Check final IK in camera-local metres. Rebalance empty space
+        // above and below the duel before pulling back. A single high tip
+        // must not produce a large dolly when room remains at the feet.
+        private void ProtectFinalPose(ScriptableRenderContext context, Camera cam) => FitFinalPose(cam);
+#if UNITY_EDITOR
+        // Batch mode doesn't render every frame. Sample the same camera fit
+        // at the end of each simulated pose, even between captured images.
+        public void FitFinalPoseForCapture() => FitFinalPose(MainCamera);
+#endif
+        private void FitFinalPose(Camera cam)
         {
             if (!frameCourt || cam != MainCamera || cam.transform.position != trackedPosition ||
                 frameLeft == null || frameRight == null) return;
-            float half = Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad) * .97f;
+            float half = Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad) * .976f;
             var local = cam.transform.worldToLocalMatrix;
             float horizontal = Mathf.Max(1f, cam.aspect) * half;
-            float extra = Mathf.Max(ExtraDepth(frameLeft, local, half, horizontal),
-                ExtraDepth(frameRight, local, half, horizontal));
-            if (extra > .001f)
-            {
-                extra = Mathf.Min(extra, 2.8f);
-                cam.transform.position -= cam.transform.forward * extra;
-                smoothedCamZ = Mathf.Max(smoothedCamZ, Mathf.Abs(cam.transform.position.z));
-            }
+            float top = -100f, bottom = -100f, sides = 0f;
+            FitFighter(frameLeft, local, half, horizontal, ref top, ref bottom, ref sides);
+            FitFighter(frameRight, local, half, horizontal, ref top, ref bottom, ref sides);
+            float extra = Mathf.Max(sides, (top + bottom) * .5f);
+            float vertical = (Mathf.Max(top - extra, 0f) - Mathf.Max(bottom - extra, 0f)) * half;
+            if (extra < .001f && Mathf.Abs(vertical) < .001f) return;
+            extra = Mathf.Min(extra, 2.8f);
+            cam.transform.position += cam.transform.up * Mathf.Clamp(vertical, -.25f, .25f)
+                - cam.transform.forward * extra;
+            smoothedCamZ = Mathf.Max(smoothedCamZ, Mathf.Abs(cam.transform.position.z));
         }
 
-        private static float ExtraDepth(SF4FighterController fighter, Matrix4x4 local, float half, float horizontal)
+        private static void FitFighter(SF4FighterController fighter, Matrix4x4 local, float half,
+            float horizontal, ref float top, ref float bottom, ref float sides)
         {
             fighter.SampleCrossing(out var grip, out var tip);
             var a = local.MultiplyPoint3x4(grip);
             var b = local.MultiplyPoint3x4(tip);
             var foot = local.MultiplyPoint3x4(fighter.transform.position);
-            float gripRoom = Mathf.Max(a.y / half, Mathf.Abs(a.x) / horizontal) - a.z;
-            float tipRoom = Mathf.Max(b.y / half, Mathf.Abs(b.x) / horizontal) - b.z;
-            return Mathf.Max(Mathf.Max(gripRoom, tipRoom), -foot.y / half - foot.z);
+            var head = local.MultiplyPoint3x4(fighter.HeadTransform != null ?
+                fighter.HeadTransform.position : fighter.transform.position + Vector3.up * 1.65f);
+            top = Mathf.Max(top, Mathf.Max(a.y / half - a.z, b.y / half - b.z));
+            top = Mathf.Max(top, (head.y + .22f) / half - head.z);
+            bottom = Mathf.Max(bottom, -foot.y / half - foot.z);
+            sides = Mathf.Max(sides, Mathf.Max(Mathf.Abs(a.x) / horizontal - a.z, Mathf.Abs(b.x) / horizontal - b.z));
         }
 
         // Project the previous pose's blade into the fight plane. A point
@@ -895,8 +907,17 @@ namespace BladeRift.SF4
             fighter.SampleCrossing(out var grip, out var tip);
             float height = Mathf.Max(grip.y - halfTan * grip.z, tip.y - halfTan * tip.z);
             // Reserve space during the lift, before the tall end pose is visible.
-            if (fighter.Hero == HeroId.WuYong && (fighter.IsGuarding || fighter.CatchTicks > 0))
-                height = Mathf.Max(height, 3.14f);
+            if (fighter.Hero == HeroId.WuYong)
+            {
+                if (fighter.IsGuarding || fighter.CatchTicks > 0) height = Mathf.Max(height, 3.15f);
+                // Projected high points measured from both sides of the rig.
+                // Ease out during startup, before the arc or recovery arrives.
+                if (fighter.CurrentMove == MoveId.KickUp && fighter.MoveAge < 22)
+                    height = Mathf.Max(height, 4.23f);
+                if (fighter.CurrentMove == MoveId.WeaponForward &&
+                    fighter.MoveAge >= SF4HeroCatalog.FrameData(fighter.Hero, fighter.CurrentMove).TotalDuration - 14)
+                    height = Mathf.Max(height, 3.19f);
+            }
             return height;
         }
 
@@ -922,28 +943,29 @@ namespace BladeRift.SF4
                 // Distance between roots, rather than a fixed device width,
                 // drives the pullback as the duel opens up.
                 margin = 1.14f;
-                baseZ = 4.32f + Mathf.Max(0f, sep - 2.7f) * .27f + maxAir * .98f
+                baseZ = (longGuard ? 4.66f : 4.32f) + Mathf.Max(0f, sep - 3.05f) * .27f + maxAir * .98f
                     - smoothedLethalTension * .12f;
                 ceiling = Mathf.Max(BladeCeiling(frameLeft, halfTanV), BladeCeiling(frameRight, halfTanV));
-                baseZ = Mathf.Max(baseZ, (ceiling + .11f) / (1.81f * halfTanV));
+                baseZ = Mathf.Max(baseZ, (ceiling + .10f) / (1.85f * halfTanV));
             }
 
             float minZForAspect = (sep * .5f + margin) / Mathf.Max(.32f, halfTanV * aspect);
             float targetZ = Mathf.Clamp(Mathf.Max(baseZ, minZForAspect), court ? 4.2f : 4.45f, 10.6f);
             float speed = targetZ > smoothedCamZ ? (court ? 16f : 12f) : (court ? 4.5f : 6f);
-            smoothedCamZ = Mathf.Lerp(smoothedCamZ, targetZ, 1f - Mathf.Exp(-speed * dt));
+            float nextZ = Mathf.Lerp(smoothedCamZ, targetZ, 1f - Mathf.Exp(-speed * dt));
+            smoothedCamZ = court ? Mathf.Min(nextZ, smoothedCamZ + 7.8f * dt) : nextZ;
             float lookY = (longGuard ? 1.30f : 1.04f) + maxAir * .52f;
             if (court)
             {
                 // Leave a strip of ground below the fighters and handle a
                 // sudden upward arc by tilting a little before zoom catches up.
                 float halfHeight = halfTanV * smoothedCamZ;
-                lookY = Mathf.Min(.818f * halfHeight, 1.47f + maxAir * .52f);
-                lookY = Mathf.Max(lookY, Mathf.Min(.87f * halfHeight, ceiling + .07f - halfHeight));
+                lookY = Mathf.Min(.837f * halfHeight, 1.54f + maxAir * .52f);
+                lookY = Mathf.Max(lookY, Mathf.Min(.883f * halfHeight, ceiling + .06f - halfHeight));
             }
             Vector3 battleLook = new Vector3((p1.x + p2.x) * .5f, lookY, 0f);
             smoothedFocus = Vector3.Lerp(smoothedFocus, battleLook, 1f - Mathf.Exp(-11f * dt));
-            if (court) smoothedFocus.y = Mathf.Max(smoothedFocus.y, lookY);
+            if (court && smoothedFocus.y < lookY) smoothedFocus.y = Mathf.MoveTowards(smoothedFocus.y, lookY, 2f * dt);
             Vector3 battlePos = new Vector3(smoothedFocus.x * .86f, 1f + (smoothedCamZ - 5.05f) * .07f + maxAir * .48f, -smoothedCamZ);
 
             Vector3 camPos = battlePos;
