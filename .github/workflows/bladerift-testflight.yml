@@ -388,8 +388,8 @@ jobs:
           AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$AUTH_B64"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone --depth 1 --branch codex/wu-arm-fit-internal https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
-          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "80cf5e1f6dd7fb48dcf7bc461ceab59014edbb6c"
+            clone --depth 1 --branch codex/wu-motion-review https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "834de0731d852886ead216069c8e8c61db3ceab2"
           (cd /tmp/duel-private-assets && shasum -a 256 -c SHA256SUMS.txt)
           unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
@@ -403,6 +403,7 @@ jobs:
           for ext in glb json; do
             test -s "App/Resources/DuelCharacters/DuelChar_wuYong.$ext"
           done
+          python3 scripts/verify_wu_stance.py App/Resources/DuelCharacters/DuelChar_wuYong.glb
           test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
           test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
           test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
@@ -589,8 +590,8 @@ jobs:
           AUTH_B64="$(printf 'x-access-token:%s' "$PRIVATE_ASSETS_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$AUTH_B64"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone --depth 1 --branch codex/wu-arm-fit-internal https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
-          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "80cf5e1f6dd7fb48dcf7bc461ceab59014edbb6c"
+            clone --depth 1 --branch codex/wu-motion-review https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "834de0731d852886ead216069c8e8c61db3ceab2"
           (cd /tmp/duel-private-assets && shasum -a 256 -c SHA256SUMS.txt)
           unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
@@ -715,11 +716,11 @@ jobs:
           APP_BUNDLE="build/BladeRift.xcarchive/Products/Applications/BladeRift.app"
           WU_FILE=$(find "$APP_BUNDLE" -type f -name 'DuelChar_wuYong.json' -print -quit)
           test -n "$WU_FILE"
-          test "$(shasum -a 256 "$WU_FILE" | cut -c1-64)" = "f0fdac6af3409e5192228020365a26af3a10dba43709ae3446b6ab58fa421f08"
+          test "$(shasum -a 256 "$WU_FILE" | cut -c1-64)" = "e311d100b5510dfc6a06d3d700d4c934387829671423074b11be9d9419983366"
           echo "Verified archived Wu json for internal build"
           WU_FILE=$(find "$APP_BUNDLE" -type f -name 'DuelChar_wuYong.glb' -print -quit)
           test -n "$WU_FILE"
-          test "$(shasum -a 256 "$WU_FILE" | cut -c1-64)" = "fccfce837283eb0417abfa177b211868acfa9ab5e528a7a475f6014c533e6e19"
+          test "$(shasum -a 256 "$WU_FILE" | cut -c1-64)" = "d08d9f98d8ae465bafed7a4942db389337bd340e2f22dc5ac595e131f324b32b"
           echo "Verified archived Wu glb for internal build"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
           if [ "$INCLUDE_UNITY" = "true" ]; then
