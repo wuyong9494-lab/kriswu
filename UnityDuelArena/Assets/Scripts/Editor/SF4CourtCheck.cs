@@ -497,10 +497,19 @@ namespace BladeRift.SF4.Editor
         // both fighters' skinned geometry in a small crop of the live camera.
         // This is opaque geometry coverage, independent of colour and sparks.
         private static void MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
-            SF4FighterController opponent, Transform grip, string action, int tick)
+            SF4FighterController opponent, Transform grip, string action, int tick,
+            int pitch = 0, int yaw = 0)
         {
             const int samples = 3, size = 72*samples;
-            Vector3 center = camera.WorldToViewportPoint(grip.position);
+            // Test viewpoints on the same pose without moving the live camera,
+            // advancing animation or feeding the projection back into gameplay.
+            var ct = camera.transform;
+            Vector3 pivot = ct.position + ct.forward * Mathf.Abs(ct.position.z);
+            var inverseTurn = Quaternion.Inverse(Quaternion.AngleAxis(yaw,Vector3.up) *
+                Quaternion.AngleAxis(pitch,ct.right));
+            Vector3 Project(Vector3 point) => camera.WorldToViewportPoint(
+                pitch==0 && yaw==0 ? point : pivot + inverseTurn*(point-pivot));
+            Vector3 center = Project(grip.position);
             float[] glove = new float[size*size], others = new float[size*size];
             byte[] occluder = new byte[size*size];
             var mesh = new Mesh();
@@ -521,12 +530,15 @@ namespace BladeRift.SF4.Editor
                             (tag.Contains("glove_r") || (!tag.Contains("glove_l ") &&
                             (toWorld.MultiplyPoint3x4(mesh.bounds.center)-grip.position).sqrMagnitude < .04f));
                         if (right) ++hands;
-                        byte group = (byte)(fighter != owner ? 3 : tag.Contains("flame_legs") ? 2 : 1);
+                        byte group = (byte)(fighter != owner ? 3 : tag.Contains("flame_legs") ? 2 :
+                            tag.Contains("flame_details") ? 4 : tag.Contains("flame_top") ? 5 :
+                            tag.Contains("wpn_") ? 6 : tag.Contains("flame_body") ? 7 :
+                            tag.Contains("flame_armor") ? 8 : 1);
                         float[] buffer = right ? glove : others;
                         Vector3[] pts = mesh.vertices;
                         for (int i=0; i<pts.Length; ++i)
                         {
-                            Vector3 v = camera.WorldToViewportPoint(toWorld.MultiplyPoint3x4(pts[i]));
+                            Vector3 v = Project(toWorld.MultiplyPoint3x4(pts[i]));
                             pts[i] = new Vector3(size*.5f + (v.x-center.x)*640f*samples,
                                 size*.5f + (v.y-center.y)*360f*samples, v.z>0f ? 1f/v.z : 0f);
                         }
@@ -561,17 +573,18 @@ namespace BladeRift.SF4.Editor
             }
             finally { UnityEngine.Object.DestroyImmediate(mesh); }
 
-            int total=0, visible=0, legs=0, enemy=0;
+            int total=0, visible=0;
+            var hidden = new int[9];
             for (int i=0; i<glove.Length; ++i)
             {
                 if (glove[i]<=0f) continue;
                 ++total;
                 if (glove[i]>=others[i]) ++visible;
-                else if (occluder[i]==2) ++legs;
-                else if (occluder[i]==3) ++enemy;
+                else ++hidden[occluder[i]];
             }
             log.WriteLine(string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
-                CourtNumber((1f-center.y)*360f),total,visible,legs,enemy));
+                CourtNumber((1f-center.y)*360f),total,visible,hidden[2],hidden[3],
+                hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],pitch,yaw));
         }
 
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false)
@@ -774,10 +787,14 @@ namespace BladeRift.SF4.Editor
                     using var heavyLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
                     heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot,inclination");
-                    using var gloveLog = hero==HeroId.WuYong && !defenseOnly
+                    using var gloveLog = hero==HeroId.WuYong
                         ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
-                    gloveLog?.WriteLine("test,t,hands,gripX,gripY,total,visible,legs,opponent");
-                    using var spaceLog = hero==HeroId.WuYong && !defenseOnly
+                    const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
+                    gloveLog?.WriteLine(coverageHeader);
+                    using var angles = gloveLog!=null && defenseOnly
+                        ? new StreamWriter(Path.Combine(dir,$"angles_{side}.csv"),false) : null;
+                    angles?.WriteLine(coverageHeader);
+                    using var spaceLog = hero==HeroId.WuYong
                         ? new StreamWriter(Path.Combine(dir,$"space_{side}.csv"),false) : null;
                     spaceLog?.WriteLine("test,t,move,age,stop,rootGap,stride,heelX,gripX,headX,tipX,flashX,sole");
                     // Evaluate the glint after final posing, independently of the
@@ -853,14 +870,24 @@ namespace BladeRift.SF4.Editor
                             CourtNumber(serial>lastFx ? BladeDistance(flash,b,tip) : -1f),
                             CourtNumber(serial>lastFx ? BladeDistance(flash,ob,otip) : -1f),
                             CourtNumber(zone.radius),CourtNumber(axisDistance),CourtPos(zone.a),CourtPos(zone.b)));
-                        if (hero==HeroId.WuYong && !defenseOnly)
+                        if (gloveLog!=null)
                         {
                             string direction=side>0?"R":"L";
                             if (key=="forward" || key=="combo")
                             {
                                 if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
                                                    : (tick==32 || tick==35 || tick==36 || tick==45 || tick==49))
+                                {
                                     MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick);
+                                    if (angles!=null && (key=="forward" ? tick==14 :
+                                        tick==32 || tick==36 || tick==45 || tick==49))
+                                    {
+                                        foreach (int pitch in new[] {0, 3, 6, 9})
+                                        foreach (int yaw in new[] {-4, 0, 4})
+                                            if (pitch!=0 || yaw!=0)
+                                                MeasureSwordHand(angles,cam,f,g,grip,key,tick,pitch,yaw);
+                                    }
+                                }
                                 if (key=="combo" && tick>=30 && tick<=57)
                                     SaveCourtFrame(h,Path.Combine(dir,$"cross_{direction}_{tick:000}.jpg"),rt,img,false,false);
                                 // Project all points before Snapshot replaces the combat camera.
@@ -872,11 +899,11 @@ namespace BladeRift.SF4.Editor
                                     CourtNumber(viewPoint.x*640f),CourtNumber(serial>lastFx?flash.x*640f:-1f),
                                     CourtNumber(f.GetLowestSoleWorldY())));
                             }
-                            if (serial>lastFx && kind=="Cut" && key!="open" && key!="combo")
+                            if (!defenseOnly && serial>lastFx && kind=="Cut" && key!="open" && key!="combo")
                                 SaveCourtFrame(h,Path.Combine(dir,$"live_{direction}_{key}_{tick}.jpg"),rt,img,false,false);
-                            if (serial>lastFx && seenFx.Add(kind))
+                            if (!defenseOnly && serial>lastFx && seenFx.Add(kind))
                                 SaveCourtFrame(h,Path.Combine(dir,$"touch_{direction}_{kind}.png"),rt,img,false,true);
-                            if (key=="heavy")
+                            if (heavyLog!=null && key=="heavy")
                             {
                                 string frameName=$"sweep_{direction}_{tick:000}.jpg";
                                 SaveCourtFrame(h,Path.Combine(dir,frameName),rt,img,false,false);
@@ -886,7 +913,7 @@ namespace BladeRift.SF4.Editor
                                     CourtNumber(f.GetLowestSoleWorldY()),g.Health,frameName,
                                     CourtNumber(Vector3.Angle(f.HeadTransform.position-f.ChestTransform.position,Vector3.up))));
                             }
-                            if (key=="reply" && tick<72)
+                            if (!defenseOnly && key=="reply" && tick<72)
                                 SaveCourtFrame(h,Path.Combine(dir,$"sequence_{direction}_{tick:000}.jpg"),rt,img,false,false);
                         }
                         lastFx=serial;
