@@ -30,6 +30,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         [HideInInspector] _UseLobbyLook ("Use fighter lighting", Float) = 0.0
         [HideInInspector] _LobbySurface ("Fighter map layout, metal min/max, cloak", Vector) = (0,0,0,0)
         [HideInInspector] _NormalYSign ("Tangent normal Y convention", Float) = 1.0
+        [HideInInspector] _BambooWind ("Bamboo tip travel", Float) = 0.0
         _FloorSheen ("Stage Floor Wet/Worn Specular Glaze", Range(0, 1)) = 0.0
 
         [Header(Combat Dynamic Flash)]
@@ -93,6 +94,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float4 _LobbySurface;
             float  _NormalYSign;
             float  _FloorSheen;
+            float  _BambooWind;
             float  _ImpactFlash;
             float  _ShadowWorldBlend;
             float  _PaladinArmorMode;
@@ -101,6 +103,21 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _VeinPulse;
             float  _BattleDamage;
         CBUFFER_END
+
+        // Raw U runs from 1 at the branch socket to 0 at the tip. Use the
+        // same displacement in colour, depth, normals and shadow passes.
+        float3 StageVertex(float3 p, float2 uv)
+        {
+            UNITY_BRANCH if (_BambooWind > 0.0)
+            {
+                float t = _Time.y;
+                float hinge = saturate(1.0 - uv.x);
+                float phase = dot(p, float3(.93, .49, .67));
+                float gust = sin(phase - 1.53 * t) + .24 * sin(2.37 * phase - 3.9 * t);
+                p += float3(.61, -.75, .32) * (gust * hinge * hinge * _BambooWind);
+            }
+            return p;
+        }
         ENDHLSL
 
         Pass
@@ -145,7 +162,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
-                VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
+                VertexPositionInputs posInputs = GetVertexPositionInputs(StageVertex(IN.positionOS.xyz, IN.uv));
                 OUT.positionCS = posInputs.positionCS;
                 OUT.positionWS = posInputs.positionWS;
 
@@ -211,7 +228,13 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Stage meshes are authored behind the z=0 fighting lane. Bias
                 // their mip level with world depth so a dolly never changes focus.
                 half backdrop = (half)smoothstep(.75, 4.6, IN.positionWS.z) * step(0.5h, (half)_IsStage);
-                half4 albedoTex = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv, backdrop * 1.70h) * (half4)_BaseColor;
+                // The alpha silhouette of a fine leaf must use the same mip
+                // selection as depth. The backdrop bias belongs on opaque stone.
+                #ifdef _ALPHATEST_ON
+                    half4 albedoTex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv) * (half4)_BaseColor;
+                #else
+                    half4 albedoTex = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv, backdrop * 1.70h) * (half4)_BaseColor;
+                #endif
                 albedoTex.rgb *= IN.tint;
                 // Compile-time _ALPHATEST_ON preserves Apple Metal TBDR Hardware Early-Z (HSR) on 100% of opaque pixels!
                 #ifdef _ALPHATEST_ON
@@ -287,7 +310,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 ApplyLobbySurface(albedoTex.rgb, metallic, roughness, ao, N.y);
 
                 // Stage floor wet/worn stone specular glaze (dynamically intensified during Act 2 Monsoon Rain & Act 3 Rift!)
-                half liveWet = saturate((half)_SF4GlobalWetFloor) * step(0.5h, (half)_IsStage);
+                // Only actual walking surfaces collect puddles. A leaf tilting
+                // upwards must not inherit the floor's animated specular glaze.
+                half liveWet = saturate((half)_SF4GlobalWetFloor) * step(0.01h, (half)_FloorSheen);
                 half effSheen = max((half)_FloorSheen, liveWet);
                 half floorMask = saturate(effSheen * smoothstep(0.72h, 0.96h, geoN.y));
                 float puddleWave = sin(IN.positionWS.x * 0.72 + IN.positionWS.z * 0.58) * cos(IN.positionWS.x * 0.41 - IN.positionWS.z * 0.89);
@@ -482,6 +507,13 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 hazeCol = lerp(hazeCol, half3(0.03h, 0.07h, 0.14h), stageShadowDim * 0.88h);
                 // A wider camera must not wash out skin and armor in the playable lane.
                 half depthMask = (half)backdrop * nonEmissiveMask;
+                #ifdef _ALPHATEST_ON
+                    // Soft transmission through the leaf, independent of card-facing.
+                    half3 transmitted = albedo * (gi + min((half3)mainLight.color, 1.2h)
+                        * (.235h + .31h * abs(dot(geoN, (half3)mainLight.direction))));
+                    lit.rgb = lerp(lit.rgb, transmitted, .64h * depthMask);
+                    depthMask *= .68h;
+                #endif
                 half wallLuma = dot(lit.rgb, half3(.2126h,.7152h,.0722h));
                 lit.rgb = lerp(lit.rgb, wallLuma.xxx, .32h * depthMask);
                 // Compress bright scenery behind the lane without reducing lamp emission.
@@ -551,7 +583,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             ShadowVaryings ShadowVert(ShadowAttributes IN)
             {
                 ShadowVaryings OUT;
-                float3 posWS = TransformObjectToWorld(IN.positionOS.xyz);
+                float3 posWS = TransformObjectToWorld(StageVertex(IN.positionOS.xyz, IN.uv));
                 float3 normWS = SafeNormalize(TransformObjectToWorldNormal(IN.normalOS));
                 #if _CASTING_PUNCTUAL_LIGHT_SHADOW
                     float3 lightDirWS = SafeNormalize(_LightPosition - posWS);
@@ -609,7 +641,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             DepthVaryings DepthVert(DepthAttributes IN)
             {
                 DepthVaryings OUT;
-                OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
+                OUT.positionCS = TransformObjectToHClip(StageVertex(IN.positionOS.xyz, IN.uv));
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 return OUT;
             }
@@ -655,7 +687,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             DepthNormVaryings DepthNormVert(DepthNormAttributes IN)
             {
                 DepthNormVaryings OUT;
-                OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
+                OUT.positionCS = TransformObjectToHClip(StageVertex(IN.positionOS.xyz, IN.uv));
                 OUT.normalWS = SafeNormalize(TransformObjectToWorldNormal(IN.normalOS));
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 return OUT;

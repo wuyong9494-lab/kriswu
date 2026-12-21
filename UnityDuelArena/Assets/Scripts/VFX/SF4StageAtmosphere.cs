@@ -635,8 +635,8 @@ namespace BladeRift.SF4
             {
                 case StageThemeId.BambooShrine:
                     // Warm Japanese amber stone lanterns cutting dramatically against cool blue moonlight!
-                    AddStagePointLight("SF4_LanternLight_L", new Vector3(-2.65f, 1.72f, 2.55f), new Color(1.00f, 0.51f, 0.14f), 6.2f, 7.6f);
-                    AddStagePointLight("SF4_LanternLight_R", new Vector3( 2.65f, 1.72f, 2.55f), new Color(1.00f, 0.51f, 0.14f), 6.2f, 7.6f);
+                    AddStagePointLight("SF4_LanternLight_L", new Vector3(-3.88f, 1.51f, 2.76f), new Color(1.00f, 0.51f, 0.14f), 6.2f, 7.6f);
+                    AddStagePointLight("SF4_LanternLight_R", new Vector3( 3.88f, 1.51f, 2.76f), new Color(1.00f, 0.51f, 0.14f), 6.2f, 7.6f);
                     break;
                 case StageThemeId.CrimsonCliff:
                     // Roaring war-camp braziers casting warm molten glow across basalt and steel!

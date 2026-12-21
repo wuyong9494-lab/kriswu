@@ -111,11 +111,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--sky",action="store_true",help="Inspect Sanctuary sky with ImageMagick 7")
-    parser.add_argument("--stage", choices=sorted(STAGES), help="Verify a single explicitly selected stage")
+    parser.add_argument("--stage", action="append", choices=sorted(STAGES), help="Verify a selected stage (repeatable)")
     args = parser.parse_args()
     errors = []
     if (args.folder / "framing.csv").exists():
-        check_look(args.folder, args.sky, errors, {args.stage} if args.stage else STAGES)
+        check_look(args.folder, args.sky, errors, set(args.stage) if args.stage else STAGES)
     elif args.sky or args.stage:
         errors.append("Missing framing.csv for stage check")
     if (args.folder / "ward.csv").exists():

@@ -43,6 +43,7 @@ namespace BladeRift.SF4
         private static readonly int SkinWrapId = Shader.PropertyToID("_SkinWrap");
         private static readonly int RimIntensityId = Shader.PropertyToID("_RimIntensity");
         private static readonly int IsStageId = Shader.PropertyToID("_IsStage");
+        private static readonly int BambooWindId = Shader.PropertyToID("_BambooWind");
         private static readonly int FloorSheenId = Shader.PropertyToID("_FloorSheen");
 
         public SF4GltfMaterialGenerator(bool isHero)
@@ -181,7 +182,7 @@ namespace BladeRift.SF4
             bool isWarhorseHideOrLeather = isHero && (lower == "main" || lower == "reins");
             bool isStageFloor = !isHero && (
                 lower.Contains("floor") || lower.Contains("slate") || lower.Contains("basalt")
-                || lower.Contains("deck") || lower.Contains("flagstone") || lower.Contains("ground")
+                || lower.Contains("deck") || lower.Contains("flagstone") || lower == "mat_ground"
             );
 
             if (isSkin)
@@ -322,6 +323,8 @@ namespace BladeRift.SF4
             // This untextured neck guard carries its lacquer and trim in glTF COLOR_0.
             mat.SetFloat("_UseGorgetColor", isHero && lower == "flame_gorget" ? 1f : 0f);
             mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);
+            if (!isHero && lower == "mat_bambooleaves")
+                mat.SetFloat(BambooWindId, .048f);
 
             // Sculptural SF4 hero enhancements (subtle in normal combat; crisp rim surges during Shadow World)
             if (isHero)

@@ -79,7 +79,7 @@ namespace BladeRift.SF4.Editor
             void Take(StageThemeId theme,HeroId hero,HeroId enemy,int width,int height)
             {
                 string selected = Environment.GetEnvironmentVariable("LOOK_STAGE");
-                if (!string.IsNullOrEmpty(selected) && selected != theme.ToString()) return;
+                if (!string.IsNullOrEmpty(selected) && Array.IndexOf(selected.Split(','), theme.ToString()) < 0) return;
                 using var h=new TestHarness(hero,enemy,assets,withAtmosphere:true);
                 var cam=h.Cam;
                 var f=h.P1;

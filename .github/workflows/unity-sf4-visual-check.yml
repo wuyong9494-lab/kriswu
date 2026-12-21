@@ -77,7 +77,7 @@ jobs:
         # Leave time to retain the finished frames if the software renderer stalls.
         timeout-minutes: 31
         env:
-          LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || '' }}
+          LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || contains(github.event.head_commit.message, '[garden]') && 'Sanctuary,BambooShrine' || '' }}
           ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -156,7 +156,10 @@ jobs:
           if [[ "$ENTRY" == CaptureLook ]]; then
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
             extra=()
-            if [[ -n "$LOOK_STAGE" ]]; then extra=(--stage "$LOOK_STAGE"); fi
+            if [[ -n "$LOOK_STAGE" ]]; then
+              IFS=, read -ra selected <<< "$LOOK_STAGE"
+              for stage in "${selected[@]}"; do extra+=(--stage "$stage"); done
+            fi
             python3 scripts/duel/verify_framing.py build/sf4-screenshots "${extra[@]}"
             cat build/sf4-screenshots/framing.csv
             exit 0
