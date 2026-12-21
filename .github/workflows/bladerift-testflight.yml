@@ -400,6 +400,7 @@ jobs:
             python3 ArtPipeline/CommercialAssetKit/verify_commercial_asset_gate.py UnityDuelArena/Assets/CommercialPacks
           fi
           rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          python3 scripts/duel/fit_wu_nape.py App/Resources/DuelCharacters/DuelChar_wuYong.glb
           for ext in glb json; do
             test -s "App/Resources/DuelCharacters/DuelChar_wuYong.$ext"
           done
@@ -597,6 +598,7 @@ jobs:
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
             -exec cp -f {} App/Resources/DuelCharacters/ \;
           rm -rf /tmp/duel-private-assets /tmp/duel-unpack
+          python3 scripts/duel/fit_wu_nape.py App/Resources/DuelCharacters/DuelChar_wuYong.glb
           for ext in glb json; do
             test -s "App/Resources/DuelCharacters/DuelChar_wuYong.$ext"
           done
@@ -720,7 +722,7 @@ jobs:
           echo "Verified archived Wu json for internal build"
           WU_FILE=$(find "$APP_BUNDLE" -type f -name 'DuelChar_wuYong.glb' -print -quit)
           test -n "$WU_FILE"
-          test "$(shasum -a 256 "$WU_FILE" | cut -c1-64)" = "d08d9f98d8ae465bafed7a4942db389337bd340e2f22dc5ac595e131f324b32b"
+          test "$(shasum -a 256 "$WU_FILE" | cut -c1-64)" = "462e00b1849778e40132cb5dc44f83fb1a818e77e08004ae3f188b635c934ed1"
           echo "Verified archived Wu glb for internal build"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
           if [ "$INCLUDE_UNITY" = "true" ]; then

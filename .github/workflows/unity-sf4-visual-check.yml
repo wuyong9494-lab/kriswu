@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: blade-live-deflection-${{ github.ref }}
+  group: blade-court-collar-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -54,6 +54,7 @@ jobs:
           test -s App/Resources/DuelCharacters/DuelChar_liuQuanwei_beast.glb
           test -s App/Resources/DuelCharacters/DuelProp_MonkeyPillar.glb
           test -s App/Resources/DuelCharacters/DuelProp_LegionChain.glb
+          python3 scripts/duel/fit_wu_nape.py App/Resources/DuelCharacters/DuelChar_wuYong.glb
           python3 scripts/verify_wu_stance.py App/Resources/DuelCharacters/DuelChar_wuYong.glb
           WU_SIZE="$(stat -c%s App/Resources/DuelCharacters/DuelChar_wuYong.glb)"
           if [ "$WU_SIZE" -lt 10000000 ]; then
@@ -74,6 +75,7 @@ jobs:
 
       - name: Check four rigs, mirrored holds and transitions in Unity
         env:
+          ENTRY: ${{ contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || 'CaptureCourt' }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -83,6 +85,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
+            -e ENTRY="$ENTRY" \
             -e UNITY_LICENSE="$UNITY_LICENSE" \
             -e UNITY_EMAIL="$UNITY_EMAIL" \
             -e UNITY_PASSWORD="$UNITY_PASSWORD" \
@@ -132,7 +135,7 @@ jobs:
                 -batchmode \
                 -force-glcore \
                 -projectPath /workspace/UnityDuelArena \
-                -executeMethod BladeRift.SF4.Editor.SF4VisualSelfCheck.CaptureCourt \
+                -executeMethod BladeRift.SF4.Editor.SF4VisualSelfCheck.$ENTRY \
                 -logFile /workspace/build/sf4-screenshots/unity_visual_check.log \
                 -quit
             ' || {
@@ -145,6 +148,8 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
+          test "$(wc -l <build/sf4-screenshots/collar.csv)" -eq 25
+          if [[ "$ENTRY" == CaptureCollar ]]; then exit 0; fi
           test -s build/sf4-screenshots/court.csv
           grep -F '[Court]' build/sf4-screenshots/unity_visual_check.log
           wc -l build/sf4-screenshots/court.csv
@@ -161,12 +166,13 @@ jobs:
           name: court-bouts
           path: |
             build/sf4-screenshots/*.jpg
+            build/sf4-screenshots/*.png
             build/sf4-screenshots/*.csv
           retention-days: 1
   standalone-lobby:
     if: "!contains(github.event.head_commit.message, '[unity-only]')"
     name: BladeRift standalone lobby on iPhone Simulator
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     permissions:
       contents: read
@@ -209,6 +215,7 @@ jobs:
           test -s "$DEST/DuelProp_MonkeyPillar.glb"
           test -s "$DEST/DuelProp_LegionChain.glb"
           test "$(stat -f %z "$DEST/DuelChar_wuYong.glb")" -ge 10000000
+          python3 scripts/duel/fit_wu_nape.py App/Resources/DuelCharacters/DuelChar_wuYong.glb
           python3 scripts/verify_wu_stance.py "$DEST/DuelChar_wuYong.glb" >/dev/null
 
       - name: Build unsigned native simulator app
@@ -256,6 +263,11 @@ jobs:
           OUT="$RUNNER_TEMP/lobby-frames"
           mkdir -p "$OUT"
           for i in 1 2 3; do
+            if (( i == 2 )); then
+              xcrun simctl terminate "$DEVICE" com.kriswu.bladerift
+              PID=$(xcrun simctl launch "$DEVICE" com.kriswu.bladerift -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -com.kriswu.bladerift.pref.headgearHiddenMask 1 | awk '{print $NF}')
+              [[ "$PID" =~ ^[0-9]+$ ]]
+            fi
             sleep 12
             kill -0 "$PID" || { echo "::error::BladeRift exited before capture."; exit 1; }
             SRC="$RUNNER_TEMP/screen-$i.png"
@@ -263,7 +275,7 @@ jobs:
             W=$(sips -g pixelWidth "$SRC" | awk '/pixelWidth:/ {print $2}')
             H=$(sips -g pixelHeight "$SRC" | awk '/pixelHeight:/ {print $2}')
             ROT=0
-            if (( W < H )); then ROT=90; fi
+            if (( W < H )); then ROT=270; fi
             sips -r "$ROT" -s format jpeg -s formatOptions 94 "$SRC" --out "$OUT/lobby-$i.jpg" >/dev/null
           done
 

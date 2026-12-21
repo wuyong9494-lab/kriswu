@@ -627,7 +627,10 @@ final class DuelCascadeurCharacterAsset {
         }
         self.config = resolvedConfig
 
-        let loadedModel = try GLTFModel(url: url, validatedContainer: bodyContainer, maxTexture: 1024, physicallyBased: true)
+        // Wu's gorget stores its lacquer and trim entirely in linear COLOR_0.
+        let loadedModel = try GLTFModel(url: url, validatedContainer: bodyContainer, maxTexture: 1024,
+                                        physicallyBased: true,
+                                        linearVertexColorMaterials: hero == .wuYong ? ["Flame_Gorget"] : [])
         self.model = loadedModel
 
         let loadedAlt: GLTFModel? = alternateURL.flatMap {

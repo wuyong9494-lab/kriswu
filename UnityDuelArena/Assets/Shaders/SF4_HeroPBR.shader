@@ -26,6 +26,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _RimPower ("Rim Power", Range(1.2, 6.0)) = 3.6
         _RimIntensity ("Rim Intensity", Range(0, 2.0)) = 0.0
         _IsStage ("Is Stage Environment", Float) = 0.0
+        [HideInInspector] _UseGorgetColor ("Linear collar vertex color", Float) = 0.0
         [HideInInspector] _UseLobbyLook ("Use fighter lighting", Float) = 0.0
         [HideInInspector] _LobbySurface ("Fighter map layout, metal min/max, cloak", Vector) = (0,0,0,0)
         [HideInInspector] _NormalYSign ("Tangent normal Y convention", Float) = 1.0
@@ -87,6 +88,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _RimIntensity;
             float  _IsStage;
             float  _UseLobbyLook;
+            float  _UseGorgetColor;
             float4 _LobbySurface;
             float  _NormalYSign;
             float  _FloorSheen;
@@ -125,6 +127,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 float3 normalOS   : NORMAL;
                 float4 tangentOS  : TANGENT;
                 float2 uv         : TEXCOORD0;
+                half4 tint        : COLOR;
             };
 
             struct Varyings
@@ -135,6 +138,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 float3 normalWS    : TEXCOORD2;
                 float4 tangentWS   : TEXCOORD3;
                 float  fogFactor   : TEXCOORD4;
+                half3 tint         : TEXCOORD5;
             };
 
             Varyings vert(Attributes IN)
@@ -161,6 +165,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 OUT.fogFactor = ComputeFogFactor(posInputs.positionCS.z);
+                OUT.tint = _UseGorgetColor > 0.5 ? IN.tint.rgb : half3(1,1,1);
                 return OUT;
             }
 
@@ -203,6 +208,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             half4 frag(Varyings IN, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target
             {
                 half4 albedoTex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv) * (half4)_BaseColor;
+                albedoTex.rgb *= IN.tint;
                 // Compile-time _ALPHATEST_ON preserves Apple Metal TBDR Hardware Early-Z (HSR) on 100% of opaque pixels!
                 #ifdef _ALPHATEST_ON
                     clip(albedoTex.a - (half)_Cutoff);

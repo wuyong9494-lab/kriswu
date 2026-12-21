@@ -59,15 +59,25 @@ namespace BladeRift.SF4.Editor
         private static string CourtPos(Vector3 v) =>
             CourtNumber(v.x) + "," + CourtNumber(v.y) + "," + CourtNumber(v.z);
 
-        public static void CaptureCourt()
+        public static void CaptureCollar() => RunCourtCapture(collarOnly: true);
+        public static void CaptureCourt() => RunCourtCapture(collarOnly: false);
+
+        private static void RunCourtCapture(bool collarOnly)
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 throw new InvalidOperationException("Requires a rendering device.");
             SF4iOSFrameworkBuilder.SetupURPAndMainScene();
-            SF4iOSFrameworkBuilder.RunPreflightAssetVerification();
             string assets = Path.GetFullPath("../App/Resources/DuelCharacters");
             string dir = Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(dir);
+            if (collarOnly)
+            {
+                // Load the real arena pair, without decoding every other character
+                // twice or truncating the stance and match traces of a full run.
+                CaptureCourtHero(HeroId.WuYong,assets,dir,null,collarOnly:true);
+                return;
+            }
+            SF4iOSFrameworkBuilder.RunPreflightAssetVerification();
             using var csv = new StreamWriter(Path.Combine(dir,"court.csv"),false);
             csv.Write("hero,case,side,t,face,move,age,down,guard,crouch,blocking,rx,ry,rz,px,py,pz,hx,hy,hz");
             foreach (string leg in new[] {"l","r"})
@@ -81,7 +91,151 @@ namespace BladeRift.SF4.Editor
             RecordWuBouts(true);
         }
 
-        private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv)
+        private static void SaveCourtFrame(TestHarness h,string path,RenderTexture target,Texture2D pixels,
+            bool warmup,bool png)
+        {
+            // No player-loop skinning pass between Camera.Render calls in batch mode.
+            // Invalidate previous GPU skin buffers, including newly reactivated meshes.
+            foreach(var sk in h.Root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (!sk.enabled || !sk.gameObject.activeInHierarchy || sk.sharedMesh==null) continue;
+                sk.forceMatrixRecalculationPerRender=true;
+                var mesh=sk.sharedMesh;
+                var bounds=sk.localBounds;
+                sk.sharedMesh=null;
+                sk.sharedMesh=mesh;
+                sk.localBounds=bounds;
+            }
+            var cam=h.Cam;
+            var active=RenderTexture.active;
+            var previous=cam.targetTexture;
+            try
+            {
+                cam.targetTexture=target;
+                if(warmup) cam.Render();
+                cam.Render();
+                RenderTexture.active=target;
+                pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
+                pixels.Apply(false);
+                File.WriteAllBytes(path,png ? pixels.EncodeToPNG() : pixels.EncodeToJPG(83));
+            }
+            finally
+            {
+                cam.targetTexture=previous;
+                RenderTexture.active=active;
+            }
+        }
+
+        private static void RecordCollar(TestHarness h,string dir,Action<int,float,int> begin,
+            Action<FighterInputState,FighterInputState> step)
+        {
+            var f=h.P1;
+            var head=f.HeadTransform;
+            if (head==null || head.parent==null || f.HeadgearRig==null)
+                throw new InvalidDataException("Wu collar check requires the live head, neck and helmet rig.");
+            var nodes=f.GetComponentsInChildren<Transform>(true);
+            Renderer FindMesh(string name)
+            {
+                var node=Array.Find(nodes,t=>string.Equals(t.name,name,StringComparison.OrdinalIgnoreCase));
+                var mesh=node!=null ? node.GetComponentInChildren<Renderer>(true) : null;
+                if(mesh==null) throw new InvalidDataException("Missing Wu mesh: "+name);
+                return mesh;
+            }
+            var portrait=FindMesh("WuYong_HighResHead");
+            var helmet=FindMesh("Wu_Headgear");
+            var seal=FindMesh("WuYong_InnerNeckSeal");
+            bool Visible(Renderer mesh) => mesh.enabled && mesh.gameObject.activeInHierarchy;
+            var cam=h.Cam;
+            var oldPosition=cam.transform.position;
+            var oldRotation=cam.transform.rotation;
+            var oldFov=cam.fieldOfView;
+            bool original=f.IsHeadgearWorn;
+            const int size=720;
+            var target=new RenderTexture(size,size,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+            var pixels=new Texture2D(size,size,TextureFormat.RGB24,false);
+            int count=0;
+            try
+            {
+                if(!target.Create()) throw new InvalidOperationException("Cannot allocate Wu collar render target.");
+                using var log=new StreamWriter(Path.Combine(dir,"collar.csv"),false);
+                log.WriteLine("side,pose,view,helmet,portrait,seal,hx,hy,hz,nx,ny,nz,cx,cy,cz,shot");
+                foreach(int side in new[]{1,-1})
+                {
+                    begin(side,3.8f,0);
+                    foreach(bool low in new[]{false,true})
+                    {
+                        var input=new FighterInputState();
+                        if(low) input.vertical=-1;
+                        for(int t=0;t<36;t++) step(input,default);
+                        if(f.IsCrouching!=low || f.CurrentMove!=MoveId.None || f.Facing*side<=0)
+                            throw new InvalidDataException($"Unsettled collar pose: side={side} low={low}");
+                        var neck=head.parent;
+                        var center=Vector3.Lerp(head.position,neck.position,.12f);
+                        var front=Vector3.ProjectOnPlane(head.forward,Vector3.up).normalized;
+                        if(Vector3.Dot(front,Vector3.right)*side<0f) front=-front;
+                        var profile=Vector3.Cross(Vector3.up,front)*side;
+                        string pose=low?"low":"idle";
+                        foreach(string view in new[]{"threequarter","profile","back"})
+                        {
+                            // Keep the frame fixed across both toggles. A slightly
+                            // elevated rear angle exposes the nape behind the plate.
+                            var offset=view=="back" ? -front+Vector3.up*.24f :
+                                view=="profile" ? profile : front+profile;
+                            var eye=center+offset.normalized*1.08f;
+                            cam.transform.position=eye;
+                            cam.transform.LookAt(center,Vector3.up);
+                            cam.fieldOfView=34.8f;
+                            Color32[] bare=null;
+                            foreach(bool worn in new[]{false,true})
+                            {
+                                // No simulation ticks between shots. Repeated requests
+                                // from the lobby and launch configuration must be safe.
+                                for(int pass=0;pass<2;pass++)
+                                {
+                                    f.SetHeadgearVisible(worn,instant:true);
+                                    if(f.IsHeadgearWorn!=worn || f.HeadgearRig.IsEffectivelyVisible!=worn ||
+                                       Visible(helmet)!=worn || Visible(portrait)==worn || !Visible(seal))
+                                        throw new InvalidDataException($"Wu helmet state mismatch: worn={worn}, pass={pass}");
+                                }
+                                string shot=$"collar_{(side>0?"R":"L")}_{pose}_{view}_{(worn?"on":"off")}.png";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),target,pixels,count==0,png:true);
+                                var sample=pixels.GetPixels32();
+                                if(!worn) bare=sample;
+                                else
+                                {
+                                    // Catch stale GPU skinning or a blank frame even
+                                    // when the scene graph reports correct visibility.
+                                    int changed=0;
+                                    for(int y=size/3;y<9*size/10;y+=8)
+                                    for(int x=size/4;x<3*size/4;x+=8)
+                                    {
+                                        int i=y*size+x;
+                                        var a=bare[i]; var b=sample[i];
+                                        if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>36) changed++;
+                                    }
+                                    if(changed<12) throw new InvalidDataException("No visible helmet change: "+shot);
+                                }
+                                log.WriteLine(string.Join(",",side,pose,view,Visible(helmet)?1:0,Visible(portrait)?1:0,
+                                    Visible(seal)?1:0,CourtPos(head.position),CourtPos(neck.position),CourtPos(eye),shot));
+                                count++;
+                            }
+                        }
+                    }
+                }
+                Debug.Log($"[Court] Wu collar checks complete: {count} frames");
+            }
+            finally
+            {
+                f.SetHeadgearVisible(original,instant:true);
+                cam.transform.SetPositionAndRotation(oldPosition,oldRotation);
+                cam.fieldOfView=oldFov;
+                target.Release();
+                UnityEngine.Object.DestroyImmediate(target);
+                UnityEngine.Object.DestroyImmediate(pixels);
+            }
+        }
+
+        private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
             using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets);
@@ -118,24 +272,7 @@ namespace BladeRift.SF4.Editor
                 cam.transform.position=new Vector3(cx,1.16f,-4.40f);
                 cam.transform.LookAt(new Vector3(cx,1f,0f));
                 cam.fieldOfView=34.8f;
-                // No player-loop skinning pass between Camera.Render calls
-                // in batch mode. Invalidate the previous GPU skin buffers.
-                foreach(var sk in h.Root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                {
-                    if (!sk.enabled || !sk.gameObject.activeInHierarchy || sk.sharedMesh==null) continue;
-                    sk.forceMatrixRecalculationPerRender=true;
-                    var mesh=sk.sharedMesh;
-                    var bounds=sk.localBounds;
-                    sk.sharedMesh=null;
-                    sk.sharedMesh=mesh;
-                    sk.localBounds=bounds;
-                }
-                var active=RenderTexture.active;
-                cam.targetTexture=rt;if(pics==0)cam.Render();cam.Render();RenderTexture.active=rt;
-                img.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);img.Apply(false);
-                File.WriteAllBytes(Path.Combine(dir,shot),img.EncodeToJPG(83));
-                cam.targetTexture=null;
-                RenderTexture.active=active;
+                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,pics==0,png:false);
                 pics++;
             }
             void Step(FighterInputState p,FighterInputState q)
@@ -160,6 +297,11 @@ namespace BladeRift.SF4.Editor
             }
             try
             {
+                if(collarOnly)
+                {
+                    RecordCollar(h,dir,Begin,Step);
+                    return;
+                }
                 foreach (int side in new[] {1,-1})
                 foreach (string tag in new[] {"hold","guard","walk","rollF","rollB","low","repeat"})
                 {
@@ -324,6 +466,7 @@ namespace BladeRift.SF4.Editor
                     foreach(float gap in new[]{1.30f,1.05f,1.55f,1.80f,2.05f,4f}) Exchange("cross",gap);
                     match.Flush();
                 }
+                if(hero==HeroId.WuYong) RecordCollar(h,dir,Begin,Step);
             }
             finally
             {

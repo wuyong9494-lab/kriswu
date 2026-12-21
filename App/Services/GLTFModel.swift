@@ -339,6 +339,7 @@ final class GLTFModel: @unchecked Sendable {
     init(url: URL, sourceData: Data? = nil, validatedContainer: Container? = nil,
          animations wanted: Set<String>? = nil, maxTexture: CGFloat = 512, smoothNormals: Bool = false,
          physicallyBased: Bool = false, sourceLocationMaterials: Set<String> = [],
+         linearVertexColorMaterials: Set<String> = [],
          preparedOpaquePixels: [Int: ArenaOpaquePNG.Image] = [:],
          skinRootCorrections: [Int: SkinRootCorrection] = [:]) throws {
         // SceneKit 建网格、贴图必须在主线程。放在后台建，过一会儿渲染线程会 EXC_BREAKPOINT
@@ -446,11 +447,11 @@ final class GLTFModel: @unchecked Sendable {
                 // Baked scenery uses a separate atlas UV set. Preserve its
                 // channel number instead of sampling it with the diffuse UVs.
                 let materialIndex = primitive["material"] as? Int
-                let sourceLocationColor = materialIndex.flatMap { index -> String? in
+                let materialName = materialIndex.flatMap { index -> String? in
                     guard materialDefinitions.indices.contains(index) else { return nil }
                     return materialDefinitions[index]["name"] as? String
-                }.map { sourceLocationMaterials.contains($0) } ?? false
-                if sourceLocationColor {
+                }
+                if let materialName, sourceLocationMaterials.contains(materialName) {
                     var colors = [Float](repeating: 1, count: count * 4)
                     if let colorIndex = attributes["COLOR_0"] {
                         let definitions = json["accessors"] as? [[String: Any]] ?? []
@@ -469,6 +470,22 @@ final class GLTFModel: @unchecked Sendable {
                     }
                     // Source vertex alpha controls optional mesh animation, not
                     // material coverage. The static scene keeps color alpha at one.
+                    sources.append(GLTFModel.source(colors, .color, width: 4))
+                } else if let materialName, linearVertexColorMaterials.contains(materialName),
+                          let colorIndex = attributes["COLOR_0"] {
+                    // glTF FLOAT VEC3 stores linear albedo. SceneKit modulates diffuse
+                    // with .color, so only expand RGB to opaque RGBA, with no gain.
+                    let definitions = json["accessors"] as? [[String: Any]] ?? []
+                    guard definitions.indices.contains(colorIndex),
+                          definitions[colorIndex]["componentType"] as? Int == 5126,
+                          definitions[colorIndex]["type"] as? String == "VEC3" else { throw LoadError.badFormat }
+                    let rgb = reader.floats(colorIndex)
+                    guard rgb.count == count * 3,
+                          rgb.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else { throw LoadError.badFormat }
+                    var colors = [Float](repeating: 1, count: count * 4)
+                    for vertex in 0..<count {
+                        for channel in 0..<3 { colors[vertex * 4 + channel] = rgb[vertex * 3 + channel] }
+                    }
                     sources.append(GLTFModel.source(colors, .color, width: 4))
                 }
                 let lightmap = materialIndex.flatMap { index -> Any? in

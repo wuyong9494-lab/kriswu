@@ -306,6 +306,8 @@ namespace BladeRift.SF4
             mat.SetFloat("_PreserveOutwardNormal", isWarhorseOutward ? 1.0f : 0.0f);
             mat.SetFloat(IsStageId, isHero ? 0.0f : 1.0f);
             mat.SetFloat(UseLobbyLookId, isHero ? 1.0f : 0.0f);
+            // This untextured neck guard carries its lacquer and trim in glTF COLOR_0.
+            mat.SetFloat("_UseGorgetColor", isHero && lower == "flame_gorget" ? 1f : 0f);
             mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);
 
             // Sculptural SF4 hero enhancements (subtle in normal combat; crisp rim surges during Shadow World)
