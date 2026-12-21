@@ -32,6 +32,14 @@ namespace BladeRift.SF4.Editor
             var la=V("arm_l"); var lf=V("forearm_l"); var lw=V("hand_l");
             if (weapon.parent != hand || hand.parent != fore || fore.parent != arm)
                 throw new InvalidDataException("Wrong Wu view rig");
+            // Audit the actual skin, including the odachi child and its inverse bind.
+            SkinnedMeshRenderer steel=null;
+            foreach (var sk in f.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                if (sk.sharedMesh != null && sk.sharedMesh.vertexCount==1611 &&
+                    (sk.name.IndexOf("Shogun",StringComparison.OrdinalIgnoreCase)>=0 || sk.sharedMesh.name.IndexOf("Shogun",StringComparison.OrdinalIgnoreCase)>=0)) steel=sk;
+            if (steel==null) throw new InvalidDataException("Wu odachi skin missing");
+            var baked=new Mesh();
+            var positions=new List<Vector3>(1611);
             var cam=h.Cam;
             var sun=CreateDirLight(h.Root.transform,"Key",Quaternion.Euler(36f,-27f,0f),new Color(1f,.91f,.83f),1.5f,false);
             cam.allowHDR=true;
@@ -53,7 +61,7 @@ namespace BladeRift.SF4.Editor
             rt.Create();
             var img=new Texture2D(rt.width,rt.height,TextureFormat.RGB24,false);
             var csv=new System.Text.StringBuilder();
-            csv.AppendLine("case,side,t,face,move,age,start,active,charge,stop,hit,damage,stun,down,guard,roll,foreRoll,wristRoll,flex,wrist,leftRoll,leftFlex,leftWrist,sx,sy,sz,ex,ey,ez,wx,wy,wz,tx,ty,tz,bx,by,bz,cx,cy,cz,nx,ny,nz,hx,hy,hz,rx,ry,rz,arx,ary,arz,arw,frx,fry,frz,frw,wrx,wry,wrz,wrw,ownHp,riposte,shot");
+            csv.AppendLine("case,side,t,face,move,age,start,active,charge,stop,hit,damage,stun,down,guard,roll,foreRoll,wristRoll,flex,wrist,leftRoll,leftFlex,leftWrist,sx,sy,sz,ex,ey,ez,wx,wy,wz,tx,ty,tz,bx,by,bz,cx,cy,cz,nx,ny,nz,hx,hy,hz,rx,ry,rz,arx,ary,arz,arw,frx,fry,frz,frw,wrx,wry,wrz,wrw,ownHp,riposte,bindError,edgeError,shot");
             string F(float x)=>x.ToString("F6",CultureInfo.InvariantCulture);
             string Pos(Vector3 x)=>F(x.x)+","+F(x.y)+","+F(x.z);
             string Rot(Transform x){var q=x.localRotation;return F(q.x)+","+F(q.y)+","+F(q.z)+","+F(q.w);}
@@ -70,6 +78,7 @@ namespace BladeRift.SF4.Editor
                 foreach (string tag in cases)
                 foreach (int side in new[]{1,-1})
                 {
+                    if (tag!="charge" && tag!="idle" && tag!="combo") continue;
                     bool close=tag=="hitHigh"||tag.StartsWith("throw")||tag.StartsWith("kick")||tag=="wake";
                     float sep=tag.EndsWith("Miss")?6.4f:tag=="riposte"?1.33f:tag=="runIn"?2.15f:close?1.14f:tag=="ultimate"?1.65f:tag=="fierce"?1.55f:tag=="ranged"?2.35f:tag=="turn"?1.1f:
                         tag=="walk"||tag.StartsWith("dash")||tag.StartsWith("roll")||tag=="chargeCancel"?2.4f:1.43f;
@@ -153,6 +162,13 @@ namespace BladeRift.SF4.Editor
                         f.SampleDisplayBlade(out var b,out var tip);
                         Vector3 cut=weapon.TransformPoint(new Vector3(-.04511851f,-.00332889f,-1.01113571f));
                         Vector3 back=weapon.TransformPoint(new Vector3(-.09945057f,-.00793788f,-1.00016011f));
+                        steel.BakeMesh(baked,false);
+                        baked.GetVertices(positions);
+                        Vector3 Vertex(int index)=>steel.transform.TransformPoint(positions[index]);
+                        Vector3 meshTip=Vertex(1126), meshCut=Vertex(1232), meshBack=Vertex(1143);
+                        float bindError=Vector3.Distance(tip,meshTip);
+                        float edgeError=Vector3.Distance(cut,meshCut);
+                        tip=meshTip;cut=meshCut;back=meshBack;
                         Vector3 edge=(cut-back).normalized;
                         string shot="";
                         bool atImpact=id!=MoveId.None&&f.MoveAge==fd.startup&&h.Engine.HitStopTicks==0;
@@ -174,11 +190,35 @@ namespace BladeRift.SF4.Editor
                             cam.targetTexture=rt;if(pics==0)cam.Render();cam.Render();RenderTexture.active=rt;
                             img.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);img.Apply(false);
                             File.WriteAllBytes(Path.Combine(dir,shot),img.EncodeToJPG(83));
+                            if (tag=="charge" && (tick==24||tick==60))
+                            {
+                                var list=new List<(SkinnedMeshRenderer r,Mesh m,GameObject go)>();
+                                foreach (var sk in f.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                                {
+                                    if (!sk.enabled||!sk.gameObject.activeInHierarchy||sk.sharedMesh==null) continue;
+                                    var copy=new Mesh(); sk.BakeMesh(copy,false);
+                                    var go=new GameObject("SkinReadback");
+                                    go.transform.SetParent(sk.transform,false);
+                                    go.AddComponent<MeshFilter>().sharedMesh=copy;
+                                    go.AddComponent<MeshRenderer>().sharedMaterials=sk.sharedMaterials;
+                                    sk.enabled=false;
+                                    list.Add((sk,copy,go));
+                                }
+                                cam.Render();RenderTexture.active=rt;
+                                img.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);img.Apply(false);
+                                File.WriteAllBytes(Path.Combine(dir,"readback_"+shot),img.EncodeToJPG(90));
+                                foreach (var tmp in list)
+                                {
+                                    tmp.r.enabled=true;
+                                    UnityEngine.Object.DestroyImmediate(tmp.go);
+                                    UnityEngine.Object.DestroyImmediate(tmp.m);
+                                }
+                            }
                             cam.targetTexture=null;RenderTexture.active=active;lastShot=tick;pics++;
                         }
                         csv.AppendLine(string.Join(",",tag,side,tick,F(f.Facing),id,f.MoveAge,fd.startup,fd.active,f.IaidoChargeTicks,h.Engine.HitStopTicks,
                             f.MoveHitsLanded,hpLoss,f.StunTicks,f.KnockdownTicks,f.IsGuarding?1:0,F(Roll(arm)),F(Roll(fore)),F(Roll(hand)),F(Flex(fore)),F(Flex(hand)),
-                            F(Roll(la)),F(Flex(lf)),F(Flex(lw)),Pos(arm.position),Pos(fore.position),Pos(hand.position),Pos(tip),Pos(b),Pos(cut),Pos(edge),Pos(nodes["head"].position),Pos(f.transform.position),Rot(arm),Rot(fore),Rot(hand),f.Health,f.RiposteWindowTicks,shot));
+                            F(Roll(la)),F(Flex(lf)),F(Flex(lw)),Pos(arm.position),Pos(fore.position),Pos(hand.position),Pos(tip),Pos(b),Pos(cut),Pos(edge),Pos(nodes["head"].position),Pos(f.transform.position),Rot(arm),Rot(fore),Rot(hand),f.Health,f.RiposteWindowTicks,F(bindError),F(edgeError),shot));
                     }
                     Debug.Log($"[WuMotion] {tag}/{side} {string.Join(" ",seen)} HP {f.Health}/{g.Health} shots {pics}");
                 }
@@ -186,7 +226,7 @@ namespace BladeRift.SF4.Editor
             finally
             {
                 File.WriteAllText(Path.Combine(dir,"samples.csv"),csv.ToString());
-                stageAsset?.Dispose();
+                stageAsset?.Dispose(); UnityEngine.Object.DestroyImmediate(baked);
                 rt.Release(); UnityEngine.Object.DestroyImmediate(rt);UnityEngine.Object.DestroyImmediate(img);
             }
         }

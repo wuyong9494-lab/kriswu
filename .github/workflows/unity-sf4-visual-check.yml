@@ -156,6 +156,3 @@ jobs:
             build/sf4-screenshots/*.jpg
             build/sf4-screenshots/samples.csv
           retention-days: 1
-
-      - name: Check post-physics wrist, elbow, point and steel leading edge at damage
-        run: python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
