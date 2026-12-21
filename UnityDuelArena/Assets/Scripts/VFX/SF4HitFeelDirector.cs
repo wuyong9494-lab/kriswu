@@ -853,9 +853,13 @@ namespace BladeRift.SF4
             float halfTanV = Mathf.Tan(BaseFov * 0.5f * Mathf.Deg2Rad);
             float minZForAspect = (sep * 0.5f + 1.38f) / Mathf.Max(0.32f, halfTanV * aspect);
             float baseZ = 5.05f + Mathf.Max(0f, sep - 1.3f) * 0.34f + maxAir * 0.95f - smoothedLethalTension * 0.24f;
+            // Keep the tip of Wu's vertical guard in the live battle frame.
+            // Use a stable margin for the bout to avoid zooming on every parry.
+            bool longGuard = h1 == HeroId.WuYong || h2 == HeroId.WuYong;
+            if (longGuard) baseZ = Mathf.Max(baseZ, 5.62f + maxAir * .95f);
             float targetZ = Mathf.Clamp(Mathf.Max(baseZ, minZForAspect), 4.45f, 10.6f);
             smoothedCamZ = Mathf.Lerp(smoothedCamZ, targetZ, 1f - Mathf.Exp(-(targetZ > smoothedCamZ ? 12f : 6f) * dt));
-            Vector3 battleLook = new Vector3((p1.x + p2.x) * 0.5f, 1.04f + maxAir * 0.52f, 0f);
+            Vector3 battleLook = new Vector3((p1.x + p2.x) * 0.5f, (longGuard ? 1.30f : 1.04f) + maxAir * 0.52f, 0f);
             smoothedFocus = Vector3.Lerp(smoothedFocus, battleLook, 1f - Mathf.Exp(-11f * dt));
             // Ghost of Tsushima heroic low-angle subtle 3/4 parallax: camera lags slightly in X (`0.86x`) & sits lower (`1.00m`) so warriors tower against the horizon!
             Vector3 battlePos = new Vector3(smoothedFocus.x * 0.86f, 1.00f + (smoothedCamZ - 5.05f) * 0.07f + maxAir * 0.48f, -smoothedCamZ);

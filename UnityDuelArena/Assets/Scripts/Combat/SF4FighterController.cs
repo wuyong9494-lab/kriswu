@@ -361,16 +361,29 @@ namespace BladeRift.SF4
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
                 bool live=frontActive && tracking;
+                float shoulderStep=0f;
                 if (live)
                 {
                     if (f.Facing*priorFacing<0f) priorWorld=Quaternion.AngleAxis(180f,Vector3.up)*priorWorld;
-                    world=Quaternion.RotateTowards(priorWorld,world,24f*time);
+                    // A quick torso turn changes the local basis even for a hand
+                    // at rest. Allow the shoulder to follow that turn, without
+                    // increasing wrist or elbow speeds.
+                    shoulderStep=Quaternion.Angle(arm.parent.rotation*previous,priorWorld);
+                    world=Quaternion.RotateTowards(priorWorld,world,Mathf.Min(46f*time,24f*time+.56f*shoulderStep));
                 }
                 // Limit anatomical roll locally, independent of the direction of play.
                 Quaternion q=Quaternion.Inverse(arm.parent.rotation)*world;
                 float twist=Twist(q);
                 q*=Quaternion.AngleAxis(Mathf.Clamp(twist,-66f,66f)-twist,Vector3.up);
-                arm.localRotation=live ? Quaternion.RotateTowards(previous,q,43f*time) : q;
+                if (live)
+                {
+                    q=Quaternion.RotateTowards(previous,q,Mathf.Min(68f*time,43f*time+.5f*shoulderStep));
+                    // Limited-arc interpolation near an overhead pose can
+                    // introduce an additional axial turn. Bound the result too.
+                    twist=Twist(q);
+                    q*=Quaternion.AngleAxis(Mathf.Clamp(twist,-72f,72f)-twist,Vector3.up);
+                }
+                arm.localRotation=q;
                 fore.localRotation=live ? Quaternion.RotateTowards(previousFore,pose.elbow,22f*time) : pose.elbow;
                 hand.localRotation=live ? Quaternion.RotateTowards(previousHand,pose.wrist,23f*time) : pose.wrist;
                 if (sleeve!=null) sleeve.localRotation=Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);

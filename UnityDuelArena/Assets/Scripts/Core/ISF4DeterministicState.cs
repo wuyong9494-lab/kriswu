@@ -34,12 +34,16 @@ namespace BladeRift.SF4
         public bool isBeastForm;
         public bool isMonkeyPerched;
         public bool moveConnected;
+        public int catchTicks, catchCooldown, replyWindow;
+        public bool manualGuard, strongCatch, courtReply, replyLanded;
     }
 
     [Serializable]
     public struct SF4SimSnapshot
     {
         public int frame;
+        public SF4CourtTempo tempoP1, tempoP2;
+        public bool armedP1, armedP2;
         public int roundNumber;
         public int roundTimerTicks;
         public int hitStopTicks;

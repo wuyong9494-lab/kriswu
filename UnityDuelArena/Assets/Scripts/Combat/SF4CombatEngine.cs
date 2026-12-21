@@ -3578,7 +3578,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 {
                     f.InvulnTicks = Mathf.Max(f.InvulnTicks, 4);
                     f.ThrowInvulnTicks = Mathf.Max(f.ThrowInvulnTicks, 14);
-                    f.IsGuarding = f.GuardLockoutTicks == 0 && (input.guardHeld || input.moveX == 0 || holdingBack);
+                    f.IsGuarding = f.GuardLockoutTicks == 0 && (input.guardHeld || holdingBack || (!CourtActive && input.moveX == 0));
                     f.JuggleHitsTaken = 0;
                     f.WallSplatUsed = false;
                     comboCount[1 - idx] = 0;
@@ -3651,7 +3651,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 {
                     // Preserve guard across stun -> neutral transition (eliminates 1-frame unblockable gap!) + throw invuln > 6t throw buffer!
                     f.ThrowInvulnTicks = Mathf.Max(f.ThrowInvulnTicks, 10);
-                    f.IsGuarding = f.transform.position.y <= 0.04f && f.GuardLockoutTicks == 0 && (input.guardHeld || input.moveX == 0 || holdingBack);
+                    f.IsGuarding = f.transform.position.y <= 0.04f && f.GuardLockoutTicks == 0 && (input.guardHeld || holdingBack || (!CourtActive && input.moveX == 0));
                     comboCount[1 - idx] = 0;
                     comboDamage[1 - idx] = 0;
                     opp.MonkeyComboHits = 0;
@@ -8595,6 +8595,9 @@ if (cornerWallSplat) breaksBlockNow = true;
                 isCrouching = f.IsCrouching,
                 isBeastForm = f.IsBeastForm,
                 isMonkeyPerched = f.IsMonkeyPerched,
+                catchTicks = f.CatchTicks, catchCooldown = f.CatchCooldown, replyWindow = f.RiposteWindowTicks,
+                manualGuard = f.IsManualGuarding, strongCatch = f.StrongCatch,
+                courtReply = f.CourtReply, replyLanded = f.ReplyLanded,
                 moveConnected = f.MoveConnected
             };
         }
@@ -8624,6 +8627,13 @@ if (cornerWallSplat) breaksBlockNow = true;
             f.IsCrouching = s.isCrouching;
             f.IsMonkeyPerched = !CourtActive && s.isMonkeyPerched;
             f.MoveConnected = validMove && s.moveConnected;
+            f.IsManualGuarding = s.manualGuard;
+            f.RiposteWindowTicks = s.replyWindow;
+            f.CatchTicks = s.catchTicks;
+            f.CatchCooldown = s.catchCooldown;
+            f.StrongCatch = s.strongCatch;
+            f.CourtReply = validMove && s.courtReply;
+            f.ReplyLanded = validMove && s.replyLanded;
         }
 
         public SF4SimSnapshot CaptureDeterministicSnapshot()
@@ -8631,6 +8641,8 @@ if (cornerWallSplat) breaksBlockNow = true;
             return new SF4SimSnapshot
             {
                 frame = simTickCount,
+                tempoP1 = tempo[0], tempoP2 = tempo[1],
+                armedP1 = neutralDeflectArmed[0], armedP2 = neutralDeflectArmed[1],
                 roundNumber = roundNumber,
                 roundTimerTicks = roundTimerTicks,
                 hitStopTicks = hitStopTicks,
@@ -8645,6 +8657,8 @@ if (cornerWallSplat) breaksBlockNow = true;
         public void RestoreDeterministicSnapshot(in SF4SimSnapshot snapshot)
         {
             simTickCount = snapshot.frame;
+            tempo[0] = snapshot.tempoP1; tempo[1] = snapshot.tempoP2;
+            neutralDeflectArmed[0] = snapshot.armedP1; neutralDeflectArmed[1] = snapshot.armedP2;
             roundNumber = snapshot.roundNumber;
             roundTimerTicks = snapshot.roundTimerTicks;
             hitStopTicks = snapshot.hitStopTicks;
