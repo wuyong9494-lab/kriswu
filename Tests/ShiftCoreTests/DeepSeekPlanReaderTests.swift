@@ -576,6 +576,27 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         XCTAssertTrue(result.rows.allSatisfy { $0.recognitionIssues == nil }, "remap 对齐后不应产生误报待核对")
     }
 
+    func testSinglePhotoDeepSeekDedupsExactDuplicatesAndPreservesChannelsAndTestRows() async throws {
+        let singlePage = """
+        {"complete":true,"row_count":4,
+        "headers":["序号","圈号","卫星名称","地面站","数传开始时间","数传结束时间","数传信息","状态"],
+        "rows":[
+          {"cells":["1","301","试验一号","喀什-01","2026-12-20 08:00:00","2026-12-20 08:10:00","通道1","等待数传"]},
+          {"cells":["2","301","试验一号","喀什-1","2026-12-20 08:00:00","2026-12-20 08:10:00","通道1","等待数传"]},
+          {"cells":["3","301","试验一号","喀什-01","2026-12-20 08:00:00","2026-12-20 08:10:00","通道2","等待数传"]},
+          {"cells":["4","301","试验一号","喀什-01","2026-12-20 08:00:00","2026-12-20 08:10:00","通道1","test"]}
+        ]}
+        """
+        let response = try Self.body(singlePage)
+        let result = try await DeepSeekPlanReader.read(imageData: Self.jpeg, apiKey: Self.key) { _ in
+            (response, Self.http(200))
+        }
+        XCTAssertEqual(result.mergedDuplicateCount, 1)
+        XCTAssertEqual(result.rows.count, 3, "同页完全重复行去重后，应保留不同通道及 test 状态行")
+        XCTAssertEqual(result.rows.filter { PassPlan.isExcludedFromSending($0) }.count, 1)
+        XCTAssertEqual(Set(result.rows.filter { !PassPlan.isExcludedFromSending($0) }.map(\.info)), ["通道1", "通道2"])
+    }
+
     private static func body(_ content: String, finish: String = "stop") throws -> Data {
         try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": ["content": content]]]])
     }

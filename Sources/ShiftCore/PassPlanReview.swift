@@ -30,18 +30,8 @@ extension PassPlan {
         func add(_ issue: ReviewIssue, at index: Int) {
             if result[index]?.contains(issue) != true { result[index, default: []].append(issue) }
         }
-        struct Duplicate: Hashable {
-            let station: String
-            let satellite: String
-            let orbit: String
-            let start: String
-            let end: String
-            let info: String
-            let status: String
-            let otherCells: [String]
-        }
         struct Resource: Hashable { let station: String; let name: String }
-        var duplicates: [Duplicate: [Int]] = [:]
+        var duplicates: [PassPlanBurstEngine.ExactDuplicateKey: [Int]] = [:]
         var spans: [Resource: [Int]] = [:]
 
         for (index, row) in rows.enumerated() where !isExcludedFromSending(row) {
@@ -72,17 +62,13 @@ extension PassPlan {
                 add(.init(category: category, message: problem), at: index)
             }
 
+            if let dupKey = PassPlanBurstEngine.exactDuplicateKey(for: row, layout: layout) {
+                duplicates[dupKey, default: []].append(index)
+            }
             let station = normalizedStationAlias(row.station)
             let satellite = row.satelliteID.isEmpty ? row.satellite : row.satelliteID
             guard !station.isEmpty, !satellite.isEmpty, isValidTime(row.start) else { continue }
             let validEnd = isValidTime(row.end) && row.end > row.start
-            if row.end.isEmpty || validEnd {
-                let other = layout?.slots.enumerated().compactMap { i, slot in
-                    slot.column == nil && row.cells.indices.contains(i) ? row.cells[i] : nil
-                } ?? []
-                duplicates[.init(station: station, satellite: satellite, orbit: row.orbit, start: row.start,
-                                 end: row.end, info: row.info, status: row.status, otherCells: other), default: []].append(index)
-            }
             if validEnd {
                 // A repeated station alone is not enough evidence: different channels can run in parallel.
                 // With no channel recorded, compare only the same station and satellite.

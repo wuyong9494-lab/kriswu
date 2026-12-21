@@ -24,8 +24,9 @@ struct PassPlanSession: Equatable {
     var batchRoutes: [String: String] = [:] {
         didSet { if batchRoutes != oldValue { revision &+= 1 } }
     }
-    /// 已明确选择的整页照片，仅本批在内存留存；DeepSeek 没有可验证的逐行裁剪。
+    /// 已明确选择的整页照片，仅本批在内存留存；sourcePages 保存多图批次全部页面以便核对页自动定位并逐项裁剪。
     var sourcePage: Data?
+    var sourcePages: [Data] = []
     /// 发原图用：表头那一条在照片里的位置，和每一条（表头、每一行）从照片上裁下来的图
     var header: PassPlan.Region?
     var strips: [PassPlan.Region: Data] = [:]
@@ -73,8 +74,7 @@ struct PassPlanView: View {
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var lastCloudImage: UIImage?
     @State private var capturedPages: [UIImage] = []
-    @State private var pendingPhoto: PendingPhoto?
-    @State private var confirmingCloudPhoto = false
+    @State private var pendingPhotoSheet: PendingPhotoSheet?
     @State private var showingCloudKey = false
     @State private var cloudKeyConfigured = false
     @State private var preferCloudRecognition = true
@@ -148,14 +148,33 @@ struct PassPlanView: View {
         let issues: String
     }
 
-    private enum PendingPhoto {
-        case album([PhotosPickerItem])
-        case capture([UIImage])
+    private struct PendingPhotoSheet: Identifiable {
+        enum Payload {
+            case album([PhotosPickerItem])
+            case capture([UIImage], allowContinueNativeCamera: Bool)
+        }
+
+        let id = UUID()
+        let payload: Payload
 
         var count: Int {
-            switch self {
+            switch payload {
             case .album(let items): return items.count
-            case .capture(let images): return images.count
+            case .capture(let images, _): return images.count
+            }
+        }
+
+        var allowContinueNativeCamera: Bool {
+            switch payload {
+            case .album: return false
+            case .capture(_, let allow): return allow
+            }
+        }
+
+        var capturedImages: [UIImage] {
+            switch payload {
+            case .album: return []
+            case .capture(let images, _): return images
             }
         }
     }
@@ -223,6 +242,7 @@ struct PassPlanView: View {
         var sourceImage: UIImage?
         var sourceHeader: UIImage?
         var sourcePageData: Data?
+        var sourcePages: [Data] = []
         var sourcePageCacheKey: String = ""
         var format: PassPlan.DeliveryFormat
         var sortedRuleNames: [String] = []
@@ -498,7 +518,7 @@ struct PassPlanView: View {
                     || showingCamera
                     || showingBurstCamera
                     || scanning
-                    || confirmingCloudPhoto
+                    || pendingPhotoSheet != nil
                     || editing != nil
                     || sharePreview != nil
                 guard !coveredByModalOrShare else { return }
@@ -2089,15 +2109,15 @@ struct PassPlanView: View {
 
     private var captureContent: some View {
         reviewContent
-            .fullScreenCover(isPresented: $scanning, onDismiss: handleCapturedPhotoDismiss) {
+            .fullScreenCover(isPresented: $scanning, onDismiss: { handleCapturedPhotoDismiss(allowContinueNativeCamera: false) }) {
                 DocumentScanner { pages in acceptCapturedPages(pages) }
                     .ignoresSafeArea()
             }
-            .fullScreenCover(isPresented: $showingCamera, onDismiss: handleCapturedPhotoDismiss) {
+            .fullScreenCover(isPresented: $showingCamera, onDismiss: { handleCapturedPhotoDismiss(allowContinueNativeCamera: true) }) {
                 CameraPicker { image in capturedPages.append(image) }
                     .ignoresSafeArea()
             }
-            .fullScreenCover(isPresented: $showingBurstCamera, onDismiss: handleCapturedPhotoDismiss) {
+            .fullScreenCover(isPresented: $showingBurstCamera, onDismiss: { handleCapturedPhotoDismiss(allowContinueNativeCamera: false) }) {
                 PassPlanBurstCameraView { pages in acceptCapturedPages(pages) }
             }
             .onChange(of: pickedPhotos) { items in
@@ -2106,76 +2126,74 @@ struct PassPlanView: View {
                 guard !reading else { return }
                 handleSelectedAlbumItems(items)
             }
-            .sheet(isPresented: $confirmingCloudPhoto, onDismiss: {
-                // 仅当用户直接下滑关闭未点选动作时清理缓存（各操作按钮已自行消费 pendingPhoto）
-                if pendingPhoto != nil {
-                    pendingPhoto = nil
-                    capturedPages = []
-                }
-            }) {
-                recognitionModeSheet
-                    .presentationDetents([.height(370), .medium])
+            .sheet(item: $pendingPhotoSheet) { sheet in
+                recognitionModeSheet(for: sheet)
+                    .presentationDetents([.height(sheet.allowContinueNativeCamera ? 430 : 370), .medium])
                     .presentationDragIndicator(.visible)
             }
     }
 
-    /// 独立高对比度识别方式选择面板：替代会随 App 主题色/液态玻璃发淡的系统 confirmationDialog，
-    /// 无论切换任意主题色或深浅模式，「用 DeepSeek 高精 OCR + AI 分析」均保持高对比度清晰可读。
-    private var recognitionModeSheet: some View {
-        let count = pendingPhoto?.count ?? 0
-        let isCapture: Bool = {
-            if case .capture = pendingPhoto { return true }
-            return false
-        }()
+    /// 独立高对比度识别方式选择面板：使用 `.sheet(item:)` 绑定不可变载荷，
+    /// 彻底修复首次拍完照 SwiftUI 读取旧 `nil` 状态导致漏掉「继续用原相机拍下一张」按钮的问题。
+    private func recognitionModeSheet(for sheet: PendingPhotoSheet) -> some View {
+        let count = sheet.count
+        let allowContinue = sheet.allowContinueNativeCamera
+        let useCloudPrimary = preferCloudRecognition && cloudKeyConfigured
         return ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("已准备 \(count) 张照片 · 选择识别方式")
+                    Text(allowContinue ? "已拍 \(count) 张照片 · 选择下一步" : "已准备 \(count) 张照片 · 选择操作")
                         .font(DS.Font.headline)
                         .foregroundStyle(.primary)
-                    Text("DeepSeek 模式先调用官方高精 OCR 逐字读取全分辨率中文与表格，再结合原图和地面站词表复核应急角标与黄色警告。")
+                    Text(useCloudPrimary
+                         ? "DeepSeek 模式先调用官方高精 OCR 逐字读取全分辨率中文与表格，再结合原图和地面站词表复核应急角标与黄色警告。"
+                         : "可继续用原相机拍下一页，或直接开始本机离线识别（多页自动沿用表头并去重）。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Button {
-                    confirmingCloudPhoto = false
-                    processCloudPhoto()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.subheadline.weight(.bold))
-                        Text("用 DeepSeek 高精 OCR + AI 分析（\(count) 张）")
-                            .font(.subheadline.weight(.bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(
-                        LinearGradient(
-                            colors: [DS.Palette.accentFill, DS.Palette.accentFill.blended(with: .black, 0.16)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                    )
-                }
-                .buttonStyle(PressableStyle())
-                .accessibilityIdentifier("passplan.confirm.deepseek")
-
-                if isCapture {
+                if useCloudPrimary {
                     Button {
-                        confirmingCloudPhoto = false
-                        continueNativeCameraCapture()
+                        pendingPhotoSheet = nil
+                        processCloudPhoto(sheet)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.subheadline.weight(.bold))
+                            Text("用 DeepSeek 高精 OCR + AI 分析（\(count) 张）")
+                                .font(.subheadline.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            LinearGradient(
+                                colors: [DS.Palette.accentFill, DS.Palette.accentFill.blended(with: .black, 0.16)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityIdentifier("passplan.confirm.deepseek")
+
+                    if allowContinue {
+                        continueCameraButton(count: count, keeping: sheet.capturedImages)
+                    }
+
+                    Button {
+                        pendingPhotoSheet = nil
+                        processLocalPendingPhoto(sheet)
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "camera.fill")
+                            Image(systemName: "iphone.gen3")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(DS.Palette.accent)
-                            Text("继续用原相机拍下一张（已拍 \(count) 张）")
+                                .foregroundStyle(.secondary)
+                            Text("改用本机离线识别（不联网）")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                         }
@@ -2188,34 +2206,68 @@ struct PassPlanView: View {
                         )
                     }
                     .buttonStyle(PressableStyle())
-                }
-
-                Button {
-                    confirmingCloudPhoto = false
-                    processLocalPendingPhoto()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "iphone.gen3")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text("改用本机离线识别（不联网）")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                } else {
+                    Button {
+                        pendingPhotoSheet = nil
+                        processLocalPendingPhoto(sheet)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "iphone.gen3")
+                                .font(.subheadline.weight(.bold))
+                            Text("开始本机离线识别（\(count) 张）")
+                                .font(.subheadline.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            LinearGradient(
+                                colors: [DS.Palette.accentFill, DS.Palette.accentFill.blended(with: .black, 0.16)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                        )
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                            .strokeBorder(DS.Palette.hairline, lineWidth: 1)
-                    )
+                    .buttonStyle(PressableStyle())
+
+                    if allowContinue {
+                        continueCameraButton(count: count, keeping: sheet.capturedImages)
+                    }
+
+                    if cloudKeyConfigured {
+                        Button {
+                            pendingPhotoSheet = nil
+                            processCloudPhoto(sheet)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DS.Palette.accent)
+                                Text("改用 DeepSeek 高精 OCR + AI 分析（\(count) 张）")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                                    .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityIdentifier("passplan.confirm.deepseek")
+                    }
                 }
-                .buttonStyle(PressableStyle())
 
                 Button {
-                    pendingPhoto = nil
+                    pendingPhotoSheet = nil
                     capturedPages = []
-                    confirmingCloudPhoto = false
                 } label: {
                     Text("取消")
                         .font(.subheadline.weight(.semibold))
@@ -2228,6 +2280,31 @@ struct PassPlanView: View {
             .padding(DS.Space.m)
         }
         .background(DS.Palette.background.ignoresSafeArea())
+    }
+
+    private func continueCameraButton(count: Int, keeping images: [UIImage]) -> some View {
+        Button {
+            pendingPhotoSheet = nil
+            continueNativeCameraCapture(keeping: images)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "camera.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DS.Palette.accent)
+                Text("继续用原相机拍下一张（已拍 \(count) 张）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                    .strokeBorder(DS.Palette.hairline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier("passplan.confirm.continueCamera")
     }
 
     private var editingContent: some View {
@@ -2275,6 +2352,7 @@ struct PassPlanView: View {
     private func editorView(_ target: EditingRow) -> some View {
         NavigationStack {
             PassPlanRowEditor(
+                sourceID: target.sourceID,
                 row: target.row,
                 layout: layout,
                 rules: rules,
@@ -2282,6 +2360,7 @@ struct PassPlanView: View {
                 sourceImage: target.sourceImage,
                 sourceHeader: target.sourceHeader,
                 sourcePageData: target.sourcePageData,
+                sourcePages: target.sourcePages,
                 sourcePageCacheKey: target.sourcePageCacheKey,
                 sendsOriginal: target.format == .originalImage,
                 sortedRuleNames: target.sortedRuleNames,
@@ -2312,6 +2391,9 @@ struct PassPlanView: View {
                 if editedTextFields(old, saved), store.settings.passPlanOriginal, store.passPlan.fromPhotos {
                     store.settings.passPlanOriginal = false
                     ToastCenter.shared.show("已保存修改，并自动切换为重绘表格图以体现修改内容", style: .success)
+                } else if !editedTextFields(old, saved),
+                          old.recognitionIssues != nil, saved.recognitionIssues == nil {
+                    ToastCenter.shared.show("已标为已核对", style: .success)
                 }
             } else {
                 store.passPlan.rows.remove(at: i)
@@ -2349,13 +2431,11 @@ struct PassPlanView: View {
         showingBurstCamera = true
     }
 
-    private func continueNativeCameraCapture() {
-        if case .capture(let existing) = pendingPhoto {
-            capturedPages = existing
-        }
-        pendingPhoto = nil
+    private func continueNativeCameraCapture(keeping existing: [UIImage]) {
+        capturedPages = existing
+        pendingPhotoSheet = nil
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 120_000_000)
+            try? await Task.sleep(nanoseconds: 200_000_000)
             showingCamera = true
         }
     }
@@ -2364,15 +2444,19 @@ struct PassPlanView: View {
         capturedPages = pages
     }
 
-    private func handleCapturedPhotoDismiss() {
+    private func handleCapturedPhotoDismiss(allowContinueNativeCamera: Bool) {
         let pages = capturedPages
         guard !pages.isEmpty else { return }
         capturedPages = []
         guard !reading else { return }
         loadCloudKeyStatus()
-        if preferCloudRecognition && cloudKeyConfigured {
-            pendingPhoto = .capture(pages)
-            confirmingCloudPhoto = true
+        if allowContinueNativeCamera || (preferCloudRecognition && cloudKeyConfigured) {
+            Task { @MainActor in
+                await Task.yield()
+                pendingPhotoSheet = PendingPhotoSheet(
+                    payload: .capture(pages, allowContinueNativeCamera: allowContinueNativeCamera)
+                )
+            }
         } else {
             processLocalPhotos(pages)
         }
@@ -2382,8 +2466,7 @@ struct PassPlanView: View {
         guard !items.isEmpty else { return }
         loadCloudKeyStatus()
         if preferCloudRecognition && cloudKeyConfigured {
-            pendingPhoto = .album(items)
-            confirmingCloudPhoto = true
+            pendingPhotoSheet = PendingPhotoSheet(payload: .album(items))
         } else {
             processLocalAlbumItems(items)
         }
@@ -2411,9 +2494,7 @@ struct PassPlanView: View {
         return list
     }
 
-    private func processCloudPhoto() {
-        guard let item = pendingPhoto else { return }
-        pendingPhoto = nil
+    private func processCloudPhoto(_ sheet: PendingPhotoSheet) {
         capturedPages = []
         guard let key = Keychain.get(.deepSeekPlanAPIKey), !key.isEmpty else {
             showingCloudKey = true
@@ -2424,7 +2505,7 @@ struct PassPlanView: View {
         readBatch(fromDeepSeek: true) {
             let images: [UIImage]
             do {
-                switch item {
+                switch sheet.payload {
                 case .album(let selectedItems):
                     readingStage = "正在载入 \(selectedItems.count) 张图片…"
                     var loaded: [UIImage] = []
@@ -2437,7 +2518,7 @@ struct PassPlanView: View {
                     }
                     guard !loaded.isEmpty else { throw DeepSeekPlanPhoto.Failure.unreadable }
                     images = loaded
-                case .capture(let captured):
+                case .capture(let captured, _):
                     guard !captured.isEmpty else { throw DeepSeekPlanPhoto.Failure.unreadable }
                     images = captured
                 }
@@ -2476,18 +2557,16 @@ struct PassPlanView: View {
                 }
             }
             lastCloudImage = nil
-            return (readingResult, prepared.first?.ocrJPEG)
+            return (readingResult, prepared.map(\.ocrJPEG))
         }
     }
 
-    private func processLocalPendingPhoto() {
-        guard let item = pendingPhoto else { return }
-        pendingPhoto = nil
+    private func processLocalPendingPhoto(_ sheet: PendingPhotoSheet) {
         capturedPages = []
-        switch item {
+        switch sheet.payload {
         case .album(let selectedItems):
             processLocalAlbumItems(selectedItems)
-        case .capture(let captured):
+        case .capture(let captured, _):
             processLocalPhotos(captured)
         }
     }
@@ -2508,11 +2587,12 @@ struct PassPlanView: View {
             guard !loaded.isEmpty else {
                 throw DeepSeekPlanPhoto.Failure.unreadable
             }
-            let pageData: Data?
-            if let first = loaded.first {
-                pageData = await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(first)
-            } else {
-                pageData = nil
+            var encodedPages: [Data] = []
+            encodedPages.reserveCapacity(loaded.count)
+            for image in loaded {
+                if let encoded = await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(image) {
+                    encodedPages.append(encoded)
+                }
             }
             readingStage = loaded.count > 1
                 ? "正在并行离线识别 \(loaded.count) 张照片（沿用首张表头 + 智能去重）…"
@@ -2526,7 +2606,7 @@ struct PassPlanView: View {
                 await reportStage(stage)
             }
             lastCloudImage = nil
-            return (found, pageData)
+            return (found, encodedPages)
         }
     }
 
@@ -2534,11 +2614,12 @@ struct PassPlanView: View {
         guard !images.isEmpty else { return }
         let includeOriginalStrips = store.settings.passPlanOriginal
         readBatch(fromDeepSeek: false) {
-            let pageData: Data?
-            if let first = images.first {
-                pageData = await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(first)
-            } else {
-                pageData = nil
+            var encodedPages: [Data] = []
+            encodedPages.reserveCapacity(images.count)
+            for image in images {
+                if let encoded = await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(image) {
+                    encodedPages.append(encoded)
+                }
             }
             readingStage = images.count > 1
                 ? "正在并行离线识别 \(images.count) 张照片（沿用首张表头 + 智能去重）…"
@@ -2552,7 +2633,7 @@ struct PassPlanView: View {
                 await reportStage(stage)
             }
             lastCloudImage = nil
-            return (found, pageData)
+            return (found, encodedPages)
         }
     }
 
@@ -2614,11 +2695,11 @@ struct PassPlanView: View {
     }
 
     private func read(_ work: @escaping @MainActor () async throws -> PassPlan.Reading) {
-        readBatch(fromDeepSeek: false) { (try await work(), nil) }
+        readBatch(fromDeepSeek: false) { (try await work(), []) }
     }
 
     private func readBatch(fromDeepSeek: Bool,
-                           _ work: @escaping @MainActor () async throws -> (PassPlan.Reading, Data?)) {
+                           _ work: @escaping @MainActor () async throws -> (PassPlan.Reading, [Data])) {
         guard !reading else { return }
         let sourceID = store.passPlan.sourceID
         let generation = UUID()
@@ -2635,7 +2716,7 @@ struct PassPlanView: View {
                 }
             }
             do {
-                let (result, sourcePage) = try await work()
+                let (result, sourcePages) = try await work()
                 guard readingGeneration == generation, store.passPlan.sourceID == sourceID else { return }
                 let found = result.rows
                 restoreReminderIfNeeded()
@@ -2645,7 +2726,8 @@ struct PassPlanView: View {
                         fromDeepSeek: fromDeepSeek,
                         rows: found,
                         layout: result.layout,
-                        sourcePage: sourcePage,
+                        sourcePage: sourcePages.first,
+                        sourcePages: sourcePages,
                         header: result.header,
                         strips: result.strips
                     )
@@ -2658,7 +2740,7 @@ struct PassPlanView: View {
                 let lost = snap.grouped.all.first { $0.name == PassPlan.unassigned }?.rows.count ?? 0
                 let families = snap.grouped.all.filter { $0.name != PassPlan.unassigned }.count
                 var message = "\(fromDeepSeek ? "DeepSeek " : "")识别出 \(found.count) 条，分成 \(families) 家"
-                if result.mergedDuplicateCount > 0 { message += "（已自动合并 \(result.mergedDuplicateCount) 条跨页重复）" }
+                if result.mergedDuplicateCount > 0 { message += "（已自动合并 \(result.mergedDuplicateCount) 条重复）" }
                 if excluded > 0 { message += "（已排除 \(excluded) 条 test）" }
                 if lost > 0 { message += "；\(lost) 条待选归属" } else if doubtful > 0 { message += "；\(doubtful) 条标黄待核对" }
                 ToastCenter.shared.show(message, style: doubtful > 0 || lost > 0 ? .warning : .success)
@@ -2684,8 +2766,12 @@ struct PassPlanView: View {
             return
         }
         cancelAutoAdvance()
-        let pageData = store.passPlan.sourcePage
-        let pageKey = pageData.map { "passplan-page-\(sourceID.uuidString)-\($0.count)" } ?? ""
+        let allPages: [Data] = !store.passPlan.sourcePages.isEmpty
+            ? store.passPlan.sourcePages
+            : (store.passPlan.sourcePage.map { [$0] } ?? [])
+        let preferredPage = row.region.flatMap { allPages.indices.contains($0.page) ? allPages[$0.page] : nil }
+        let pageData = preferredPage ?? allPages.first
+        let pageKey = pageData.map { "passplan-page-\(sourceID.uuidString)-\(row.region?.page ?? 0)-\($0.count)" } ?? ""
         let canBatchRoute = !PassPlan.isExcludedFromSending(row)
             && !PassPlan.normalizedStationAlias(row.station).isEmpty
             && !currentDerived.sortedRuleNames.isEmpty
@@ -2697,6 +2783,7 @@ struct PassPlanView: View {
             sourceImage: row.region.flatMap { store.passPlan.strips[$0] }.flatMap(UIImage.init(data:)),
             sourceHeader: store.passPlan.header.flatMap { store.passPlan.strips[$0] }.flatMap(UIImage.init(data:)),
             sourcePageData: pageData,
+            sourcePages: allPages,
             sourcePageCacheKey: pageKey,
             format: format ?? .recognizedContent,
             sortedRuleNames: currentDerived.sortedRuleNames,
@@ -3851,16 +3938,28 @@ struct PassPlanSheet: View {
     }
 }
 
-/// 改一条（认错的字、站名、时间、圈号、漏的一条都可以轻松手动修正）
+/// 改一条（自动定位本条原图并逐项裁剪对照，支持一键「已核对」或修改后「保存修改」）
 struct PassPlanRowEditor: View {
+    private struct ZoomedFieldCrop: Identifiable {
+        let id = UUID()
+        let title: String
+        let image: UIImage
+    }
+
     @State private var row: PassPlanRow
     @State private var emergencyConfirmed = false
     @State private var loadedSourcePage: UIImage?
+    @State private var visualEvidence: PassPlanRowVisualEvidence?
+    @State private var locatingEvidence = false
+    @State private var showingFullPagePreview = false
+    @State private var zoomedCrop: ZoomedFieldCrop?
+    private let sourceID: UUID
     private let layout: PassPlan.Layout?
     private let rules: [PassPlan.OperatorRule]
     private let sourceImage: UIImage?
     private let sourceHeader: UIImage?
     private let sourcePageData: Data?
+    private let sourcePages: [Data]
     private let sourcePageCacheKey: String
     private let sendsOriginal: Bool
     private let sortedRuleNames: [String]
@@ -3873,9 +3972,9 @@ struct PassPlanRowEditor: View {
     var onDone: (PassPlanRow?) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    init(row: PassPlanRow, layout: PassPlan.Layout?, rules: [PassPlan.OperatorRule] = [], isNew: Bool,
+    init(sourceID: UUID = UUID(), row: PassPlanRow, layout: PassPlan.Layout?, rules: [PassPlan.OperatorRule] = [], isNew: Bool,
          sourceImage: UIImage? = nil, sourceHeader: UIImage? = nil,
-         sourcePageData: Data? = nil, sourcePageCacheKey: String = "",
+         sourcePageData: Data? = nil, sourcePages: [Data] = [], sourcePageCacheKey: String = "",
          sendsOriginal: Bool = false,
          sortedRuleNames: [String] = [],
          canBatchRoute: Bool = false,
@@ -3886,11 +3985,13 @@ struct PassPlanRowEditor: View {
             r.cells += Array(repeating: "", count: layout.slots.count - r.cells.count)
         }
         _row = State(initialValue: r)
+        self.sourceID = sourceID
         self.layout = layout
         self.rules = rules
         self.sourceImage = sourceImage
         self.sourceHeader = sourceHeader
         self.sourcePageData = sourcePageData
+        self.sourcePages = !sourcePages.isEmpty ? sourcePages : (sourcePageData.map { [$0] } ?? [])
         self.sourcePageCacheKey = sourcePageCacheKey
         self.sendsOriginal = sendsOriginal
         self.sortedRuleNames = sortedRuleNames
@@ -3942,21 +4043,115 @@ struct PassPlanRowEditor: View {
             || row.station != originalRow.station || row.cells != originalRow.cells
     }
 
+    private var canConfirmRow: Bool {
+        !row.station.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !(row.satellite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                 && row.satelliteID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            && !emergencyNeedsChoice
+    }
+
     private var deliveryFormat: PassPlan.DeliveryFormat {
         (sendsOriginal && !editedTextManually) ? .originalImage : .recognizedContent
     }
 
-    private func labeledField(_ title: String, placeholder: String, text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
-        HStack(spacing: DS.Space.s) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 72, alignment: .leading)
-            TextField(placeholder, text: text)
-                .keyboardType(keyboard)
-                .autocorrectionDisabled()
-                .multilineTextAlignment(.leading)
+    private var evidenceTaskKey: String {
+        "\(sourceID.uuidString)-\(originalRow.start)-\(originalRow.station)-\(originalRow.orbit)-\(sourcePages.count)"
+    }
+
+    private var activePageIndex: Int {
+        if let located = visualEvidence?.pageIndex, sourcePages.indices.contains(located) {
+            return located
         }
+        if let regionPage = row.region?.page, sourcePages.indices.contains(regionPage) {
+            return regionPage
+        }
+        return 0
+    }
+
+    private var activePageData: Data? {
+        sourcePages.indices.contains(activePageIndex) ? sourcePages[activePageIndex] : sourcePageData
+    }
+
+    private var activePageCacheKey: String {
+        guard let data = activePageData else { return sourcePageCacheKey }
+        return "passplan-page-\(sourceID.uuidString)-\(activePageIndex)-\(data.count)"
+    }
+
+    private func crop(for key: PassPlanFieldLocator.FieldKey) -> UIImage? {
+        visualEvidence?.fieldCrops[key]
+    }
+
+    private func fieldHasIssue(_ keywords: [String], in issues: [String]) -> Bool {
+        issues.contains { issue in
+            keywords.contains { issue.contains($0) }
+        }
+    }
+
+    private func commitConfirmedRow() {
+        row.start = PassPlan.normalizedTime(row.start)
+        row.end = PassPlan.normalizedTime(row.end)
+        row = PassPlan.confirmedDeliveryReview(row, format: .recognizedContent)
+        onDone(row)
+        dismiss()
+    }
+
+    @ViewBuilder
+    private func fieldCropBar(title: String, crop: UIImage, highlighted: Bool) -> some View {
+        Button {
+            Haptics.tap()
+            zoomedCrop = ZoomedFieldCrop(title: title, image: crop)
+        } label: {
+            HStack(spacing: 6) {
+                Text("原图")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(highlighted ? DS.Palette.warning : DS.Palette.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        (highlighted ? DS.Palette.warning : DS.Palette.accent).opacity(0.14),
+                        in: Capsule()
+                    )
+                Image(uiImage: crop)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 40, alignment: .leading)
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.caption2)
+                    .foregroundStyle(Color.black.opacity(0.45))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(highlighted ? DS.Palette.warning : Color.black.opacity(0.12),
+                                  lineWidth: highlighted ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title)对应的原图切片，点按放大查看")
+    }
+
+    private func labeledField(_ title: String, placeholder: String, text: Binding<String>,
+                              keyboard: UIKeyboardType = .default,
+                              crop: UIImage? = nil,
+                              highlighted: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let crop {
+                fieldCropBar(title: title, crop: crop, highlighted: highlighted)
+            }
+            HStack(spacing: DS.Space.s) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(highlighted ? DS.Palette.warning : .secondary)
+                    .frame(width: 72, alignment: .leading)
+                TextField(placeholder, text: text)
+                    .keyboardType(keyboard)
+                    .autocorrectionDisabled()
+                    .multilineTextAlignment(.leading)
+            }
+        }
+        .padding(.vertical, crop == nil ? 0 : 2)
     }
 
     private func applyStationPrefix(for rule: PassPlan.OperatorRule) {
@@ -3972,8 +4167,11 @@ struct PassPlanRowEditor: View {
         }
     }
 
-    private var sendingRulesSection: some View {
+    private func sendingRulesSection(issues: [String]) -> some View {
         Section {
+            if let emCrop = crop(for: .emergency) {
+                fieldCropBar(title: "计划类型/应急", crop: emCrop, highlighted: emergencyNeedsChoice || fieldHasIssue(["应急"], in: issues))
+            }
             Picker("计划类型", selection: emergencySelection) {
                 if emergencyNeedsChoice { Text("待核对").tag(-1) }
                 Text("普通计划").tag(0)
@@ -4000,27 +4198,84 @@ struct PassPlanRowEditor: View {
     }
 
     var body: some View {
+        let issues = PassPlan.deliveryProblems(row, format: deliveryFormat, rules: rules, layout: layout)
+        let rowStrip = visualEvidence?.rowStrip ?? sourceImage
         Form {
-            if let sourceImage {
+            if let rowStrip {
                 Section {
-                    let width = max(900, sourceImage.size.width)
+                    let width = max(900, rowStrip.size.width)
                     let headerHeight = sourceHeader.map { width * $0.size.height / max($0.size.width, 1) } ?? 0
-                    let rowHeight = width * sourceImage.size.height / max(sourceImage.size.width, 1)
+                    let rowHeight = width * rowStrip.size.height / max(rowStrip.size.width, 1)
                     ScrollView([.horizontal, .vertical]) {
                         VStack(spacing: 2) {
                             if let sourceHeader {
                                 Image(uiImage: sourceHeader).resizable().scaledToFit().frame(width: width)
                             }
-                            Image(uiImage: sourceImage).resizable().scaledToFit().frame(width: width)
+                            Image(uiImage: rowStrip).resizable().scaledToFit().frame(width: width)
                         }
                     }
-                    .frame(height: min(260, max(70, headerHeight + rowHeight + 4)))
+                    .frame(height: min(220, max(64, headerHeight + rowHeight + 4)))
                     .accessibilityLabel("这一条计划的原照片，左右滑动查看各列")
+
+                    if !sourcePages.isEmpty {
+                        Button {
+                            withAnimation(DS.Motion.snappy) { showingFullPagePreview.toggle() }
+                        } label: {
+                            HStack {
+                                Label(showingFullPagePreview ? "收起完整原页" : "查看完整原页",
+                                      systemImage: showingFullPagePreview ? "chevron.up.circle" : "doc.text.image")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DS.Palette.accent)
+                                Spacer()
+                                if sourcePages.count > 1 {
+                                    Text("第 \(activePageIndex + 1)/\(sourcePages.count) 张")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if showingFullPagePreview {
+                            if let page = loadedSourcePage {
+                                ScrollView([.horizontal, .vertical]) {
+                                    Image(uiImage: page).resizable().scaledToFit()
+                                        .frame(width: min(1400, max(900, page.size.width)))
+                                }
+                                .frame(height: 240)
+                            } else {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("正在后台载入完整原页…")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 80)
+                            }
+                        }
+                    }
                 } header: {
-                    Text("对照原图切片（左右拖动放大查看）")
+                    HStack {
+                        Text("本条原图对照（左右拖动查看）")
+                        Spacer()
+                        if sourcePages.count > 1 {
+                            Text("第 \(activePageIndex + 1) 张原图")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
-            }
-            if sourceImage == nil, sourcePageData != nil {
+            } else if locatingEvidence {
+                Section("本条原图对照") {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在从原图定位本条计划并逐项裁剪…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 68)
+                }
+            } else if !sourcePages.isEmpty {
                 Section("对照整页输入图（拖动查看）") {
                     if let page = loadedSourcePage {
                         ScrollView([.horizontal, .vertical]) {
@@ -4040,7 +4295,6 @@ struct PassPlanRowEditor: View {
                 }
             }
 
-            let issues = PassPlan.deliveryProblems(row, format: deliveryFormat, rules: rules, layout: layout)
             if !issues.isEmpty {
                 Section("识别存疑提醒") {
                     ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
@@ -4048,17 +4302,42 @@ struct PassPlanRowEditor: View {
                             .font(.footnote)
                             .foregroundStyle(DS.Palette.warning)
                     }
-                    Text("直接修改下方对应字段，点右上角「保存修改」即可确认清除标黄。")
+                    Text("请核对下方每项上方对应的原图切片；无误可直接点「已核对」，有误改完点「保存修改」。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if !isNew {
+                        Button {
+                            Haptics.success()
+                            commitConfirmedRow()
+                        } label: {
+                            Label("核对无误 · 标为已核对", systemImage: "checkmark.seal.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(canConfirmRow ? DS.Palette.success : Color.gray.opacity(0.45),
+                                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canConfirmRow)
+                        .accessibilityIdentifier("passplan.editor.confirmReviewedTop")
+                    }
                 }
             }
 
             Section("卫星与地面站") {
-                labeledField("卫星名称", placeholder: "例如：试验一号", text: $row.satellite)
-                labeledField("卫星 ID", placeholder: "例如：SAT-A1", text: $row.satelliteID)
-                labeledField("圈号", placeholder: "例如：1201", text: $row.orbit, keyboard: .asciiCapable)
-                labeledField("地面站", placeholder: "运营商-站名", text: $row.station)
+                labeledField("卫星名称", placeholder: "例如：试验一号", text: $row.satellite,
+                             crop: crop(for: .satellite),
+                             highlighted: fieldHasIssue(["卫星名称", "卫星代号"], in: issues))
+                labeledField("卫星 ID", placeholder: "例如：SAT-A1", text: $row.satelliteID,
+                             crop: crop(for: .satelliteID),
+                             highlighted: fieldHasIssue(["卫星编号", "卫星ID", "卫星 ID", "编号"], in: issues))
+                labeledField("圈号", placeholder: "例如：1201", text: $row.orbit, keyboard: .asciiCapable,
+                             crop: crop(for: .orbit),
+                             highlighted: fieldHasIssue(["圈号", "圈次"], in: issues))
+                labeledField("地面站", placeholder: "运营商-站名", text: $row.station,
+                             crop: crop(for: .station),
+                             highlighted: fieldHasIssue(["地面站", "站名", "运营商"], in: issues))
 
                 if !rules.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -4097,10 +4376,18 @@ struct PassPlanRowEditor: View {
             }
 
             Section {
-                labeledField("开始时间", placeholder: "2026-10-27 22:57:51", text: $row.start)
-                labeledField("结束时间", placeholder: "2026-10-27 23:05:12", text: $row.end)
-                labeledField("数传信息", placeholder: "通道1：900M", text: $row.info)
-                labeledField("状态", placeholder: "等待数传", text: statusBinding)
+                labeledField("开始时间", placeholder: "2026-10-27 22:57:51", text: $row.start,
+                             crop: crop(for: .start),
+                             highlighted: fieldHasIssue(["开始时间", "开始"], in: issues))
+                labeledField("结束时间", placeholder: "2026-10-27 23:05:12", text: $row.end,
+                             crop: crop(for: .end),
+                             highlighted: fieldHasIssue(["结束时间", "结束比开始"], in: issues))
+                labeledField("数传信息", placeholder: "通道1：900M", text: $row.info,
+                             crop: crop(for: .info),
+                             highlighted: fieldHasIssue(["数传信息", "通道"], in: issues))
+                labeledField("状态", placeholder: "等待数传", text: statusBinding,
+                             crop: crop(for: .status),
+                             highlighted: fieldHasIssue(["状态", "test"], in: issues))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(["等待数传", "待执行", "已完成", "test"], id: \.self) { preset in
@@ -4121,17 +4408,55 @@ struct PassPlanRowEditor: View {
                 Text("时间格式支持 2026-10-27 22:57:51，保存时自动规范格式。")
             }
 
-            sendingRulesSection
+            sendingRulesSection(issues: issues)
 
             if let layout, !otherColumns.isEmpty {
                 Section("原表其他列") {
                     ForEach(otherColumns, id: \.self) { i in
-                        labeledField(layout.slots[i].label, placeholder: "填写内容", text: $row.cells[i])
+                        labeledField(layout.slots[i].label, placeholder: "填写内容", text: $row.cells[i],
+                                     crop: crop(for: .otherCell(i)),
+                                     highlighted: fieldHasIssue([layout.slots[i].label], in: issues))
                     }
                 }
             }
 
             if !isNew {
+                Section {
+                    if !editedTextManually {
+                        Button {
+                            Haptics.success()
+                            commitConfirmedRow()
+                        } label: {
+                            Label("已核对，无误", systemImage: "checkmark.seal.fill")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(canConfirmRow ? DS.Palette.success : Color.gray.opacity(0.45),
+                                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canConfirmRow)
+                        .accessibilityIdentifier("passplan.editor.confirmReviewed")
+                    } else {
+                        Button {
+                            Haptics.success()
+                            commitConfirmedRow()
+                        } label: {
+                            Label("保存修改并标为已核对", systemImage: "checkmark.circle.fill")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(canConfirmRow ? DS.Palette.accentFill : Color.gray.opacity(0.45),
+                                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canConfirmRow)
+                        .accessibilityIdentifier("passplan.editor.saveAndConfirm")
+                    }
+                }
+
                 Section {
                     Button(role: .destructive) {
                         onDone(nil)
@@ -4144,30 +4469,66 @@ struct PassPlanRowEditor: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
-        .task(id: sourcePageCacheKey) {
-            guard sourceImage == nil, let data = sourcePageData, !sourcePageCacheKey.isEmpty else { return }
-            if let img = await WuMindThumbnailCache.shared.load(cacheKey: sourcePageCacheKey, data: data, maxPixelSize: 1800),
+        .task(id: evidenceTaskKey) {
+            guard !isNew else { return }
+            let hasStrip = sourceImage != nil
+            let hasPages = !sourcePages.isEmpty
+            guard hasStrip || hasPages else { return }
+            locatingEvidence = true
+            defer { locatingEvidence = false }
+            let found = await PassPlanPhotoLocator.extractEvidence(
+                sourceID: sourceID,
+                row: originalRow,
+                layout: layout,
+                sourceImage: sourceImage,
+                sourcePages: sourcePages
+            )
+            if !Task.isCancelled {
+                visualEvidence = found
+            }
+        }
+        .task(id: "\(activePageCacheKey)-\(showingFullPagePreview)-\(visualEvidence?.rowStrip != nil)") {
+            let needFullPage = showingFullPagePreview || (visualEvidence?.rowStrip == nil && sourceImage == nil && !locatingEvidence)
+            guard needFullPage, let data = activePageData, !activePageCacheKey.isEmpty else { return }
+            if let img = await WuMindThumbnailCache.shared.load(cacheKey: activePageCacheKey, data: data, maxPixelSize: 1800),
                !Task.isCancelled {
                 loadedSourcePage = img
             }
         }
-        .navigationTitle(isNew ? "手动补一条" : "手动修改计划")
+        .sheet(item: $zoomedCrop) { item in
+            NavigationStack {
+                ZStack {
+                    Color.white.ignoresSafeArea()
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(uiImage: item.image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(minWidth: 320, maxWidth: 1200)
+                            .padding(16)
+                    }
+                }
+                .navigationTitle("\(item.title) · 原图")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { zoomedCrop = nil }
+                    }
+                }
+            }
+            .presentationDetents([.height(260), .medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .navigationTitle(isNew ? "手动补一条" : "核对与修改计划")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("保存修改") {
-                    row.start = PassPlan.normalizedTime(row.start)
-                    row.end = PassPlan.normalizedTime(row.end)
-                    row = PassPlan.confirmedDeliveryReview(row, format: deliveryFormat)
-                    onDone(row)
-                    dismiss()
+                Button(isNew ? "添加" : (editedTextManually ? "保存修改" : "已核对")) {
+                    commitConfirmedRow()
                 }
                 .fontWeight(.semibold)
-                .disabled(row.station.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                          || (row.satellite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              && row.satelliteID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                          || emergencyNeedsChoice)
+                .disabled(!canConfirmRow)
+                .accessibilityIdentifier("passplan.editor.primaryAction")
             }
         }
     }
