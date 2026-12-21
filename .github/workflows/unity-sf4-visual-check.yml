@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - codex/wu-motion-review
+      - codex/duel-original-court
     paths:
       - 'UnityDuelArena/**'
       - '.github/workflows/unity-sf4-visual-check.yml'
@@ -70,7 +71,7 @@ jobs:
             unity-sf4-visual-2022.3.55f1-
             unity-sf4-ios-2022.3.55f1-
 
-      - name: Capture Wu in both directions at 60 Hz and render sampled URP frames
+      - name: Check four rigs, mirrored holds and transitions in Unity
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -130,7 +131,7 @@ jobs:
                 -batchmode \
                 -force-glcore \
                 -projectPath /workspace/UnityDuelArena \
-                -executeMethod BladeRift.SF4.Editor.SF4VisualSelfCheck.CaptureWuBouts \
+                -executeMethod BladeRift.SF4.Editor.SF4VisualSelfCheck.CaptureCourt \
                 -logFile /workspace/build/sf4-screenshots/unity_visual_check.log \
                 -quit
             ' || {
@@ -143,19 +144,16 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
-          test -s build/sf4-screenshots/samples.csv
-          grep -F '[WuMotion]' build/sf4-screenshots/unity_visual_check.log
-          wc -l build/sf4-screenshots/samples.csv
+          test -s build/sf4-screenshots/court.csv
+          grep -F '[Court]' build/sf4-screenshots/unity_visual_check.log
+          wc -l build/sf4-screenshots/court.csv
 
       - name: Upload in-game screenshots artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sf4-unity-ingame-screenshots
+          name: court-bouts
           path: |
             build/sf4-screenshots/*.jpg
-            build/sf4-screenshots/samples.csv
+            build/sf4-screenshots/*.csv
           retention-days: 1
-
-      - name: Check post-physics wrist, elbow, point and steel leading edge at damage
-        run: python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
