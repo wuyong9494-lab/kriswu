@@ -314,8 +314,8 @@ namespace BladeRift.SF4
         {
             readonly WuDisplayClips clips;
             public readonly Transform blade;
-            readonly Transform arm, hand, sleeve;
-            Quaternion previous;
+            readonly Transform arm, hand, sleeve, fore, cuff;
+            Quaternion previous, previousHand, previousFore;
             bool tracking;
 
             public WuDisplayPose(Transform root, WuDisplayClips source)
@@ -325,6 +325,8 @@ namespace BladeRift.SF4
                 {
                     if (node.name == "WuView_weapon_r") blade = node;
                     if (node.name == "WuView_arm_r") arm = node;
+                    if (node.name == "WuView_forearm_r") fore = node;
+                    if (node.name == "WuView_forearm_twist_r") cuff = node;
                     if (node.name == "WuView_hand_r") hand = node;
                     if (node.name == "WuView_biceps_twist_r") sleeve = node;
                 }
@@ -337,15 +339,33 @@ namespace BladeRift.SF4
             // find the closest shoulder swing that clears the stone and keeps
             // the hand low on a descending carry. No changes to the grip,
             // elbow hinge, combat sockets, body root or the other arm.
-            public void CarryClearance()
+            public void CarryClearance(float dt)
             {
-                if (arm == null || hand == null || blade == null) return;
+                if (arm == null || hand == null || blade == null || fore == null) return;
+                // Guard outcomes, airborne attacks and the ragdoll hand-off can
+                // skip normal clip blending. Limit only a discontinuous joint.
+                // Store local rotations so a flash step never twists the wrist.
+                float speed = Mathf.Clamp(dt * 60f, .25f, 1.5f);
+                if (tracking)
+                {
+                    fore.localRotation = Quaternion.RotateTowards(previousFore, fore.localRotation, 38f * speed);
+                    var target = hand.localRotation;
+                    hand.localRotation = Quaternion.RotateTowards(previousHand, target, 40f * speed);
+                    if (cuff != null)
+                        cuff.localRotation *= Quaternion.AngleAxis(.5f*Mathf.DeltaAngle(Twist(target),Twist(hand.localRotation)),Vector3.up);
+                }
+                previousHand=hand.localRotation;
+                previousFore=fore.localRotation;
+                float limit = 43f * speed;
+                float permitted = 1f - Mathf.Cos(limit*.5f*Mathf.Deg2Rad);
                 Vector3 origin = arm.position;
                 Vector3 point = blade.TransformPoint(new Vector3(-.2541094f, -.003329f, -1.5455f));
                 Vector3 h = hand.position;
-                if (point.y > .09f && (h.y < origin.y + .025f || point.y > h.y + .12f || origin.y < .82f))
+                if ((!tracking || Quaternion.Angle(previous,arm.localRotation) <= limit)
+                    && point.y > .09f && (h.y < origin.y + .025f || point.y > h.y + .12f || origin.y < .82f))
                 {
-                    tracking = false;
+                    previous=arm.localRotation;
+                    tracking=true;
                     return;
                 }
                 Quaternion parent = arm.parent.rotation;
@@ -369,21 +389,31 @@ namespace BladeRift.SF4
                         Mathf.Max(0f, Mathf.Min(yWrist-.024f,.11f+yWrist-yTip));
                     float distance = 1f - Mathf.Abs(Quaternion.Dot(q,local));
                     float change = tracking ? 1f-Mathf.Abs(Quaternion.Dot(q,previous)) : 0f;
-                    float value = 250f*(floorError*floorError+carryError*carryError)+distance+.26f*change;
+                    float excess = Mathf.Max(0f,change-permitted);
+                    float value = 1200f*(floorError*floorError+carryError*carryError)
+                        +distance+.05f*change+520f*excess*excess;
                     if (value < cost) { cost=value; best=q; }
                 }
                 Try(local);
-                if (tracking) Try(previous);
+                if (tracking)
+                {
+                    Try(previous);
+                    Try(Quaternion.RotateTowards(previous,local,limit));
+                }
                 // Coarse shoulder directions followed by a small local search.
+                Vector3 tangent = Vector3.Cross(up,Mathf.Abs(up.x)<.8f ? Vector3.right : Vector3.forward).normalized;
                 for (int n=0;n<16;n++)
                 {
                     float a=n*Mathf.PI/8f;
-                    Vector3 axis = Vector3.Cross(up,Mathf.Abs(up.x)<.8f ? Vector3.right : Vector3.forward).normalized;
-                    axis = axis*Mathf.Cos(a) + Vector3.Cross(up,axis)*Mathf.Sin(a);
-                    for(int angle=10;angle<=120;angle+=10)
-                        Try(Quaternion.AngleAxis(angle,axis)*local);
+                    Vector3 axis = tangent*Mathf.Cos(a) + Vector3.Cross(up,tangent)*Mathf.Sin(a);
+                    for (int angle=10;angle<=120;angle+=10)
+                    {
+                        Quaternion swing=Quaternion.AngleAxis(angle,axis);
+                        Try(swing*local);
+                        if (tracking && angle<=70) Try(swing*previous);
+                    }
                 }
-                for(float d=6f;d>=.35f;d*=.5f)
+                for(float d=12f;d>=.35f;d*=.5f)
                 {
                     var q=best;
                     for(int j=0;j<3;j++)
@@ -399,6 +429,8 @@ namespace BladeRift.SF4
                 if (sleeve != null)
                     sleeve.localRotation *= Quaternion.AngleAxis(-.45f*Mathf.DeltaAngle(start,Twist(best)), Vector3.up);
             }
+
+            public void Reset() => tracking=false;
 
             public float Contact(string key)
             {
@@ -3029,6 +3061,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             hasSnapPelvisPos = false;
             if (clearRenderedFlag)
             {
+                wuDisplay?.Reset();
                 hasRenderedAnyPose = false;
                 hasCleanAnimRots = false;
                 hasPrevCleanRots = false;
@@ -3637,7 +3670,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 physicsRig.CaptureKinematicPose();
             }
 
-            if (!introPoseActive) wuDisplay?.CarryClearance();
+            if (!introPoseActive) wuDisplay?.CarryClearance(lastVisualDt);
 
             // 6b. Post-pose combat 3D Weapon Blade Ribbon Trail (exact world-space blade tip after ground-clamp & recoil!)
             if (pendingCombatTrailStep && bladeTrail != null && !(introPoseActive && introTrailEnabled))

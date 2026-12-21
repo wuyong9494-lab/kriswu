@@ -156,7 +156,10 @@ namespace BladeRift.SF4.Editor
                         Vector3 edge=(cut-back).normalized;
                         string shot="";
                         bool atImpact=id!=MoveId.None&&f.MoveAge==fd.startup&&h.Engine.HitStopTicks==0;
-                        if((tag=="idle"&&tick%6==0)||(tick==50&&(tag=="wake"||tag=="kickU"||tag=="kickD"||tag=="knockdown"))||tick==4||tick==24||tick==duration-1||hpLoss>0||
+                        bool transition=(tag=="ultimate"&&tick>=51&&tick<=56)||
+                            (tag=="knockdown"&&tick>=74&&tick<=80)||(tag=="block"&&tick>=46&&tick<=51)||
+                            (tag=="jumpAtk"&&tick>=40&&tick<=44)||(tag=="wake"&&tick>=45&&tick<=50);
+                        if(transition||(tag=="idle"&&tick%6==0)||(tick==50&&(tag=="wake"||tag=="kickU"||tag=="kickD"||tag=="knockdown"))||tick==4||tick==24||tick==duration-1||hpLoss>0||
                             (tick-lastShot>=6&&(atImpact||tick==13||tick==41||tick==62||tick==82||
                             ((tag=="charge"||tag=="combo"||tag=="ultimate"||tag=="heavy")&&tick<118))))
                         {
