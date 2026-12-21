@@ -32,12 +32,35 @@ def hand_coverage(path, side, data, errors):
             continue
         if not (hand["gripX"] == poses[key]["gripX"] and 0 <= float(hand["gripY"]) <= 360):
             errors.append((side, key, "camera or pose mismatch"))
+        if key in (("combo", 45), ("combo", 49)):
+            print("WuYong", side, key, f"follow-through glove visible {visible/total:.1%}")
         if key in (("forward", 14), ("combo", 36)):
             print("WuYong", side, key, f"right glove visible {visible/total:.1%}, leg mask {legs/total:.1%}")
             if visible * 4 < total or legs * 4 > total:
                 errors.append((side, key, "obscured glove on contact", visible, legs, total))
     if expected:
         errors.append((side, "missing hand samples", sorted(expected)))
+
+
+def cross_recovery(root, side, arm, errors):
+    """The late recoil once unfurled 87 degrees in five active ticks."""
+    label = "R" if side > 0 else "L"
+    for t in range(30, 58):
+        frame = root / f"cross_{label}_{t:03}.jpg"
+        if not frame.is_file() or not frame.stat().st_size:
+            errors.append((side, t, "missing chain frame"))
+    active = [r for r in arm if r["move"] == "2" and 12 <= int(r["age"]) <= 20
+              and int(r["stop"]) == 0]
+    if [int(r["age"]) for r in active] != list(range(12, 21)):
+        errors.append((side, "incomplete second-cut recovery"))
+        return
+    rolls = [float(r["roll"]) for r in active]
+    # Upper-arm axial rotation is relative to the clavicle. Tracking only
+    # quaternion step or absolute roll misses abrupt direction changes.
+    steps = [abs(b-a) for a, b in zip(rolls, rolls[1:])]
+    if not all(delta <= 15 for delta in steps):
+        errors.append((side, "rapid arm roll in second cut", max(steps)))
+    print(f"WuYong {label} Cross recovery max axial step {max(steps):.2f} deg")
 
 
 def audit(root):
@@ -48,6 +71,7 @@ def audit(root):
             marks.setdefault((int(arm["side"]), arm["test"]), []).append(arm)
     count = 0
     has_gloves = any(root.glob("glove_*.csv"))
+    has_chain = any(root.glob("cross_?_???.jpg"))
     for side in (1, -1):
         table = root / f"space_{side}.csv"
         if not table.is_file():
@@ -63,6 +87,12 @@ def audit(root):
             if len(samples) != len(arm) or len(samples) <= hit:
                 errors.append((group, "missing frames", len(arm), len(samples)))
                 continue
+            if key == "combo":
+                # The older short recovery returned most of the offset by t49
+                # and did not yet write a dedicated frame sequence.
+                long_recovery = len(samples) > 49 and float(samples[49]["stride"]) > .20
+                if has_chain or long_recovery:
+                    cross_recovery(root, side, arm, errors)
             previous = 0.
             peak = 0.
             # Compare the fixed exchange against its authored travel. Earlier
