@@ -1,0 +1,224 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace BladeRift.SF4
+{
+    internal enum CourtTouch { Cut, Blunt, Guard, Deflect, StrongCatch, Crossing, Break, Reply }
+
+    // One renderer per arena. Geometry and colour are driven by the resolved
+    // contact; particle motion never consumes combat random numbers.
+    internal sealed class SF4CourtSparks
+    {
+        private struct Burst
+        {
+            public CourtTouch kind;
+            public Vector3 point;
+            public float age, speed, heading, side, edge;
+            public Color tint;
+            public int count;
+            public bool active;
+        }
+
+        private readonly Burst[] slots = new Burst[4];
+        private int next;
+        private readonly MeshRenderer renderer;
+        internal readonly Material Material;
+        internal readonly Mesh Mesh;
+        private readonly List<Vector3> vertices = new(640);
+        private readonly List<Color> colors = new(640);
+        private readonly List<int> indices = new(1536);
+#if UNITY_EDITOR
+        public int Serial { get; private set; }
+        public CourtTouch LastKind { get; private set; }
+        public Vector3 LastPoint { get; private set; }
+        public int VertexCount => vertices.Count;
+        public float LastAge => slots[(next+slots.Length-1)%slots.Length].age;
+#endif
+        public SF4CourtSparks(Transform parent, Material mat)
+        {
+            var root = new GameObject("Court_SteelContact");
+            root.transform.SetParent(parent, false);
+            Mesh = new Mesh { name = "Court_SteelChips" };
+            Mesh.MarkDynamic();
+            root.AddComponent<MeshFilter>().sharedMesh = Mesh;
+            renderer = root.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = Material = mat;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.lightProbeUsage = LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            renderer.enabled = false;
+        }
+
+        internal void Emit(CourtTouch kind, Vector3 point, float facing, Vector3 blade, bool heavy, bool armored)
+        {
+            float side = facing < 0f ? -1f : 1f;
+            // Express the blade in the striker's frame so reversal also reverses
+            // the fan and leaves gravity pointing down.
+            float edge = blade.x*blade.x + blade.y*blade.y > .0025f
+                ? Mathf.Atan2(blade.y, blade.x * side) : .18f;
+            float heading = .25f;
+            float speed = heavy ? 6.8f : 5.1f;
+            int count = heavy ? 14 : 9;
+            Color tint;
+            switch (kind)
+            {
+                case CourtTouch.Guard:
+                    tint = new Color(.55f, 1.26f, 2.25f);
+                    heading = .72f;
+                    count = heavy ? 10 : 7;
+                    break;
+                case CourtTouch.Crossing:
+                    tint = new Color(1.14f, 1.78f, 2.25f);
+                    heading = 1.5f;
+                    count = 14;
+                    break;
+                case CourtTouch.Deflect:
+                case CourtTouch.StrongCatch:
+                    tint = new Color(3.1f, 1.48f, .24f);
+                    heading = .78f;
+                    speed = 7.6f;
+                    count = kind == CourtTouch.StrongCatch ? 22 : 16;
+                    break;
+                case CourtTouch.Break:
+                    tint = new Color(3.5f, .56f, .09f);
+                    heading = -.6f;
+                    count = 24;
+                    speed = 8.1f;
+                    break;
+                case CourtTouch.Reply:
+                    tint = new Color(.44f, 2.26f, 1.56f);
+                    heading = .28f;
+                    count = 17;
+                    break;
+                case CourtTouch.Blunt:
+                    tint = new Color(1.48f, 1.00f, .53f);
+                    count = heavy ? 8 : 5;
+                    speed *= .62f;
+                    break;
+                default:
+                    tint = armored ? new Color(2.62f, 1.17f, .36f) : new Color(1.36f, .68f, .29f);
+                    if (!armored) count = heavy ? 8 : 5;
+                    break;
+            }
+
+            slots[next] = new Burst { kind=kind, point=point, edge=edge, side=side, active=true,
+                speed=speed, heading=heading, tint=tint, count=count };
+            next=(next+1)%slots.Length;
+#if UNITY_EDITOR
+            Serial++;
+            LastKind=kind;
+            LastPoint=point;
+#endif
+        }
+
+        internal void Clear()
+        {
+            for (int i=0;i<slots.Length;i++) slots[i].active=false;
+            next=0;
+            vertices.Clear();
+            renderer.enabled=false;
+#if UNITY_EDITOR
+            Serial=0;
+#endif
+        }
+
+        internal void Step(float dt, Camera cam, bool stop)
+        {
+            vertices.Clear();
+            colors.Clear();
+            indices.Clear();
+            for (int i=0;i<slots.Length;i++)
+            {
+                ref Burst b=ref slots[i];
+                if (!b.active) continue;
+                // Two ticks of expansion, then hold the same pose through hit-stop.
+                b.age = stop ? Mathf.Max(b.age, Mathf.Min(2f/60f,b.age+dt)) : b.age+dt;
+                if (b.age >= .245f) { b.active=false; continue; }
+                Draw(b, cam);
+            }
+            if (vertices.Count==0)
+            {
+                if (renderer.enabled) renderer.enabled=false;
+                return;
+            }
+            renderer.enabled=true;
+            Mesh.Clear(false);
+            Mesh.SetVertices(vertices);
+            Mesh.SetColors(colors);
+            Mesh.SetTriangles(indices,0,true);
+        }
+
+        private void Draw(Burst b, Camera cam)
+        {
+            // Bring the spark out of the plate along the view ray. A fixed -Z
+            // offset would visibly slide it sideways on wide phone screens.
+            Vector3 towards = cam != null ? (cam.transform.position-b.point).normalized : Vector3.back;
+            Vector3 p = b.point + towards * .39f;
+            float t=b.age;
+            float glow=Mathf.Clamp01(1f-t/.116f);
+            bool parry=b.kind==CourtTouch.Deflect || b.kind==CourtTouch.StrongCatch;
+            bool crossed=parry || b.kind==CourtTouch.Crossing || b.kind==CourtTouch.Break;
+            bool blunt=b.kind==CourtTouch.Blunt;
+            Vector3 along=new Vector3(b.side*Mathf.Cos(b.edge),Mathf.Sin(b.edge),0);
+            Color white=Color.Lerp(b.tint,new Color(3.5f,3.3f,2.7f),.66f);
+            if (glow>0f)
+            {
+                float reach=blunt ? .085f : (crossed ? .26f : .18f);
+                float width=(blunt ? .075f : .026f)*glow;
+                Beam(p,along*reach, width,white,glow);
+                if (crossed)
+                    Beam(p,new Vector3(-along.y,along.x,0)*.165f,.019f*glow,b.tint,glow);
+                Beam(p,Vector3.right*(.15f*glow),.14f*glow,b.tint,.39f*glow);
+            }
+
+            const float drag=4.8f;
+            float loss=Mathf.Exp(-drag*t);
+            for (int i=0;i<b.count;i++)
+            {
+                float u=Mathf.Repeat(.618034f*i+.31f,1f);
+                float variation=Mathf.Repeat(.414214f*i+.22f,1f);
+                float life=.105f+.132f*variation;
+                if (t>=life) continue;
+                float alpha=1f-t/life;
+                // Some chips ricochet toward the attacker. Crossed blades
+                // release two opposite sprays off the same impact point.
+                float a=b.heading+(u-.5f)*(crossed ? 2.57f : 1.90f);
+                if (i%(crossed ? 2 : 4)==0) a+=Mathf.PI;
+                float v=b.speed*(.48f+.77f*variation);
+                Vector3 launch=new Vector3(b.side*Mathf.Cos(a)*v,Mathf.Sin(a)*v,
+                    (Mathf.Repeat(i*.293f,1f)-.62f)*2.1f);
+                Vector3 chip=p+launch*((1f-loss)/drag)+Vector3.down*(4.905f*t*t);
+                if (chip.y<.01f) continue;
+                Vector3 velocity=launch*loss+Vector3.down*(9.81f*t);
+                Vector3 half=velocity*(blunt ? .004f : .009f);
+                Color tint=Color.Lerp(b.tint,white,alpha*.46f);
+                Beam(chip, half, (.0055f+.005f*variation)*(.5f+.5f*alpha),tint,alpha);
+            }
+        }
+
+        // Vertex alpha feathers each diamond into a taper at both ends. No
+        // procedural texture uploads, per-hit renderers or material instances.
+        private void Beam(Vector3 p, Vector3 half, float width, Color color, float alpha)
+        {
+            int first=vertices.Count;
+            Vector3 cross=new Vector3(-half.y,half.x,0f).normalized*width;
+            vertices.Add(p);
+            vertices.Add(p-half);
+            vertices.Add(p+cross);
+            vertices.Add(p+half);
+            vertices.Add(p-cross);
+            color.a=alpha;
+            colors.Add(color);
+            color.a=0f;
+            for(int i=0;i<4;i++)
+            {
+                colors.Add(color);
+                indices.Add(first);
+                indices.Add(first+1+i);
+                indices.Add(first+1+(i+1)%4);
+            }
+        }
+    }
+}

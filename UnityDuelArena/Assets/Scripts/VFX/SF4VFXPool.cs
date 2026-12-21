@@ -146,6 +146,24 @@ namespace BladeRift.SF4
         private static readonly int BaseColorProp = Shader.PropertyToID("_BaseColor");
         private static readonly int RingTintProp = Shader.PropertyToID("_RingTint");
 
+        private SF4CourtSparks courtSparks;
+        private bool courtPaused;
+
+        internal void SpawnCourtContact(CourtTouch kind, Vector3 point, SF4FighterController source,
+            bool heavy = false, bool armored = true)
+        {
+            source.SampleCrossing(out var a, out var b);
+            courtSparks?.Emit(kind, point, source.Facing, b-a, heavy, armored);
+        }
+
+#if UNITY_EDITOR
+        public int CourtContactCountForTest => courtSparks?.Serial ?? 0;
+        public string CourtContactForTest => CourtContactCountForTest == 0 ? "" : courtSparks.LastKind.ToString();
+        public Vector3 CourtPointForTest => courtSparks?.LastPoint ?? Vector3.zero;
+        public int CourtVerticesForTest => courtSparks?.VertexCount ?? 0;
+        public float CourtAgeForTest => courtSparks?.LastAge ?? 0f;
+#endif
+
         public Texture2D SharedWispySmokeTexture => wispySmokeTex;
 
         private T TrackFallback<T>(T obj) where T : UnityEngine.Object
@@ -218,6 +236,9 @@ namespace BladeRift.SF4
 
             flashCoreMat = MakeSingleFrameParticleMat(hitFlareTex, additive: true);
             flashCoreMat.renderQueue = 3028;
+            var courtMat = MakeSingleFrameParticleMat(Texture2D.whiteTexture, additive: true);
+            courtMat.renderQueue = 3027;
+            courtSparks = new SF4CourtSparks(transform, courtMat);
 
             ringMat = MakeSingleFrameParticleMat(shockwaveRingTex, additive: true);
             ringMat.renderQueue = 3024;
@@ -1584,6 +1605,7 @@ namespace BladeRift.SF4
         /// </summary>
         public void StepCombatVFX(float unscaledDt, Camera cam, bool hitStopFrozen, bool ultTimeFrozen)
         {
+            if (!courtPaused) courtSparks?.Step(ultTimeFrozen ? 0f : unscaledDt, cam, hitStopFrozen);
             if (hitStopFrozen)
             {
                 hitStopBloomTimer += unscaledDt;
@@ -2221,6 +2243,7 @@ namespace BladeRift.SF4
 
         public void ClearAll()
         {
+            courtSparks?.Clear();
             hitStopBloomTimer = 0f;
             sparksPausedForHitStop = false;
             DeactivatePool(slashPool);
@@ -2262,6 +2285,7 @@ namespace BladeRift.SF4
 
         public void SetParticlesPaused(bool paused)
         {
+            courtPaused = paused;
             SetParticlePause(gpuSparkSystem, paused);
             SetParticlePause(gpuShadowSmokeSystem, paused);
             SetParticlePause(gpuShadowEmberSystem, paused);
@@ -2291,6 +2315,11 @@ namespace BladeRift.SF4
 
         private void OnDestroy()
         {
+            if (courtSparks != null)
+            {
+                DestroySafe(courtSparks.Mesh);
+                DestroySafe(courtSparks.Material);
+            }
             DestroySafe(slashMat);
             DestroySafe(slashGashMat);
             DestroySafe(inkCleaveMat);

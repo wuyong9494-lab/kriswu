@@ -2848,6 +2848,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             // Direct dirty-checked per-hero material CBUFFER writes preserve URP SRP Batcher (NO MaterialPropertyBlock!)
             // and use SetVector for linear HDR colors to avoid Unity's ~pow(x, 2.2) sRGB->Linear SetColor blowup!
+            if (UseCourtGuard) effectiveFlash *= .32f;
             Vector4 flashVec = new Vector4(effectiveFlashCol.r, effectiveFlashCol.g, effectiveFlashCol.b, 1f);
             Vector4 rimVec = new Vector4(rim.r, rim.g, rim.b, 1f);
             bool matDirty = !materialStateInitialized
@@ -2904,7 +2905,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             // Plan C: localized strike-point burn + progressive battle-damage grime (dirty-checked, 0 GC)
             Vector4 contactVec = impactContactW > 0.004f
-                ? new Vector4(impactContactPos.x, impactContactPos.y, impactContactPos.z, impactContactW)
+                ? new Vector4(impactContactPos.x, impactContactPos.y, impactContactPos.z, UseCourtGuard ? impactContactW * .34f : impactContactW)
                 : new Vector4(0f, -100f, 0f, 0f);
             float dmg = IsDefeatedNow ? 1f : BattleDamage01;
             bool contactDirty = (contactVec - lastAppliedImpactContact).sqrMagnitude > 1e-5f;
@@ -3002,6 +3003,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                         pendingCombatTrailColor = Color.Lerp(new Color(0.92f, 0.96f, 1.08f, 1f), accent, forgeTrailIndex > 0 ? 0.58f : 0.25f);
                         pendingCombatTrailCore = ResolveForgeTrailCoreColor(forgeTrailIndex) ?? new Color(1.75f, 1.80f, 1.88f, 1f);
                         pendingCombatTrailLife = 0.17f;
+                    }
+                    if (UseCourtGuard)
+                    {
+                        pendingCombatTrailLife = pendingCombatTrailLife >= .24f ? .15f : .12f;
+                        pendingCombatTrailColor *= .72f;
+                        if (pendingCombatTrailCore.HasValue)
+                            pendingCombatTrailCore = pendingCombatTrailCore.Value * .68f;
                     }
                 }
                 pendingCombatTrailStep = true;
@@ -3661,12 +3669,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 if (pendingCombatTrailEmit)
                 {
-                    bladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore);
+                    bladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore, UseCourtGuard);
                     SampleDisplayBlade(out Vector3 bPos, out Vector3 tPos);
                     bladeTrail.PushSegment(bPos, tPos);
                     if (leftBladeTrail != null && SampleLeftBladeTip(out Vector3 lbPos, out Vector3 ltPos))
                     {
-                        leftBladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore);
+                        leftBladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore, UseCourtGuard);
                         leftBladeTrail.PushSegment(lbPos, ltPos);
                     }
                 }

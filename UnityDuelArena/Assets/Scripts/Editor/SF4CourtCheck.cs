@@ -579,6 +579,10 @@ namespace BladeRift.SF4.Editor
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
                 foreach (int side in new[]{1,-1})
                 {
+                    using var fxLog = new StreamWriter(Path.Combine(dir,$"fx_{hero}_{side}.csv"),false);
+                    fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y");
+                    int lastFx=0;
+                    var seenFx=new HashSet<string>();
                     int deflects=0,blocks=0,breaks=0,crossings=0;
                     Vector3 lastCut=default;
                     int lastHp=0,rest=0;
@@ -586,6 +590,7 @@ namespace BladeRift.SF4.Editor
                     void StartExchange(float gap,int energy=0)
                     {
                         Begin(side,gap,energy);
+                        lastFx=h.Vfx.CourtContactCountForTest;
                         if(steel!=null) steel.Sample(out _,out lastCut,out _);
                         lastHp=g.Health;
                         rest=0;
@@ -605,6 +610,20 @@ namespace BladeRift.SF4.Editor
                         var ground=cam.WorldToViewportPoint(f.transform.position);
                         var head=cam.WorldToViewportPoint(f.HeadTransform.position);
                         var enemyHead=cam.WorldToViewportPoint(g.HeadTransform.position);
+                        int serial=h.Vfx.CourtContactCountForTest;
+                        string kind=h.Vfx.CourtContactForTest;
+                        Vector3 flash=serial>0 ? cam.WorldToViewportPoint(h.Vfx.CourtPointForTest) : Vector3.zero;
+                        fxLog.WriteLine(string.Join(",",key,CourtNumber(gap),tick,serial,kind,h.Vfx.CourtVerticesForTest,
+                            CourtNumber(h.Vfx.CourtAgeForTest),CourtNumber(flash.x),CourtNumber(flash.y)));
+                        if (hero==HeroId.WuYong && !defenseOnly)
+                        {
+                            string direction=side>0?"R":"L";
+                            if (serial>lastFx && seenFx.Add(kind))
+                                SaveCourtFrame(h,Path.Combine(dir,$"touch_{direction}_{kind}.png"),rt,img,false,true);
+                            if (key=="reply" && tick<72)
+                                SaveCourtFrame(h,Path.Combine(dir,$"sequence_{direction}_{tick:000}.jpg"),rt,img,false,false);
+                        }
+                        lastFx=serial;
                         // Save the unmodified combat view before the fixed framing used for diagnostics.
                         if(armLog!=null && (key=="block" && tick==14 || key=="combo" && (g.Health<lastHp ||
                             tick==92 || tick==125) || key=="kickD" && tick==33 ||

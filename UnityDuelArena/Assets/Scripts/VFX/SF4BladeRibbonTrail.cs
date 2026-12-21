@@ -108,8 +108,10 @@ namespace BladeRift.SF4
             material.SetVector(EdgeColorProp, new Vector4(activeEdgeColor.r, activeEdgeColor.g, activeEdgeColor.b, 1f));
         }
 
-        public void SetStyle(Color hdrEdgeColor, float lifetimeSec, Color? coreOverride = null)
+        private bool tipOnly;
+        public void SetStyle(Color hdrEdgeColor, float lifetimeSec, Color? coreOverride = null, bool narrow = false)
         {
+            tipOnly = narrow;
             // Keep HDR edge peak cleanly saturated under true HDR ACES tonemapping
             float maxC = Mathf.Max(1f, Mathf.Max(hdrEdgeColor.r, Mathf.Max(hdrEdgeColor.g, hdrEdgeColor.b)));
             float cap = maxC > 2.65f ? (2.65f / maxC) : 1f;
@@ -228,7 +230,7 @@ namespace BladeRift.SF4
                     float smoothFade = Mathf.Pow(lifeFade, 1.35f);
                     // Auto-clamp double-ended polearms (Sun Deng 1.87m staff) to leading half so spins NEVER collapse into bowties!
                     float span = Vector3.Distance(bPos, tPos);
-                    float innerFrac = span > 1.55f ? 0.54f : 0.22f;
+                    float innerFrac = span > 1.55f ? 0.54f : (tipOnly ? 0.48f : 0.22f);
                     Vector3 wakeInner = Vector3.Lerp(bPos, tPos, innerFrac);
 
                     int vi = ringCount * 2;

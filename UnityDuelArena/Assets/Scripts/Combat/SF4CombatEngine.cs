@@ -5481,6 +5481,9 @@ return;
                 return;
             }
 
+            // Court swings use the live blade ribbon only.
+            if (CourtActive) return;
+
             // CRITICAL QUALITY RULE:
             // Light & directional normal attacks (Jab, Cross, WeaponForward, WeaponBack, WeaponUp, WeaponDown)
             // rely on our weapon_socket_r aligned 3D SF4BladeRibbonTrail (ZERO oversized static slash stickers!).
@@ -6026,12 +6029,24 @@ return;
             courtCrossings++;
             hitStopTicks = 3;
             hitStopAttackerIdx = -1;
-            vfxPool?.SpawnSparkImpact(pt, new Color(1.9f,2.1f,2.4f), 1.12f, .13f, heavy: false);
+            vfxPool?.SpawnCourtContact(CourtTouch.Crossing, pt, fighters[0]);
             SF4NativeBridge.Instance?.EmitSound("blockClang",.90f,0f,1.12f);
             SF4NativeBridge.Instance?.EmitHaptic(3,.64f);
             ShowCallout("交锋",.32f);
             hudDirty = true;
             return true;
+        }
+
+        // A cosmetic projection only. Keep the resolved hit point for damage,
+        // recoil, cloth and scoring. Ignore stale or distant display bones.
+        private static Vector3 CourtGuardContact(SF4FighterController defender, Vector3 point)
+        {
+            defender.SampleCrossing(out var heel, out var tip);
+            Vector3 shaft = tip - heel;
+            if (shaft.sqrMagnitude < .001f) return point;
+            float along = Mathf.Clamp(Vector3.Dot(point-heel, shaft) / shaft.sqrMagnitude, .08f, .90f);
+            Vector3 spark = heel + shaft * along;
+            return (spark-point).sqrMagnitude <= .22f ? spark : point;
         }
 
         private void ResolveDeflection(int attacker, int defender, Vector3 pt, bool heavy, float pan)
@@ -6068,23 +6083,13 @@ return;
             {
                 atk.DizzyTicks = SF4CourtTempo.BreakTicks;
                 atk.GuardMeter = 420;
-                vfxPool?.SpawnGuardBreakShatter(pt,def.Facing);
                 SF4NativeBridge.Instance?.EmitSound("guardBreak",.96f,pan);
             }
-            // Show the meeting of the two weapons at the closest point of the
-            // defensive steel, away from the character's face.
-            def.SampleCrossing(out var heel, out var tip);
-            Vector3 shaft = tip-heel;
-            float along = Mathf.Clamp(Vector3.Dot(pt-heel,shaft)/Mathf.Max(.001f,shaft.sqrMagnitude),.08f,.90f);
-            Vector3 spark = heel+shaft*along;
-            if ((spark-pt).sqrMagnitude > .60f) spark = pt;
-            Vector3 shear = new Vector3(-def.Facing*.65f, heavy ? -.45f : .52f, -.25f);
-            Color tint = strong ? new Color(3.6f,2.6f,.8f) : new Color(2.6f,1.63f,.53f);
-            vfxPool?.SpawnSparkImpact(spark,tint,strong?1.05f:.74f,.16f,heavy,shear);
-            if (strong) vfxPool?.SpawnStateRing(spark,tint,.05f,.79f,.15f);
+            Vector3 spark = CourtGuardContact(def, pt);
+            vfxPool?.SpawnCourtContact(broken ? CourtTouch.Break : strong ? CourtTouch.StrongCatch : CourtTouch.Deflect,
+                spark, def, heavy);
             stageAtmosphere?.TriggerBladeWindImpulse(pt,def.Facing,.65f);
-            stageAtmosphere?.TriggerImpactLight(pt,new Color(1.45f,.92f,.44f),5f,.08f);
-            vfxPool?.SpawnParryBurst(pt);
+            stageAtmosphere?.TriggerImpactLight(spark, broken ? new Color(1.3f,.32f,.06f) : new Color(1.15f,.72f,.32f), 2.1f, .066f);
             SF4NativeBridge.Instance?.EmitSound("perfectParryRing",.96f,pan);
             SF4NativeBridge.Instance?.EmitHaptic(3,broken ? 1f : .83f);
             ShowCallout(strong ? "强接 · " + label : label,.43f);
@@ -6627,9 +6632,18 @@ if (cornerWallSplat) breaksBlockNow = true;
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0.15f), true, true, edgeTint: shatterCol);
                     hitFeel?.TriggerDramaticFocus(contactPt, 0.42f, 0.38f, 1.8f, 0.18f, 0.44f, shatterCol, 0.86f);
                     stageAtmosphere?.TriggerBladeWindImpulse(contactPt, atk.Facing, 1.55f);
-                    stageAtmosphere?.TriggerImpactLight(contactPt, shatterCol, 9.8f, 0.24f);
-                    vfxPool?.SpawnGuardBreakShatter(contactPt, atk.Facing);
-                    vfxPool?.SpawnRisingMotes(def.transform.position + Vector3.up * 1.75f, new Color(3.2f, 2.4f, 0.55f, 1f), 6, 0.24f, 0.85f);
+                    if (CourtActive)
+                    {
+                        Vector3 spark = CourtGuardContact(def, contactPt);
+                        stageAtmosphere?.TriggerImpactLight(spark, new Color(1.3f,.32f,.06f), 2.8f, .082f);
+                        vfxPool?.SpawnCourtContact(CourtTouch.Break, spark, def, true);
+                    }
+                    else
+                    {
+                        stageAtmosphere?.TriggerImpactLight(contactPt, shatterCol, 9.8f, 0.24f);
+                        vfxPool?.SpawnGuardBreakShatter(contactPt, atk.Facing);
+                        vfxPool?.SpawnRisingMotes(def.transform.position + Vector3.up * 1.75f, new Color(3.2f, 2.4f, 0.55f, 1f), 6, 0.24f, 0.85f);
+                    }
                     RecordHitPopup(defIdx, 0, kind: 4, contactPt);
                     SF4NativeBridge.Instance?.EmitSound("guardBreak", 0.96f, pan);
                     SF4NativeBridge.Instance?.ScheduleSound("shadowSubBass", 0.82f, pan, 0.85f, 0.035f);
@@ -6649,7 +6663,9 @@ if (cornerWallSplat) breaksBlockNow = true;
                     int blockStop = Mathf.Clamp(Mathf.RoundToInt(data.hitStop * 0.58f), 3, 6);
                     hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, blockStop) : blockStop;
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0f), heavy, false, isBlock: true);
-                    if (wuBlade)
+                    if (CourtActive)
+                        vfxPool?.SpawnCourtContact(CourtTouch.Guard, CourtGuardContact(def, contactPt), def, heavy);
+                    else if (wuBlade)
                         vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
                             heavy ? 0.55f : 0.20f, blocked: true, armored: true, shadow: false, finish: false);
                     else
@@ -6778,6 +6794,8 @@ if (cornerWallSplat) breaksBlockNow = true;
             bool triggerRiftExecution = !CourtActive && !armorAbsorbed && !data.IsThrow && !data.isPhase2Ultimate
                 && (atk.RiposteArmed
                     || (def.DizzyTicks > 0 && (heavy || data.move == MoveId.Heavy || data.move == MoveId.Finisher || data.isShadowSkill)));
+            bool firstReplyEffect = CourtActive && atk.CourtReply && !atk.ReplyLanded;
+            bool postureFinish = CourtActive && def.DizzyTicks > 0 && data.move == MoveId.Finisher;
             // Count a landed response only after HP is actually removed.
             // A two-hit staff follow-up earns one credit, even on hit stop.
             bool newReplyContact = CourtActive && atkIdx == 0 && atk.CourtReply && !atk.ReplyLanded
@@ -6793,7 +6811,6 @@ if (cornerWallSplat) breaksBlockNow = true;
                     {
                         mult *= 1.26f;
                         if (atkIdx==0) riftExecutionsP1++;
-                        vfxPool?.SpawnSparkImpact(contactPt,new Color(3.8f,2.2f,.75f),1.15f,.19f,true);
                         ShowCallout("破势追击",.45f);
                     }
                 }
@@ -6810,12 +6827,6 @@ if (cornerWallSplat) breaksBlockNow = true;
                             atk.GuardMeter+=taken;
                             def.GuardMeter-=taken;
                         }
-                        // Tangent and mass of the weapon determine the secondary impact.
-                        float slope=atk.Hero==HeroId.WuYong?.85f:atk.Hero==HeroId.XuXiao?-.95f:
-                            atk.Hero==HeroId.SunDeng?.10f:-.22f;
-                        Vector3 direction=new Vector3(atk.Facing,slope,-.1f).normalized;
-                        vfxPool?.SpawnSparkImpact(contactPt,SF4HeroCatalog.SignatureHdrColor(atk.Hero),
-                            atk.Hero==HeroId.XuXiao?1.12f:.66f,.14f,heavy,direction);
                     }
                 }
             }
@@ -7220,7 +7231,14 @@ if (cornerWallSplat) breaksBlockNow = true;
                 {
                     hitFeel?.TriggerStarkFrame(atk.Facing, 0.22f);
                 }
-                if (wuBlade)
+                if (CourtActive)
+                {
+                    bool blunt = data.IsKick || atk.Hero == HeroId.SunDeng || atk.Hero == HeroId.LiuQuanwei;
+                    var kind = postureFinish ? CourtTouch.Break : firstReplyEffect ? CourtTouch.Reply :
+                        blunt ? CourtTouch.Blunt : CourtTouch.Cut;
+                    vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit, armorTarget);
+                }
+                else if (wuBlade)
                     vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
                         wuWeight, false, armorTarget, data.isShadowSkill, isFinalHitOfMove);
                 else
@@ -7231,7 +7249,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     : (atk.Hero == HeroId.SunDeng ? 2
                     : (atk.Hero == HeroId.XuXiao ? 1
                     : (atk.Hero == HeroId.LiuQuanwei && atk.IsBeastForm ? 3 : 0)));
-                if (!wuBlade && !data.IsKick && !probe.isChain && weaponClass != 2)
+                if (!CourtActive && !wuBlade && !data.IsKick && !probe.isChain && weaponClass != 2)
                 {
                     // Directional blade/weapon slash gash directly across impact contact point (greatsword = wider cleave, claw = curved rake)
                     float gashAng = data.move == MoveId.WeaponUp ? (atk.Facing >= 0 ? 46f : -46f)
@@ -7251,12 +7269,12 @@ if (cornerWallSplat) breaksBlockNow = true;
                     vfxPool?.SpawnShockwaveDistortion(contactPt, staffGold, heavy || isCrit ? 1.55f : 1.05f, 0.045f, heavy ? 0.26f : 0.20f);
                     vfxPool?.SpawnRisingMotes(contactPt, staffGold, heavy ? 7 : 4, 0.22f, 0.8f);
                 }
-                else if (weaponClass == 4)
+                else if (!CourtActive && weaponClass == 4)
                 {
                     // Kick: tight compression ring at the boot contact
                     vfxPool?.SpawnShockwaveDistortion(contactPt, new Color(2.2f, 1.9f, 1.6f, 1f), heavy ? 1.10f : 0.78f, 0.032f, 0.18f);
                 }
-                if (armorTarget && !wuBlade)
+                if (!CourtActive && armorTarget && !wuBlade)
                 {
                     // Lacquered plate / steel armor: hard reflected steel-white chips bounce back toward the attacker
                     vfxPool?.SpawnSparkImpact(contactPt, new Color(2.6f, 2.5f, 2.3f, 1f), heavy ? 0.95f : 0.70f, 0.18f, false, new Vector3(-atk.Facing, 0.35f, 0f));
@@ -7264,14 +7282,17 @@ if (cornerWallSplat) breaksBlockNow = true;
 
                 if (heavy || counterHit || isCrit || data.isShadowSkill || data.isPhase2Ultimate)
                 {
-                    stageAtmosphere?.TriggerImpactLight(contactPt, impactCol * 1.6f, (counterHit || isCrit) ? 9.5f : 7.5f, 0.16f);
+                    if (CourtActive)
+                        stageAtmosphere?.TriggerImpactLight(contactPt, new Color(1.22f,.77f,.4f), 2.8f, .082f);
+                    else
+                        stageAtmosphere?.TriggerImpactLight(contactPt, impactCol * 1.6f, (counterHit || isCrit) ? 9.5f : 7.5f, 0.16f);
                 }
                 if (counterHit || isCrit)
                 {
-                    vfxPool?.SpawnStateRing(contactPt, new Color(4.2f, 1.85f, 0.35f, 1f), 0.20f, 1.65f, 0.30f);
+                    if (!CourtActive) vfxPool?.SpawnStateRing(contactPt, new Color(4.2f, 1.85f, 0.35f, 1f), 0.20f, 1.65f, 0.30f);
                     if (counterHit)
                     {
-                        vfxPool?.SpawnInkCleaveBurst(contactPt, atk.Facing >= 0f ? -24f : 204f, heavy ? 2.10f : 1.55f, new Color(1.00f, 0.28f, 0.14f, 1f));
+                        if (!CourtActive) vfxPool?.SpawnInkCleaveBurst(contactPt, atk.Facing >= 0f ? -24f : 204f, heavy ? 2.10f : 1.55f, new Color(1.00f, 0.28f, 0.14f, 1f));
                         if (!data.isPhase2Ultimate && !data.isShadowSkill && (heavy || atk.MoveHitsLanded <= 1))
                         {
                             ShowCallout("破招！", 0.58f);
@@ -7311,7 +7332,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 }
 
                 // GOTY Sprint 1: 4-Weapon x 3-Material Visual Material Response (heavy steel plate sparks vs crimson flesh/cloth ink cleave!)
-                if (!data.IsKick && !probe.isChain)
+                if (!CourtActive && !data.IsKick && !probe.isChain)
                 {
                     if (armorTarget)
                     {
