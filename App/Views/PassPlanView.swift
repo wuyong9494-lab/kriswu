@@ -2590,7 +2590,9 @@ struct PassPlanView: View {
             var encodedPages: [Data] = []
             encodedPages.reserveCapacity(loaded.count)
             for image in loaded {
-                encodedPages.append(await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(image))
+                if let encoded = await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(image) {
+                    encodedPages.append(encoded)
+                }
             }
             readingStage = loaded.count > 1
                 ? "正在并行离线识别 \(loaded.count) 张照片（沿用首张表头 + 智能去重）…"
@@ -2615,7 +2617,9 @@ struct PassPlanView: View {
             var encodedPages: [Data] = []
             encodedPages.reserveCapacity(images.count)
             for image in images {
-                encodedPages.append(await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(image))
+                if let encoded = await DeepSeekPlanPhoto.jpegWithoutMetadataAsync(image) {
+                    encodedPages.append(encoded)
+                }
             }
             readingStage = images.count > 1
                 ? "正在并行离线识别 \(images.count) 张照片（沿用首张表头 + 智能去重）…"
