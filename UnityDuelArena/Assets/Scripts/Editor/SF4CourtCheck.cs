@@ -241,6 +241,34 @@ namespace BladeRift.SF4.Editor
             }
         }
 
+        // Same three skinned odachi vertices as RecordWuBouts. A socket alone
+        // cannot detect a reversed edge or a changed inverse bind.
+        private sealed class CourtSteel : IDisposable
+        {
+            readonly SkinnedMeshRenderer steel;
+            readonly Mesh mesh;
+            readonly List<Vector3> vertices = new List<Vector3>(1611);
+            public CourtSteel(SF4FighterController fighter)
+            {
+                foreach(var sk in fighter.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    if(sk.sharedMesh!=null && sk.sharedMesh.vertexCount==1611 &&
+                        (sk.name.IndexOf("Shogun",StringComparison.OrdinalIgnoreCase)>=0 ||
+                         sk.sharedMesh.name.IndexOf("Shogun",StringComparison.OrdinalIgnoreCase)>=0)) steel=sk;
+                if(steel==null) throw new InvalidDataException("Wu odachi skin missing");
+                mesh=new Mesh();
+            }
+            public void Sample(out Vector3 tip,out Vector3 cut,out Vector3 edge)
+            {
+                steel.BakeMesh(mesh,false);
+                mesh.GetVertices(vertices);
+                Vector3 Vertex(int i)=>steel.transform.position+steel.transform.rotation*vertices[i];
+                tip=Vertex(1126);
+                cut=Vertex(1232);
+                edge=(cut-Vertex(1143)).normalized;
+            }
+            public void Dispose()=>UnityEngine.Object.DestroyImmediate(mesh);
+        }
+
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
@@ -394,10 +422,15 @@ namespace BladeRift.SF4.Editor
                     "bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot,face,othermove,otherage,myguard,riposte,dizzy,"+
                     "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy");
                 using var armLog=hero==HeroId.WuYong ? new StreamWriter(Path.Combine(dir,"ward.csv"),false) : null;
-                armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot");
+                using var steel=armLog!=null ? new CourtSteel(f) : null;
+                armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot,"+
+                    "move,age,start,active,total,face,phase,guardShoulder,tipShoulder,handShoulder,bladeUp,"+
+                    "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
+                    "cx,cy,cz,nx,ny,nz,damage,edgeDot,travel,bindError,guardHeld,guarding,stop,px,py,pz,pw,headx,heady,headz,chx,chy,chz");
                 var skeleton=f.GetComponentsInChildren<Transform>(true);
                 Transform Bone(string name) => Array.Find(skeleton,x => x.name=="WuView_"+name+"_r");
                 var arm=Bone("arm");var fore=Bone("forearm");var hand=Bone("hand");
+                var grip=Bone("weapon");
                 Quaternion previous=Quaternion.identity;
                 float Twist(Quaternion q)=>Mathf.DeltaAngle(0f,2f*Mathf.Atan2(q.y,q.w)*Mathf.Rad2Deg);
                 float Flex(Transform x)=>Vector3.Angle(Vector3.up, x.localRotation*Vector3.up);
@@ -407,31 +440,83 @@ namespace BladeRift.SF4.Editor
                 foreach (int side in new[]{1,-1})
                 {
                     int deflects=0,blocks=0,breaks=0,crossings=0;
+                    Vector3 lastCut=default;
+                    int lastHp=0,rest=0;
+                    bool raised=false,struck=false,recovered=false;
                     void StartExchange(float gap,int energy=0)
                     {
                         Begin(side,gap,energy);
+                        if(steel!=null) steel.Sample(out _,out lastCut,out _);
+                        lastHp=g.Health;
+                        rest=0;
+                        raised=struck=recovered=false;
                         deflects=engine.DeflectsForTest;
                         blocks=engine.BlocksForTest;
                         breaks=engine.BreaksForTest;
                         crossings=engine.CrossingsForTest;
                     }
-                    void Trace(string key,float gap,int tick,FighterInputState p,FighterInputState q,bool photo)
+                    void Trace(string key,float gap,int tick,FighterInputState p,FighterInputState q,bool photo,bool wardOnly=false)
                     {
                         f.SampleCrossing(out var b,out var tip);
                         g.SampleCrossing(out var ob,out var otip);
                         string path=photo?$"match_{hero}_{side}_{key}_{tick}.jpg":"";
+                        if(photo)Snapshot(path,q.weaponPressed||g.CurrentMove!=MoveId.None||
+                            engine.DeflectsForTest>deflects||engine.CrossingsForTest>crossings);
                         if(armLog!=null)
                         {
                             var rot=arm.localRotation;
+                            var root=f.transform.position;
+                            var shoulder=arm.position;
+                            float face=f.Facing;
+                            int damage=lastHp-g.Health;
+                            lastHp=g.Health;
+                            steel.Sample(out var point,out var cut,out var edge);
+                            var travel=cut-lastCut;
+                            lastCut=cut;
+                            var fd=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks);
+                            int age=f.MoveAge;
+                            bool attack=key=="jab"||key=="heavy"||key=="up"||key=="down"||
+                                key=="forward"||key=="back"||key=="reply";
+                            // 1 raise, 2 impact, 3 recovery, 4 settled idle, 5 standing guard.
+                            int phase=0;
+                            if(attack && f.CurrentMove!=MoveId.None)
+                            {
+                                if(!raised && age>=fd.startup*2/3 && age<fd.startup) { phase=1; raised=true; }
+                                if(!struck && (damage>0 || age>=fd.startup)) { phase=2; struck=true; }
+                                if(!recovered && age>=fd.startup+fd.active+fd.recovery/2)
+                                    { phase=3; recovered=true; }
+                            }
+                            if(attack && struck && f.CurrentMove==MoveId.None && ++rest==12 &&
+                                (key=="jab"||key=="reply")) phase=4;
+                            if(key=="block" && tick==14) phase=5;
+                            string shot=path;
+                            if(phase!=0)
+                            {
+                                string tag=phase==1?"raise":phase==2?"impact":phase==3?"recover":phase==4?"idle":"guard";
+                                shot=$"front_{(side>0?"R":"L")}_{key}_{tag}.jpg";
+                                if(photo) File.Copy(Path.Combine(dir,path),Path.Combine(dir,shot),true);
+                                else Snapshot(shot);
+                            }
+                            // All joint positions are world offsets from the root. The wrist
+                            // is the hand joint, while the grip socket lies inside the palm.
+                            var basis=arm.parent.rotation;
                             armLog.WriteLine(string.Join(",",side,key,tick,CourtNumber(Twist(rot)),
                                 CourtNumber(Twist(fore.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
                                 CourtNumber(tick==0?0:Quaternion.Angle(previous,rot)),
-                                CourtNumber((b.x-f.transform.position.x)*f.Facing), CourtNumber((tip.x-f.transform.position.x)*f.Facing),
-                                CourtNumber(tip.y),CourtNumber(b.y),engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,path));
+                                CourtNumber((b.x-root.x)*face), CourtNumber((point.x-root.x)*face),
+                                CourtNumber(point.y),CourtNumber(b.y),engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,shot,
+                                (int)f.CurrentMove,age,fd.startup,fd.active,fd.TotalDuration,(int)face,phase,
+                                CourtNumber((b.x-shoulder.x)*face),CourtNumber((point.x-shoulder.x)*face),
+                                CourtNumber((grip.position.x-shoulder.x)*face),CourtNumber((point-b).normalized.y),
+                                CourtPos(root),CourtPos(shoulder-root),CourtPos(fore.position-root),CourtPos(hand.position-root),
+                                CourtPos(grip.position-root),CourtPos(b-root),CourtPos(point-root),CourtPos(cut-root),CourtPos(edge),
+                                damage,CourtNumber(Vector3.Dot(edge,travel.normalized)),CourtNumber(travel.magnitude),
+                                CourtNumber(Vector3.Distance(point,tip)),p.guardHeld?1:0,f.IsGuarding?1:0,engine.HitStopTicks,
+                                CourtNumber(basis.x),CourtNumber(basis.y),CourtNumber(basis.z),CourtNumber(basis.w),
+                                CourtPos(f.HeadTransform.position-root),CourtPos(f.ChestTransform.position-root)));
                             previous=rot;
                         }
-                        if(photo)Snapshot(path,q.weaponPressed||g.CurrentMove!=MoveId.None||
-                            engine.DeflectsForTest>deflects||engine.CrossingsForTest>crossings);
+                        if(wardOnly) return;
                         match.WriteLine(string.Join(",",hero,side,key,CourtNumber(gap),tick,f.CurrentMove,f.MoveAge,
                             f.SourceClip,CourtNumber(f.SourceSeconds),f.CatchTicks,f.CatchCooldown,engine.ClashForTest.RemainingBindTicks,
                             g.StunTicks,g.GuardMeter,f.Health,g.Health,CourtPos(b),CourtPos(tip),CourtPos(ob),CourtPos(otip),
@@ -465,6 +550,10 @@ namespace BladeRift.SF4.Editor
                             got|=contact;
                             Trace(key,gap,t,p,default,compact ? contact && key=="jab" : contact||miss&&t==10);
                         }
+                        // Keep the historical match trace length. Watch the longer
+                        // heavy recovery until the arm has settled back to idle.
+                        if(armLog!=null && key=="heavy")
+                            for(int t=80;t<104;t++) { Step(default,default); Trace(key,gap,t,default,default,false,true); }
                     }
                     // All contacts originate in normal input. Synchronize the two
                     // startup frames for a clash, never force overlap or a hit.
@@ -498,6 +587,9 @@ namespace BladeRift.SF4.Editor
                             photographed|=photo;
                             photographedCrossing|=photo&&cross;
                         }
+                        if(armLog!=null && key=="reply")
+                            for(int t=active+60;t<active+112;t++)
+                                { Step(default,default); Trace(key,gap,t,default,default,false,true); }
                     }
                     // The undefended control proves the same attack can actually
                     // hit at this range. Far controls must never deflect or clash.
