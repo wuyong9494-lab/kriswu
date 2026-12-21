@@ -41,7 +41,7 @@ def audit(root):
     totals = Counter()
     matched = 0
     blade_report = []
-    measured = {"guard": [], "rising cut": []}
+    measured = {"guard": [], "rising cut": [], "low, back and combo": []}
     for hero in ("WuYong", "XuXiao", "SunDeng", "LiuQuanwei"):
         cases = {}
         for r in read(root / f"round_{hero}.csv"):
@@ -90,6 +90,10 @@ def audit(root):
                             measured["rising cut"].append(distance)
                             if not 0 <= distance <= 12:
                                 errors.append((hero, key, "glint off rising cut", distance))
+                        elif actual == "Cut" and r["key"] in ("down", "back", "combo"):
+                            measured["low, back and combo"].append(distance)
+                            if not 0 <= distance <= 12:
+                                errors.append((hero, key, "glint off fitted cut", distance))
                 if n and (not math.isfinite(elapsed) or elapsed < 0 or
                           (not fresh and elapsed < age) or (elapsed >= .245 and vertices)):
                     errors.append((hero, key, "invalid age or lingering mesh", elapsed, vertices))
@@ -121,9 +125,9 @@ def audit(root):
             if row[0] > 40:
                 print("inspect WuYong blade", row[1], row[2], row[3], round(row[0], 1), "px")
     for name, values in measured.items():
-        if not values:
-            errors.append(("WuYong", "no contact measurements", name))
-        else:
+        if len(values) != {"guard": 12, "rising cut": 4, "low, back and combo": 10}[name]:
+            errors.append(("WuYong", "unexpected contact count", name, len(values)))
+        if values:
             print("WuYong", name, len(values), "contacts, max distance", round(max(values), 2), "px at 640 x 360")
     print("matched", matched, "ticks", sum(totals.values()), "contacts", dict(totals))
     print("contact errors", len(errors), errors[:8])
