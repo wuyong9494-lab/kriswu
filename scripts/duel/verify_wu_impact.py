@@ -18,7 +18,8 @@ def check_file(directory, name):
     require(path.is_file() and path.stat().st_size > 0, f"Missing capture {name}")
 
 
-def verify(directory):
+def verify(directory, first_image=0):
+    require(0 <= first_image < 560 and first_image%2 == 0, "Invalid first image index")
     traces = defaultdict(list)
     with (directory / "impact.csv").open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
@@ -26,6 +27,7 @@ def verify(directory):
     cases = set(product(("Sanctuary", "BambooShrine"), (1, -1), ("jab", "heavy")))
     require(set(traces) == cases, "Incomplete or unexpected coverage")
     results = {}
+    absolute = -1
     for (stage, side, attack), rows in traces.items():
         case = f"{stage}_{side}_{attack}"
         ticks = 56 if attack == "jab" else 84
@@ -41,6 +43,7 @@ def verify(directory):
         damage = int(contact["damage"])
         require(int(rows[-1]["hp"]) == int(rows[0]["hp"]) - damage, f"HP mismatch {case}")
         for i, row in enumerate(rows):
+            absolute += 1
             key = f"cut_{case}_{i:02d}"
             require(all(math.isfinite(float(v)) for k, v in row.items()
                         if k not in ("stage", "attack", "frame")), f"Invalid measurement {key}")
@@ -56,6 +59,9 @@ def verify(directory):
                 if int(row["stop"]) > 0:
                     require(abs(age-2/60) < 1e-5, f"Hit-stop not held {key}")
                 require(age >= float(rows[i-1]["age"]), f"Spark rewound {key}")
+            if absolute < first_image:
+                require(not row["frame"], f"Unexpected prior image {key}")
+                continue
             if i == hit:
                 for prefix in ("", "clean_", "old_"):
                     check_file(directory, prefix+key+".png")
@@ -77,4 +83,6 @@ def verify(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    verify(parser.parse_args().directory)
+    parser.add_argument("--first-image", type=int, default=0, help="skip only previously saved images")
+    args = parser.parse_args()
+    verify(args.directory, args.first_image)

@@ -71,6 +71,8 @@ namespace BladeRift.SF4.Editor
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
             bool reviewImpact=Environment.GetEnvironmentVariable("LOOK_IMPACT")=="1";
+            int impactStep=0;
+            int.TryParse(Environment.GetEnvironmentVariable("LOOK_IMPACT_FROM"),out int firstImage);
             using var impact=reviewImpact ? new StreamWriter(Path.Combine(dir,"impact.csv"),false) : null;
             impact?.WriteLine("stage,side,attack,tick,damage,hp,stop,serial,vertices,age,u,v,sweep,bx,by,bz,tx,ty,tz,frame");
             bool reviewWake=Environment.GetEnvironmentVariable("LOOK_WAKE")=="1";
@@ -360,14 +362,17 @@ namespace BladeRift.SF4.Editor
                         Vector3 xy=hit<0 ? Vector3.zero : cam.WorldToViewportPoint(fx.CourtPointForTest);
                         f.SampleDisplayBlade(out var heel,out var tip);
                         string file=prefix+t.ToString("D2");
-                        if ((t&1)==0)
+                        // Resume a timed-out film by replaying all inputs and
+                        // skipping only the already archived camera draws.
+                        bool draw=impactStep++>=firstImage;
+                        if (draw && (t&1)==0)
                         {
                             frame=file+".jpg";
                             SaveCourtFrame(h,Path.Combine(dir,frame),target,pixels,count++==0,false);
                         }
                         // One lossless set at contact. For motion comparisons replay
                         // only the particle geometry; never step the simulation twice.
-                        if (age>=0 && fx.CourtVerticesForTest>0 && ((t&1)==0 || age==0))
+                        if (draw && age>=0 && fx.CourtVerticesForTest>0 && ((t&1)==0 || age==0))
                         {
                             try
                             {
