@@ -168,10 +168,25 @@ def bamboo(s):
     p = p.copy()
     p[:24, 0] -= 1.03
     p[24:48, 0] += 1.03
-    s.replace(glow, combine((p, n, uv, f), lamps.surface()))
+    # Give every paper face a continuous unit square. Separate U bands let
+    # the four fireboxes and both hanging lights share one material and draw.
+    assert len(uv) == 96
+    uv = uv.copy()
+    for offset in range(0, 96, 4):
+        face = uv[offset : offset + 4]
+        span = np.ptp(face, axis=0)
+        assert np.all(span > 0)
+        face[:] = (face - face.min(axis=0)) / span
+        axis = np.argmax(np.abs(n[offset]))
+        face[:, 0] += (2, 4, 0)[axis]  # side panels, caps, front/back
+    lp, ln, lu, lf = lamps.surface()
+    lu[:, 0] += 6
+    lu[:, 1] = (lp[:, 1].max() - lp[:, 1]) / np.ptp(lp[:, 1])
+    s.replace(glow, combine((p, n, uv, f), (lp, ln, lu, lf)))
     s.replace("BambooShrine_BambooStalks", stalks.surface())
     s.replace("BambooShrine_Foliage", leaves.surface())
     lantern = s.mats["Mat_LanternGlow"]
+    lantern["name"] = "Mat_ShrineLanternPaper"
     lantern["emissiveFactor"] = [1, 0.26, 0.048]
     lantern["pbrMetallicRoughness"]["baseColorFactor"] = [0.93, 0.29, 0.07, 1.0]
     s.mats["Mat_BambooLeaves"]["normalTexture"]["scale"] = 0.40

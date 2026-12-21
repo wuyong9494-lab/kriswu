@@ -5,6 +5,7 @@ Shader "BladeRift/URP/SF4_Unlit"
         _BaseMap ("Base Texture (sRGB)", 2D) = "white" {}
         _BaseColor ("Base Color", Color) = (1,1,1,1)
         [HideInInspector] _SkyBackdrop ("Arena cyclorama", Float) = 0
+        [HideInInspector] _LanternPaper ("Shrine lanterns", Float) = 0
         _AlphaClip ("Alpha Clip", Float) = 0.0
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull Mode", Float) = 0
@@ -45,6 +46,7 @@ Shader "BladeRift/URP/SF4_Unlit"
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             float _SF4GlobalShadowWorld;
+            float _SF4GlobalInkFlash;
             float4 _SF4GlobalWeatherTint;
 
             CBUFFER_START(UnityPerMaterial)
@@ -52,6 +54,7 @@ Shader "BladeRift/URP/SF4_Unlit"
                 half4  _BaseColor;
                 half   _AlphaClip;
                 half   _SkyBackdrop;
+                half   _LanternPaper;
                 half   _Cutoff;
             CBUFFER_END
 
@@ -69,8 +72,44 @@ Shader "BladeRift/URP/SF4_Unlit"
                 return OUT;
             }
 
+            // U bands are authored in build_garden_stages.bamboo. Keep this
+            // in panel space so the stencil stays attached during camera motion.
+            half3 ShrinePaper(float2 uv)
+            {
+                float band = floor(uv.x * .5);
+                float2 p = (uv - float2(2.0 * band, 0)) * 2.0 - 1.0;
+                float2 a = abs(p);
+                float2 width = max(fwidth(p), .0001);
+                half globe = step(2.5h, (half)band);
+                half front = 1.0h - step(.5h, (half)band);
+                half body = 1.0h - step(1.5h, (half)band);
+
+                // Warm paper, with a small hot centre and a softer amber edge.
+                half r2 = (half)(p.y*p.y + p.x*p.x * (1.0 - globe) * .74);
+                half through = rcp(1.0h + r2 * 2.6h);
+                half3 glow = lerp(half3(.52h,.099h,.021h),half3(3.05h,1.09h,.24h),through);
+                glow *= lerp(.62h,1.0h,front);
+                // Existing ribs cross the upper globes. Fall off only towards
+                // the two caps, avoiding a bright vertical seam at the wrap.
+                glow = lerp(glow,half3(1.70h,.48h,.115h) * (.57h + .58h*through),globe);
+                // Two narrow rails and an inset frame on the square lights.
+                // Integrate their coverage over a pixel as the camera backs out.
+                float2 edgeDist = abs(a - float2(.80,.71));
+                float2 rail = saturate((float2(.045,.032)-edgeDist)/width + .5);
+                half frame = (half)max(rail.x,rail.y) * body;
+                half corners = (half)smoothstep(.62,1.0,max(a.x,a.y)) * body;
+                glow *= 1.0h - corners * .36h;
+                glow *= 1.0h - frame * .76h;
+                glow = lerp(half3(.12h,.028h,.009h),glow,body+globe);
+                // The surrounding frame, rain and nearby fighters still use
+                // the live point lights. Keep combat colour effects separate.
+                glow = lerp(glow,half3(.08h,.12h,.20h)*through,saturate((half)_SF4GlobalShadowWorld)*.89h);
+                return lerp(glow,half3(.92h,.88h,.74h),saturate((half)_SF4GlobalInkFlash));
+            }
+
             half4 frag(Varyings IN) : SV_Target
             {
+                if (_LanternPaper > .5h) return half4(ShrinePaper(IN.uv), 1.0h);
                 half4 col = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv) * _BaseColor;
                 #ifdef _ALPHATEST_ON
                     clip(col.a - _Cutoff);

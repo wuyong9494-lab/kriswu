@@ -85,11 +85,15 @@ namespace BladeRift.SF4
                 || lower.Contains("sky")
                 || lower.Contains("panorama");
 
-            if (isSkyOrUnlit && unlitShader != null)
+            // Luminous paper has its own falloff. It must not receive the
+            // inverse-square point light cast by the lantern itself.
+            bool isPaper = !isHero && lower == "mat_shrinelanternpaper";
+            if ((isSkyOrUnlit || isPaper) && unlitShader != null)
             {
                 var unlitMat = new UnityEngine.Material(unlitShader) { name = matName };
                 Color baseCol = ReadSafeBaseColor(gltfMaterial.PbrMetallicRoughness);
                 unlitMat.SetColor(BaseColorId, baseCol);
+                if (isPaper) unlitMat.SetFloat("_LanternPaper", 1f);
                 if (!isHero && (lower.Contains("sky") || lower.Contains("panorama")) && unlitMat.HasProperty("_SkyBackdrop"))
                     unlitMat.SetFloat("_SkyBackdrop", 1f);
                 if (gltfMaterial.PbrMetallicRoughness?.BaseColorTexture != null)
