@@ -188,6 +188,18 @@ namespace BladeRift.SF4.Editor
                             float depth=Mathf.Max(5.95f, Mathf.Abs(tip.x-cx)*2.10f, (tip.y-cy+.14f)*3.4f);
                             cam.transform.position=new Vector3(cx,cy+.24f,-depth);
                             cam.transform.LookAt(new Vector3(cx,cy,0f));cam.fieldOfView=34.8f;
+                            // No player-loop skinning pass between Camera.Render calls
+                            // in batch mode. Invalidate the previous GPU skin buffers.
+                            foreach(var sk in h.Root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                            {
+                                if (!sk.enabled || !sk.gameObject.activeInHierarchy || sk.sharedMesh==null) continue;
+                                sk.forceMatrixRecalculationPerRender=true;
+                                var mesh=sk.sharedMesh;
+                                var bounds=sk.localBounds;
+                                sk.sharedMesh=null;
+                                sk.sharedMesh=mesh;
+                                sk.localBounds=bounds;
+                            }
                             var active=RenderTexture.active;
                             cam.targetTexture=rt;if(pics==0)cam.Render();cam.Render();RenderTexture.active=rt;
                             img.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);img.Apply(false);

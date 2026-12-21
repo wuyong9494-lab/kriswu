@@ -4328,7 +4328,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     // Keep its render root stable when the animated pelvis turns.
                     // No retargeting of the skeleton or of the combat sockets.
                     if (wuDisplay != null && !isBeast)
+                    {
                         smr.rootBone = smr.transform;
+                        // Hit-stop, rematches and capture cameras can render more
+                        // than one sampled pose within a single Unity player frame.
+                        // Never reuse a palette from the previous stance.
+                        smr.forceMatrixRecalculationPerRender = true;
+                    }
+#if UNITY_EDITOR
+                    if (!Application.isPlaying) smr.forceMatrixRecalculationPerRender = true;
+#endif
                     smr.updateWhenOffscreen = false;
                     // Generous 3.8x3.6x3.8m local bounds prevent culling during leaps, perch, knockdowns, or Beast claw lunges!
                     smr.localBounds = new Bounds(new Vector3(0f, 1.1f, 0f), new Vector3(3.8f, 3.6f, 3.8f));
