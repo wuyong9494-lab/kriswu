@@ -26,6 +26,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _RimPower ("Rim Power", Range(1.2, 6.0)) = 3.6
         _RimIntensity ("Rim Intensity", Range(0, 2.0)) = 0.0
         _IsStage ("Is Stage Environment", Float) = 0.0
+        [HideInInspector] _BladeSteel ("Steel response on Wu's weapon atlas", Float) = 0.0
         [HideInInspector] _UseGorgetColor ("Linear collar vertex color", Float) = 0.0
         [HideInInspector] _UseLobbyLook ("Use fighter lighting", Float) = 0.0
         [HideInInspector] _LobbySurface ("Fighter map layout, metal min/max, cloak", Vector) = (0,0,0,0)
@@ -89,6 +90,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _RimPower;
             float  _RimIntensity;
             float  _IsStage;
+            float  _BladeSteel;
             float  _UseLobbyLook;
             float  _UseGorgetColor;
             float4 _LobbySurface;
@@ -330,6 +332,17 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 col = albedoTex.rgb;
                 half rawSkinLuma = dot(col, half3(0.2126h, 0.7152h, 0.0722h));
                 half chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+                half laneResponse = saturate((half)_DuelLaneBounce.w) * (1.0h - saturate((half)_SF4GlobalShadowWorld));
+                // Linear albedo on the sword flats falls below .02. Lift the
+                // specular reflectance of steel while preserving the brighter
+                // cutting edge, wrapping, gilded guard and baked recesses.
+                if (_BladeSteel > .5)
+                {
+                    half steel = metalMask * (1.0h - smoothstep(.015h, .065h, chroma)) * laneResponse;
+                    half polish = smoothstep(.025h, .20h, rawSkinLuma);
+                    half3 reflectance = half3(.145h, .166h, .19h) + .34h * polish;
+                    albedoTex.rgb = lerp(col, max(col, reflectance), steel);
+                }
                 half pureSkinMask = isSkinMask * smoothstep(0.07h, 0.22h, rawSkinLuma)
                     * smoothstep(0.08h, 0.30h, (col.r - col.b) * 3.8h) * (1.0h - smoothstep(0.68h, 0.90h, chroma));
                 half isHairMask = isSkinMask * (1.0h - smoothstep(0.07h, 0.24h, rawSkinLuma));
@@ -418,6 +431,14 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 laneLight = (half3)_DuelLaneBounce.rgb * bounceWeight * effHeroAO * isHeroMask;
                 // Retain the red lacquer in moonlight and a cool shadow edge at sunset.
                 fillBounce += (albedo * (1.0h - .36h * metallic) + .016h * metalMask) * laneLight;
+                // The sky catches the camera-facing shoulder and blade even
+                // on the side turned away from both lanterns. Keep highlights,
+                // faces and the lower surface of the plates out of this fill.
+                half softSide = saturate(.55h + .42h * geoN.y - .32h * geoN.z);
+                half shade = saturate(1.0h - 1.65h * dot(lit.rgb, half3(.2126h, .7152h, .0722h)));
+                half garment = laneResponse * (1.0h - isSkinMask) * isHeroMask * effHeroAO;
+                half3 archSky = half3(.19h, .245h, .32h);
+                fillBounce += (albedo * .48h + .020h * metalMask) * archSky * (softSide * shade * garment);
                 lit.rgb += fillBounce * lerp(1.0h, 0.42h, saturate((half)_SF4GlobalShadowWorld));
 
                 // Sculpted Ghost of Tsushima Skin SSS: warm reddish subsurface glow strictly along the shadowed light terminator!
@@ -518,7 +539,15 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 lit.rgb = lerp(lit.rgb, wallLuma.xxx, .32h * depthMask);
                 // Compress bright scenery behind the lane without reducing lamp emission.
                 lit.rgb /= 1.0h + depthMask * (.19h + .65h * wallLuma);
-                lit.rgb = lerp(lit.rgb, hazeCol, saturate(aerialMist * .86h + .105h) * depthMask);
+                // Separate the middle distance from dark lacquer. Use world
+                // height so the effect remains still through hit-stop and zoom.
+                // Leave the floor, sky, emissive lamps and distant hills alone.
+                half lowMist = 1.0h - smoothstep(1.5h, 4.5h, (half)IN.positionWS.y);
+                half mid = smoothstep(1.4h, 3.25h, (half)IN.positionWS.z)
+                         * (1.0h - smoothstep(5.0h, 8.0h, (half)IN.positionWS.z));
+                half veil = laneResponse * mid * lowMist * (1.0h - step(.01h, (half)_FloorSheen));
+                half3 air = lerp(hazeCol, (half3)unity_AmbientSky.rgb, .38h * veil);
+                lit.rgb = lerp(lit.rgb, air, saturate(aerialMist * .86h + .105h + .185h * veil) * depthMask);
 
                 // ABD Signature Pillar B: Kurosawa Sumi-e Rice-Paper & Vermilion Ink Flash (`水墨朱砂一闪`)
                 // Transforms deflects, guard-breaks & deathblows into stark high-contrast monochrome woodblock + vermilion edge!

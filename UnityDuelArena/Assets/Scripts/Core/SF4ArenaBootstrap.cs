@@ -366,6 +366,9 @@ namespace BladeRift.SF4
                 : theme == StageThemeId.CrimsonCliff ? new Vector4(.105f,.17f,.29f,0f)
                 : theme == StageThemeId.FrostBridge ? new Vector4(.25f,.145f,.077f,0f)
                 : new Vector4(.145f,.175f,.225f,0f);
+            // W controls the extra sky reflection and depth contrast on the
+            // two courts with dark archways crossing the playable silhouettes.
+            bounce.w = theme == StageThemeId.Sanctuary || theme == StageThemeId.BambooShrine ? 1f : 0f;
             Shader.SetGlobalVector("_DuelLaneBounce", bounce);
             if (sun != null)
             {

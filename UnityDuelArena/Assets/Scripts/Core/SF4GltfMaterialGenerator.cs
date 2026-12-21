@@ -324,6 +324,9 @@ namespace BladeRift.SF4
             mat.SetFloat("_PreserveOutwardNormal", isWarhorseOutward ? 1.0f : 0.0f);
             mat.SetFloat(IsStageId, isHero ? 0.0f : 1.0f);
             mat.SetFloat(UseLobbyLookId, isHero ? 1.0f : 0.0f);
+            // Grip, guard and blade share the same atlas. The shader isolates
+            // neutral metal with the existing metal and albedo channels.
+            if (isPacked && lower == "mat_shogun_wpn") mat.SetFloat("_BladeSteel", 1f);
             // This untextured neck guard carries its lacquer and trim in glTF COLOR_0.
             mat.SetFloat("_UseGorgetColor", isHero && lower == "flame_gorget" ? 1f : 0f);
             mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);

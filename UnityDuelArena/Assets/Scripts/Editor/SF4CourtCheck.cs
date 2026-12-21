@@ -69,6 +69,7 @@ namespace BladeRift.SF4.Editor
             string assets=Path.GetFullPath("../App/Resources/DuelCharacters");
             string dir=Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
             using var report=new StreamWriter(Path.Combine(dir,"framing.csv"),false);
             report.WriteLine("stage,hero,side,shot,width,height,rootX,rootY,headX,headY,tipX,tipY,opponentX,opponentY,cameraZ");
             Take(StageThemeId.Sanctuary,HeroId.WuYong,HeroId.XuXiao,1280,720);
@@ -133,7 +134,42 @@ namespace BladeRift.SF4.Editor
                 void Frame(int side,string name)
                 {
                     var shot=$"look_{theme}_{side}_{name}.png";
-                    SaveCourtFrame(h,Path.Combine(dir,shot),target,pixels,count++==0,true);
+                    // Render both material responses on one frozen simulation step.
+                    // Keep the original actor, light, lens and random particle states.
+                    bool pair=hero==HeroId.WuYong && (name=="stance" || name=="guard" || name=="contact");
+                    if (pair)
+                    {
+                        var lane=Shader.GetGlobalVector("_DuelLaneBounce");
+                        if (lane.w < .99f) throw new InvalidDataException("Missing court lighting profile");
+                        try
+                        {
+                            Shader.SetGlobalVector("_DuelLaneBounce",new Vector4(lane.x,lane.y,lane.z,0f));
+                            SaveCourtFrame(h,Path.Combine(dir,"before_"+shot),target,pixels,count==0,true);
+                        }
+                        finally { Shader.SetGlobalVector("_DuelLaneBounce",lane); }
+                    }
+                    SaveCourtFrame(h,Path.Combine(dir,shot),target,pixels,count++==0 && !pair,true);
+                    if (pair)
+                    {
+                        // Positions along the curved blade in the bound socket.
+                        // Log the half-width too so the audit can reject edge-on
+                        // projections without thresholding the colour under test.
+                        var socket=Array.Find(f.GetComponentsInChildren<Transform>(true),
+                            node=>node.name=="WuView_weapon_r");
+                        if (socket==null) throw new InvalidDataException("Wu weapon socket missing");
+                        var centers=new[]{new Vector2(.016f,.454f),new Vector2(.026f,.598f),
+                            new Vector2(.039f,.741f),new Vector2(.055f,.885f),
+                            new Vector2(.078f,1.029f),new Vector2(.106f,1.172f)};
+                        using var bladeLog=new StreamWriter(Path.Combine(dir,"blade_view.csv"),true);
+                        for (int j=0;j<centers.Length;j++)
+                        {
+                            Vector3 v=new Vector3(-centers[j].x,-.0033f,-centers[j].y);
+                            Vector3 middle=cam.WorldToViewportPoint(socket.TransformPoint(v));
+                            Vector3 offset=cam.WorldToViewportPoint(socket.TransformPoint(v+Vector3.right*.026f))-middle;
+                            bladeLog.WriteLine(string.Join(",",shot,j,CourtNumber(middle.x),CourtNumber(middle.y),
+                                CourtNumber(offset.x),CourtNumber(offset.y)));
+                        }
+                    }
                     string Project(Vector3 point)
                     {
                         var xy=cam.WorldToViewportPoint(point);
