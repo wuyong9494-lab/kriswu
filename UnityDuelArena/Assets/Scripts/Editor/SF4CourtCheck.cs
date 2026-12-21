@@ -957,6 +957,8 @@ namespace BladeRift.SF4.Editor
                             Trace("combo",gap,t,p,default,false,wardOnly:true);
                         }
                     }
+                    // Retain the last row of each side before any costly stage rendering.
+                    armLog?.Flush();
                     match.Flush();
                 }
                 if (!defenseOnly)
@@ -1038,13 +1040,18 @@ namespace BladeRift.SF4.Editor
                     h.HitFeel.ApplyStageColorGrading(StageThemeId.Sanctuary);
                     SetTrial(false);
                     var hd=new RenderTexture(1280,720,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
-                    // Keep the 360p diagnostics unchanged. Use the live environment
-                    // and the same multisampling request as CaptureLook here.
-                    var atmo=new GameObject("CourtStageAtmosphere").AddComponent<SF4StageAtmosphere>();
-                    atmo.transform.SetParent(h.Root.transform,false);
-                    atmo.ConfigureForStage(StageThemeId.Sanctuary,assets);
-                    atmo.SimulateParticlesForCapture(1.45f);
-                    hd.antiAliasing=2;
+                    // Software rendering of the atmospheric pass is much slower
+                    // than pose capture. Compact CI keeps its original lighting.
+                    // CaptureLook remains the dedicated full-stage review.
+                    if (!compact)
+                    {
+                        sun.shadows=LightShadows.Soft;
+                        var atmo=new GameObject("CourtStageAtmosphere").AddComponent<SF4StageAtmosphere>();
+                        atmo.transform.SetParent(h.Root.transform,false);
+                        atmo.ConfigureForStage(StageThemeId.Sanctuary,assets);
+                        atmo.SimulateParticlesForCapture(1.45f);
+                        hd.antiAliasing=2;
+                    }
                     hd.Create();
                     var rgb=new Texture2D(hd.width,hd.height,TextureFormat.RGB24,false);
                     void Shot(string name,bool warm=false) =>

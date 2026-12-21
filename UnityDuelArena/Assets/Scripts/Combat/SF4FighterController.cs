@@ -1060,7 +1060,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float leave = forward ? Mathf.InverseLerp(16f, 36f, MoveAge)
                                   // Carry the cut past the opponent before closing the gap.
                                   // The bounded return finishes during the next wind-up on a chain.
-                                  : Mathf.InverseLerp(16f, 24f, MoveAge);
+                                  : Mathf.InverseLerp(17f, 25f, MoveAge);
             return wuStrideLimit * (forward ? .235f : .27f) * enter * Mathf.SmoothStep(1f, 0f, leave);
         }
 
