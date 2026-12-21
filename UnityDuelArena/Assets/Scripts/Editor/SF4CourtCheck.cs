@@ -364,7 +364,19 @@ namespace BladeRift.SF4.Editor
                         if (f.IsCrouching) duck++;
                         if (f.IsGuarding) block++;
                         string shot="";
-                        if(snap && (!compact || tag=="hold" && (tick==179 || tick==300 || tick==435) || tag=="guard" && tick==70))
+                        // Even the compact pass records each actual transition, not just the return to neutral.
+                        bool representative = tag switch
+                        {
+                            "hold" => tick==179 || tick==300 || tick==435,
+                            "guard" => tick==70,
+                            "walk" => tick==52,
+                            "rollF" => tick==49,
+                            "rollB" => tick==49,
+                            "low" => tick==55,
+                            "repeat" => tick==194,
+                            _ => false
+                        };
+                        if(snap && (!compact || representative))
                         {
                             shot=$"court_{hero}_{(side==1?"R":"L")}_{tag}_{tick:000}.jpg";
                             Snapshot(shot);

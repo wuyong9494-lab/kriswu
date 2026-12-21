@@ -359,11 +359,11 @@ namespace BladeRift.SF4
                 if (defending)
                 {
                     // Fitted on the display skeleton against its existing sword socket.
-                    // 48 degree elbow flexion, 30 degree wrist bend. The authored
+                    // Brace across the body with 45° elbow flexion and a 27° wrist bend. The authored
                     // grip, left arm, root and logical strike markers remain intact.
-                    arm.localRotation = new Quaternion(.454425f,-.065594f,.159307f,.873966f);
-                    fore.localRotation = new Quaternion(.400660f,.228734f,.070044f,.884447f);
-                    hand.localRotation = new Quaternion(-.245031f,.322132f,.093192f,.909673f);
+                    arm.localRotation = new Quaternion(.179422f,.256871f,.561834f,.765616f);
+                    fore.localRotation = new Quaternion(.357630f,-.036735f,-.136188f,.923149f);
+                    hand.localRotation = new Quaternion(-.216320f,-.398031f,-.087019f,.887246f);
                     if (sleeve != null) sleeve.localRotation = Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);
                     if (cuff != null) cuff.localRotation = Quaternion.AngleAxis(.5f*(Twist(hand.localRotation)+25f),Vector3.up);
                 }
