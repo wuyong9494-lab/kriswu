@@ -1110,6 +1110,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #if UNITY_EDITOR
         public float DisplayRoomForTest => roomX;
         public float WuStrideForTest => wuStrideX;
+        public (Transform body, Transform left, Transform right) ContactShadowsForTest =>
+            (contactShadowDisc,contactShadowLeftFoot,contactShadowRightFoot);
+        public (Transform left, Transform right) SolesForTest => (soleLeftMarker,soleRightMarker);
 #endif
         private void RemoveDisplayRoom()
         {
@@ -4371,42 +4374,65 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             bone.rotation = qDelta * bone.rotation;
         }
 
+        // A single low-density patch for ambient occlusion, with a sharper
+        // contact patch on each sole. These are independent of sun shadows.
+        private Material bodyShadowMat, leftShadowMat, rightShadowMat;
+        private float bodyOpacity=-1f, leftOpacity=-1f, rightOpacity=-1f;
+        private static readonly int ShadowColorId = Shader.PropertyToID("_Color");
+
+        private static void SetShadowOpacity(Material material, ref float previous, float opacity)
+        {
+            if (material == null || Mathf.Abs(previous-opacity)<.001f) return;
+            Color color=material.GetColor(ShadowColorId);
+            color.a=opacity;
+            material.SetColor(ShadowColorId,color);
+            previous=opacity;
+        }
+
+        private static float SoleContact(Vector3 point)
+        {
+            float lift = Mathf.InverseLerp(.008f,.46f,point.y);
+            float contact = 1f-lift;
+            return contact*contact;
+        }
+
+        private static void PlaceFootShadow(Transform patch, Material material, ref float previous,
+            Vector3 sole, float contact)
+        {
+            if (patch==null || !patch.gameObject.activeSelf) return;
+            patch.position = new Vector3(sole.x,.012f,sole.z);
+            // A raised foot casts a softer, lighter impression. Do not shrink
+            // it to a pin-sized opaque dot as it leaves the ground.
+            float size=contact>0f ? Mathf.Lerp(.57f,.42f,contact) : 0f;
+            patch.localScale = new Vector3(size*1.34f,size,1f);
+            SetShadowOpacity(material,ref previous,.82f*contact);
+        }
+
         private void UpdateContactShadows()
         {
-            // Grounded contact shadow: wide soft torso ambient occlusion + DUAL per-foot tight dark AO discs directly under left & right soles!
-            if (contactShadowDisc != null && contactShadowDisc.gameObject.activeSelf)
+            Vector3 root=transform.position;
+            root.x+=roomX+wuStrideX;
+            Vector3 left=soleLeftMarker!=null ? soleLeftMarker.position : root-Vector3.right*.18f;
+            Vector3 right=soleRightMarker!=null ? soleRightMarker.position : root+Vector3.right*.18f;
+            float l=SoleContact(left), r=SoleContact(right);
+            if (contactShadowDisc!=null && contactShadowDisc.gameObject.activeSelf)
             {
-                float alt = Mathf.Max(0f, transform.position.y);
-                float footCenterX = transform.position.x + roomX + wuStrideX;
-                float footCenterZ = transform.position.z;
-                float footSpread = 0.55f;
-                if (soleLeftMarker != null && soleRightMarker != null && alt < 0.35f)
-                {
-                    footCenterX = (soleLeftMarker.position.x + soleRightMarker.position.x) * 0.5f;
-                    footCenterZ = Mathf.Lerp(footCenterZ, (soleLeftMarker.position.z + soleRightMarker.position.z) * .5f, .7f);
-                    footSpread = Mathf.Abs(soleLeftMarker.position.x - soleRightMarker.position.x);
-                }
-                contactShadowDisc.position = new Vector3(footCenterX, 0.015f, footCenterZ);
-                float baseSc = Mathf.Lerp(1.22f, 0.56f, Mathf.Clamp01(alt / 2.6f));
-                float widthSc = baseSc * Mathf.Clamp(0.84f + footSpread * 0.42f, 0.88f, 1.36f);
-                contactShadowDisc.localScale = new Vector3(widthSc, baseSc * 0.78f, 1f);
+                // Follow the supporting foot on a kick. Blend toward the root
+                // throughout takeoff instead of snapping across at 35 cm.
+                float lift=Mathf.Max(0f,root.y);
+                float air=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.015f,.78f,lift));
+                float support=Mathf.Max(l,r);
+                Vector3 center=Vector3.Lerp(left,right,.5f+.34f*(r-l));
+                center=Vector3.Lerp(root,center,(1f-air)*(.36f+.64f*support));
+                float spread=Mathf.Clamp(Mathf.Abs(left.x-right.x),.34f,1.60f);
+                float width=Mathf.Lerp(1.18f,1.04f+.72f*spread,Mathf.Min(l,r));
+                contactShadowDisc.position=new Vector3(center.x,.009f,center.z);
+                contactShadowDisc.localScale=new Vector3(Mathf.Lerp(width,1.48f,air),.98f+.22f*air,1f);
+                float opacity=Mathf.Lerp(.34f,.46f,support)/(1f+1.8f*lift*lift);
+                SetShadowOpacity(bodyShadowMat,ref bodyOpacity,opacity);
             }
-            if (contactShadowLeftFoot != null && contactShadowLeftFoot.gameObject.activeSelf)
-            {
-                Vector3 lf = soleLeftMarker != null ? soleLeftMarker.position : (transform.position + new Vector3(-0.18f, 0f, 0f));
-                float lfAlt = Mathf.Max(0f, lf.y);
-                contactShadowLeftFoot.position = new Vector3(lf.x, 0.019f, lf.z);
-                float lfSc = Mathf.Lerp(.41f, 0f, Mathf.Clamp01(lfAlt / .48f));
-                contactShadowLeftFoot.localScale = new Vector3(lfSc * 1.18f, lfSc, 1f);
-            }
-            if (contactShadowRightFoot != null && contactShadowRightFoot.gameObject.activeSelf)
-            {
-                Vector3 rf = soleRightMarker != null ? soleRightMarker.position : (transform.position + new Vector3(0.18f, 0f, 0f));
-                float rfAlt = Mathf.Max(0f, rf.y);
-                contactShadowRightFoot.position = new Vector3(rf.x, 0.019f, rf.z);
-                float rfSc = Mathf.Lerp(.41f, 0f, Mathf.Clamp01(rfAlt / .48f));
-                contactShadowRightFoot.localScale = new Vector3(rfSc * 1.18f, rfSc, 1f);
-            }
+            PlaceFootShadow(contactShadowLeftFoot,leftShadowMat,ref leftOpacity,left,l);
+            PlaceFootShadow(contactShadowRightFoot,rightShadowMat,ref rightOpacity,right,r);
         }
 
         private void BuildContactShadowDisc()
@@ -4414,15 +4440,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (contactShadowDisc != null) return;
             Transform parentTf = transform.parent != null ? transform.parent : transform;
             Shader sh = Shader.Find("BladeRift/URP/SF4_ContactShadow");
-            Material shadowMat = null;
-            if (sh != null)
+            Transform MakeShadowQuad(string quadName, Vector3 initScale, out Material shadowMat)
             {
-                shadowMat = new Material(sh);
-                paladinCapeOwnedAssets.Add(shadowMat);
-            }
-
-            Transform MakeShadowQuad(string quadName, Vector3 initScale)
-            {
+                // Allocate once per patch. Keep the material constant buffer
+                // independent so moving one foot never fades the other.
+                shadowMat = sh != null ? new Material(sh) : null;
+                if (shadowMat!=null) paladinCapeOwnedAssets.Add(shadowMat);
                 var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
                 q.name = quadName;
                 var col = q.GetComponent<Collider>();
@@ -4449,9 +4472,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 return q.transform;
             }
 
-            contactShadowDisc = MakeShadowQuad($"SF4_ContactShadow_{SideIndex}", new Vector3(1.22f, 0.96f, 1f));
-            contactShadowLeftFoot = MakeShadowQuad($"SF4_FootShadowL_{SideIndex}", new Vector3(0.46f, 0.40f, 1f));
-            contactShadowRightFoot = MakeShadowQuad($"SF4_FootShadowR_{SideIndex}", new Vector3(0.46f, 0.40f, 1f));
+            contactShadowDisc = MakeShadowQuad($"SF4_ContactShadow_{SideIndex}", new Vector3(1.22f, 0.96f, 1f),out bodyShadowMat);
+            contactShadowLeftFoot = MakeShadowQuad($"SF4_FootShadowL_{SideIndex}", new Vector3(0.46f, 0.40f, 1f),out leftShadowMat);
+            contactShadowRightFoot = MakeShadowQuad($"SF4_FootShadowR_{SideIndex}", new Vector3(0.46f, 0.40f, 1f),out rightShadowMat);
+            if (bodyShadowMat!=null) bodyShadowMat.SetFloat("_Softness",1f);
         }
 
         public string BoundWeaponBoneName => weaponBaseBone != null ? weaponBaseBone.name : "";

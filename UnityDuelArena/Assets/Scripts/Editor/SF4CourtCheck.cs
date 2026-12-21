@@ -73,6 +73,8 @@ namespace BladeRift.SF4.Editor
             bool reviewWake=Environment.GetEnvironmentVariable("LOOK_WAKE")=="1";
             using var wake=reviewWake ? new StreamWriter(Path.Combine(dir,"wake.csv"),false) : null;
             wake?.WriteLine("stage,side,tick,age,stop,hp,vertices,samples,baseX,baseY,baseZ,tipX,tipY,tipZ,tipU,tipV,frame");
+            using var ground=reviewWake ? null : new StreamWriter(Path.Combine(dir,"ground.csv"),false);
+            ground?.WriteLine("stage,hero,side,action,tick,shot,rootY,soleL,soleR,bodyX,bodyZ,width,depth,opacity,leftOpacity,rightOpacity,leftError,rightError,bodyU,bodyV,leftU,leftV,rightU,rightV");
             using var report=new StreamWriter(Path.Combine(dir,"framing.csv"),false);
             report.WriteLine("stage,hero,side,shot,width,height,rootX,rootY,headX,headY,tipX,tipY,opponentX,opponentY,cameraZ");
             Take(StageThemeId.Sanctuary,HeroId.WuYong,HeroId.XuXiao,1280,720);
@@ -134,6 +136,68 @@ namespace BladeRift.SF4.Editor
                     g.Facing=-side;
                     for(int t=0;t<65;t++) Step(default,default);
                 }
+                // The comparison is on the same final pose. Only replace the three
+                // contact patches while rendering the original distribution.
+                void SampleGround(int side,string action,int tick,string shot)
+                {
+                    var (body,left,right)=f.ContactShadowsForTest;
+                    var soles=f.SolesForTest;
+                    var a=soles.left.position;
+                    var b=soles.right.position;
+                    var origin=f.transform.position;
+                    float Opacity(Transform patch) => patch.GetComponent<Renderer>().sharedMaterial.GetColor("_Color").a;
+                    string Screen(Transform patch)
+                    {
+                        var p=cam.WorldToViewportPoint(patch.position);
+                        return CourtNumber(p.x)+","+CourtNumber(p.y);
+                    }
+                    float Error(Transform patch,Vector3 sole) => Vector3.ProjectOnPlane(patch.position-sole,Vector3.up).magnitude;
+                    ground.WriteLine(string.Join(",",theme,hero,side,action,tick,shot,CourtNumber(origin.y),
+                        CourtNumber(a.y),CourtNumber(b.y),CourtNumber(body.position.x),CourtNumber(body.position.z),
+                        CourtNumber(body.localScale.x),CourtNumber(body.localScale.y),CourtNumber(Opacity(body)),
+                        CourtNumber(Opacity(left)),CourtNumber(Opacity(right)),CourtNumber(Error(left,a)),
+                        CourtNumber(Error(right,b)),Screen(body),Screen(left),Screen(right)));
+                    if (string.IsNullOrEmpty(shot)) return;
+                    var patches=new[]{body,left,right};
+                    var scale=Array.ConvertAll(patches,patch=>patch.localScale);
+                    var position=Array.ConvertAll(patches,patch=>patch.position);
+                    var original=Array.ConvertAll(patches,patch=>patch.GetComponent<Renderer>().sharedMaterial);
+                    var legacy=new Material(original[0]);
+                    try
+                    {
+                        var color=legacy.GetColor("_Color");
+                        color.a=.82f;
+                        legacy.SetColor("_Color",color);
+                        legacy.SetFloat("_Softness",.72f);
+                        foreach (var patch in patches) patch.GetComponent<Renderer>().sharedMaterial=legacy;
+                        bool feet=origin.y<.35f;
+                        float x=feet ? .5f*(a.x+b.x) : origin.x+f.DisplayRoomForTest+f.WuStrideForTest;
+                        float z=feet ? Mathf.Lerp(origin.z,.5f*(a.z+b.z),.7f) : origin.z;
+                        float spread=feet ? Mathf.Abs(a.x-b.x) : .55f;
+                        float size=Mathf.Lerp(1.22f,.56f,Mathf.Clamp01(origin.y/2.6f));
+                        body.position=new Vector3(x,.015f,z);
+                        body.localScale=new Vector3(size*Mathf.Clamp(.84f+spread*.42f,.88f,1.36f),size*.78f,1f);
+                        void OldFoot(Transform patch,Vector3 at)
+                        {
+                            float extent=Mathf.Lerp(.41f,0f,Mathf.Clamp01(at.y/.48f));
+                            patch.position=new Vector3(at.x,.019f,at.z);
+                            patch.localScale=new Vector3(1.18f*extent,extent,1f);
+                        }
+                        OldFoot(left,a);
+                        OldFoot(right,b);
+                        SaveCourtFrame(h,Path.Combine(dir,"old_ground_"+shot),target,pixels,false,shot.EndsWith(".png"));
+                    }
+                    finally
+                    {
+                        for(int i=0;i<patches.Length;i++)
+                        {
+                            patches[i].GetComponent<Renderer>().sharedMaterial=original[i];
+                            patches[i].position=position[i];
+                            patches[i].localScale=scale[i];
+                        }
+                        UnityEngine.Object.DestroyImmediate(legacy);
+                    }
+                }
                 void Frame(int side,string name)
                 {
                     var shot=$"look_{theme}_{side}_{name}.png";
@@ -152,6 +216,8 @@ namespace BladeRift.SF4.Editor
                         finally { Shader.SetGlobalVector("_DuelLaneBounce",lane); }
                     }
                     SaveCourtFrame(h,Path.Combine(dir,shot),target,pixels,count++==0 && !pair,true);
+                    if(ground!=null && (name=="stance" || name=="guard" || name=="rise"))
+                        SampleGround(side,name,-1,side==1 ? shot : "");
                     if (pair)
                     {
                         // Positions along the curved blade in the bound socket.
@@ -271,6 +337,30 @@ namespace BladeRift.SF4.Editor
                     }
                     Strike(1);
                     if (reviewWake && hero==HeroId.WuYong) Strike(-1);
+                    if (ground!=null)
+                    {
+                        foreach (int side in new[]{1,-1})
+                        {
+                            Begin(side,3.24f);
+                            bool rose=false,landed=false;
+                            for (int t=0;t<80;t++)
+                            {
+                                Step(new FighterInputState {vertical=t<2 ? 1 : 0},default);
+                                float y=f.transform.position.y;
+                                bool landing=rose && !landed && y<=.01f;
+                                if(y>.35f) rose=true;
+                                if(landing) landed=true;
+                                string file="";
+                                if(side==1 && hero==HeroId.WuYong && (t==2 || t==7 || t==18 || landing))
+                                {
+                                    file=$"jump_{theme}_{t:00}.jpg";
+                                    SaveCourtFrame(h,Path.Combine(dir,file),target,pixels,false,false);
+                                }
+                                SampleGround(side,"jump",t,file);
+                            }
+                        }
+                        ground.Flush();
+                    }
                     report.Flush();
                 }
                 finally
