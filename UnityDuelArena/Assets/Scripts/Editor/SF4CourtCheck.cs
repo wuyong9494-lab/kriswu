@@ -580,7 +580,10 @@ namespace BladeRift.SF4.Editor
                 foreach (int side in new[]{1,-1})
                 {
                     using var fxLog = new StreamWriter(Path.Combine(dir,$"fx_{hero}_{side}.csv"),false);
-                    fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y,bladePx,otherPx");
+                    fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y,bladePx,otherPx,zoneRadius,axisDistance");
+                    using var heavyLog = hero==HeroId.WuYong && !defenseOnly
+                        ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
+                    heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot");
                     // Evaluate the glint after final posing, independently of the
                     // runtime solver. Error is measured on the 640 x 360 image.
                     float BladeDistance(Vector3 p, Vector3 a, Vector3 b)
@@ -624,10 +627,17 @@ namespace BladeRift.SF4.Editor
                         int serial=h.Vfx.CourtContactCountForTest;
                         string kind=h.Vfx.CourtContactForTest;
                         Vector3 flash=serial>0 ? cam.WorldToViewportPoint(h.Vfx.CourtPointForTest) : Vector3.zero;
+                        // Measure the actual 3D segment against the original
+                        // struck volume independently of camera and spark.
+                        var zone = serial>lastFx ? h.Vfx.CourtZoneForTest : default;
+                        float axisDistance = zone.radius>0f
+                            ? SF4BladeClashDirector.SubFrameCapsuleSweepDistance(
+                                b,tip,b,tip,zone.a,zone.b,zone.a,zone.b,out _) : -1f;
                         fxLog.WriteLine(string.Join(",",key,CourtNumber(gap),tick,serial,kind,h.Vfx.CourtVerticesForTest,
                             CourtNumber(h.Vfx.CourtAgeForTest),CourtNumber(flash.x),CourtNumber(flash.y),
                             CourtNumber(serial>lastFx ? BladeDistance(flash,b,tip) : -1f),
-                            CourtNumber(serial>lastFx ? BladeDistance(flash,ob,otip) : -1f)));
+                            CourtNumber(serial>lastFx ? BladeDistance(flash,ob,otip) : -1f),
+                            CourtNumber(zone.radius),CourtNumber(axisDistance)));
                         if (hero==HeroId.WuYong && !defenseOnly)
                         {
                             string direction=side>0?"R":"L";
@@ -635,6 +645,15 @@ namespace BladeRift.SF4.Editor
                                 SaveCourtFrame(h,Path.Combine(dir,$"live_{direction}_{key}_{tick}.jpg"),rt,img,false,false);
                             if (serial>lastFx && seenFx.Add(kind))
                                 SaveCourtFrame(h,Path.Combine(dir,$"touch_{direction}_{kind}.png"),rt,img,false,true);
+                            if (key=="heavy")
+                            {
+                                string frameName=$"sweep_{direction}_{tick:000}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,frameName),rt,img,false,false);
+                                heavyLog.WriteLine(string.Join(",",tick,f.MoveAge,engine.HitStopTicks,
+                                    CourtNumber((g.PelvisTransform.position.x-f.HeadTransform.position.x)*side),
+                                    CourtNumber((g.ChestTransform.position.x-f.ChestTransform.position.x)*side),
+                                    CourtNumber(f.GetLowestSoleWorldY()),g.Health,frameName));
+                            }
                             if (key=="reply" && tick<72)
                                 SaveCourtFrame(h,Path.Combine(dir,$"sequence_{direction}_{tick:000}.jpg"),rt,img,false,false);
                         }

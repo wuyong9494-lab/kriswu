@@ -172,6 +172,7 @@ namespace BladeRift.SF4
         public string CourtContactForTest => CourtContactCountForTest == 0 ? "" : courtSparks.LastKind.ToString();
         public Vector3 CourtPointForTest => courtSparks?.LastPoint ?? Vector3.zero;
         public int CourtVerticesForTest => courtSparks?.VertexCount ?? 0;
+        public SF4Collision.Capsule CourtZoneForTest => courtSparks?.LastZone ?? default;
         public float CourtAgeForTest => courtSparks?.LastAge ?? 0f;
 #endif
 

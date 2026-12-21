@@ -3463,6 +3463,21 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             else if (!hitStopFrozenNow)
                 roomX = Mathf.MoveTowards(roomX, roomTarget, 1.25f * Mathf.Clamp(lastVisualDt, 0f, .034f));
             roomLocal = transform.InverseTransformVector(Vector3.right * roomX);
+            if (UseCourtGuard && wuDisplay != null && CurrentMove == MoveId.Heavy &&
+                !introPoseActive && !isDownOrDefeated && !IsGrappleVictim && pelvisBone != null &&
+                pelvisBone.parent != null && !MoveStartedAirborne)
+            {
+                // The heavy clip holds a 47 cm hip advance on top of the
+                // simulated step. Keep the lean and leg bend, but take the
+                // duplicate travel out of the displayed pose before foot IK.
+                // RestoreSimPosition removes roomLocal before each rules tick.
+                float recovery = Mathf.InverseLerp(32f, 60f, MoveAge);
+                float allowance = Mathf.SmoothStep(.075f, .14f, recovery);
+                float advance = pelvisBone.localPosition.z - pelvisRestLocalPos.z;
+                float excess = Mathf.Max(0f, advance - allowance);
+                Vector3 travel = pelvisBone.parent.TransformVector(Vector3.forward * excess);
+                roomLocal -= transform.InverseTransformVector(travel);
+            }
             mPos += roomLocal;
             modelRoot.localPosition = mPos;
 

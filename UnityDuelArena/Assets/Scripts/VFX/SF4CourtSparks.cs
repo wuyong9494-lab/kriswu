@@ -34,6 +34,7 @@ namespace BladeRift.SF4
         public int Serial { get; private set; }
         public CourtTouch LastKind { get; private set; }
         public Vector3 LastPoint { get; private set; }
+        public SF4Collision.Capsule LastZone => slots[(next+slots.Length-1)%slots.Length].cutZone;
         public int VertexCount => vertices.Count;
         public float LastAge => slots[(next+slots.Length-1)%slots.Length].age;
 #endif
