@@ -103,12 +103,14 @@ public bool assistHeld;
 public int impactTTL; public int modernSpTTL, modernSpX, modernSpV;
             public int dashTTL, dashDir;
             public bool bindDeflect;
+            private bool guardEdge;
 
             public void ClearOneShots()
             {
                 weaponTTL = heavyTTL = kickTTL = rangedTTL = shadowTTL = quickThrowTTL = ultimateTTL = dashTTL = 0;
                 dashDir = 0;
                 bindDeflect = false;
+                guardEdge = false;
 impactTTL = modernSpTTL = 0;
             }
 
@@ -122,11 +124,14 @@ assistHeld = false;
                 ClearOneShots();
             }
 
-            public void PushInput(FighterInputState inp, int ttl)
+            public void PushInput(FighterInputState inp, int ttl, bool trackGuard = false)
             {
                 if (inp.clashDeflectPressed) { bindDeflect = true; return; }
                 moveX = inp.moveX;
                 vertical = inp.vertical;
+                // Local touch/gamepad state can change several times within
+                // one 60 Hz tick. Retain one down edge independently of level.
+                if (trackGuard && inp.guardHeld && !guardHeld) guardEdge = true;
                 guardHeld = inp.guardHeld;
 assistHeld = inp.assistHeld;
                 weaponHeld = inp.weaponHeld;
@@ -157,6 +162,20 @@ if (modernSpTTL > 0) modernSpTTL--;
                     dashTTL--;
                     if (dashTTL == 0) dashDir = 0;
                 }
+            }
+
+            // Only a live combat step consumes a tap. Frozen frames keep
+            // reading held inputs; pause, intro and rematch flush one-shots.
+            public FighterInputState ConsumeLiveInput(ref int previousGuard)
+            {
+                var input = BuildEffectiveInput();
+                if (guardEdge)
+                {
+                    previousGuard = 0;
+                    input.guardHeld = true;
+                    guardEdge = false;
+                }
+                return input;
             }
 
             public FighterInputState BuildEffectiveInput()
@@ -399,8 +418,7 @@ if (modernSpTTL > 0) modernSpTTL--;
         public int WinnerIndex => winnerIndex;
         public int[] Wins => wins;
 #if UNITY_EDITOR
-        public int PreciseForTest => courtPrecise;
-        public int ReplyHitsForTest => courtReplyHits;
+        public void PushHostSampleForTest(FighterInputState sample) => HandleHostInput(sample);
         public int DeflectsForTest => courtDeflects;
         public int BlocksForTest => courtBlocks;
         public int BreaksForTest => courtBreaks;
@@ -986,7 +1004,9 @@ SF4NativeBridge.Instance.OnAuthoritativeSyncAnchor -= HandleAuthoritativeSyncAnc
             {
                 SetP1AutoPilot(false);
             }
-            actionBuffers[0].PushInput(inp, ActionBufferWindowTicks);
+            bool localCourt = CourtActive && config.p2ControlMode == 0 && !paused && !matchOver &&
+                !koSequenceActive && !AnyChoreographyActive && (hitFeel == null || !hitFeel.IsIntroActive);
+            actionBuffers[0].PushInput(inp, ActionBufferWindowTicks, trackGuard: localCourt);
         }
 
 private void HandleGuestInput(FighterInputState inp)
@@ -1603,7 +1623,9 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 bool wasHitStop = hitStopTicks > 0;
                 actionBuffers[0].PushInput(p1Input, ActionBufferWindowTicks);
                 actionBuffers[1].PushInput(p2Input, ActionBufferWindowTicks);
-                StepSimulation60HzInternal(actionBuffers[0].BuildEffectiveInput(), actionBuffers[1].BuildEffectiveInput());
+                var live = wasHitStop ? actionBuffers[0].BuildEffectiveInput() :
+                    actionBuffers[0].ConsumeLiveInput(ref prevGuardHeld[0]);
+                StepSimulation60HzInternal(live, actionBuffers[1].BuildEffectiveInput());
                 if (!wasHitStop)
                 {
                     actionBuffers[0].TickDecay();
@@ -1865,7 +1887,7 @@ StepHitStopTick(actionBuffers[0].BuildEffectiveInput(), config.p2ControlMode > 0
                         FighterInputState p1GhostIn = EvaluateP1SwordSoulAIInput();
                         actionBuffers[0].PushInput(p1GhostIn, 2);
                     }
-                    FighterInputState p1In = actionBuffers[0].BuildEffectiveInput();
+                    FighterInputState p1In = actionBuffers[0].ConsumeLiveInput(ref prevGuardHeld[0]);
 if (config.p2ControlMode == 0)
 {
 FighterInputState aiIn = EvaluateTacticalAIInput();

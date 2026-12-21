@@ -669,7 +669,12 @@ namespace BladeRift.SF4.Editor
                     {
                         FighterInputState p=default,q=default;
                         q.weaponPressed=t==0;
-                        p.guardHeld=t==incoming.startup-3;
+                        if(t==incoming.startup-3)
+                        {
+                            // Both samples arrive before one simulation tick.
+                            engine.PushHostSampleForTest(new FighterInputState { guardHeld=true });
+                            engine.PushHostSampleForTest(default);
+                        }
                         if(!sent && engine.DeflectsForTest>0 && engine.HitStopTicks==0)
                             sent=p.weaponPressed=true;
                         Step(p,q);

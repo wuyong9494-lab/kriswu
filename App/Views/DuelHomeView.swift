@@ -16,7 +16,12 @@ struct DuelHomeView: View {
     @State private var stageSelection = DuelStageSelection.fixed(.sanctuary)
     @State private var heroTalents: [DuelGame.Hero: DuelHeroTalentLoadout] = [:]
     @State private var showingTalentSheet = false
+    #if targetEnvironment(simulator)
+    // Screenshot the real sheet without unlocking an unavailable Unity runtime.
+    @State private var detail: CourtDetail? = ProcessInfo.processInfo.arguments.contains("-court-trial-picker") ? .courtTrials : nil
+    #else
     @State private var detail: CourtDetail?
+    #endif
     fileprivate struct SelectedMatch: Identifiable {
         let setup: DuelSetup
         let index: DuelWeaponAssetIndex?
@@ -1281,7 +1286,7 @@ private struct CourtTrialSheet: View {
     private let ink = Color(red: 0.026, green: 0.066, blue: 0.076)
     private let gold = Color(red: 0.95, green: 0.8, blue: 0.54)
     private let paper = Color(red: 0.99, green: 0.95, blue: 0.84)
-    private let seals = "完成目标得一印，达标并获胜得二印，若还剩至少 60% 生命则得三印。"
+    private let seals = "达标获一印，取胜再得一印。胜时剩余生命至少 60% 可获三印。"
 
     var body: some View {
         NavigationStack {
@@ -1302,7 +1307,7 @@ private struct CourtTrialSheet: View {
                         }
                         Divider().overlay(gold.opacity(0.35))
                     }
-                    Text(available ? "个人最佳按武者与难度分别记录。" : "当前无法开启单人对局。")
+                    Text(available ? "个人最佳按武者与难度分别记录。" : "需要启用 Unity 单人对战后才能挑战。")
                         .font(.footnote).foregroundStyle(paper.opacity(0.77))
                 }
                 .frame(maxWidth: 700, alignment: .leading)

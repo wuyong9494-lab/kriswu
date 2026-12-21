@@ -615,6 +615,60 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     }
 }
 
+// The shared banner can belong to either fighter and disappears before
+// some reply windows close. Only compare the local player's event counters.
+private struct CourtExchangeFeedback {
+    private var previous = 0
+    private var manual = 0
+    private var clock = 0
+    private(set) var assisted = false
+    private(set) var lowestEnemyGuard = 1000
+
+    mutating func observe(_ hud: DuelUnityHudSnapshot) {
+        if !hud.courtRules || hud.isIntroActive || hud.roundTimeSeconds > clock ||
+           hud.deflectP1 < previous || hud.precisionP1 < manual {
+            self = Self()
+        }
+        clock = hud.roundTimeSeconds
+        guard hud.courtRules, !hud.isIntroActive else { return }
+        if hud.deflectP1 > previous {
+            assisted = hud.precisionP1 == manual && !hud.p1AutoPilotActive
+        }
+        previous = hud.deflectP1
+        manual = hud.precisionP1
+        lowestEnemyGuard = min(lowestEnemyGuard, max(0, hud.p2Guard))
+    }
+
+    func cue(_ hud: DuelUnityHudSnapshot) -> String {
+        if hud.p1AutoPilotActive { return "守住了" }
+        if assisted { return hud.banner.hasPrefix("强接 · ") ? "强接成功" : "接刃成功" }
+        return "弹刀成功"
+    }
+
+    func retry(_ trial: DuelCourtTrial, _ hud: DuelUnityHudSnapshot, hero: DuelGame.Hero) -> String {
+        switch trial {
+        case .precision:
+            if hud.precisionP1 == 1 { return "还差一次。松开御，下一击落下前再点" }
+            if hud.deflectP1 > hud.precisionP1 { return "接刃挡住了攻击。下一局试着在落刃前点御" }
+            if hud.blockP1 > 0 { return "已格挡 \(hud.blockP1) 次。晚一点按御，别一直按住" }
+            return "看对手挥臂，快碰到你时点一次御"
+        case .riposte:
+            if hud.deflectP1 == 0 { return "先在落刃前点御，再按武器追击" }
+            switch hero {
+            case .wuYong: return "挡开后立即按武器，贴近让断潮打中"
+            case .gale: return "沉山起手慢，弹开的一刻就按武器"
+            case .ember: return "弹开后用棍梢追击，别再向前挤"
+            case .liu: return "贴身再弹刀，立即按武器打短拳"
+            }
+        case .fracture:
+            if lowestEnemyGuard >= 1000 { return "敌人防守时用重击，敌人出手时点御" }
+            let percent = max(1, (lowestEnemyGuard + 9) / 10)
+            let tip = lowestEnemyGuard <= 220 ? "再弹开一击就有机会破势" : "对方格挡时接重击，别等架势回满"
+            return "敌方架势最低剩 \(percent)%。\(tip)"
+        }
+    }
+}
+
 // Unity can deliver its winner callback before the last HUD packet. Only a
 // fresh match with a complete final score can award a trial result.
 private struct CourtTrialAttempt {
@@ -675,6 +729,7 @@ final class DuelUnityRuntime: ObservableObject {
     private var recordedOutcomeEpoch: Int = -1
     private var activeSetup: DuelSetup?
     private var trialAttempt = CourtTrialAttempt()
+    fileprivate private(set) var exchangeFeedback = CourtExchangeFeedback()
     fileprivate var trialScored: Bool {
         guard let setup = activeSetup, let hud = latestHud else { return false }
         return trialAttempt.canScore(hud, setup: setup)
@@ -1012,6 +1067,7 @@ final class DuelUnityRuntime: ObservableObject {
         let epoch = matchEpoch
         recordedOutcomeEpoch = -1
         trialAttempt = CourtTrialAttempt()
+        exchangeFeedback = CourtExchangeFeedback()
         activeSetup = setup
         coldBootRetryTask?.cancel()
         coldBootRetryTask = nil
@@ -1223,6 +1279,7 @@ final class DuelUnityRuntime: ObservableObject {
         matchEpoch &+= 1
         recordedOutcomeEpoch = -1
         trialAttempt = CourtTrialAttempt()
+        exchangeFeedback = CourtExchangeFeedback()
         latestHud = nil
         lastMatchWinnerIndex = nil
         isMatchPaused = false
@@ -1315,6 +1372,7 @@ final class DuelUnityRuntime: ObservableObject {
         if activeSetup?.courtTrial != nil {
             guard recordedOutcomeEpoch != matchEpoch, trialAttempt.accept(snapshot) else { return }
         }
+        exchangeFeedback.observe(snapshot)
         if latestHud != snapshot {
             latestHud = snapshot
         }
@@ -1373,7 +1431,9 @@ final class DuelUnityRuntime: ObservableObject {
         }
         // Unified single off-main-thread CoreHaptics engine (no dual CHHapticEngine contention)
         DuelHapticsEngine.shared.play(pattern, intensity: intensity)
-        guard activeSetup?.courtTrial == nil else { return }
+        // A clash, CPU parry or shattering guard can play the same pattern.
+        // In Court, only a confirmed player event can grant an achievement.
+        guard activeSetup?.courtTrial == nil, activeSetup?.usesCourtRules != true else { return }
         if style == 3 {
             DuelFeaturedCoordinator.shared.reportAchievement(.firstFixedParry)
         } else if style == 4 {
@@ -1452,7 +1512,7 @@ final class DuelUnityRuntime: ObservableObject {
         let localSeat = (pendingP2ControlMode == 2) ? pendingLocalSeat : 0
         let won = (winnerIndex == localSeat)
         let hud = latestHud
-        let parries = hud?.parryCount ?? 0
+        let parries = setup.usesCourtRules ? (hud?.precisionP1 ?? 0) : (hud?.parryCount ?? 0)
         let maxCombo = hud?.maxCombo ?? 0
         let localHp = (localSeat == 0) ? (hud?.p1Hp ?? 0) : (hud?.p2Hp ?? 0)
         let localMaxHp = max(1, (localSeat == 0) ? (hud?.p1MaxHp ?? 8100) : (hud?.p2MaxHp ?? 8100))
@@ -2240,7 +2300,7 @@ struct DuelUnityHudOverlay: View {
         let probeKey = glyph(modern ? .buttonB : prefs.gamepadRangedButton)
         let kickKey = glyph(modern ? .buttonA : prefs.gamepadKickButton)
         if snap.p2PostureBroken { return "敌已崩架   靠近按 \(attackKey) 处决" }
-        if snap.courtReplyTenths > 0 { return "弹刀成功   按 \(attackKey) 追击「\(DuelCourtArt.route(setup.hero).name)」" }
+        if snap.courtReplyTenths > 0 { return "\(unity.exchangeFeedback.cue(snap))   按 \(attackKey) 追击「\(DuelCourtArt.route(setup.hero).name)」" }
         let catchState = DuelCourtCatchState(snap)
         return "\(guardKey)点按弹刀／长按格挡  \(attackKey)斩  \(shadowKey)\(catchState.label)  \(probeKey)探步  \(kickKey)踢"
     }
@@ -3392,7 +3452,7 @@ struct DuelUnityHudOverlay: View {
         if snap.p2PostureBroken { return "敌已崩架  ·  靠近按武器处决" }
         if snap.p1PostureBroken { return "架势崩解" }
         if snap.courtReplyTenths > 0 {
-            let result = snap.banner.hasPrefix("强接 · ") ? "强接成功" : "弹刀成功"
+            let result = unity.exchangeFeedback.cue(snap)
             return "\(result)  ·  按武器追击  0.\(snap.courtReplyTenths)秒"
         }
         if let receipt = courtReceipt { return receipt }
@@ -3404,6 +3464,13 @@ struct DuelUnityHudOverlay: View {
         if snap.p1Guard < 260 { return "架势告急  ·  脱离压制后长按御回势" }
         if snap.p2Guard < 260 { return "敌方架势将尽  ·  继续施压" }
         if !catchState.ready { return catchState.label }
+        if let trial = setup.courtTrial, trial.progress(snap) < trial.target {
+            switch trial {
+            case .precision: return "落刃前点御  ·  每次松开再按"
+            case .riposte: return "弹开后 0.4 秒内按武器"
+            case .fracture: return "敌守用重击  ·  敌攻点御"
+            }
+        }
         if catchState.enhanced { return "影已满  ·  点影强化接刃" }
         return "御  ·  点按弹刀   长按格挡"
     }
@@ -4514,9 +4581,9 @@ struct DuelUnityHudOverlay: View {
         let difficulty = setup.difficulty == .master ? "大师" : (setup.difficulty == .challenging ? "进阶" : "初练")
         let feedback = !isMatchOver ? "达标获一印，取胜再得一印，胜时保留六成血量得三印"
             : !scored ? "本次未计成绩，请手动完成整场试炼"
-            : seals == 0 ? "尚未达标，下一局再试"
+            : seals == 0 ? unity.exchangeFeedback.retry(trial, snap, hero: setup.hero)
             : seals == 1 ? "已达标，下次同时取胜可获二印"
-            : seals == 2 ? "取胜时保留六成血量可获三印" : "三印俱全"
+            : seals == 2 ? "离三印还差 \(max(0, (snap.p1MaxHp * 3 + 4) / 5 - snap.p1Hp)) 点生命" : "三印俱全"
         return VStack(spacing: 5) {
             HStack(spacing: 8) {
                 Text("\(trial.title) · \(setup.hero.name) · \(difficulty)")

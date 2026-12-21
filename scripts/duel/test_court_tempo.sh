@@ -25,3 +25,8 @@ fi
 "${compiler[@]}" -langversion:latest -out:"$scratch/OpponentTests.exe" \
     "$src/Combat/SF4CourtOpponent.cs" "$scratch/Types.cs" "$here/CourtOpponentTests.cs"
 "${runtime[@]}" "$scratch/OpponentTests.exe"
+
+sed -n '/private struct FighterActionBuffer$/,/^        }$/p' "$src/Combat/SF4CombatEngine.cs" > "$scratch/Buffer.cs"
+sed "/PRODUCTION_BUFFER/r $scratch/Buffer.cs" "$here/CourtInputTests.cs" > "$scratch/GuardInput.cs"
+"${compiler[@]}" -langversion:latest -out:"$scratch/GuardInput.exe" "$scratch/Types.cs" "$scratch/GuardInput.cs"
+"${runtime[@]}" "$scratch/GuardInput.exe"

@@ -163,6 +163,9 @@ jobs:
           python3 scripts/duel/verify_court_stances.py build/sf4-screenshots/court.csv --strict || rc=1
           python3 scripts/duel/verify_court_timing.py build/sf4-screenshots || rc=1
           python3 scripts/duel/verify_sparring.py build/sf4-screenshots || rc=1
+          if command -v swift >/dev/null; then
+            python3 scripts/duel/test_court_trials.py build/sf4-screenshots || rc=1
+          fi
           python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv || rc=1
           exit "$rc"
 
@@ -270,10 +273,14 @@ jobs:
           [[ "$PID" =~ ^[0-9]+$ ]]
           OUT="$RUNNER_TEMP/lobby-frames"
           mkdir -p "$OUT"
-          for i in 1 2 3; do
+          for i in 1 2 3 4; do
             if (( i == 2 )); then
               xcrun simctl terminate "$DEVICE" com.kriswu.bladerift
               PID=$(xcrun simctl launch "$DEVICE" com.kriswu.bladerift -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -com.kriswu.bladerift.pref.headgearHiddenMask 1 | awk '{print $NF}')
+              [[ "$PID" =~ ^[0-9]+$ ]]
+            elif (( i == 4 )); then
+              xcrun simctl terminate "$DEVICE" com.kriswu.bladerift
+              PID=$(xcrun simctl launch "$DEVICE" com.kriswu.bladerift -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -court-trial-picker | awk '{print $NF}')
               [[ "$PID" =~ ^[0-9]+$ ]]
             fi
             sleep 12
