@@ -277,3 +277,15 @@ python3 scripts/duel/verify_framing.py build/sf4-screenshots
 - `old_ground_` 前缀是在同一模拟步恢复一号角色旧版阴影参数。对手保留新版，环境着色器的时间仍可变化。朝右视图共 18 对，含吴庸起跳、第 7 和 18 步、首次落地。另有朝左的新版姿态。序列数据覆盖双向，不能将其视为两段录像。
 - 站立和格挡检查的主角分别为吴庸、徐骁和孙登。刘泉纬只作对手。编辑器采样不能验证手机上的帧率、热量或屏幕显示。
 - 安装 Pillow 后，可给 `verify_ground.py` 加 `--pixels luminance.csv`。在新版躯干阴影中心取两版同位置的 41 × 9 像素区域。本站姿回归样本要求新版平均加权亮度高出 3 级以上，范围为 0 至 255。出脚或跳跃时投影中心会移动，只记录变化。全图变化像素数包含动态环境，不能用于估算阴影大小。
+
+### 对局高光和竹林祠的灯纸
+
+`933d6ea` 让 `CaptureLook` 先渲染到双采样 ARGBHalf，保留调色和泛光之前的亮部层次，读图前再转到 sRGB 8 位显示目标。切换相机目标前后恢复 `GL.sRGBWrite`，临时缓冲区用完归还。原来的对局相机已启用 HDR 和 ACES，本项调整只涉及编辑器采集。不要把两种截图流程的差异当作 iPhone 性能或游戏内光照的改变。
+
+- 使用 `[look] [garden] [hdr-pair] [unity-only]` 可额外得到 `ldr_` 开头的 ARGB32 相机对照图。只比较相同姿态的相同像素。用旧图亮部最常见颜色、各通道误差不超过 1 选出亮斑，比较同一组像素的加权亮度标准差。该值测量亮部色阶分散程度，不能判断动作、材质原图分辨率或动态闪烁。
+- `64b0e64` 将竹林祠的灯纸从自身点光源的直接照射中分离。用 `build_garden_stages.py` 生成时，材质 `Mat_ShrineLanternPaper` 按 U 坐标 0 至 1、2 至 3、4 至 5、6 至 7 区分正背、侧面、顶底和悬挂灯。灯柱和人物仍受场地灯光照射。对照两版场景必须都使用 HDR 采集。
+- 用 `[look] [garden] [unity-only]` 采集灯纸效果。以下命令需要 Pillow。仅检查新灯可省略 `--control` 和 `--hdr-pair`。若调整镜头或移动灯体，先在原图核对脚本中灯芯的投影坐标。
+
+```sh
+python3 scripts/duel/verify_shrine_lights.py build/sf4-screenshots --control path/to/hdr-before --hdr-pair path/to/hdr-pair --csv panels.csv
+```
