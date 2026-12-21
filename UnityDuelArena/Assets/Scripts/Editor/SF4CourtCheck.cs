@@ -265,6 +265,9 @@ namespace BladeRift.SF4.Editor
                 playerHero=hero, opponentHero=g.Hero, glbRootPath=assets, stageTheme=StageThemeId.Sanctuary,
                 aiDifficulty=1, courtRules=true, enable20ClashBind=true
             });
+            // Always retain every tick. Optional contact sheets can omit redundant
+            // software renders when CI is checking a physics-only change.
+            bool compact = Environment.GetEnvironmentVariable("COURT_COMPACT") == "1";
             int pics=0;
             void Snapshot(string shot,bool pair=false)
             {
@@ -354,7 +357,7 @@ namespace BladeRift.SF4.Editor
                         if (f.IsCrouching) duck++;
                         if (f.IsGuarding) block++;
                         string shot="";
-                        if(snap)
+                        if(snap && (!compact || tag=="hold" && (tick==179 || tick==300 || tick==435) || tag=="guard" && tick==70))
                         {
                             shot=$"court_{hero}_{(side==1?"R":"L")}_{tag}_{tick:000}.jpg";
                             Snapshot(shot);
@@ -423,7 +426,7 @@ namespace BladeRift.SF4.Editor
                             bool contact=!got && f.CurrentMove!=MoveId.None &&
                                 f.MoveAge>=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks).startup;
                             got|=contact;
-                            Trace(key,gap,t,p,default,contact||miss&&t==10);
+                            Trace(key,gap,t,p,default,compact ? contact && key=="jab" : contact||miss&&t==10);
                         }
                     }
                     // All contacts originate in normal input. Synchronize the two

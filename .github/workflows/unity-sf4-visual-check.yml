@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: blade-court-collar-${{ github.ref }}
+  group: blade-realtime-check-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -85,6 +85,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
+            -e COURT_COMPACT=1 \
             -e ENTRY="$ENTRY" \
             -e UNITY_LICENSE="$UNITY_LICENSE" \
             -e UNITY_EMAIL="$UNITY_EMAIL" \

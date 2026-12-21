@@ -5854,6 +5854,18 @@ return;
             fighters[0].SampleCrossing(out var h0, out var t0);
             fighters[1].SampleCrossing(out var h1, out var t1);
             if ((t0 - h0).sqrMagnitude < .0001f || (t1 - h1).sqrMagnitude < .0001f) return false;
+            // Perspective alone cannot cancel two whiffs. Long tips may cross
+            // on screen while the two weapons are in different depth planes.
+            float reach = SF4Collision.WeaponLengthMeters(fighters[0].Hero, fighters[0].IsBeastForm)
+                        + SF4Collision.WeaponLengthMeters(fighters[1].Hero, fighters[1].IsBeastForm);
+            float spacing = Mathf.Abs(fighters[0].transform.position.x - fighters[1].transform.position.x);
+            if (spacing > reach) return false;
+            if (!a.valid && !b.valid)
+            {
+                float steelGap = SF4BladeClashDirector.SubFrameCapsuleSweepDistance(
+                    h0, t0, h0, t0, h1, t1, h1, t1, out _);
+                if (steelGap > .10f) return false;
+            }
             float depth = (h0.z + t0.z + h1.z + t1.z) * .25f;
             h0.z = t0.z = h1.z = t1.z = depth;
             float gap = SF4BladeClashDirector.SubFrameCapsuleSweepDistance(h0, t0, h0, t0, h1, t1, h1, t1, out var pt);
