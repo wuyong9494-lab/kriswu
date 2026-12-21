@@ -42,7 +42,9 @@ extension AppStore {
     }
 
     /// 批量合并小组件/锁屏勾选（单次保存 + 单次小组件刷新，避免连点触发多次刷新配额消耗）
-    func applyPendingTaskTogglesBatch(_ pending: [PendingTaskToggles.Item], notifyWidget: Bool = true) {
+    func applyPendingTaskTogglesBatch(_ pending: [PendingTaskToggles.Item],
+                                      notifyWidget: Bool = true,
+                                      rescheduleTaskReminder: Bool = true) {
         guard !pending.isEmpty else { return }
         var s = settings
         var touchedDays = Set<DayKey>()
@@ -70,7 +72,9 @@ extension AppStore {
             tasksChanged()
         } else if !Self.isDemo {
             DutyActivityManager.update(schedule: mySchedule, matcher: matcher, enabled: settings.liveActivity && role != .manager)
-            Task { await scheduleTaskDeadlineReminder() }
+            if rescheduleTaskReminder {
+                scheduleTaskDeadlineReminderNow()
+            }
         }
     }
 
@@ -203,7 +207,7 @@ extension AppStore {
         guard !Self.isDemo else { return }
         updateWidget()
         DutyActivityManager.update(schedule: mySchedule, matcher: matcher, enabled: settings.liveActivity && role != .manager)
-        Task { await scheduleTaskDeadlineReminder() }
+        scheduleTaskDeadlineReminderNow()
     }
 
     /// 通知上或卡片上点了「清单全部做完」

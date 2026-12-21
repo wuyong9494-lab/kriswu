@@ -603,9 +603,12 @@ struct SettingsView: View {
             if store.settings.eveningEnabled {
                 DatePicker("晚上提醒时间", selection: time(\.evening), displayedComponents: .hourAndMinute)
             }
-            Toggle("每日未完成任务自动提醒", isOn: $store.settings.taskDeadlineReminder)
+            Toggle("每日未完成任务自动提醒", isOn: taskDeadlineReminderBinding)
             if store.settings.taskDeadlineReminder {
                 DatePicker("未完成任务提醒时间", selection: time(\.taskDeadlineReminderTime), displayedComponents: .hourAndMinute)
+                Text(taskDeadlineStatusSummary)
+                    .font(.caption)
+                    .foregroundStyle(taskDeadlineStatusHasWarning ? DS.Palette.warning : .secondary)
             }
             Toggle("网站排了班但没给我排的日子也提醒", isOn: $store.settings.remindUnassigned)
         }
@@ -688,6 +691,66 @@ struct SettingsView: View {
                 }
             }
         })
+    }
+
+    private var taskDeadlineReminderBinding: Binding<Bool> {
+        Binding(get: { store.settings.taskDeadlineReminder }, set: { on in
+            store.settings.taskDeadlineReminder = on
+            guard on else { return }
+            Task {
+                let current = await NotificationService.authorizationStatus()
+                if current == .notDetermined {
+                    _ = await NotificationService.requestAuthorization()
+                }
+                await store.scheduleTaskDeadlineReminder()
+                await refreshStatus()
+            }
+        })
+    }
+
+    private var taskDeadlineStatusHasWarning: Bool {
+        authStatus == .denied || store.isTaskDeadlineNotificationDenied || store.taskDeadlineLastError != nil
+    }
+
+    private var taskDeadlineStatusSummary: String {
+        if authStatus == .denied || store.isTaskDeadlineNotificationDenied {
+            return "系统通知权限已关闭，请先在系统设置中开启通知"
+        }
+        if let err = store.taskDeadlineLastError {
+            return "登记异常：\(err)"
+        }
+        if store.role == .manager {
+            return "当前为管理者身份，不触发个人待办提醒"
+        }
+        let today = DayKey.today
+        let todayPendingCount = store.taskEntries(on: today).filter { !store.isTaskDone($0, on: today) }.count
+        if let todayFire = store.taskDeadlineTodayTriggerDate {
+            return "已登记今日提醒：\(Self.formatReminderDate(todayFire))（当前 \(todayPendingCount) 项未完）"
+        }
+        if let nextFire = store.taskDeadlineNextTriggerDate {
+            if todayPendingCount == 0 {
+                return "今日暂无未完待办；下次已登记：\(Self.formatReminderDate(nextFire))"
+            }
+            return "今日设定时间已过；下次已登记：\(Self.formatReminderDate(nextFire))"
+        }
+        if todayPendingCount == 0 {
+            return "今日及未来 7 天暂无未完待办，有未完事项时自动登记"
+        }
+        return "今日设定时间已过，明天有未完待办时将自动登记"
+    }
+
+    private static func formatReminderDate(_ date: Date) -> String {
+        let cal = Calendar.app
+        let timeParts = cal.dateComponents([.hour, .minute], from: date)
+        let hm = String(format: "%02d:%02d", timeParts.hour ?? 0, timeParts.minute ?? 0)
+        if cal.isDateInToday(date) {
+            return "今天 \(hm)"
+        }
+        if cal.isDateInTomorrow(date) {
+            return "明天 \(hm)"
+        }
+        let md = cal.dateComponents([.month, .day], from: date)
+        return "\(md.month ?? 0)月\(md.day ?? 0)日 \(hm)"
     }
 
     private var weChatSection: some View {
@@ -818,7 +881,12 @@ struct SettingsView: View {
     private func refreshStatus() async {
         authStatus = await NotificationService.authorizationStatus()
         // 等重新登记完成再统计
-        try? await Task.sleep(nanoseconds: 500_000_000)
+        if let pendingTask = store.taskDeadlineTask {
+            await pendingTask.value
+        } else {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        await store.refreshTaskDeadlineStatus()
         pendingCount = await NotificationService.pendingCount()
     }
 }

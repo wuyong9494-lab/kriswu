@@ -208,14 +208,35 @@ enum NotificationService {
         }
     }
 
+    struct TaskDeadlineScheduleResult: Sendable {
+        let scheduledCount: Int
+        let nextTriggerDate: Date?
+        let todayTriggerDate: Date?
+        let authorizationStatus: UNAuthorizationStatus
+        let lastError: String?
+    }
+
     /// 每天到点（默认 17:20）检查未完成任务并自动提醒点击完成；全部勾选完成则自动撤销当天提醒。
-    static func scheduleTaskDeadlineReminders(_ plan: [PlannedNotification], timeSensitive: Bool = false) async {
-        let keep = Set(plan.map(\.id))
-        let stale = await center.pendingNotificationRequests().map(\.identifier)
-            .filter { $0.hasPrefix("task-deadline-") && !keep.contains($0) }
-        if !stale.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: stale)
+    @discardableResult
+    static func scheduleTaskDeadlineReminders(_ plan: [PlannedNotification],
+                                              timeSensitive: Bool = false,
+                                              calendar: Calendar = .app) async -> TaskDeadlineScheduleResult {
+        let auth = await authorizationStatus()
+        let existingIDs = await center.pendingNotificationRequests().map(\.identifier)
+            .filter { $0.hasPrefix("task-deadline-") }
+        if !existingIDs.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: existingIDs)
         }
+        guard !plan.isEmpty else {
+            return TaskDeadlineScheduleResult(
+                scheduledCount: 0,
+                nextTriggerDate: nil,
+                todayTriggerDate: nil,
+                authorizationStatus: auth,
+                lastError: nil
+            )
+        }
+        var firstError: String?
         for n in plan {
             let content = UNMutableNotificationContent()
             content.title = n.title
@@ -227,12 +248,56 @@ enum NotificationService {
             if timeSensitive {
                 content.interruptionLevel = .timeSensitive
             }
-            let comps = DateComponents(calendar: Calendar(identifier: .gregorian),
-                                       year: n.day.year, month: n.day.month, day: n.day.day,
-                                       hour: n.time.hour, minute: n.time.minute)
+            let comps = NotificationPlanner.taskDeadlineComponents(for: n.day, at: n.time, calendar: calendar)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger))
+            do {
+                try await center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger))
+            } catch {
+                if firstError == nil {
+                    firstError = error.localizedDescription
+                }
+            }
         }
+        let pendingAfter = await center.pendingNotificationRequests()
+            .filter { $0.identifier.hasPrefix("task-deadline-") }
+        let todayID = "task-deadline-\(DayKey(date: Date(), calendar: calendar).description)"
+        let nextTriggerDate = pendingAfter
+            .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
+            .min()
+        let todayTriggerDate = pendingAfter
+            .first(where: { $0.identifier == todayID })
+            .flatMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
+        if firstError == nil && pendingAfter.count < plan.count && auth != .denied {
+            firstError = "系统待触发通知数量受限（仅登记 \(pendingAfter.count)/\(plan.count) 条）"
+        }
+        return TaskDeadlineScheduleResult(
+            scheduledCount: pendingAfter.count,
+            nextTriggerDate: nextTriggerDate,
+            todayTriggerDate: todayTriggerDate,
+            authorizationStatus: auth,
+            lastError: firstError
+        )
+    }
+
+    /// 只读回查系统当前待触发的任务截止提醒状态（用于设置页/前台状态校验）。
+    static func pendingTaskDeadlineStatus(calendar: Calendar = .app) async -> TaskDeadlineScheduleResult {
+        let auth = await authorizationStatus()
+        let pending = await center.pendingNotificationRequests()
+            .filter { $0.identifier.hasPrefix("task-deadline-") }
+        let todayID = "task-deadline-\(DayKey(date: Date(), calendar: calendar).description)"
+        let nextTriggerDate = pending
+            .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
+            .min()
+        let todayTriggerDate = pending
+            .first(where: { $0.identifier == todayID })
+            .flatMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
+        return TaskDeadlineScheduleResult(
+            scheduledCount: pending.count,
+            nextTriggerDate: nextTriggerDate,
+            todayTriggerDate: todayTriggerDate,
+            authorizationStatus: auth,
+            lastError: nil
+        )
     }
 
     /// 下一条要弹的排班提醒。

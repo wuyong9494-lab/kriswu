@@ -374,6 +374,32 @@ struct DiagnosticsView: View {
             }
         }()
         let hasPendingWeekly = !store.myPendingWeeklyWorks().isEmpty
+        let todayKey = DayKey.today
+        let todayPendingTasks = store.taskEntries(on: todayKey).filter { !store.isTaskDone($0, on: todayKey) }.count
+        let todayTaskFire = todayKey.date(calendar: .app,
+                                          hour: s.taskDeadlineReminderTime.hour,
+                                          minute: s.taskDeadlineReminderTime.minute)
+        let expectsTodayTaskReminder = s.taskDeadlineReminder && store.role != .manager && todayPendingTasks > 0 && todayTaskFire > Date()
+        let taskDeadlineValue: String = {
+            guard s.taskDeadlineReminder else { return "关" }
+            if let err = store.taskDeadlineLastError {
+                return "登记异常：\(err)"
+            }
+            if let nextFire = otherReminders.taskDeadline {
+                return fmt(nextFire)
+            }
+            if expectsTodayTaskReminder {
+                return "今日有 \(todayPendingTasks) 项未完，但系统未登记（\(s.taskDeadlineReminderTime.text)）"
+            }
+            return "开（每日 \(s.taskDeadlineReminderTime.text)，有未完待办自动登记）"
+        }()
+        let taskDeadlineOK: Bool? = {
+            guard s.taskDeadlineReminder else { return nil }
+            if store.taskDeadlineLastError != nil || (expectsTodayTaskReminder && otherReminders.taskDeadline == nil) {
+                return false
+            }
+            return otherReminders.taskDeadline != nil ? true : nil
+        }()
         let reminderRows = [
             Row(label: "通知权限", value: authText.0, ok: authText.1),
             Row(label: "已登记排班提醒", value: "\(pending) 条", ok: pending > 0),
@@ -381,9 +407,7 @@ struct DiagnosticsView: View {
             Row(label: "数传计划提醒", value: s.passPlanReminder
                 ? (otherReminders.plan.map(fmt) ?? "已开启，但系统未登记") : "关",
                 ok: s.passPlanReminder ? otherReminders.plan != nil : nil),
-            Row(label: "未完成任务提醒", value: s.taskDeadlineReminder
-                ? (otherReminders.taskDeadline.map(fmt) ?? "开（每日 \(s.taskDeadlineReminderTime.text)，有未完待办自动登记）") : "关",
-                ok: s.taskDeadlineReminder && otherReminders.taskDeadline != nil ? true : nil),
+            Row(label: "未完成任务提醒", value: taskDeadlineValue, ok: taskDeadlineOK),
             Row(label: "部门周工作台提醒", value: s.meetingMineReminder && hasPendingWeekly
                 ? (otherReminders.meeting.map(fmt) ?? "已开启，但系统未登记") : "关或暂无待办",
                 ok: s.meetingMineReminder && hasPendingWeekly

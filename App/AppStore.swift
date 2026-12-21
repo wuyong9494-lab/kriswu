@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 /// state.json：设置、我的排班。只用来写；读的时候一段一段容错地读（AppStore.init）
 private struct PersistedState: Encodable {
@@ -59,8 +60,17 @@ final class AppStore: ObservableObject {
                 applyCustomHolidays()
             }
             save()
+            let taskDeadlineChanged = settings.taskDeadlineReminder != oldValue.taskDeadlineReminder
+                || settings.taskDeadlineReminderTime != oldValue.taskDeadlineReminderTime
+                || settings.dutyTimeSensitive != oldValue.dutyTimeSensitive
+            if taskDeadlineChanged {
+                scheduleTaskDeadlineReminderNow()
+            }
             // 只是记账（同步记录、已发标记、提示文字）：不用重排提醒、刷新小组件（小组件每天刷新次数有限）
-            if !settings.onlyBookkeepingChanged(from: oldValue) { requestReschedule() }
+            var withoutTaskDeadlineOnly = settings
+            withoutTaskDeadlineOnly.taskDeadlineReminder = oldValue.taskDeadlineReminder
+            withoutTaskDeadlineOnly.taskDeadlineReminderTime = oldValue.taskDeadlineReminderTime
+            if !withoutTaskDeadlineOnly.onlyBookkeepingChanged(from: oldValue) { requestReschedule() }
         }
     }
     @Published private(set) var schedule: [DayKey: String] {
@@ -866,7 +876,30 @@ final class AppStore: ObservableObject {
         requestReschedule()
     }
 
-    private var rescheduleTask: Task<Void, Never>?
+    var rescheduleTask: Task<Void, Never>?
+    var debounceTask: Task<Void, Never>?
+    var taskDeadlineTask: Task<Void, Never>?
+    var taskDeadlineNeedsRerun = false
+    var backgroundFlushTask: Task<Void, Never>?
+
+    @Published private(set) var taskDeadlineTodayTriggerDate: Date?
+    @Published private(set) var taskDeadlineNextTriggerDate: Date?
+    @Published private(set) var taskDeadlineAuthStatus: UNAuthorizationStatus = .notDetermined
+    @Published private(set) var taskDeadlineLastError: String?
+
+    var isTaskDeadlineNotificationDenied: Bool { taskDeadlineAuthStatus == .denied }
+
+    func applyTaskDeadlineStatus(_ result: NotificationService.TaskDeadlineScheduleResult,
+                                 preserveExistingErrorWhenEmpty: Bool = false) {
+        taskDeadlineTodayTriggerDate = result.todayTriggerDate
+        taskDeadlineNextTriggerDate = result.nextTriggerDate
+        taskDeadlineAuthStatus = result.authorizationStatus
+        if let err = result.lastError {
+            taskDeadlineLastError = err
+        } else if !preserveExistingErrorWhenEmpty || result.todayTriggerDate != nil || result.scheduledCount > 0 || result.authorizationStatus == .denied {
+            taskDeadlineLastError = nil
+        }
+    }
 
     /// 设置、排班一次同步会改好几处：等 0.3 秒合并成一次重新登记提醒，后来的取消前面没做完的，
     /// 免得慢的那次（录语音）最后完成、用旧排班覆盖新排班。
@@ -878,8 +911,6 @@ final class AppStore: ObservableObject {
             await self?.rescheduleNotifications()
         }
     }
-
-    private var debounceTask: Task<Void, Never>?
 
     /// 马上重新登记（等它做完）。一次接一次排队做，绝不同时进行：
     /// 每次开始时读的都是当时最新的排班，不会有慢的旧任务最后完成、把新提醒盖掉。

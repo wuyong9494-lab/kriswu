@@ -45,8 +45,8 @@ public struct NotificationPlanner: Sendable {
     public var dutyStart = ClockTime(hour: 8, minute: 30)
     public var dutyLeadMinutes = 0
 
-    /// iOS 最多保留 64 条待发通知；需为 7 条过境计划滚动提醒 + 7 条每日未完成任务提醒 + 周会/签名到期/同步滞后/即时通知留足配额，避免超出 64 条被系统静默丢弃。
-    public static let maxPending = 42
+    /// iOS 最多保留 64 条待发通知；需为 7 条过境计划滚动提醒 + 7 条每日未完成任务提醒 + 周会/签名到期/同步滞后/即时通知留足配额（40+7+7+3=57≤64），避免超出 64 条被系统静默丢弃。
+    public static let maxPending = 40
 
     public init(morning: ClockTime?, evening: ClockTime?, notifyWhenEmpty: Bool,
                 matcher: ShiftMatcher, calendar: Calendar = .current) {
@@ -80,6 +80,22 @@ public struct NotificationPlanner: Sendable {
         return DateComponents(calendar: gregorian, timeZone: gregorian.timeZone,
                               year: day.year, month: day.month, day: day.day,
                               hour: time.hour, minute: time.minute)
+    }
+
+    /// 构造任务截止提醒的公历触发组件（固定公历、显式时区、second = 0），供 App 登记与单测共用。
+    public static func taskDeadlineComponents(for day: DayKey, at time: ClockTime, calendar: Calendar) -> DateComponents {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        return DateComponents(
+            calendar: gregorian,
+            timeZone: gregorian.timeZone,
+            year: day.year,
+            month: day.month,
+            day: day.day,
+            hour: time.hour,
+            minute: time.minute,
+            second: 0
+        )
     }
 
     /// 每日未完成任务清单提醒（默认 17:20）：
