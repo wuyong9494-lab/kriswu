@@ -153,6 +153,7 @@ jobs:
             test "$(wc -l <build/sf4-screenshots/framing.csv)" -eq 29
             test "$(find build/sf4-screenshots -name 'look_*.png' | wc -l)" -eq 28
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
+            python3 scripts/duel/verify_framing.py build/sf4-screenshots
             cat build/sf4-screenshots/framing.csv
             exit 0
           fi
@@ -167,6 +168,7 @@ jobs:
           test -s build/sf4-screenshots/court.csv
           grep -F '[Court]' build/sf4-screenshots/unity_visual_check.log
           wc -l build/sf4-screenshots/court.csv
+          python3 scripts/duel/verify_framing.py build/sf4-screenshots || rc=1
           python3 scripts/duel/verify_court_stances.py build/sf4-screenshots/court.csv --strict || rc=1
           python3 scripts/duel/verify_court_timing.py build/sf4-screenshots || rc=1
           python3 scripts/duel/verify_sparring.py build/sf4-screenshots || rc=1

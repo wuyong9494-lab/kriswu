@@ -921,6 +921,16 @@ namespace BladeRift.SF4
             return height;
         }
 
+        private static bool NeedsSweepRoom(SF4FighterController fighter)
+        {
+            if (fighter.Hero != HeroId.WuYong ||
+                (fighter.CurrentMove != MoveId.WeaponUp && fighter.CurrentMove != MoveId.Heavy))
+                return false;
+            var data = SF4HeroCatalog.FrameData(fighter.Hero, fighter.CurrentMove,
+                fighter.IsBeastForm, fighter.MoveChargeTicks);
+            return fighter.MoveAge >= data.startup - 5 && fighter.MoveAge <= data.startup + 15;
+        }
+
         private void UpdateCamera(float dt, Vector3 p1, float f1, HeroId h1, Vector3 p2, float f2, HeroId h2)
         {
             if (MainCamera == null) return;
@@ -942,7 +952,9 @@ namespace BladeRift.SF4
                 // Keep close exchanges large on both wide phones and 16:9.
                 // Distance between roots, rather than a fixed device width,
                 // drives the pullback as the duel opens up.
-                margin = 1.14f;
+                // A long blade can sweep outwards on the second tick of an
+                // attack. Open up with the fighters before the wind-up begins.
+                margin = Mathf.SmoothStep(1.14f, 1.62f, Mathf.InverseLerp(3.25f, 4f, sep));
                 baseZ = (longGuard ? 4.66f : 4.32f) + Mathf.Max(0f, sep - 3.05f) * .27f + maxAir * .98f
                     - smoothedLethalTension * .12f;
                 ceiling = Mathf.Max(BladeCeiling(frameLeft, halfTanV), BladeCeiling(frameRight, halfTanV));
@@ -950,6 +962,10 @@ namespace BladeRift.SF4
             }
 
             float minZForAspect = (sep * .5f + margin) / Mathf.Max(.32f, halfTanV * aspect);
+            // Lateral extent of the slash and the opponent's recoil, measured
+            // on both sides. Wider phones already have room at the base zoom.
+            if (court && (NeedsSweepRoom(frameLeft) || NeedsSweepRoom(frameRight)))
+                minZForAspect = Mathf.Max(minZForAspect, 3.10f / (halfTanV * aspect));
             float targetZ = Mathf.Clamp(Mathf.Max(baseZ, minZForAspect), court ? 4.2f : 4.45f, 10.6f);
             float speed = targetZ > smoothedCamZ ? (court ? 16f : 12f) : (court ? 4.5f : 6f);
             float nextZ = Mathf.Lerp(smoothedCamZ, targetZ, 1f - Mathf.Exp(-speed * dt));
