@@ -54,9 +54,9 @@ Shader "BladeRift/URP/SF4_ContactShadow"
             {
                 half2 d = IN.uv * 2.0h - 1.0h;
                 half r = length(d);
-                half penumbra = smoothstep(1.0h, 1.0h - _Softness, r);
-                half umbra = smoothstep(0.62h, 0.04h, r);
-                half alpha = saturate(penumbra * penumbra * 0.56h + umbra * 0.62h) * _Color.a;
+                half penumbra = 1.0h - smoothstep(1.0h - _Softness, 1.0h, r);
+                half umbra = 1.0h - smoothstep(.04h, .66h, r);
+                half alpha = saturate(penumbra * .39h + umbra * .58h) * _Color.a;
                 return half4(_Color.rgb, alpha);
             }
             ENDHLSL

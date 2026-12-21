@@ -59,6 +59,116 @@ namespace BladeRift.SF4.Editor
         private static string CourtPos(Vector3 v) =>
             CourtNumber(v.x) + "," + CourtNumber(v.y) + "," + CourtNumber(v.z);
 
+        // GPU-rendered gameplay with the production environment, independent of
+        // the fixed-angle pose diagnostics. Never reframe a pose for a capture.
+        public static void CaptureLook()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                throw new InvalidOperationException("A rendering device is required.");
+            SF4iOSFrameworkBuilder.SetupURPAndMainScene();
+            string assets=Path.GetFullPath("../App/Resources/DuelCharacters");
+            string dir=Path.GetFullPath("../build/sf4-screenshots");
+            Directory.CreateDirectory(dir);
+            using var report=new StreamWriter(Path.Combine(dir,"framing.csv"),false);
+            report.WriteLine("stage,hero,side,shot,width,height,rootX,rootY,headX,headY,tipX,tipY,opponentX,opponentY,cameraZ");
+            Take(StageThemeId.Sanctuary,HeroId.WuYong,HeroId.XuXiao,1280,720);
+            Take(StageThemeId.BambooShrine,HeroId.WuYong,HeroId.SunDeng,1560,720);
+            Take(StageThemeId.CrimsonCliff,HeroId.XuXiao,HeroId.LiuQuanwei,1280,720);
+            Take(StageThemeId.FrostBridge,HeroId.SunDeng,HeroId.WuYong,1560,720);
+
+            void Take(StageThemeId theme,HeroId hero,HeroId enemy,int width,int height)
+            {
+                using var h=new TestHarness(hero,enemy,assets,withAtmosphere:true);
+                var cam=h.Cam;
+                var f=h.P1;
+                var g=h.P2;
+                cam.aspect=(float)width/height;
+                cam.nearClipPlane=.12f;
+                cam.farClipPlane=180f;
+                cam.clearFlags=CameraClearFlags.SolidColor;
+                var sun=CreateDirLight(h.Root.transform,"KeySun",Quaternion.identity,Color.white,1f,true);
+                SF4ArenaBootstrap.ApplyTsushimaStageLighting(theme,sun,cam);
+                h.HitFeel.SetKeySunLight(sun,sun.intensity);
+                h.HitFeel.ApplyGraphicsTier(2);
+                h.HitFeel.ApplyStageColorGrading(theme);
+                h.Atmo.ConfigureForStage(theme,assets);
+                h.Atmo.SimulateParticlesForCapture(1.45f);
+                var root=new GameObject("Stage");
+                root.transform.SetParent(h.Root.transform,false);
+                using var stage=LoadGlbInto(Path.Combine(assets,StageGlbName(theme)),root.transform,
+                    isHero:false,legacyAnim:false,out _,out _);
+                root.transform.position=new Vector3(-5f,0f,0f);
+                root.transform.rotation=Quaternion.Euler(0f,180f,0f);
+                SF4ArenaBootstrap.ConfigureStageShadows(root.transform);
+                h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
+                    playerHero=hero, opponentHero=enemy, glbRootPath=assets, stageTheme=theme,
+                    aiDifficulty=1, courtRules=true, enable20ClashBind=true
+                });
+                var target=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                target.antiAliasing=2;
+                target.Create();
+                var pixels=new Texture2D(width,height,TextureFormat.RGB24,false);
+                int count=0;
+                void Step(FighterInputState a,FighterInputState b)
+                {
+                    for(int i=0;i<120;i++)
+                    {
+                        h.HitFeel.Step(1f/60f,f.transform.position,f.Facing,f.Hero,g.transform.position,g.Facing,
+                            g.Hero,false,hitStopActive:h.Engine.HitStopTicks>0);
+                        if(!h.HitFeel.IsTimeFrozen) break;
+                    }
+                    h.Engine.StepDeterministicFixedTick(a,b);
+                }
+                void Begin(int side,float gap)
+                {
+                    h.Engine.TriggerRematch();
+                    h.PrepareCleanBout(side*gap);
+                    f.Facing=side;
+                    g.Facing=-side;
+                    for(int t=0;t<65;t++) Step(default,default);
+                }
+                void Frame(int side,string name)
+                {
+                    var shot=$"look_{theme}_{side}_{name}.png";
+                    SaveCourtFrame(h,Path.Combine(dir,shot),target,pixels,count++==0,true);
+                    string Project(Vector3 point)
+                    {
+                        var xy=cam.WorldToViewportPoint(point);
+                        return CourtNumber(xy.x)+","+CourtNumber(xy.y);
+                    }
+                    f.SampleCrossing(out _,out var tip);
+                    report.WriteLine(string.Join(",",theme,hero,side,shot,width,height,Project(f.transform.position),
+                        Project(f.HeadTransform.position),Project(tip),Project(g.HeadTransform.position),CourtNumber(cam.transform.position.z)));
+                }
+                try
+                {
+                    foreach(int side in new[]{1,-1})
+                    {
+                        Begin(side,3.24f);
+                        Frame(side,"stance");
+                        for(int t=0;t<32;t++) Step(new FighterInputState {guardHeld=true},default);
+                        Frame(side,"guard");
+                    }
+                    Begin(1,1.54f);
+                    int hp=g.Health;
+                    for(int t=0;t<55;t++)
+                    {
+                        Step(new FighterInputState {weaponPressed=t==0},default);
+                        if(g.Health<hp) { Frame(1,"contact");break; }
+                    }
+                    if(g.Health>=hp) throw new InvalidDataException($"No contact for {hero}");
+                    report.Flush();
+                }
+                finally
+                {
+                    cam.targetTexture=null;
+                    target.Release();
+                    UnityEngine.Object.DestroyImmediate(target);
+                    UnityEngine.Object.DestroyImmediate(pixels);
+                }
+            }
+        }
+
         public static void CaptureDefense() => RunCourtCapture(collarOnly:false,defenseOnly:true);
         public static void CaptureCollar() => RunCourtCapture(collarOnly: true);
         public static void CaptureCourt() => RunCourtCapture(collarOnly: false);
@@ -292,6 +402,7 @@ namespace BladeRift.SF4.Editor
             RenderSettings.ambientLight=new Color(.45f,.46f,.49f);
             cam.clearFlags=CameraClearFlags.SolidColor;
             cam.backgroundColor=new Color(.09f,.14f,.19f);
+            cam.aspect=16f/9f;
             var rt=new RenderTexture(640,360,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
             rt.Create();
             var img=new Texture2D(rt.width,rt.height,TextureFormat.RGB24,false);

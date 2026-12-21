@@ -128,7 +128,7 @@ namespace BladeRift.SF4
         private float baseKeySunIntensity = 1.78f;
         private const float LobbyExposure = 0.06f; // DuelFighterLook.exposure
         private const float StageSaturation = 10f;
-        private const float StageContrast = 14f;
+        private const float StageContrast = 8f;
         private float stageBaseExposure = -0.06f;
         private float smoothedLethalTension;
 
@@ -843,6 +843,63 @@ namespace BladeRift.SF4
             UpdateCamera(unscaledDt, p1Pos, p1Facing, p1Hero, p2Pos, p2Facing, p2Hero);
         }
 
+        private SF4FighterController frameLeft, frameRight;
+
+        public void SetFighterFraming(SF4FighterController p1, SF4FighterController p2)
+        {
+            frameLeft = p1;
+            frameRight = p2;
+            RenderPipelineManager.beginCameraRendering -= ProtectFinalPose;
+            RenderPipelineManager.beginCameraRendering += ProtectFinalPose;
+        }
+
+        private bool frameCourt;
+        private Vector3 trackedPosition;
+
+        // Animation, IK and hit recoil all finish after Step. If a high kick
+        // takes the point past the safe area between two samples, back up
+        // along the optical axis, preserving yaw, camera shake and roll.
+        private void ProtectFinalPose(ScriptableRenderContext context, Camera cam)
+        {
+            if (!frameCourt || cam != MainCamera || cam.transform.position != trackedPosition ||
+                frameLeft == null || frameRight == null) return;
+            float half = Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad) * .97f;
+            var local = cam.transform.worldToLocalMatrix;
+            float horizontal = Mathf.Max(1f, cam.aspect) * half;
+            float extra = Mathf.Max(ExtraDepth(frameLeft, local, half, horizontal),
+                ExtraDepth(frameRight, local, half, horizontal));
+            if (extra > .001f)
+            {
+                extra = Mathf.Min(extra, 2.8f);
+                cam.transform.position -= cam.transform.forward * extra;
+                smoothedCamZ = Mathf.Max(smoothedCamZ, Mathf.Abs(cam.transform.position.z));
+            }
+        }
+
+        private static float ExtraDepth(SF4FighterController fighter, Matrix4x4 local, float half, float horizontal)
+        {
+            fighter.SampleCrossing(out var grip, out var tip);
+            var a = local.MultiplyPoint3x4(grip);
+            var b = local.MultiplyPoint3x4(tip);
+            var foot = local.MultiplyPoint3x4(fighter.transform.position);
+            float gripRoom = Mathf.Max(a.y / half, Mathf.Abs(a.x) / horizontal) - a.z;
+            float tipRoom = Mathf.Max(b.y / half, Mathf.Abs(b.x) / horizontal) - b.z;
+            return Mathf.Max(Mathf.Max(gripRoom, tipRoom), -foot.y / half - foot.z);
+        }
+
+        // Project the previous pose's blade into the fight plane. A point
+        // directed at the lens occupies more height than a distant point.
+        // Sampling socket transforms is allocation free and never writes a pose.
+        private static float BladeCeiling(SF4FighterController fighter, float halfTan)
+        {
+            fighter.SampleCrossing(out var grip, out var tip);
+            float height = Mathf.Max(grip.y - halfTan * grip.z, tip.y - halfTan * tip.z);
+            // Reserve space during the lift, before the tall end pose is visible.
+            if (fighter.Hero == HeroId.WuYong && (fighter.IsGuarding || fighter.CatchTicks > 0))
+                height = Mathf.Max(height, 3.14f);
+            return height;
+        }
+
         private void UpdateCamera(float dt, Vector3 p1, float f1, HeroId h1, Vector3 p2, float f2, HeroId h2)
         {
             if (MainCamera == null) return;
@@ -851,18 +908,43 @@ namespace BladeRift.SF4
             float maxAir = Mathf.Max(p1.y, p2.y);
             float aspect = Mathf.Clamp(MainCamera.aspect, 1.25f, 2.35f);
             float halfTanV = Mathf.Tan(BaseFov * 0.5f * Mathf.Deg2Rad);
-            float minZForAspect = (sep * 0.5f + 1.38f) / Mathf.Max(0.32f, halfTanV * aspect);
-            float baseZ = 5.05f + Mathf.Max(0f, sep - 1.3f) * 0.34f + maxAir * 0.95f - smoothedLethalTension * 0.24f;
-            // Keep the tip of Wu's vertical guard in the live battle frame.
-            // Use a stable margin for the bout to avoid zooming on every parry.
+            bool court = frameLeft != null && frameRight != null && frameLeft.UseCourtGuard &&
+                !introActive && !koCinematicActive && !ultimateOrbitActive && !executionCinematicActive &&
+                !standoffCameraActive && koExitBlendRemaining <= 0f;
             bool longGuard = h1 == HeroId.WuYong || h2 == HeroId.WuYong;
+            float baseZ = 5.05f + Mathf.Max(0f, sep - 1.3f) * .34f + maxAir * .95f - smoothedLethalTension * .24f;
             if (longGuard) baseZ = Mathf.Max(baseZ, 5.62f + maxAir * .95f);
-            float targetZ = Mathf.Clamp(Mathf.Max(baseZ, minZForAspect), 4.45f, 10.6f);
-            smoothedCamZ = Mathf.Lerp(smoothedCamZ, targetZ, 1f - Mathf.Exp(-(targetZ > smoothedCamZ ? 12f : 6f) * dt));
-            Vector3 battleLook = new Vector3((p1.x + p2.x) * 0.5f, (longGuard ? 1.30f : 1.04f) + maxAir * 0.52f, 0f);
+            float margin = 1.38f;
+            float ceiling = 0f;
+            if (court)
+            {
+                // Keep close exchanges large on both wide phones and 16:9.
+                // Distance between roots, rather than a fixed device width,
+                // drives the pullback as the duel opens up.
+                margin = 1.14f;
+                baseZ = 4.32f + Mathf.Max(0f, sep - 2.7f) * .27f + maxAir * .98f
+                    - smoothedLethalTension * .12f;
+                ceiling = Mathf.Max(BladeCeiling(frameLeft, halfTanV), BladeCeiling(frameRight, halfTanV));
+                baseZ = Mathf.Max(baseZ, (ceiling + .11f) / (1.81f * halfTanV));
+            }
+
+            float minZForAspect = (sep * .5f + margin) / Mathf.Max(.32f, halfTanV * aspect);
+            float targetZ = Mathf.Clamp(Mathf.Max(baseZ, minZForAspect), court ? 4.2f : 4.45f, 10.6f);
+            float speed = targetZ > smoothedCamZ ? (court ? 16f : 12f) : (court ? 4.5f : 6f);
+            smoothedCamZ = Mathf.Lerp(smoothedCamZ, targetZ, 1f - Mathf.Exp(-speed * dt));
+            float lookY = (longGuard ? 1.30f : 1.04f) + maxAir * .52f;
+            if (court)
+            {
+                // Leave a strip of ground below the fighters and handle a
+                // sudden upward arc by tilting a little before zoom catches up.
+                float halfHeight = halfTanV * smoothedCamZ;
+                lookY = Mathf.Min(.818f * halfHeight, 1.47f + maxAir * .52f);
+                lookY = Mathf.Max(lookY, Mathf.Min(.87f * halfHeight, ceiling + .07f - halfHeight));
+            }
+            Vector3 battleLook = new Vector3((p1.x + p2.x) * .5f, lookY, 0f);
             smoothedFocus = Vector3.Lerp(smoothedFocus, battleLook, 1f - Mathf.Exp(-11f * dt));
-            // Ghost of Tsushima heroic low-angle subtle 3/4 parallax: camera lags slightly in X (`0.86x`) & sits lower (`1.00m`) so warriors tower against the horizon!
-            Vector3 battlePos = new Vector3(smoothedFocus.x * 0.86f, 1.00f + (smoothedCamZ - 5.05f) * 0.07f + maxAir * 0.48f, -smoothedCamZ);
+            if (court) smoothedFocus.y = Mathf.Max(smoothedFocus.y, lookY);
+            Vector3 battlePos = new Vector3(smoothedFocus.x * .86f, 1f + (smoothedCamZ - 5.05f) * .07f + maxAir * .48f, -smoothedCamZ);
 
             Vector3 camPos = battlePos;
             Vector3 lookAt = smoothedFocus;
@@ -1087,11 +1169,14 @@ namespace BladeRift.SF4
                 MainCamera.transform.Rotate(0f, 0f, totalRoll, Space.Self);
             }
             MainCamera.fieldOfView = Mathf.Clamp(fov, 25f, 44f);
+            frameCourt = court;
+            trackedPosition = camPos;
             SetDepthOfFieldForCameraDistance(Vector3.Distance(camPos, lookAt));
         }
 
         private void OnDestroy()
         {
+            RenderPipelineManager.beginCameraRendering -= ProtectFinalPose;
             Shader.SetGlobalFloat(FighterExposureProp, 0f);
             Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
             if (postVolume != null && postVolume.sharedProfile != null)

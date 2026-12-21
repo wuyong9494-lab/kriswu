@@ -11,7 +11,7 @@ namespace BladeRift.SF4
 {
     /// <summary>
     /// Scene bootstrapper for the Unity URP SF4-parity combat engine:
-    /// - Locked 60fps Apple Metal mobile configuration (dynamic <=864p renderScale, single KeySun directional light
+    /// - Locked 60fps Apple Metal mobile configuration (tiered render scale, single KeySun directional light
     ///   paired with zero-cost analytical 3-point Fill/Rim in SF4_HeroPBR, HDR Cubemap IBL, ACES + fast Kawase Bloom).
     /// - Loads stage GLBs, hero GLBs, alternate Shadow Beast GLB, and 3D hero signature props via glTFast
     ///   with proper GltfImport disposal, static SkinnedMeshRenderer bounds (updateWhenOffscreen=false),
@@ -113,12 +113,14 @@ namespace BladeRift.SF4
                 int sh = Mathf.Max(1, Mathf.Min(Screen.width, Screen.height));
                 float tierTargetH = activeGraphicsTier switch
                 {
-                    3 => 820f,
-                    2 => 750f,
+                    3 => 940f,
+                    2 => 810f,
                     1 => 660f,
                     _ => 580f
                 };
-                float targetH = tvCast60Mode ? 840f : (thermalThrottled ? Mathf.Min(tierTargetH, 660f) : tierTargetH);
+                // Preserve the 120 Hz fill budget. Heat always takes priority.
+                if (Application.targetFrameRate > 60) tierTargetH = Mathf.Min(tierTargetH, 820f);
+                float targetH = thermalThrottled ? Mathf.Min(tierTargetH, 660f) : tvCast60Mode ? 840f : tierTargetH;
                 urpAsset.renderScale = Mathf.Clamp(targetH / sh, 0.54f, 0.92f);
                 urpAsset.msaaSampleCount = activeGraphicsTier >= 2 ? 2 : 1;
                 urpAsset.shadowDistance = activeGraphicsTier >= 2 ? 16f : 12f;
@@ -358,6 +360,12 @@ namespace BladeRift.SF4
         public static void ApplyTsushimaStageLighting(StageThemeId theme, Light sun, Camera cam)
         {
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            if (sun != null)
+            {
+                RenderSettings.sun = sun;
+                sun.shadowBias = .025f;
+                sun.shadowNormalBias = .32f;
+            }
             switch (theme)
             {
                 case StageThemeId.BambooShrine:
@@ -429,6 +437,29 @@ namespace BladeRift.SF4
             DynamicGI.UpdateEnvironment();
         }
 
+        // Share caster exclusions with the in-engine camera tests. Large backdrop
+        // meshes must not shade the entire floor plane or the fighters' faces.
+        public static void ConfigureStageShadows(Transform parent)
+        {
+            foreach (Renderer r in parent.GetComponentsInChildren<Renderer>(true))
+            {
+                string rn = r.name.ToLowerInvariant();
+                // Prevent overhead arches/roofs/canopies/trees from blanketing the fighting lane in pitch-black shadow!
+                bool disableCastShadow = rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember")
+                    || rn.Contains("lantern") || rn.Contains("floor") || rn.Contains("flagstone")
+                    || rn.Contains("terrain") || rn.Contains("midground") || rn.Contains("snow")
+                    || rn.Contains("arch") || rn.Contains("roof") || rn.Contains("beam")
+                    || rn.Contains("canopy") || rn.Contains("foliage") || rn.Contains("leaf")
+                    || rn.Contains("maple") || rn.Contains("torii") || rn.Contains("bamboo")
+                    || rn.Contains("tree") || rn.Contains("ruin") || rn.Contains("wall");
+                r.shadowCastingMode = disableCastShadow ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                if (rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern"))
+                {
+                    r.receiveShadows = false;
+                }
+            }
+        }
+
         private void ApplyStageLightingPreset(StageThemeId theme)
         {
             ApplyTsushimaStageLighting(theme, keySunLight, mainCamera);
@@ -498,23 +529,7 @@ namespace BladeRift.SF4
                     parent.position = new Vector3(-5.0f, 0f, 0f);
                     parent.rotation = Quaternion.Euler(0f, 180f, 0f);
 
-                    foreach (Renderer r in parent.GetComponentsInChildren<Renderer>(true))
-                    {
-                        string rn = r.name.ToLowerInvariant();
-                        // Prevent overhead arches/roofs/canopies/trees from blanketing the fighting lane in pitch-black shadow!
-                        bool disableCastShadow = rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember")
-                            || rn.Contains("lantern") || rn.Contains("floor") || rn.Contains("flagstone")
-                            || rn.Contains("terrain") || rn.Contains("midground") || rn.Contains("snow")
-                            || rn.Contains("arch") || rn.Contains("roof") || rn.Contains("beam")
-                            || rn.Contains("canopy") || rn.Contains("foliage") || rn.Contains("leaf")
-                            || rn.Contains("maple") || rn.Contains("torii") || rn.Contains("bamboo")
-                            || rn.Contains("tree") || rn.Contains("ruin") || rn.Contains("wall");
-                        r.shadowCastingMode = disableCastShadow ? ShadowCastingMode.Off : ShadowCastingMode.On;
-                        if (rn.Contains("sky") || rn.Contains("panorama") || rn.Contains("ember") || rn.Contains("lantern"))
-                        {
-                            r.receiveShadows = false;
-                        }
-                    }
+                    ConfigureStageShadows(parent);
                     return;
                 }
                 gltf.Dispose();

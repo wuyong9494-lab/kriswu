@@ -163,13 +163,16 @@ namespace BladeRift.SF4
             bool isWeapon = lower.Contains("wpn") || lower.Contains("staff") || lower.Contains("pillar");
             bool isCloak = lower.Contains("cloak") || lower.Contains("tie");
             bool isEmperorCloak = isPacked && lower.Contains("emperor_cloak");
+            bool isBodyAtlas = isHero && hasMRTex && (lower.StartsWith("flame_") || lower.StartsWith("body_"));
             if (isPacked)
             {
-                float metalMax = isWeapon ? 0.30f : (lower.Contains("legion") && !isCloak ? 0.32f : 0.38f);
+                // A blade is only a few pixels wide at combat distance. Preserve
+                // the smoothness pattern, but avoid subpixel mirror highlights.
+                float metalMax = isWeapon ? 0.36f : 0.40f;
                 mat.SetVector(LobbySurfaceId, new Vector4(isBeast ? 2f : 1f,
-                    isWeapon ? 0.12f : 0.14f, metalMax, isCloak ? 1f : 0f));
+                    isWeapon ? 0.24f : 0.27f, metalMax, isCloak ? 1f : 0f));
             }
-            else if (isHero && hasMRTex && (lower.StartsWith("flame_") || lower.StartsWith("body_")))
+            else if (isBodyAtlas)
             {
                 mat.SetVector(LobbySurfaceId, new Vector4(-1f, 0f, 0f, 0f));
             }
@@ -240,8 +243,12 @@ namespace BladeRift.SF4
                     appliedST = true;
                     mat.SetFloat(HasNormalMapId, 1f);
                     float normalScale = gltfMaterial.NormalTexture.scale;
-                    if (isPacked)
-                        normalScale = Mathf.Max(normalScale, isWeapon ? 1.28f : (isCloak ? 1.06f : 1.22f));
+                    // The shipped atlases already carry high-contrast relief.
+                    // Keep cloth, portraits and glove detail at their authored scale.
+                    if (!isHero)
+                        normalScale = Mathf.Min(normalScale, 1f);
+                    else if ((isBodyAtlas && metallic > 0.05f) || (isPacked && !isCloak && !isBeast))
+                        normalScale = Mathf.Min(normalScale, isWeapon ? 0.85f : 0.90f);
                     mat.SetFloat(BumpScaleId, Mathf.Clamp(normalScale, 0.1f, 2.2f));
                     if (isHero && (lower.Contains("monkey_king_staff") || lower.Contains("legion_king_cloak")
                         || lower.Contains("tripo_mat_2d054047")))
@@ -276,7 +283,11 @@ namespace BladeRift.SF4
             }
             else if (hasEmissiveColor)
             {
-                float boost = isFireOrLantern ? 1.65f : (isMonkeyPillar ? 0.55f : 0.90f);
+                // glTFast 6.6 does not expose KHR_materials_emissive_strength.
+                // Sanctuary's untextured brazier declares 2.0; other stages
+                // use the default 1.0. Keep the separate character effect scale.
+                float boost = !isHero ? (lower == "mat_brazierember" ? 2f : 1f)
+                    : isFireOrLantern ? 1.65f : (isMonkeyPillar ? 0.55f : 0.90f);
                 mat.SetVector(EmissionColorId, new Vector4(emissive.r * boost, emissive.g * boost, emissive.b * boost, 1f));
             }
             else
@@ -316,7 +327,7 @@ namespace BladeRift.SF4
                 mat.SetFloat(SkinWrapId, isSkin ? 0.34f : 0.0f);
                 // Let glints follow the normal map; don't bake grey lines into dark metal.
                 mat.SetFloat(EdgeWearId, isSkin ? 0.0f : 0.08f);
-                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.20f);
+                mat.SetFloat(AnisoId, isSkin ? 0.0f : isWeapon ? 0.15f : 0.10f);
                 mat.SetFloat(RimIntensityId, isSkin ? 0.02f : (isBeast ? 0.22f : 0.16f));
             }
             else

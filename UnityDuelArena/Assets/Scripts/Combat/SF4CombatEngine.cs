@@ -785,6 +785,7 @@ if (modernSpTTL > 0) modernSpTTL--;
             stances20Initialized = false; visualRigs20[0].Dispose(); visualRigs20[1].Dispose();
             fighters = new[] { p1, p2 };
             hitFeel = director;
+            hitFeel?.SetFighterFraming(p1, p2);
             vfxPool = pool;
             stageAtmosphere = atmosphere;
             propsDirector = props;

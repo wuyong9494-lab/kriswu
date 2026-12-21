@@ -2680,39 +2680,6 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float baseYaw = Facing >= 0f ? 90f : -90f;
             transform.rotation = Quaternion.Euler(0f, baseYaw + facingYawOffsetDeg + (IsGrappleVictim ? grappleYawOffset : 0f), 0f);
 
-            // Grounded contact shadow: wide soft torso ambient occlusion + DUAL per-foot tight dark AO discs directly under left & right soles!
-            if (contactShadowDisc != null && contactShadowDisc.gameObject.activeSelf)
-            {
-                float alt = Mathf.Max(0f, transform.position.y);
-                float footCenterX = transform.position.x;
-                float footSpread = 0.55f;
-                if (soleLeftMarker != null && soleRightMarker != null && alt < 0.35f)
-                {
-                    footCenterX = (soleLeftMarker.position.x + soleRightMarker.position.x) * 0.5f;
-                    footSpread = Mathf.Abs(soleLeftMarker.position.x - soleRightMarker.position.x);
-                }
-                contactShadowDisc.position = new Vector3(footCenterX, 0.015f, transform.position.z);
-                float baseSc = Mathf.Lerp(1.22f, 0.56f, Mathf.Clamp01(alt / 2.6f));
-                float widthSc = baseSc * Mathf.Clamp(0.84f + footSpread * 0.42f, 0.88f, 1.36f);
-                contactShadowDisc.localScale = new Vector3(widthSc, baseSc * 0.78f, 1f);
-            }
-            if (contactShadowLeftFoot != null && contactShadowLeftFoot.gameObject.activeSelf)
-            {
-                Vector3 lf = soleLeftMarker != null ? soleLeftMarker.position : (transform.position + new Vector3(-0.18f, 0f, 0f));
-                float lfAlt = Mathf.Max(0f, lf.y);
-                contactShadowLeftFoot.position = new Vector3(lf.x, 0.019f, lf.z);
-                float lfSc = Mathf.Lerp(0.42f, 0.14f, Mathf.Clamp01(lfAlt / 0.85f));
-                contactShadowLeftFoot.localScale = new Vector3(lfSc * 1.18f, lfSc, 1f);
-            }
-            if (contactShadowRightFoot != null && contactShadowRightFoot.gameObject.activeSelf)
-            {
-                Vector3 rf = soleRightMarker != null ? soleRightMarker.position : (transform.position + new Vector3(0.18f, 0f, 0f));
-                float rfAlt = Mathf.Max(0f, rf.y);
-                contactShadowRightFoot.position = new Vector3(rf.x, 0.019f, rf.z);
-                float rfSc = Mathf.Lerp(0.42f, 0.14f, Mathf.Clamp01(rfAlt / 0.85f));
-                contactShadowRightFoot.localScale = new Vector3(rfSc * 1.18f, rfSc, 1f);
-            }
-
             // Only advance Unity's automatic Animation playback for looping locomotion clips (idle/walk/backstep/victory).
             // Combat attacks, stun, knockdown, defeat, grapple, jump, perch, and intro are driven explicitly!
             bool drivenExplicitly = introPoseActive
@@ -3686,6 +3653,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 UseCourtGuard && CurrentMove == MoveId.None && !isDownOrDefeated && !IsGrappleVictim && DizzyTicks == 0 &&
                 (CatchTicks > 0 || IsGuarding || RiposteWindowTicks >= SF4CourtTempo.ReplyTicks - 2));
 
+            // Use the final pose, including room offset and planted foot IK.
+            UpdateContactShadows();
+
             // 6b. Post-pose combat 3D Weapon Blade Ribbon Trail (exact world-space blade tip after ground-clamp & recoil!)
             if (pendingCombatTrailStep && bladeTrail != null && !(introPoseActive && introTrailEnabled))
             {
@@ -4272,6 +4242,44 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (bone == null || Mathf.Abs(angleDeg) < 0.05f || worldAxis.sqrMagnitude < 1e-5f) return;
             Quaternion qDelta = Quaternion.AngleAxis(angleDeg, worldAxis.normalized);
             bone.rotation = qDelta * bone.rotation;
+        }
+
+        private void UpdateContactShadows()
+        {
+            // Grounded contact shadow: wide soft torso ambient occlusion + DUAL per-foot tight dark AO discs directly under left & right soles!
+            if (contactShadowDisc != null && contactShadowDisc.gameObject.activeSelf)
+            {
+                float alt = Mathf.Max(0f, transform.position.y);
+                float footCenterX = transform.position.x + roomX;
+                float footCenterZ = transform.position.z;
+                float footSpread = 0.55f;
+                if (soleLeftMarker != null && soleRightMarker != null && alt < 0.35f)
+                {
+                    footCenterX = (soleLeftMarker.position.x + soleRightMarker.position.x) * 0.5f;
+                    footCenterZ = Mathf.Lerp(footCenterZ, (soleLeftMarker.position.z + soleRightMarker.position.z) * .5f, .7f);
+                    footSpread = Mathf.Abs(soleLeftMarker.position.x - soleRightMarker.position.x);
+                }
+                contactShadowDisc.position = new Vector3(footCenterX, 0.015f, footCenterZ);
+                float baseSc = Mathf.Lerp(1.22f, 0.56f, Mathf.Clamp01(alt / 2.6f));
+                float widthSc = baseSc * Mathf.Clamp(0.84f + footSpread * 0.42f, 0.88f, 1.36f);
+                contactShadowDisc.localScale = new Vector3(widthSc, baseSc * 0.78f, 1f);
+            }
+            if (contactShadowLeftFoot != null && contactShadowLeftFoot.gameObject.activeSelf)
+            {
+                Vector3 lf = soleLeftMarker != null ? soleLeftMarker.position : (transform.position + new Vector3(-0.18f, 0f, 0f));
+                float lfAlt = Mathf.Max(0f, lf.y);
+                contactShadowLeftFoot.position = new Vector3(lf.x, 0.019f, lf.z);
+                float lfSc = Mathf.Lerp(.41f, 0f, Mathf.Clamp01(lfAlt / .48f));
+                contactShadowLeftFoot.localScale = new Vector3(lfSc * 1.18f, lfSc, 1f);
+            }
+            if (contactShadowRightFoot != null && contactShadowRightFoot.gameObject.activeSelf)
+            {
+                Vector3 rf = soleRightMarker != null ? soleRightMarker.position : (transform.position + new Vector3(0.18f, 0f, 0f));
+                float rfAlt = Mathf.Max(0f, rf.y);
+                contactShadowRightFoot.position = new Vector3(rf.x, 0.019f, rf.z);
+                float rfSc = Mathf.Lerp(.41f, 0f, Mathf.Clamp01(rfAlt / .48f));
+                contactShadowRightFoot.localScale = new Vector3(rfSc * 1.18f, rfSc, 1f);
+            }
         }
 
         private void BuildContactShadowDisc()

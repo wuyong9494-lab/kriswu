@@ -207,7 +207,10 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
             half4 frag(Varyings IN, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target
             {
-                half4 albedoTex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv) * (half4)_BaseColor;
+                // Stage meshes are authored behind the z=0 fighting lane. Bias
+                // their mip level with world depth so a dolly never changes focus.
+                half backdrop = (half)smoothstep(1.15, 5.8, IN.positionWS.z) * step(0.5h, (half)_IsStage);
+                half4 albedoTex = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv, backdrop * 1.15h) * (half4)_BaseColor;
                 albedoTex.rgb *= IN.tint;
                 // Compile-time _ALPHATEST_ON preserves Apple Metal TBDR Hardware Early-Z (HSR) on 100% of opaque pixels!
                 #ifdef _ALPHATEST_ON
@@ -233,7 +236,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 geoN = (half3)SafeNormalize(lerp(vfaceN, geoN, preserveOutward));
 
                 // Always sample normal map & compute screen-space derivatives outside divergent control flow (Metal safety!)
-                half3 rawN = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, IN.uv).rgb * 2.0h - 1.0h;
+                half3 rawN = SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, IN.uv, backdrop * 1.4h).rgb * 2.0h - 1.0h;
                 rawN.y *= (half)_NormalYSign;
                 rawN.xy *= (half)_BumpScale;
                 rawN.z = max(0.05h, rawN.z);
@@ -311,7 +314,13 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Unconditional screen-space derivatives (NEVER inside a pixel-varying branch!)
                 half3 dNdx = ddx(N);
                 half3 dNdy = ddy(N);
-                half curvature = saturate((length(dNdx) + length(dNdy)) * 3.2h);
+                // Specular antialiasing in roughness^4 space. Keep large
+                // highlights on smooth plates, damp subpixel normal variance.
+                half variance = min(.055h, .17h * (dot(dNdx,dNdx) + dot(dNdy,dNdy)));
+                half perceptual = 1.0h - smoothness;
+                half alpha = perceptual * perceptual;
+                smoothness = 1.0h - sqrt(sqrt(min(1.0h, alpha * alpha + variance)));
+                half curvature = saturate((length(dNdx) + length(dNdy)) * 1.65h);
                 half edgeWear = curvature * metalMask * (half)_EdgeWearStrength * ao;
                 half3 albedo = albedoTex.rgb * lerp(1.0h, 0.76h, wetPatch * 0.58h) + edgeWear * half3(0.14h, 0.16h, 0.19h);
 
@@ -373,7 +382,10 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half3 fillDir = (half3)SafeNormalize(float3(-mainLight.direction.x, 0.32, -0.55));
                 half fillNdl = saturate(dot(N, fillDir));
                 half3 coolSkyFill = lerp(half3(0.18h, 0.23h, 0.32h), (half3)unity_AmbientSky.rgb * 0.95h, 0.65h);
-                half3 fillBounce = albedo * (1.0h - metallic * 0.55h) * coolSkyFill * fillNdl * 0.16h * effHeroAO * isHeroMask;
+                // Broad overcast bounce on the unlit side. Preserve the hue
+                // of the cloth instead of adding a flat grey shadow floor.
+                half3 fillBounce = albedo * (1.0h - metallic * .40h) * coolSkyFill *
+                    (.18h + .62h * fillNdl) * effHeroAO * isHeroMask;
                 lit.rgb += fillBounce * lerp(1.0h, 0.42h, saturate((half)_SF4GlobalShadowWorld));
 
                 // Sculpted Ghost of Tsushima Skin SSS: warm reddish subsurface glow strictly along the shadowed light terminator!
@@ -418,7 +430,9 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 // Natural sun/moon rim silhouette in normal combat; electric blazing edge ONLY in Shadow World / Shadow Arts!
                 half rimPow = max(1.2h, (half)_RimPower);
-                half fresnel = pow(fresnelBase, rimPow);
+                // Cloth rims follow the broad shape, not each bump texel.
+                half rimBase = lerp(fresnelBase, 1.0h - saturate(dot(geoN,V)), .68h * isHeroMask);
+                half fresnel = pow(max(1e-4h,rimBase), rimPow);
                 half skinRimCap = lerp(1.0h, 0.14h, isSkinMask) * (1.0h - isHairMask * 0.82h);
                 half3 cappedRimCol = min((half3)_RimColor.rgb, half3(3.2h, 3.2h, 3.2h));
                 half sunBackBias = lerp(0.45h, 1.15h, saturate(dot(N, (half3)mainLight.direction) * 0.5h + 0.5h));
@@ -428,15 +442,15 @@ Shader "BladeRift/URP/SF4_HeroPBR"
 
                 // Sculpted Fresnel Rim-Only impact & guard flash: preserves armor plate grooves & filigree (zero chalky blowout!)
                 half3 cappedFlashCol = min((half3)_ImpactFlashColor.rgb, half3(1.95h, 1.95h, 1.95h));
-                half flashRim = pow(fresnelBase, 2.4h);
-                lit.rgb += cappedFlashCol * (0.04h + 0.72h * flashRim) * ((half)_ImpactFlash * 0.72h * lerp(1.0h, 0.18h, isSkinMask));
+                half flashRim = pow(max(1e-4h,rimBase), 2.4h);
+                lit.rgb += cappedFlashCol * (.015h + .40h * flashRim) * ((half)_ImpactFlash * 0.72h * lerp(1.0h, 0.18h, isSkinMask));
 
                 // Localized contact burn at the exact strike point (0.45m radial falloff, decays with w)
                 float3 impDelta = IN.positionWS - _ImpactLocalPos.xyz;
                 half impFall = (half)saturate(1.0 - dot(impDelta, impDelta) * 4.938);
                 impFall *= impFall;
                 half impW = (half)saturate(_ImpactLocalPos.w);
-                lit.rgb += cappedFlashCol * impFall * impW * (0.85h + 0.95h * fresnel) * lerp(1.0h, 0.40h, isSkinMask);
+                lit.rgb += cappedFlashCol * impFall * impW * (.65h + .76h * fresnel) * lerp(1.0h, 0.40h, isSkinMask);
 
                 // Dedicated weapon-only emissive glow (Iaido charge heat, parry silver glint, low-guard crimson pulse, Shadow blade blaze)
                 half weaponGlow = max(0.0h, (half)_WeaponGlow);
@@ -453,15 +467,17 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 lit.rgb += veinCol * veinCrest * veinBreath * veinAmp * (0.55h + 0.85h * fresnel);
 
                 // Single unified Tsushima Height-Exponential Atmospheric Perspective Haze + Sun Mie Scatter (no double-fog pass!)
-                float camDist = length(_WorldSpaceCameraPos - IN.positionWS);
-                float depthPastArena = max(0.0, camDist - 6.4);
+                float depthPastArena = max(0.0, IN.positionWS.z - 1.15);
                 float heightAtten = exp(-max(0.0, IN.positionWS.y + 0.10) * 0.22);
                 half aerialMist = (half)saturate((1.0 - exp(-depthPastArena * 0.115)) * (0.58 + 0.42 * heightAtten));
                 half sunAlign = pow(max(1e-4h, saturate(dot(-V, (half3)mainLight.direction))), 5.0h);
                 half3 hazeCol = lerp((half3)unity_FogColor.rgb * 1.35h, (half3)mainLight.color * 0.68h, sunAlign * 0.56h);
                 hazeCol = lerp(hazeCol, half3(0.03h, 0.07h, 0.14h), stageShadowDim * 0.88h);
                 // A wider camera must not wash out skin and armor in the playable lane.
-                lit.rgb = lerp(lit.rgb, hazeCol, aerialMist * 0.70h * (1.0h - (half)_UseLobbyLook));
+                half depthMask = (half)backdrop * nonEmissiveMask;
+                half wallLuma = dot(lit.rgb, half3(.2126h,.7152h,.0722h));
+                lit.rgb = lerp(lit.rgb, wallLuma.xxx, .24h * depthMask);
+                lit.rgb = lerp(lit.rgb, hazeCol, saturate(aerialMist * .73h + .085h) * depthMask);
 
                 // ABD Signature Pillar B: Kurosawa Sumi-e Rice-Paper & Vermilion Ink Flash (`水墨朱砂一闪`)
                 // Transforms deflects, guard-breaks & deathblows into stark high-contrast monochrome woodblock + vermilion edge!
