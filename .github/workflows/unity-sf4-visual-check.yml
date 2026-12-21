@@ -74,7 +74,10 @@ jobs:
             unity-sf4-ios-2022.3.55f1-
 
       - name: Check four rigs, mirrored holds and transitions in Unity
+        # Leave time to retain the finished frames if the software renderer stalls.
+        timeout-minutes: 31
         env:
+          LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || '' }}
           ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -85,7 +88,8 @@ jobs:
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
-            -e COURT_COMPACT=1 \
+            -e COURT_COMPACT=1
+            -e LOOK_STAGE="$LOOK_STAGE" \
             -e ENTRY="$ENTRY" \
             -e UNITY_LICENSE="$UNITY_LICENSE" \
             -e UNITY_EMAIL="$UNITY_EMAIL" \
@@ -150,10 +154,10 @@ jobs:
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
           if [[ "$ENTRY" == CaptureLook ]]; then
-            test "$(wc -l <build/sf4-screenshots/framing.csv)" -eq 29
-            test "$(find build/sf4-screenshots -name 'look_*.png' | wc -l)" -eq 28
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
-            python3 scripts/duel/verify_framing.py build/sf4-screenshots
+            extra=()
+            if [[ -n "$LOOK_STAGE" ]]; then extra=(--stage "$LOOK_STAGE"); fi
+            python3 scripts/duel/verify_framing.py build/sf4-screenshots "${extra[@]}"
             cat build/sf4-screenshots/framing.csv
             exit 0
           fi

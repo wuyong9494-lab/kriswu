@@ -78,6 +78,8 @@ namespace BladeRift.SF4.Editor
 
             void Take(StageThemeId theme,HeroId hero,HeroId enemy,int width,int height)
             {
+                string selected = Environment.GetEnvironmentVariable("LOOK_STAGE");
+                if (!string.IsNullOrEmpty(selected) && selected != theme.ToString()) return;
                 using var h=new TestHarness(hero,enemy,assets,withAtmosphere:true);
                 var cam=h.Cam;
                 var f=h.P1;
@@ -140,6 +142,7 @@ namespace BladeRift.SF4.Editor
                     f.SampleCrossing(out _,out var tip);
                     report.WriteLine(string.Join(",",theme,hero,side,shot,width,height,Project(f.transform.position),
                         Project(f.HeadTransform.position),Project(tip),Project(g.HeadTransform.position),CourtNumber(cam.transform.position.z)));
+                    report.Flush();
                 }
                 try
                 {

@@ -28,10 +28,10 @@ def top_gap(path):
     return max((len(list(group)) for dark, group in spans if dark), default=0) / 256
 
 
-def check_look(base, sky, errors):
+def check_look(base, sky, errors, stages):
     sample = rows(base, "framing.csv")
     expected = set()
-    for stage in STAGES:
+    for stage in stages:
         for side in (1, -1):
             poses = ["stance", "guard"]
             if stage in ("Sanctuary", "BambooShrine"):
@@ -62,7 +62,7 @@ def check_look(base, sky, errors):
                 errors.append(f"Inspect sky in {name}: dark span {band:.1%}")
     if expected - seen:
         errors.append(f"Missing {sorted(expected - seen)}")
-    print(f"Stage frames {len(seen)} across {len(STAGES)} stages")
+    print(f"Stage frames {len(seen)} across {len(stages)} stages")
     if top:
         print(f"Widest uninterrupted dark band at Sanctuary top {max(top):.1%}")
 
@@ -111,12 +111,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--sky",action="store_true",help="Inspect Sanctuary sky with ImageMagick 7")
+    parser.add_argument("--stage", choices=sorted(STAGES), help="Verify a single explicitly selected stage")
     args = parser.parse_args()
     errors = []
     if (args.folder / "framing.csv").exists():
-        check_look(args.folder, args.sky, errors)
-    elif args.sky:
-        errors.append("Missing framing.csv for sky check")
+        check_look(args.folder, args.sky, errors, {args.stage} if args.stage else STAGES)
+    elif args.sky or args.stage:
+        errors.append("Missing framing.csv for stage check")
     if (args.folder / "ward.csv").exists():
         check_traces(args.folder, errors)
     elif not (args.folder / "framing.csv").exists():
