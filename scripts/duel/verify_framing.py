@@ -115,7 +115,15 @@ def main():
     args = parser.parse_args()
     errors = []
     if (args.folder / "framing.csv").exists():
-        check_look(args.folder, args.sky, errors, set(args.stage) if args.stage else STAGES)
+        stages = set(args.stage or STAGES)
+        check_look(args.folder, args.sky, errors, stages)
+        # Older and wake-only captures don't contain contact samples.
+        if (args.folder / "ground.csv").is_file():
+            if __package__:
+                from .verify_ground import verify
+            else:
+                from verify_ground import verify
+            verify(args.folder, stages)
     elif args.sky or args.stage:
         errors.append("Missing framing.csv for stage check")
     if (args.folder / "ward.csv").exists():

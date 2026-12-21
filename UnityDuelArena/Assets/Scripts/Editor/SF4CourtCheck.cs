@@ -222,8 +222,6 @@ namespace BladeRift.SF4.Editor
                         finally { Shader.SetGlobalVector("_DuelLaneBounce",lane); }
                     }
                     SaveCourtFrame(h,Path.Combine(dir,shot),target,pixels,count++==0 && !pair,true);
-                    if(ground!=null && (name=="stance" || name=="guard" || name=="rise"))
-                        SampleGround(side,name,-1,side==1 ? shot : "");
                     if (pair)
                     {
                         // Positions along the curved blade in the bound socket.
@@ -254,6 +252,8 @@ namespace BladeRift.SF4.Editor
                     report.WriteLine(string.Join(",",theme,hero,side,shot,width,height,Project(f.transform.position),
                         Project(f.HeadTransform.position),Project(tip),Project(g.HeadTransform.position),CourtNumber(cam.transform.position.z)));
                     report.Flush();
+                    if(ground!=null && (name=="stance" || name=="guard" || name=="rise"))
+                        SampleGround(side,name,-1,side==1 ? shot : "");
                 }
                 // Old brush, clean scene and live brush use one and the same
                 // mesh, camera and combat tick. Restore all renderer state even
@@ -319,8 +319,37 @@ namespace BladeRift.SF4.Editor
                     if(hit<0) throw new InvalidDataException($"No contact for {hero} facing {side}");
                     wake?.Flush();
                 }
+                void CaptureJumps()
+                {
+                    if (ground==null) return;
+                    foreach (int side in new[]{1,-1})
+                    {
+                        Begin(side,3.24f);
+                        bool rose=false,landed=false;
+                        for (int t=0;t<80;t++)
+                        {
+                            Step(new FighterInputState {vertical=t<2 ? 1 : 0},default);
+                            float y=f.transform.position.y;
+                            bool landing=rose && !landed && y<=.01f;
+                            if(y>.35f) rose=true;
+                            if(landing) landed=true;
+                            string file="";
+                            if(side==1 && hero==HeroId.WuYong && (t==2 || t==7 || t==18 || landing))
+                            {
+                                file=$"jump_{theme}_{t:00}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,file),target,pixels,false,false);
+                            }
+                            SampleGround(side,"jump",t,file);
+                        }
+                    }
+                    ground.Flush();
+                }
+                // No camera draws are needed for either jump on the bridge.
+                // Flush both traces before the expensive first software draw.
+                bool earlyJumps=theme==StageThemeId.FrostBridge;
                 try
                 {
+                    if (earlyJumps) CaptureJumps();
                     foreach(int side in new[]{1,-1})
                     {
                         Begin(side,3.24f);
@@ -343,30 +372,7 @@ namespace BladeRift.SF4.Editor
                     }
                     Strike(1);
                     if (reviewWake && hero==HeroId.WuYong) Strike(-1);
-                    if (ground!=null)
-                    {
-                        foreach (int side in new[]{1,-1})
-                        {
-                            Begin(side,3.24f);
-                            bool rose=false,landed=false;
-                            for (int t=0;t<80;t++)
-                            {
-                                Step(new FighterInputState {vertical=t<2 ? 1 : 0},default);
-                                float y=f.transform.position.y;
-                                bool landing=rose && !landed && y<=.01f;
-                                if(y>.35f) rose=true;
-                                if(landing) landed=true;
-                                string file="";
-                                if(side==1 && hero==HeroId.WuYong && (t==2 || t==7 || t==18 || landing))
-                                {
-                                    file=$"jump_{theme}_{t:00}.jpg";
-                                    SaveCourtFrame(h,Path.Combine(dir,file),target,pixels,false,false);
-                                }
-                                SampleGround(side,"jump",t,file);
-                            }
-                        }
-                        ground.Flush();
-                    }
+                    if (!earlyJumps) CaptureJumps();
                     report.Flush();
                 }
                 finally
