@@ -4324,6 +4324,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 cache.renderers.Add(r);
                 if (r is SkinnedMeshRenderer smr)
                 {
+                    // The imported Wu skin is already in the model's bind space.
+                    // Keep its render root stable when the animated pelvis turns.
+                    // No retargeting of the skeleton or of the combat sockets.
+                    if (wuDisplay != null && !isBeast)
+                        smr.rootBone = smr.transform;
                     smr.updateWhenOffscreen = false;
                     // Generous 3.8x3.6x3.8m local bounds prevent culling during leaps, perch, knockdowns, or Beast claw lunges!
                     smr.localBounds = new Bounds(new Vector3(0f, 1.1f, 0f), new Vector3(3.8f, 3.6f, 3.8f));

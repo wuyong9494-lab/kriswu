@@ -38,6 +38,7 @@ namespace BladeRift.SF4.Editor
                 if (sk.sharedMesh != null && sk.sharedMesh.vertexCount==1611 &&
                     (sk.name.IndexOf("Shogun",StringComparison.OrdinalIgnoreCase)>=0 || sk.sharedMesh.name.IndexOf("Shogun",StringComparison.OrdinalIgnoreCase)>=0)) steel=sk;
             if (steel==null) throw new InvalidDataException("Wu odachi skin missing");
+            Debug.Log($"[WuMotion] Skin {steel.name} {steel.rootBone?.name} scale={steel.transform.lossyScale} root={steel.rootBone?.lossyScale} joints={steel.bones[43].name}");
             var baked=new Mesh();
             var positions=new List<Vector3>(1611);
             var cam=h.Cam;
@@ -78,7 +79,6 @@ namespace BladeRift.SF4.Editor
                 foreach (string tag in cases)
                 foreach (int side in new[]{1,-1})
                 {
-                    if (tag!="charge" && tag!="idle" && tag!="combo") continue;
                     bool close=tag=="hitHigh"||tag.StartsWith("throw")||tag.StartsWith("kick")||tag=="wake";
                     float sep=tag.EndsWith("Miss")?6.4f:tag=="riposte"?1.33f:tag=="runIn"?2.15f:close?1.14f:tag=="ultimate"?1.65f:tag=="fierce"?1.55f:tag=="ranged"?2.35f:tag=="turn"?1.1f:
                         tag=="walk"||tag.StartsWith("dash")||tag.StartsWith("roll")||tag=="chargeCancel"?2.4f:1.43f;
@@ -164,7 +164,9 @@ namespace BladeRift.SF4.Editor
                         Vector3 back=weapon.TransformPoint(new Vector3(-.09945057f,-.00793788f,-1.00016011f));
                         steel.BakeMesh(baked,false);
                         baked.GetVertices(positions);
-                        Vector3 Vertex(int index)=>steel.transform.TransformPoint(positions[index]);
+                        // BakeMesh(false) leaves the model scale in the result.
+                        // Convert with a rigid frame to avoid applying scale twice.
+                        Vector3 Vertex(int index)=>steel.transform.position + steel.transform.rotation*positions[index];
                         Vector3 meshTip=Vertex(1126), meshCut=Vertex(1232), meshBack=Vertex(1143);
                         float bindError=Vector3.Distance(tip,meshTip);
                         float edgeError=Vector3.Distance(cut,meshCut);
@@ -190,7 +192,7 @@ namespace BladeRift.SF4.Editor
                             cam.targetTexture=rt;if(pics==0)cam.Render();cam.Render();RenderTexture.active=rt;
                             img.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);img.Apply(false);
                             File.WriteAllBytes(Path.Combine(dir,shot),img.EncodeToJPG(83));
-                            if (tag=="charge" && (tick==24||tick==60))
+                            if ((tag=="charge" && (tick==24||tick==60)) || (tag=="idle" && tick==24) || (tag=="ultimate" && tick==46))
                             {
                                 var list=new List<(SkinnedMeshRenderer r,Mesh m,GameObject go)>();
                                 foreach (var sk in f.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -198,7 +200,7 @@ namespace BladeRift.SF4.Editor
                                     if (!sk.enabled||!sk.gameObject.activeInHierarchy||sk.sharedMesh==null) continue;
                                     var copy=new Mesh(); sk.BakeMesh(copy,false);
                                     var go=new GameObject("SkinReadback");
-                                    go.transform.SetParent(sk.transform,false);
+                                    go.transform.SetPositionAndRotation(sk.transform.position,sk.transform.rotation);
                                     go.AddComponent<MeshFilter>().sharedMesh=copy;
                                     go.AddComponent<MeshRenderer>().sharedMaterials=sk.sharedMaterials;
                                     sk.enabled=false;

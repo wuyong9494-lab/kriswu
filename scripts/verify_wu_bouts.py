@@ -73,6 +73,9 @@ def check(path):
                     val = abs(float(r[name]))
                     require(val<=limit, name)
                     worst[name] = max(worst[name], val)
+                for key in ('edgeError','bindError'):
+                    worst[key] = max(worst[key],float(r[key]))
+                    require(float(r[key])<.001, 'skin/sword disagreement')
                 require(19<=float(r['flex'])<=100, 'elbow')
                 require(float(r['ty']) >= 0, 'below floor')
                 require(float(r['sy'])-float(r['ry'])<.9 or float(r['wy'])-float(r['sy'])<=.08
