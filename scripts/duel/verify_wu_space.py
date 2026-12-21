@@ -11,6 +11,35 @@ def rows(path):
         yield from csv.DictReader(f)
 
 
+def hand_coverage(path, side, data, errors):
+    """Depth samples from both fighters. A positive 2D grip gap can hide a buried hand."""
+    expected = {(name, t) for name, ticks in (("forward", (10, 13, 14, 24, 28)),
+                                             ("combo", (32, 35, 36, 45, 49))) for t in ticks}
+    if not path.is_file():
+        errors.append((side, "missing hand coverage"))
+        return
+    poses = {(r["test"], int(r["t"])): r for r in data}
+    for hand in rows(path):
+        key = hand["test"], int(hand["t"])
+        if key not in expected or key not in poses:
+            errors.append((side, key, "unexpected hand capture"))
+            continue
+        expected.remove(key)
+        total, visible, legs, enemy = (int(hand[k]) for k in ("total", "visible", "legs", "opponent"))
+        if (int(hand["hands"]) != 1 or total <= 0 or min(visible, legs, enemy) < 0 or
+                visible + legs + enemy > total):
+            errors.append((side, key, "invalid depth counts"))
+            continue
+        if not (hand["gripX"] == poses[key]["gripX"] and 0 <= float(hand["gripY"]) <= 360):
+            errors.append((side, key, "camera or pose mismatch"))
+        if key in (("forward", 14), ("combo", 36)):
+            print("WuYong", side, key, f"right glove visible {visible/total:.1%}, leg mask {legs/total:.1%}")
+            if visible * 4 < total or legs * 4 > total:
+                errors.append((side, key, "obscured glove on contact", visible, legs, total))
+    if expected:
+        errors.append((side, "missing hand samples", sorted(expected)))
+
+
 def audit(root):
     errors = []
     marks = {}
@@ -18,12 +47,15 @@ def audit(root):
         if arm["test"] in ("forward", "combo"):
             marks.setdefault((int(arm["side"]), arm["test"]), []).append(arm)
     count = 0
+    has_gloves = any(root.glob("glove_*.csv"))
     for side in (1, -1):
         table = root / f"space_{side}.csv"
         if not table.is_file():
             errors.append((side, "missing display trace"))
             continue
         data = list(rows(table))
+        if has_gloves or any(r["test"] == "combo" and float(r["stride"]) > .19 for r in data):
+            hand_coverage(root / f"glove_{side}.csv", side, data, errors)
         for key, move, hit in (("forward", 5, 14), ("combo", 2, 36)):
             group = side, key
             arm = marks.get(group, [])
