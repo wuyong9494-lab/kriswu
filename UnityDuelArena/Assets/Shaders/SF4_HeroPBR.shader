@@ -333,16 +333,6 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half rawSkinLuma = dot(col, half3(0.2126h, 0.7152h, 0.0722h));
                 half chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
                 half laneResponse = saturate((half)_DuelLaneBounce.w) * (1.0h - saturate((half)_SF4GlobalShadowWorld));
-                // Linear albedo on the sword flats falls below .02. Lift the
-                // specular reflectance of steel while preserving the brighter
-                // cutting edge, wrapping, gilded guard and baked recesses.
-                if (_BladeSteel > .5)
-                {
-                    half steel = metalMask * (1.0h - smoothstep(.015h, .065h, chroma)) * laneResponse;
-                    half polish = smoothstep(.025h, .20h, rawSkinLuma);
-                    half3 reflectance = half3(.145h, .166h, .19h) + .34h * polish;
-                    albedoTex.rgb = lerp(col, max(col, reflectance), steel);
-                }
                 half pureSkinMask = isSkinMask * smoothstep(0.07h, 0.22h, rawSkinLuma)
                     * smoothstep(0.08h, 0.30h, (col.r - col.b) * 3.8h) * (1.0h - smoothstep(0.68h, 0.90h, chroma));
                 half isHairMask = isSkinMask * (1.0h - smoothstep(0.07h, 0.24h, rawSkinLuma));
@@ -438,7 +428,27 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half shade = saturate(1.0h - 1.65h * dot(lit.rgb, half3(.2126h, .7152h, .0722h)));
                 half garment = laneResponse * (1.0h - isSkinMask) * isHeroMask * effHeroAO;
                 half3 archSky = half3(.19h, .245h, .32h);
-                fillBounce += (albedo * .48h + .020h * metalMask) * archSky * (softSide * shade * garment);
+                if (_BladeSteel > .5)
+                {
+                    // The atlas tangent runs along the tempered flats. Let the
+                    // upright grind catch sky light from the sides of the arch.
+                    // A low cut keeps its dark core against the open sky. Only
+                    // the polished bevel continues to reflect across the swing.
+                    half upright = smoothstep(.53h, .91h, abs(safeT.y));
+                    half bevel = smoothstep(.025h, .15h, rawSkinLuma);
+                    half steel = metalMask * (1.0h - smoothstep(.015h, .065h, chroma));
+                    half response = .29h * upright + (.21h + .16h * upright) * bevel;
+                    // Apply indirect light after the direct specular term.
+                    // Raising the atlas albedo also amplifies reflected sun
+                    // and erases the separation of the bevel in bright guards.
+                    half litSteel = dot(lit.rgb, half3(.2126h, .7152h, .0722h));
+                    half headroom = rcp(1.0h + 6.0h * max(0.0h, litSteel));
+                    fillBounce += archSky * (steel * garment * response * headroom);
+                }
+                else
+                {
+                    fillBounce += (albedo * .48h + .020h * metalMask) * archSky * (softSide * shade * garment);
+                }
                 lit.rgb += fillBounce * lerp(1.0h, 0.42h, saturate((half)_SF4GlobalShadowWorld));
 
                 // Sculpted Ghost of Tsushima Skin SSS: warm reddish subsurface glow strictly along the shadowed light terminator!
