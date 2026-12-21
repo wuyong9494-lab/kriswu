@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: blade-realtime-check-${{ github.ref }}
+  group: blade-ward-check-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -75,7 +75,7 @@ jobs:
 
       - name: Check four rigs, mirrored holds and transitions in Unity
         env:
-          ENTRY: ${{ contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || 'CaptureCourt' }}
+          ENTRY: ${{ contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -149,6 +149,10 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
+          if [[ "$ENTRY" != CaptureCollar ]]; then
+            python3 scripts/duel/verify_wu_ward.py build/sf4-screenshots/ward.csv
+          fi
+          if [[ "$ENTRY" == CaptureDefense ]]; then exit 0; fi
           test "$(wc -l <build/sf4-screenshots/collar.csv)" -eq 25
           if [[ "$ENTRY" == CaptureCollar ]]; then exit 0; fi
           test -s build/sf4-screenshots/court.csv

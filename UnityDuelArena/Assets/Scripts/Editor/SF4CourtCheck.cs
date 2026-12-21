@@ -59,10 +59,11 @@ namespace BladeRift.SF4.Editor
         private static string CourtPos(Vector3 v) =>
             CourtNumber(v.x) + "," + CourtNumber(v.y) + "," + CourtNumber(v.z);
 
+        public static void CaptureDefense() => RunCourtCapture(collarOnly:false,defenseOnly:true);
         public static void CaptureCollar() => RunCourtCapture(collarOnly: true);
         public static void CaptureCourt() => RunCourtCapture(collarOnly: false);
 
-        private static void RunCourtCapture(bool collarOnly)
+        private static void RunCourtCapture(bool collarOnly, bool defenseOnly=false)
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 throw new InvalidOperationException("Requires a rendering device.");
@@ -70,6 +71,11 @@ namespace BladeRift.SF4.Editor
             string assets = Path.GetFullPath("../App/Resources/DuelCharacters");
             string dir = Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(dir);
+            if (defenseOnly)
+            {
+                CaptureCourtHero(HeroId.WuYong,assets,dir,null,defenseOnly:true);
+                return;
+            }
             if (collarOnly)
             {
                 // Load the real arena pair, without decoding every other character
@@ -235,7 +241,7 @@ namespace BladeRift.SF4.Editor
             }
         }
 
-        private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false)
+        private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
             using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets);
@@ -305,6 +311,7 @@ namespace BladeRift.SF4.Editor
                     RecordCollar(h,dir,Begin,Step);
                     return;
                 }
+                if (!defenseOnly)
                 foreach (int side in new[] {1,-1})
                 foreach (string tag in new[] {"hold","guard","walk","rollF","rollB","low","repeat"})
                 {
@@ -374,6 +381,14 @@ namespace BladeRift.SF4.Editor
                 match.WriteLine("hero,side,test,gap,t,move,age,source,seconds,held,cooldown,bind,stun,guard,hp,otherhp,"+
                     "bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot,face,othermove,otherage,myguard,riposte,dizzy,"+
                     "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy");
+                using var armLog=hero==HeroId.WuYong ? new StreamWriter(Path.Combine(dir,"ward.csv"),false) : null;
+                armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot");
+                var skeleton=f.GetComponentsInChildren<Transform>(true);
+                Transform Bone(string name) => Array.Find(skeleton,x => x.name=="WuView_"+name+"_r");
+                var arm=Bone("arm");var fore=Bone("forearm");var hand=Bone("hand");
+                Quaternion previous=Quaternion.identity;
+                float Twist(Quaternion q)=>Mathf.DeltaAngle(0f,2f*Mathf.Atan2(q.y,q.w)*Mathf.Rad2Deg);
+                float Flex(Transform x)=>Vector3.Angle(Vector3.up, x.localRotation*Vector3.up);
                 var engine=h.Engine;
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
@@ -393,6 +408,16 @@ namespace BladeRift.SF4.Editor
                         f.SampleCrossing(out var b,out var tip);
                         g.SampleCrossing(out var ob,out var otip);
                         string path=photo?$"match_{hero}_{side}_{key}_{tick}.jpg":"";
+                        if(armLog!=null)
+                        {
+                            var rot=arm.localRotation;
+                            armLog.WriteLine(string.Join(",",side,key,tick,CourtNumber(Twist(rot)),
+                                CourtNumber(Twist(fore.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
+                                CourtNumber(tick==0?0:Quaternion.Angle(previous,rot)),
+                                CourtNumber((b.x-f.transform.position.x)*f.Facing), CourtNumber((tip.x-f.transform.position.x)*f.Facing),
+                                CourtNumber(tip.y),CourtNumber(b.y),engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,path));
+                            previous=rot;
+                        }
                         if(photo)Snapshot(path,q.weaponPressed||g.CurrentMove!=MoveId.None||
                             engine.DeflectsForTest>deflects||engine.CrossingsForTest>crossings);
                         match.WriteLine(string.Join(",",hero,side,key,CourtNumber(gap),tick,f.CurrentMove,f.MoveAge,
@@ -469,7 +494,7 @@ namespace BladeRift.SF4.Editor
                     foreach(float gap in new[]{1.30f,1.05f,1.55f,1.80f,2.05f,4f}) Exchange("cross",gap);
                     match.Flush();
                 }
-                if(hero==HeroId.WuYong) RecordCollar(h,dir,Begin,Step);
+                if(hero==HeroId.WuYong && !defenseOnly) RecordCollar(h,dir,Begin,Step);
             }
             finally
             {

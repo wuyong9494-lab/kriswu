@@ -59,6 +59,7 @@ namespace BladeRift.SF4
         public bool IsManualGuarding { get; set; }
         public bool IsCrouching { get; set; }
         public int CatchTicks { get; set; }
+        internal bool UseCourtGuard { get; set; }
         public int CatchCooldown { get; set; }
         public void SampleCrossing(out Vector3 from, out Vector3 to)
         {
@@ -352,9 +353,20 @@ namespace BladeRift.SF4
             // find the closest shoulder swing that clears the stone and keeps
             // the hand low on a descending carry. No changes to the grip,
             // elbow hinge, combat sockets, body root or the other arm.
-            public void CarryClearance(float dt, bool fastCounter)
+            public void CarryClearance(float dt, bool fastCounter, bool defending)
             {
                 if (arm == null || hand == null || blade == null || fore == null) return;
+                if (defending)
+                {
+                    // Fitted on the display skeleton against its existing sword socket.
+                    // 48 degree elbow flexion, 30 degree wrist bend. The authored
+                    // grip, left arm, root and logical strike markers remain intact.
+                    arm.localRotation = new Quaternion(.454425f,-.065594f,.159307f,.873966f);
+                    fore.localRotation = new Quaternion(.400660f,.228734f,.070044f,.884447f);
+                    hand.localRotation = new Quaternion(-.245031f,.322132f,.093192f,.909673f);
+                    if (sleeve != null) sleeve.localRotation = Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);
+                    if (cuff != null) cuff.localRotation = Quaternion.AngleAxis(.5f*(Twist(hand.localRotation)+25f),Vector3.up);
+                }
                 // Guard outcomes, airborne attacks and the ragdoll hand-off can
                 // skip normal clip blending. Limit only a discontinuous joint.
                 // Store local rotations so a flash step never twists the wrist.
@@ -3669,7 +3681,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 physicsRig.CaptureKinematicPose();
             }
 
-            if (!introPoseActive) wuDisplay?.CarryClearance(lastVisualDt, RiposteArmed && CurrentMove == MoveId.Heavy);
+            if (!introPoseActive) wuDisplay?.CarryClearance(lastVisualDt, RiposteArmed && CurrentMove == MoveId.Heavy,
+                UseCourtGuard && CurrentMove == MoveId.None && !isDownOrDefeated && !IsGrappleVictim && DizzyTicks == 0 &&
+                (CatchTicks > 0 || IsGuarding || RiposteWindowTicks >= SF4CourtTempo.ReplyTicks - 2));
 
             // 6b. Post-pose combat 3D Weapon Blade Ribbon Trail (exact world-space blade tip after ground-clamp & recoil!)
             if (pendingCombatTrailStep && bladeTrail != null && !(introPoseActive && introTrailEnabled))

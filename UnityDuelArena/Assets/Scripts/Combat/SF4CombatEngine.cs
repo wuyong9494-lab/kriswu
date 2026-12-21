@@ -2320,6 +2320,7 @@ p2Burnout = burnoutTicks[1] > 0,
             {
                 if (f == null) continue;
                 f.CatchTicks = f.CatchCooldown = 0;
+                f.UseCourtGuard = CourtActive;
             }
         }
 
