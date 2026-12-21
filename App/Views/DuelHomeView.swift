@@ -2125,7 +2125,7 @@ private struct DuelLobbyDifficultyPickerView: View {
     let bronze: Color
 
     private let options: [(DuelGame.Difficulty, String)] = [
-        (.learning, "初练"),
+        (.learning, "入门"),
         (.challenging, "进阶"),
         (.master, "大师")
     ]

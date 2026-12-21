@@ -4578,7 +4578,7 @@ struct DuelUnityHudOverlay: View {
         let scored = unity.trialScored
         let seals = scored ? trial.seals(snap) : 0
         let best = trial.best(hero: setup.hero, difficulty: setup.difficulty)
-        let difficulty = setup.difficulty == .master ? "大师" : (setup.difficulty == .challenging ? "进阶" : "初练")
+        let difficulty = setup.difficulty == .master ? "大师" : (setup.difficulty == .challenging ? "进阶" : "入门")
         let feedback = !isMatchOver ? "达标获一印，取胜再得一印，胜时保留六成血量得三印"
             : !scored ? "本次未计成绩，请手动完成整场试炼"
             : seals == 0 ? unity.exchangeFeedback.retry(trial, snap, hero: setup.hero)
