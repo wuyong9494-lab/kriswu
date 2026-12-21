@@ -527,6 +527,7 @@ namespace BladeRift.SF4
         private float crouchBlend;
         private bool crouchPlanted;
         private Vector3 crouchLeft, crouchRight;
+        private Quaternion crouchLeftBoot, crouchRightBoot;
         private float crouchFacing;
         public float SourceSeconds { get; private set; }
         public string SourceClip => activeClipName;
@@ -2270,6 +2271,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 crouchLeft = transform.InverseTransformPoint(soleLeftMarker.position);
                 crouchRight = transform.InverseTransformPoint(soleRightMarker.position);
+                crouchLeftBoot = Quaternion.Inverse(transform.rotation) * footLeftBone.rotation;
+                crouchRightBoot = Quaternion.Inverse(transform.rotation) * footRightBone.rotation;
                 crouchFacing = Facing;
                 crouchPlanted = true;
             }
@@ -2279,8 +2282,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float room = Mathf.Min(AvailableDrop(thighLeftBone,kneeLeftBone,footLeftBone),
                                    AvailableDrop(thighRightBone,kneeRightBone,footRightBone));
             modelRoot.position -= Vector3.up * (t * room);
-            PlantCrouchLeg(thighLeftBone,kneeLeftBone,footLeftBone,soleLeftMarker,crouchLeft,t);
-            PlantCrouchLeg(thighRightBone,kneeRightBone,footRightBone,soleRightMarker,crouchRight,t);
+            PlantCrouchLeg(thighLeftBone,kneeLeftBone,footLeftBone,soleLeftMarker,crouchLeft,crouchLeftBoot,t);
+            PlantCrouchLeg(thighRightBone,kneeRightBone,footRightBone,soleRightMarker,crouchRight,crouchRightBoot,t);
             return;
         }
         crouchPlanted = false;
@@ -2403,11 +2406,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
     }
 
     private void PlantCrouchLeg(Transform hip, Transform knee, Transform foot, Transform sole,
-                                Vector3 anchor, float amount)
+                                Vector3 anchor, Quaternion boot, float amount)
     {
+        // Lock the boot frame, not just its pivot. The sole may be off-centre.
+        // Use the updated sole position to calculate the ankle displacement.
+        foot.rotation = Quaternion.Slerp(foot.rotation, transform.rotation * boot, amount);
         Vector3 toward = transform.TransformPoint(anchor)-sole.position;
         toward.y = 0f;
-        toward = Vector3.ClampMagnitude(toward,.15f)*amount;
+        // Some idle captures shift over 40 cm. Clamp the resulting limb reach
+        // in the solver instead of allowing a fixed translation cap to slide a foot.
+        toward *= amount;
         Vector3 pole = Vector3.ProjectOnPlane(foot.position-hip.position,Vector3.up);
         if (pole.sqrMagnitude < .0025f) pole = transform.forward;
         SolveTwoBoneLegIK(hip,knee,foot,sole,toward.x,.002f,1f,pole.normalized,toward.z,true);

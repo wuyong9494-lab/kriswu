@@ -12,12 +12,17 @@ namespace BladeRift.SF4.Editor
     {
         // Run after the combat engine's full fixed tick, including its visual,
         // inertia, recoil, hit-stop, grounding and secondary animation layers.
-        public static void CaptureWuBouts()
+        public static void CaptureWuBouts() => RecordWuBouts(false);
+
+        private static void RecordWuBouts(bool compact)
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 throw new InvalidOperationException("Requires the rendering device.");
-            SF4iOSFrameworkBuilder.SetupURPAndMainScene();
-            SF4iOSFrameworkBuilder.RunPreflightAssetVerification();
+            if (!compact)
+            {
+                SF4iOSFrameworkBuilder.SetupURPAndMainScene();
+                SF4iOSFrameworkBuilder.RunPreflightAssetVerification();
+            }
             string assets = Path.GetFullPath("../App/Resources/DuelCharacters");
             string dir = Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(dir);
@@ -177,7 +182,7 @@ namespace BladeRift.SF4.Editor
                         bool transition=(tag=="ultimate"&&tick>=51&&tick<=56)||
                             (tag=="knockdown"&&tick>=74&&tick<=80)||(tag=="block"&&tick>=46&&tick<=51)||
                             (tag=="jumpAtk"&&tick>=40&&tick<=44)||(tag=="wake"&&tick>=45&&tick<=50);
-                        if(transition||(tag=="idle"&&tick%6==0)||(tick==50&&(tag=="wake"||tag=="kickU"||tag=="kickD"||tag=="knockdown"))||tick==4||tick==24||tick==duration-1||hpLoss>0||
+                        if(compact ? (tick==24 || hpLoss>0) : transition||(tag=="idle"&&tick%6==0)||(tick==50&&(tag=="wake"||tag=="kickU"||tag=="kickD"||tag=="knockdown"))||tick==4||tick==24||tick==duration-1||hpLoss>0||
                             (tick-lastShot>=6&&(atImpact||tick==13||tick==41||tick==62||tick==82||
                             ((tag=="charge"||tag=="combo"||tag=="ultimate"||tag=="heavy")&&tick<118))))
                         {

@@ -2568,7 +2568,7 @@ p2Burnout = burnoutTicks[1] > 0,
                             if (victor.Hero==HeroId.WuYong)
                                 vfxPool?.SpawnSlashGash(pt,victor.Facing>0f?-25f:25f,color,1.6f,.15f,.16f);
                             else if (victor.Hero==HeroId.XuXiao)
-                                vfxPool?.SpawnGroundFissure(other.transform.position,color,1.45f,.30f,.14f);
+                                vfxPool?.SpawnGroundFissure(other.transform.position,victor.Facing,color,1.45f,.30f);
                             else if (victor.Hero==HeroId.SunDeng)
                                 vfxPool?.SpawnStateRing(victor.transform.position+Vector3.up*.09f,color,.28f,1.45f,.23f);
                             else

@@ -77,6 +77,8 @@ namespace BladeRift.SF4.Editor
             csv.WriteLine(",shot");
             foreach (HeroId hero in new[] {HeroId.WuYong, HeroId.XuXiao, HeroId.SunDeng, HeroId.LiuQuanwei})
                 CaptureCourtHero(hero,assets,dir,csv);
+            // Preserve all per-tick legacy Wu checks. Only reduce disk and software-render costs.
+            RecordWuBouts(true);
         }
 
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv)
