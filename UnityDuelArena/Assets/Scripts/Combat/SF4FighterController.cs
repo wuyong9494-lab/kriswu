@@ -420,6 +420,19 @@ namespace BladeRift.SF4
                 return SF4WuSwordForm.Sample(move, age, brace, restWeight, follow);
             }
 
+            public void WindChest(SF4FighterController f)
+            {
+                // The planted knee fixes the lower body. Let the rib cage lead
+                // the arm around it, unwinding completely by the first hit.
+                // Facing is a half turn around Y, so this signed yaw is shared.
+                if (!turningFromCross || f.CurrentMove != MoveId.Finisher ||
+                    f.MoveAge <= 6 || f.MoveAge >= 16 || f.StunTicks > 0 ||
+                    f.KnockdownTicks > 0 || f.IsGrappleVictim || f.IsDefeatedNow) return;
+                float u = (f.MoveAge - 6f) / 10f;
+                float wind = -12f * (1f - Mathf.Cos(2f * Mathf.PI * u));
+                ApplyWorldDeltaRotation(f.chestBone, wind, Vector3.up);
+            }
+
             public bool LeavingFinisher => finisherReturn > 0f;
             // Wu's display arm shares clavicle_r with the combat rig. Swing
             // only its socket on the bind radius. The idle clip lifts the
@@ -3634,6 +3647,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             // Include the shaped torso in any transition out of this clip.
             ShapeWuHeavy();
             ShapeWuFinisher();
+            if (UseCourtGuard && !introPoseActive) wuDisplay?.WindChest(this);
             // Snapshot clean post-inertializer animation rotations BEFORE procedural recoil/crouch/IK so hit recoil NEVER double-stacks!
             SnapshotCleanAnimPose();
 

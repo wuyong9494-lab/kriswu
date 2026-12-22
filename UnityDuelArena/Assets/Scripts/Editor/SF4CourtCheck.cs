@@ -955,49 +955,85 @@ namespace BladeRift.SF4.Editor
                      f.PiercedBy(a,b) || f.PiercedBy(b,c) || f.PiercedBy(c,a));
             }
 
-            readonly List<Face> hand = new List<Face>(), nearby = new List<Face>();
-            readonly Bounds region;
-            public SwordGloveProbe(Vector3 center) => region = new Bounds(center, Vector3.one*.54f);
+            readonly List<Face> hand = new List<Face>();
+            readonly List<(Vector3[] vertices, int[] indices, byte part)> surfaces =
+                new List<(Vector3[], int[], byte)>();
+            readonly Vector3 grip;
+            public SwordGloveProbe(Vector3 center) => grip = center;
             public void Add(Vector3[] points, int[] indices, bool right, byte part)
             {
                 if (part == 6) return; // Intentional contact with Wu's own grip.
-                for (int i=0; i<indices.Length; i+=3)
+                // Keep world vertices until we know the full glove bounds.
+                // Renderer enumeration order is independent of the skeleton.
+                if (!right)
                 {
-                    Vector3 a=points[indices[i]], b=points[indices[i+1]], c=points[indices[i+2]];
-                    Bounds box=new Bounds(a,Vector3.zero);
-                    box.Encapsulate(b);
-                    box.Encapsulate(c);
-                    if (!right && !region.Intersects(box)) continue;
-                    if (right && (!region.Contains(box.min) || !region.Contains(box.max)))
-                        throw new InvalidDataException("Sword glove outside the probe region");
-                    (right ? hand : nearby).Add(new Face(a,b,c,box,part));
+                    surfaces.Add(((Vector3[])points.Clone(),indices,part));
+                    return;
                 }
+                for (int i=0; i<indices.Length; i+=3)
+                    hand.Add(MakeFace(points, indices, i, 0));
             }
 
-            public void Write(StreamWriter log, int tick, int total, int visible, int opponent)
+            static Face MakeFace(Vector3[] points, int[] indices, int i, byte part)
+            {
+                Vector3 a=points[indices[i]], b=points[indices[i+1]], c=points[indices[i+2]];
+                Bounds box=new Bounds(a,Vector3.zero);
+                box.Encapsulate(b);
+                box.Encapsulate(c);
+                return new Face(a,b,c,box,part);
+            }
+
+            public void Write(StreamWriter log, int tick, int total, int visible, int opponent,
+                StreamWriter cloud=null)
             {
                 if (hand.Count==0) throw new InvalidDataException("Missing sword glove surface");
                 Bounds bounds=hand[0].box;
                 foreach (var face in hand) bounds.Encapsulate(face.box);
+                // A compact, grip-relative point cloud for offline pose fitting.
+                // Quantization is never used by the intersection test.
+                var saved=new HashSet<Vector3Int>();
+                void Save(Vector3 v, int part)
+                {
+                    if (cloud==null) return;
+                    Vector3Int mm=Vector3Int.RoundToInt((v-grip)*1000f);
+                    if (saved.Add(mm)) cloud.WriteLine(string.Join(",",tick,part,mm.x,mm.y,mm.z));
+                }
+                if (cloud!=null)
+                    foreach (var triangle in hand)
+                    {
+                        Save(triangle.a,0);
+                        Save(triangle.b,0);
+                        Save(triangle.c,0);
+                    }
+                int candidates=0;
                 var hits=new int[9];
                 Vector3 contact=Vector3.zero;
                 int count=0;
-                foreach (var face in nearby)
+                foreach (var surface in surfaces)
                 {
-                    if (!bounds.Intersects(face.box)) continue;
-                    foreach (var triangle in hand)
+                    if (cloud!=null)
                     {
-                        if (!triangle.Crosses(face)) continue;
-                        ++hits[face.part];
-                        // Approximate the affected patch of glove, in world axes.
-                        // These are diagnostics only, never gameplay contacts.
-                        contact+=(triangle.a+triangle.b+triangle.c)/3f - bounds.center;
-                        ++count;
-                        break;
+                        saved.Clear();
+                        foreach (var v in surface.vertices)
+                            if (bounds.SqrDistance(v)<.04f) Save(v,surface.part);
+                    }
+                    for (int i=0; i<surface.indices.Length; i+=3)
+                    {
+                        var face=MakeFace(surface.vertices,surface.indices,i,surface.part);
+                        if (!bounds.Intersects(face.box)) continue;
+                        ++candidates;
+                        foreach (var triangle in hand)
+                        {
+                            if (!triangle.Crosses(face)) continue;
+                            ++hits[face.part];
+                            contact+=(triangle.a+triangle.b+triangle.c)/3f - bounds.center;
+                            ++count;
+                            break;
+                        }
                     }
                 }
                 if (count>0) contact/=count;
-                log.WriteLine(string.Join(",",tick,total,visible,opponent,hand.Count,nearby.Count,
+                log.WriteLine(string.Join(",",tick,total,visible,opponent,hand.Count,candidates,
                     CourtNumber(contact.x),CourtNumber(contact.y),CourtNumber(contact.z),
                     hits[3],hits[2],hits[4],hits[5],hits[7],hits[8],hits[1]));
             }
@@ -1007,7 +1043,7 @@ namespace BladeRift.SF4.Editor
         // both fighters' skinned geometry in a small crop of the live camera.
         // This is opaque geometry coverage, independent of colour and sparks.
         private static void MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
-            SF4FighterController opponent, Transform grip, string action, int tick, StreamWriter surfaces=null)
+            SF4FighterController opponent, Transform grip, string action, int tick, StreamWriter surfaces=null, StreamWriter cloud=null)
         {
             var probe = surfaces==null ? null : new SwordGloveProbe(grip.position);
             const int samples = 3, size = 72*samples;
@@ -1086,7 +1122,7 @@ namespace BladeRift.SF4.Editor
                 if (glove[i]>=others[i]) ++visible;
                 else ++hidden[occluder[i]];
             }
-            probe?.Write(surfaces,tick,total,visible,hidden[3]);
+            probe?.Write(surfaces,tick,total,visible,hidden[3],cloud);
             log?.WriteLine(string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
                 CourtNumber((1f-center.y)*360f),total,visible,hidden[2],hidden[3],
                 hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],0,0));
@@ -1329,6 +1365,9 @@ namespace BladeRift.SF4.Editor
                     using var openingLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"entry_grip_{side}.csv"),false) : null;
                     openingLog?.WriteLine(coverageHeader);
+                    using var cloudLog = filmCuts
+                        ? new StreamWriter(Path.Combine(dir,$"turn_shape_{side}.csv"),false) : null;
+                    cloudLog?.WriteLine("t,part,xMM,yMM,zMM");
                     using var turnLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
                     turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other");
@@ -1426,7 +1465,7 @@ namespace BladeRift.SF4.Editor
                                     bool turning=tick>=52 && tick<=68;
                                     if (sample || turning)
                                         MeasureSwordHand(sample ? openingLog : null,cam,f,g,grip,key,tick,
-                                            turning ? turnLog : null);
+                                            turning ? turnLog : null,turning ? cloudLog : null);
                                 }
                                 if (key=="combo" && freeArm!=null && freeFore!=null && freeHand!=null)
                                 {
