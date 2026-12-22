@@ -47,13 +47,55 @@ def verify_projection(path, keys):
             q = 640*float(row["photoX"]), 360*float(row["photoY"])
             check(0 < q[0] < 640 and 0 < q[1] < 360, f"off-screen flash {key} {t}")
             check(math.dist(a,c) > 20, f"hilts stacked {key} {t}")
-            # Allow a little spring motion after the first point is fixed.
+            # Check both moving edges through the shared stop.
             for name, start, end in (("Wu",a,b),("Xu",c,d)):
                 error = projected_distance(q, start, end)
                 check(error <= (2.0 if t == 0 else 4.0), f"{key} {t} {name} missed by {error:.2f}px")
                 worst[t] = max(worst[t], error)
     check(frames == {(key,t) for key in keys for t in range(3)}, "missing contact projections")
     print("PASS", len(frames), "contact frames. Maximum error (px) by tick", *(round(d,2) for d in worst))
+
+
+def verify_clearance(root, keys):
+    """Check the rendered helmet, plus withdrawal before the first buffered jab."""
+    frames = {}
+    with (root / "pressure_clearance.csv").open(encoding="utf-8-sig") as source:
+        for r in csv.DictReader(source):
+            key = int(r["side"]), int(r["heavy"]), r["plan"]
+            t = int(r["t"])
+            check((key, t) not in frames, f"duplicate helmet sample {key} {t}")
+            check(int(r["vertices"]) > 0, f"missing helmet mesh {key} {t}")
+            gap = float(r["gapPx"])
+            # Leave room for the width of the rendered steel. The three
+            # held frames must read separately even at half resolution.
+            threshold = 8. if 0 <= t <= 2 else 2.
+            check(math.isfinite(gap) and gap >= threshold,
+                  f"helmet clearance {key} {t} only {gap:.2f}px")
+            frames[key, t] = gap
+    check(set(frames) == {(k,t) for k in keys for t in range(-6,8)}, "missing helmet samples")
+    paths = {}
+    with (root / "pressure_edge.csv").open(encoding="utf-8-sig") as source:
+        for r in csv.DictReader(source):
+            t = int(r["t"])
+            if not 2 <= t <= 7:
+                continue
+            key = int(r["side"]), int(r["heavy"]), r["plan"]
+            heel, tip = [(640*float(r[k+"x"]), 360*float(r[k+"y"])) for k in "cd"]
+            check((key,t) not in paths and math.dist(tip,heel) > 1., f"invalid blade sample {key} {t}")
+            paths[key,t] = tip, math.atan2(tip[1]-heel[1], tip[0]-heel[0])
+    check(set(paths) == {(k,t) for k in keys for t in range(2,8)}, "missing recoil samples")
+    peak = turn = 0.
+    for key in keys:
+        for t in range(3,8):
+            prev, a = paths[key,t-1]
+            tip, b = paths[key,t]
+            speed = math.dist(tip,prev)
+            degrees = abs(math.degrees(math.remainder(b-a, math.tau)))
+            check(speed < 60 and degrees < 22,
+                  f"recoil jump {key} {t} moved {speed:.2f}px, rotated {degrees:.2f} deg")
+            peak, turn = max(peak,speed), max(turn,degrees)
+    print("PASS", len(frames), "helmet samples. Minimum gap (px)", round(min(frames.values()),2),
+          "Max rebound (px, deg)", round(peak,2), round(turn,2))
 
 
 def verify(root):
@@ -96,6 +138,7 @@ def verify(root):
                 check(frame.stat().st_size > 1024, f"{key} empty shot {t}")
         print(face, slot, name, outcome, "cost", *costs, "next jab", *start)
     verify_projection(root / "pressure_edge.csv", expected)
+    verify_clearance(root, expected)
     print("PASS", len(groups), "contacts / both directions / both weapon roles")
 
 

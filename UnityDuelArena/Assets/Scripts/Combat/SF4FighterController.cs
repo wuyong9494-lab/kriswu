@@ -1636,7 +1636,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 }
             }
             float step = Mathf.Clamp(lastVisualDt, 0f, 1f/30f);
-            meetAngle = Mathf.MoveTowards(meetAngle, desired, step * (meetWeight > 0f || passingLead > 0f ? 1020f : xuRecovering ? 300f : 600f));
+            // On release, the long blade clears the visor horizontally
+            // before gathering speed through the upward arc. This rate
+            // belongs to the confirmed rebound, never the next attack.
+            float rate = 600f;
+            if (meetWeight > 0f || passingLead > 0f) rate = 1020f;
+            else if (xuRecovering)
+                rate = Mathf.Lerp(90f, 360f, Mathf.InverseLerp(1f/60f, 3f/60f, releaseTime));
+            meetAngle = Mathf.MoveTowards(meetAngle, desired, step * rate);
             if (meetAngle == 0f) return;
             meetingArm = socket;
             sourceArm = socket.localRotation;

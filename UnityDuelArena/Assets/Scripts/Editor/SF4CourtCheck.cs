@@ -1968,7 +1968,7 @@ namespace BladeRift.SF4.Editor
                 // Keep the time-dependent idle and guard poses at the same
                 // phase in the small grip run and the full defense run.
                 if (filmCuts || gripOnly) CaptureCrossings();
-                if (fullArc && hero==HeroId.WuYong)
+                if ((fullArc || gripOnly) && hero==HeroId.WuYong)
                 {
                     CaptureBladeReads();
                     CapturePressure();
