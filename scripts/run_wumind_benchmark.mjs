@@ -106,9 +106,10 @@ function main() {
       attachSrc.includes("extractDOCX") && attachSrc.includes("word/document.xml"),
     "contract:chat_uses_document_chunker":
       viewSrc.includes("WuMindDocumentChunker.formatGroundedContext"),
-    "contract:wrangler_payment_switches_locked":
-      /AUTO_CREDIT_PAUSED\s*=\s*"true"/.test(wranglerSrc) &&
-      /ALLOW_APPLE_PRODUCTION_IAP\s*=\s*"false"/.test(wranglerSrc),
+    "contract:wrangler_open_channel_and_payment_enabled":
+      /AUTO_CREDIT_PAUSED\s*=\s*"false"/.test(wranglerSrc) &&
+      /ALLOW_APPLE_PRODUCTION_IAP\s*=\s*"true"/.test(wranglerSrc) &&
+      /OPEN_ALL_MODELS\s*=\s*"true"/.test(wranglerSrc),
     "contract:secret_redaction_present":
       mpSrc.includes("redactSecrets"),
     "contract:shared_task_chain_id":

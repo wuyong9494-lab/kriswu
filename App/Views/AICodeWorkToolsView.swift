@@ -104,7 +104,9 @@ struct AICodeWorkToolsView: View {
         .onAppear(perform: syncKeyStatus)
         .task(id: managed) {
             syncKeyStatus()
-            if managed && store.hasGatewayURL { try? await store.syncManagedGatewayConfig() }
+            if managed && store.hasGatewayURL {
+                await store.autoEnsureManagedAccountIfNeeded()
+            }
         }
         .onChange(of: store.selectedProvider) { _ in syncKeyStatus() }
         .onDisappear(perform: stop)

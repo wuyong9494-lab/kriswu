@@ -979,14 +979,17 @@ extension WuMindGatewayClient {
     public func adminDiscoverModels(
         gatewayURL: String,
         adminSecret: String,
-        providers: [String]? = nil
+        providers: [String]? = nil,
+        autoOpen: Bool = false
     ) async throws -> WuMindCatalogDiscoveryResponse {
         let url = try makeURL(base: gatewayURL, path: "/v1/admin/models/discover")
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(adminSecret, forHTTPHeaderField: "X-WuMind-Admin-Secret")
-        let body: [String: Any] = providers.map { ["providers": $0] } ?? [:]
+        var body: [String: Any] = [:]
+        if let providers { body["providers"] = providers }
+        if autoOpen { body["autoOpen"] = true }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await performJSON(req)
     }

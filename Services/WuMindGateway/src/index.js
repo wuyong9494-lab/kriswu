@@ -38,6 +38,7 @@ import {
   handleAdminApprovePricingSync,
   getPublicCallableModels,
   resolveCatalogModelForExecution,
+  isOpenAllModelsEnabled,
 } from "./model-catalog.js";
 import {
   handleManagedImageRoute,
@@ -806,7 +807,7 @@ function resolveUpstreamForModel(pricingItem, env) {
     if (!endpoint) {
       return { error: "管理员配置的 AIHUBMIX_BASE_URL 非合法 HTTPS 地址。", code: "invalid_aihubmix_url", status: 503 };
     }
-    if (!allowlist.has(modelID)) {
+    if (!isOpenAllModelsEnabled(env) && !allowlist.has(modelID)) {
       return {
         error: `模型 ${modelID} 不在 AIHubMix 可售白名单（AIHUBMIX_ALLOWED_MODELS）内，已拒绝透传。`,
         code: "aihubmix_model_not_allowed",

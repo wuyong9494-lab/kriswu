@@ -47,7 +47,7 @@ struct WuMindModelHubSheet: View {
     @State private var testingModelID: String?
     @State private var smokeDiagnosticBanner: String?
     @State private var showNonChatCatalog = false
-    @State private var pendingExpensiveUpgrade: WuMindPricingItem? = nil
+    @State private var managedQuery = ""
 
     init(
         store: WuMindStore,
@@ -257,28 +257,9 @@ struct WuMindModelHubSheet: View {
             }
             .task {
                 if store.hasGatewayURL {
+                    await store.autoEnsureManagedAccountIfNeeded()
                     await refreshManagedModels(silent: true)
                 }
-            }
-            .alert(
-                "确认切换至更高价模型？",
-                isPresented: Binding(
-                    get: { pendingExpensiveUpgrade != nil },
-                    set: { if !$0 { pendingExpensiveUpgrade = nil } }
-                ),
-                presenting: pendingExpensiveUpgrade
-            ) { item in
-                Button("确认切换") {
-                    store.selectManagedModel(item)
-                    pendingExpensiveUpgrade = nil
-                    dismiss()
-                }
-                Button("保持当前模型", role: .cancel) {
-                    pendingExpensiveUpgrade = nil
-                }
-            } message: { item in
-                let curPrice = store.activeManagedModel?.outputPricePerMillion ?? 0
-                Text("「\(item.displayName)」输出单价约 ¥\(String(format: "%.1f", item.outputPricePerMillion))/百万 Token，明显高于当前模型（约 ¥\(String(format: "%.1f", curPrice))/百万 Token）。WUMIND 不会在未提示的情况下自动升级到更贵模型。")
             }
         }
     }
@@ -301,7 +282,15 @@ struct WuMindModelHubSheet: View {
     // MARK: - Managed Channel Models
 
     private var managedChatSection: some View {
-        let managedList = store.enabledManagedModels
+        let allManaged = store.enabledManagedModels
+        let trimmedQuery = managedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let managedList = trimmedQuery.isEmpty
+            ? allManaged
+            : allManaged.filter {
+                $0.displayName.lowercased().contains(trimmedQuery)
+                    || $0.id.lowercased().contains(trimmedQuery)
+                    || $0.provider.displayName.lowercased().contains(trimmedQuery)
+            }
         return VStack(alignment: .leading, spacing: 12) {
             Button {
                 Haptics.tap()
@@ -329,8 +318,36 @@ struct WuMindModelHubSheet: View {
             }
             .buttonStyle(PressableStyle())
 
+            if allManaged.count > 4 || !managedQuery.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("搜索内置模型（如 GPT / Claude / Gemini / DeepSeek）", text: $managedQuery)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("wumind.managed.search")
+                    if !managedQuery.isEmpty {
+                        Button {
+                            managedQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除搜索")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(rimStroke, lineWidth: 0.75))
+            }
+
             HStack {
-                Text("已上线文字模型（\(managedList.count)）")
+                Text("全部内置文字模型（\(managedList.count)）")
                     .font(DS.Font.overline)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -373,17 +390,8 @@ struct WuMindModelHubSheet: View {
                 let active = store.activeManagedModel?.id == item.id
                 Button {
                     Haptics.select()
-                    if let cur = store.activeManagedModel,
-                       cur.id != item.id,
-                       WuMindCostTransparency.requiresUpgradeConfirmation(
-                           fromPricePer1K: cur.outputPricePerMillion / 1_000.0,
-                           toPricePer1K: item.outputPricePerMillion / 1_000.0
-                       ) {
-                        pendingExpensiveUpgrade = item
-                    } else {
-                        store.selectManagedModel(item)
-                        dismiss()
-                    }
+                    store.selectManagedModel(item)
+                    dismiss()
                 } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 5) {
@@ -429,26 +437,17 @@ struct WuMindModelHubSheet: View {
                 .buttonStyle(PressableStyle())
             }
 
-            if managedList.count <= 1 {
+            if managedList.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "info.circle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(DS.Palette.info)
-                        Text(managedList.isEmpty ? "当前暂无已上线的内置文字模型" : "为什么目前只显示 \(managedList.count) 个内置模型？")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.primary)
-                    }
-                    Text("WUMIND 内置仅展示云端目录中「已通过实测 + 已定价 + 已启用」的模型，避免调用报错。管理员可在「管理控制台 › 模型目录」实测并批量启用更多模型；你也可以切换到「自有通道」使用全部服务商模型。")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
+                    Text(trimmedQuery.isEmpty ? "正在同步内置模型目录…" : "未找到匹配的模型")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    if trimmedQuery.isEmpty && store.hasGatewayURL {
                         Button {
-                            Haptics.select()
-                            store.setChannel(.ownAPI)
+                            Haptics.tap()
+                            Task { await refreshManagedModels(silent: false) }
                         } label: {
-                            Label("切换到自有通道", systemImage: "key.fill")
+                            Label("刷新目录", systemImage: "arrow.clockwise")
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
@@ -456,7 +455,7 @@ struct WuMindModelHubSheet: View {
                                 .overlay(Capsule().strokeBorder(rimStroke, lineWidth: 0.85))
                         }
                         .buttonStyle(.plain)
-                        Spacer()
+                        .disabled(managedRefreshing)
                     }
                 }
                 .card(padding: 14)
