@@ -1790,7 +1790,7 @@ namespace BladeRift.SF4.Editor
                     plant?.Flush();
                     match.Flush();
                 }
-                if (gripOnly) return;
+                if (gripOnly) { CaptureCrossings(); return; }
                 if (defenseOnly && steel != null)
                 {
                     // Interrupt the release with real inputs. Keep the normal
@@ -1858,7 +1858,8 @@ namespace BladeRift.SF4.Editor
                         recovery.Flush();
                     }
                 }
-                if (filmCuts)
+                if (filmCuts) CaptureCrossings();
+                void CaptureCrossings()
                 {
                     using var lines = new StreamWriter(Path.Combine(dir,"cross_input.csv"),false);
                     lines.WriteLine("side,a,b,t,cross,hp,foeHP,guardCost,foeCost,stun,foeStun,recoil,foeRecoil,stop");
@@ -1887,6 +1888,12 @@ namespace BladeRift.SF4.Editor
                     }
                     // Let the clash play out with the normal input buffer and
                     // hit stop. Neither fighter is forced into a recovery pose.
+                    // Follow the display skeleton after the same accepted contact.
+                    // Keep these separate from the combat event log, which is
+                    // compared verbatim across pose revisions.
+                    using var links = new StreamWriter(Path.Combine(dir,"cross_pose.csv"),false);
+                    links.WriteLine("side,line,plan,t,move,age,face,stop,stun,guard,roll,foreRoll,flex,wrist,upperStep,elbowStep,wristStep,"+
+                        "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,headx,heady,headz,viewTipX,viewTipY,bindError");
                     using var choices = new StreamWriter(Path.Combine(dir,"cross_choice.csv"),false);
                     choices.WriteLine("side,me,line,rival,plan,after,clashes,stun,otherStun,stop,move,age,guard,parry,loss,otherLoss,blocks,deflections,gap");
                     foreach (int facing in new[]{1,-1})
@@ -1907,6 +1914,7 @@ namespace BladeRift.SF4.Editor
                         int blockStart=engine.BothBlockSerialForTest, deflectStart=engine.BothDeflectSerialForTest;
                         int initial=player.Health, otherInitial=other.Health;
                         int contact=Math.Max(jab.startup,incoming.startup);
+                        Quaternion lastUpper=arm.localRotation,lastElbow=fore.localRotation,lastWrist=hand.localRotation;
                         for(int tick=0;tick<=contact+34;tick++)
                         {
                             int after=tick-contact;
@@ -1942,6 +1950,29 @@ namespace BladeRift.SF4.Editor
                                 q=me==0 ? answer : next;
                             }
                             Step(p,q);
+                            if(me==0 && after>=0)
+                            {
+                                f.SampleDisplayBlade(out var heel,out var point);
+                                var projected=cam.WorldToViewportPoint(point);
+                                steel.Sample(out var baked,out _,out _);
+                                links.WriteLine(string.Join(",",facing,ownLine,plan,after,f.CurrentMove,f.MoveAge,
+                                    (int)f.Facing,engine.HitStopTicks,f.StunTicks,f.IsGuarding?1:0,
+                                    CourtNumber(Twist(arm.localRotation)),CourtNumber(Twist(fore.localRotation)),
+                                    CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
+                                    CourtNumber(Quaternion.Angle(lastUpper,arm.localRotation)),
+                                    CourtNumber(Quaternion.Angle(lastElbow,fore.localRotation)),
+                                    CourtNumber(Quaternion.Angle(lastWrist,hand.localRotation)),
+                                    CourtPos(f.transform.position),CourtPos(arm.position),CourtPos(fore.position),
+                                    CourtPos(hand.position),CourtPos(grip.position),CourtPos(heel),CourtPos(point),
+                                    CourtPos(f.HeadTransform.position),CourtNumber(projected.x),CourtNumber(projected.y),
+                                    CourtNumber(Vector3.Distance(baked,point))));
+                                if(line==1 && after>=5 && after<=20 &&
+                                    (plan=="press" || plan=="change" || plan=="brace" || plan=="return"))
+                                    SaveCourtFrame(h,Path.Combine(dir,$"follow_{facing}_{plan}_{after:00}.jpg"),rt,img,false,false);
+                            }
+                            lastUpper=arm.localRotation;
+                            lastElbow=fore.localRotation;
+                            lastWrist=hand.localRotation;
                             if(after<0) continue;
                             choices.WriteLine(string.Join(",",facing,me,ownLine,otherLine,plan,after,
                                 engine.CrossingsForTest-crossingStart,player.StunTicks,other.StunTicks,engine.HitStopTicks,
