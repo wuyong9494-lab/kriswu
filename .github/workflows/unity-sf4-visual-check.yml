@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     # The bridge can spend 24+ minutes in its first llvmpipe draw.
     # The high resolution strike film draws over 350 frames. Allow it longer.
-    timeout-minutes: ${{ contains(github.event.head_commit.message, '[impact]') && 64 || (contains(github.event.head_commit.message, '[frost-only]') || contains(github.event.head_commit.message, '[blade-finish]')) && 49 || 35 }}
+    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 64 || contains(github.event.head_commit.message, '[frost-only]') && 49 || 35 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,11 +77,11 @@ jobs:
 
       - name: Check four rigs, mirrored holds and transitions in Unity
         # Leave time to retain the finished frames if the software renderer stalls.
-        timeout-minutes: ${{ contains(github.event.head_commit.message, '[impact]') && 60 || (contains(github.event.head_commit.message, '[frost-only]') || contains(github.event.head_commit.message, '[blade-finish]')) && 45 || 31 }}
+        timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
         env:
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
           COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace-end]') && 'end' || contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
-          LOOK_GLINT: ${{ contains(github.event.head_commit.message, '[blade-finish]') && 'finish' || contains(github.event.head_commit.message, '[edge-aa]') && 'edge' || contains(github.event.head_commit.message, '[glint]') && '1' || '0' }}
+          LOOK_GLINT: ${{ contains(github.event.head_commit.message, '[blade-resume]') && 'finish-resume' || contains(github.event.head_commit.message, '[blade-finish]') && 'finish' || contains(github.event.head_commit.message, '[edge-aa]') && 'edge' || contains(github.event.head_commit.message, '[glint]') && '1' || '0' }}
           LOOK_IMPACT: ${{ contains(github.event.head_commit.message, '[impact]') && '1' || '0' }}
           LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
           LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
@@ -173,6 +173,10 @@ jobs:
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
           if [[ "$ENTRY" == CaptureLook ]]; then
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
+            if [[ "$LOOK_GLINT" == finish-resume ]]; then
+              python3 scripts/duel/verify_framing.py build/sf4-screenshots --finish-resume
+              exit 0
+            fi
             if [[ "$LOOK_GLINT" == finish ]]; then
               python3 scripts/duel/verify_framing.py build/sf4-screenshots --finish
               exit 0

@@ -28,11 +28,13 @@ def top_gap(path):
     return max((len(list(group)) for dark, group in spans if dark), default=0) / 256
 
 
-def check_look(base, sky, errors, stages, finish=False):
+def check_look(base, sky, errors, stages, finish=False, resume=False):
     sample = rows(base, "framing.csv")
     expected = set()
     for stage in stages:
         for side in (1, -1):
+            if resume and stage=="Sanctuary" and side==1:
+                continue
             poses = ["stance", "guard"]
             if finish:
                 poses.append("contact")
@@ -122,13 +124,16 @@ def main():
     parser.add_argument("--sky",action="store_true",help="Inspect Sanctuary sky with ImageMagick 7")
     parser.add_argument("--stage", action="append", choices=sorted(STAGES), help="Verify a selected stage (repeatable)")
     parser.add_argument("--finish",action="store_true",help="Verify paired Wu steel captures")
+    parser.add_argument("--finish-resume",action="store_true",help="Only the missing Sanctuary left and both bamboo directions")
     args = parser.parse_args()
+    if args.finish_resume:
+        args.finish=True
     errors = []
     if (args.folder / "framing.csv").exists():
         stages = set(args.stage or STAGES)
         if args.finish:
             stages = {"Sanctuary", "BambooShrine"}
-        check_look(args.folder, args.sky, errors, stages, args.finish)
+        check_look(args.folder, args.sky, errors, stages, args.finish, args.finish_resume)
         # Older and wake-only captures don't contain contact samples.
         if (args.folder / "ground.csv").is_file():
             if __package__:

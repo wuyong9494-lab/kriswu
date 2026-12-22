@@ -73,7 +73,8 @@ namespace BladeRift.SF4.Editor
             File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
             string glintPass=Environment.GetEnvironmentVariable("LOOK_GLINT");
             bool edgeReview=glintPass=="edge";
-            bool reviewFinish=glintPass=="finish";
+            bool resumeFinish=glintPass=="finish-resume";
+            bool reviewFinish=glintPass=="finish" || resumeFinish;
             using var reach=reviewFinish ? new StreamWriter(Path.Combine(dir,"reach.csv"),false) : null;
             reach?.WriteLine("side,step,window,count,hp,wristX,wristY,wristZ,handU,handV,gripX,gripY,gripZ,gripU,gripV,"
                 +"heelX,heelY,heelZ,heelU,heelV,pointX,pointY,pointZ,pointU,pointV,"
@@ -149,6 +150,8 @@ namespace BladeRift.SF4.Editor
                 bool compare=Environment.GetEnvironmentVariable("LOOK_HDR_PAIR")=="1";
                 RenderTexture legacyTarget=null;
                 var pixels=new Texture2D(width,height,TextureFormat.RGB24,false);
+                RenderTexture armTarget=null;
+                Texture2D armPixels=null;
                 int count=0;
                 void Step(FighterInputState a,FighterInputState b)
                 {
@@ -244,6 +247,7 @@ namespace BladeRift.SF4.Editor
                 }
                 void Frame(int side,string name)
                 {
+                    if (resumeFinish && theme==StageThemeId.Sanctuary && side==1) return;
                     var shot=$"look_{theme}_{side}_{name}.png";
                     // Render both material responses on one frozen simulation step.
                     // Keep the original actor, light, lens and random particle states.
@@ -510,7 +514,20 @@ namespace BladeRift.SF4.Editor
                                     CourtPos(wristNode.position-f.transform.position),CourtPos(tipNow-f.transform.position),
                                     CourtNumber(Vector3.Distance(gripNode.position,wristNode.position)*1000f),file));
                                 lastUpper=upper;
-                                SaveCourtFrame(h,Path.Combine(dir,file),target,pixels,false,false);
+                                settle.Flush();
+                                // Resume the same fixed-step stream. Keep one overlap
+                                // at t130 and regenerate all pose data to check it.
+                                if (resumeFinish && side==1 && (test=="tap" || tick<130)) return;
+                                // Sequence checks need every step, but only the paired
+                                // material stills need a full 720p render on llvmpipe.
+                                if (armTarget==null)
+                                {
+                                    armTarget=new RenderTexture(640,360,24,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear);
+                                    armTarget.antiAliasing=2;
+                                    if (!armTarget.Create()) throw new InvalidOperationException("Guard sequence target");
+                                    armPixels=new Texture2D(640,360,TextureFormat.RGB24,false);
+                                }
+                                SaveCourtFrame(h,Path.Combine(dir,file),armTarget,armPixels,false,false);
                             }
                             int startHealth=f.Health, startCount=h.Engine.DeflectsForTest;
                             int firstHit=SF4HeroCatalog.FrameData(enemy,MoveId.Jab).startup;
@@ -661,6 +678,12 @@ namespace BladeRift.SF4.Editor
                 finally
                 {
                     cam.targetTexture=null;
+                    if (armTarget!=null)
+                    {
+                        armTarget.Release();
+                        UnityEngine.Object.DestroyImmediate(armTarget);
+                        UnityEngine.Object.DestroyImmediate(armPixels);
+                    }
                     if (legacyTarget!=null)
                     {
                         legacyTarget.Release();
