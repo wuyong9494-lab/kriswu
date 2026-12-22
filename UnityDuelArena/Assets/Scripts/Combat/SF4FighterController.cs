@@ -336,7 +336,8 @@ namespace BladeRift.SF4
             readonly Transform freeArm;
             readonly Vector3 freeSocket, swordSocket;
             float restWeight;
-            float retraction, freeFold, stepFold;
+            float retraction, freeFold, stepFold, openHandTurn;
+            bool usedStepCut;
             Quaternion freeSource, freeResult;
             bool folded;
             Quaternion previous, previousHand, previousFore;
@@ -378,7 +379,7 @@ namespace BladeRift.SF4
             public bool LeavingCrossing => recoilReturn > 0f;
             public const float RecoilLift = 6f / 60f;
             MoveId startingCut, lastFormMove;
-            bool turningFromCross;
+            bool turningFromCross, stepToCross;
             float cutDrop;
             int joinAge;
             SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
@@ -426,13 +427,17 @@ namespace BladeRift.SF4
             public float BeginCut(MoveId move, float fallback)
             {
                 startingCut = MoveId.None;
-                turningFromCross = false;
+                turningFromCross = stepToCross = false;
                 if (!tracking || !frontActive) return fallback;
                 int bodyTicks;
                 switch (move)
                 {
                     case MoveId.Jab:      joinAge = 2; bodyTicks = 8; break;
-                    case MoveId.Cross:    joinAge = 6; bodyTicks = 9; break;
+                    case MoveId.Cross:
+                        stepToCross = lastFormMove == MoveId.Jab && usedStepCut;
+                        joinAge = stepToCross ? 7 : 6;
+                        bodyTicks = 9;
+                        break;
                     // Grounded entries. The old 3-4 tick torso fade took
                     // almost the whole shoulder turn in two samples. Lead
                     // from the last grip, then let the original clip finish
@@ -479,6 +484,7 @@ namespace BladeRift.SF4
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
                 {
                     if (turningFromCross) return SF4WuSwordForm.TurnFromCross(cutOrigin, age);
+                    if (stepToCross && move == MoveId.Cross) return SF4WuSwordForm.LinkStepCut(cutOrigin, age);
                     if (move == MoveId.Kick)
                     {
                         // Follow each key in order. The later upper-arm
@@ -603,7 +609,8 @@ namespace BladeRift.SF4
                 float poise = Mathf.Sin(f.statePulseTime * (2.05f * .82f) + .7f);
                 float give = Mathf.Min(4f, .65f * f.physicsRig.ActiveWeaponDeflectDeg);
                 float follow = restWeight * Mathf.Lerp(1.55f * poise, give, brace);
-                var pose = SwordPose(f.CurrentMove, f.MoveAge, follow, f.CurrentMove == MoveId.Jab && f.UseStepCut);
+                usedStepCut = f.CurrentMove == MoveId.Jab && f.UseStepCut;
+                var pose = SwordPose(f.CurrentMove, f.MoveAge, follow, usedStepCut);
                 pose = ReleaseGrip(f, pose, defending, dt);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
@@ -694,10 +701,18 @@ namespace BladeRift.SF4
                     ? 12.5f * (1f - Mathf.Cos(Mathf.PI * .25f * step)) : 0f;
                 if (!f.hitStopFrozenNow)
                     stepFold = Mathf.MoveTowards(stepFold, lead, Mathf.Max(0f, dt) * 600f);
-                if (freeFold <= 0f && stepFold <= 0f) return;
+                // The original lunge reaches across the new hilt with the
+                // empty sleeve. Open the left elbow toward the trailing hip
+                // before the glove passes. The half turn mirrors the hinge.
+                float open = f.CurrentMove == MoveId.Jab && f.UseStepCut && f.StunTicks == 0
+                    ? Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(15f, 24f, f.MoveAge)) : 0f;
+                if (!f.hitStopFrozenNow)
+                    openHandTurn = Mathf.MoveTowards(openHandTurn,open,Mathf.Max(0f,dt)*(open > 0f ? 12f : 9f));
+                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
                 ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
+                ApplyWorldDeltaRotation(freeArm,-112f*openHandTurn,Vector3.up);
                 freeResult = freeArm.localRotation;
                 folded = true;
             }
@@ -809,7 +824,8 @@ namespace BladeRift.SF4
             void RestoreShoulder()
             {
                 RemoveFreeFold();
-                freeFold = stepFold = recoilReturn = 0f;
+                freeFold = stepFold = recoilReturn = openHandTurn = 0f;
+                usedStepCut = stepToCross = false;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f)) arm.localPosition = swordSocket;
                 restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
@@ -1407,6 +1423,17 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     return wuStrideLimit * .235f * Mathf.SmoothStep(0f, 1f, MoveAge / 12f) *
                            Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(16f, 36f, MoveAge));
                 case MoveId.Jab:
+                    // The presentation step already advances the lead foot.
+                    // Keep the glove outside the other fighter at close range.
+                    if (UseStepCut)
+                    {
+                        float plant = Mathf.SmoothStep(0f, 1f, MoveAge / 7f);
+                        float exit = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(14f, 29f, MoveAge));
+                        float room = .18f * plant * exit;
+                        if (MoveConnected && QueuedNextCombo)
+                            room = Mathf.Lerp(room, chainRoom, Mathf.InverseLerp(12f, 18f, MoveAge));
+                        return wuStrideLimit * room;
+                    }
                     // Only make room after a confirmed hit with a queued link.
                     if (!MoveConnected || !QueuedNextCombo) return 0f;
                     return wuStrideLimit * chainRoom *
@@ -2071,11 +2098,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                          && meta.strikePeakSec > .04f && meta.strikePeakSec < naturalSec-.02f)
                     contact = meta.strikePeakSec;
                 else contact = naturalSec * data.startup / totalTicks;
-                // Use the original step clock. The hand lands four ticks
-                // earlier than the full lunge, before the long reach.
-                int sourceHit = CurrentMove == MoveId.Jab && primary == "weapon_forward"
-                    ? SF4HeroCatalog.FrameData(Hero, MoveId.WeaponForward).startup : data.startup;
-                targetSec = Mathf.Clamp(contact + (elapsedTicks - sourceHit) / 60f, 0f, naturalSec);
+                targetSec = Mathf.Clamp(contact + (elapsedTicks - data.startup) / 60f, 0f, naturalSec);
             }
 
             st.wrapMode = WrapMode.ClampForever;
@@ -2592,11 +2615,27 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         private bool UseStepCut => UseCourtGuard && !MoveStartedAirborne && wuDisplay != null &&
             clipLookup.ContainsKey("weapon_forward") && wuDisplay.Contact("weapon_forward") > 0f;
 
+        // Keep the same exact-tick light1 sample for the combat sweep. Its
+        // hilt and tip determine both reach and which part of the blade hits.
+        // Only the post-animation render pass needs the forward footwork.
+        private void SampleStepCut()
+        {
+            if (CurrentMove != MoveId.Jab || !UseStepCut || legacyAnim == null || introPoseActive ||
+                StunTicks > 0 || IsDefeatedNow || IsGrappleVictim || KnockdownTicks > 0) return;
+            var step = legacyAnim[clipLookup["weapon_forward"]];
+            if (step == null || step.clip == null) return;
+            var motion = step.clip;
+            float contact = wuDisplay.Contact("weapon_forward") * motion.length;
+            int start = SF4HeroCatalog.FrameData(Hero, MoveId.WeaponForward).startup;
+            float time = contact + (MoveAge - start) / 60f;
+            motion.SampleAnimation(legacyAnim.gameObject, Mathf.Clamp(time, 0f, motion.length));
+        }
+
         private void ResolveMoveClipNames(MoveId move, out string primary, out string fallback)
         {
             primary = move switch
             {
-                MoveId.Jab => UseStepCut ? "weapon_forward" : "light1",
+                MoveId.Jab => "light1",
                 MoveId.Cross => "light2",
                 MoveId.Finisher => "finisher",
                 MoveId.Heavy => "heavy",
@@ -3841,6 +3880,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (modelRoot == null || !modelRoot.gameObject.activeInHierarchy) return;
 
             // 0. Layer-A 0-GC Skeletal Pose Inertialization (runs BEFORE clamps/recoil/living-layer/grounding-IK so feet stay 100% grounded!)
+            SampleStepCut();
             ApplyPoseInertialization();
             // Include the shaped torso in any transition out of this clip.
             ShapeWuHeavy();

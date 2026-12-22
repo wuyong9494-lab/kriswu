@@ -69,6 +69,21 @@ namespace BladeRift.SF4
             new Pose(34, new Quaternion(-0.29068857f,0.86993512f,0.33177539f,0.22054056f), new Quaternion(0.33410352f,0.24373989f,-0.04297978f,0.90946052f), new Quaternion(-0.20041512f,0.66987175f,0.12026134f,0.70472891f)),
             new Pose(35, new Quaternion(-0.28925702f,0.87841178f,0.32702764f,0.19436057f), new Quaternion(0.33867941f,0.24330304f,-0.04357090f,0.90785542f), new Quaternion(-0.20493396f,0.65367743f,0.11233160f,0.71978434f)),
         };
+        // The two humeri are almost antipodal at the old join. Guide the
+        // elbow through the front half of the arc and the hilt under the chin.
+        static readonly Pose stepLink = new Pose(3,
+            new Quaternion(-0.31556295f,0.81455351f,0.48672763f,-0.00433808f),
+            new Quaternion(0.59637180f,0.12258347f,-0.15553790f,0.77789584f),
+            new Quaternion(-0.22505373f,0.38139135f,0.15518593f,0.88306782f));
+
+        internal static Pose LinkStepCut(Pose from, int age)
+        {
+            float t = (age + 1f) / 8f;
+            float u = t + .22f * t * (1f - t) * (2f * t - 1f);
+            if (u <= .5f) return from.Blend(stepLink, 2f * u);
+            return stepLink.Blend(Sample(MoveId.Cross, 7, 0f, 0f, 0f), 2f * u - 1f);
+        }
+
         static readonly Pose[] jab =
         {
             // Let the shoulder lead before extending the elbow.
