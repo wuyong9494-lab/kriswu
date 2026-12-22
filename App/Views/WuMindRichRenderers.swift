@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebKit
 
 // MARK: - 1. Native 2D LaTeX Display Math Card (Zero-WebView, 60 FPS)
@@ -1001,35 +1002,30 @@ enum WuMindCodeSyntaxHighlighter {
             return hit
         }
 
-        let baseColor = Color(red: 0.90, green: 0.93, blue: 0.98)
-        var attributed = AttributedString(code)
-        attributed.foregroundColor = baseColor
+        let baseColor = UIColor(red: 0.90, green: 0.93, blue: 0.98, alpha: 1)
+        let nsAttr = NSMutableAttributedString(string: code, attributes: [.foregroundColor: baseColor])
         // Keep scrolling smooth on huge code snippets
-        guard code.utf8.count <= 24_000 else { return attributed }
+        guard code.utf8.count <= 24_000 else { return AttributedString(nsAttr) }
 
         let nsRange = NSRange(code.startIndex..., in: code)
 
-        func paint(_ regex: NSRegularExpression?, color: Color) {
+        func paint(_ regex: NSRegularExpression?, color: UIColor) {
             guard let regex else { return }
             let matches = regex.matches(in: code, range: nsRange)
             for match in matches {
-                guard let strRange = Range(match.range, in: code),
-                      let attrStart = AttributedString.Index(strRange.lowerBound, within: attributed),
-                      let attrEnd = AttributedString.Index(strRange.upperBound, within: attributed) else {
-                    continue
-                }
-                attributed[attrStart..<attrEnd].foregroundColor = color
+                nsAttr.addAttribute(.foregroundColor, value: color, range: match.range)
             }
         }
 
-        paint(typeRegex, color: Color(red: 0.50, green: 0.85, blue: 0.96))
-        paint(numberRegex, color: Color(red: 0.96, green: 0.74, blue: 0.42))
-        paint(keywordRegex, color: Color(red: 0.64, green: 0.76, blue: 1.0))
-        paint(stringRegex, color: Color(red: 0.62, green: 0.88, blue: 0.60))
+        paint(typeRegex, color: UIColor(red: 0.50, green: 0.85, blue: 0.96, alpha: 1))
+        paint(numberRegex, color: UIColor(red: 0.96, green: 0.74, blue: 0.42, alpha: 1))
+        paint(keywordRegex, color: UIColor(red: 0.64, green: 0.76, blue: 1.0, alpha: 1))
+        paint(stringRegex, color: UIColor(red: 0.62, green: 0.88, blue: 0.60, alpha: 1))
         if lowerLang != "css" && lowerLang != "html" && lowerLang != "xml" {
-            paint(commentRegex, color: Color(red: 0.55, green: 0.61, blue: 0.70))
+            paint(commentRegex, color: UIColor(red: 0.55, green: 0.61, blue: 0.70, alpha: 1))
         }
 
+        let attributed = AttributedString(nsAttr)
         if cacheOrder.count >= maxCacheEntries, let oldest = cacheOrder.first {
             cacheOrder.removeFirst()
             cache.removeValue(forKey: oldest)
