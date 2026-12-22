@@ -1480,6 +1480,12 @@ namespace BladeRift.SF4.Editor
                         if (gloveLog!=null)
                         {
                             string direction=side>0?"R":"L";
+                            // Capture the release into the first authored pose
+                            // with the match camera, before any photo changes it.
+                            if (defenseOnly && tick<=9 &&
+                                (key=="heavy" || key=="forward" || key=="down" ||
+                                 key=="kickF" || key=="kickB" || key=="kickD"))
+                                SaveCourtFrame(h,Path.Combine(dir,$"lead_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (key=="forward" || key=="combo")
                             {
                                 if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
