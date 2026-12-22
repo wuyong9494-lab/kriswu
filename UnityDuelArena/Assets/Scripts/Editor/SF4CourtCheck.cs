@@ -1527,9 +1527,15 @@ namespace BladeRift.SF4.Editor
                     using var inspectSleeve = gripOnly && side==1
                         ? new StreamWriter(Path.Combine(dir,"sleeve_angles.csv"),false) : null;
                     inspectSleeve?.WriteLine("yaw,pitch,"+surfaceHeader);
-                    using var turnLog = filmCuts
+                    using var turnLog = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
                     turnLog?.WriteLine(surfaceHeader);
+                    using var risePixels = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"rise_pixels_{side}.csv"),false) : null;
+                    using var riseMesh = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"rise_surfaces_{side}.csv"),false) : null;
+                    risePixels?.WriteLine(coverageHeader);
+                    riseMesh?.WriteLine(surfaceHeader);
                     using var freeLog = gloveLog!=null
                         ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
                     freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
@@ -1601,6 +1607,8 @@ namespace BladeRift.SF4.Editor
                             if (turning) turnLog?.WriteLine(audit.faces);
                             if (entrySample) openingLog?.WriteLine(audit.pixels);
                         }
+                        else if (risePixels!=null && key=="up" && tick<=15)
+                            MeasureSwordHand(risePixels,cam,f,g,grip,key,tick,riseMesh);
                         else if (leadPixels!=null && tick<=8 && (key=="forward" || key=="down" || key=="back"))
                         {
                             MeasureSwordHand(leadPixels,cam,f,g,grip,key,tick);
@@ -1666,7 +1674,7 @@ namespace BladeRift.SF4.Editor
                         // its phase counter adds 13 extra steps before changing
                         // sides, putting the idle sway out of phase with full runs.
                         // Exclude it from the compact match log, not the clock.
-                        if (gripOnly && key=="reply") wardOnly=true;
+                        if (gripOnly && (key=="reply" || key=="up")) wardOnly=true;
                         else if (gripOnly && key!="jab" && key!="combo" && key!="cross" && key!="open") return;
                         // Sample before any diagnostic camera reposition. World
                         // positions distinguish foot sliding from lens motion.
@@ -1719,7 +1727,7 @@ namespace BladeRift.SF4.Editor
                                            key=="forward" ? 24 : key=="up" ? 25 :
                                            key=="back" || key=="down" ? 26 :
                                            key=="kickF" || key=="kickB" || key=="kickD" ? 9 : -1;
-                            if (!fullArc && key!="forward")
+                            if (!fullArc && key!="forward" && !(gripOnly && key=="up"))
                                 lastLead = key=="jab" || key=="back" || key=="up" ? -1 : Math.Min(lastLead,9);
                             if (defenseOnly && tick<=lastLead)
                                 SaveCourtFrame(h,Path.Combine(dir,$"lead_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
@@ -1772,7 +1780,7 @@ namespace BladeRift.SF4.Editor
                             (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply")))
                             RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
-                        if (gripOnly && key=="combo" && tick<=39)
+                        if (gripOnly && key=="combo" && (tick<=39 || (tick>=48 && tick<=75)))
                             SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         if (filmCuts && ((key=="combo" && tick<=75) || (key=="tap" && tick>=6)))
                             SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);

@@ -380,7 +380,7 @@ namespace BladeRift.SF4
             public bool LeavingCrossing => recoilReturn > 0f;
             public const float RecoilLift = 6f / 60f;
             MoveId startingCut, lastFormMove;
-            bool turningFromCross, stepToCross;
+            bool turningFromCross, stepToCross, riseFromReady;
             float cutDrop;
             int joinAge;
             SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
@@ -428,7 +428,7 @@ namespace BladeRift.SF4
             public float BeginCut(MoveId move, float fallback)
             {
                 startingCut = MoveId.None;
-                turningFromCross = stepToCross = false;
+                turningFromCross = stepToCross = riseFromReady = false;
                 if (!tracking || !frontActive) return fallback;
                 int bodyTicks;
                 switch (move)
@@ -459,8 +459,11 @@ namespace BladeRift.SF4
                     // entry used by an ordinary rising cut. The engine sets
                     // CourtReply after StartMove, so read the prior brace.
                     case MoveId.WeaponUp:
-                        if (lastFormMove != MoveId.None || brace <= 0f) return fallback;
-                        joinAge = 8;
+                        if (lastFormMove != MoveId.None) return fallback;
+                        // Keep the immediate reply from a high catch on its own
+                        // eight-step track. The low grip has room for a full dip.
+                        riseFromReady = brace <= 0f;
+                        joinAge = riseFromReady ? SF4WuSwordForm.RiseTicks : 8;
                         bodyTicks = 9;
                         break;
                     // The rear pivot and low sweep pass through their own
@@ -492,6 +495,7 @@ namespace BladeRift.SF4
             {
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
                 {
+                    if (riseFromReady) return SF4WuSwordForm.RiseFromReady(age);
                     if (turningFromCross) return SF4WuSwordForm.TurnFromCross(cutOrigin, age);
                     if (stepToCross && move == MoveId.Cross) return SF4WuSwordForm.LinkStepCut(cutOrigin, age);
                     if (move == MoveId.Kick)
@@ -515,7 +519,7 @@ namespace BladeRift.SF4
                     return cutOrigin.Blend(lift, move == MoveId.WeaponUp ? .5f * (t + eased) : eased);
                 }
                 startingCut = MoveId.None;
-                turningFromCross = false;
+                turningFromCross = riseFromReady = false;
                 return SF4WuSwordForm.Sample(move, age, brace, restWeight, follow, stepCut);
             }
 
@@ -903,7 +907,7 @@ namespace BladeRift.SF4
                 restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
                 releaseSeconds = 0f;
-                turningFromCross = false;
+                turningFromCross = riseFromReady = false;
                 startingCut = MoveId.None;
             }
 
