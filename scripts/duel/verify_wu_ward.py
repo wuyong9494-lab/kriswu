@@ -55,6 +55,12 @@ def verify(source):
             else:
                 from verify_wu_rebound import verify as verify_rebound
             verify_rebound(source.parent, images=True)
+        if (source.parent / "release_input.csv").exists() or any(source.parent.glob("return_*.jpg")):
+            if __package__:
+                from .verify_wu_release import verify as verify_release
+            else:
+                from verify_wu_release import verify as verify_release
+            verify_release(source.parent, images=True)
     return bool(errors)
 
 
