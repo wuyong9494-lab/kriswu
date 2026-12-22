@@ -27,6 +27,10 @@ def surface(base, side):
     check(len({r["gloveFaces"] for r in probes}) == 1, f"Glove topology changed on side {side}")
     counts = ("opponent", "legs", "details", "top", "body", "armor", "other")
     problems = []
+    if "gloveBindError" in probes[0]:
+        errors = [float(r["gloveBindError"]) for r in probes]
+        check(all(0 <= e < .001 for e in errors), f"Invalid glove space {side} {errors}")
+        print(side, "maximum glove skinning error (mm)", round(max(errors)*1000, 3))
     for row in probes:
         total, visible, hidden = (int(row[k]) for k in ("total", "visible", "hiddenByOpponent"))
         label = f"{side} t{row['t']}"
@@ -37,9 +41,9 @@ def surface(base, side):
         crossings = {k: int(row[k]) for k in counts if int(row[k])}
         print(label, "visible", f"{visible/total:.1%}", "opponent occlusion", f"{hidden/total:.1%}",
               "crossed faces", crossings)
-        # The top and accessories include the cuff at the wrist, which can
-        # intentionally meet the glove. Always report them independently.
-        if any(k in crossings for k in ("opponent", "legs", "body")):
+        # Flame_Top also contains the opposite sleeve. Transverse
+        # crossings at the hand-off are not a legitimate wrist seam.
+        if any(k in crossings for k in ("opponent", "legs", "body", "top")):
             problems.append(f"Glove surface crossing {label} {crossings}")
         if int(row["t"]) in (56, 58, 68) and visible * 5 < total:
             problems.append(f"Obscured grip {label} {visible}/{total}")
