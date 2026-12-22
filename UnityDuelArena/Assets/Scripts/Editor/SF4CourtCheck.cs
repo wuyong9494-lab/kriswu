@@ -1065,6 +1065,48 @@ namespace BladeRift.SF4.Editor
                 return new Face(a,b,c,box,part);
             }
 
+            // A blade can pass through a raised knee while the wrist and
+            // hand are clear. Use the same skinned frame as the glove audit.
+            // Count leg triangles pierced by any part of the actual sword,
+            // including the hilt. A screen overlap alone is not a crossing.
+            public static void CheckLegs(StreamWriter log, string action, int tick,
+                Vector3[] steel, int[] edges, Vector3[] legs, int[] cloth, Vector3 grip)
+            {
+                if (steel == null || steel.Length != 1611 || legs == null || edges.Length == 0 || cloth.Length == 0)
+                    throw new InvalidDataException("Missing Wu leg or sword surface");
+                var faces = new Face[edges.Length / 3];
+                Bounds box = new Bounds(steel[edges[0]], Vector3.zero);
+                for (int i=0; i<faces.Length; ++i)
+                {
+                    faces[i] = MakeFace(steel, edges, i*3, 6);
+                    box.Encapsulate(faces[i].box);
+                }
+                int count=0;
+                var axis=(steel[1126]-grip).normalized;
+                float near=float.MaxValue, far=float.MinValue;
+                var centre=Vector3.zero;
+                for (int i=0; i<cloth.Length; i+=3)
+                {
+                    var leg=MakeFace(legs,cloth,i,2);
+                    if (!box.Intersects(leg.box)) continue;
+                    foreach (var face in faces)
+                    {
+                        if (!face.Crosses(leg)) continue;
+                        var offset=(face.a+face.b+face.c)/3f-grip;
+                        centre+=offset;
+                        float extent=Vector3.Dot(axis,offset);
+                        near=Mathf.Min(near,extent);
+                        far=Mathf.Max(far,extent);
+                        ++count;
+                        break;
+                    }
+                }
+                if (count>0) centre/=count;
+                else near=far=0;
+                log.WriteLine(string.Join(",",action,tick,faces.Length,cloth.Length/3,count,
+                    CourtNumber(near),CourtNumber(far),CourtPos(centre)));
+            }
+
             public string Measure(int tick, int total, int visible, int opponent,
                 StreamWriter cloud=null)
             {
@@ -1147,9 +1189,12 @@ namespace BladeRift.SF4.Editor
         // both fighters' skinned geometry in a small crop of the live camera.
         // This is opaque geometry coverage, independent of colour and sparks.
         private static (string pixels,string faces) MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
-            SF4FighterController opponent, Transform grip, string action, int tick, StreamWriter surfaces=null, StreamWriter cloud=null)
+            SF4FighterController opponent, Transform grip, string action, int tick, StreamWriter surfaces=null,
+            StreamWriter cloud=null, StreamWriter lowerBody=null)
         {
             var probe = surfaces==null ? null : new SwordGloveProbe(grip.position);
+            Vector3[] steel=null, legs=null;
+            int[] edges=null, cloth=null;
             const int samples = 3, size = 72*samples;
             Vector3 center = camera.WorldToViewportPoint(grip.position);
             float[] glove = new float[size*size], others = new float[size*size];
@@ -1184,6 +1229,8 @@ namespace BladeRift.SF4.Editor
                         int[] indices = mesh.triangles;
                         for (int i=0; i<pts.Length; ++i) pts[i]=toWorld.MultiplyPoint3x4(pts[i]);
                         if (right && probe!=null) probe.BindError=CheckGloveSpace(skin,pts);
+                        if (lowerBody!=null && group==6) { steel=pts; edges=indices; }
+                        if (lowerBody!=null && group==2) { legs=pts; cloth=indices; }
                         probe?.Add(pts,indices,right,group);
                         for (int i=0; i<pts.Length; ++i)
                         {
@@ -1230,6 +1277,7 @@ namespace BladeRift.SF4.Editor
                 if (glove[i]>=others[i]) ++visible;
                 else ++hidden[occluder[i]];
             }
+            if (lowerBody!=null) SwordGloveProbe.CheckLegs(lowerBody,action,tick,steel,edges,legs,cloth,grip.position);
             string faces=probe?.Measure(tick,total,visible,hidden[3],cloud);
             string pixels=string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
                 CourtNumber((1f-center.y)*360f),total,visible,hidden[2],hidden[3],
@@ -1536,6 +1584,15 @@ namespace BladeRift.SF4.Editor
                         ? new StreamWriter(Path.Combine(dir,$"rise_surfaces_{side}.csv"),false) : null;
                     risePixels?.WriteLine(coverageHeader);
                     riseMesh?.WriteLine(surfaceHeader);
+                    using var pivotPixels = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"pivot_pixels_{side}.csv"),false) : null;
+                    using var pivotMesh = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"pivot_surfaces_{side}.csv"),false) : null;
+                    using var lowerBody = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"sword_legs_{side}.csv"),false) : null;
+                    pivotPixels?.WriteLine(coverageHeader);
+                    pivotMesh?.WriteLine(surfaceHeader);
+                    lowerBody?.WriteLine("test,t,swordFaces,legFaces,crossings,alongMin,alongMax,dx,dy,dz");
                     using var freeLog = gloveLog!=null
                         ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
                     freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
@@ -1603,12 +1660,16 @@ namespace BladeRift.SF4.Editor
                             poseLog.WriteLine(string.Join(",",key,tick,(int)f.Facing,(int)f.CurrentMove,
                                 f.MoveAge,CourtPos(origin),CourtPos(grip.position-origin),CourtPos(hand.position-origin),
                                 CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y)));
-                            var audit=MeasureSwordHand(pixelAudit,cam,f,g,grip,key,tick,surfaceAudit,turning ? cloudLog : null);
+                            var audit=MeasureSwordHand(pixelAudit,cam,f,g,grip,key,tick,surfaceAudit,turning ? cloudLog : null,turning ? lowerBody : null);
                             if (turning) turnLog?.WriteLine(audit.faces);
                             if (entrySample) openingLog?.WriteLine(audit.pixels);
                         }
-                        else if (risePixels!=null && key=="up" && tick<=15)
-                            MeasureSwordHand(risePixels,cam,f,g,grip,key,tick,riseMesh);
+                        // Follow the grip from the dip through contact and into
+                        // the first part of the recovery, including hit stop.
+                        else if (risePixels!=null && key=="up" && tick<=34)
+                            MeasureSwordHand(risePixels,cam,f,g,grip,key,tick,riseMesh,lowerBody:lowerBody);
+                        else if (pivotPixels!=null && key=="kickB" && tick<=34)
+                            MeasureSwordHand(pivotPixels,cam,f,g,grip,key,tick,pivotMesh,lowerBody:lowerBody);
                         else if (leadPixels!=null && tick<=8 && (key=="forward" || key=="down" || key=="back"))
                         {
                             MeasureSwordHand(leadPixels,cam,f,g,grip,key,tick);
@@ -1674,7 +1735,7 @@ namespace BladeRift.SF4.Editor
                         // its phase counter adds 13 extra steps before changing
                         // sides, putting the idle sway out of phase with full runs.
                         // Exclude it from the compact match log, not the clock.
-                        if (gripOnly && (key=="reply" || key=="up")) wardOnly=true;
+                        if (gripOnly && (key=="reply" || key=="up" || key=="kickB")) wardOnly=true;
                         else if (gripOnly && key!="jab" && key!="combo" && key!="cross" && key!="open") return;
                         // Sample before any diagnostic camera reposition. World
                         // positions distinguish foot sliding from lens motion.
@@ -1727,8 +1788,9 @@ namespace BladeRift.SF4.Editor
                                            key=="forward" ? 24 : key=="up" ? 25 :
                                            key=="back" || key=="down" ? 26 :
                                            key=="kickF" || key=="kickB" || key=="kickD" ? 9 : -1;
-                            if (!fullArc && key!="forward" && !(gripOnly && key=="up"))
+                            if (!fullArc && key!="forward")
                                 lastLead = key=="jab" || key=="back" || key=="up" ? -1 : Math.Min(lastLead,9);
+                            if (auditGrip && (key=="kickB" || key=="up")) lastLead=34;
                             if (defenseOnly && tick<=lastLead)
                                 SaveCourtFrame(h,Path.Combine(dir,$"lead_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (key=="forward" || key=="combo")
